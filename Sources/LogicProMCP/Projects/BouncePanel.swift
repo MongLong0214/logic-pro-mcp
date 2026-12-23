@@ -102,6 +102,7 @@ struct BouncePanel {
                 [AXLocalePolicy.fileMenuBar, AXLocalePolicy.bounceMenuItem, AXLocalePolicy.projectOrSectionMenuItem],
                 isWanted: { !destinations(in: $0).isEmpty }
             )
+            try panel.requireAlone(window)
             guard panel.owns(request.projectPath, window) else {
                 throw ExportPanel.Refusal(stage: "project_changed", hint: "Another project came to the front.")
             }

@@ -198,7 +198,10 @@ struct ExportPanel: @unchecked Sendable {
         guard wait(2, { text(field) == wanted }) else {
             throw Refusal(stage: "folder_not_written", hint: "The Go to Folder sheet did not take \(folder).")
         }
-        guard key(.confirm, name), wait(4, { folderField(in: panel) == nil }) else {
+        guard key(.confirm, name) else {
+            throw Refusal(stage: "folder_key_withheld", hint: "Return was not sent: the Go to Folder sheet did not have the focus.")
+        }
+        guard wait(4, { folderField(in: panel) == nil }) else {
             throw Refusal(stage: "folder_sheet_stays", hint: "The Go to Folder sheet did not close.")
         }
     }
@@ -226,6 +229,7 @@ struct ExportPanel: @unchecked Sendable {
         }
         // The panel takes a moment after its folder sheet. The checks that count follow, once each.
         _ = wait(5) { confirmIsOn() && owns(project, panel) && shows(marker, in: panel) }
+        try requireAlone(panel)
         guard owns(project, panel) else {
             throw Refusal(stage: "project_changed", hint: "Another project came to the front.")
         }

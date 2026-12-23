@@ -200,7 +200,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         switch attribute {
         case kAXMenuBarAttribute as String where id == 0: return e(ID.menuBar)
         case kAXWindowsAttribute as String where id == 0: return windows.map(e) as NSArray
-        case kAXMainWindowAttribute as String where id == 0: return e(filePanelIsOpen ? ID.panel : ID.window + front)
+        case kAXMainWindowAttribute as String where id == 0: return e(userPanel != nil ? ID.userPanel : filePanelIsOpen ? ID.panel : ID.window + front)
         case kAXDocumentAttribute as String where projects.indices.contains(project):
             return URL(fileURLWithPath: projects[project], isDirectory: true).absoluteString
         case kAXCloseButtonAttribute as String where projects.indices.contains(project): return e(ID.close + project)
