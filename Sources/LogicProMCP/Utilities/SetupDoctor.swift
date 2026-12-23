@@ -316,6 +316,8 @@ enum SetupDoctor {
         // Non-nil only when `--check-updates` is passed (wired in MainEntrypoint).
         var latestReleaseLookup: (() -> UpdateOutcome)?
         var logicApps: () -> [LogicAppInfo] = { SetupDoctor.productionLogicApps() }
+        /// The edition the server would drive now. nil in tests, so no result depends on this Mac.
+        var logicTarget: () -> String? = { nil }
         var shareDirProbe: () -> ShareDirProbe = { SetupDoctor.productionShareDirProbe() }
         var readClaudeDesktopRegistration: () -> ClaudeRegistration = { SetupDoctor.readProductionClaudeDesktopRegistration() }
         var bindingHistory: MIDIKeyCommandBindingHistory? = nil
@@ -379,6 +381,7 @@ enum SetupDoctor {
                 SetupDoctor.readProductionClaudeRegistration()
             },
             logicLiveness: { LogicLivenessProbe.live() },
+            logicTarget: { LogicProTarget.current.bundleID },
             bindingHistory: .standard,
             runningExecutableIdentity: TCCResponsibility.executablePath(of: getpid()).flatMap(Runtime.fileIdentity),
             executableIdentity: Runtime.fileIdentity
@@ -450,6 +453,7 @@ enum SetupDoctor {
             runtime: runtime,
             manualStoreHealth: manualStoreHealth,
             logicApps: logicApps,
+            logicTarget: runtime.logicTarget(),
             staticVersionForPath: staticVersionForPath
         )
         var checks = runRegisteredChecks(context: runContext)

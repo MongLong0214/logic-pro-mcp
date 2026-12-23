@@ -166,7 +166,7 @@ LogicProMCP --check-permissions   # prints status, exits non-zero if not ready
 LogicProMCP doctor                # full read-only readiness report
 ```
 
-macOS grants belong to the principal, so run these from the client that will launch the server and see [Troubleshooting](docs/TROUBLESHOOTING.md#which-process-needs-the-permission). Creator Studio's Logic Pro is a distinct app to macOS and needs its own Automation grant. When both are installed the server prefers desktop; set `LOGIC_PRO_BUNDLE_ID` to pin one.
+macOS grants belong to the principal, so run these from the client that will launch the server and see [Troubleshooting](docs/TROUBLESHOOTING.md#which-process-needs-the-permission). Creator Studio's Logic Pro is a distinct app to macOS and needs its own Automation grant. When both are installed the server uses the one in front, else the running one, else desktop; set `LOGIC_PRO_BUNDLE_ID` to pin one.
 
 Other CLI flags (from `LogicProMCP --help`): `--version`, `--help`, `lifecycle <install|update|uninstall> [--json]` (read-only plan), and `--qualify` (live qualification run against the packaged binary; with `--mutate-open-project` it writes to the project Logic has open).
 

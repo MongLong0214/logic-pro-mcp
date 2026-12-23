@@ -295,12 +295,13 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
         return nil
     }
 
-    /// Keeps `dns-sd "$@"` alive while its parent (this server) or Logic Pro is running.
+    /// Keeps `dns-sd "$@"` alive while its parent (this server) or Logic Pro is running, in either
+    /// edition: matched by the app's path, because the process name differs (#1546).
     static let advertSupervisor = """
         server=$PPID
         /usr/bin/dns-sd "$@" & advert=$!
         trap 'kill $advert 2>/dev/null; exit 0' TERM INT HUP
-        while kill -0 $advert 2>/dev/null && { kill -0 $server 2>/dev/null || /usr/bin/pgrep -xq "Logic Pro"; }; do
+        while kill -0 $advert 2>/dev/null && { kill -0 $server 2>/dev/null || /bin/ps -axo comm= | /usr/bin/grep -q "/Logic Pro[^/]*[.]app/Contents/MacOS/"; }; do
             sleep 2 & wait $!
         done
         kill $advert 2>/dev/null

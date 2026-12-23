@@ -882,7 +882,8 @@ enum AXLocalePolicy {
 
     static func progressWindowTitleMatches(_ title: String) -> Bool {
         let normalized = String(title.map { $0.isWhitespace ? " " : $0 })
-        return stemExportProgressWindowTitle.matches(normalized)
+        // The dialog is titled with the app's name, so Creator Studio's name counts too (#1546).
+        return stemExportProgressWindowTitle.matches(normalized) || LogicProTarget.isLogicProcessName(normalized)
     }
 
     static let editMenuBar = LabelSet(

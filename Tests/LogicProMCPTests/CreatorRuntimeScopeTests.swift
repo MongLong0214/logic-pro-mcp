@@ -50,6 +50,24 @@ import Testing
         #expect(check.evidence["additional_variants"] == "com.apple.mobilelogic")
     }
 
+    /// #1546: the server drives the running edition; the doctor named desktop instead.
+    @Test("both installed and Creator Studio running or forced: Creator Studio is the targeted one")
+    func bothFollowsTheTarget() {
+        let check = SetupDoctor.logicInstallationCheck(
+            logicApps: [Self.desktop, Self.creator], target: LogicProVariant.creatorStudio.bundleID)
+        #expect(check.evidence["variant"] == "creator_studio")
+        #expect(check.evidence["additional_variants"] == "com.apple.logic10")
+        #expect(check.summary.hasPrefix("Logic Pro Creator Studio "))
+        #expect(SetupDoctor.preferredLogicApp([Self.desktop], target: LogicProVariant.creatorStudio.bundleID) == Self.desktop)
+    }
+
+    @Test("a stem export's progress window is known by either edition's name")
+    func progressWindowTitle() {
+        #expect(AXLocalePolicy.progressWindowTitleMatches("Logic\u{00A0}Pro"))
+        #expect(AXLocalePolicy.progressWindowTitleMatches("Logic Pro\u{00A0}Creator Studio"))
+        #expect(!AXLocalePolicy.progressWindowTitleMatches("Logic Pro - Tracks"))
+    }
+
     @Test("an unrelated app is never selected")
     func unrelatedAppIsNotPreferred() {
         #expect(SetupDoctor.preferredLogicApp([Self.app("/Applications/Not Logic.app", "com.example.other")]) == nil)

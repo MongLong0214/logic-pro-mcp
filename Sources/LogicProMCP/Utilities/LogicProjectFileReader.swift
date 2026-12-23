@@ -71,6 +71,20 @@ enum LogicProjectFileReader {
             sleep: { nanos in try? await Task.sleep(nanoseconds: nanos) }
         )
 
+        /// For the poller, which asks every few seconds for as long as Logic is open: the path is read
+        /// from Logic's windows in this process. Only when that gives no one answer is a script started
+        /// (#1903: every osascript run costs WindowServer a Mach port on some macOS versions).
+        static func polling(
+            front: @escaping @Sendable () -> String? = { AccessibilityChannel.frontProjectPath(runtime: .production) },
+            script: @escaping @Sendable () async -> String? = production.currentDocumentPath
+        ) -> Runtime {
+            .init(
+                currentDocumentPath: { if let path = front() { return path }; return await script() },
+                now: production.now, readPlistData: production.readPlistData,
+                mtime: production.mtime, sleep: production.sleep
+            )
+        }
+
         /// A deliberately inert dependency for headless cache tests.  The
         /// poller opts into `.production` explicitly; ordinary injected poller
         /// runtimes must not spawn an AppleScript read merely because a test

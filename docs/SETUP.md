@@ -341,7 +341,7 @@ project creation, or retry.
 
 <a id="doctor-logicinstallation"></a>
 ### `logic.installation`
-No supported Logic Pro installation, or a Creator-Studio-only installation this release does not ship for, is a terminal unavailable state. The check preserves the observed path and variant reason without requesting an installation or adding an action to `fix_plan`. An existing bundle whose version cannot be read remains a skipped diagnostic.
+No supported Logic Pro installation (desktop or Creator Studio) is a terminal unavailable state. The check names the edition the server targets, without requesting an installation or adding an action to `fix_plan`. An existing bundle whose version cannot be read remains a skipped diagnostic.
 
 <a id="doctor-logicversion-support"></a>
 ### `logic.version_support`

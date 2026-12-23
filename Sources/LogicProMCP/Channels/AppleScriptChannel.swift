@@ -26,6 +26,8 @@ actor AppleScriptChannel: Channel {
         /// #1917: a modal panel Logic has up (name and kind), read before `project.open`. Fake
         /// runtimes answer "none" unless they set it, so no test reads the live machine.
         let leftoverModal: @Sendable () -> (name: String, kind: String)?
+        /// Whether Logic bounces or exports, asked right before `project.open` opens anything.
+        let busy: @Sendable () async -> AccessibilityChannel.LogicBusy?
 
         init(
             isLogicProRunning: @escaping @Sendable () -> Bool,
@@ -36,7 +38,8 @@ actor AppleScriptChannel: Channel {
             fileModificationDate: @escaping @Sendable (String) -> Date? = {
                 (try? FileManager.default.attributesOfItem(atPath: $0)[.modificationDate]) as? Date
             },
-            leftoverModal: @escaping @Sendable () -> (name: String, kind: String)? = { nil }
+            leftoverModal: @escaping @Sendable () -> (name: String, kind: String)? = { nil },
+            busy: @escaping @Sendable () async -> AccessibilityChannel.LogicBusy? = { nil }
         ) {
             self.isLogicProRunning = isLogicProRunning
             self.openFile = openFile
@@ -45,6 +48,7 @@ actor AppleScriptChannel: Channel {
             self.fileExists = fileExists
             self.fileModificationDate = fileModificationDate
             self.leftoverModal = leftoverModal
+            self.busy = busy
         }
 
         static let production = Runtime(
@@ -83,6 +87,11 @@ actor AppleScriptChannel: Channel {
                     AXHelpers.getTitle(panel) ?? "",
                     AXHelpers.getRole(panel) ?? ""
                 )
+            },
+            busy: {
+                // A Logic that does not run bounces nothing; opening the project launches it.
+                guard ProcessUtils.logicProcessPresent() else { return nil }
+                return await AccessibilityChannel.logicBusy(runtime: .production) { try? await Task.sleep(nanoseconds: 100_000_000) }
             }
         )
     }
@@ -483,6 +492,13 @@ actor AppleScriptChannel: Channel {
                     "human_intervention_requests": 0,
                     "human_dependent_transitions": 0,
                 ]
+            ))
+        }
+        if let busy = await runtime.busy() {
+            return .error(HonestContract.encodeStateC(
+                error: busy.error, hint: busy.hint + " Nothing was opened.",
+                extras: ["operation": "project.open", "method": "applescript", "path": path,
+                         "open_request_attempted": false, "write_attempted": false, "safe_to_retry": true]
             ))
         }
         // Use Launch Services via open(1) instead of AppleScript string interpolation

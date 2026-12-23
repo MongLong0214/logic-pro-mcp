@@ -152,7 +152,7 @@ actor StatePoller {
             },
             dialogPresent: { AXLogicProElements.dialogPresent() },
             blockingDialogInfo: { AXLogicProElements.blockingDialogInfo() },
-            projectFileReader: .production,
+            projectFileReader: .polling(),
             keyboardFocus: { AccessibilityChannel.readLogicKeyboardFocus(runtime: .production) }
         ).withLogicProcessCheck { ProcessUtils.logicProcessPresent() }
 
