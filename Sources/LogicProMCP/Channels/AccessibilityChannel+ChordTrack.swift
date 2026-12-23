@@ -249,12 +249,16 @@ extension AccessibilityChannel {
                 // help `… 6 마디 , d minor 5 마디 , c major 5 마디 3 비트 에서 …`. Only the first of them is an element
                 // of its own, so of two chords the second fills the rest (LB-151).
                 let starts = chordStarts(of: names, inHelp: help ?? "")
-                let first = firstChordFrame(in: group, runtime: runtime)
+                // Only its width: after the view has scrolled Logic gives the group its new place and the chord
+                // inside it still the old one (LB-161).
+                let first = firstChordFrame(in: group, runtime: runtime)?.width
                 for (index, name) in names.enumerated() {
                     var part: CGRect?
-                    if let place, let first, index == 0 { part = first.intersection(place) }
-                    if let place, let first, index == 1, names.count == 2 {
-                        part = CGRect(x: first.maxX, y: place.minY, width: place.maxX - first.maxX, height: place.height)
+                    if let place, let first, first < place.width {
+                        if index == 0 { part = CGRect(x: place.minX, y: place.minY, width: first, height: place.height) }
+                        if index == 1, names.count == 2 {
+                            part = CGRect(x: place.minX + first, y: place.minY, width: place.width - first, height: place.height)
+                        }
                     }
                     groups.append(.init(element: group, name: name, start: starts[index], description: name,
                                         place: part, sharesGroup: true))

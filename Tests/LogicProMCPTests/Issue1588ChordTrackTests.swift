@@ -65,6 +65,8 @@ private final class ChordFake: @unchecked Sendable {
     var whenPlayheadMoves: (() -> Void)?
     /// All chords lie in one group, as when one is made within the length of another.
     var oneGroup = false
+    /// How far the first chord inside the group is from where Logic says it is, as after a scroll (LB-161).
+    var innerPlaceIsOffBy: CGFloat = 0
     private lazy var wholeGroup = b.element(90_100)
     private lazy var container = b.element(90_101)
 
@@ -87,7 +89,12 @@ private final class ChordFake: @unchecked Sendable {
         b.setAttribute(wholeGroup, kAXDescriptionAttribute as String, "코드 그룹 " + names.joined(separator: ", "))
         b.setAttribute(wholeGroup, kAXHelpAttribute as String,
                        "코드 그룹은 5 마디 에서 시작하여 6 마디 , \(all.joined(separator: ", "))에서 끝납니다. 코드. ")
-        b.setChildren(container, [groups[0]])
+        let inner = b.element(90_102)
+        b.setAttribute(inner, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+        b.setAttribute(inner, kAXDescriptionAttribute as String, all[0])
+        b.setAttribute(inner, kAXPositionAttribute as String, axPoint(edges[0] + innerPlaceIsOffBy, 200))
+        b.setAttribute(inner, kAXSizeAttribute as String, axSize(edges[1] - edges[0], 24))
+        b.setChildren(container, [inner])
         b.setChildren(wholeGroup, [container])
         b.setChildren(lane, [wholeGroup])
     }
@@ -555,10 +562,12 @@ struct Issue1588ChordTrackTests {
         #expect(try await names(fake) == ["5.1 d minor", "5.3 g major", "5.4 e minor"])
     }
 
-    @Test(arguments: [("1", ["5.1 a major", "5.3 g major"]), ("3", ["5.1 d minor", "5.3 a major"])])
-    func oneOfTwoChordsInAGroupIsReplaced(beat: String, expected: [String]) async throws {
+    @Test(arguments: [("1", ["5.1 a major", "5.3 g major"]), ("3", ["5.1 d minor", "5.3 a major"])], [0, -329])
+    func oneOfTwoChordsInAGroupIsReplaced(replaced: (beat: String, expected: [String]), innerPlaceIsOffBy: CGFloat) async throws {
+        let (beat, expected) = replaced
         let fake = ChordFake()
         fake.oneGroup = true
+        fake.innerPlaceIsOffBy = innerPlaceIsOffBy
         fake.groups = [fake.group(bar: 5, name: "d minor"), fake.group(bar: 5, beat: 3, name: "g major")]
         let request = ["bar": "5", "beat": beat, "root": "A", "quality": "major"]
         #expect(decode((await write(fake, request)).message)["error"] as? String == "slot_occupied")
