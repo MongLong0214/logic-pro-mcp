@@ -15,6 +15,9 @@ struct MenuBarCancelTests {
         let app: AXUIElement, view: AXUIElement, menu: AXUIElement, item: AXUIElement
         let session = MutableBox(false), opens = MutableBox(0), keys = MutableBox(0)
         var menuTakesCancel = true
+        /// Logic answers an error to the press on the title and opens the menu; or another window comes to the front.
+        var titleAnswersError = false, windowGoesAway = false
+        let keysIntoMenu = MutableBox(0)
 
         init(_ kind: Item) {
             app = b.element(1); view = b.element(4); menu = b.element(5); item = b.element(6)
@@ -40,7 +43,8 @@ struct MenuBarCancelTests {
                     opens.value += 1; session.value = true
                     b.setAttribute(menu, kAXSizeAttribute as String, axSize(313, 436))
                     b.setAttribute(view, kAXSelectedAttribute as String, true)
-                    return true
+                    if windowGoesAway { b.setAttribute(app, kAXWindowsAttribute as String, [AXUIElement]()) }
+                    return !titleAnswersError
                 }
                 if CFEqual(element, view), action == kAXCancelAction as String {
                     b.setAttribute(view, kAXSelectedAttribute as String, false)
@@ -55,7 +59,11 @@ struct MenuBarCancelTests {
             })
             let runtime = AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: ax, executeAppleScript: { _ in .error("unused") })
             let actuators = AccessibilityChannel.MenuClickActuators(
-                activateLogic: { true }, postKeyEvent: { [self] _, _, _ in keys.value += 1; return false }, raiseMixerWindow: { true })
+                activateLogic: { true }, postKeyEvent: { [self] _, _, _ in
+                    keys.value += 1
+                    if session.value { keysIntoMenu.value += 1 }
+                    return false
+                }, raiseMixerWindow: { true })
             return await AccessibilityChannel.ensureMixerAreaVisibleForInventory(runtime: runtime, actuators: actuators).result
         }
     }
@@ -65,6 +73,25 @@ struct MenuBarCancelTests {
         let f = Fixture(kind)
         _ = await f.reveal()
         #expect(f.opens.value > 0, "control: the menu was opened")
+        #expect(!f.session.value, "Logic is still in the menu")
+    }
+
+    @Test(arguments: Fixture.Item.allCases)
+    private func aMenuWhosePressAnsweredAnErrorIsClosed(kind: Fixture.Item) async {
+        let f = Fixture(kind)
+        f.titleAnswersError = true
+        _ = await f.reveal()
+        #expect(f.opens.value > 0, "control: the menu was opened")
+        #expect(!f.session.value, "Logic is still in the menu")
+        #expect(f.keysIntoMenu.value == 0, "a key was sent into the open menu")
+    }
+
+    @Test(arguments: Fixture.Item.allCases)
+    private func aMenuIsClosedWhenItsWindowIsNoLongerInFront(kind: Fixture.Item) async {
+        let f = Fixture(kind)
+        f.windowGoesAway = true
+        _ = await f.reveal()
+        #expect(f.opens.value == 1)
         #expect(!f.session.value, "Logic is still in the menu")
     }
 

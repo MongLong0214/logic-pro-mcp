@@ -2167,6 +2167,12 @@ extension AccessibilityChannel {
         return menu.flatMap { AXHelpers.getSize($0, runtime: runtime.ax) }.map { $0.width == 0 || $0.height == 0 } ?? true
     }
 
+    /// Whether the menu of this menu-bar item shows as open. Not the opposite of `menuIsGone`: what does not
+    /// read is neither.
+    static func menuIsShown(of item: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
+        AXHelpers.getAttribute(item, kAXSelectedAttribute as String, runtime: runtime.ax) as Bool? == true
+    }
+
     /// Cancels the open menu of this menu-bar item and reads for at most a second whether it is gone. After
     /// false the caller opens no menu and sends no key any more; it answers that the menu is open.
     static func closeMenu(of item: AXUIElement, runtime: AXLogicProElements.Runtime) async -> Bool {

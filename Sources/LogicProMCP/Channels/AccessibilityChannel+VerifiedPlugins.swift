@@ -7449,44 +7449,42 @@ extension AccessibilityChannel {
                 }
 
                 guard permittingActuation() else { return (itemFound,false,attempt,false) }
-                if !openMenuBarItem(barItem, runtime: runtime.ax) {
-                    continue
+                // Logic can answer an error to a press that opened the menu, so the menu decides. From here
+                // on every way out closes it, also when the window it was opened for is no longer in front.
+                func leftOpen() async -> Bool {
+                    if menuIsGone(of: barItem, runtime: runtime) { return false }
+                    return await !closeMenu(of: barItem, runtime: runtime)
                 }
+                let accepted = openMenuBarItem(barItem, runtime: runtime.ax)
+                let shown = await waitForEffect(1) { !menuIsGone(of: barItem, runtime: runtime) }
+                guard accepted || shown else { continue }
                 try? await Task.sleep(for: .milliseconds(120))
-                guard permittingActuation() else { return (itemFound,false,attempt,false) }
+                guard permittingActuation() else { return (itemFound, false, attempt, await leftOpen()) }
 
-                guard let item = menuItem(
+                let item = menuItem(
                     matching: candidate.item,
                     mode: candidate.itemMode,
                     under: barItem,
                     runtime: runtime.ax
-                ) else {
-                    guard permittingActuation() else { return (itemFound,false,attempt,false) }
-                    guard await closeMenu(of: barItem, runtime: runtime) else { return (itemFound, false, attempt, true) }
-                    continue
-                }
-                itemFound = true
-
-                if let enabled: Bool = AXHelpers.getAttribute(item, kAXEnabledAttribute, runtime: runtime.ax),
-                   enabled == false {
-                    guard permittingActuation() else { return (itemFound,false,attempt,false) }
-                    guard await closeMenu(of: barItem, runtime: runtime) else { return (itemFound, false, attempt, true) }
-                    continue
-                }
-
+                )
+                itemFound = itemFound || item != nil
+                let enabled = item.flatMap { AXHelpers.getAttribute($0, kAXEnabledAttribute, runtime: runtime.ax) as Bool? }
+                guard permittingActuation() else { return (itemFound, false, attempt, await leftOpen()) }
                 // ADR-001 coordinate ban: activate the menu ITEM via AXPress, like
                 // the menu-bar OPEN above — the former element-derived
-                // clickElementCenter rung is removed. AXPress reports success
-                // synchronously; on failure the cancel + retry hygiene below still
-                // runs, the mixer-reveal consumer falls back to the non-coordinate
-                // cgevent key-7 channel, and the hide-plugin-windows consumer is
-                // explicitly best-effort — so no feature is degraded.
-                guard permittingActuation() else { return (itemFound,false,attempt,false) }
-                if AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax) {
-                    return (true, true, attempt, false)
+                // clickElementCenter rung is removed. On failure the cancel + retry
+                // hygiene below still runs, the mixer-reveal consumer falls back to
+                // the non-coordinate cgevent key-7 channel, and the
+                // hide-plugin-windows consumer is explicitly best-effort — so no
+                // feature is degraded.
+                if let item, enabled != false,
+                   AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax) {
+                    // The item ends the menu itself. One that stays open took no press.
+                    let ended = await waitForEffect(1) { !menuIsShown(of: barItem, runtime: runtime) }
+                    if ended { return (true, true, attempt, false) }
                 }
-                guard permittingActuation() else { return (itemFound,false,attempt,false) }
-                guard await closeMenu(of: barItem, runtime: runtime) else { return (itemFound, false, attempt, true) }
+                if await leftOpen() { return (itemFound, false, attempt, true) }
+                guard permittingActuation() else { return (itemFound, false, attempt, false) }
             }
 
             if focusBetweenAttempts {
