@@ -766,6 +766,18 @@ extension AccessibilityChannel {
             return nil
         }
 
+        /// The view scrolls on after the playhead has jumped (LB-129): waits until `element` reads the same place
+        /// twice, for at most two seconds. The click itself still refuses a place that moves.
+        func viewAtRest(_ element: AXUIElement) async {
+            var last = frame(element, runtime: runtime)
+            for _ in 0..<20 {
+                await sleep(100_000_000)
+                let now = frame(element, runtime: runtime)
+                if now != nil, now == last { return }
+                last = now
+            }
+        }
+
         /// The place of a later chord of three or more, with the playhead already on its start: from there to
         /// where the playhead stands on the next chord of the group, or to the end of the group.
         func placeByPlayhead(of chord: ChordGroupReading) async -> CGRect? {
@@ -773,6 +785,7 @@ extension AccessibilityChannel {
                 guard let group = frame(chord.element, runtime: runtime), let head = playheadX(in: window, runtime: runtime) else { return nil }
                 return head - group.minX
             }
+            await viewAtRest(chord.element)
             guard let from = offset(), let all = heldGroups()?.filter({ CFEqual($0.element, chord.element) }),
                   let index = all.firstIndex(where: startsThere) else { return nil }
             var to = frame(chord.element, runtime: runtime)?.width
@@ -780,6 +793,7 @@ extension AccessibilityChannel {
                 guard let next = all[index + 1].start, next.remainder.isEmpty else { return nil }
                 let position = "\(next.bar).\(next.beat).1.1"
                 guard sameWindow(), await drive.move(position), drive.position() == position else { return nil }
+                await viewAtRest(chord.element)
                 to = offset()
             }
             guard let to, let group = frame(chord.element, runtime: runtime), from >= -1, to > from + 4, to <= group.width + 1 else { return nil }
@@ -798,6 +812,7 @@ extension AccessibilityChannel {
             if !inView(existing.place), let refusal = await movePlayheadThere(unchanged: {
                 heldGroups().map { $0.filter(startsThere).count == 1 } == true
             }) { return refusal }
+            await viewAtRest(existing.element)
             let own: CGPoint
             if let place = heldGroups()?.first(where: startsThere)?.place {
                 own = CGPoint(x: place.midX, y: place.midY)

@@ -518,6 +518,27 @@ struct Issue1588ChordTrackTests {
         #expect(try #require(body["playhead_restored"] as? Bool))
     }
 
+    /// The view is still scrolling when the playhead has arrived: the chord is clicked where it comes to rest.
+    @Test func aChordIsClickedOnceTheViewIsAtRest() async throws {
+        let fake = ChordFake(existingAt: [5])
+        fake.b.setAttribute(fake.window, kAXPositionAttribute as String, axPoint(0, 0))
+        fake.b.setAttribute(fake.window, kAXSizeAttribute as String, axSize(1400, 900))
+        fake.b.setAttribute(fake.create, kAXPositionAttribute as String, axPoint(440, 200))
+        let chord = fake.groups[0]
+        fake.b.setAttribute(chord, kAXPositionAttribute as String, axPoint(5000, 200))
+        let steps = MutableBox(0)
+        fake.whenPlayheadMoves = { if steps.value == 0 { steps.value = 6 } }
+        let result = await AccessibilityChannel.defaultWriteChord(
+            params: ["bar": "5", "root": "D", "quality": "minor", "replace_existing": "true"],
+            runtime: fake.runtime(), mouse: fake.mouse(), drive: fake.drive(), canPostEvents: { true }, sleep: { _ in
+                guard steps.value > 1 else { return }
+                steps.value -= 1
+                fake.b.setAttribute(chord, kAXPositionAttribute as String, axPoint(500 + CGFloat(steps.value - 1) * 30, 200))
+            })
+        let body = decode(result.message)
+        #expect(body["state"] as? String == "A", "\(body)")
+    }
+
     @Test func aPressThatOnlyRefreshedTheMenuItemIsRepeatedOnce() async throws {
         let fake = ChordFake()
         fake.idlePresses = 1
