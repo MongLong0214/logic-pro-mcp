@@ -138,6 +138,7 @@ enum OfflineProjectEditor {
         let operations: [Operation]
         /// Set when the edits come from an organize plan: the file must still be the one planned.
         var organize: OfflineOrganize.Plan?
+        var automationRefs: [String: String] = [:]
     }
 
     /// Logic, driven by document path only. Production uses AppleScript; tests inject a fake.
@@ -177,8 +178,21 @@ enum OfflineProjectEditor {
             throw fail("give destination (a new copy this tool creates) or owned: true (edit your own project in place), not both")
         }
         guard let raw = params["edits"] as? [[String: Any]], !raw.isEmpty else { throw fail("edits must be a non-empty array") }
-        let ops: [Operation] = try raw.map { e in
+        var refs: [String: String] = [:]
+        if raw.contains(where: { $0["target_ref"] != nil }) {
+            guard source.hasPrefix("/"), source.hasSuffix(".logicx") else { throw fail("target_ref needs an absolute .logicx source") }
+            refs = try load(URL(fileURLWithPath: source)).automationRefs()
+        }
+        let ops: [Operation] = try raw.map { edit in
+            var e = edit
             let field = e["field"] as? String ?? ""
+            if let ref = e.removeValue(forKey: "target_ref") {
+                guard field.hasPrefix("automation_"), e["channel"] == nil else { throw fail("use target_ref alone for an automation lane") }
+                guard let ref = ref as? String, let label = refs.first(where: { $0.value == ref })?.key else {
+                    throw fail("unknown or stale target_ref; use the track's target_ref from offline_read")
+                }
+                e["channel"] = label
+            }
             let channel = e["channel"] as? String
             let region = e["region"] as? String
             func number(_ k: String = "value") throws -> Double {
@@ -315,7 +329,7 @@ enum OfflineProjectEditor {
                 throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, tempo_point, tempo_add, transpose, velocity, quantize, import_midi, import_wav, region_tick, region_name, region_duplicate, marker_tick, marker_name, marker_delete, marker_create, track_name, track_color, output, input, send_level, send_destination, send_add, send_remove, send_mode, track_sort, plugin_insert, plugin_replace, plugin_remove, instrument, track_create, track_duplicate, track_stack, \(TimelineEdit.fields.joined(separator: ", "))")
             }
         }
-        return Request(source: source, destination: destination, owned: owned, operations: ops)
+        return Request(source: source, destination: destination, owned: owned, operations: ops, automationRefs: refs)
     }
 
     // MARK: - Files
@@ -701,6 +715,7 @@ enum OfflineProjectEditor {
         }
 
         // Plan the edit on the source bytes before touching any file.
+        var inverse: [[String: Any]] = []
         var edited: LogicProjectData
         let original: LogicProjectData
         do {
@@ -709,8 +724,16 @@ enum OfflineProjectEditor {
             if let plan = request.organize, OfflineOrganize.sha256(original.bytes) != plan.sourceSHA256 {
                 return refuse("stale_snapshot", "the project file changed after it was planned; run organize_plan again. Nothing was written")
             }
+            if !request.automationRefs.isEmpty, request.automationRefs != original.automationRefs() {
+                return refuse("stale_snapshot", "the project changed after target_ref resolution; run offline_read again")
+            }
             edited = original
-            for op in request.operations { try op.apply(to: &edited) }
+            for op in request.operations {
+                if case .timeline(.automationTrim(let lane, _, _)) = op {
+                    inverse.append(try lane.restoreEdit(in: edited))
+                }
+                try op.apply(to: &edited)
+            }
             _ = try LogicProjectData(bytes: edited.bytes)
         } catch {
             return refuse("invalid_params", "\(error)")
@@ -771,8 +794,9 @@ enum OfflineProjectEditor {
         var rounds: [[String: Any]] = []
         var failure: String?
         var leftOpen = false
+        var verified: LogicProjectData?
         for round in 1...2 where failure == nil {
-            let r = await roundTrip(target: target, ops: request.operations, expected: expected, session: session)
+            let r = await roundTrip(target: target, ops: request.operations, expected: expected, session: session, verified: &verified)
             rounds.append(r.report.merging(["round": round]) { a, _ in a })
             failure = r.failure
             leftOpen = r.stillOpen
@@ -796,6 +820,17 @@ enum OfflineProjectEditor {
         }
         if !imports.isEmpty { json["imports"] = imports }
         if let backup { json["backup"] = backup.path }
+        if failure == nil, inverse.count == request.operations.count, !inverse.isEmpty {
+            let refs = verified?.automationRefs() ?? [:]
+            for i in inverse.indices {
+                guard let channel = inverse[i].removeValue(forKey: "channel") as? String, let ref = refs[channel] else {
+                    failure = "the saved automation track could not be identified for restore"
+                    break
+                }
+                inverse[i]["target_ref"] = ref
+            }
+            if failure == nil { json["inverse_edits"] = Array(inverse.reversed()) }
+        }
         if let failure {
             var error = "readback_mismatch"
             if leftOpen {
@@ -819,7 +854,7 @@ enum OfflineProjectEditor {
             json.merge(["success": false, "verified": false, "state": "C", "error": error, "hint": failure]) { _, b in b }
             return Outcome(success: false, json: json)
         }
-        json["state_after"] = (try? load(target)).map(snapshot) ?? NSNull()
+        json["state_after"] = verified.map(snapshot) ?? NSNull()
         json.merge(["success": true, "verified": true, "state": "A"]) { _, b in b }
         return Outcome(success: true, json: json)
     }
@@ -844,7 +879,7 @@ enum OfflineProjectEditor {
 
     /// Open in Logic, read live, save, close, then read the file Logic wrote.
     static func roundTrip(target: URL, ops: [Operation], expected: [String: String],
-                          session: Session) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
+                          session: Session, verified: inout LogicProjectData?) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
         var report: [String: Any] = [:]
         func fail(_ why: String) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
             let left = await abandon(target, session)
@@ -893,6 +928,7 @@ enum OfflineProjectEditor {
         let got = observe(expected.keys, in: resaved)
         report["readback"] = got
         let wrong = expected.keys.sorted().filter { got[$0] != expected[$0] }
+        if wrong.isEmpty { verified = resaved }
         return wrong.isEmpty ? (report, nil, false) : (report, "Logic's save changed \(wrong.joined(separator: ", "))", false)
     }
 }

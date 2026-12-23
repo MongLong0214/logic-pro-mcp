@@ -182,6 +182,105 @@ struct Issue884OfflineTimelineTests {
         }
     }
 
+    @Test("every matching marker starts a section, the next marker restores the held value, and the last section stays open")
+    func repeatedMarkerTrim() throws {
+        var d = try Self.project(Self.fader(38400, 90) + Self.fader(46080, 80) + Self.fader(170000, 90))
+        try d.createMarker(named: "Chorus", atTick: 42240)
+        try d.createMarker(named: "Chorus", atTick: 46080)
+        try d.createMarker(named: "Chorus", atTick: 160000)
+        let edit = Self.volume("automation_trim", ["marker": "Chorus", "by": -6])
+        try Self.apply(edit, to: &d)
+        let points = try Self.points(d)
+        #expect(points.map(\.tick) == [38400, 42240, 46080, 153600, 160000, 170000])
+        #expect(points.map(\.value) == [90, 64, 57, 80, 57, 64])
+        Self.refuses(Self.volume("automation_trim", ["marker": "Missing", "by": -6]), d, "no marker")
+        Self.refuses(Self.volume("automation_trim", ["marker": "Chorus", "from_bar": 1, "to_bar": 2, "by": -6]), d, "or a range")
+        Self.refuses(Self.volume("automation_trim", ["from_marker": 5, "by": -6]), d, "needs a name")
+        Self.refuses(Self.volume("automation_trim", ["from_marker": "Chorus", "to_marker": "Verse", "by": -6]), d, "3 markers")
+        try d.createMarker(named: "Bridge", atTick: 42240)
+        Self.refuses(edit, d, "ambiguous markers")
+    }
+
+    @Test("whole plug-in trim preserves fractional positions and its inverse restores exact stored points")
+    func wholePluginTrim() async throws {
+        let id = LogicProjectData.LaneID.parameter(slot: 2, index: 0)
+        var lane = Self.parameter(38400, 0.500000123, slot: 2, number: 0)
+        lane[3] = 128
+        lane += Self.parameter(46080, 0.75, slot: 2, number: 0)
+        let original = try Self.project(lane)
+        let before = try Self.points(original, id)
+        let scale = try original.laneTarget(channel: "Audio 1", parameter: "Threshold", slot: 2).scale
+        let (out, dst) = try await run([["field": "automation_trim", "channel": "Audio 1", "parameter": "Threshold",
+                                         "slot": 2, "by": -5]], Base.FakeLogic(), lanes: lane)
+        #expect(out.success, "\(out.json)")
+        let d = try OfflineProjectEditor.load(dst)
+        let after = try Self.points(d, id)
+        #expect(after.map(\.position) == before.map(\.position))
+        #expect(after.map { scale.shown($0.value) } == before.map { scale.shown($0.value) - 5 })
+        let inverse = try #require(out.json["inverse_edits"] as? [[String: Any]])
+        let restored = dst.deletingLastPathComponent().appendingPathComponent("Restored.logicx")
+        let params: [String: Any] = ["source": dst.path, "destination": restored.path, "edits": inverse]
+        let wire = try JSONSerialization.data(withJSONObject: params)
+        let decoded = try #require(try JSONSerialization.jsonObject(with: wire) as? [String: Any])
+        let request = try OfflineProjectEditor.parse(decoded)
+        let undo = await OfflineProjectEditor.run(request, session: Base.FakeLogic().session())
+        #expect(undo.success, "\(undo.json)")
+        #expect(try Self.points(OfflineProjectEditor.load(restored), id) == before)
+    }
+
+    @Test("two offline track references resolve against the same snapshot and a stale or invalid batch writes nothing")
+    func trimRefs() async throws {
+        typealias Editor = OfflineProjectEditor
+        let dir = try Base.tempDir()
+        let src = try Base.makeProject(in: dir, bytes: Self.projectBytes(lanes: Self.fader(38400, 90)))
+        let dst = dir.appendingPathComponent("Trim.logicx")
+        let project = try #require(Editor.read(path: src.path).json["project"] as? [String: Any])
+        let rows = try #require(project["automation"] as? [[String: Any]])
+        let refs = rows.compactMap { $0["target_ref"] as? String }
+        try #require(Set(refs).count == 2)
+        let edits = refs.map { ref -> [String: Any] in
+            ["field": "automation_trim", "target_ref": ref, "parameter": "volume", "by": -6]
+        }
+        func request(_ source: URL, _ batch: [[String: Any]]) throws -> Editor.Request {
+            try Editor.parse(["source": source.path, "destination": dst.path, "edits": batch])
+        }
+        let logic = Base.FakeLogic()
+        var bad = edits
+        bad[1]["by"] = 9
+        let refused = await Editor.run(try request(src, bad), session: logic.session())
+        #expect(!refused.success && logic.log.isEmpty && !FileManager.default.fileExists(atPath: dst.path))
+        bad[1]["channel"] = "Audio 1"
+        #expect(throws: LogicProjectData.Failure.self) { try request(src, bad) }
+        let out = await Editor.run(try request(src, edits), session: logic.session())
+        #expect(out.success, "\(out.json)")
+        #expect(logic.closedPaths.count == 2)
+        let d = try Editor.load(dst)
+        for label in ["Audio 1", "Inst 1"] {
+            let home = try d.automationHome(channel: label)
+            #expect(d.lanes(of: home).first?.points.map(\.value) == [64])
+        }
+        #expect(throws: LogicProjectData.Failure.self) { try request(dst, edits) }
+    }
+
+    @Test("a single stored unit lost on save prevents State A and the inverse")
+    func trimReadbackMismatch() async throws {
+        let logic = Base.FakeLogic()
+        logic.resave = { bytes in
+            var d = try! LogicProjectData(bytes: bytes)
+            let id = LogicProjectData.LaneID.parameter(slot: 2, index: 0)
+            let p = try! Self.points(d, id)[0]
+            let changed = Point(position: p.position, value: p.value + 1 / LogicProjectData.AutomationFormat.valueUnit)
+            try! d.setLane(channel: "Audio 1", id, [changed])
+            return d.bytes
+        }
+        let (out, _) = try await run([["field": "automation_trim", "channel": "Audio 1", "slot": 2,
+                                       "parameter": "Threshold", "by": -5]], logic,
+                                     lanes: Self.parameter(38400, 0.5, slot: 2, number: 0))
+        #expect(!out.success && out.json["state"] as? String == "C")
+        #expect(out.json["error"] as? String == "readback_mismatch")
+        #expect(out.json["inverse_edits"] == nil)
+    }
+
     @Test("a Compressor's threshold is edited by its name and in dB, between markers")
     func pluginLane() throws {
         let id = LogicProjectData.LaneID.parameter(slot: 2, index: 0)

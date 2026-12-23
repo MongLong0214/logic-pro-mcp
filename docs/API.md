@@ -465,10 +465,25 @@ Common commands: `new`, `open`, `save`, `save_as`, `close`, `bounce`, `is_runnin
 - **While Logic bounces or exports**, or has any dialog open, all three are refused with nothing sent. Closing a project then can crash Logic, and every open project loses its unsaved changes. The answer names what is running; finish or cancel it in Logic, then call again.
 - **State B** means the outcome could not be read: `safe_to_retry` is false and nothing was sent a second time. A command that Logic answered too late counts as sent.
 
-`offline_read` and `offline_edit` work on a closed project file saved by the current Logic. For automation, `offline_read` gives each track's lanes with their `parameter`, `slot`, `unit` and points (`bar`, `tick`, `value`, `raw`). `offline_edit` takes that same unit back, for example `{ "field": "automation_fade", "channel": "Audio 1", "parameter": "volume", "from_bar": 5, "to_bar": 9, "from_value": 0, "to_value": "-inf" }` or `{ "field": "automation_trim", "channel": "Audio 1", "slot": 2, "parameter": "Threshold", "from_marker": "Verse", "to_marker": "Chorus", "by": -3 }`. What it does not do:
+`offline_read` and `offline_edit` work on a closed project file saved by the current Logic. For automation, `offline_read` gives each track's lanes with their `parameter`, `slot`, `unit` and points (`bar`, `tick`, `value`, `raw`). `offline_edit` takes that same unit back, for example `{ "field": "automation_fade", "channel": "Audio 1", "parameter": "volume", "from_bar": 5, "to_bar": 9, "from_value": 0, "to_value": "-inf" }` or `{ "field": "automation_trim", "channel": "Audio 1", "slot": 2, "parameter": "Threshold", "from_marker": "Verse", "to_marker": "Chorus", "by": -3 }`.
+
+For several tracks, put one edit per track in the same `edits` array. Use the `target_ref` from each `project.automation` track row in place of `channel`. These references identify the closed file snapshot and expire when ProjectData changes. Live session references cannot identify a closed file.
+
+```json
+[
+  {"field":"automation_trim","target_ref":"<first ref>","slot":2,"parameter":"Threshold","marker":"Chorus","by":-5},
+  {"field":"automation_trim","target_ref":"<second ref>","slot":2,"parameter":"Threshold","marker":"Chorus","by":-5}
+]
+```
+
+Omit `marker` and both range endpoints to shift every point in place. A single `marker` selects every exact match from its start up to the next marker, excluding that boundary. A final match continues to the end. Each section uses the held value at its boundaries. Explicit endpoints still take unique names or `#N`. Use the reported unit. Gain's Gain parameter has a raw 0–1 scale only, so a dB offset needs further measurement.
+
+After both saves verify a trim-only batch, pass the returned `inverse_edits` as `edits` with the verified output path as `source` and a fresh `destination`. These `automation_set` edits restore the original raw points including `tick_fraction` in 1/65536 ticks.
+
+Limitations
 
 - Automation of a region (Region mode) is read, not edited.
-- Two points alone play as a step: Logic draws a line between them but holds the first value until the second. For a change that glides use `automation_fade`, which writes a point at every fader step (every 1/256 for a plug-in parameter). `automation_trim` does the same on the slopes it touches.
+- Two points alone play as a step: Logic draws a line between them but holds the first value until the second. For a change that glides use `automation_fade`, which writes a point at every fader step (every 1/256 for a plug-in parameter). A trim with explicit range endpoints does the same on the slopes it touches.
 - Volume moves in Logic's own 128 fader steps, so a value is rounded to the nearest one.
 - A fade or trim needs a parameter that moves continuously. A switch or a choice such as mute takes single points.
 - `notes` edits one MIDI region. An alias, a region with a key signature event and one with polyphonic aftertouch are refused.

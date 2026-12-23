@@ -17,6 +17,9 @@ extension LogicProjectData {
         static let volume = 7, pan = 10, mute = 9, solo = 3
         static let flag = 0x4000
         static let valueUnit = Double(1 << 31), faderMax = 127.0
+        static func parameterWord(_ value: Double) -> Int {
+            min(Int((value * valueUnit).rounded()), (1 << 31) - 1)
+        }
         /// Logic's own point at a region's border lies half a tick before it.
         static let edge = 0x8000, tickUnit = 0x10000
     }
@@ -75,7 +78,7 @@ extension LogicProjectData {
         case let .parameter(slot, index):
             (type, number) = (OfflinePlugins.faderPoint + slot, index)
             guard (0...1).contains(p.value) else { throw Failure.outOfRange("a plug-in parameter point is 0 to 1, not \(p.value)") }
-            put32(&head, 8, min(Int((p.value * AutomationFormat.valueUnit).rounded()), (1 << 31) - 1))
+            put32(&head, 8, AutomationFormat.parameterWord(p.value))
         }
         head[0] = UInt8(type & 0xFF); head[1] = UInt8(type >> 8)
         head[AutomationFormat.numberAt] = UInt8(number)
@@ -249,8 +252,19 @@ extension LogicProjectData {
 
     // MARK: - Reading
 
+    /// A closed file has no live session registry. Bind references to the exact ProjectData read.
+    func automationRefs(labels: [Int: String]? = nil) -> [String: String] {
+        let digest = OfflineOrganize.sha256(bytes)
+        var refs: [String: String] = [:]
+        for (object, label) in labels ?? channelLabelsByObject() {
+            refs[label] = "offline_\(digest)_\(object)"
+        }
+        return refs
+    }
+
     func automationSnapshot() -> [[String: Any]] {
         let labels = channelLabelsByObject(), signatures = timeSignatures()
+        let refs = automationRefs(labels: labels)
         let names = Dictionary(trackObjects().map { ($0.objectID, $0.name ?? "") }, uniquingKeysWith: { a, _ in a })
         return automationHomes().compactMap { home in
             let found = lanes(of: home)
@@ -258,6 +272,7 @@ extension LogicProjectData {
             let label = labels[home.object]
             return [
                 "channel": label as Any? ?? NSNull(), "track": names[home.object] as Any? ?? NSNull(),
+                "target_ref": (home.isTrack ? label.flatMap { refs[$0] } : nil) as Any? ?? NSNull(),
                 "track_object": home.object, "source": home.isTrack ? "track" : "region",
                 "lanes": found.map { id, points -> [String: Any] in
                     let t = laneTarget(channel: label, id)
