@@ -181,7 +181,7 @@ struct OperationCatalogTests {
         ],
         .audioAnalyzeSpectrum: ["path", "target_curve"],
         .audioRecommendEQ: ["minimum_level", "path"],
-        .audioRecommendCompressor: ["path"],
+        .audioRecommendCompressor: ["circuit_type", "path"],
         .audioCompareSpectra: ["after_path", "before_path", "comparison_mode", "output_root"],
         .systemListRecentTraces: ["limit"],
         .systemGetTrace: ["trace_id"],

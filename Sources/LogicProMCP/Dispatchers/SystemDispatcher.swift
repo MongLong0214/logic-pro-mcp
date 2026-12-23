@@ -2826,7 +2826,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                                        CHANGELOG v3.0.8 for the selectTrackViaAX limitation on fresh SMF-created tracks.
                   set_automation    -> { index: Int, mode: String } (read/write/touch/latch/trim; independent readback required for State A)
                   set_instrument    -> { index: Int, path: String } OR { index: Int, category: String, preset: String }
-                  list_library      -> { mode?: "ax"|"disk" } — ax reads the visible Library columns; disk lists the factory Library on disk
+                  list_library      -> { mode?: "ax"|"disk" } — ax reads the first 200 rows Logic shows and says how many there are; disk lists the factory Library on disk
                   scan_library      -> {} — lists Logic's Instrument .patch files on disk (user and app bundle); Logic is not touched
                   resolve_path      -> { path: String } — Cache-backed Library lookup
                   scan_plugin_presets -> { submenuOpenDelayMs?: Int } — Focused plugin Setting-menu scan; { mode: "disk", plugin: String } reads .pst files

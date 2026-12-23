@@ -288,17 +288,21 @@ extension OperationRegistry {
             ], required: [["target_ref"], ["ordinal"], ["destination"], ["expected_current"], ["replace_existing"]]),
 
             "mixer.ensure_aux_bus_verified": .init(params: [
-                "confirmed": .enforced(.boolean, .bool(false)), "allow_create_aux": .enforced(.boolean, .bool(false)),
+                "confirmed": .enforced(.boolean, .bool(true)), "allow_create_aux": .enforced(.boolean, .bool(false)),
                 "idempotency_key": .enforced(.string, .string("auxbus_preview")),
-                "confirmed_plan_hash": .enforced(.string, .string("preview_hash")),
+                "confirmed_plan_hash": .enforced(.string, .string(String(repeating: "a", count: 64))),
                 "track": index(), "target_ref": targetRef, "project_ref": projectRef,
-                "via": .enforced(.scalar, .string("send"), allowed: ["send", "output"]),
+                "via": .enforced(.string, .string("send"), allowed: ["send", "output"]),
                 "bus": index(1), "name": .enforced(.string, .string("Reverb")),
                 "level_db": .enforced(.scalar, .string("-6.0")),
                 "output": .enforced(.object, .object(["kind": "stereo_output"])),
-            ], required: [["track", "target_ref"]]),
+            ], required: [["track", "target_ref"]], dependentRequired: [
+                "confirmed": ["confirmed_plan_hash", "idempotency_key"],
+                "confirmed_plan_hash": ["confirmed", "idempotency_key"],
+                "idempotency_key": ["confirmed", "confirmed_plan_hash"],
+            ]),
             "mixer.remove_aux_bus_verified": .init(params: [
-                "receipt": .enforced(.string, .string("auxbus_lpm_contract_967")), "confirmed": .enforced(.boolean, .bool(false)),
+                "receipt": .enforced(.string, .string("auxbus_lpm_contract_967")), "confirmed": .enforced(.boolean, .bool(true)),
             ], required: [["receipt"]]),
             "mixer.get_side_chain_verified": .init(params: [
                 "track": index(), "target_ref": targetRef, "project_ref": projectRef,

@@ -9,12 +9,34 @@ extension AccessibilityChannel {
     static let libraryListPanelUnavailableHint =
         "An exact open Library panel with readable inventory was not established; library.list terminated without reading another browser."
 
+    static let libraryListLimit = 200
+
     static let pluginWindowUnavailableHint =
         "No focused plugin window with a Setting dropdown was available; plugin.scan_presets terminated without scanning."
 
+    /// A list only reads: a pane it opened is closed again, and the keyboard focus Logic gives the patch table goes back.
     static func listLibrary(
         runtime: AXLogicProElements.Runtime = .production,
         activate: @escaping @Sendable () -> Bool = { true }
+    ) async -> ChannelResult {
+        let origin = markerListOrigin(runtime: runtime, listWasOpen: true)
+        let closedBox = paneBox(.library, runtime: runtime).flatMap { isOn($0, runtime: runtime) == false ? $0 : nil }
+        let result = await readLibraryList(runtime: runtime, activate: activate)
+        var facts: [String: Any] = [:]
+        if let closedBox, isOn(closedBox, runtime: runtime) == true,
+           reachPane(closedBox, to: false, runtime: runtime)?.reached != true {
+            facts["panel_left_open"] = true
+        }
+        if let origin, let before = origin.focusedElement, !restoreFocus(origin, runtime: runtime) {
+            facts["focus_restored"] = false
+            if isInTracksArea(before, runtime), focusTracksArea(runtime) != nil { facts["focus_returned_to"] = "tracks_area" }
+        }
+        return facts.isEmpty ? result : annotate(result, with: facts)
+    }
+
+    private static func readLibraryList(
+        runtime: AXLogicProElements.Runtime,
+        activate: @escaping @Sendable () -> Bool
     ) async -> ChannelResult {
         func patchBrowser() -> PatchBrowser? {
             AXLogicProElements.mainWindow(runtime: runtime).flatMap { PatchBrowser(in: $0, runtime: runtime.ax) }
@@ -35,9 +57,26 @@ extension AccessibilityChannel {
 
         let panelOpen = browser != nil || LibraryAccessor.isLibraryPanelOpen(runtime: runtime)
         let inventory: LibraryAccessor.Inventory?
+        var missing: [String: Any] = [:]
         if let browser {
             // Logic 13 exposes a flat results table without folder names. Never select a row to list it.
-            let names = browser.rows.compactMap { browser.name(of: $0) }
+            // It fills after the pane opens (49 rows, a moment later 5831): read it once its size has held.
+            let hold: Duration = panelOpenAttempted ? .milliseconds(600) : .milliseconds(200)
+            let end = ContinuousClock.now + .seconds(5)
+            var rows = browser.rows, since = ContinuousClock.now, held = false
+            while !held, ContinuousClock.now < end, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                let now = browser.rows
+                if now.count != rows.count { since = ContinuousClock.now }
+                rows = now
+                held = !rows.isEmpty && ContinuousClock.now - since >= hold
+            }
+            // A name costs Logic 8 ms: all 5831 took 48 s.
+            let names = rows.prefix(libraryListLimit).compactMap { browser.name(of: $0) }
+            if !held || names.count < rows.count {
+                missing = ["complete": false, "rows_shown": rows.count, "names_read": names.count,
+                           "hint": "These are the first rows of Logic's Browser. scan_library lists every patch file."]
+            }
             let group = AXLocalePolicy.browserMenuItem.canonical
             inventory = names.isEmpty ? nil : LibraryAccessor.Inventory(
                 categories: [group], presetsByCategory: [group: names], currentCategory: nil, currentPreset: nil)
@@ -72,7 +111,7 @@ extension AccessibilityChannel {
             guard let json = String(data: data, encoding: .utf8) else {
                 return .error("Failed to serialize library inventory")
             }
-            return .success(json)
+            return missing.isEmpty ? .success(json) : annotate(.success(json), with: missing)
         } catch {
             return .error("JSON encode failed: \(error)")
         }
