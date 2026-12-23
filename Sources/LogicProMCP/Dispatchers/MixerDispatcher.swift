@@ -138,7 +138,7 @@ struct MixerDispatcher: OperationTraceDispatching {
             guard params["confirmed_plan_hash"] == nil, params["idempotency_key"] == nil else {
                 return toolInvalidParamsResult("Approval requires confirmed:true.")
             }
-            return await AuxBus.$execution.withValue(.init(session: await journal?.auxSession, request: request)) { await dispatch() }
+            return await AuxBus.$execution.withValue(.init(session: await journal?.auxSession, request: request, journal: journal)) { await dispatch() }
         }
         guard let journal else { return toolInvalidParamsResult("Aux writes require the session saga journal.") }
         let receipt = params["receipt"]?.stringValue ?? ""

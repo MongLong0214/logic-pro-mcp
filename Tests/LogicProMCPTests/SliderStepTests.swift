@@ -252,6 +252,19 @@ struct SliderStepTests {
         #expect(knob.highestIndex == zero)
     }
 
+    @Test func aStuckSendAtSilenceReportsTheFailedDirection() {
+        let knob = SliderModel(SliderModel.send, at: 0)
+        knob.stuckAfter = 0
+        var reason: String?
+        let result = AccessibilityChannel.stepSlider(knob.element, runtime: knob.runtime,
+            isCurrent: { true }, sendTarget: -12, onStop: { reason = $0 },
+            distance: { AccessibilityChannel.levelDistance(from: $0.text, to: -12) },
+            wait: {}, polls: 2)
+        guard case .stopped = result else { Issue.record("stuck send accepted"); return }
+        #expect(reason == "ascending_movement_timeout")
+        #expect(knob.moves == 1)
+    }
+
     @Test func aDriftingInitialMatchNeverAuthorizesAMove() {
         let knob = SliderModel(["-12.1", "-12.0"], at: 1)
         let result = AccessibilityChannel.stepSlider(knob.element, runtime: knob.runtime, isCurrent: { true },

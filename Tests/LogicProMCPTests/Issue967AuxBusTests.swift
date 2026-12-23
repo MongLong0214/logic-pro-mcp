@@ -29,6 +29,12 @@ private final class FakeMixer: @unchecked Sendable {
     var tracks: [String] { didSet { drawTracks() } }
     /// What the press of a menu leaf leaves undone.
     var rebuildOnWrite = true
+    var redrawOnViewChange = false
+    var replaceKnobAfterFirstMove = false
+    var levelTexts = FakeMixer.levels
+    private var mixerReads = 0
+    private(set) var readsAtMoves: [Int] = []
+
     var exposeOwnerIDs = false
     var extraPadding = 0 { didSet { draw() } }
     var changePeerOnDelete = false
@@ -94,7 +100,10 @@ private final class FakeMixer: @unchecked Sendable {
         for label in ["단일", "트랙", "모두"] {
             let radio = make(kAXRadioButtonRole as String, label)
             modes[label] = radio
-            actions[b.elementID(radio)] = { [unowned self] _ in mode = label }
+            actions[b.elementID(radio)] = { [unowned self] _ in
+                mode = label
+                if redrawOnViewChange { redraw() }
+            }
         }
         for label in ["오디오", "악기", "Aux", "버스", "입력", "출력", "마스터/VCA", "MIDI"] {
             let box = make(kAXCheckBoxRole as String, label)
@@ -228,7 +237,7 @@ private final class FakeMixer: @unchecked Sendable {
                     on(list) { [unowned self] _ in openRoute(index, send: number) }
                     let knob = make(kAXSliderRole as String, "센드 노브")
                     b.setAttribute(knob, kAXHelpAttribute as String, "센드 레벨 노브. 설정합니다.")
-                    b.setAttribute(knob, kAXMinValueAttribute as String, 0.0); b.setAttribute(knob, kAXMaxValueAttribute as String, Double(FakeMixer.levels.count - 1))
+                    b.setAttribute(knob, kAXMinValueAttribute as String, 0.0); b.setAttribute(knob, kAXMaxValueAttribute as String, Double(levelTexts.count - 1))
                     setLevel(knob, send.level)
                     levelOf[b.elementID(knob)] = (index, number)
                     children.append(group); knobs.append(knob)
@@ -249,13 +258,13 @@ private final class FakeMixer: @unchecked Sendable {
             b.setChildren(item, children)
             return item
         }
-        b.setChildren(area, elements)
+        b.setChildren(area, redrawOnViewChange && mode == "트랙" ? Array(elements.dropFirst()) : elements)
         b.setAttribute(area, kAXSelectedChildrenAttribute as String, [AXUIElement]())
     }
     private var levelOf: [Int: (Int, Int)] = [:]
     private func setLevel(_ knob: AXUIElement, _ level: Int) {
         b.setAttribute(knob, kAXValueAttribute as String, Double(level))
-        b.setAttribute(knob, kAXValueDescriptionAttribute as String, FakeMixer.levels[level])
+        b.setAttribute(knob, kAXValueDescriptionAttribute as String, levelTexts[level])
     }
 
     private func openRoute(_ index: Int, send: Int?) {
@@ -360,12 +369,20 @@ private final class FakeMixer: @unchecked Sendable {
             guard unreadableFilterMark, key == "AXMenuItemMarkChar",
                   b.attributeValue(element, kAXTitleAttribute as String) as? String == "Aux" else { return nil }
             return .failure(.init(raw: AXError.cannotComplete.rawValue))
+        }, childrenHandler: { [self] element in
+            if CFEqual(element, area) { mixerReads += 1 }
+            return nil
+        }, childrenResultHandler: { [self] element in
+            if CFEqual(element, area) { mixerReads += 1 }
+            return nil
         }, setAttributeHandler: { [self] element, attribute, value in
             if let (strip, send) = levelOf[b.elementID(element)], attribute == kAXValueAttribute as String {
                 let old = strips[strip].sends[send].level, goal = (value as? NSNumber)?.doubleValue ?? 0
                 let new = Double(old) < goal ? old + 1 : (Double(old) > goal ? old - 1 : old)
                 quietly { strips[strip].sends[send].level = new }
+                readsAtMoves.append(mixerReads)
                 setLevel(element, new)
+                if replaceKnobAfterFirstMove && readsAtMoves.count == 1 { draw() }
                 return true
             }
             if attribute == kAXFocusedAttribute as String {
@@ -444,6 +461,34 @@ struct Issue967AuxBusTests {
     private func remove(_ f: FakeMixer, _ kept: SagaJournal, _ made: [String: Any]) async throws -> [String: Any] {
         let id = try #require(made["receipt"] as? String)
         return try await request(f, kept, ["receipt": .string(id), "confirmed": .bool(true)], removing: true)
+    }
+
+    @Test(arguments: ["unchanged", "source", "hidden_peer"])
+    func physicalReferenceSurvivesOurTwoViewChangesOnlyWithTheSameContent(_ change: String) async throws {
+        let changed = change != "unchanged"
+        let f = FakeMixer(), journal = SagaJournal()
+        f.mode = "트랙"
+        f.redrawOnViewChange = true
+        f.redraw()
+        let strip = try #require(f.b.makeAXRuntime().children(f.area).first)
+        let owner = AXMixerStripBinding.Binding(window: f.window, mixer: f.area, strip: strip,
+                                                document: "file:///tmp/Aux.logicx")
+        let args: [String: Value] = ["target_ref": .string("mix_test")]
+        let preview = try await AXMixerStripBinding.$current.withValue(owner) {
+            try await request(f, journal, args)
+        }
+        #expect(preview["mixer_strip_index"] as? Int == 1, "\(preview)")
+        #expect(f.mode == "트랙")
+        #expect(owner.currentIndex(runtime: f.runtime) == nil)
+        if changed { f.strips[change == "source" ? 1 : 0].name = "Other" }
+        let approved = try approve(preview, args)
+        let result = try await AXMixerStripBinding.$current.withValue(owner) {
+            try await request(f, journal, approved)
+        }
+        #expect(result["state"] as? String == (changed ? "C" : "A"), "\(result)")
+        #expect(f.strips[0].sends.isEmpty)
+        #expect(f.strips[1].sends.count == (changed ? 0 : 1))
+        #expect(f.mode == "트랙")
     }
 
     @Test func previewAndApprovalAreBoundToTheExactNamespace() async throws {
@@ -717,6 +762,28 @@ struct Issue967AuxBusTests {
         #expect(result["changed_since"] as? [String] == ["output"])
         let writeAttempted = try #require(result["write_attempted"] as? Bool)
         #expect(!writeAttempted)
+    }
+
+    @Test(arguments: [false, true])
+    func clusteredLevelStepsStayLocalAndStopOnKnobReplacement(_ replace: Bool) async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.levelTexts = SliderModel.send
+        f.replaceKnobAfterFirstMove = replace
+        let first = try #require(f.levelTexts.firstIndex(of: "-6.0"))
+        let target = try #require(f.levelTexts.firstIndex(of: "-12.0"))
+        f.strips[1].sends = [.init(label: "버스 1", level: first)]
+        let result = try await ensure(f, journal, ["track": "1", "bus": "2", "level_db": "-12.0"])
+        if replace {
+            #expect(result["state"] as? String == "B")
+            #expect(result["level_stop"] as? String == "knob_replaced_or_moved")
+            #expect(f.readsAtMoves.count == 1)
+        } else {
+            #expect(result["state"] as? String == "A", "\(result)")
+            #expect(f.strips[1].sends.map(\.level) == [target, first])
+            #expect(f.readsAtMoves.count == target)
+            #expect((f.readsAtMoves.first ?? 0) > 0)
+            #expect(Set(f.readsAtMoves).count == 1)
+        }
     }
 
     @Test func secondSendMovesAnOccupiedPeerAndRemovalUsesFreshOrdinals() async throws {

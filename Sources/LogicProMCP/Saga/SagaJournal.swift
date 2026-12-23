@@ -172,6 +172,21 @@ actor SagaJournal {
 
     private(set) var auxSession = UUID()
 
+    // Returning from All can retire the very mix_ element used for preview.
+    // Bound these read-only witnesses independently of write claims and replay.
+    private var auxPreviews: [(key: String, proof: AuxBus.ReferencePreview)] = []
+
+    func rememberAuxPreview(_ proof: AuxBus.ReferencePreview, key: String, session: UUID) {
+        guard session == auxSession else { return }
+        if auxPreviews.count >= min(maxRecords, 16) { auxPreviews.removeFirst() }
+        auxPreviews.append((key, proof))
+    }
+
+    func auxPreview(for claim: Claim) -> AuxBus.ReferencePreview? {
+        guard owns(claim), let i = auxPreviews.firstIndex(where: { $0.key == claim.idempotencyKey }) else { return nil }
+        return auxPreviews.remove(at: i).proof
+    }
+
     func owns(_ claim: Claim) -> Bool {
         guard let entry = entries[claim.idempotencyKey] else { return false }
         return entry.claim == claim && entry.record == .inProgress
@@ -472,6 +487,7 @@ actor SagaJournal {
 
     func clear() {
         auxSession = UUID()
+        auxPreviews.removeAll()
         generation &+= 1
         entries.removeAll(keepingCapacity: true)
         idempotencySet.removeAll(keepingCapacity: true)

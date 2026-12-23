@@ -44,6 +44,13 @@ extension AuxBus {
         }
     }
 
+    struct ReferencePreview: Sendable {
+        let owner: AXMixerStripBinding.Binding
+        let visible: Drawing
+        let index: Int
+        let all: Drawing
+    }
+
     struct Receipt: @unchecked Sendable, Equatable {
         let id: String
         let document: String
@@ -205,6 +212,40 @@ extension AccessibilityChannel {
             return refuse(.unsupportedState, "Logic is playing or recording, or its transport did not read. Nothing was changed.")
         }
 
+        // Resolve in the caller's view. Switching to All can replace both the
+        // area and its children, and restoring the view can do it again.
+        func staleReference(_ why: String) -> ChannelResult {
+            refuse(.staleTargetReference, "The referenced Mixer strip could not be proved. Inspect the current Mixer and preview again.",
+                   ["strip_unproved_reason": why, "mixer_view_restored": true])
+        }
+        let reference = AXMixerStripBinding.current
+        var visible: AuxBus.Drawing?
+        var visibleIndex: Int?
+        var preview: AuxBus.ReferencePreview?
+        if let reference {
+            if let execution = AuxBus.execution, let claim = execution.claim {
+                guard let proof = await execution.journal?.auxPreview(for: claim),
+                      proof.owner.matches(reference) else { return staleReference("strip_preview_unavailable") }
+                preview = proof
+            }
+            guard document(of: reference.window, runtime: runtime)?.utf8.elementsEqual(reference.document.utf8) == true,
+                  case .found(let area) = AXMixerStripBinding.currentMixerLookup(in: reference.window, runtime: runtime),
+                  let view = auxDrawing(runtime: ax, strips: {
+                      AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: area, runtime: ax)?.strips
+                  }) else { return staleReference("strip_view_unreadable") }
+            if let preview {
+                guard view.routes == preview.visible.routes, view.follows(preview.visible) else {
+                    return staleReference("strip_view_changed")
+                }
+                visibleIndex = preview.index
+            } else {
+                guard let index = reference.currentIndex(runtime: runtime), CFEqual(reference.mixer, area),
+                      view.elements.indices.contains(index), CFEqual(view.elements[index], reference.strip)
+                else { return staleReference("strip_reference_not_current") }
+                visibleIndex = index
+            }
+            visible = view
+        }
         let beforePopups: AXUIElement? = AXLogicProElements.appRoot(runtime: runtime).flatMap {
             AXHelpers.getAttribute($0, kAXFocusedUIElementAttribute as String, runtime: ax)
         }
@@ -213,14 +254,38 @@ extension AccessibilityChannel {
         }, body: connect)
 
         func connect(_ whole: WholeMixer) async -> ChannelResult {
-            var unproved = ""
             guard let project = document(of: whole.window, runtime: runtime),
-                  let elements = whole.strips(runtime: ax), let before = whole.routing(runtime: ax), elements.count == before.count,
-                  let (source, strip) = AXPluginTrackBinding.requestedStrip(
+                  let elements = whole.strips(runtime: ax), let before = whole.routing(runtime: ax), elements.count == before.count
+            else { return refuse(.readbackUnavailable, "The Mixer or document did not read.") }
+            let original = AuxBus.Drawing(elements: elements, routes: before)
+            let source: Int
+            if let reference, let visible, let visibleIndex {
+                guard CFEqual(whole.window, reference.window), project.utf8.elementsEqual(reference.document.utf8),
+                      let full = auxDrawing(whole, runtime: ax), full.routes == before, original.held(in: whole, runtime: ax)
+                else { return staleReference("all_view_unreadable") }
+                // All may interleave hidden strips. Every visible strip must
+                // occur uniquely, in order, with no surviving element moved.
+                var mapped: [Int] = []
+                for i in visible.routes.indices {
+                    guard let j = before.firstIndex(of: visible.routes[i]), j > (mapped.last ?? -1),
+                          !elements.indices.contains(where: { $0 != j && CFEqual(elements[$0], visible.elements[i]) })
+                    else { return staleReference("strip_view_mapping") }
+                    mapped.append(j)
+                }
+                if let preview, before != preview.all.routes || !original.follows(preview.all) {
+                    return staleReference("approved_mixer_changed")
+                }
+                source = mapped[visibleIndex]
+            } else {
+                var unproved = ""
+                guard let requested = AXPluginTrackBinding.requestedStrip(
                     track: track ?? -1, mixer: whole.mixer, runtime: runtime, onRefusal: { unproved = $0 }),
-                  before.indices.contains(source), CFEqual(elements[source], strip) else {
-                return refuse(.elementNotFound, AXPluginTrackBinding.unprovedStripHint, ["strip_unproved_reason": unproved])
+                      before.indices.contains(requested.index), CFEqual(elements[requested.index], requested.strip) else {
+                    return refuse(.elementNotFound, AXPluginTrackBinding.unprovedStripHint, ["strip_unproved_reason": unproved])
+                }
+                source = requested.index
             }
+            let strip = elements[source]
             extras["mixer_strip_index"] = source
             guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
                   let execution = AuxBus.execution, let session = execution.session,
@@ -229,7 +294,6 @@ extension AccessibilityChannel {
             }
             let headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
             guard headers.count == tracks.count else { return refuse(.staleSnapshot, "The Arrange headers changed.") }
-            let original = AuxBus.Drawing(elements: elements, routes: before)
             extras["idempotency_key"] = execution.key
 
             func current() -> Bool {
@@ -341,11 +405,11 @@ extension AccessibilityChannel {
                   original.held(in: whole, runtime: ax) else {
                 return await leave(.readbackUnavailable, "The ordered Mixer population is ambiguous, incomplete or changed.")
             }
-            // Padding is presentation. Actual changes to any occupied peer or
-            // the approved AX population still require a new preview.
+            // For mix_ the journal checks both populations across the view
+            // redraw. Hash ordered content, since strip handles can all expire.
             let evidence = [session.uuidString, execution.key, execution.request, project, String(CFHash(whole.window)),
                             String(source), String(bus), String(reflecting: headers.map { CFHash($0) }),
-                            String(reflecting: elements.map { CFHash($0) }),
+                            reference == nil ? String(reflecting: elements.map { CFHash($0) }) : "verified_mix_reference",
                             String(reflecting: before.map(\.content)), String(reflecting: tracks.sorted { $0.key < $1.key }),
                             String(reflecting: offered)]
             guard let encoded = try? JSONEncoder().encode(evidence) else {
@@ -360,6 +424,11 @@ extension AccessibilityChannel {
                 extras["menu_closed"] = closed
                 guard closed, unchanged() else {
                     return refuse(.staleSnapshot, "The source menu did not close or the Mixer changed. Preview again.")
+                }
+                if let reference, let visible, let visibleIndex {
+                    await execution.journal?.rememberAuxPreview(
+                        .init(owner: reference, visible: visible, index: visibleIndex, all: original),
+                        key: execution.key, session: session)
                 }
                 extras["confirmed_plan_hash"] = digest
                 extras["outcome"] = "preview"
@@ -486,18 +555,42 @@ extension AccessibilityChannel {
             if let level, via == .send {
                 if await journal.owns(claim), current(), drawing.held(in: whole, runtime: ax),
                    let knob = newSendKnob(in: linked, before: knobsBefore, runtime: ax) {
+                    // Keep the same physical knob even when the two levels
+                    // coincide. Re-solving a cluster mid-move is ambiguous.
+                    let children = AXHelpers.getChildren(linked, runtime: ax)
+                    let position = children.firstIndex { CFEqual($0, knob) }
+                    let peers = sendKnobs(of: linked, runtime: ax).filter { !CFEqual($0.knob, knob) }
+                    let peerPositions = peers.compactMap { peer in children.firstIndex { CFEqual($0, peer.knob) } }
+                    var stop: String?
+                    var moves = 0
                     func knobHeld() -> Bool {
-                        guard current(), drawing.held(in: whole, runtime: ax) else { return false }
-                        let live = sendKnobs(of: linked, runtime: ax)
-                        return live.contains { CFEqual($0.knob, knob) }
-                            && live.filter { !CFEqual($0.knob, knob) }.map(\.level) == knobsBefore
+                        do { try SessionPopulationObservation.requireOwnedAcquisition() }
+                        catch { stop = "session_" + String(describing: error); return false }
+                        guard let position, let parent: AXUIElement = AXHelpers.getAttribute(knob, kAXParentAttribute as String, runtime: ax),
+                              CFEqual(parent, linked) else { stop = "knob_detached"; return false }
+                        let live = AXHelpers.getChildren(linked, runtime: ax)
+                        guard live.indices.contains(position), CFEqual(live[position], knob)
+                        else { stop = "knob_replaced_or_moved"; return false }
+                        guard peerPositions.count == peers.count,
+                              zip(peerPositions, peers).allSatisfy({ live.indices.contains($0) && CFEqual(live[$0], $1.knob) }),
+                              peers.map({ AXValueExtractors.extractSliderValue($0.knob, runtime: ax) }) == knobsBefore
+                        else { stop = "peer_knob_changed"; return false }
+                        return true
                     }
                     let result = stepSlider(knob, runtime: ax, isCurrent: knobHeld, sendTarget: level,
+                                            onStop: { stop = stop ?? $0 }, willMove: { moves += 1 },
                                             distance: { levelDistance(from: $0.text, to: level) })
-                    guard case .reached(let reading) = result, knobHeld(),
+                    let held = await journal.owns(claim) && current() && drawing.held(in: whole, runtime: ax)
+                    guard case .reached(let reading) = result, held, knobHeld(),
+                          sendKnobs(of: linked, runtime: ax).filter({ !CFEqual($0.knob, knob) }).map(\.level) == knobsBefore,
                           AXValueExtractors.extractSliderValue(knob, runtime: ax) == reading.raw,
                           AXValueExtractors.extractValueDescription(knob, runtime: ax) == reading.text else {
                         extras["not_done"] = ["level_db"]
+                        extras["level_stop"] = stop ?? (!held ? "ownership_after_steps" :
+                            (result.neighbours == nil ? "level_readback" : "between_steps"))
+                        extras["level_moves"] = moves
+                        extras["level_last_raw"] = AXValueExtractors.extractSliderValue(knob, runtime: ax)
+                        extras["level_last_text"] = AXValueExtractors.extractValueDescription(knob, runtime: ax)
                         extras["neighbouring_levels"] = result.neighbours
                         let steps = result.neighbours.map { " Observed " + $0.joined(separator: " and ") + " dB." } ?? ""
                         return unsure(.readbackMismatch, "The new send did not hold at " + levelText(level) + " dB." + steps)
@@ -516,6 +609,7 @@ extension AccessibilityChannel {
                           AXValueExtractors.extractValueDescription(knob, runtime: ax) == reading.text,
                           clustered || (adjusted.groups[index].levelRaw == reading.raw && adjusted.groups[index].levelDescription == reading.text) else {
                         extras["not_done"] = ["level_db"]
+                        extras["level_stop"] = stop ?? "strip_readback"
                         return unsure(.readbackMismatch, "The new send level changed on the strip readback.")
                     }
                     adjusted.groups[index].levelRaw = prior.groups[index].levelRaw
@@ -525,7 +619,7 @@ extension AccessibilityChannel {
                     }
                     expectedSource = updated
                     extras["send_level_db"] = reading.text.flatMap(Self.level).map(levelText) ?? NSNull()
-                } else { missed.append("level_db") }
+                } else { extras["level_stop"] = "knob_unproved"; missed.append("level_db") }
             }
 
             // Advance the baseline only across the one write just made. In particular a
