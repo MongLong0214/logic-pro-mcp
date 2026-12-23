@@ -3,6 +3,39 @@ import MCP
 import Testing
 @testable import LogicProMCP
 
+/// Owns one fresh name. Callers cannot pass a removal target or derive one from a child.
+struct TestScratch: Sendable {
+    let url: URL
+
+    init(_ prefix: String, suffix: String = "") {
+        let name = prefix + UUID().uuidString + suffix
+        precondition(!name.contains("/"))
+        url = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(name)
+    }
+
+    static func directory(_ prefix: String, suffix: String = "") throws -> TestScratch {
+        let item = TestScratch(prefix, suffix: suffix)
+        try FileManager.default.createDirectory(at: item.url, withIntermediateDirectories: false)
+        return item
+    }
+
+    static func isSafe(_ url: URL) -> Bool {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        let target = url.resolvingSymlinksInPath().standardizedFileURL
+        return url.isFileURL && target.path != "/"
+            && target.path != fm.homeDirectoryForCurrentUser.resolvingSymlinksInPath().standardizedFileURL.path
+            && target.pathComponents.count == root.count + 1
+            && target.pathComponents.starts(with: root)
+            && target.path == url.standardizedFileURL.path
+    }
+
+    func remove() {
+        guard Self.isSafe(url) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
 /// #1906 phase 3: the offline project editor, against a synthetic record stream laid out as
 /// Logic's own saves are (no Logic-authored bytes are redistributed here).
 @Suite("Issue1906 offline project editor")
@@ -113,31 +146,41 @@ struct Issue1906OfflineEditorTests {
         return bundle
     }
 
-    /// The one folder this test process writes under. It is removed when the process exits; a run
-    /// that crashes leaves this folder and nothing else.
-    private static let tempRoot = FileManager.default.temporaryDirectory
-        .appendingPathComponent("lpm-1906-\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString)")
-    /// 0 once the removal is registered: nothing hands out a path under the root before it is.
-    private static let tempRootRemoval: Int32 = atexit { _ = try? FileManager.default.removeItem(at: Issue1906OfflineEditorTests.tempRoot) }
-
-    static func tempPath(_ name: String) -> URL {
-        precondition(tempRootRemoval == 0, "the temporary root is not registered for removal")
-        try? FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
-        return tempRoot.appendingPathComponent(name)
+    static func tempDir() throws -> (URL, TestScratch) {
+        let scratch = try TestScratch.directory("lpm-1906-\(getpid())-")
+        return (scratch.url, scratch)
     }
 
-    @Test("everything these suites write is under one folder that is removed when the process exits")
-    func temporaryFilesShareOneRemovedRoot() throws {
-        let paths = [try Self.tempDir(), try Self.tempDir(), FakeLogic().ledger]
-        #expect(Set(paths).count == 3)
-        #expect(paths.allSatisfy { $0.deletingLastPathComponent().path == Self.tempRoot.path })
-        #expect(Self.tempRootRemoval == 0)
+    @Test("Scratch cleanup rejects shared roots and paths outside the temporary directory")
+    func cleanupBoundary() throws {
+        let fm = FileManager.default
+        let (_, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
+        #expect(TestScratch.isSafe(scratch.url))
+        #expect(!TestScratch.isSafe(fm.temporaryDirectory))
+        #expect(!TestScratch.isSafe(fm.homeDirectoryForCurrentUser))
+        #expect(!TestScratch.isSafe(URL(fileURLWithPath: "/")))
+        #expect(!TestScratch.isSafe(URL(fileURLWithPath: "/etc/hosts")))
+        let link = scratch.url.appendingPathComponent("outside")
+        try fm.createSymbolicLink(at: link, withDestinationURL: fm.homeDirectoryForCurrentUser)
+        #expect(!TestScratch.isSafe(link))
     }
 
-    static func tempDir() throws -> URL {
-        let d = tempPath(UUID().uuidString)
-        try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        return d
+    @Test("A failed edit releases its scratch directory and ledger")
+    func temporaryFilesAreRemovedOnFailure() throws {
+        struct Failure: Error {}
+        var paths: [URL] = []
+        func edit() throws {
+            let (directory, scratch) = try Self.tempDir()
+            defer { scratch.remove() }
+            let logic = FakeLogic()
+            paths = [directory, logic.ledger]
+            try withExtendedLifetime(logic) { try Data([1]).write(to: logic.ledger) }
+            throw Failure()
+        }
+        do { try edit() } catch is Failure {}
+        #expect(paths.count == 2)
+        #expect(paths.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
     }
 
     // MARK: - Reading and editing bytes
@@ -273,7 +316,9 @@ struct Issue1906OfflineEditorTests {
         var busy: String?
         var closedPaths: [String] = []
         var frontNeverArrives = false
-        let ledger = Issue1906OfflineEditorTests.tempPath("ledger-\(UUID().uuidString).txt")
+        private let ledgerFile = TestScratch("lpm-1906-ledger-", suffix: ".txt")
+        var ledger: URL { ledgerFile.url }
+        deinit { ledgerFile.remove() }
 
         func session() -> OfflineProjectEditor.Session {
             .init(
@@ -306,7 +351,8 @@ struct Issue1906OfflineEditorTests {
 
     @Test("an edit goes to a new copy and is reported only after two Logic round trips")
     func copyRoundTrip() async throws {
-        let dir = try Self.tempDir()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
         let src = try Self.makeProject(in: dir)
         let dst = dir.appendingPathComponent("Edited.logicx")
         let logic = FakeLogic()
@@ -328,7 +374,8 @@ struct Issue1906OfflineEditorTests {
 
     @Test("a value Logic's save changes fails verification")
     func resaveMismatch() async throws {
-        let dir = try Self.tempDir()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
         let src = try Self.makeProject(in: dir)
         let logic = FakeLogic()
         logic.resave = { bytes in   // Logic springs the pan back to centre
@@ -346,7 +393,8 @@ struct Issue1906OfflineEditorTests {
 
     @Test("a live tempo that does not match fails before Logic saves")
     func liveTempoMismatch() async throws {
-        let dir = try Self.tempDir()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
         let src = try Self.makeProject(in: dir)
         let logic = FakeLogic()
         logic.tempo = 96
@@ -358,7 +406,8 @@ struct Issue1906OfflineEditorTests {
 
     @Test("an owned project that fails verification is restored from its backup")
     func ownedRestore() async throws {
-        let dir = try Self.tempDir()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
         let src = try Self.makeProject(in: dir)
         let logic = FakeLogic()
         OfflineProjectEditor.recordOwned(src, ledger: logic.ledger)
@@ -373,7 +422,8 @@ struct Issue1906OfflineEditorTests {
 
     @Test("nothing is written while Logic has a document open, onto an existing path, or for another format")
     func writeRefusals() async throws {
-        let dir = try Self.tempDir()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
         let src = try Self.makeProject(in: dir)
         let logic = FakeLogic()
         logic.open = ["/Users/someone/Song.logicx"]
@@ -392,8 +442,7 @@ struct Issue1906OfflineEditorTests {
         #expect(!out.success && !FileManager.default.fileExists(atPath: dst.path) && logic.log.isEmpty)
     }
 
-    private func ownedProject() throws -> (URL, FakeLogic) {
-        let dir = try Self.tempDir()
+    private func ownedProject(in dir: URL) throws -> (URL, FakeLogic) {
         let src = try Self.makeProject(in: dir)
         let logic = FakeLogic()
         OfflineProjectEditor.recordOwned(src, ledger: logic.ledger)
@@ -402,7 +451,9 @@ struct Issue1906OfflineEditorTests {
 
     @Test("save fails and the document cannot be closed: nothing is restored under an open document")
     func noRestoreUnderOpenDocument() async throws {
-        let (src, logic) = try ownedProject()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
+        let (src, logic) = try ownedProject(in: dir)
         logic.saveFails = true
         logic.closeFails = true
         let out = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 5)]), session: logic.session())
@@ -415,7 +466,9 @@ struct Issue1906OfflineEditorTests {
 
     @Test("save fails, the document closes unsaved and is proven closed, then the backup is restored")
     func saveFailureClosesThenRestores() async throws {
-        let (src, logic) = try ownedProject()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
+        let (src, logic) = try ownedProject(in: dir)
         logic.saveFails = true
         let out = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 5)]), session: logic.session())
         #expect(!out.success)
@@ -430,7 +483,9 @@ struct Issue1906OfflineEditorTests {
 
     @Test("close fails after a good save: reported as left open, no restore")
     func closeFailure() async throws {
-        let (src, logic) = try ownedProject()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
+        let (src, logic) = try ownedProject(in: dir)
         logic.closeFails = true
         let out = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 5)]), session: logic.session())
         #expect(out.json["error"] as? String == "document_left_open")
@@ -439,7 +494,9 @@ struct Issue1906OfflineEditorTests {
 
     @Test("the front document never arrives: the open document is closed before restoring")
     func frontTimeout() async throws {
-        let (src, logic) = try ownedProject()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
+        let (src, logic) = try ownedProject(in: dir)
         logic.frontNeverArrives = true
         let out = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 5)]), session: logic.session())
         // It is closed by its own path, whatever is in front, and then restored.
@@ -451,7 +508,9 @@ struct Issue1906OfflineEditorTests {
     @Test("Logic bounces or has a dialog open: the document stays open, nothing is restored, and the answer says why",
           arguments: [false, true])
     func busyLogicKeepsTheDocumentOpen(saveFails: Bool) async throws {
-        let (src, logic) = try ownedProject()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
+        let (src, logic) = try ownedProject(in: dir)
         logic.saveFails = saveFails
         logic.busy = "Logic is working (\"Bouncing\"). Wait until it has finished, or cancel it in Logic."
         let out = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 5)]), session: logic.session())
@@ -463,7 +522,9 @@ struct Issue1906OfflineEditorTests {
 
     @Test("only the edited document is closed, although another one comes to the front")
     func closesOnlyItsOwnDocument() async throws {
-        let (src, logic) = try ownedProject()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
+        let (src, logic) = try ownedProject(in: dir)
         logic.resave = { bytes in   // someone opens another project while ours is being saved
             logic.open = [src.path]
             logic.front = "/Users/someone/Song.logicx"
@@ -478,7 +539,8 @@ struct Issue1906OfflineEditorTests {
 
     @Test("a failed restore is reported as not restored")
     func restoreFailureReported() throws {
-        let dir = try Self.tempDir()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
         let target = try Self.makeProject(in: dir)
         let missingBackup = dir.appendingPathComponent("gone.logicx")
         #expect(OfflineProjectEditor.restore(target, from: missingBackup) != nil)
@@ -487,7 +549,8 @@ struct Issue1906OfflineEditorTests {
 
     @Test("Logic re-saving in another file format fails verification")
     func resavedFormatChecked() async throws {
-        let dir = try Self.tempDir()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
         let src = try Self.makeProject(in: dir)
         let logic = FakeLogic()
         logic.resave = { var b = $0; b[4] = 0xD0; b[5] = 0x09; return b }   // 2512
@@ -499,7 +562,8 @@ struct Issue1906OfflineEditorTests {
 
     @Test("owned: true needs a project this editor created; its own copy qualifies")
     func ownedNeedsProof() async throws {
-        let dir = try Self.tempDir()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
         let src = try Self.makeProject(in: dir)
         let logic = FakeLogic()
         var out = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 3)]), session: logic.session())
@@ -513,7 +577,8 @@ struct Issue1906OfflineEditorTests {
 
     @Test("the ownership ledger keeps one valid entry per path and rejects a new project at an old path")
     func ownershipLedger() throws {
-        let dir = try Self.tempDir()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
         let ledger = dir.appendingPathComponent("ledger.txt")
         let p = try Self.makeProject(in: dir, name: "Owned")
         #expect(OfflineProjectEditor.recordOwned(p, ledger: ledger))
@@ -538,7 +603,8 @@ struct Issue1906OfflineEditorTests {
 
     @Test("paths are compared after resolving symlinks")
     func symlinkedPaths() async throws {
-        let dir = try Self.tempDir()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
         let src = try Self.makeProject(in: dir)
         let link = dir.appendingPathComponent("link")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: dir)
@@ -580,7 +646,8 @@ struct Issue1906OfflineEditorTests {
 
     @Test("the dispatcher refuses an unconfirmed edit and reads a file without Logic")
     func dispatcher() async throws {
-        let dir = try Self.tempDir()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
         let src = try Self.makeProject(in: dir)
         let router = ChannelRouter()
         let cache = StateCache()
@@ -630,7 +697,8 @@ struct Issue1906OfflineEditorTests {
 
     @Test("MIDI export writes the region's notes from its start and reads them back")
     func midiExport() throws {
-        let dir = try Self.tempDir()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
         let src = try Self.makeProject(in: dir, bytes: Self.placedRegionBytes())
         let mid = dir.appendingPathComponent("A.mid")
         let ok = OfflineProjectEditor.exportMIDI(source: src.path, region: "Beat A", destination: mid.path)
@@ -649,7 +717,8 @@ struct Issue1906OfflineEditorTests {
 
     @Test("MIDI export refuses ambiguous region names")
     func midiExportAmbiguous() throws {
-        let dir = try Self.tempDir()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
         let src = try Self.makeProject(in: dir, bytes: Self.projectBytes(regions: ["Same", "Same"]))
         let out = OfflineProjectEditor.exportMIDI(source: src.path, region: "Same", destination: dir.appendingPathComponent("S.mid").path)
         #expect(!out.success)
@@ -729,7 +798,8 @@ struct Issue1906OfflineEditorTests {
 
     @Test("Logic changing a field the edit did not touch fails verification")
     func collateralChangeFails() async throws {
-        let dir = try Self.tempDir()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
         let src = try Self.makeProject(in: dir)
         let logic = FakeLogic()
         logic.resave = { bytes in   // the edited pan holds, but Logic mutes another channel
@@ -761,7 +831,8 @@ struct Issue1906OfflineEditorTests {
 
     @Test("a zero-length note exports with its off after its on")
     func zeroLengthNoteExport() throws {
-        let dir = try Self.tempDir()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
         var bytes = Self.placedRegionBytes()
         let d = try LogicProjectData(bytes: bytes)
         let first = try #require(d.region("Beat A").notes.first)
@@ -777,7 +848,8 @@ struct Issue1906OfflineEditorTests {
 
     @Test("a failed write after the destination copy reports write_attempted")
     func writeAttemptedAfterCopy() async throws {
-        let dir = try Self.tempDir()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
         let src = try Self.makeProject(in: dir)
         let alt = src.appendingPathComponent("Alternatives/000")
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: alt.path)
@@ -792,7 +864,8 @@ struct Issue1906OfflineEditorTests {
 
     @Test("an owned project restored from its backup stays the editor's own")
     func restoreKeepsOwnership() async throws {
-        let dir = try Self.tempDir()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
         let src = try Self.makeProject(in: dir)
         let logic = FakeLogic()
         OfflineProjectEditor.recordOwned(src, ledger: logic.ledger)
@@ -811,7 +884,8 @@ struct Issue1906OfflineEditorTests {
 
     @Test("markers are tracked by record across a request: move then delete an earlier one, rename then delete")
     func markerIdentityAcrossOps() async throws {
-        let dir = try Self.tempDir()
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
         let src = try Self.makeProject(in: dir)
         // Move Outro (#3), then delete Intro (#1): Outro becomes #2.
         let a = await OfflineProjectEditor.run(request(src, dir.appendingPathComponent("A.logicx"), [
