@@ -173,6 +173,7 @@ enum AXLogicProElements {
         }
 
         if let project = arrangeCandidate(in: windows, runtime: runtime.ax) { return project }
+        guard !AXHelpers.walkStopped else { return nil }
         // Preserve the legacy fallback only for callers of mainWindow.
         return AXHelpers.getAttribute(app, kAXMainWindowAttribute, runtime: runtime.ax)
     }
@@ -185,7 +186,7 @@ enum AXLogicProElements {
         // Auxiliary lists can also contain selected AXLayoutItem rows.
         return candidates.first { hasLocalizedArrangeWindowTitle($0, runtime: runtime) }
             ?? candidates.first { hasTrackHeadersGroup($0, runtime: runtime) }
-            ?? candidates.first
+            ?? (AXHelpers.walkStopped ? nil : candidates.first)
     }
 
     /// #1997 only. AXWindows order alone cannot prove a project change.
@@ -217,13 +218,16 @@ enum AXLogicProElements {
     /// it must not re-run `mainWindow()` for a count, sheet scan, or presence
     /// check and accidentally combine three different AX snapshots.
     static func arrangeWindowRead(runtime: Runtime = .production) -> ArrangeWindowRead {
+        guard !AXHelpers.walkStopped else { return .unreadable }
         guard let app = appRoot(runtime: runtime) else { return .unreadable }
 
         switch AXHelpers.getAttributeResult(
             app, kAXWindowsAttribute as String, runtime: runtime.ax
         ) as Result<[AXUIElement]?, AXHelpers.AXStatusError> {
         case .success(.some(let windows)) where !windows.isEmpty:
-            guard let project = arrangeCandidate(in: windows, runtime: runtime.ax) else { return .absent }
+            let candidate = arrangeCandidate(in: windows, runtime: runtime.ax)
+            guard !AXHelpers.walkStopped else { return .unreadable }
+            guard let project = candidate else { return .absent }
             return .found(project)
         case .success:
             return directArrangeWindowRead(app: app, runtime: runtime.ax)
@@ -239,6 +243,7 @@ enum AXLogicProElements {
     /// legacy `mainWindow()` empty-list fallback. Only AX's definitive absence
     /// statuses (-25205/-25212) permit the direct main-window fallback.
     static func arrangeWindowVerifiedRead(runtime: Runtime = .production) -> ArrangeWindowVerifiedRead {
+        guard !AXHelpers.walkStopped else { return .unreadable(stage: "arrange_window", status: "interrupted") }
         guard let app = appRoot(runtime: runtime) else {
             return .unreadable(stage: "app_root", status: "unavailable")
         }
@@ -247,7 +252,9 @@ enum AXLogicProElements {
             app, kAXWindowsAttribute as String, runtime: runtime.ax
         ) as Result<[AXUIElement]?, AXHelpers.AXStatusError> {
         case .success(.some(let windows)) where !windows.isEmpty:
-            guard let project = arrangeCandidate(in: windows, runtime: runtime.ax) else { return .absent }
+            let candidate = arrangeCandidate(in: windows, runtime: runtime.ax)
+            guard !AXHelpers.walkStopped else { return .unreadable(stage: "arrange_window", status: "interrupted") }
+            guard let project = candidate else { return .absent }
             return .found(project)
         case .success:
             return directArrangeWindowVerifiedRead(app: app, runtime: runtime.ax)

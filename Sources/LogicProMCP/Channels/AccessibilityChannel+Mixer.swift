@@ -460,6 +460,12 @@ extension AccessibilityChannel {
             let sliderCount = headerAtIndex.map {
                 AXHelpers.findAllDescendants(of: $0, role: kAXSliderRole, maxDepth: 4, runtime: runtime.ax).count
             }
+            guard !AXHelpers.walkStopped else {
+                return .error(HonestContract.encodeStateC(
+                    error: .readbackUnavailable, hint: "Track control lookup interrupted.",
+                    extras: ["operation": operation, "write_attempted": false]
+                ))
+            }
             let resolvedStep = stepBeforeHeader ?? ((sliderCount ?? 0) == 0
                 ? "header_has_no_slider_within_depth_4"
                 : "sliders_present_but_none_selected")

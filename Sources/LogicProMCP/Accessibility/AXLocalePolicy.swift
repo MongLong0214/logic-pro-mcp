@@ -4145,10 +4145,11 @@ enum AXLocalePolicy {
         matching labels: LabelSet,
         mode: MatchMode = .exact,
         maxDepth: Int = 5,
+        outsideContentTables: Bool = false,
         runtime: AXHelpers.Runtime
     ) -> Census {
         let hits = AXHelpers.findAllDescendants(
-            of: element, role: role, maxDepth: maxDepth, runtime: runtime
+            of: element, role: role, maxDepth: maxDepth, outsideContentTables: outsideContentTables, runtime: runtime
         ).filter { elementMatches($0, labels, mode: mode, runtime: runtime) }
         return Census(element: hits.count == 1 ? hits[0] : nil, candidates: hits.count, matches: hits)
     }
@@ -4164,6 +4165,7 @@ enum AXLocalePolicy {
         matching labels: LabelSet,
         mode: MatchMode = .exact,
         maxDepth: Int = 5,
+        outsideContentTables: Bool = false,
         runtime: AXHelpers.Runtime
     ) -> Result<Census, AXHelpers.AXStatusError> {
         let roleCensus: AXHelpers.Census
@@ -4171,7 +4173,7 @@ enum AXLocalePolicy {
             of: element,
             role: role,
             maxDepth: maxDepth,
-            runtime: runtime
+            runtime: runtime, leafRoles: outsideContentTables ? AXHelpers.contentTableRoles : []
         ) {
         case let .success(observed):
             roleCensus = observed

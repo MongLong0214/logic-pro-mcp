@@ -330,6 +330,9 @@ extension AccessibilityChannel {
                 genericContentGroup = g
             }
         }
+        guard !AXHelpers.walkStopped else {
+            return .failure(RegionEnumerationError("Region inventory interrupted before it could be read"))
+        }
         if contentGroup == nil {
             contentGroup = genericContentGroup
         }
@@ -397,6 +400,9 @@ extension AccessibilityChannel {
         } else {
             items = AXHelpers.findAllDescendants(of: content, role: "AXLayoutItem", maxDepth: 10, runtime: runtime.ax)
         }
+        guard !AXHelpers.walkStopped else {
+            return .failure(RegionEnumerationError("Region inventory interrupted before it could be read"))
+        }
         var regions: [(item: AXUIElement, info: RegionInfo)] = []
         var nonRegionCount = 0
         var regionItemsOutsideViewport = 0
@@ -461,6 +467,9 @@ extension AccessibilityChannel {
             visibleFrame = page
         } else {
             visibleFrame = frame(of: window, runtime: runtime.ax)
+        }
+        guard !AXHelpers.walkStopped else {
+            return .failure(RegionEnumerationError("Region inventory interrupted before it could be read"))
         }
         return .success(RegionEnumerationResult(
             regions: regions,
@@ -651,6 +660,7 @@ extension AccessibilityChannel {
             return nil
         }
         let state = AXValueExtractors.extractTransportState(from: transport, runtime: runtime.ax)
+        guard !AXHelpers.walkStopped else { return nil }
         let head = state.position.split(separator: ".").first.map(String.init) ?? ""
         return Int(head)
     }

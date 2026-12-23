@@ -49,7 +49,7 @@ enum QualificationLibraryPanelReader {
             matching: AXLocalePolicy.libraryPanelLabel,
             mode: .exactStrict,
             maxDepth: 10,
-            runtime: runtime.ax
+            outsideContentTables: true, runtime: runtime.ax
         ).element
         guard let browser else { return nil }
 

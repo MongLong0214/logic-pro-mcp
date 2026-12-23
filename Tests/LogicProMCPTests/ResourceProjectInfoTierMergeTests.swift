@@ -77,7 +77,7 @@ func projectInfoRefusesConflictingLiveDocumentBeforeIssuingReference(references:
             targetRegistry: registry, fileReader: makeFileReaderRuntime(bundlePath: current))
         let refusal = try parseEnvelope(result)
         #expect(refusal["error"] as? String == "stale_snapshot")
-        #expect(refusal["retryable"] as? Bool == true)
+        do { let held = refusal["retryable"] as? Bool == true; #expect(held) }
         #expect(await registry.currentProjectIdentity == nil)
         let after = await cache.getProject()
         #expect(after.name == original.name && after.filePath == original.filePath && after.lastUpdated == original.lastUpdated)

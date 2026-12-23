@@ -22,16 +22,18 @@ extension AccessibilityChannel {
         let origin = markerListOrigin(runtime: runtime, listWasOpen: true)
         let closedBox = paneBox(.library, runtime: runtime).flatMap { isOn($0, runtime: runtime) == false ? $0 : nil }
         let result = await readLibraryList(runtime: runtime, activate: activate)
-        var facts: [String: Any] = [:]
-        if let closedBox, isOn(closedBox, runtime: runtime) == true,
-           reachPane(closedBox, to: false, runtime: runtime)?.reached != true {
-            facts["panel_left_open"] = true
+        return AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
+            var facts: [String: Any] = [:]
+            if let closedBox, isOn(closedBox, runtime: runtime) == true,
+               reachPane(closedBox, to: false, runtime: runtime)?.reached != true {
+                facts["panel_left_open"] = true
+            }
+            if let origin, let before = origin.focusedElement, !restoreFocus(origin, runtime: runtime) {
+                facts["focus_restored"] = false
+                if isInTracksArea(before, runtime), focusTracksArea(runtime) != nil { facts["focus_returned_to"] = "tracks_area" }
+            }
+            return facts.isEmpty ? result : annotate(result, with: facts)
         }
-        if let origin, let before = origin.focusedElement, !restoreFocus(origin, runtime: runtime) {
-            facts["focus_restored"] = false
-            if isInTracksArea(before, runtime), focusTracksArea(runtime) != nil { facts["focus_returned_to"] = "tracks_area" }
-        }
-        return facts.isEmpty ? result : annotate(result, with: facts)
     }
 
     private static func readLibraryList(
@@ -43,6 +45,11 @@ extension AccessibilityChannel {
         }
         var browser = patchBrowser()
         let panelOpenAttempted = browser == nil && !LibraryAccessor.isLibraryPanelOpen(runtime: runtime)
+        func interrupted() -> ChannelResult {
+            .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+                hint: "The Browser inventory was interrupted.", extras: ["operation": "library.list"]))
+        }
+        guard !AXHelpers.walkStopped else { return interrupted() }
         if panelOpenAttempted {
             await openLibraryPanelViaKeyCommand(runtime: runtime, activate: activate)
         }
@@ -64,7 +71,7 @@ extension AccessibilityChannel {
             let hold: Duration = panelOpenAttempted ? .milliseconds(600) : .milliseconds(200)
             let end = ContinuousClock.now + .seconds(5)
             var rows = browser.rows, since = ContinuousClock.now, held = false
-            while !held, ContinuousClock.now < end, !Task.isCancelled {
+            while !held, ContinuousClock.now < end, !AXHelpers.walkStopped {
                 try? await Task.sleep(for: .milliseconds(100))
                 let now = browser.rows
                 if now.count != rows.count { since = ContinuousClock.now }
@@ -83,6 +90,7 @@ extension AccessibilityChannel {
         } else {
             inventory = panelOpen ? LibraryAccessor.enumerate(runtime: runtime, requireExplicitLibraryIdentity: true) : nil
         }
+        guard !AXHelpers.walkStopped else { return interrupted() }
         guard let inventory else {
             return .error(HonestContract.encodeStateC(
                 error: .libraryPanelUnavailable,

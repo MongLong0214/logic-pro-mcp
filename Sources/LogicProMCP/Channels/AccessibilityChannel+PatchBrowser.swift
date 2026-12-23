@@ -19,11 +19,16 @@ struct PatchBrowser {
 
     /// Elements below `root`, without entering a list: the Browser's table alone has thousands of rows.
     static func elements(below root: AXUIElement, depth: Int = 12, runtime: AXHelpers.Runtime) -> [AXUIElement] {
-        guard depth > 0 else { return [] }
-        return AXHelpers.getChildren(root, runtime: runtime).flatMap { child -> [AXUIElement] in
-            lists.contains(AXHelpers.getRole(child, runtime: runtime) ?? "") ? [child]
-                : [child] + elements(below: child, depth: depth - 1, runtime: runtime)
+        guard depth > 0, !AXHelpers.walkStopped else { return [] }
+        var result: [AXUIElement] = []
+        for child in AXHelpers.getChildren(root, runtime: runtime) {
+            guard !AXHelpers.walkStopped else { return [] }
+            result.append(child)
+            if !lists.contains(AXHelpers.getRole(child, runtime: runtime) ?? "") {
+                result += elements(below: child, depth: depth - 1, runtime: runtime)
+            }
         }
+        return AXHelpers.walkStopped ? [] : result
     }
 
     static func number(_ element: AXUIElement, runtime: AXHelpers.Runtime) -> Int? {
@@ -53,6 +58,7 @@ struct PatchBrowser {
 
     /// The text Logic shows as the row's name: the static text of one of its cells.
     func name(of row: AXUIElement) -> String? {
+        guard !AXHelpers.walkStopped else { return nil }
         for cell in AXHelpers.getChildren(row, runtime: runtime) {
             for child in AXHelpers.getChildren(cell, runtime: runtime) where AXHelpers.getRole(child, runtime: runtime) == kAXStaticTextRole as String {
                 if let text: String = AXHelpers.getAttribute(child, kAXValueAttribute as String, runtime: runtime), !text.isEmpty { return text }
@@ -120,7 +126,9 @@ extension AccessibilityChannel {
             return refuse(refusal.error, refusal.hint, refusal.extras)
         }
         guard !AXLogicProElements.dialogPresent(runtime: runtime) else { return refuse(.unsupportedState, "a dialog is open in Logic") }
-        guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime) else { return refuse(.elementNotFound, "Logic's main window was not found") }
+        let arrange = AXLogicProElements.arrangeWindowRead(runtime: runtime)
+        guard !AXHelpers.walkStopped else { return refuse(.readbackUnavailable, "Window lookup interrupted") }
+        guard case .found(let window) = arrange else { return refuse(.elementNotFound, "Logic's main window was not found") }
         guard let before = TrackRows(in: window, runtime: runtime) else { return refuse(.readbackUnavailable, "the track names and the selection could not be read") }
         if let (error, hint) = before.refusal(for: track, at: index) { return refuse(error, hint) }
         switch instrument(track) {
@@ -141,14 +149,17 @@ extension AccessibilityChannel {
         // while the panel still reads as it did.
         func toggle(open: Bool) async -> Bool {
             for _ in 0..<2 {
-                guard let item = menuItem() else { return false }
+                guard let item = menuItem(), !AXHelpers.walkStopped else { return false }
                 _ = AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax)
-                if await waitForEffect(2, { (PatchBrowser(in: window, runtime: runtime.ax) != nil) == open }) { return true }
+                if await waitForEffect(2, { (PatchBrowser(in: window, runtime: runtime.ax) != nil) == open && !AXHelpers.walkStopped }) { return true }
             }
             return false
         }
-        guard menuItem() != nil else { return refuse(.libraryPanelUnavailable, "View > Browser was not found") }
+        let browserMenu = menuItem()
+        guard !AXHelpers.walkStopped else { return refuse(.readbackUnavailable, "Browser menu lookup interrupted") }
+        guard browserMenu != nil else { return refuse(.libraryPanelUnavailable, "View > Browser was not found") }
         let opened = PatchBrowser(in: window, runtime: runtime.ax) == nil
+        guard !AXHelpers.walkStopped else { return refuse(.readbackUnavailable, "Browser visibility was not read") }
         if opened { _ = await toggle(open: true) }
         var opening: PatchBrowser?
         _ = await waitForEffect(5) {
@@ -156,8 +167,13 @@ extension AccessibilityChannel {
             return opening.map { !$0.rows.isEmpty } == true
         }
         func close() async -> Bool {
-            guard opened, PatchBrowser(in: window, runtime: runtime.ax) != nil else { return true }
-            return await toggle(open: false)
+            await AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
+                guard opened, PatchBrowser(in: window, runtime: runtime.ax) != nil else { return !AXHelpers.walkStopped }
+                return await toggle(open: false)
+            }
+        }
+        guard !AXHelpers.walkStopped else {
+            return refuse(.readbackUnavailable, "Browser opening was interrupted", ["browser_restored": await close()])
         }
         guard let browser = opening, !browser.rows.isEmpty else {
             let closed = await close()
@@ -176,16 +192,21 @@ extension AccessibilityChannel {
         }
         let foreignFilter = browser.isFiltered
 
+        guard !AXHelpers.walkStopped else {
+            return refuse(.readbackUnavailable, "Browser filters were not read", ["browser_restored": await close()])
+        }
         // Search, exact row, last look at the track, one write.
         _ = AXHelpers.setAttribute(browser.field, kAXValueAttribute as String, patch as CFString, runtime: runtime.ax)
         _ = AXHelpers.performAction(browser.field, kAXConfirmAction as String, runtime: runtime.ax)
         func restore() async -> Bool {
-            for filter in browser.filterButtons(patch) { _ = AXHelpers.performAction(filter, kAXPressAction as String, runtime: runtime.ax) }
-            let removed = await waitForEffect(2) { browser.filterButtons(patch).isEmpty }
-            if (browser.searchText ?? "") != typed { _ = AXHelpers.setAttribute(browser.field, kAXValueAttribute as String, typed as CFString, runtime: runtime.ax) }
-            let text = (browser.searchText ?? "") == typed
-            let closed = await close()
-            return removed && text && closed
+            await AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
+                for filter in browser.filterButtons(patch) { _ = AXHelpers.performAction(filter, kAXPressAction as String, runtime: runtime.ax) }
+                let removed = await waitForEffect(2) { browser.filterButtons(patch).isEmpty }
+                if (browser.searchText ?? "") != typed { _ = AXHelpers.setAttribute(browser.field, kAXValueAttribute as String, typed as CFString, runtime: runtime.ax) }
+                let text = (browser.searchText ?? "") == typed
+                let closed = await close()
+                return removed && text && closed && !AXHelpers.walkStopped
+            }
         }
         var hits: [AXUIElement] = []
         _ = await waitForEffect(2) {
@@ -194,6 +215,9 @@ extension AccessibilityChannel {
             return !hits.isEmpty
         }
         if hits.isEmpty, !browser.filterButtons(patch).isEmpty { hits = browser.rows.dropFirst(100).filter { browser.name(of: $0) == patch } }
+        guard !AXHelpers.walkStopped else {
+            return refuse(.readbackUnavailable, "Patch search was interrupted", ["browser_restored": await restore()])
+        }
         guard hits.count == 1 else {
             let restored = await restore()
             return refuse(hits.isEmpty ? .elementNotFound : .ambiguousTargetName,
@@ -205,16 +229,27 @@ extension AccessibilityChannel {
             let restored = await restore()
             return refuse(.targetIdentityMismatch, "the tracks or the selection changed while the Browser was read", ["browser_restored": restored])
         }
-        guard OperationTraceContext.claimDeadlineEffect("set_instrument", rejectTaskCancellationWithoutContext: true) else {
-            let restored = await restore()
-            return refuse(.cancelled, "the request ended before the patch was selected", ["browser_restored": restored])
-        }
         let old = before.names[index], shownBefore = stripButtons(old)?.contains(patch)
         // Logic rebuilds the list while it sorts the hits; a row from before that has no role any more.
         let isRow = AXHelpers.getRole(hits[0], runtime: runtime.ax) == kAXRowRole as String
-        guard let row = isRow ? hits[0] : browser.rows.first(where: { browser.name(of: $0) == patch }) else {
+        let resolvedRow = isRow ? hits[0] : browser.rows.first(where: { browser.name(of: $0) == patch })
+        guard !AXHelpers.walkStopped else {
+            return refuse(.readbackUnavailable, "Patch row lookup interrupted", ["browser_restored": await restore()])
+        }
+        guard let row = resolvedRow else {
             let restored = await restore()
             return refuse(.elementNotFound, "the row named \"\(patch)\" was gone before it could be selected", ["browser_restored": restored])
+        }
+        // Selection belongs to the Browser, not the track. Reselecting can acknowledge
+        // without loading. A detour would add an undo step and could strand the wrong patch.
+        if AXHelpers.getAttribute(row, kAXSelectedAttribute as String, runtime: runtime.ax) as Bool? == true {
+            let restored = await restore()
+            return refuse(.unsupportedState, "The Browser already selects this row, even across track changes. No patch load was attempted.",
+                          ["browser_restored": restored, "row_already_selected": true, "safe_to_retry": false])
+        }
+        guard !AXHelpers.walkStopped, OperationTraceContext.claimDeadlineEffect("set_instrument", rejectTaskCancellationWithoutContext: true) else {
+            let restored = await restore()
+            return refuse(.cancelled, "the request ended before the patch was selected", ["browser_restored": restored])
         }
         let answered = AXHelpers.setAttribute(row, kAXSelectedAttribute as String, kCFBooleanTrue, runtime: runtime.ax)
         var after: TrackRows?, proof: String?
@@ -231,7 +266,7 @@ extension AccessibilityChannel {
                       "observed_patch_name": landed ? patch : NSNull(),
                       "observed_track_name": after.flatMap { $0.names.indices.contains(index) ? $0.names[index] : nil } ?? NSNull(),
                       "browser_restored": restored]) { _, new in new }
-        if landed { return .success(HonestContract.encodeStateA(extras: extras)) }
+        if landed && !AXHelpers.walkStopped { return .success(HonestContract.encodeStateA(extras: extras)) }
         extras["safe_to_retry"] = false
         // The patch was on the strip before, so nothing on the track shows whether it was loaded again.
         if shownBefore == true { extras["note"] = "this patch was already loaded on the track, so nothing shows whether it was loaded again" }

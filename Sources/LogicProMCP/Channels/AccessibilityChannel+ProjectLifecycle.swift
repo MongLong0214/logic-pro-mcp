@@ -347,7 +347,7 @@ extension AccessibilityChannel {
         }
 
         func refuseWhileBusy(_ open: OpenProjects) async -> ChannelResult? {
-            await AccessibilityChannel.logicBusy(runtime: runtime, pause: environment.pause).map { refuse($0.error, $0.hint, open) }
+            await AccessibilityChannel.logicBusy(runtime: runtime, pause: environment.pause).map { refuse($0.error, $0.hint, open, busy: true) }
         }
 
         /// Sends the command, and refuses only on an answer that proves nothing was done. Any other answer,
@@ -387,13 +387,13 @@ extension AccessibilityChannel {
 
         /// Nothing of this command reached Logic. After an earlier close of the same quit that is not true of
         /// the operation as a whole, so it is then reported as unknown.
-        func refuse(_ error: HonestContract.FailureError, _ hint: String, _ open: OpenProjects?) -> ChannelResult {
+        func refuse(_ error: HonestContract.FailureError, _ hint: String, _ open: OpenProjects?, busy: Bool = false) -> ChannelResult {
             guard closed.isEmpty else {
                 return unknown("\(hint) Projects closed before that: \(closed.joined(separator: ", ")).", open)
             }
             return .error(HonestContract.encodeStateC(error: error, hint: hint + " Nothing was sent to Logic.",
                 extras: ["operation": operation, "method": "apple_event", "write_attempted": false,
-                         "safe_to_retry": true].merging(described(open)) { a, _ in a }))
+                         "safe_to_retry": !busy && open?.dialogs.isEmpty == true].merging(described(open)) { a, _ in a }))
         }
 
         func unknown(_ detail: String, _ open: OpenProjects? = nil) -> ChannelResult {

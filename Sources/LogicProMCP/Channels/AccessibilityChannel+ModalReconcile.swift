@@ -954,6 +954,7 @@ extension AccessibilityChannel {
             of: sheet, role: kAXButtonRole as String, maxDepth: 6, runtime: runtime.ax
         ).map { (element: $0, label: buttonLabel($0, runtime: runtime.ax)) }
 
+        guard !AXHelpers.walkStopped else { return unreadableModalSignals(reason: .deadlineReached) }
         let createButton = labeled.first { AXLocalePolicy.createButton.matches($0.label, mode: .exact) }
         let cancelButton = labeled.first { AXLocalePolicy.cancelButton.matches($0.label, mode: .exact) }
         // Delete-confirm primary: localized LabelSet (EN only today) OR the
@@ -1423,7 +1424,7 @@ extension AccessibilityChannel {
         ancestorPath: [ModalSheetScanFailureDetail.PathStep] = [],
         elementRole: String? = nil
     ) -> SheetLookup {
-        if let deadline = OperationTraceContext.current?.deadline, ContinuousClock.now >= deadline {
+        if AXHelpers.walkStopped {
             return .incomplete(
                 .deadlineReached,
                 ModalSheetScanFailureDetail(
@@ -2151,10 +2152,11 @@ extension AccessibilityChannel {
     /// Never AXCancel on the title: it answers 0, and Logic stayed in the menu's own event loop until it was
     /// restarted, answering no AppleScript and no other program (LB-155).
     static func cancelMenu(of item: AXUIElement?, runtime: AXLogicProElements.Runtime) -> Bool {
-        guard let item, let menu = AXHelpers.getChildren(item, runtime: runtime.ax)
-            .first(where: { AXHelpers.getRole($0, runtime: runtime.ax) == kAXMenuRole as String }) else { return false }
-        _ = AXHelpers.performAction(menu, kAXCancelAction as String, runtime: runtime.ax)
-        return true
+        AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
+            guard let item, let menu = AXHelpers.findChild(of: item, role: kAXMenuRole, runtime: runtime.ax) else { return false }
+            _ = AXHelpers.performAction(menu, kAXCancelAction as String, runtime: runtime.ax)
+            return true
+        }
     }
 
     /// Whether the menu of this menu-bar item is gone: the title reads unselected and its AXMenu has no size.
@@ -2176,8 +2178,10 @@ extension AccessibilityChannel {
     /// Cancels the open menu of this menu-bar item and reads for at most a second whether it is gone. After
     /// false the caller opens no menu and sends no key any more; it answers that the menu is open.
     static func closeMenu(of item: AXUIElement, runtime: AXLogicProElements.Runtime) async -> Bool {
-        if !cancelMenu(of: item, runtime: runtime) { return menuIsGone(of: item, runtime: runtime) }
-        return await waitForEffect(1) { menuIsGone(of: item, runtime: runtime) }
+        await AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
+            if !cancelMenu(of: item, runtime: runtime) { return !AXHelpers.walkStopped && menuIsGone(of: item, runtime: runtime) }
+            return await waitForEffect(1) { menuIsGone(of: item, runtime: runtime) }
+        }
     }
 
     // MARK: - Owned New Track sheet cleanup (#883)
@@ -2258,6 +2262,16 @@ extension AccessibilityChannel {
     /// window has focus and cannot be bound to this sheet. A Cancel that reads disabled is not
     /// pressed.
     static func dismissOwnedNewTrackSheet(
+        runtime: AXLogicProElements.Runtime = .production,
+        observationAttempts: Int = 10,
+        observationDelayNanoseconds: UInt64 = 100_000_000
+    ) async -> NewTrackSheetCleanup {
+        await AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
+            await dismissOwnedNewTrackSheetCleanup(runtime: runtime, observationAttempts: observationAttempts, observationDelayNanoseconds: observationDelayNanoseconds)
+        }
+    }
+
+    static func dismissOwnedNewTrackSheetCleanup(
         runtime: AXLogicProElements.Runtime = .production,
         observationAttempts: Int = 10,
         observationDelayNanoseconds: UInt64 = 100_000_000

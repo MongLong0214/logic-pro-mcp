@@ -408,7 +408,7 @@ extension AccessibilityChannel {
             let windowTitle = AXHelpers.getTitle(window, runtime: runtime.ax)
             guard isExactProjectChooserWindowTitle(windowTitle) else { return false }
             let emptyProjectLabels = AXHelpers.findAllDescendants(
-                of: window, role: kAXStaticTextRole as String, maxDepth: 12, runtime: runtime.ax
+                of: window, role: kAXStaticTextRole as String, maxDepth: 12, outsideContentTables: true, runtime: runtime.ax
             ).filter {
                 let value = AXHelpers.getValue($0, runtime: runtime.ax) as? String
                 return isExactEmptyProjectLabel(
@@ -416,7 +416,7 @@ extension AccessibilityChannel {
                 )
             }
             let chooseButtons = AXHelpers.findAllDescendants(
-                of: window, role: kAXButtonRole as String, maxDepth: 12, runtime: runtime.ax
+                of: window, role: kAXButtonRole as String, maxDepth: 12, outsideContentTables: true, runtime: runtime.ax
             ).filter { AXLocalePolicy.projectChooserCommitButton.matches(AXHelpers.getTitle($0, runtime: runtime.ax), mode: .exactStrict) }
             let chooseEnabled: Bool = chooseButtons.first.flatMap {
                 AXHelpers.getAttribute($0, kAXEnabledAttribute as String, runtime: runtime.ax)
@@ -428,7 +428,7 @@ extension AccessibilityChannel {
                 chooseEnabled: chooseEnabled
             )
         }
-        return matches.count == 1 ? matches[0] : nil
+        return !AXHelpers.walkStopped && matches.count == 1 ? matches[0] : nil
     }
 
     static func chooserSelectionIsUnambiguous(
@@ -623,13 +623,13 @@ extension AccessibilityChannel {
             return .error("Logic's project chooser is not visible")
         }
         let chooseButtons = AXHelpers.findAllDescendants(
-            of: window, role: kAXButtonRole as String, maxDepth: 12, runtime: runtime.ax
+            of: window, role: kAXButtonRole as String, maxDepth: 12, outsideContentTables: true, runtime: runtime.ax
         ).filter { AXLocalePolicy.projectChooserCommitButton.matches(AXHelpers.getTitle($0, runtime: runtime.ax), mode: .exactStrict) }
         let chooseEnabled: Bool = chooseButtons.first.flatMap {
             AXHelpers.getAttribute($0, kAXEnabledAttribute as String, runtime: runtime.ax)
         } ?? false
 
-        guard chooseButtons.count == 1, chooseEnabled, let chooseButton = chooseButtons.first else {
+        guard !AXHelpers.walkStopped, chooseButtons.count == 1, chooseEnabled, let chooseButton = chooseButtons.first else {
             return .error("Logic's project chooser is not the exact enabled Empty Project selection")
         }
         // The answer is not consulted, as for File > New: the project window decides (#1991).
@@ -1055,7 +1055,7 @@ extension AccessibilityChannel {
                 surfaces.append(child)
             }
         }
-        return surfaces
+        return AXHelpers.walkStopped ? nil : surfaces
     }
 
     /// #1917: one save_as's time budget and the per-step timing log that shows where it went.
@@ -1159,6 +1159,15 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime,
         clock: SaveAsClock
     ) async -> PanelDismissal {
+        await AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit(.seconds(clock.remainingSeconds))) {
+            await closeSavePanelsCleanup(runtime: runtime, clock: clock)
+        }
+    }
+
+    static func closeSavePanelsCleanup(
+        runtime: AXLogicProElements.Runtime,
+        clock: SaveAsClock
+    ) async -> PanelDismissal {
         // Everything here, the confirming read included, runs on `runtime`, which refuses requests
         // once `clock` runs out, so the cleanup cannot outlive its budget. The actions stop early
         // enough to leave `confirmReserve` for that read.
@@ -1168,7 +1177,7 @@ extension AccessibilityChannel {
         var sideBySide: [String] = []
         var round = 0
         var actions = 0
-        while actions < 6, round < 20, clock.remainingSeconds(holding: confirmReserve) > 0 {
+        while !AXHelpers.walkStopped, actions < 6, round < 20, clock.remainingSeconds(holding: confirmReserve) > 0 {
             round += 1
             // Measured live (#1917): right after Save is pressed Logic is busy writing the project,
             // and the window list read waits out the 2.5 s AX timeout. Unreadable is not "gone":
@@ -1212,9 +1221,9 @@ extension AccessibilityChannel {
         // A read that the spent budget refused answers "nothing", which must not pass for "no
         // panel": only a read that finished before the clock ran out counts.
         var after: [AXUIElement]?
-        while after == nil, !clock.expired {
+        while after == nil, !clock.expired, !AXHelpers.walkStopped {
             let read = panelShapedSurfaces(runtime: runtime)
-            after = clock.expired ? nil : read
+            after = clock.expired || AXHelpers.walkStopped ? nil : read
             if after == nil { await clock.pause(500_000_000) }
         }
         clock.mark("panels_confirmed", "panels=\(after.map { String($0.count) } ?? "unread")")
@@ -1256,7 +1265,7 @@ extension AccessibilityChannel {
         let host: AXUIElement? = isWindow ? panel : AXHelpers.getAttribute(panel, kAXWindowAttribute as String, runtime: runtime.ax)
         guard let title = host.flatMap({ AXHelpers.getTitle($0, runtime: runtime.ax) }), !title.isEmpty else { return false }
         for _ in 0..<10 where !PanelKey.hasFocus(field, runtime: runtime) { await clock.pause(100_000_000) }
-        guard PanelKey.hasFocus(field, runtime: runtime), let timeout = clock.scriptTimeout(cap: 5) else { return false }
+        guard !AXHelpers.walkStopped, PanelKey.hasFocus(field, runtime: runtime), let timeout = clock.scriptTimeout(cap: 5) else { return false }
         let result = await runtime.executeAppleScriptWithTimeout(PanelKey.confirm.script(to: title), timeout)
         return AppleScriptChannel.appleScriptResultText(from: result)?
             .trimmingCharacters(in: .whitespacesAndNewlines) == "sent"
@@ -1408,7 +1417,7 @@ extension AccessibilityChannel {
                 }.count
             )
         }
-        return matches.count == 1 ? matches[0] : nil
+        return !AXHelpers.walkStopped && matches.count == 1 ? matches[0] : nil
     }
 
     /// Open the Save panel's "Go to Folder" sheet and return its one text field (#606).
@@ -1427,7 +1436,7 @@ extension AccessibilityChannel {
             }
             for sheet in sheets {
                 let fields = AXHelpers.findAllDescendants(
-                    of: sheet, role: kAXTextFieldRole as String, maxDepth: 8, runtime: runtime.ax
+                    of: sheet, role: kAXTextFieldRole as String, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax
                 )
                 if fields.count == 1 { return fields[0] }
             }
@@ -1506,14 +1515,14 @@ extension AccessibilityChannel {
         // Every AX request in the drive is refused once the budget is spent (or the request is
         // cancelled), so no stuck panel can make a walk outlive the budget by more than the one
         // request already in flight.
-        let driveRuntime = runtime.stopping(when: { [clock] in Task.isCancelled || clock.expired })
+        let driveRuntime = runtime.stopping(when: { [clock] in AXHelpers.walkStopped || clock.expired })
 
         // A bounce can have started since the request arrived.
         if let busy = await logicBusy(runtime: driveRuntime, pause: { await clock.pause(100_000_000) }) {
             return .error(HonestContract.encodeStateC(
                 error: busy.error, hint: busy.hint + " No menu was pressed and nothing was typed.",
                 extras: ["operation": "project.save_as", "requested": path, "write_attempted": false,
-                         "safe_to_retry": true, "step_timings": clock.steps]
+                         "safe_to_retry": false, "step_timings": clock.steps]
             ))
         }
         clock.mark("logic_idle")
@@ -1673,6 +1682,9 @@ extension AccessibilityChannel {
         }
         clock.mark("panel_classified", "found=\(dialog != nil)")
 
+        guard !AXHelpers.walkStopped else {
+            return .refused(.readbackUnavailable, "Save panel discovery was interrupted.", ["safe_to_retry": false])
+        }
         guard let saveDialog = dialog else {
             // Every candidate is described, including one whose title would not read. Dropping those
             // and then printing "none" was the same defect the message exists to cure: an absence

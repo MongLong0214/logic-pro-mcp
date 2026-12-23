@@ -53,7 +53,7 @@ enum AtlasCapture {
             of: window, role: "AXGroup",
             matching: AXLocalePolicy.LabelSet(
                 canonical: scope, variants: [], rationale: "atlas baseline scope"),
-            mode: .exactStrict, maxDepth: 8, runtime: runtime).element
+            mode: .exactStrict, maxDepth: 8, outsideContentTables: true, runtime: runtime).element
     }
 
     /// Every baseline in `directory`, paired with a capture taken at its own scope.

@@ -37,6 +37,17 @@ struct ExportByPanelTests {
         func save() throws { try Data([1, 2]).write(to: URL(fileURLWithPath: mine + "/Alternatives/000/ProjectData")) }
     }
 
+    @Test(arguments: [PanelKey.goToFolder, .confirm])
+    func frontmostIsRecheckedAfterThePanelTitle(_ key: PanelKey) {
+        let lines = key.script(to: "Save").split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let index = lines.firstIndex(of: key.rawValue), index >= 2 else {
+            Issue.record("Missing guarded panel key")
+            return
+        }
+        #expect(lines[index - 2].contains("AXTitle"))
+        #expect(lines[index - 1].contains("if frontmost is false then return"))
+    }
+
     @Test("a project behind another one is bounced to the given folder and name, with the settings read from the window")
     func bouncesTheNamedProject() throws {
         let place = try Place(), model = place.logic()
@@ -44,6 +55,7 @@ struct ExportByPanelTests {
         let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
         #expect(outcome.state == .verified)
         #expect(outcome.path == place.target)
+        #expect(model.keys == [.confirm])
         #expect(model.presses == 1)
         #expect(model.front == 0)
         #expect(place.files(place.out) == ["Mix.v1 é.wav"])
@@ -127,7 +139,7 @@ struct ExportByPanelTests {
         #expect(outcome.stage == stage)
         #expect(!outcome.fired)
         #expect(model.presses == 0)
-        if [.folderSheetMissing, .folderSheetWithoutFocus].contains(trouble) { #expect(model.keys == [.goToFolder]) }
+        if [.folderSheetMissing, .folderSheetWithoutFocus].contains(trouble) { #expect(model.keys.isEmpty) }
         #expect(!model.panelIsOpen())
         #expect(place.files(place.out).isEmpty)
         #expect(place.files(place.foreign) == before)
@@ -154,6 +166,8 @@ struct ExportByPanelTests {
         let outcome = ProjectBounce.perform(place.request(), logic: model.logic), hint = outcome.hint ?? ""
         #expect(outcome.state == .refused)
         #expect(outcome.stage == (moment == .insteadOfTheFolderPanel ? "save_panel_missing" : "dialog_beside"))
+        let envelope = sharedJSONObject(ProjectBounce.envelope(outcome, place.request()).message)
+        do { let held = envelope?["safe_to_retry"] as? Bool == false; #expect(held) }
         #expect(model.userPanelPresses == 0)
         #expect(model.userPanel != nil)
         #expect(model.presses == 0)
@@ -477,6 +491,7 @@ struct ExportByPanelTests {
         model.renderTime = 400
         func export() -> StemExport.Outcome { StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic) }
         #expect(export().stage == "timed_out")
+        #expect(model.keys == [.goToFolder, .confirm])
         #expect(export().stage == "still_exporting")
         model.advance(400)
         let folder = place.out + "/Same stems", outcome = export()

@@ -156,17 +156,17 @@ extension AccessibilityChannel {
             return ("text_window", [:])
         }
         func catchSwitch() -> AXUIElement? {
-            AXHelpers.findAllDescendants(of: window, role: kAXCheckBoxRole, maxDepth: 8, runtime: runtime.ax).first {
+            AXHelpers.findAllDescendants(of: window, role: kAXCheckBoxRole, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax).first {
                 AXLocalePolicy.catchPlayheadToggle.matches(AXHelpers.getDescription($0, runtime: runtime.ax))
             }
         }
         func editSwitch() -> AXUIElement? {
-            AXHelpers.findAllDescendants(of: window, role: kAXCheckBoxRole, maxDepth: 8, runtime: runtime.ax).first {
+            AXHelpers.findAllDescendants(of: window, role: kAXCheckBoxRole, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax).first {
                 AXLocalePolicy.markerListEditMenuButton.matches(AXHelpers.getDescription($0, runtime: runtime.ax))
             }
         }
         func editor() -> AXUIElement? {
-            AXHelpers.findAllDescendants(of: window, role: kAXTextAreaRole, maxDepth: 8, runtime: runtime.ax).first
+            AXHelpers.findAllDescendants(of: window, role: kAXTextAreaRole, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax).first
         }
         func text() -> String? {
             editor().flatMap { AXHelpers.getAttribute($0, kAXValueAttribute, runtime: runtime.ax) }
@@ -212,9 +212,11 @@ extension AccessibilityChannel {
         let failedStage = write()
 
         var extras: [String: Any] = [:]
-        _ = setEditing(false)
-        if wasCatching?.boolValue == true, setCatch(true) != nil { extras["marker_text_catch_restored"] = false }
-        if !closeMarkerText(window, runtime: runtime) { extras["marker_text_window_closed"] = false }
+        AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
+            _ = setEditing(false)
+            if wasCatching?.boolValue == true, setCatch(true) != nil { extras["marker_text_catch_restored"] = false }
+            if !closeMarkerText(window, runtime: runtime) { extras["marker_text_window_closed"] = false }
+        }
         return (failedStage, extras)
     }
 
@@ -226,10 +228,12 @@ extension AccessibilityChannel {
     }
 
     private static func closeMarkerText(_ window: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
-        if let button: AXUIElement = AXHelpers.getAttribute(window, kAXCloseButtonAttribute, runtime: runtime.ax) {
-            _ = AXHelpers.performAction(button, kAXPressAction, runtime: runtime.ax)
+        AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
+            if let button: AXUIElement = AXHelpers.getAttribute(window, kAXCloseButtonAttribute, runtime: runtime.ax) {
+                _ = AXHelpers.performAction(button, kAXPressAction, runtime: runtime.ax)
+            }
+            return settled({ AXLogicProElements.markerTextWindows(runtime: runtime).isEmpty && !AXHelpers.walkStopped ? true : nil }) != nil
         }
-        return settled({ AXLogicProElements.markerTextWindows(runtime: runtime).isEmpty ? true : nil }) != nil
     }
 
     // MARK: - Navigate > Rename Marker
@@ -290,7 +294,7 @@ extension AccessibilityChannel {
             AXLocalePolicy.openMarkerTextMenuItem, in: AXLocalePolicy.navigateMenuBar, runtime: runtime) { return (nil, true) }
         guard let window = settled({ AXLogicProElements.markerTextWindows(runtime: runtime).first }) else { return (nil, true) }
         let text: String? = settled {
-            AXHelpers.findAllDescendants(of: window, role: kAXTextAreaRole, maxDepth: 8, runtime: runtime.ax).first
+            AXHelpers.findAllDescendants(of: window, role: kAXTextAreaRole, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax).first
                 .flatMap { AXHelpers.getAttribute($0, kAXValueAttribute, runtime: runtime.ax) }
                 .flatMap { markerText($0, canBe: marker) ? $0 : nil }
         }

@@ -248,6 +248,34 @@ struct PatchBrowserTests {
         #expect(logic.menuPresses == 0 && renamed.menuPresses == 0)
     }
 
+    @Test(arguments: [true, false])
+    func retainedBrowserRowDoesNotProveATrackLoad(_ samePatch: Bool) async {
+        let logic = Logic()
+        if samePatch { logic.strip[0] = "Sub Bass" }
+        logic.b.setAttribute(logic.b.element(203), kAXSelectedAttribute, true)
+        let before = logic.strip
+        let answer = await logic.load()
+        #expect(answer["state"] as? String == "C")
+        do { let held = answer["row_already_selected"] as? Bool == true; #expect(held) }
+        do { let held = answer["write_attempted"] as? Bool == false; #expect(held) }
+        do { let held = answer["safe_to_retry"] as? Bool == false; #expect(held) }
+        #expect(logic.selections == 0 && logic.strip == before && !logic.shown && !logic.filtered)
+    }
+
+    @Test func deadlineDuringSearchRemovesTheFilterAndClosesTheBrowser() async {
+        let logic = Logic()
+        let end = ContinuousClock.now + .milliseconds(300)
+        logic.onSearch = { _ in
+            while ContinuousClock.now < end { Thread.sleep(forTimeInterval: 0.005) }
+        }
+        let answer = await OperationTraceContext.$current.withValue(OperationTraceContext(deadline: end)) {
+            await logic.load()
+        }
+        #expect(answer["error"] as? String == "readback_unavailable")
+        do { let held = answer["browser_restored"] as? Bool == true; #expect(held) }
+        #expect(logic.menuPresses == 2 && !logic.shown && !logic.filtered && logic.selections == 0)
+    }
+
     @Test func aPatchThatDoesNotShowUpOnTheTrackIsNotConfirmed() async throws {
         let logic = Logic(); logic.loads = false
         let answer = await logic.load()
@@ -281,6 +309,66 @@ struct PatchBrowserTests {
 struct OpenBrowserWindowSearchTests {
     private final class Reads: @unchecked Sendable { var rows = 0 }
 
+    @Test func deadlineExpiresDuringTheFirstRead() {
+        let b = FakeAXRuntimeBuilder(), reads = Reads()
+        let root = b.element(1), child = b.element(2)
+        let ax = b.makeAXRuntime(attributeValueHandler: { _, _ in reads.rows += 1; return nil },
+            childrenHandler: { _ in
+                reads.rows += 1
+                Thread.sleep(forTimeInterval: 0.025)
+                return [child]
+            }, setAttributeHandler: nil, performActionHandler: nil)
+        OperationTraceContext.$current.withValue(OperationTraceContext(deadline: .now + .milliseconds(10))) {
+            let hits = AXHelpers.findAllDescendants(of: root, role: kAXGroupRole, runtime: ax)
+            #expect(hits.isEmpty)
+        }
+        #expect(reads.rows == 1)
+    }
+
+    @Test func walkersStopAtTheRequestBoundary() {
+        let b = FakeAXRuntimeBuilder(), reads = Reads()
+        let root = b.element(1), child = b.element(2)
+        b.setChildren(root, [child])
+        b.setAttribute(child, kAXRoleAttribute, kAXGroupRole)
+        let ax = b.makeLogicRuntime(appElement: root, attributeValueHandler: { _, _ in
+            reads.rows += 1
+            return nil
+        }, childrenHandler: { _ in reads.rows += 1; return nil },
+        setAttributeHandler: nil, performActionHandler: nil).ax
+        OperationTraceContext.$current.withValue(OperationTraceContext(deadline: .now)) {
+            let runtime = b.makeLogicRuntime(appElement: root)
+            if case .success = AccessibilityChannel.trackContent(in: root, runtime: runtime) {
+                Issue.record("An interrupted search cannot identify track content")
+            }
+            if case .unreadable = AXLogicProElements.allTrackHeadersRead(in: root, runtime: runtime) {
+            } else { Issue.record("An interrupted rail must be unreadable") }
+            if case .refused = AXLogicProElements.tempoSliderLookup(runtime: runtime) {
+            } else { Issue.record("An interrupted search cannot prove that tempo is absent") }
+            if case .absent = AXLogicProElements.arrangeWindowRead(runtime: runtime) {
+                Issue.record("A stopped window read cannot prove absence")
+            }
+            #expect(AXHelpers.findDescendant(of: root, runtime: ax) == nil)
+            #expect(AXHelpers.findAllDescendants(of: root, runtime: ax).isEmpty)
+            #expect(AXHelpers.findOutsideFileLists(in: root, maxDepth: 4, runtime: ax).isEmpty)
+            if case .success = AXHelpers.censusDescendantResult(of: root, runtime: ax) {
+                Issue.record("A stopped census cannot prove absence")
+            }
+        }
+        #expect(reads.rows == 0)
+        OperationTraceContext.$current.withValue(OperationTraceContext(cancellationRequested: { reads.rows > 0 })) {
+            let hits = AXHelpers.findAllDescendants(of: root, role: kAXGroupRole, runtime: ax)
+            #expect(hits.isEmpty)
+        }
+        #expect(reads.rows == 1)
+        OperationTraceContext.$current.withValue(OperationTraceContext(cancellationRequested: { true })) {
+            #expect(AXHelpers.walkStopped)
+            AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
+                #expect(AXHelpers.findChild(of: root, role: kAXGroupRole, runtime: ax) != nil)
+            }
+            #expect(AXHelpers.walkStopped)
+        }
+    }
+
     @Test func theRailTheTracksTheMixerTheTransportAndTheZoomAreSearchedOutsideTheTable() throws {
         let b = FakeAXRuntimeBuilder(), reads = Reads()
         let app = b.element(1), window = b.element(2), panel = b.element(3), table = b.element(4), rail = b.element(5), header = b.element(6), content = b.element(7)
@@ -288,10 +376,11 @@ struct OpenBrowserWindowSearchTests {
         for (e, role) in [(panel, kAXGroupRole), (table, kAXTableRole), (rail, kAXGroupRole), (header, kAXLayoutItemRole), (content, kAXGroupRole)] { b.setAttribute(e, kAXRoleAttribute, role) }
         b.setAttribute(rail, kAXSelectedChildrenAttribute, [header]); b.setChildren(rail, [header])
         b.setAttribute(content, kAXDescriptionAttribute, AXLocalePolicy.trackContentExplicit.canonical)
-        let rows = (0..<50).map { b.element(100 + $0) }
+        let rows = (0..<4_600).map { b.element(100 + $0) }
         for row in rows { b.setAttribute(row, kAXRoleAttribute, kAXRowRole) }
         b.setChildren(window, [panel, rail, content]); b.setChildren(panel, [table]); b.setChildren(table, rows)
-        let isRow: @Sendable (AXUIElement) -> Bool = { e in rows.contains { CFEqual($0, e) } }
+        let rowIDs = Set(rows.map { b.elementID($0) })
+        let isRow: @Sendable (AXUIElement) -> Bool = { rowIDs.contains(b.elementID($0)) }
         let runtime = b.makeLogicRuntime(
             appElement: app,
             attributeValueHandler: { e, _ in if isRow(e) { reads.rows += 1 }; return nil },
@@ -310,6 +399,20 @@ struct OpenBrowserWindowSearchTests {
         _ = AXLogicProElements.getMixerArea(runtime: runtime)
         _ = AXLogicProElements.getTransportBar(runtime: runtime)
         _ = AXLogicProElements.getArrangementArea(runtime: runtime)
+        #expect(reads.rows == 0)
+
+        b.controlBatchReadsEnabled = true
+        let guarded = b.makeLogicRuntime(appElement: app, attributeValueHandler: nil, childrenHandler: { e in
+            if CFEqual(e, table) { reads.rows += 1 }
+            return nil
+        }, childrenResultHandler: { e in
+            if CFEqual(e, table) { reads.rows += 1 }
+            return nil
+        }, setAttributeHandler: nil, performActionHandler: nil).ax
+        _ = AXHelpers.findAllDescendants(of: window, role: kAXGroupRole, outsideContentTables: true,
+                                         runtime: guarded, batchingRoleAndChildren: true)
+        _ = try AXHelpers.censusDescendantResult(of: window, role: kAXTableRole, runtime: guarded,
+                                                leafRoles: AXHelpers.contentTableRoles).get()
         #expect(reads.rows == 0)
 
         // A search that wants what is in the table still gets it.

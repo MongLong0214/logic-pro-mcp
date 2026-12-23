@@ -375,7 +375,7 @@ enum MainEntrypoint {
                         rationale: "probe argument, matched verbatim"),
                     mode: .exactStrict,
                     maxDepth: depth,
-                    runtime: .production
+                    outsideContentTables: true, runtime: .production
                 )
                 rootCandidates = container.candidates
                 guard let found = container.element else {
@@ -521,7 +521,7 @@ enum MainEntrypoint {
                 of: window, role: "AXGroup",
                 matching: AXLocalePolicy.LabelSet(canonical: scope, variants: [],
                                                   rationale: "ax-snapshot scope"),
-                mode: .exactStrict, maxDepth: 8, runtime: .production).element {
+                mode: .exactStrict, maxDepth: 8, outsideContentTables: true, runtime: .production).element {
                 root = scoped
             } else {
                 writeStdout("{\"ok\":false,\"error\":\"no unambiguous container described \(scope)\"}\n")
@@ -573,13 +573,13 @@ enum MainEntrypoint {
             }
 
             let groups8 = AXHelpers.findAllDescendants(
-                of: window, role: "AXGroup", maxDepth: 8, runtime: ax)
+                of: window, role: "AXGroup", maxDepth: 8, outsideContentTables: true, runtime: ax)
             record("AXLogicProElements.isTrackHeadersGroup",
                    groups8.count,
                    groups8.filter { AXLogicProElements.isTrackHeadersGroup($0, runtime: ax) }.count)
 
             let groups6 = AXHelpers.findAllDescendants(
-                of: window, role: "AXGroup", maxDepth: 6, runtime: ax)
+                of: window, role: "AXGroup", maxDepth: 6, outsideContentTables: true, runtime: ax)
             record("AXLogicProElements.looksLikeTransportContainer",
                    groups6.count,
                    groups6.filter { AXLogicProElements.looksLikeTransportContainer($0, runtime: ax) }.count)
@@ -708,7 +708,7 @@ enum MainEntrypoint {
             // decision or a missing composition" — and it is measurable, not arguable.
             let controlBar = AXLogicProElements.getControlBar()
             let scanFirst = AXLogicProElements.transportContainerCandidates(
-                among: AXHelpers.findAllDescendants(of: window, role: "AXGroup", maxDepth: 6, runtime: ax)
+                among: AXHelpers.findAllDescendants(of: window, role: "AXGroup", maxDepth: 6, outsideContentTables: true, runtime: ax)
             ).first
             results.append([
                 "site": "getControlBar() vs the transport scan's first survivor",

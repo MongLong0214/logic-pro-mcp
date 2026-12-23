@@ -116,7 +116,10 @@ extension AccessibilityChannel {
         // Held from now on: a closed menu is no longer below its button, and the item still takes the press.
         let command = item()
         let enabled = command.flatMap { menuItemShownEnabled($0, runtime: runtime) }
-        if let menu = menu() { _ = AXHelpers.performAction(menu, kAXCancelAction as String, runtime: runtime.ax) }
+        AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
+            if let menu = menu() { _ = AXHelpers.performAction(menu, kAXCancelAction as String, runtime: runtime.ax) }
+        }
+        guard !AXHelpers.walkStopped else { return refuse(.readbackUnavailable, "Functions menu lookup interrupted") }
         guard let command else { return refuse(.elementNotFound, "Normalize Region Gain was not found in the Functions menu") }
         guard enabled == true else { return refuse(.unsupportedState, "Logic offers Normalize Region Gain only for audio regions, and none is selected") }
         func undoName() async -> String? {
@@ -139,6 +142,7 @@ extension AccessibilityChannel {
                 let shown = [kAXPopUpButtonRole, kAXGroupRole].flatMap {
                     AXHelpers.findAllDescendants(of: candidate, role: $0 as String, maxDepth: 2, runtime: runtime.ax)
                 }.compactMap { AXHelpers.getAttribute($0, kAXValueAttribute as String, runtime: runtime.ax) as String? }
+                guard !AXHelpers.walkStopped else { return nil }
                 return (candidate, others[0], shown)
             }
             return nil
@@ -147,7 +151,7 @@ extension AccessibilityChannel {
         _ = await waitForEffect(3) { panel() != nil }
         var extras: [String: Any] = ["operation": operation, "via": "functions_menu_item", "write_attempted": true,
                                      "selected_before": scene.selected.count, "verify_source": "undo_step_name"]
-        guard let opened = panel() else {
+        guard let opened = panel(), !AXHelpers.walkStopped else {
             return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras.merging(["stage": "panel", "safe_to_retry": false]) { _, new in new }))
         }
         extras["panel_settings"] = opened.settings

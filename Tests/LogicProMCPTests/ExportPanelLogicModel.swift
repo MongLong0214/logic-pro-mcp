@@ -272,6 +272,8 @@ final class ExportPanelLogicModel: @unchecked Sendable {
 
     private func write(_ id: Int, _ attribute: String, _ value: CFTypeRef) -> Bool {
         switch id {
+        case ID.name where attribute == kAXSelectedTextAttribute as String && value as? String == "/":
+            if folderSheetOpens { sheet = "" }
         case ID.name:
             name = value as? String ?? ""
             whenNamed?(self)
