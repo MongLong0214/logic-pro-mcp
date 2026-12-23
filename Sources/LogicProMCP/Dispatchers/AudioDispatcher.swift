@@ -12,7 +12,7 @@ struct AudioDispatcher: OperationTraceDispatching {
 
     static let tool = commandTool(
         name: "logic_audio",
-        description: "Read-only audio artifact analysis for post-bounce/export verification. Commands: analyze_file, analyze_spectrum, recommend_eq, compare_spectra. Params: analyze_file -> { path: absolute audio file path, output_root?: absolute allowlist root, min_duration_seconds?: number, expected_duration_seconds?: number, max_duration_drift_seconds?: number, min_file_size_bytes?: int, max_input_file_size_bytes?: int, max_input_duration_seconds?: number, max_decoded_frames?: int, max_peak_dbfs?: number, near_silence_dbfs?: number, max_silence_ratio?: number, expected_sample_rate?: int, expected_channel_count?: int }; analyze_spectrum -> { path: absolute audio file path, target_curve?: [{center_hz: number, energy_dbfs: number}] }; target_curve evaluates absolute band-energy targets, not EQ gains, with 2 through the shipped grid's band count (\(SpectralTargetCurve.maximumPoints)) ascending unique points inside the configured frequency and floor-to-0-dBFS range. It returns {analysis, targetCurveComparison}, hashes the held file content, interpolates dB over log frequency only inside the curve span, and reports target-minus-observed deltaDb only for uncensored measured bands. Outside-span/unmeasured/floor bands have explicit unavailableReason; complete means every analysis band is comparable. Without a curve, the flat analysis response is unchanged. No level normalization or gain application; recommend_eq -> { path: absolute audio file path, minimum_level?: number }; its existing bands/reason are advisory only, and nested analysis retains the actual content SHA-256 artifactFingerprint, native format, duration, window count, policy and completeness used to produce them. Incomplete analysis is not complete provenance; this is no plug-in binding, confirmation or apply authority; compare_spectra -> { before_path: absolute audio file path, after_path: absolute audio file path, output_root?: absolute allowlist root, comparison_mode?: absolute|spectral_shape|spectral_tilt|spectral_centroid|dominant_peak }; comparison returns content-bound native-format analyses and raw after-minus-before band energy differences under matching analysis policy and channel interpretation; unavailable or floor-censored bands have no deltaDb, complete means every band is comparable, and limitations disclose unequal duration/window coverage. Default absolute mode preserves the existing response. Opt-in spectral_shape adds shapeComparison: levelOffsetDb is the median of shared measured uncensored band deltas, residualDb subtracts that offset, and unavailable bands retain their reason; no eligible bands means no offset and an incomplete result. Opt-in spectral_tilt adds tiltComparison: a least-squares raw-delta slope in dB per octave and its geometric-frequency pivot are reported only with at least two shared uncensored bands. Opt-in spectral_centroid adds centroidComparison: it subtracts the already-published before centroid from the after centroid and remains incomplete when either value is unavailable. Opt-in dominant_peak adds dominantPeakComparison: it subtracts the before analysis's already-published strongest frequency-peak center from the after analysis's and remains incomplete when either peak is unavailable. These summaries are not perceived loudness, brightness, pitch, a fundamental, cross-artifact peak tracking, an EQ curve or applied signal gain; no mode aligns or normalizes audio, judges quality or applies EQ. Each recommended band carries reason, prominenceDb (how far the peak stood above its local baseline), resolutionLimited, and a confidence derived from those two — 0 where the peak only just cleared the detection threshold, 1 where it cleared it by as much again, capped at 0.5 when Q is a lower bound. analyze_spectrum returns per-band energy; a band whose edges enclose no FFT bin at the file's sample rate is marked measured:false and its energyDb is the floor sentinel, not a reading. `classification` is a coarse advisory heuristic — it reads white noise as drums and a pure tone as vocal — and `levelConfidence` is a loudness figure, not a measure of how sure that classification is. Returns analysis/recommendation JSON and never mutates files or Logic Pro.",
+        description: "Read-only audio artifact analysis for post-bounce/export verification. Commands: analyze_file, analyze_spectrum, recommend_eq, recommend_compressor, compare_spectra. recommend_compressor -> { path } measures how the level of a recording moves and proposes ratio, threshold, attack, release and make-up, each with its reason, a confidence, the reduction to expect and the assumptions; or says why it recommends nothing. Its changes, and those of recommend_eq, are the list logic_plugins apply_parameters_verified takes after the user agreed: nothing here writes. Params: analyze_file -> { path: absolute audio file path, output_root?: absolute allowlist root, min_duration_seconds?: number, expected_duration_seconds?: number, max_duration_drift_seconds?: number, min_file_size_bytes?: int, max_input_file_size_bytes?: int, max_input_duration_seconds?: number, max_decoded_frames?: int, max_peak_dbfs?: number, near_silence_dbfs?: number, max_silence_ratio?: number, expected_sample_rate?: int, expected_channel_count?: int }; analyze_spectrum -> { path: absolute audio file path, target_curve?: [{center_hz: number, energy_dbfs: number}] }; target_curve evaluates absolute band-energy targets, not EQ gains, with 2 through the shipped grid's band count (\(SpectralTargetCurve.maximumPoints)) ascending unique points inside the configured frequency and floor-to-0-dBFS range. It returns {analysis, targetCurveComparison}, hashes the held file content, interpolates dB over log frequency only inside the curve span, and reports target-minus-observed deltaDb only for uncensored measured bands. Outside-span/unmeasured/floor bands have explicit unavailableReason; complete means every analysis band is comparable. Without a curve, the flat analysis response is unchanged. No level normalization or gain application; recommend_eq -> { path: absolute audio file path, minimum_level?: number }; its existing bands/reason are advisory only, and nested analysis retains the actual content SHA-256 artifactFingerprint, native format, duration, window count, policy and completeness used to produce them. Incomplete analysis is not complete provenance; this is no plug-in binding, confirmation or apply authority; compare_spectra -> { before_path: absolute audio file path, after_path: absolute audio file path, output_root?: absolute allowlist root, comparison_mode?: absolute|spectral_shape|spectral_tilt|spectral_centroid|dominant_peak }; comparison returns content-bound native-format analyses and raw after-minus-before band energy differences under matching analysis policy and channel interpretation; unavailable or floor-censored bands have no deltaDb, complete means every band is comparable, and limitations disclose unequal duration/window coverage. Default absolute mode preserves the existing response. Opt-in spectral_shape adds shapeComparison: levelOffsetDb is the median of shared measured uncensored band deltas, residualDb subtracts that offset, and unavailable bands retain their reason; no eligible bands means no offset and an incomplete result. Opt-in spectral_tilt adds tiltComparison: a least-squares raw-delta slope in dB per octave and its geometric-frequency pivot are reported only with at least two shared uncensored bands. Opt-in spectral_centroid adds centroidComparison: it subtracts the already-published before centroid from the after centroid and remains incomplete when either value is unavailable. Opt-in dominant_peak adds dominantPeakComparison: it subtracts the before analysis's already-published strongest frequency-peak center from the after analysis's and remains incomplete when either peak is unavailable. These summaries are not perceived loudness, brightness, pitch, a fundamental, cross-artifact peak tracking, an EQ curve or applied signal gain; no mode aligns or normalizes audio, judges quality or applies EQ. Each recommended band carries reason, prominenceDb (how far the peak stood above its local baseline), resolutionLimited, and a confidence derived from those two — 0 where the peak only just cleared the detection threshold, 1 where it cleared it by as much again, capped at 0.5 when Q is a lower bound. analyze_spectrum returns per-band energy; a band whose edges enclose no FFT bin at the file's sample rate is marked measured:false and its energyDb is the floor sentinel, not a reading. `classification` is a coarse advisory heuristic — it reads white noise as drums and a pure tone as vocal — and `levelConfidence` is a loudness figure, not a measure of how sure that classification is. Returns analysis/recommendation JSON and never mutates files or Logic Pro.",
         commandDescription: "Audio command to execute"
     )
 
@@ -54,6 +54,9 @@ struct AudioDispatcher: OperationTraceDispatching {
 
         case "recommend_eq":
             return eqRecommendationResult(command: command, params: params)
+
+        case "recommend_compressor":
+            return compressorRecommendationResult(command: command, params: params, runtime: runtime)
 
         default:
             return Self.unhandledCommandResult(command, label: "audio")
@@ -138,6 +141,23 @@ struct AudioDispatcher: OperationTraceDispatching {
                 case .noSafeRecommendation(let reason):
                     return toolTextResult(encodeJSON(EQRecommendationResponse(bands: [], reason: reason, analysis: analysis)))
                 }
+            } catch {
+                return spectralAnalysisFailureResult(error, operation: "audio.\(command)")
+            }
+        }
+    }
+
+    /// #299 C4: the settings a recording asks for, with the reason of each. Nothing is written.
+    private static func compressorRecommendationResult(
+        command: String, params: [String: Value], runtime: AudioAnalyzer.Runtime
+    ) -> CallTool.Result {
+        switch spectralInput(command: command, params: params) {
+        case .refusal(let result): return result
+        case .input(let input):
+            do {
+                let url = try AudioAnalyzer.validatedURL(input.path, policy: .default, runtime: runtime)
+                let dynamics = try DynamicsAnalysis.analyzeFile(url: url)
+                return toolTextResult(encodeJSON(CompressorRecommendation(dynamics)))
             } catch {
                 return spectralAnalysisFailureResult(error, operation: "audio.\(command)")
             }
@@ -264,11 +284,17 @@ struct AudioDispatcher: OperationTraceDispatching {
         let bands: [EQBandRecommendation]
         let reason: String?
         let analysis: SpectralAnalysisResult
+        /// The same advice as the list `apply_parameters_verified` takes for a Channel EQ.
+        let changes: [AdvisedChange]
+        let changesNote: String?
 
         init(bands: [EQBandRecommendation], reason: String? = nil, analysis: SpectralAnalysisResult) {
             self.bands = bands
             self.reason = reason
             self.analysis = analysis
+            let advice = ChannelEQAdvice(bands)
+            changes = advice.changes
+            changesNote = advice.note
         }
     }
 

@@ -383,6 +383,14 @@ struct HCGlobalInvariantTests {
 
             RouteCase(tool: "logic_plugins", command: "set_param_verified", params: ["track": .int(0), "insert": .int(0), "plugin": .string("logic.stock.gain"), "param": .string("gain_db"), "value": .double(0), "unit": .string("dB"), "mode": .string("duplicate_applyback"), "project_expected_path": .string(fixtures.existingProjectPath)], operation: "plugin.set_param_verified", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_plugins", command: "set_eq_band_verified", params: ["track": .int(0), "insert": .int(0), "band": .string("Peak 1"), "parameter": .string("Frequency"), "value": .double(250), "unit": .string("raw_ax_value"), "mode": .string("duplicate_applyback"), "project_expected_path": .string(fixtures.existingProjectPath)], operation: "plugin.set_eq_band_verified", destinations: [], invariant: .minimumV1),
+            // No insert reference is known here: both are refused before anything is read.
+            RouteCase(tool: "logic_plugins", command: "apply_parameters_verified", params: [
+                "target_ref": .string("ins_hc_fixture"), "idempotency_key": .string("hc"), "confirmed": .bool(true),
+                "changes": .array([.object(["param": "ratio", "value": .double(4)])])],
+                operation: "plugin.apply_parameters_verified", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_plugins", command: "undo_parameters_verified", params: [
+                "target_ref": .string("ins_hc_fixture"), "idempotency_key": .string("hc")],
+                operation: "plugin.undo_parameters_verified", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_plugins", command: "set_bypass_verified", params: [
                 "target_ref": .string("mix_hc_fixture"), "slot": .int(0), "bypassed": .bool(true)],
                 operation: "plugin.set_bypass_verified", destinations: [], invariant: .minimumV1),

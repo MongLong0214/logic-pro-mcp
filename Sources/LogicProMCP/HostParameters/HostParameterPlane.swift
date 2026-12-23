@@ -1,5 +1,11 @@
+/// The surfaces a plug-in parameter can be written on, best first.
+///
+/// Logic's OSC surface names the selected track, its inserts, the plug-in in focus and each parameter, and
+/// answers every write with its own text, on any track of the project. The Mackie plug-in page is not listed:
+/// its strip numbers follow a bank Logic moves by itself and does not report, and its display shows six
+/// letters of a name, so a strip cannot be proved to be the track that was asked for (#862).
 enum PluginParameterProvider: Int, Codable, Comparable, Sendable {
-    case mcuC4PluginEdit = 0
+    case oscSurface = 0
     case controlsViewAX = 1
     case separateAUInstance = 2
     case pixelGUI = 3
@@ -7,55 +13,9 @@ enum PluginParameterProvider: Int, Codable, Comparable, Sendable {
     static func < (lhs: Self, rhs: Self) -> Bool {
         lhs.rawValue < rhs.rawValue
     }
-}
 
-/// A pure, negative-only interpretation of a future MCU plug-in-edit strip
-/// identity observation. Even a unique exact match is only a candidate: the
-/// product still has no independent readback for Logic's bank offset (#862).
-enum MCUStripIdentityDecision: Equatable, Sendable {
-    enum Refusal: Equatable, Sendable {
-        case independentIdentityUnavailable
-        case windowNotFresh
-        case windowShapeInvalid
-        case requestedStripOutOfRange
-        case identityMissing
-        case identityMismatch
-        case identityAmbiguous
-    }
-
-    case refused(Refusal)
-    case candidate(identity: String, strip: Int)
-
-    var isVerified: Bool { false }
-    var authorizesWrite: Bool { false }
-
-    static func evaluate(
-        independentlyObservedIdentity: String?,
-        finalWindow: [String],
-        requestedStrip: Int,
-        windowIsFresh: Bool
-    ) -> Self {
-        guard let identity = independentlyObservedIdentity, !identity.isEmpty else {
-            return .refused(.independentIdentityUnavailable)
-        }
-        guard windowIsFresh else { return .refused(.windowNotFresh) }
-        guard finalWindow.count == 8 else { return .refused(.windowShapeInvalid) }
-        guard finalWindow.indices.contains(requestedStrip) else {
-            return .refused(.requestedStripOutOfRange)
-        }
-
-        let matchingStrips = finalWindow.indices.filter { finalWindow[$0] == identity }
-        guard !matchingStrips.isEmpty else { return .refused(.identityMissing) }
-        guard matchingStrips.count == 1 else { return .refused(.identityAmbiguous) }
-        guard matchingStrips[0] == requestedStrip else { return .refused(.identityMismatch) }
-        return .candidate(identity: identity, strip: requestedStrip)
-    }
-}
-
-extension PluginParameterProvider {
     var canHostVerifiedWrite: Bool {
-        // MCU remains potential-only until Logic's bank and exact strip identity have independent readback (#862).
-        self == .controlsViewAX
+        self == .oscSurface || self == .controlsViewAX
     }
 }
 

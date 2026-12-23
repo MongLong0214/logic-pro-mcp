@@ -304,7 +304,28 @@ enum SemanticOracleFixtures {
         ])
     }()
 
+    private static func parameterList(_ rows: [[String: Any]]) -> String {
+        HonestContract.encodeV2StateA(extras: [
+            "operation": "logic_plugins.get_parameters_verified", "verify_source": "osc_echo", "complete": true,
+            "write_attempted": false, "parameters": rows,
+        ])
+    }
+
+    private static func compressorAdvice(_ changes: String, refusal: String = "null") -> String {
+        "{\"changes\":[\(changes)],\"noSafeRecommendation\":\(refusal),\"analysis\":{\"artifactFingerprint\":\"sha256:ab\"}}"
+    }
+
+    private static let compressorRows = ["ratio", "threshold", "attack", "release", "auto_release", "auto_gain", "makeup"]
+        .map { "{\"param\":\"\($0)\",\"value\":3,\"unit\":\"ms\",\"reason\":\"r\"}" }
+
     static let byOperationID: [OperationID: SemanticOracleFixture] = [
+        .audioRecommendCompressor: SemanticOracleFixture(
+            response: compressorAdvice(compressorRows.joined(separator: ",")), readback: "{}", customMutants: [
+                .init(.malformed, "not json"),
+                .init(.wellFormedButWrong, compressorAdvice("")),
+                .init(.wellFormedButWrong, compressorAdvice(compressorRows.joined(separator: ","), refusal: "\"too quiet\"")),
+                .init(.wellFormedButWrong, compressorAdvice(compressorRows[0])),
+            ]),
         .pluginsGetHostParameterManifest: hostParameterManifestRead,
         .pluginsPlanParameterChanges: SemanticOracleFixture(response: HonestContract.encodeV2StateA(extras: [
             "operation": "logic_plugins.plan_parameter_changes", "complete": true,
@@ -319,6 +340,16 @@ enum SemanticOracleFixtures {
         ]), readback: "{}", customMutants: [
             .init(.malformed, "{}"),
             .init(.wellFormedButWrong, HonestContract.encodeV2StateA(extras: ["complete": false])),
+        ]),
+        .pluginsGetParametersVerified: SemanticOracleFixture(response: parameterList([
+            ["param": "CirctTyp", "position": 1, "control": 0.0, "display": "Platinum"],
+            ["param": "Thrs", "position": 2, "control": 0.65, "display": "-17.5 dB"],
+        ]), readback: "{}", customMutants: [
+            .init(.malformed, "{}"),
+            .init(.wellFormedButWrong, parameterList([])),
+            .init(.wellFormedButWrong, parameterList([["param": "Thrs", "position": 2, "control": 1.5, "display": "0.0 dB"]])),
+            .init(.wellFormedButWrong, parameterList([["param": "Thrs", "position": 2, "control": 0.5, "display": "-25.0 dB"],
+                                                      ["param": "Ratio", "position": 2, "control": 0.5, "display": "5.0:1"]])),
         ]),
         .pluginsGetChannelEQStateVerified: channelEQStateRead,
         .pluginsGetParamVerified: parameterRead,

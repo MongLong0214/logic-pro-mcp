@@ -41,8 +41,8 @@ struct MutationGateCompletenessTests {
             "clear_traces", "dialog_state", "get_trace", "health", "help", "list_recent_traces", "permissions",
             "refresh_cache", "saga_preflight", "saga_status",
         ],
-        "logic_audio": ["analyze_file", "analyze_spectrum", "compare_spectra", "recommend_eq"],
-        "logic_plugins": ["get_inventory", "get_host_parameter_manifest", "get_param_verified", "get_channel_eq_state_verified", "plan_parameter_changes"],
+        "logic_audio": ["analyze_file", "analyze_spectrum", "compare_spectra", "recommend_eq", "recommend_compressor"],
+        "logic_plugins": ["get_inventory", "get_host_parameter_manifest", "get_param_verified", "get_channel_eq_state_verified", "plan_parameter_changes", "get_parameters_verified"],
     ]
 
     /// Error-only labels that exist as switch cases but return a "not exposed in

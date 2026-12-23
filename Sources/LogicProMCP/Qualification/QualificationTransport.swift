@@ -875,6 +875,15 @@ struct QualificationOperationResult: Equatable, Sendable {
             guard error == "invalid_params" else { return nil }
             guard hint == "recommend_eq requires non-empty string 'path'" else { return nil }
             return "requires non-empty string 'path'"
+        case .audioRecommendCompressor:
+            guard error == "invalid_params" else { return nil }
+            guard hint == "recommend_compressor requires non-empty string 'path'" else { return nil }
+            return "requires non-empty string 'path'"
+        case .pluginsGetParametersVerified:
+            // It reads over the OSC surface, which the live gate does not set up.
+            guard error == "invalid_params", writeAttempted == false else { return nil }
+            guard hint == "get_parameters_verified requires target_ref (an insert's ins_, or a track's trk_ with insert)" else { return nil }
+            return "requires an occupied plug-in insert and Logic's OSC surface"
         case .projectOfflineRead:
             // #1910: offline_read reads a Logic-saved project file the caller names. The live gate
             // has no host-independent .logicx to hand it, so a missing path is an unmet operation
@@ -7776,6 +7785,8 @@ struct QualificationTransport: Sendable {
             // This supplies missing inputs; the shape-only oracle gains no numerical authority.
             return ["before_path": Self.qualificationAudioProbePath,
                     "after_path": Self.qualificationAudioProbePath]
+        case .audioRecommendCompressor:
+            return ["path": Self.qualificationAudioProbePath]
         case .audioRecommendEQ:
             // Ping's measured level confidence is 0.538. Its default 0.6 recommendation threshold
             // correctly returns the safe `level_below_minimum` branch, but this probe needs to

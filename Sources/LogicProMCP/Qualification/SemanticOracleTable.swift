@@ -366,6 +366,12 @@ enum SemanticOracleTable {
             "semantic oracle pending — a bounded native rename-and-restore round trip exists "
             + "(#1588), but no audited qualification write-and-restore recipe or independent "
             + "readback oracle exists",
+        .pluginsApplyParametersVerified:
+            "semantic oracle pending — the list is proved by Logic's own text on the OSC surface, which is "
+            + "also what wrote it; no independent readback shows every parameter (#955)",
+        .pluginsUndoParametersVerified:
+            "semantic oracle pending — undoes a list of the same session; read back on the surface "
+            + "that wrote it, with no independent readback of every parameter (#955)",
         .pluginsSetBypassVerified:
             "semantic oracle pending — a bounded native insert-slot bypass round trip exists, "
             + "but no audited qualification write-and-restore recipe or independent readback "
@@ -530,6 +536,7 @@ enum SemanticOracleTable {
         pluginsGetHostParameterManifest,
         pluginsGetParamVerified,
         pluginsPlanParameterChanges,
+        pluginsGetParametersVerified,
         pluginsGetChannelEQStateVerified,
         projectIsRunning,
         projectGetRegions,
@@ -543,6 +550,7 @@ enum SemanticOracleTable {
         audioAnalyzeFile,
         audioAnalyzeSpectrum,
         audioRecommendEQ,
+        audioRecommendCompressor,
         audioCompareSpectra,
         mixerGetOutputVerified,
         mixerGetSendDestinationVerified,
@@ -687,6 +695,10 @@ enum SemanticOracleTable {
         .pluginsGetChannelEQStateVerified,
         // Conditional Boolean/numeric before-values and deltas need per-entry checks.
         .pluginsPlanParameterChanges,
+        // Every row and its place, and a count that has to match them.
+        .pluginsGetParametersVerified,
+        // Advice or a named refusal, as audioRecommendEQ.
+        .audioRecommendCompressor,
     ]
 
     static var customOracles: [OperationOracle] { all.filter { $0.strength == .custom } }
@@ -1264,6 +1276,27 @@ enum SemanticOracleTable {
         return true
     }
 
+    static let pluginsGetParametersVerified = OperationOracle(
+        custom: .pluginsGetParametersVerified,
+        reason: "A list of any length whose rows each carry a name, a place, a control value and Logic's text, with places that run up without a gap in the order; flat constraints cannot check that.",
+        independentReadbackDeferral: QualificationDeferral(code: .semanticValidatorUnavailable,
+            detail: "The rows are Logic's own reports to the OSC surface; no second reader shows every parameter")
+    ) { responseData, _ in
+        guard let object = JSONInspector.parse(responseData) as? [String: Any], object["state"] as? String == "A",
+              object["operation"] as? String == "logic_plugins.get_parameters_verified",
+              object["verify_source"] as? String == "osc_echo", object["complete"] as? Bool == true,
+              let write = object["write_attempted"], JSONInspector.isBoolean(write), (write as? Bool) == false,
+              let rows = object["parameters"] as? [[String: Any]], !rows.isEmpty else { return false }
+        var last = 0.0
+        return rows.allSatisfy { row in
+            guard let name = row["param"] as? String, !name.isEmpty, let position = JSONInspector.number(of: row["position"] ?? NSNull()),
+                  position > last, let control = JSONInspector.number(of: row["control"] ?? NSNull()), (0...1).contains(control),
+                  let display = row["display"] as? String, !display.isEmpty else { return false }
+            last = position
+            return true
+        }
+    }
+
     // Protocol validation only. Independent native/UI qualification is separate;
     // matching response fields alone cannot prove the physical hosted instance.
     static let pluginsGetChannelEQStateVerified = OperationOracle(
@@ -1680,6 +1713,23 @@ enum SemanticOracleTable {
         }
         // A recommendation that also claims it could not recommend is contradicting itself.
         return response["reason"] == nil || response["reason"] is NSNull
+    }
+
+    // CompressorRecommendation: advice with a reason per setting, or why there is none; never both.
+    static let audioRecommendCompressor = OperationOracle(
+        custom: .audioRecommendCompressor,
+        reason: "Two success branches, advice or a named refusal, and advice whose every row carries its unit and reason."
+    ) { responseData, _ in
+        guard let object = JSONInspector.parse(responseData) as? [String: Any], let changes = object["changes"] as? [[String: Any]],
+              let analysis = object["analysis"] as? [String: Any],
+              (analysis["artifactFingerprint"] as? String)?.hasPrefix("sha256:") == true else { return false }
+        let refusal = object["noSafeRecommendation"] as? String
+        guard !changes.isEmpty else { return refusal?.isEmpty == false }
+        return refusal == nil && Set(changes.compactMap { $0["param"] as? String }) == ["ratio", "threshold", "attack", "release", "auto_release", "auto_gain", "makeup"]
+            && changes.allSatisfy {
+                $0["value"] != nil && !($0["value"] is NSNull) && ($0["unit"] as? String)?.isEmpty == false
+                    && ($0["reason"] as? String)?.isEmpty == false
+            }
     }
 
     // This pins getOutputVerified's response receipt only. The two menu marks are

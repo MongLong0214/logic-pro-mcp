@@ -7,7 +7,7 @@ An operation is listed here when the live gate does not EXERCISE it: the real ha
 an independent readback was compared, and (for a write) the restore was read back.
 Nothing listed here is reported as qualified.
 
-Listed operations: 133
+Listed operations: 137
 
 ## By reason
 
@@ -16,13 +16,13 @@ Listed operations: 133
 | `consent_probe_only` | 3 |
 | `env_precondition` | 2 |
 | `needs_fixture_value_check` | 2 |
-| `readback_not_compared` | 21 |
+| `readback_not_compared` | 22 |
 | `readback_not_independent` | 1 |
 | `recipe_disabled` | 3 |
 | `recipe_refused` | 9 |
 | `restore_not_verified` | 1 |
-| `semantic_validator_unavailable` | 10 |
-| `unknown_param_probe_only` | 80 |
+| `semantic_validator_unavailable` | 11 |
+| `unknown_param_probe_only` | 82 |
 | `unsupported_by_contract` | 1 |
 
 ## Operations
@@ -39,6 +39,7 @@ Listed operations: 133
 | `audio.analyze_file` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `audio.analyze_spectrum` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `audio.compare_spectra` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
+| `audio.recommend_compressor` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `audio.recommend_eq` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `project.audit` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `project.cleanup_plan` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
@@ -78,6 +79,7 @@ Listed operations: 133
 | `plugins.get_channel_eq_state_verified` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); needs a Channel EQ insert (fixture F5); the 8 bands must equal the stock defaults |
 | `plugins.get_host_parameter_manifest` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); the manifest rows and identity come from one AX acquisition; needs an occupied catalog insert |
 | `plugins.get_param_verified` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); needs a readable parameter on a fixture insert; the value must equal the stock default; its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select |
+| `plugins.get_parameters_verified` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral; needs a fixture insert and Logic's OSC surface, which the gate does not set up (#955) |
 | `plugins.plan_parameter_changes` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); needs a plannable parameter on a fixture insert |
 | `project.organize_plan` | `semantic_validator_unavailable` | the response shape supports protocol smoke testing only. The track population, active references and replayed move order need independent verification (#1688). |
 | `system.dialog_state` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke): the dialog is read once from AX and no logic:// resource publishes the open dialog independently (#1696) |
@@ -129,10 +131,12 @@ Listed operations: 133
 | `navigate.set_zoom` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs host AX zoom sliders as the readback (recipe, DESIGN 6a) |
 | `navigate.toggle_view` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; blind toggle for every view but the Mixer; needs verified Event List / Library modes (needs product P2, P3) |
 | `navigate.zoom_to_fit` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; send-only (State B): no verified readback of the zoom (recipe, DESIGN 6a) |
+| `plugins.apply_parameters_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; needs a fixture insert and Logic's OSC surface, which the gate does not set up (#955) |
 | `plugins.insert_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; opens a plug-in editor and Logic leaves key focus on a strip (needs product P7); needs editor-open variant (P4); its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select |
 | `plugins.set_bypass_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture insert + bypass recipe with independent readback and restore (#1694) |
 | `plugins.set_eq_band_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; opens a plug-in editor and Logic leaves key focus on a strip (needs product P7); needs editor-open variant (P4) |
 | `plugins.set_param_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; opens a plug-in editor and Logic leaves key focus on a strip (needs product P7); needs editor-open variant (P4); its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select |
+| `plugins.undo_parameters_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; undoes a list apply_parameters_verified wrote in the same session (#955) |
 | `project.apply_session_repair` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a saved fixture project, a retained inspection and a repair plan to apply (DESIGN 6a) |
 | `project.bounce` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; a real bounce needs an output folder and the PCM contract parameters on a fixture project (#1695) |
 | `project.cleanup_apply` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a cleanup plan on a fixture project (DESIGN 6a) |

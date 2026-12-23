@@ -524,7 +524,7 @@ enum WorkflowSkillCatalog {
             "insert_plugin", "remove_plugin", "bank", "set_output_verified", "get_output_verified", "get_input_bus_verified", "set_input_bus_verified", "get_send_destination_verified", "set_send_output_verified", "get_send_bypass_verified", "set_send_bypass_verified", "set_send_level_verified", "set_send_mode_verified",
         ],
         "logic_plugins": [
-            "get_inventory", "get_host_parameter_manifest", "get_param_verified", "get_channel_eq_state_verified", "plan_parameter_changes", "set_param_verified", "set_eq_band_verified", "insert_verified", "set_bypass_verified",
+            "get_inventory", "get_host_parameter_manifest", "get_param_verified", "get_channel_eq_state_verified", "plan_parameter_changes", "get_parameters_verified", "apply_parameters_verified", "undo_parameters_verified", "set_param_verified", "set_eq_band_verified", "insert_verified", "set_bypass_verified",
         ],
         "logic_midi": [
             "send_note", "send_chord", "play_sequence", "send_cc",
@@ -556,7 +556,7 @@ enum WorkflowSkillCatalog {
             "saga_preflight", "saga_execute", "saga_status", "saga_cancel",
         ],
         "logic_audio": [
-            "analyze_file", "analyze_spectrum", "recommend_eq", "compare_spectra",
+            "analyze_file", "analyze_spectrum", "recommend_eq", "recommend_compressor", "compare_spectra",
         ],
     ]
 

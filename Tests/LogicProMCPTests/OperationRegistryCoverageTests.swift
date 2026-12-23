@@ -83,6 +83,8 @@ struct OperationRegistryCoverageTests {
             .pluginsSetEQBandVerified,
             .pluginsInsertVerified,
             .pluginsSetBypassVerified,
+            .pluginsApplyParametersVerified,
+            .pluginsUndoParametersVerified,
             .tracksSelect,
             .tracksDelete,
             .tracksDuplicate,
@@ -106,7 +108,7 @@ struct OperationRegistryCoverageTests {
         #expect(readOnly.contains { $0.id == .pluginsGetParamVerified })
         #expect(readOnly.allSatisfy {
             [.pluginsGetHostParameterManifest, .pluginsGetParamVerified,
-             .pluginsGetChannelEQStateVerified, .pluginsPlanParameterChanges,
+             .pluginsGetChannelEQStateVerified, .pluginsPlanParameterChanges, .pluginsGetParametersVerified,
              .mixerGetOutputVerified, .mixerGetInputBusVerified,
              .mixerGetSendDestinationVerified, .mixerGetSendBypassVerified].contains($0.id)
                 ? $0.target == .acceptsStableTarget : $0.target == .none

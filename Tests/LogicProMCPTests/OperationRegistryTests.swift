@@ -544,6 +544,7 @@ struct OperationRegistryTests {
         ("logic_audio", "audio.analyze_file", "analyze_file", .readOnly, .short, .none),
         ("logic_audio", "audio.analyze_spectrum", "analyze_spectrum", .readOnly, .short, .none),
         ("logic_audio", "audio.recommend_eq", "recommend_eq", .readOnly, .short, .none),
+        ("logic_audio", "audio.recommend_compressor", "recommend_compressor", .readOnly, .short, .none),
         ("logic_audio", "audio.compare_spectra", "compare_spectra", .readOnly, .short, .none),
         ("logic_system", "system.health", "health", .readOnly, .short, .none),
         ("logic_system", "system.permissions", "permissions", .readOnly, .short, .none),
@@ -567,6 +568,9 @@ struct OperationRegistryTests {
         ("logic_plugins", "plugins.get_param_verified", "get_param_verified", .readOnly, .medium, .readbackRequired),
         ("logic_plugins", "plugins.get_channel_eq_state_verified", "get_channel_eq_state_verified", .readOnly, .medium, .readbackRequired),
         ("logic_plugins", "plugins.plan_parameter_changes", "plan_parameter_changes", .readOnly, .medium, .readbackRequired),
+        ("logic_plugins", "plugins.get_parameters_verified", "get_parameters_verified", .readOnly, .long, .readbackRequired),
+        ("logic_plugins", "plugins.apply_parameters_verified", "apply_parameters_verified", .mutating, .long, .readbackRequired),
+        ("logic_plugins", "plugins.undo_parameters_verified", "undo_parameters_verified", .mutating, .long, .readbackRequired),
         ("logic_plugins", "plugins.set_param_verified", "set_param_verified", .mutating, .medium, .readbackRequired),
         ("logic_plugins", "plugins.set_eq_band_verified", "set_eq_band_verified", .mutating, .medium, .readbackRequired),
         ("logic_plugins", "plugins.insert_verified", "insert_verified", .mutating, .medium, .readbackRequired),
@@ -607,11 +611,12 @@ struct OperationRegistryTests {
             #expect(spec.tool == tool)
             #expect(spec.command == entry.command)
             #expect(spec.mutability == entry.mutability)
-            #expect(spec.confirmation == (id == .systemClearTraces ? .l2 : .none))
+            #expect(spec.confirmation == (id == .systemClearTraces || id == .pluginsApplyParametersVerified ? .l2 : .none))
             #expect(spec.target == (
                 id == .pluginsGetHostParameterManifest || id == .pluginsGetParamVerified
                     || id == .pluginsGetChannelEQStateVerified || id == .pluginsPlanParameterChanges
-                    || id == .pluginsSetParamVerified
+                    || id == .pluginsSetParamVerified || id == .pluginsGetParametersVerified
+                    || id == .pluginsApplyParametersVerified || id == .pluginsUndoParametersVerified
                     || id == .pluginsSetEQBandVerified || id == .pluginsInsertVerified || id == .pluginsSetBypassVerified
                     ? .acceptsStableTarget
                     : .none
@@ -825,6 +830,7 @@ struct OperationRegistryTests {
         ("logic_mixer", "remove_plugin", .l2),
         ("logic_system", "clear_traces", .l2),
         ("logic_tracks", "sort_verified", .l2),
+        ("logic_plugins", "apply_parameters_verified", .l2),
         ("logic_project", "close", .l3),
         ("logic_project", "quit", .l3),
     ]

@@ -1037,6 +1037,11 @@ private func operationTraceCoverageParams(
         return ["ordinal": .int(1),
             "destination": .object(["kind": .string("physical"), "ports": .array([.int(3), .int(4)])]),
             "expected_current": .object(["kind": .string("stereo_output")]), "replace_existing": .bool(true)]
+    case .pluginsApplyParametersVerified:
+        return ["target_ref": .string("ins_trace_fixture"), "idempotency_key": .string("trace"), "confirmed": .bool(true),
+            "changes": .array([.object(["param": "ratio", "value": .double(4)])])]
+    case .pluginsUndoParametersVerified:
+        return ["target_ref": .string("ins_trace_fixture"), "idempotency_key": .string("trace")]
     case .pluginsSetBypassVerified:
         return ["slot": .int(2), "bypassed": .bool(true)]
     case .mixerSetSendBypassVerified:

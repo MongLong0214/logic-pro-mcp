@@ -520,6 +520,10 @@ extension OperationRegistry {
                                     sample: .string("/tmp/lpm-957-no-such-file.wav")),
                 "minimum_level": .enforced(.number, .double(0.6)),
             ], required: [["path"]]),
+            "audio.recommend_compressor": .init(params: [
+                "path": .unconstrained("read as text; the analyzer refuses a path it cannot open",
+                                    sample: .string("/tmp/lpm-957-no-such-file.wav")),
+            ], required: [["path"]]),
 
             // logic_plugins: the dispatcher omits a value that does not read, and the channel's own
             // schema step refuses the request, so those refusals come after a channel ran.
@@ -563,6 +567,22 @@ extension OperationRegistry {
                 "plugin_name": .enforced(.string, .string("Compressor")),
                 "track": .enforced(.integer, .int(0)), "insert": .enforced(.integer, .int(6)),
             ], required: [["target_ref"], ["changes"]]),
+            "plugins.get_parameters_verified": .init(params: [
+                "target_ref": .enforced(.string, .string("ins_lpm_contract_955")), "project_ref": projectRef,
+                "insert": .enforced(.integer, .int(6)),
+                "compare_to": .enforced(.array, .array([.object(["param": "Ratio", "control": .double(0.4), "display": "3.9:1"])])),
+            ], required: [["target_ref"]]),
+            "plugins.apply_parameters_verified": .init(params: [
+                "target_ref": .enforced(.string, .string("ins_lpm_contract_955")), "project_ref": projectRef,
+                "insert": .enforced(.integer, .int(6)), "idempotency_key": .enforced(.string, .string("lpm-955")),
+                "changes": .enforced(.array, .array([.object(["param": "ratio", "value": .double(4), "unit": ":1"])])),
+                "reset": .enforced(.boolean, .bool(true)), "confirmed": .enforced(.boolean, .bool(true)),
+                "recommendation": .enforced(.object, .object(["artifact_fingerprint": "sha256:0"])),
+            ], required: [["target_ref"], ["idempotency_key"], ["changes", "reset"]]),
+            "plugins.undo_parameters_verified": .init(params: [
+                "target_ref": .enforced(.string, .string("ins_lpm_contract_955")), "project_ref": projectRef,
+                "insert": .enforced(.integer, .int(6)), "idempotency_key": .enforced(.string, .string("lpm-955")),
+            ], required: [["target_ref"], ["idempotency_key"]]),
             "plugins.set_bypass_verified": .init(params: [
                 "target_ref": .enforced(.string, .string("mix_lpm_contract_291")), "project_ref": projectRef,
                 "slot": index(2), "bypassed": .enforced(.boolean, .bool(true)),

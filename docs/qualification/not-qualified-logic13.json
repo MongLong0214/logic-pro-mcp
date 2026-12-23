@@ -18,6 +18,11 @@
       "detail": "the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared"
     },
     {
+      "operation": "audio.recommend_compressor",
+      "reason": "readback_not_compared",
+      "detail": "the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared"
+    },
+    {
       "operation": "audio.recommend_eq",
       "reason": "readback_not_compared",
       "detail": "the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared"
@@ -318,6 +323,11 @@
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; send-only (State B): no verified readback of the zoom (recipe, DESIGN 6a)"
     },
     {
+      "operation": "plugins.apply_parameters_verified",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran; needs a fixture insert and Logic's OSC surface, which the gate does not set up (#955)"
+    },
+    {
       "operation": "plugins.get_channel_eq_state_verified",
       "reason": "semantic_validator_unavailable",
       "detail": "the oracle declares an independent-readback deferral (best status is protocolSmoke); needs a Channel EQ insert (fixture F5); the 8 bands must equal the stock defaults"
@@ -336,6 +346,11 @@
       "operation": "plugins.get_param_verified",
       "reason": "semantic_validator_unavailable",
       "detail": "the oracle declares an independent-readback deferral (best status is protocolSmoke); needs a readable parameter on a fixture insert; the value must equal the stock default; its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select"
+    },
+    {
+      "operation": "plugins.get_parameters_verified",
+      "reason": "semantic_validator_unavailable",
+      "detail": "the oracle declares an independent-readback deferral; needs a fixture insert and Logic's OSC surface, which the gate does not set up (#955)"
     },
     {
       "operation": "plugins.insert_verified",
@@ -361,6 +376,11 @@
       "operation": "plugins.set_param_verified",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; opens a plug-in editor and Logic leaves key focus on a strip (needs product P7); needs editor-open variant (P4); its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select"
+    },
+    {
+      "operation": "plugins.undo_parameters_verified",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran; undoes a list apply_parameters_verified wrote in the same session (#955)"
     },
     {
       "operation": "project.apply_session_repair",

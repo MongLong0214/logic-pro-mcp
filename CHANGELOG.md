@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- `logic_plugins get_parameters_verified` reads every parameter of a plug-in over the OSC surface and compares it with an earlier read. `apply_parameters_verified` writes a confirmed list, checked whole before the first write, with an outcome per parameter; when one fails, what was written goes back. `undo_parameters_verified` puts a list back and leaves alone what somebody moved since. `reset` sets a Compressor or Channel EQ to the state of a new one (#955).
+- Compressor over OSC in Logic's own units: threshold, ratio, knee, attack, release, make-up, mix, limiter threshold and the side-chain filter, the switches, and the circuit type by name. A value Logic has no step for is refused with the two beside it (Ratio has 3.9 and 4.1, no 4.0); in a list, `nearest: true` takes the closest one (#299).
+- `logic_audio recommend_compressor` proposes Compressor settings from a recording, with the reasons, or says why it proposes none. It and `recommend_eq` return the list `apply_parameters_verified` takes; neither writes anything (#299, #955).
+- Plug-in parameters are written over OSC on any track, which names track, insert, plug-in and parameter first. The Mackie plug-in page is no longer a candidate for it: it cannot say which track a strip is (#862).
 - `save_as`, `bounce` and the stem export work beside a folder with thousands of files. The step that confirms the folder asked System Events for the focus, which took 11 s there, longer than its time limit, so nothing was saved.
 - A track is selected also when several tracks are selected, when the Mixer is hidden while a region has the focus, and when the Browser is open. `rename` and the other commands that need one selected track were refused there. With the Browser open, two tracks with the same name are still refused.
 - `logic_tracks stack` reads and folds stacks in projects whose Mixer does not draw every strip. Logic describes such a strip by numbers instead of its name.

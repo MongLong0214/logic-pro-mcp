@@ -99,10 +99,6 @@ enum FeatureFlags: Sendable {
         ProcessInfo.processInfo.environment["LOGIC_MCP_ADR010_MIDI_READBACK"] == "1"
     }
 
-    static var adr011CompressorControl: Bool {
-        ProcessInfo.processInfo.environment["LOGIC_MCP_ADR011_COMPRESSOR_CONTROL"] == "1"
-    }
-
     // `adr012SpectralEQ` was here until 2026-08-28. The spectral commands are promoted, and the
     // flag is REMOVED rather than defaulted on: one nothing reads still looks like a control, and
     // the next person to set `LOGIC_MCP_ADR012_SPECTRAL_EQ=0` would have every reason to expect it

@@ -73,7 +73,7 @@ struct IndexBindingCensusTests {
         // fallback. No legacy operation is promoted or loses compatibility.
         let expected: Set<OperationID> = [
             .mixerSetInputBusVerified, .mixerSetSendOutputVerified, .mixerSetSendBypassVerified, .pluginsSetBypassVerified, .mixerSetSendLevelVerified, .mixerSetSendModeVerified,
-            .midiExportTrackMIDI, .midiReadTrackNotes,
+            .midiExportTrackMIDI, .midiReadTrackNotes, .pluginsApplyParametersVerified, .pluginsUndoParametersVerified,
         ]
         #expect(OperationRegistry.refRequiredOperationIDs == expected)
         #expect(Self.ids { $0.indexBinding == .refRequired } == expected)

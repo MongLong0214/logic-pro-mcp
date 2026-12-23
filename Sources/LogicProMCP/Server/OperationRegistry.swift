@@ -42,6 +42,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case audioAnalyzeFile = "audio.analyze_file"
     case audioAnalyzeSpectrum = "audio.analyze_spectrum"
     case audioRecommendEQ = "audio.recommend_eq"
+    case audioRecommendCompressor = "audio.recommend_compressor"
     case audioCompareSpectra = "audio.compare_spectra"
     case systemHealth = "system.health"
     case systemPermissions = "system.permissions"
@@ -65,6 +66,9 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case pluginsGetParamVerified = "plugins.get_param_verified"
     case pluginsPlanParameterChanges = "plugins.plan_parameter_changes"
     case pluginsGetChannelEQStateVerified = "plugins.get_channel_eq_state_verified"
+    case pluginsGetParametersVerified = "plugins.get_parameters_verified"
+    case pluginsApplyParametersVerified = "plugins.apply_parameters_verified"
+    case pluginsUndoParametersVerified = "plugins.undo_parameters_verified"
     case pluginsSetParamVerified = "plugins.set_param_verified"
     case pluginsSetEQBandVerified = "plugins.set_eq_band_verified"
     case pluginsInsertVerified = "plugins.insert_verified"
@@ -352,6 +356,7 @@ enum OperationRegistry {
             "audio.analyze_file",
             "audio.analyze_spectrum",
             "audio.recommend_eq",
+            "audio.recommend_compressor",
             "audio.compare_spectra",
         ],
         ToolID.logicSystem.rawValue: [
@@ -363,7 +368,7 @@ enum OperationRegistry {
             "system.dialog_state", "system.dialog_respond",
         ],
         ToolID.logicPlugins.rawValue: [
-            "plugins.get_inventory", "plugins.get_host_parameter_manifest", "plugins.get_param_verified", "plugins.get_channel_eq_state_verified", "plugins.plan_parameter_changes", "plugins.set_param_verified", "plugins.set_eq_band_verified", "plugins.insert_verified", "plugins.set_bypass_verified",
+            "plugins.get_inventory", "plugins.get_host_parameter_manifest", "plugins.get_param_verified", "plugins.get_channel_eq_state_verified", "plugins.plan_parameter_changes", "plugins.get_parameters_verified", "plugins.apply_parameters_verified", "plugins.undo_parameters_verified", "plugins.set_param_verified", "plugins.set_eq_band_verified", "plugins.insert_verified", "plugins.set_bypass_verified",
         ],
         ToolID.logicEdit.rawValue: [
             "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete",
@@ -417,6 +422,7 @@ enum OperationRegistry {
             "analyze_file",
             "analyze_spectrum",
             "recommend_eq",
+            "recommend_compressor",
             "compare_spectra",
         ],
         ToolID.logicSystem.rawValue: [
@@ -427,7 +433,7 @@ enum OperationRegistry {
             "dialog_state", "dialog_respond",
         ],
         ToolID.logicPlugins.rawValue: [
-            "get_inventory", "get_host_parameter_manifest", "get_param_verified", "get_channel_eq_state_verified", "plan_parameter_changes", "set_param_verified", "set_eq_band_verified", "insert_verified", "set_bypass_verified",
+            "get_inventory", "get_host_parameter_manifest", "get_param_verified", "get_channel_eq_state_verified", "plan_parameter_changes", "get_parameters_verified", "apply_parameters_verified", "undo_parameters_verified", "set_param_verified", "set_eq_band_verified", "insert_verified", "set_bypass_verified",
         ],
         ToolID.logicEdit.rawValue: [
             "undo", "redo", "cut", "copy", "paste", "delete", "select_all", "split", "join",
@@ -523,7 +529,8 @@ enum OperationRegistry {
     /// contract instead of inheriting misleading legacy-index metadata. Existing
     /// legacy/corroborated commands are unchanged; the target-ref kill switch
     /// continues to refuse this physical-only command rather than invent a fallback.
-    static let refRequiredOperationIDs: Set<OperationID> = [.mixerSetInputBusVerified, .mixerSetSendOutputVerified, .mixerSetSendBypassVerified, .pluginsSetBypassVerified, .mixerSetSendLevelVerified, .mixerSetSendModeVerified, .midiExportTrackMIDI, .midiReadTrackNotes]
+    static let refRequiredOperationIDs: Set<OperationID> = [
+        .pluginsApplyParametersVerified, .pluginsUndoParametersVerified,.mixerSetInputBusVerified, .mixerSetSendOutputVerified, .mixerSetSendBypassVerified, .pluginsSetBypassVerified, .mixerSetSendLevelVerified, .mixerSetSendModeVerified, .midiExportTrackMIDI, .midiReadTrackNotes]
 
     /// The corroboration parameter. NOT `name`: several target-bearing ops
     /// already spend `name` on an operand (`tracks.rename`'s NEW name,
@@ -713,6 +720,7 @@ enum OperationRegistry {
         ),
         (.audioAnalyzeSpectrum, "analyze_spectrum", Mutability.readOnly, ["path", "target_curve"]),
         (.audioRecommendEQ, "recommend_eq", Mutability.readOnly, ["path", "minimum_level"]),
+        (.audioRecommendCompressor, "recommend_compressor", Mutability.readOnly, ["path"]),
         (.audioCompareSpectra, "compare_spectra", Mutability.readOnly, ["before_path", "after_path", "output_root", "comparison_mode"]),
     ] as [(OperationID, String, Mutability, Set<String>)]).map { entry in
         OperationSpec(
@@ -817,6 +825,19 @@ enum OperationRegistry {
             ["changes", "insert", "plugin", "plugin_id", "plugin_name", "track"]
         ),
         (
+            .pluginsGetParametersVerified, "get_parameters_verified", Mutability.readOnly, DeadlineClass.long,
+            VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["compare_to", "insert"]
+        ),
+        (
+            .pluginsApplyParametersVerified, "apply_parameters_verified", Mutability.`mutating`, DeadlineClass.long,
+            VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget,
+            ["changes", "confirmed", "idempotency_key", "insert", "recommendation", "reset"]
+        ),
+        (
+            .pluginsUndoParametersVerified, "undo_parameters_verified", Mutability.`mutating`, DeadlineClass.long,
+            VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["idempotency_key", "insert"]
+        ),
+        (
             .pluginsSetParamVerified,
             "set_param_verified",
             Mutability.`mutating`,
@@ -867,7 +888,7 @@ enum OperationRegistry {
             tool: .logicPlugins,
             command: entry.1,
             mutability: entry.2,
-            confirmation: .none,
+            confirmation: entry.0 == .pluginsApplyParametersVerified ? .l2 : .none,
             target: entry.5,
             verification: entry.4,
             retry: .neverAutomatic,
