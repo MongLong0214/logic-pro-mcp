@@ -32,6 +32,90 @@ enum OfflineOrganize {
         "Studio Strings": .orchestral, "Studio Horns": .orchestral,
     ]
 
+    /// The Library's folders by the kind of track their settings make: the folder names in Logic's
+    /// `Resources/UniversalPatches` (build 7801) and those older projects carry, without their sorting
+    /// number. A folder that holds several kinds ("Clean", "Electric", "Mix Bus") is not listed.
+    static let patchFolderGroup: [String: SessionOrganizePlanner.Group] = {
+        let folders: [SessionOrganizePlanner.Group: [String]] = [
+            .drums: ["drums & percussion", "drums", "acoustic drums", "electronic drums", "drum machine", "percussion", "acoustic percussion",
+                     "kick", "kicks", "snare", "snares", "hi-hat", "hi-hats", "cymbals", "toms", "claps", "shakers", "overheads", "stereo kit",
+                     "kit pieces", "multi-channel kits"],
+            .bass: ["bass", "edm bass"],
+            .guitars: ["guitar", "acoustic guitar", "electric guitar"],
+            .keys: ["keyboard", "keys", "piano", "acoustic piano", "electric piano", "electric pianos", "pianos and keyboards", "organ", "clavinet",
+                    "mellotron"],
+            .orchestral: ["strings", "studio strings", "section instruments", "brass", "woodwinds", "brass & woodwind", "studio horns", "harp",
+                          "orchestral"],
+            .synths: ["synthesizer", "synth", "synth layers", "layers", "lead", "pad", "arpeggiated", "soundscape", "plucked", "rhythmic"],
+            .vocals: ["vocal", "voice", "choir"],
+            .fx: ["sound effects", "arrangement fx"],
+        ]
+        return Dictionary(uniqueKeysWithValues: folders.flatMap { group, names in names.map { ($0, group) } })
+    }()
+
+    /// Folders whose settings also imitate other kinds: a Mellotron plays flutes and choirs, and the old
+    /// "Pianos and Keyboards" holds basses. They suggest a kind, the setting's own name may correct it.
+    static let broadPatchFolders: Set<String> = ["mellotron", "pianos and keyboards"]
+
+    static func group(ofPatchFolder folder: String) -> (group: SessionOrganizePlanner.Group, sure: Bool)? {
+        var name = folder.lowercased()
+        if name.hasSuffix(" alias") { name.removeLast(" alias".count) }
+        if let r = name.range(of: "^z?[0-9]+ ", options: .regularExpression) { name.removeSubrange(r) }
+        name = name.trimmingCharacters(in: .whitespaces)
+        return patchFolderGroup[name].map { ($0, !broadPatchFolders.contains(name)) }
+    }
+
+    /// The kind a Session Player type plays, by the words Logic builds the type from.
+    static func group(ofPlayer type: String) -> SessionOrganizePlanner.Group? {
+        let words: [(String, SessionOrganizePlanner.Group)] = [
+            ("Drummer", .drums), ("Percussion", .drums), ("Bass", .bass), ("Piano", .keys), ("Keyboard", .keys), ("Synth", .synths), ("Pad", .synths),
+        ]
+        return words.first { type.contains($0.0) }?.1
+    }
+
+    /// One thing the file says about what a track is. What Logic recorded when it loaded a sound or made a
+    /// region is `sure`; the track's name, which anybody can type, is not.
+    struct Evidence: Equatable, Sendable {
+        let signal: String
+        let value: String
+        let group: SessionOrganizePlanner.Group
+        let sure: Bool
+
+        var json: Value {
+            .object(["signal": .string(signal), "value": .string(value), "group": .string(group.rawValue), "sure": .bool(sure)])
+        }
+    }
+
+    /// The kind the evidence, highest rank first, gives: the first that is sure decides. With nothing
+    /// sure all of it must agree.
+    static func decide(_ evidence: [Evidence]) -> Evidence? {
+        if let sure = evidence.first(where: \.sure) { return sure }
+        return Set(evidence.map(\.group)).count == 1 ? evidence.first : nil
+    }
+
+    /// Everything the file says about the track, highest rank first: the Library patch of its strip, the
+    /// Session Player regions on it, its instrument, then the patch's name and the track's.
+    static func evidence(name: String, type: TrackType, patch: LogicProjectData.StripPatch?, players: [String], instrument: String?) -> [Evidence] {
+        var found: [Evidence] = []
+        if let patch, let g = group(ofPatchFolder: patch.folder) {
+            found.append(Evidence(signal: "patch", value: "\(patch.folder)/\(patch.name)", group: g.group, sure: g.sure))
+        }
+        let kinds = players.compactMap { p in group(ofPlayer: p).map { (p, $0) } }
+        if let first = kinds.first, Set(kinds.map(\.1)).count == 1 {
+            found.append(Evidence(signal: "session_player_region", value: first.0, group: first.1, sure: true))
+        }
+        if let instrument, let g = instrumentGroup[instrument] {
+            found.append(Evidence(signal: "instrument", value: instrument, group: g, sure: true))
+        }
+        if let patch, !found.contains(where: { $0.signal == "patch" && $0.sure }) {
+            let c = SessionOrganizePlanner.classify(name: patch.name, type: type)
+            if c.signal == .nameKeyword { found.append(Evidence(signal: "patch_name", value: patch.name, group: c.group, sure: true)) }
+        }
+        let c = SessionOrganizePlanner.classify(name: name, type: type)
+        if c.signal == .nameKeyword { found.append(Evidence(signal: c.signal.rawValue, value: name, group: c.group, sure: false)) }
+        return found
+    }
+
     struct Override: Equatable, Sendable {
         let channel: String
         let group: SessionOrganizePlanner.Group?
@@ -192,7 +276,8 @@ enum OfflineOrganize {
         let headers = Set(stacks.map(\.objectID))
         let overrides = Dictionary(options.overrides.map { ($0.channel, $0) }, uniquingKeysWith: { a, _ in a })
         let slots = (try? original.insertSlotsByOwner()) ?? [:]
-        let channels = original.channels()
+        let channels = original.channels(), regions = original.regions()
+        let patches = original.stripPatches(), players = original.sessionPlayerTypes()
 
         // A channel names a track only when one in-use channel and one row carry it.
         var addressable = Set<String>()
@@ -215,21 +300,26 @@ enum OfflineOrganize {
             }
             let owner = channels.first { $0.label == label }?.owner
             let instrument = owner.flatMap { slots[$0] }?.first(where: \.instrument)?.name
+            let mine = regions.filter { $0.trackObject == row.objectID }
+            let evidence = Self.evidence(name: name, type: type, patch: owner.flatMap { patches[$0] },
+                                         players: mine.compactMap { $0.kind == .audio ? nil : players[$0.slot] }, instrument: instrument)
+            let decided = decide(evidence)
             let group: SessionOrganizePlanner.Group, signal: String
-            if let g = overrides[label]?.group { (group, signal) = (g, "override") }
-            else if let g = instrument.flatMap({ instrumentGroup[$0] }) { (group, signal) = (g, "instrument") }
-            else {
-                let c = SessionOrganizePlanner.classify(name: name, type: type)
-                (group, signal) = (c.group, c.signal.rawValue)
-            }
+            if let g = overrides[label]?.group { (group, signal) = (g, "override") } else { (group, signal) = (decided?.group ?? .other, decided?.signal ?? "none") }
             if signal == SessionOrganizePlanner.Signal.none.rawValue {
                 unclassified += 1
-                leave("kind not recognized: place, color and stack stay as they are; name it with overrides")
+                let said = evidence.map { "\($0.signal) \"\($0.value)\" says \($0.group.rawValue)" }.joined(separator: ", ")
+                leave((said.isEmpty ? "kind not recognized" : "nothing sure speaks for a kind, and what there is disagrees (\(said))")
+                    + ": place, color and stack stay as they are; name it with overrides")
             }
             let color = (try? original.trackObject(forChannel: label).colour) ?? 0
             tracks.append(Track(channel: label, name: name, color: color, topLevel: row.depth == 0, group: group))
             trackJSON.append(.object(["row": .int(index + 1), "channel": .string(label), "name": .string(name),
-                                      "type": .string(type.rawValue), "group": .string(group.rawValue), "signal": .string(signal)]))
+                                      "type": .string(type.rawValue), "group": .string(group.rawValue), "signal": .string(signal),
+                                      "evidence": .array(evidence.map(\.json)), "disagree": .bool(Set(evidence.map(\.group)).count > 1),
+                                      "regions": .object(["audio": .int(mine.filter { $0.kind == .audio }.count),
+                                                          "midi": .int(mine.filter { $0.kind != .audio && players[$0.slot] == nil }.count),
+                                                          "session_player": .int(mine.filter { $0.kind != .audio && players[$0.slot] != nil }.count)])]))
         }
         let known = Set(tracks.map(\.channel))
         if let unknown = options.overrides.map(\.channel).first(where: { !known.contains($0) }) {

@@ -539,6 +539,7 @@ These modes share the existing Saga lifecycle deadline, mutation claim and sessi
 #### Organize a closed project
 
 1. `organize_plan { path, overrides?, order?, steps? }` reads a saved, closed `.logicx` and writes nothing. The answer holds:
+   - `tracks`: each track's kind (`group`), the `signal` that decided it, and all `evidence` for it, highest rank first. `disagree` is true when the evidence names different kinds.
    - `steps`: each rename, color, move and folder stack, with `possible`, and a `reason` when it cannot be written.
    - `result`: the whole track list (name, channel, color, depth) after the steps.
    - `left_alone`: rows that keep their place, with the reason: existing stacks, tracks of an unknown kind, rows that are not audio or software instrument tracks.
@@ -553,6 +554,16 @@ These modes share the existing Saga lifecycle deadline, mutation claim and sessi
 | `stack_type` | `folder` (default) or `summing`. A summing stack is an Aux fed from a free bus: its members' outputs go to that bus, and the stack outputs where they all did, or to Output 1-2. `members_output_before` in the step lists what they fed. |
 
 `offline_edit { mode: "session_repair" }` takes `repair_plan` and `organize_plan` together and writes both to one copy.
+
+A track's kind comes from the first of these that is sure:
+
+1. `override`: the kind you give.
+2. `patch`: the Library folder the strip's patch or setting was loaded from (`01 Kicks`), then `patch_name`, its own name. Renaming the track does not change either.
+3. `session_player_region`: the type of a Session Player region on the track, such as a drummer or a bass player.
+4. `instrument`: an instrument that plays one kind only, such as Drum Kit Designer.
+5. `name_keyword`: a word in the track's name. It decides only when nothing above speaks against it.
+
+A folder that holds several kinds, such as `Mellotron`, is not sure. When nothing is sure and the evidence disagrees, the track is left alone and the reason names both sides. `regions` counts the audio, MIDI and Session Player regions; audio and MIDI alone do not tell a kind.
 
 Name cleanup removes audio file extensions, underscores, double spaces and the marks of a copy: Logic's `*copied` and `Copy of …` and the Finder's `copy`, `copy 2`, in the ten languages of Logic. `rules` in the step says which applied. A single "copy" may be part of the name, so it is removed only when a track with the bare name exists, and the copy becomes `Kick 2`; otherwise the name stays and is listed in `left_alone`.
 
