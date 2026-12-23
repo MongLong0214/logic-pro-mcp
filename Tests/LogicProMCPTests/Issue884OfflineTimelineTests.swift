@@ -291,11 +291,11 @@ struct Issue884OfflineTimelineTests {
         let first = try #require(try d.region("Bass").notes.first)
         let finer = 88 << 24 | 0x12_3400
         LogicProjectData.put32(&d.bytes, first.at + 8, finer)
-        try Self.apply(["field": "velocity", "region": "Bass", "value": 88], to: &d)
+        try d.setNoteVelocity(region: "Bass", velocity: 88)
         let kept = try words()
         try #require(kept.count > 1)
         #expect(kept == [finer] + Array(repeating: 0x5861_8000, count: kept.count - 1))
-        try Self.apply(["field": "velocity", "region": "Bass", "value": 98], to: &d)
+        try d.setNoteVelocity(region: "Bass", velocity: 98)
         let changed = try words()
         #expect(changed == Array(repeating: 0x628A_0000, count: kept.count))
         let new = LogicProjectData.noteLines(tick: 38400, pitch: 60, velocity: 98, length: 240, channel: 1).head

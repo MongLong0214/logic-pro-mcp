@@ -274,7 +274,10 @@ struct Issue1906OfflineTracksEditTests {
             let label = try #require(original.channels().first { (try? original.trackObject(forChannel: $0.label)) != nil }?.label)
             let object = try original.trackObject(forChannel: label).objectID
             let owner = try original.channel(label).owner
-            let bus = try #require(original.routedChannels().first { $0.label.hasPrefix("Bus ") && $0.own.contains { $0 != 0 } })
+            let chans = original.routedChannels()
+            let bus = try #require(chans.first { b in
+                b.label.hasPrefix("Bus ") && b.own.contains { $0 != 0 } && chans.contains { $0.label.hasPrefix("Aux ") && $0.inUse && $0.input == b.own }
+            })
             var ours = original
             try ours.renameTrack(label, to: "Oracle 리드")
             try ours.setTrackColour(label, 64)

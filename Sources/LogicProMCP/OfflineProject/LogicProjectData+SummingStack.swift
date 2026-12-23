@@ -78,8 +78,8 @@ extension LogicProjectData {
                 bytes.replaceSubrange((r.end - 48)..<(r.end - 32), with: own)
             }
         }
+        try setInput(aux, from: bus.label)      // first: an output goes only to a bus that feeds an aux
         for c in feeders { try setOutput(c.label, to: bus.label) }
-        try setInput(aux, from: bus.label)
         try setOutput(aux, to: target)
     }
 
