@@ -5538,6 +5538,18 @@ struct QualificationRunnerTests {
         )
         #expect(phaseBPasses.allSatisfy { $0.restore?.verified == true })
         print("phase-b passes: \(phaseBPasses.map(\.operationID).sorted().joined(separator: ", "))")
+        // Export only the gate's dispositions. The caller also requires a clean process exit
+        // and a passing xUnit result before it can consume these observations.
+        if let path = ProcessInfo.processInfo.environment["LPM_GATE_RESULTS"] {
+            var rows: [String: String] = [:]
+            for evaluation in verdicts {
+                switch evaluation.verdict {
+                case .exercised: rows[evaluation.operationID] = "exercised"
+                case .notQualified(let reason): rows[evaluation.operationID] = reason.rawValue
+                }
+            }
+            try JSONEncoder().encode(rows).write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)
+        }
     }
 
     /// #399 (CEO audit P0) — INVERTED. This test used to prove the runner CAUGHT

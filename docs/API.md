@@ -8,6 +8,12 @@ Use tools for actions. Use resources for state. Treat every mutating result as o
 - State B: uncertain success. The server attempted the action but could not verify the result.
 - State C: hard failure. The action did not land and is safe to retry only when `retry_safe` says so.
 
+## Release qualification
+
+In schema 2 of `QUALIFICATION-SUMMARY.json`, `exercised` contains operation IDs credited by the live gate or a completed release recipe on the same executable. `gate` records the Swift verdicts, `recipes` records the runner's locale and per-operation results (null for an empty selection), and `not_qualified` lists the remaining operations. `tests_passed` separates release, debug and installed-host test IDs. A passing test alone grants no operation credit.
+
+Use the [public release verification procedure](../README.md#verify-the-downloaded-release) with an independently trusted annotated tag object ID. For tags carrying `Qualification-summary-sha256`, verification requires the exact summary alongside the release assets. This detects a replacement under that pin. It does not authenticate the operator or repeat the live observations.
+
 ## MCP Capabilities
 
 `initialize` advertises `resources.subscribe: true`, `resources.listChanged: false`, `prompts.listChanged: false`, and `tools.listChanged: false`.

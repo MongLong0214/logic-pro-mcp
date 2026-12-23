@@ -26,6 +26,7 @@ PACKAGE_FILES = [
     "release-artifacts.sha256",
 ]
 PUBLIC_ASSETS = PACKAGE_FILES[:6]
+SUMMARY = "QUALIFICATION-SUMMARY.json"
 INNER_FILES = [
     "LogicProMCP-macOS-universal.tar.gz",
     "LogicProMCP-macOS-arm64.tar.gz",
@@ -191,7 +192,7 @@ def command_run(args):
     }, sort_keys=True, separators=(",", ":")))
 
 
-def parse_tag(text, version, peeled_sha):
+def parse_tag(text, version, peeled_sha, *, historical=False):
     require(text.endswith("\n"), "tag message must end with a newline")
     lines = text.splitlines()
     require(lines and lines[0] == f"Release {version}", "tag release heading mismatch")
@@ -204,6 +205,8 @@ def parse_tag(text, version, peeled_sha):
         "Candidate-source": SHA,
         "Candidate-manifest-sha256": SHA256,
     }
+    if not historical or any(line.startswith("Qualification-summary-sha256:") for line in lines):
+        fields["Qualification-summary-sha256"] = SHA256
     values = {}
     for line in lines[1:]:
         if not line:
@@ -225,6 +228,7 @@ def parse_tag(text, version, peeled_sha):
     return {
         "artifact_digest": values["Candidate-artifact-digest"],
         "artifact_id": artifact_id,
+        "summary_sha256": values.get("Qualification-summary-sha256"),
         "manifest_sha256": values["Candidate-manifest-sha256"],
         "run_attempt": attempt,
         "run_id": run_id,
@@ -245,6 +249,7 @@ def command_tag(args):
         "artifact_digest": args.expected_artifact_digest,
         "artifact_id": args.expected_artifact_id,
         "manifest_sha256": args.expected_manifest_sha256,
+        "summary_sha256": args.expected_summary_sha256,
         "run_attempt": args.expected_run_attempt,
         "run_id": args.expected_run_id,
         "source_sha": args.expected_source_sha,
@@ -393,6 +398,16 @@ def verify_payloads(files, digests, version, source_sha, *, legacy=False):
         verify_bundle(files["LogicProMCP.mcpb"], loose_binary, version)
 
 
+def verify_summary(data, binding, binary_digest):
+    require(hashlib.sha256(data).hexdigest() == binding["summary_sha256"],
+            "qualification summary differs from pinned tag")
+    from qualification_summary import validate
+    try:
+        validate(json.loads(data, object_pairs_hook=strict_object), binary_digest, binding["source_sha"])
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise VerificationError(f"invalid qualification summary: {error}") from error
+
+
 def command_public(args):
     """The pinned tag commits to the outer manifest, which is not a public asset."""
     require(SHA.fullmatch(args.tag_object), "expected a full annotated tag object ID")
@@ -409,7 +424,7 @@ def command_public(args):
         rf"object ([0-9a-f]{{40}})\ntype commit\ntag {re.escape(args.version)}\ntagger [^\r\n]+",
         header)
     require(separator and match, "annotated tag target or version mismatch")
-    binding = parse_tag(message, args.version, match.group(1))
+    binding = parse_tag(message, args.version, match.group(1), historical=True)
 
     root = Path(args.directory)
     require(root.is_dir() and not root.is_symlink(), "public download directory is invalid")
@@ -418,11 +433,15 @@ def command_public(args):
     # still changes the reconstructed manifest and cannot satisfy the pinned tag.
     legacy = "LogicProMCP.mcpb" not in names
     assets = [name for name in PUBLIC_ASSETS if not (legacy and name == "LogicProMCP.mcpb")]
+    if binding["summary_sha256"]:
+        assets.append(SUMMARY)
     require(names == set(assets), "public download inventory mismatch")
     files, digests = package_snapshot(root, assets)
-    manifest = "".join(f"{digests[name]}  {name}\n" for name in assets)
+    manifest = "".join(f"{digests[name]}  {name}\n" for name in assets if name != SUMMARY)
     require(hashlib.sha256(manifest.encode()).hexdigest() == binding["manifest_sha256"],
             "public downloads differ from the pinned tag manifest")
+    if binding["summary_sha256"]:
+        verify_summary(files[SUMMARY], binding, digests["LogicProMCP"])
     verify_payloads(files, digests, args.version, binding["source_sha"], legacy=legacy)
     print(json.dumps({
         "tag_object": oid,
@@ -544,6 +563,7 @@ def parser():
     tag.add_argument("--expected-artifact-digest")
     tag.add_argument("--expected-source-sha")
     tag.add_argument("--expected-manifest-sha256")
+    tag.add_argument("--expected-summary-sha256")
     tag.set_defaults(handler=command_tag)
     package = commands.add_parser("package")
     package.add_argument("--directory", required=True)

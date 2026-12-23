@@ -103,15 +103,21 @@ if ! .build/release/LogicProMCP --check-permissions; then
 fi
 # One live lane: each test of the lane in a fresh process, selected by its exact anchored ID, and
 # judged from that process's xUnit output (present, executed, unfailed), whatever the exit status.
+if [ -n "${LPM_NATIVE_RESULTS:-}" ]; then
+    mkdir "$LPM_NATIVE_RESULTS"
+    export LPM_GATE_RESULTS="$LPM_NATIVE_RESULTS/gate.json"
+fi
 run_live_lane() {
     local lane="$1" ids id results filter live_status
     ids="$(python3 "$HELPER" list-ids --not-run "$NOT_RUN" --class live --lane "$lane")"
     if [ -z "$ids" ]; then
         return 0
     fi
-    mkdir -p .build/live-tests
+    local parent=.build/live-tests
+    if [ -n "${LPM_NATIVE_RESULTS:-}" ]; then parent="$LPM_NATIVE_RESULTS/$lane"; fi
+    mkdir -p "$parent"
     while IFS= read -r id; do
-        results="$(mktemp -d ".build/live-tests/$lane.XXXXXX")"
+        results="$(mktemp -d "$parent/$lane.XXXXXX")"
         filter="$(python3 "$HELPER" host-filter --not-run "$NOT_RUN" --class live --lane "$lane" --id "$id")"
         live_status=0
         LOGIC_PRO_MCP_RUN_LIVE_QA=1 swift test ${LPM_SWIFT_TEST_BUILD_FLAGS:-} --no-parallel --xunit-output "$results/results.xml" \
@@ -135,9 +141,17 @@ run_live_lane debug
 # LOGIC_PRO_MCP_RUN_LIVE_QA. The qualifier is the trusted script; the list is the candidate's, so a
 # pull request that adds such a test is enforced by its own native run. A test that did not execute
 # would be absence reported as success, so host-tests.sh fails unless every listed test passed.
-bash "$TRUSTED_ROOT/Scripts/host-tests.sh" Tests/not-run-on-hosted.json .build/host-tests
+bash "$TRUSTED_ROOT/Scripts/host-tests.sh" Tests/not-run-on-hosted.json "${LPM_NATIVE_RESULTS:-.build}/host-tests"
 # The operations that are off the NOT_QUALIFIED list and that the gate cannot read itself (#1697). Last, because
 # it closes the open project and works on a copy of it.
-/usr/bin/python3 Scripts/livekit/recipe_runner.py --binary .build/release/LogicProMCP --release --limit 3600
+recipe_args=()
+if [ -n "${LPM_NATIVE_RESULTS:-}" ]; then
+    recipe_args=(--out "$LPM_NATIVE_RESULTS/recipes")
+fi
+/usr/bin/python3 Scripts/livekit/recipe_runner.py --binary .build/release/LogicProMCP --release --limit 3600 ${recipe_args[@]+"${recipe_args[@]}"}
 verify_candidate_bytes
+if [ -n "${LPM_NATIVE_RESULTS:-}" ]; then
+    source_commit="$(git rev-parse HEAD)"
+    echo "$candidate_hash $source_commit" > "$LPM_NATIVE_RESULTS/complete"
+fi
 trap - EXIT INT TERM

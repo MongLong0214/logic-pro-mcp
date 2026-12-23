@@ -1188,25 +1188,48 @@ def stage_publish_verify(ctx):
     if ended["conclusion"] != "success":
         raise Stop("failed", f"tag run {ended['id']} ended {ended['conclusion']}")
     sha = verify_release(ctx)
-    attach_qualification_summary(ctx)
+    attach_qualification_summary(ctx, tag)
+    verify_public_qualification(ctx, tag)
     return "done", f"run {ended['id']}; archive sha256 {sha[:12]} = SHA256SUMS; qualification summary attached"
 
 
-def attach_qualification_summary(ctx):
-    """Upload the summary release.sh wrote for this version, after it is checked against the published binary (#816)."""
+def attach_qualification_summary(ctx, tag=None):
+    """Never overwrite an existing receipt. Public verification checks it on retries too."""
     summary = ctx.root / ".build" / "qualification-summary" / f"{ctx.version}.json"
     if not summary.is_file():
         raise Stop("failed", "no qualification summary from release.sh for this version")
+    verifier = script_module("release-verify-candidate.py")
+    tag = tag or remote_tag(ctx)
     with tempfile.TemporaryDirectory() as tmp:
         gh(["release", "download", ctx.version, "-R", REPO, "--dir", tmp, "-p", "LogicProMCP"])
-        checked = run([sys.executable, str(ROOT / "Scripts" / "qualification_summary.py"), "check",
-                       "--summary", str(summary), "--binary", str(Path(tmp) / "LogicProMCP"),
-                       "--commit", remote_tag(ctx)[1]], cwd=str(ctx.root), check=False)
-        if checked.returncode != 0:
-            raise Stop("failed", f"qualification summary does not belong to the published binary: {last_line(checked)}"[:160])
-        upload = Path(tmp) / "QUALIFICATION-SUMMARY.json"
-        shutil.copy(summary, upload)
-        gh(["release", "upload", ctx.version, "-R", REPO, str(upload), "--clobber"])
+        message = git(["--no-replace-objects", "cat-file", "tag", tag[0]], ctx.root).stdout.partition("\n\n")[2]
+        try:
+            binding = verifier.parse_tag(message, ctx.version, tag[1])
+            data = verifier.snapshot(summary, verifier.MEMBER_LIMIT)
+            verifier.verify_summary(data, binding, sha256_file(Path(tmp) / "LogicProMCP"))
+        except verifier.VerificationError as error:
+            raise Stop("failed", str(error)) from error
+        upload = Path(tmp) / verifier.SUMMARY
+        upload.write_bytes(data)
+        if not any(asset["name"] == upload.name for asset in release_of(ctx)["assets"]):
+            gh(["release", "upload", ctx.version, "-R", REPO, str(upload)])
+
+
+def verify_public_qualification(ctx, tag):
+    """Fetch again as an anonymous consumer, with no local summary or upload credentials."""
+    if not tag or tag != remote_tag(ctx):
+        raise Stop("failed", "release tag missing or changed")
+    verifier = script_module("release-verify-candidate.py")
+    with tempfile.TemporaryDirectory() as tmp:
+        assets = Path(tmp) / "assets"
+        assets.mkdir()
+        raw = Path(tmp) / "tag"
+        raw.write_text(git(["--no-replace-objects", "cat-file", "tag", tag[0]], ctx.root).stdout)
+        for name in [*verifier.PUBLIC_ASSETS, verifier.SUMMARY]:
+            run(["curl", "-q", "-fsSL", "--retry", "5", "--retry-all-errors", "-o", assets / name,
+                 f"https://github.com/{REPO}/releases/download/{ctx.version}/{name}"])
+        run([sys.executable, ROOT / "Scripts/release-verify-candidate.py", "public",
+             "--version", ctx.version, "--tag-object", tag[0], "--tag-file", raw, "--directory", assets])
 
 
 # ---------------------------------------------------------------- 7. metadata
@@ -1533,6 +1556,7 @@ def stage_verify(ctx):
 
     def release():
         verified["sha"] = verify_release(ctx)
+        verify_public_qualification(ctx, remote_tag(ctx))
         return f"Latest, not draft, assets present, archive sha256 {verified['sha'][:12]} = SHA256SUMS"
 
     def formula():

@@ -98,7 +98,7 @@ verify_local_tag_binding() {
     --peeled-sha "$(git rev-parse "refs/tags/$VERSION^{}")" \
     --expected-run-id "$RUN_ID" --expected-run-attempt "$RUN_ATTEMPT" \
     --expected-artifact-id "$ARTIFACT_ID" --expected-artifact-digest "$ARTIFACT_DIGEST" \
-    --expected-source-sha "$QUALIFIED" --expected-manifest-sha256 "$MANIFEST_SHA" >/dev/null
+    --expected-source-sha "$QUALIFIED" --expected-manifest-sha256 "$MANIFEST_SHA" --expected-summary-sha256 "$SUMMARY_SHA" >/dev/null
 }
 
 fetch_candidate_evidence() {
@@ -155,7 +155,7 @@ python3 Scripts/release-verify-candidate.py package \
 MANIFEST_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_sha256"])' "$EVIDENCE_DIR/package-before.json")"
 CANDIDATE_SHA="$(shasum -a 256 "$CANDIDATE_DIR/LogicProMCP" | awk '{print $1}')"
 
-bash Scripts/release-qualify.sh "$CANDIDATE_DIR/LogicProMCP"
+LPM_NATIVE_RESULTS="$EVIDENCE_DIR/native" bash Scripts/release-qualify.sh "$CANDIDATE_DIR/LogicProMCP"
 git diff --exit-code Package.resolved
 test "$CANDIDATE_SHA" = "$(shasum -a 256 "$CANDIDATE_DIR/LogicProMCP" | awk '{print $1}')"
 python3 Scripts/release-verify-candidate.py package \
@@ -164,9 +164,9 @@ python3 Scripts/release-verify-candidate.py package \
 # The qualification summary of this native run (#816). It must belong to the binary just qualified;
 # the publish-verify stage of release_pipeline.py attaches it to the release and checks it again.
 python3 Scripts/qualification_summary.py build --binary "$CANDIDATE_DIR/LogicProMCP" --commit "$QUALIFIED" \
-  --out "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json"
-python3 Scripts/qualification_summary.py check --summary "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json" \
-  --binary "$CANDIDATE_DIR/LogicProMCP" --commit "$QUALIFIED"
+  --results "$EVIDENCE_DIR/native" --out "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json"
+SUMMARY_SHA="$(python3 Scripts/qualification_summary.py check --summary "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json" \
+  --binary "$CANDIDATE_DIR/LogicProMCP" --commit "$QUALIFIED" --results "$EVIDENCE_DIR/native")"
 mkdir -p "$REPO_ROOT/.build/qualification-summary"
 cp "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json" "$REPO_ROOT/.build/qualification-summary/$VERSION.json"
 
@@ -213,7 +213,8 @@ if [ "$LOCAL_TAG_PRESENT" = 0 ]; then
     -m "Candidate-artifact-id: $ARTIFACT_ID" \
     -m "Candidate-artifact-digest: $ARTIFACT_DIGEST" \
     -m "Candidate-source: $QUALIFIED" \
-    -m "Candidate-manifest-sha256: $MANIFEST_SHA"
+    -m "Candidate-manifest-sha256: $MANIFEST_SHA" \
+    -m "Qualification-summary-sha256: $SUMMARY_SHA"
 else
   echo "Reusing the exact canonical local tag after requalification."
 fi

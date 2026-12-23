@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- Release qualification now reports observed operation results separately from passed tests and checks the public summary against the annotated tag (#1586, #284, #816).
 - MIDI Key Commands setup now gives Metronome MIDI priority only after both presses succeed and Logic shows the toggle and restoration. Check identifies the four inspection-only rows (#1516).
 - Aux connections now preview the bus before approval. The session saga journal replays lost answers and retains the evidence needed to refuse unsafe cleanup (#967, #291).
 
