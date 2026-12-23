@@ -36,6 +36,40 @@ extension Issue965HeldSelectionAssociationTests {
         #expect(f.scrollWrites.isEmpty, "Library redraw must not authorize a viewport inverse")
     }
 
+    @Test("Duplicate names and a stack do not couple unrelated strip references", arguments: [false, true])
+    func missingStripReferenceOnlyDropsItsOwnPair(closed: Bool) async throws {
+        let f = try Fixture(fourTracks: true)
+        let triangle = f.builder.element(1_965_880)
+        f.builder.setRole(triangle, kAXDisclosureTriangleRole as String)
+        f.builder.setAttribute(triangle, kAXValueAttribute as String, NSNumber(value: closed ? 0 : 1))
+        f.builder.setChildren(triangle, [])
+        f.builder.setChildren(f.headers[2], [triangle])
+        let cache = StateCache()
+        let body = try await inspect(f, cache: cache)
+        let id = try #require(body["snapshot_id"] as? String)
+        let retained = try #require(await cache.retainedInspection(id: id))
+        let c = retained.capture
+        #expect(c.tracks[2].stackCollapsed == closed)
+        #expect(Set(c.tracks.map(\.name)).count == 1)
+        var refs = try #require(c.mixerReferences)
+        let missing = try #require(refs[0])
+        refs[0] = nil
+        let result = SessionPopulationObservation.build(request: retained.request, capture: .init(
+            before: c.before, after: c.after, projectEpoch: c.projectEpoch, project: c.project,
+            tracks: c.tracks, tracksFetchedAt: c.tracksFetchedAt, channelStrips: c.channelStrips,
+            mixerFetchedAt: c.mixerFetchedAt, fileTrackCount: c.fileTrackCount,
+            projectFileNotBound: c.projectFileNotBound, requestedProjectMatches: c.requestedProjectMatches,
+            referencesEnabled: c.referencesEnabled, targetSnapshot: c.targetSnapshot, issued: c.issued,
+            projectIssuance: c.projectIssuance, beganAt: c.beganAt, endedAt: c.endedAt,
+            freshPopulation: c.freshPopulation, mixerReferences: refs))
+        let section = result.associations
+        let rows = try #require(section.rows)
+        #expect(Set(rows.map(\.trackIndex)) == [0, 2, 3])
+        #expect(!rows.contains { $0.mixerStripRef == missing.rawValue })
+        #expect(section.unresolved?.map(\.row) == [1])
+        #expect(section.unresolved?.first?.reason == "mixer_strip_ref_unavailable")
+    }
+
     @Test func explicitNavigationPublishesPhysicalPairsWithoutNameOrOrdinalJoin() async throws {
         let f = try Fixture()
         let body = try await inspect(f)
@@ -2912,6 +2946,10 @@ extension Issue965HeldSelectionAssociationTests {
         let section = try #require(body["associations"] as? [String: Any])
         let rows = try #require(section["rows"] as? [[String: Any]])
         #expect(Set(rows.compactMap { $0["track_index"] as? Int }) == [0, 1, 3])
+        let gaps = try #require(section["unresolved"] as? [[String: Any]])
+        #expect(gaps.count == 1)
+        #expect(gaps.first?["row"] as? Int == 2)
+        #expect(gaps.first?["reason"] as? String == "selection_transition_not_observed")
         #expect(f.selections == [1, 2, 0, 2, 3, 0])
         #expect(section["coverage"] as? String == "partial")
         #expect((body["ui_effects"] as? [String: Any])?["restoration"] as? String == "restored")
