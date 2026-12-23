@@ -640,14 +640,7 @@ extension AccessibilityChannel {
                 guard route.name?.utf8.elementsEqual((after.name ?? "").utf8) == true else { return fail("routes[\(i)].name") }
                 if route != after { return fail("routes[\(i)]." + (route.changes(to: after).first ?? "content")) }
             }
-            // #1618: a pick can rebuild just the receiving strip. No peer may
-            // move or be replaced unless the entire drawing was rebuilt.
-            if !next.drawing.follows(drawing) {
-                let replaced = drawing.elements.indices.filter { !CFEqual(drawing.elements[$0], next.drawing.elements[$0]) }
-                guard !removing, replaced == [position],
-                      next.drawing.follows(drawing, inserted: position, deleted: position)
-                else { return fail("elements_replaced=\(replaced)") }
-            }
+            guard next.drawing.follows(drawing) else { return fail("elements_moved") }
             var expected = chains
             if removing {
                 guard expected[position].removeValue(forKey: slot) != nil else { return fail("chains[\(position)][\(slot)]") }

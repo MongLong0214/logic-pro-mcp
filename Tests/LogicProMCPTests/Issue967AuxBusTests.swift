@@ -285,10 +285,12 @@ private final class FakeMixer: @unchecked Sendable {
         if label.hasPrefix("버스"), !now.contains(where: { $0.input == label }) {
             let count = now.filter { $0.name.hasPrefix("Aux") }.count
             if addTrackOnCreation { tracks.append("Added track") }
-            now.insert(.init(name: "Aux \(count + 1)", input: label, output: "스테레오 출력"), at: now.count - 1)
+            let end = now.firstIndex { !$0.slots } ?? now.endIndex
+            now.insert(.init(name: "Aux \(count + 1)", input: label, output: "스테레오 출력"), at: end)
         }
-        if redrawRestoredOutput && label == "Stereo Output" { redrawPeer(index) }
-        else if rebuildOnWrite && !replaceOnUnlink { retireDrawing() }
+        if redrawRestoredOutput && label == "Stereo Output" {
+            for i in strips.indices where i == index || !strips[i].slots { redrawPeer(i) }
+        } else if rebuildOnWrite && !replaceOnUnlink { retireDrawing() }
         strips = now
         if popupLeavesMixerFocused { b.setAttribute(app, kAXFocusedUIElementAttribute as String, pane!) }
     }
@@ -664,8 +666,19 @@ struct Issue967AuxBusTests {
         #expect(f.strips[0].sends.count == 1)
     }
 
-    @Test func outputReceiptSurvivesOnlyTheOtherOutputRedrawing() async throws {
+    @Test func aSurvivingElementCannotMoveEvenWhenItsOldPositionWasRedrawn() {
+        let b = FakeAXRuntimeBuilder()
+        let routes = ["Source", "Aux", "Master"].map {
+            AuxBus.Strip(name: $0, input: .noSlot, output: .noSlot, sends: [])
+        }
+        let old = AuxBus.Drawing(elements: [b.element(1), b.element(2), b.element(3)], routes: routes)
+        let moved = AuxBus.Drawing(elements: [b.element(4), b.element(1), b.element(5)], routes: routes)
+        #expect(!moved.follows(old))
+    }
+
+    @Test func outputReceiptSurvivesSourceStereoOutAndMasterRedrawing() async throws {
         let f = FakeMixer(), journal = SagaJournal()
+        f.strips.append(.init(name: "Master", input: nil, output: nil, slots: false))
         f.renameWorks = false
         let made = try await ensure(f, journal, ["track": "1", "via": "output", "bus": "20", "name": "Gruppe"])
         #expect(made["state"] as? String == "B")
@@ -677,7 +690,7 @@ struct Issue967AuxBusTests {
         let result = try await remove(f, journal, made)
         #expect(result["state"] as? String == "A", "\(result)")
         #expect(f.strips[1].output == "스테레오 출력")
-        #expect(f.strips.count == 3)
+        #expect(f.strips.count == 4)
     }
 
     @Test func removalReportsWhichPeerFieldChanged() async throws {
@@ -725,6 +738,8 @@ struct Issue967AuxBusTests {
     @Test(arguments: ["volume", "name", "send", "plugin", "source", "track", "renamedTrack", "replacement"])
     func whatTheUserChangedStays(_ change: String) async throws {
         let f = FakeMixer(), kept = SagaJournal()
+        f.exposeOwnerIDs = change == "replacement"
+        if f.exposeOwnerIDs { f.redraw() }
         let r = try await ensure(f, kept)
         #expect(r["state"] as? String == "A")
         switch change {
@@ -819,7 +834,7 @@ struct Issue967AuxBusTests {
         #expect(f.hidden && f.openMenus == 0)
     }
 
-    @Test func reuseNeedsACheckmarkAndUnlinkNeedsTheSameSource() async throws {
+    @Test func reuseNeedsACheckmarkAndUnlinkAllowsSourceRedraw() async throws {
         let f = FakeMixer(), journal = SagaJournal()
         _ = try await ensure(f, journal, ["name": "Hall"])
         f.hideCheck = true
@@ -830,9 +845,7 @@ struct Issue967AuxBusTests {
         let other = try await ensure(f, journal, ["track": "1", "name": "Hall"])
         f.replaceOnUnlink = true
         let result = try await remove(f, journal, other)
-        #expect(result["landing_failure"] as? String == "identity")
-        #expect(result["landing_stable"] as? Bool == true)
-        #expect(result["state"] as? String == "B")
+        #expect(result["state"] as? String == "A")
         #expect(result["mixer_view_restored"] as? Bool == true)
         #expect(f.strips.count == 4)
     }

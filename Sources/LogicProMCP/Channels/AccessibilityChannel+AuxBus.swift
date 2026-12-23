@@ -18,8 +18,10 @@ extension AuxBus {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// AX elements authorize actions only in this drawing. A surviving element in a
-    /// different position, or an isolated replacement, contradicts a wholesale rebuild.
+    /// Logic may redraw any subset. A different owner with identical observable
+    /// content and no distinct identifier is indistinguishable after replacement.
+    /// auxDrawing proves uniqueness, callers prove the exact ordered content delta,
+    /// and any surviving AX element must still occupy its mapped position.
     struct Drawing: @unchecked Sendable {
         let elements: [AXUIElement]
         let routes: [Strip]
@@ -35,8 +37,10 @@ extension AuxBus {
             guard AuxBus.uniformRows(old.routes), AuxBus.uniformRows(routes), prior.count == next.count,
                   zip(prior, next).allSatisfy({ old.routes[$0].identifier == routes[$1].identifier }) else { return false }
             if let inserted, old.elements.contains(where: { CFEqual($0, elements[inserted]) }) { return false }
-            if zip(prior, next).allSatisfy({ CFEqual(old.elements[$0], elements[$1]) }) { return true }
-            return !elements.contains { item in old.elements.contains { CFEqual($0, item) } }
+            return zip(prior, next).allSatisfy { previous, current in
+                CFEqual(old.elements[previous], elements[current])
+                    || !old.elements.contains { CFEqual($0, elements[current]) }
+            }
         }
     }
 
@@ -56,22 +60,6 @@ extension AuxBus {
         let original: Strip
         let created: AuxFace?
         var outputBefore: OutputAssignment? { original.outputAssignment }
-
-        /// Between requests an unrelated output can be changed and restored,
-        /// redrawing just that peer. Never act on any element retained here.
-        /// Require the entire ordered content, reject moved survivors and keep
-        /// the isolated replacement veto on each strip we are about to edit.
-        func identityChanges(in live: Drawing) -> [Int] {
-            let old = drawing.elements
-            let surviving = live.elements.indices.filter { index in
-                old.contains { CFEqual($0, live.elements[index]) }
-            }
-            guard !surviving.isEmpty else { return [] }
-            return live.elements.indices.filter { i in
-                guard !CFEqual(old[i], live.elements[i]) else { return false }
-                return i == sourceIndex || i == auxIndex || surviving.contains(i)
-            }
-        }
 
         static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
     }

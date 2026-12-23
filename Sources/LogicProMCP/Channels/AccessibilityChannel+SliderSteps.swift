@@ -77,27 +77,24 @@ extension AccessibilityChannel {
                   !LevelScale.send.neighbours(of: a).isEmpty,
                   !LevelScale.send.neighbours(of: b).isEmpty else { return nil }
 
-            var point = start, db = a, ascending = true
-            // Fewer than 70 measured steps from the bottom to the fine band,
-            // plus margin for crossing the boundary and returning.
-            for _ in 0..<160 {
-                if ascending && db > -6 {
-                    guard db <= 0, LevelScale.send.neighbours(of: db).isEmpty,
-                          held(point) == point else { return .stopped(point) }
-                    ascending = false
-                }
-                guard isCurrent(), read() == point else { return .stopped(nil) }
+            // LB-107/LB-170: only single upward writes from silence trace
+            // the measured grid. Descending from the fine band keeps the offset.
+            var point = start, db = a, ascending = false
+            for _ in 0..<188 {
+                if db == -.infinity { ascending = true }
+                guard !Task.isCancelled, isCurrent(), read() == point else { return .stopped(nil) }
                 willMove()
                 _ = AXHelpers.setAttribute(slider, kAXValueAttribute as String,
                                            NSNumber(value: ascending ? upper : range.min), runtime: runtime)
                 let next = firstMovement(after: point)
-                guard let value = next.text.flatMap(level), value <= 0,
-                      (ascending ? value > db : value < db) else { return .stopped(next) }
-                if !ascending && value <= target {
+                guard let value = next.text.flatMap(level),
+                      (ascending ? next.raw > point.raw && value > db : next.raw < point.raw && value < db)
+                else { return .stopped(nil) }
+                if ascending && value >= target {
                     guard let final = held(next), let actual = final.text.flatMap(level),
                           isCurrent(), read() == final else { return .stopped(nil) }
                     if actual == target { return .reached(final) }
-                    if actual < target { return .nearest(final, other: point) }
+                    if actual > target { return .nearest(final, other: point) }
                     return .stopped(final)
                 }
                 (point, db) = (next, value)

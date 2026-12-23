@@ -17,8 +17,9 @@ final class SliderModel: @unchecked Sendable {
     /// Moves after which the control no longer follows.
     var stuckAfter = Int.max
     var offsetSend = false
-    var retainOffsetAfterFineBand = false
-    private(set) var fineBandEntries = 0
+    var offsetOnDescent = false
+    var retainOffsetAtBottom = false
+    private(set) var bottomVisits = 0
     private(set) var highestIndex = 0
 
     init(_ texts: [String], lowest: Int = 0, at index: Int, in b: FakeAXRuntimeBuilder = .init(), element: AXUIElement? = nil) {
@@ -33,20 +34,21 @@ final class SliderModel: @unchecked Sendable {
         b.setAttribute(element, kAXValueAttribute as String, lowest + index)
         highestIndex = max(highestIndex, index)
         var shown = texts[index]
-        if offsetSend, let db = Double(shown) {
-            if db <= -6 {
-                shown = AccessibilityChannel.levelText(db - 0.1)
-            } else {
-                fineBandEntries += 1
-                offsetSend = retainOffsetAfterFineBand
-            }
+        if offsetSend, let db = Double(shown), db <= -6 {
+            shown = AccessibilityChannel.levelText(db - 0.1)
         }
         b.setAttribute(element, kAXValueDescriptionAttribute as String, shown)
     }
     private func move(_ steps: Int) {
         moves += 1
         guard moves <= stuckAfter else { return }
-        index = min(max(index + steps, 0), texts.count - 1); show()
+        index = min(max(index + steps, 0), texts.count - 1)
+        if offsetOnDescent && steps < 0 { offsetSend = true }
+        if index == 0 {
+            bottomVisits += 1
+            if !retainOffsetAtBottom { offsetSend = false }
+        }
+        show()
     }
     func act(_ action: String) { move(action == kAXIncrementAction as String ? 10 : -10) }
     func write(_ value: Any) {
@@ -202,20 +204,20 @@ struct SliderStepTests {
     }
 
     @Test(arguments: [true, false], [true, false])
-    func anOffsetSendEntersTheFineBandOnlyOnce(_ resets: Bool, afterLanding: Bool) throws {
+    func anOffsetSendReturnsToSilenceOnlyOnce(_ resets: Bool, afterLanding: Bool) throws {
         let levels = SliderModel.send
         let target = try #require(levels.firstIndex(of: "-12.0"))
         let zero = try #require(levels.firstIndex(of: "0.0"))
         let knob = SliderModel(levels, at: afterLanding ? target - 10 : target + 3)
-        knob.offsetSend = !afterLanding
-        knob.retainOffsetAfterFineBand = !resets
+        knob.offsetOnDescent = true
+        knob.retainOffsetAtBottom = !resets
         var slipped = false
         let result = AccessibilityChannel.stepSlider(knob.element, runtime: knob.runtime,
             isCurrent: { true }, sendTarget: -12,
             distance: { AccessibilityChannel.levelDistance(from: $0.text, to: -12) },
             wait: {}, polls: 1, sampleDelay: {
                 // The first -12.0 settles at -12.1. Every subsequent 1 dB
-                // step keeps that offset until the knob leaves the band.
+                // step keeps that offset until the knob reaches silence.
                 if afterLanding && !slipped && knob.index == target {
                     slipped = true
                     knob.offsetSend = true
@@ -223,15 +225,31 @@ struct SliderStepTests {
                 }
             })
         #expect(slipped == afterLanding)
-        #expect(knob.fineBandEntries == 1)
+        #expect(knob.bottomVisits == 1)
         #expect(knob.highestIndex <= zero)
-        #expect(knob.moves < 25)
+        #expect(knob.moves <= 188)
         if resets {
             guard case .reached(let reading) = result else { Issue.record("send did not realign"); return }
             #expect(reading.text == "-12.0")
         } else {
             #expect(result.neighbours == ["-12.1", "-11.1"])
         }
+    }
+
+    @Test(arguments: [-55.0, -20.0, -12.0])
+    func descendingSendUsesTheGridMeasuredFromSilence(_ target: Double) throws {
+        let levels = SliderModel.send
+        let zero = try #require(levels.firstIndex(of: "0.0"))
+        let knob = SliderModel(levels, at: zero)
+        knob.offsetOnDescent = true
+        let result = AccessibilityChannel.stepSlider(knob.element, runtime: knob.runtime,
+            isCurrent: { true }, sendTarget: target,
+            distance: { AccessibilityChannel.levelDistance(from: $0.text, to: target) },
+            wait: {}, polls: 1, sampleDelay: {})
+        guard case .reached(let reading) = result else { Issue.record("send did not realign"); return }
+        #expect(reading.text == AccessibilityChannel.levelText(target))
+        #expect(knob.bottomVisits == 1)
+        #expect(knob.highestIndex == zero)
     }
 
     @Test func aDriftingInitialMatchNeverAuthorizesAMove() {

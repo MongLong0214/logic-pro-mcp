@@ -60,7 +60,7 @@ extension AccessibilityChannel {
 
             let before = start.routes, elements = start.elements
             if let failure = differences(before) { return failure }
-            if let index = receipt.identityChanges(in: start).first { return changed(["identity"], at: index) }
+            guard start.follows(receipt.drawing) else { return changed(["identity"]) }
             // auxDrawing rules out duplicate routes. The live source at this
             // position is the only match, with ordinals from this drawing.
             let source = receipt.sourceIndex
@@ -217,14 +217,7 @@ extension AccessibilityChannel {
                 sample()
                 return unsure(.readbackMismatch, mismatch, "routes_after_unlink")
             }
-            // Restoring a single output can redraw just its strip. Its full
-            // original content (including identifier) has already been proved.
-            // No further write targets it. Require every other element to stay
-            // put and the new element to be absent from the prior drawing.
-            let outputRedrawn = receipt.via == .output
-                && !elements.contains { CFEqual($0, disconnected.elements[source]) }
-                && elements.indices.allSatisfy { $0 == source || CFEqual(elements[$0], disconnected.elements[$0]) }
-            guard disconnected.follows(start) || outputRedrawn else {
+            guard disconnected.follows(start) else {
                 return unsure(.readbackMismatch, mismatch, "identity")
             }
             if let failure = drawingFailure(disconnected) {

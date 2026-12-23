@@ -1883,15 +1883,11 @@ func testPlugin1417AllStripsRedrawnAfterPick(peerChanged: Bool) async throws {
 }
 
 @Test(arguments: [false, true])
-func testPlugin1417OnlyReceiverMayRedrawAlone(peerOnly: Bool) async throws {
+func testPlugin1417EitherStripMayRedrawAlone(peerOnly: Bool) async throws {
     let f = makeSlotPopupInsertFixture(late1417Editor: peerOnly ? .peerRedraw : .receiverRedraw)
     let result = await runRealInsert(runtime: f.runtime)
-    #expect(result["state"] as? String == (peerOnly ? "B" : "A"), "\(result)")
-    #expect(f.editorClosePresses.value == (peerOnly ? 0 : 1))
-    if peerOnly {
-        let trace = try #require(result["select_trace"] as? [String: Any])
-        #expect(trace["cleanup_refusal"] as? String == "elements_replaced=[1]")
-    }
+    #expect(result["state"] as? String == "A", "\(result)")
+    #expect(f.editorClosePresses.value == 1)
 }
 
 @Test func testPlugin1417LostSlotAfterClosingEditorCannotVerifyInsert() async throws {
