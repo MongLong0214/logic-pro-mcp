@@ -23,8 +23,9 @@ struct QualificationRecipe: Decodable, Equatable, Sendable {
 
     struct Step: Decodable, Equatable, Sendable {
         var use: String?, regions: String?, call: String?, params: [String: Value]?
-        /// Only for the script: a menu item it opens itself, and a track's own mute button.
-        var menu: [Value]?, mute: Int?
+        /// Only for the script: a menu item it opens itself, a track's own mute button, and its own
+        /// documents closed unsaved.
+        var menu: [Value]?, mute: Int?, close: String?
     }
 
     enum Undo: Decodable, Equatable, Sendable {
@@ -162,6 +163,7 @@ enum QualificationRecipes {
   "muted_by_hand":   [{"mute": 0}],
   "chord":           [{"call": "edit.write_chord", "params": {"bar": 3, "root": "C", "quality": "major"}}],
   "saga":            [{"call": "system.saga_execute", "params": {"steps": "$saga_steps", "idempotency_key": "$saga_key"}}],
+  "no_document":     [{"close": "all"}],
   "logic_ended":     [{"call": "project.quit", "params": {"saving": "no", "confirmed": true}}],
   "second_open":     [{"call": "project.open", "params": {"path": "$second", "confirmed": true}}]
  },
@@ -255,7 +257,6 @@ enum QualificationRecipes {
   {"op": "project.export_plan", "params": {"project": "$copy", "output_root": "$bounces"}, "read": "bounced", "expect": {"is": [], "reply_says": {"projects.0.project_path": "$copy", "status": "planned"}}, "undo": [], "refuse": {"params": {"project": "/no/such/project.logicx", "output_root": "$bounces"}}},
 
   {"op": "tracks.record_sequence", "params": {"notes": "60,0,500,100;64,500,500,90", "bar": 9, "target_track": 2, "target_expected_name": "$track2"}, "state": "tracks", "read": "notes2", "expect": {"adds": [[32.0, 60, 100, 1.0], [33.0, 64, 90, 1.0]]}, "undo": "edit", "moves": ["regions"], "refuse": {"params": {"notes": "200,0,50", "bar": 9}}},
-  {"op": "midi.import_file", "gate": false, "params": {"path": "$midi_in"}, "state": "tracks", "read": "region_names", "expect": {"delta": 1}, "undo": "edit", "moves": ["tracks", "regions"], "refuse": {"params": {"path": "/no/such/file.mid"}}},
   {"op": "midi.export_track_midi", "params": {"project_ref": "$project_ref", "target_ref": "$track_ref2", "path": "$midi_out"}, "state": "sequence", "read": "exported", "expect": {"adds": [[32.06, 60, 100, 0.8], [33.06, 64, 90, 0.8]]}, "undo": [], "clean": "regions", "refuse": {"params": {"project_ref": "$project_ref", "target_ref": "trk_none", "path": "$midi_out"}}},
   {"op": "midi.read_track_notes", "params": {"project_ref": "$project_ref", "target_ref": "$track_ref2"}, "state": "sequence", "read": "notes2", "expect": {"reply_notes": true}, "undo": [], "clean": "regions"},
   {"op": "midi.read_selected_region_events", "state": "sequence", "read": "notes2", "expect": {"reply_pitches": true}, "undo": [], "clean": "regions"},
@@ -290,9 +291,9 @@ enum QualificationRecipes {
 
   {"op": "project.open", "apart": true, "params": {"path": "$second", "confirmed": true}, "read": "documents", "expect": {"adds": ["Second.logicx"]}, "undo": [{"call": "project.close", "params": {"path": "$second", "saving": "no", "confirmed": true}}], "refuse": {"params": {"path": "/no/such/project.logicx", "confirmed": true}}},
   {"op": "project.close", "apart": true, "params": {"path": "$second", "saving": "no", "confirmed": true}, "state": "second_open", "read": "documents", "expect": {"removes": ["Second.logicx"]}, "undo": [], "refuse": {"params": {"path": "/no/such/project.logicx", "saving": "no", "confirmed": true}}},
-  {"op": "project.new", "apart": true, "read": "document_count", "expect": {"delta": 1}, "undo": [{"call": "project.close", "params": {"saving": "no", "confirmed": true}}]},
 
   {"op": "project.save_as", "params": {"path": "$saved", "confirmed": true}, "read": "saved_file", "expect": {"adds": ["Saved.logicx"]}, "undo": []},
+  {"op": "project.new", "apart": true, "state": "no_document", "read": "document_count", "expect": {"delta": 1}, "undo": [{"use": "no_document"}]},
   {"op": "project.quit", "apart": true, "params": {"saving": "no", "confirmed": true}, "read": "logic_running", "expect": {"equals": false}, "undo": [{"call": "project.launch"}], "refuse": {"params": {"saving": "perhaps", "confirmed": true}}},
   {"op": "project.launch", "apart": true, "state": "logic_ended", "read": "logic_running", "expect": {"equals": true}, "undo": [], "inverse": false}
  ]

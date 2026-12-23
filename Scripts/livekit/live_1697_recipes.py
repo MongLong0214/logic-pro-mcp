@@ -819,6 +819,14 @@ RunLoop.main.run()
     def read_documents(self):
         return sorted(filter(None, self.osa("get name of every document").split(", ")))
 
+    def close_own(self):
+        """Close every document unsaved: only copies this run made, and new ones that were never saved."""
+        for path in filter(None, self.osa("get path of every document").split(", ")):
+            if path != "missing value" and not os.path.realpath(path).startswith(os.path.realpath(self.out)):
+                raise RuntimeError(f"a document that is not this run's is open: {path}")
+        self.osa("close every document saving no")
+        time.sleep(2)
+
     def read_document_count(self):
         return int(self.osa("get count of documents") or 0)
 
@@ -836,7 +844,7 @@ RunLoop.main.run()
         """The notes of a track in the MIDI file Logic itself writes, read here byte for byte."""
         self.exports = getattr(self, "exports", 0) + 1
         path = self.out / f"notes-{self.exports}.mid"
-        _, refused = self.call("midi.export_track_midi", {"project_ref": self.track_field(index, "project_ref"), "target_ref": self.track_field(index, "track_ref"), "path": str(path)})
+        _, refused = self.call("midi.export_track_midi", {"project_ref": self.names["project_ref"](), "target_ref": self.track_field(index, "track_ref"), "path": str(path)})
         return [] if refused or not path.exists() else smf(path)
 
     def read_exported(self):
@@ -861,6 +869,8 @@ RunLoop.main.run()
                 self.steps(states[step["use"]], states)
             elif "menu" in step:
                 self.by_menu(step["menu"])
+            elif "close" in step:
+                self.close_own()
             elif "mute" in step:
                 self.ax.perform(self.mute_box(step["mute"]), "AXPress")
             elif "regions" in step:
@@ -899,7 +909,7 @@ RunLoop.main.run()
         def saga_key():   # a new key for each saga, and the last one again for its status
             key.append(f"recipes-{int(time.time())}-{len(key)}")
             return key[-1]
-        self.names.update(regions=[r["name"] for r in regions], project_ref=lambda: self.track_field(2, "project_ref"), track_ref2=lambda: self.track_field(2, "track_ref"),
+        self.names.update(regions=[r["name"] for r in regions], project_ref=lambda: self.call("project.inspect_session", {"scope": "whole_project", "domains": ["tracks"]})[0]["project"]["project_ref"], track_ref2=lambda: self.track_field(2, "track_ref"),
                           strip0=lambda: self.reference(0), send0=self.send_ordinal, send0_level=self.read_send0_level, trace=lambda: self.trace[0],
                           insert0=lambda: self.call("plugins.get_inventory", {"track": 0})[0]["plugins"][0]["plugin_insert_ref"], aux=self.aux_reference,
                           insert1=lambda: self.call("plugins.get_inventory", {"track": 0})[0]["plugins"][1]["plugin_insert_ref"],
