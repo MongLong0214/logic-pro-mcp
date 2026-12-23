@@ -857,7 +857,7 @@ actor MutationSaga {
             // LPMCP-PRD-004: the restore target is the LIVE before-state
             // captured at step time, and the proof is an independent live
             // readback compared within the operation's epsilon — a quantized
-            // fader that restores to 0.249 has restored 0.25.
+            // pan knob that restores to 0.492 has restored 0.5.
             //
             // No ambiguous zone here (unlike `classify`): this asks ONE
             // question — is the surface back at the before-state? — and
@@ -908,8 +908,8 @@ actor MutationSaga {
     /// THE AMBIGUOUS ZONE: an epsilon-tolerant comparison — unlike the exact `==`
     /// it replaced — can match the readback against BOTH the desired value and
     /// the before-state at once, whenever `|desired - before| <= epsilon`. A pan
-    /// step from -1.0 to -0.96 (eps 0.05) whose write failed leaves the surface
-    /// at -1.0, and -1.0 matches the desired -0.96 within epsilon. Checking
+    /// step from -1.0 to -0.992 (eps 0.01) whose write failed leaves the surface
+    /// at -1.0, and -1.0 matches the desired -0.992 within epsilon. Checking
     /// desired first would call that failed write `applied` — a false success
     /// with no compensation. The two hypotheses (it landed / it never landed)
     /// are indistinguishable from this read, so the honest disposition is
