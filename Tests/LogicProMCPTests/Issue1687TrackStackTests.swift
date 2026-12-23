@@ -414,6 +414,45 @@ import Testing
         #expect(logic.rows()!.map(\.name) == ["A", "B"])
     }
 
+    // Exercise the AX adapter itself. The engine's Bool means "sent", not AX's reply.
+    @Test func failedPressAnswersStillOpenCreateAndFlatten() throws {
+        let b = FakeAXRuntimeBuilder(), logic = FakeLogic(["A", "B"])
+        let app = b.element(1), window = b.element(2), bar = b.element(3), track = b.element(4)
+        let open = b.element(5), sheet = b.element(6), create = b.element(7), flatten = b.element(8)
+        b.setAttribute(app, kAXWindowsAttribute as String, [window])
+        b.setAttribute(app, kAXMenuBarAttribute as String, bar)
+        b.setChildren(bar, [track])
+        b.setChildren(track, [open, flatten])
+        b.setAttribute(track, kAXTitleAttribute as String, AXLocalePolicy.trackMenuBar.canonical)
+        b.setAttribute(open, kAXTitleAttribute as String, AXLocalePolicy.createTrackStackMenuItem.canonical)
+        b.setAttribute(flatten, kAXTitleAttribute as String, AXLocalePolicy.flattenStackMenuItem.canonical)
+        for item in [open, flatten] { b.setAttribute(item, kAXEnabledAttribute as String, true) }
+        b.setRole(sheet, kAXSheetRole as String)
+        b.setChildren(sheet, [create])
+        b.setRole(create, kAXButtonRole as String)
+        b.setAttribute(create, kAXTitleAttribute as String, AXLocalePolicy.createButton.canonical)
+        let runtime = b.makeLogicRuntime(appElement: app, setAttributeHandler: nil, performActionHandler: { el, action in
+            guard action == kAXPressAction as String else { return false }
+            if el == open, logic.pressCreateTrackStack() { b.setChildren(window, [sheet]) }
+            if el == create, logic.pressSheetCreate() { b.setChildren(window, []) }
+            if el == flatten { _ = logic.pressFlattenStack() }
+            return false
+        })
+        let surface = AXTrackStackSurface(runtime: runtime)
+        try #require(logic.select(rows: [0, 1]))
+        try #require(surface.pressCreateTrackStack())
+        #expect(surface.sheetIsOpen())
+        try #require(logic.chooseInSheet(.folder))
+        try #require(surface.pressSheetCreate())
+        #expect(!surface.sheetIsOpen())
+        try #require(logic.toggleDisclosure(row: 0, restoring: nil))
+        #expect(logic.visible.map(\.name) == ["Sub 1", "A", "B"])
+        try #require(logic.select(rows: [0]))
+        #expect(surface.pressFlattenStack())
+        #expect(logic.visible.map(\.name) == ["A", "B"])
+        #expect(b.allActionCalls.map { $0.elementID } == [open, create, flatten].map { b.elementID($0) })
+    }
+
     @Test("STACK-5: the actuation seam refuses a write once the task was cancelled during lookup")
     func seamRefusesAfterCancelledLookup() async {
         let wrote = await Task { () -> Bool in

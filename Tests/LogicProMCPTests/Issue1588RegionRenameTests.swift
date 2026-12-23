@@ -79,7 +79,7 @@ private final class RenameFake: @unchecked Sendable {
         builder.setAttributeSettable(editor, kAXValueAttribute as String, true)
     }
 
-    func runtime() -> AXLogicProElements.Runtime {
+    func runtime(pressAnswered: Bool = true) -> AXLogicProElements.Runtime {
         builder.makeLogicRuntime(
             appElement: app,
             setAttributeHandler: { [self] element, attribute, value in
@@ -95,6 +95,7 @@ private final class RenameFake: @unchecked Sendable {
                     builder.setAttribute(editor, kAXValueAttribute as String, editorValue ?? current)
                     builder.setAttribute(app, kAXFocusedUIElementAttribute as String, editor)
                     editing = regions[idx]
+                    return pressAnswered
                 } else if action == kAXConfirmAction as String, CFEqual(element, editor), swapOnConfirm, let editing {
                     let value = builder.attributeValue(editor, kAXValueAttribute as String) as? String ?? ""
                     let other = builder.element(5_000)
@@ -121,10 +122,10 @@ private func params(track: Int = 0, bar: Int = 1, expected: String = measuredNam
 
 @Suite("Issue1588 region rename")
 struct Issue1588RegionRenameTests {
-    @Test("renames the named region and reads the new name back from a fresh enumeration")
-    func renamesAndReadsBack() async throws {
+    @Test("renames the named region and reads the new name back from a fresh enumeration", arguments: [true, false])
+    func renamesAndReadsBack(answered: Bool) async throws {
         let fake = RenameFake(regions: [(measuredName, measuredHelp, 108)])
-        let result = await AccessibilityChannel.defaultRenameRegion(params: params(), runtime: fake.runtime(), settle: {})
+        let result = await AccessibilityChannel.defaultRenameRegion(params: params(), runtime: fake.runtime(pressAnswered: answered), settle: {})
         let body = decode(result.message)
         #expect(result.isSuccess)
         #expect(body["state"] as? String == "A")
@@ -229,6 +230,7 @@ struct Issue1588RegionRenameTests {
         fake.swapOnConfirm = true
         let result = await AccessibilityChannel.defaultRenameRegion(params: params(), runtime: fake.runtime(), settle: {})
         let body = decode(result.message)
+        #expect(body["safe_to_retry"] as? Bool == false)
         #expect(body["state"] as? String == "B")
     }
 

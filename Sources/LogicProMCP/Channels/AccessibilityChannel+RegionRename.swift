@@ -139,7 +139,7 @@ extension AccessibilityChannel {
         guard case .success(let after) = enumerateRegionItems(runtime: runtime) else {
             return .success(HonestContract.encodeStateB(
                 reason: .readbackUnavailable,
-                extras: base.merging(["via": "ax_inline_editor", "write_attempted": true]) { _, new in new }
+                extras: base.merging(["via": "ax_inline_editor", "write_attempted": true, "safe_to_retry": false]) { _, new in new }
             ))
         }
         // Read back the SAME element that was edited (AX identity), and require it to still be
@@ -159,7 +159,7 @@ extension AccessibilityChannel {
                 "observed": observed as Any? ?? NSNull(),
                 "observed_names": landed.map(\.info.name),
                 "same_element_found": same != nil,
-                "via": "ax_inline_editor", "write_attempted": true,
+                "via": "ax_inline_editor", "write_attempted": true, "safe_to_retry": false,
             ]) { _, new in new }
         ))
     }

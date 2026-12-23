@@ -392,6 +392,7 @@ struct Issue1618InsertReviewTests {
         let undos = Undos()
         let r = await run(f, plugin: "Gain",
                           pressing: [.occupied("Channel EQ"), .unreadable, .empty], undos: undos)
+        #expect(r["safe_to_retry"] as? Bool == false)
         #expect(r["state"] as? String == "B")
         #expect(undos.count == 0)
         #expect(r["chain_change_reason"] as? String == "chain_unreadable")
@@ -510,6 +511,7 @@ struct Issue1618InsertReviewTests {
     @Test func aRowThatVanishedFromTheReadbackIsNotAVerifiedEmptySlot() async {
         let f = Fixture(rows: [.occupied("Channel EQ"), .occupied("Compressor")])
         let r = await remove(f, slot: 1, expected: "Compressor", pressing: [.occupied("Channel EQ")])
+        #expect(r["safe_to_retry"] as? Bool == false)
         #expect(r["state"] as? String == "B")
         let g = Fixture(rows: [.occupied("Channel EQ"), .occupied("Compressor")])
         let s = await remove(g, slot: 0, expected: "Channel EQ", pressing: [.empty])

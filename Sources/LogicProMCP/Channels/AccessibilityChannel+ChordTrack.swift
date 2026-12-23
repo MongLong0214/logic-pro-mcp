@@ -1053,6 +1053,7 @@ extension AccessibilityChannel {
             if let observed, observed == request.expectedName, !changed, extras["same_element"] as? Bool == true {
                 return .success(HonestContract.encodeStateA(extras: extras))
             }
+            extras["safe_to_retry"] = false
             return .success(HonestContract.encodeStateB(reason: observed == nil ? .readbackUnavailable : .readbackMismatch,
                                                         extras: extras))
         }

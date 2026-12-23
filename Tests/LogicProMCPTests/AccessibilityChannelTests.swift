@@ -195,8 +195,8 @@ func creatorStudioDelayedProjectWindowNamesAnUnreadWindowList() throws {
     #expect(unread)
 }
 
-@Test("Creator Studio chooser transition observes one exact created Project window")
-func creatorStudioChooserToCreatedProjectTransition() async throws {
+@Test("Creator Studio chooser transition observes one exact created Project window", arguments: [true, false])
+func creatorStudioChooserToCreatedProjectTransition(answered: Bool) async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(40)
     let chooser = builder.element(41)
@@ -226,6 +226,7 @@ func creatorStudioChooserToCreatedProjectTransition() async throws {
             if builder.elementID(element) == builder.elementID(choose),
                action == (kAXPressAction as String) {
                 builder.setAttribute(app, kAXWindowsAttribute as String, [arrange])
+                return answered
             }
             return true
         }
@@ -432,7 +433,8 @@ private final class DeleteTrackSession: @unchecked Sendable {
 
 private func makeDeleteTrackFixture(
     menuTitle: String,
-    itemTitles: [String]
+    itemTitles: [String],
+    answered: Bool = true
 ) -> (runtime: AXLogicProElements.Runtime, session: DeleteTrackSession) {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(380)
@@ -482,6 +484,7 @@ private func makeDeleteTrackFixture(
             session.pressedTitles.append(title)
             if title == "Delete Track" || title == "트랙 삭제" {
                 builder.setChildren(trackList, [])
+                return answered
             }
             return true
         }
@@ -2558,7 +2561,7 @@ private func makeTempoSliderFixture(
     #expect(obj["reason"] == nil)
 }
 
-@Test func testSetTempoSliderIncrementExactLandingIsStateA() async {
+@Test(arguments: [true, false]) func testSetTempoSliderIncrementExactLandingIsStateA(answered: Bool) async {
     // The slider-increment fallback reports success ONLY when the observed value
     // matches the request within tolerance. A nudge-responsive runtime moves the
     // slider +10 per increment, so requesting 130 from 120 lands exactly → State A.
@@ -2571,12 +2574,13 @@ private func makeTempoSliderFixture(
             guard element == fixture.slider else { return true }
             builder.setAttribute(element, kAXValueAttribute as String, NSNumber(value: 130.0))
             builder.setAttribute(builder.element(7_290), kAXDescriptionAttribute as String, "130.0000")
-            return true
+            return answered
         })
     )
 
     let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "130"])
 
+    #expect(builder.allActionCalls.filter { $0.elementID == builder.elementID(fixture.slider) }.count == 1)
     #expect(result.isSuccess)
     let obj = decodeAccessibilityJSON(result.message)
     #expect((obj["success"] as? Bool)!)
@@ -3010,10 +3014,10 @@ private func makeTempoSliderFixture(
     if answered { #expect(status == nil) } else { #expect(status != nil) }
 }
 
-@Test func testDeleteTrackUsesExactEnglishMenuItemAndReportsClickedTitle() async throws {
+@Test(arguments: [true, false]) func testDeleteTrackUsesExactEnglishMenuItemAndReportsClickedTitle(answered: Bool) async throws {
     let fixture = makeDeleteTrackFixture(
         menuTitle: "Track",
-        itemTitles: ["Delete Unused Tracks", "Delete Track"]
+        itemTitles: ["Delete Unused Tracks", "Delete Track"], answered: answered
     )
 
     let result = await AccessibilityChannel.defaultDeleteTrack(index: 0, name: "Audio 1", runtime: fixture.runtime)
@@ -3022,6 +3026,7 @@ private func makeTempoSliderFixture(
     let object = decodeAccessibilityJSON(result.message)
     #expect((object["verified"] as? Bool)!)
     #expect(object["track_name"] as? String == "Audio 1")
+    #expect(object["press_returned"] as? Bool == answered)
     #expect(fixture.session.pressedTitles == ["Delete Track"])
 }
 
@@ -3062,7 +3067,8 @@ private func makeTempoSliderFixture(
 }
 
 /// #1991: Logic answers some presses as failed although they took; the track list decides.
-@Test(arguments: [true, false]) func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(answered: Bool) async throws {
+@Test(arguments: [true, false], [true, false])
+func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(answered: Bool, readable: Bool) async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(190)
     let window = builder.element(191)
@@ -3091,7 +3097,13 @@ private func makeTempoSliderFixture(
     let runtime = builder.makeLogicRuntime(
         appElement: app,
         setAttributeHandler: nil,
-        performActionHandler: { _, _ in answered }
+        performActionHandler: { element, action in
+            if element == createItem, action == kAXPressAction as String {
+                if !readable { builder.setChildren(window, []) }
+                return answered
+            }
+            return true
+        }
     )
     let confirmation = LockedFlag()
     let channel = makeAXBackedAccessibilityChannel(
@@ -3110,10 +3122,19 @@ private func makeTempoSliderFixture(
     // untouched when no AX-bound confirmation target was read.
     #expect(!confirmation.value)
     #expect(!(try #require(receipt["dialog_confirmation_attempted"] as? Bool)))
-    #expect(!result.isSuccess)
-    #expect(result.message.contains("\"error\":\"ax_write_failed\""))
-    #expect(result.message.contains("track count did not increase"))
-    #expect(result.message.contains("\"observed_delta\":0"))
+    #expect(receipt["safe_to_retry"] as? Bool == false)
+    #expect(receipt["write_attempted"] as? Bool == true)
+    if readable {
+        #expect(!result.isSuccess)
+        #expect(receipt["error"] as? String == "ax_write_failed")
+        #expect(result.message.contains("track count did not increase"))
+        #expect(receipt["observed_delta"] as? Int == 0)
+    } else {
+        #expect(result.isSuccess)
+        #expect(receipt["state"] as? String == "B")
+        #expect(receipt["track_count_after"] is NSNull)
+        #expect(receipt["observed_delta"] is NSNull)
+    }
     #expect(builder.allActionCalls.filter { $0.elementID == builder.elementID(createItem) }.count == 1)
     let status = decodeAccessibilityJSON(result.message)["ax_status"]
     if answered { #expect(status == nil) } else { #expect(status != nil) }
@@ -3670,7 +3691,8 @@ private func makeTempoSliderFixture(
 
 // MARK: - #131/#135/#141 set_instrument hardening (deterministic guards)
 
-@Test func testLibraryPanelOpenUsesAXViewLibraryMenu() async {
+@Test(arguments: [true, false], [true, false])
+func testLibraryPanelOpenUsesAXViewLibraryMenu(answered: Bool, opensPanel: Bool) async {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(30_000)
     let menuBar = builder.element(30_001)
@@ -3680,27 +3702,36 @@ private func makeTempoSliderFixture(
     builder.setAttribute(app, kAXMenuBarAttribute as String, menuBar)
     builder.setChildren(menuBar, [viewMenu])
     builder.setAttribute(viewMenu, kAXTitleAttribute as String, "View")
-    builder.setChildren(viewMenu, [libraryItem])
-    builder.setAttribute(libraryItem, kAXRoleAttribute as String, kAXMenuItemRole as String)
+    let menu = builder.element(30_004), window = builder.element(30_005), panel = builder.element(30_006)
+    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+    builder.setRole(panel, kAXBrowserRole as String)
+    builder.setAttribute(panel, kAXDescriptionAttribute as String, "Library")
+    builder.setRole(menu, kAXMenuRole as String)
+    builder.setChildren(viewMenu, [menu])
+    builder.setAttribute(viewMenu, kAXSelectedAttribute as String, false)
+    builder.setRole(libraryItem, kAXMenuItemRole as String)
     builder.setAttribute(libraryItem, kAXTitleAttribute as String, "Show Library")
-
-    final class MenuClickBox: @unchecked Sendable { var clicked = false }
-    let menuClick = MenuClickBox()
     let runtime = builder.makeLogicRuntime(
         appElement: app,
         setAttributeHandler: nil,
         performActionHandler: { element, action in
-            if builder.elementID(element) == builder.elementID(libraryItem),
-               action == kAXPressAction as String {
-                menuClick.clicked = true
+            if element == viewMenu, action == kAXPressAction as String {
+                builder.setAttribute(viewMenu, kAXSelectedAttribute as String, true)
+                builder.setChildren(menu, [libraryItem])
+            } else if element == libraryItem, opensPanel, action == kAXPressAction as String {
+                builder.setChildren(window, [panel])
+                builder.setAttribute(viewMenu, kAXSelectedAttribute as String, false)
+            } else if element == menu, action == kAXCancelAction as String {
+                builder.setAttribute(viewMenu, kAXSelectedAttribute as String, false)
             }
-            return true
+            return answered
         }
     )
-
     await AccessibilityChannel.openLibraryPanelViaKeyCommand(runtime: runtime)
-
-    #expect(menuClick.clicked)
+    #expect(LibraryAccessor.isLibraryPanelOpen(runtime: runtime) == opensPanel)
+    #expect(AccessibilityChannel.menuIsGone(of: viewMenu, runtime: runtime))
+    let expected = opensPanel ? [viewMenu, libraryItem] : [viewMenu, libraryItem, menu]
+    #expect(builder.allActionCalls.map { $0.elementID } == expected.map { builder.elementID($0) })
 }
 
 private final class SequencedBool: @unchecked Sendable {

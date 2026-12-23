@@ -4557,6 +4557,7 @@ extension AccessibilityChannel {
                     "observed": NSNull(),
                     "via": "track_menu",
                     "write_attempted": true,
+                    "safe_to_retry": false,
                 ]) { _, new in new }
             ))
         }
@@ -4591,7 +4592,7 @@ extension AccessibilityChannel {
             ]
             if attempted {
                 return .success(HonestContract.encodeStateB(
-                    reason: .readbackUnavailable, extras: extras.merging(["hint": hint]) { _, new in new }
+                    reason: .readbackUnavailable, extras: extras.merging(["hint": hint, "safe_to_retry": false]) { _, new in new }
                 ))
             }
             return .error(HonestContract.encodeStateC(error: .staleTargetReference, hint: hint, extras: extras))
@@ -4954,7 +4955,7 @@ extension AccessibilityChannel {
                     return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [
                         "hint": "Stack selection or names changed. Return was withheld and rollback is unverified.",
                         "before": before, "write_attempted": true, "return_sent": false,
-                        "cancel_acknowledged": cancelled,
+                        "cancel_acknowledged": cancelled, "safe_to_retry": false,
                     ]))
                 }
                 if !editorIsHeld(allowOwnNamePreview: true) {
@@ -5197,6 +5198,7 @@ extension AccessibilityChannel {
                 "keyboard_focus": reading.map(describe) as Any? ?? NSNull(),
                 "observed": observed as Any? ?? NSNull(),
                 "write_attempted": sent > 0,
+                "safe_to_retry": false,
                 "automatic_focus_attempts_exhausted": precondition == "text_focus_not_reached",
                 "terminal": true,
                 "terminal_scope": "mcp_request_only",
@@ -5548,9 +5550,8 @@ extension AccessibilityChannel {
         for attempt in 0..<4 {
             let currentTracks = observedTrackStates(in: arrangeWindow, runtime: runtime)
             let currentCount = currentTracks?.count
-            if let currentCount {
-                lastObservedCount = currentCount
-            }
+            // An earlier unchanged rail cannot stand in for an unreadable final poll.
+            lastObservedCount = currentCount
             let modal = observeModalAfterMutation(
                 isDeleteContext: false,
                 arrangeWindow: arrangeWindow,
@@ -5647,6 +5648,8 @@ extension AccessibilityChannel {
         }
 
         var merged = extras
+        merged["write_attempted"] = true
+        merged["safe_to_retry"] = false
         merged["track_count_after"] = lastObservedCount ?? NSNull()
         if let beforeCount, let lastObservedCount {
             merged["observed_delta"] = lastObservedCount - beforeCount
@@ -5691,46 +5694,27 @@ extension AccessibilityChannel {
         // that, not the sheet it dismissed.
         let blockerStillPresent = cleanup.map { $0.postCleanupKind != .none } ?? realBlockerPresent
         merged["dialog_present"] = blockerStillPresent
-        if realBlockerPresent {
-            if blockerStillPresent {
-                let terminal = merged.merging([
-                    "terminal": true,
-                    "terminal_scope": "mcp_request_only",
-                    "safe_to_retry": false,
-                    "automatic_precondition_attempts_exhausted": true,
-                    "human_intervention_required": false,
-                    "human_intervention_requests": 0,
-                    "human_dependent_transitions": 0,
-                ]) { _, terminalValue in terminalValue }
-                return .error(HonestContract.encodeStateC(
-                    error: .unsupportedState,
-                    hint: "An observed Logic modal remained open after bounded automatic reconciliation; "
-                        + "this request terminated without requesting human intervention.",
-                    extras: terminal
-                ))
-            }
-            return .success(HonestContract.encodeStateB(
-                reason: .retryExhausted,
-                extras: merged
+        if blockerStillPresent {
+            let terminal = merged.merging([
+                "terminal": true,
+                "terminal_scope": "mcp_request_only",
+                "automatic_precondition_attempts_exhausted": true,
+                "human_intervention_required": false,
+                "human_intervention_requests": 0,
+                "human_dependent_transitions": 0,
+            ]) { _, terminalValue in terminalValue }
+            return .error(HonestContract.encodeStateC(
+                error: .unsupportedState,
+                hint: "An observed Logic modal remained open after bounded automatic reconciliation; "
+                    + "the track may have been created. Do not repeat the request.",
+                extras: terminal
             ))
         }
-        // Without a successful pre-write rail read, a later count cannot tell
-        // whether the tracks existed before the menu action. The write may have
-        // happened, but State A is unavailable rather than a zero-count guess.
-        // Classify an actually observed residual modal first: an unreadable
-        // count baseline must not hide a terminal blocker.
-        guard beforeTracks != nil else {
-            return .success(HonestContract.encodeStateB(
-                reason: .retryExhausted,
-                extras: merged
-            ))
-        }
-        guard lastModal.modalObservationIsComplete else {
-            // No dialog was observed, but the blocker-set scan itself never
-            // completed. Neither "clean" nor "blocked" is an honest claim;
-            // stay in the safe, retryable State B rather than asserting a
-            // dialog that was never seen or a write failure that was never
-            // confirmed.
+        // Only a settled, readable non-increase supports a refusal. A late increase
+        // without two clean observations is still unverified (#538, #1991).
+        guard !realBlockerPresent, lastModal.modalObservationIsComplete,
+              let beforeCount, let lastObservedCount, lastObservedCount <= beforeCount else {
+            merged["hint"] = "The track may have been created. Do not repeat the request."
             return .success(HonestContract.encodeStateB(
                 reason: .retryExhausted,
                 extras: merged
@@ -5738,7 +5722,8 @@ extension AccessibilityChannel {
         }
         return .error(HonestContract.encodeStateC(
             error: .axWriteFailed,
-            hint: "track count did not increase after '\(title)' click within 4×1s budget",
+            hint: "track count did not increase after '\(title)' click within 4×1s budget. "
+                + "The track may appear late. Do not repeat the request.",
             extras: merged
         ))
     }

@@ -510,48 +510,31 @@ extension AccessibilityChannel {
     ) async {
         _ = activate()
         try? await Task.sleep(nanoseconds: 150_000_000)
-        _ = await clickLibraryMenuItem(runtime: runtime)
-    }
-
-    private static func clickLibraryMenuItem(runtime: AXLogicProElements.Runtime) async -> Bool {
         guard let menuBar = AXLogicProElements.getMenuBar(runtime: runtime),
               let viewMenu = AXLocalePolicy.findMenuBarItem(
                 in: menuBar,
                 matching: AXLocalePolicy.viewMenuBar,
                 runtime: runtime.ax
               ) else {
-            return false
+            return
         }
 
-        // ADR-001 coordinate ban: open the View menu via AXPress only (menu-bar
-        // items respond to AXPress); no element-derived click fallback.
-        if !AXHelpers.performAction(viewMenu, kAXPressAction as String, runtime: runtime.ax) {
-            return false
+        // Logic may report a failed press after opening View or showing the Library.
+        // The caller reads the panel. Only dismiss a View menu still observed open.
+        if !menuIsShown(of: viewMenu, runtime: runtime) {
+            Press.once(viewMenu, runtime: runtime.ax)
+            try? await Task.sleep(nanoseconds: 120_000_000)
         }
-        try? await Task.sleep(nanoseconds: 120_000_000)
-
-        guard let item = AXLocalePolicy.findMenuItem(
+        if let item = AXLocalePolicy.findMenuItem(
             under: viewMenu,
             matching: AXLocalePolicy.showLibraryMenuItem,
             mode: .exact,
             runtime: runtime.ax
-        ) else {
-            AXMouseHelper.pressEscape()
-            return false
+        ), AXHelpers.getAttribute(item, kAXEnabledAttribute, runtime: runtime.ax) as Bool? != false {
+            Press.once(item, runtime: runtime.ax)
         }
-
-        if let enabled: Bool = AXHelpers.getAttribute(item, kAXEnabledAttribute, runtime: runtime.ax),
-           !enabled {
-            AXMouseHelper.pressEscape()
-            return false
+        if menuIsShown(of: viewMenu, runtime: runtime) {
+            _ = await closeMenu(of: viewMenu, runtime: runtime)
         }
-
-        // ADR-001 coordinate ban: activate the Show Library menu item via AXPress
-        // only; fail closed (Escape) if it does not respond.
-        if AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax) {
-            return true
-        }
-        AXMouseHelper.pressEscape()
-        return false
     }
 }

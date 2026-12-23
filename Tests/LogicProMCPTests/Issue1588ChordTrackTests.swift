@@ -41,6 +41,7 @@ private final class ChordFake: @unchecked Sendable {
     var fault: Fault?
     /// Presses on the Chord Track menu item take, and are answered as failed.
     var menuAnswersFailed = false
+    var notePressAnswered = true
     var loseSecondHit = false
     var replaceEditor = false
     var wrongAnchor = false
@@ -352,7 +353,7 @@ private final class ChordFake: @unchecked Sendable {
             if let isRoot = b.attributeValue(el, "isRoot") as? Bool, let idx = b.attributeValue(el, "index") as? Int {
                 itemPresses += 1
                 if isRoot { root = idx } else { bass = idx == 0 ? nil : idx - 1 }
-                menu = nil; relayout(); return true
+                menu = nil; relayout(); return notePressAnswered
             }
         }
         return true
@@ -630,12 +631,14 @@ struct Issue1588ChordTrackTests {
         #expect(AccessibilityChannel.chordStart(fromHelp: "Chord group starts at 9 bars  and ends at 10 bars , c major 9 bars .") == .init(bar: 9, beat: 1))
     }
 
-    @Test("writes D/F# with clicks and menu picks, reads it back, hides the Chord Track again")
-    func writesAndReadsBack() async throws {
+    @Test("writes D/F# with clicks and menu picks, reads it back, hides the Chord Track again", arguments: [true, false])
+    func writesAndReadsBack(answered: Bool) async throws {
         let fake = ChordFake()
+        fake.notePressAnswered = answered
         let result = await write(fake, ["bar": "5", "root": "D", "quality": "major", "bass": "F#"])
         let body = decode(result.message)
         #expect(body["state"] as? String == "A", "\(body)")
+        #expect(fake.itemPresses == 2)
         #expect(body["observed"] as? String == "d major/f sharp")
         #expect(try #require(body["chord_track_restored"] as? Bool))
         #expect(try #require(body["editor_closed"] as? Bool))
@@ -840,6 +843,7 @@ struct Issue1588ChordTrackTests {
         // The fake has no 6 behaviour, so a requested 6 never shows up in the name.
         let result = await write(fake, ["bar": "5", "root": "C", "quality": "major", "extensions": "6"])
         let body = decode(result.message)
+        #expect(body["safe_to_retry"] as? Bool == false)
         #expect(body["state"] as? String == "B")
         #expect((try #require(body["write_attempted"] as? Bool)))
     }

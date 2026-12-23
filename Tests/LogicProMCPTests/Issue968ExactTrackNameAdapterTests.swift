@@ -3857,6 +3857,7 @@ struct Issue968ExactTrackNameAdapterTests {
             let attempted = try #require(body["write_attempted"] as? Bool)
             #expect(attempted)
             #expect(body["state"] as? String == "B")
+            #expect(body["safe_to_retry"] as? Bool == false)
             #expect(body["reason"] as? String == "readback_unavailable")
             #expect(body["hint"] as? String == "Exact rename precondition changed before the setter")
         }

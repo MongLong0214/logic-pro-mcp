@@ -27,7 +27,7 @@ struct NativePressTests {
             let window = builder.element(19_911), bar = builder.element(19_912)
             stop = builder.element(19_913)
             var boxes: [String: AXUIElement] = [:]
-            for (i, name) in ["재생", "녹음", "사이클", "메트로놈", "카운트 인"].enumerated() {
+            for (i, name) in ["재생", "녹음", "사이클", "메트로놈", "카운트 인", "오토펀치"].enumerated() {
                 let box = builder.element(19_920 + i)
                 builder.setAttribute(box, kAXRoleAttribute as String, kAXCheckBoxRole as String)
                 builder.setAttribute(box, kAXDescriptionAttribute as String, name)
@@ -83,7 +83,7 @@ struct NativePressTests {
 
     /// Old code: AXConfirm after an AXPress answered as failed switched the toggle back.
     @Test("a toggle whose press is answered as failed is pressed once and verified", arguments: [
-        ("Cycle", "사이클"), ("Metronome", "메트로놈"), ("CountIn", "카운트 인"),
+        ("Cycle", "사이클"), ("Metronome", "메트로놈"), ("CountIn", "카운트 인"), ("AutoPunch", "오토펀치"),
     ])
     func refusedAnswerIsNotASecondPress(name: String, description: String) throws {
         let bar = Bar(answersSuccess: false)

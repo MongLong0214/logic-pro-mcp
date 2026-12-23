@@ -178,6 +178,7 @@ extension AccessibilityChannel {
         if outcome == .unchanged {
             extras.merge(pluginPopupMenuStateFields(livePluginPopupMenuCleaner(runtime))) { _, new in new }
         }
+        if outcome != .removed { extras["safe_to_retry"] = false }
         switch outcome {
         case .removed:
             // The inverse is insert_plugin of the same stock effect into the same slot. A plug-in

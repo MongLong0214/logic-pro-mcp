@@ -1591,6 +1591,7 @@ extension AccessibilityChannel {
                 timing["requested"] = path
                 timing["observed"] = observed
                 timing["write_attempted"] = true
+                timing["safe_to_retry"] = false
                 return .error(HonestContract.encodeStateC(
                     error: .unsupportedState,
                     hint: "A project appeared at \(observed), but a Save panel is still up after "
@@ -1615,6 +1616,7 @@ extension AccessibilityChannel {
             timing["document_path_readback"] = readback ?? NSNull()
             guard let readback, AppleScriptChannel.projectPathsMatch(readback, observed) else {
                 timing["write_attempted"] = true
+                timing["safe_to_retry"] = false
                 return .error(HonestContract.encodeStateC(
                     error: readback == nil ? .readbackUnavailable : .readbackMismatch,
                     hint: "A project appeared at \(observed), but Logic's front document reads "
@@ -1626,6 +1628,9 @@ extension AccessibilityChannel {
         case .refused(let error, let hint, let extras):
             var all = extras.merging(timing) { mine, _ in mine }
             all["write_attempted"] = extras["write_attempted"] ?? false
+            if all["write_attempted"] as? Bool == true || !dismissal.confirmedGone {
+                all["safe_to_retry"] = false
+            }
             return .error(HonestContract.encodeStateC(
                 error: error, hint: hint + " " + dismissal.summary, extras: all
             ))
@@ -1836,7 +1841,7 @@ extension AccessibilityChannel {
         clock.mark("file_missing")
         return .refused(
             .axWriteFailed,
-            "The Save panel was driven to completion but no project was written at \(path) within 5s "
+            "Save was pressed, but no write at \(path) was confirmed within 5s. A save may still complete "
                 + "(a project already there must be newer than before Save was pressed).",
             ["requested": path, "base_name": baseName, "directory": directory, "write_attempted": true]
         )

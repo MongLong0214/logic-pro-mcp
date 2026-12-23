@@ -453,6 +453,7 @@ extension AccessibilityChannel {
         }
         func unverifiedReceiver() -> ChannelResult {
             extras.removeValue(forKey: "inverse")
+            extras["safe_to_retry"] = false
             extras["rollback_attempted"] = false
             extras["rollback_not_attempted_reason"] = "receiver_unverified"
             return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
@@ -510,6 +511,7 @@ extension AccessibilityChannel {
             }
             return .success(HonestContract.encodeStateA(extras: extras))
         }
+        extras["safe_to_retry"] = false
         extras["requested_plugin_name"] = spec.canonicalName
         // One undo, and only when the chain differs from the pre-insert one in exactly the targeted
         // slot: any other difference is not shown to be this insert's. The chain read afterwards says

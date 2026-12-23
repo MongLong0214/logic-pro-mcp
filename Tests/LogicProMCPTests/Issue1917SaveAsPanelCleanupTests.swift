@@ -55,6 +55,7 @@ struct Issue1917SaveAsPanelCleanupTests {
         var keystrokesDelivered: [String] = []
         /// Off = Save closes the panel but writes nothing.
         var saveWrites = true
+        var savePressAnswered = true
         let savedPath: String
         var panelKids: [AXUIElement] = []
 
@@ -184,8 +185,12 @@ struct Issue1917SaveAsPanelCleanupTests {
                     if bounceOpensToo, panelOpen, [22, 23].contains(where: { id == b.elementID(b.element($0)) }) {
                         lock.withLock { bounceConfirmed = true }
                     }
-                    if id == b.elementID(b.element(4)) { setPanelOpen(true) }
-                    if id == b.elementID(b.element(22)) { lock.withLock { if saveWrites { saved = true } }; setPanelOpen(false) }
+                    if id == b.elementID(b.element(4)) { setPanelOpen(true); return savePressAnswered }
+                    if id == b.elementID(b.element(22)) {
+                        lock.withLock { if saveWrites { saved = true } }
+                        setPanelOpen(false)
+                        return savePressAnswered
+                    }
                     if id == b.elementID(b.element(32)) { setSheet(false) }
                     if id == b.elementID(b.element(23)), cancelCloses {
                         let ignore: Bool = lock.withLock {
@@ -248,6 +253,7 @@ struct Issue1917SaveAsPanelCleanupTests {
     func stuckPanelIsClosedWithinBudget() async throws {
         let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
         fake.goToFolderOpens = false
+        fake.savePressAnswered = false
         fake.cancelCloses = true
         fake.cancelIgnoredPresses = 1
         let (envelope, success, seconds) = try await run(
@@ -296,9 +302,10 @@ struct Issue1917SaveAsPanelCleanupTests {
         #expect(!fake.panelOpen)
     }
 
-    @Test("a completed save reads the path back from Logic and returns State A")
-    func completedSaveReadsBackThePath() async throws {
+    @Test("a completed save reads the path back from Logic and returns State A", arguments: [true, false])
+    func completedSaveReadsBackThePath(answered: Bool) async throws {
         let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
+        fake.savePressAnswered = answered
         fake.goToFolderOpens = true
         let (envelope, success, _) = try await run(
             fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(20), cleanup: .seconds(3)
@@ -466,6 +473,7 @@ struct Issue1917SaveAsPanelCleanupTests {
             stale, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(20), cleanup: .seconds(3)
         )
         #expect(!staleSuccess)
+        #expect(staleEnvelope["safe_to_retry"] as? Bool == false)
         #expect(staleEnvelope["error"] as? String == "ax_write_failed")
 
         let fresh = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
