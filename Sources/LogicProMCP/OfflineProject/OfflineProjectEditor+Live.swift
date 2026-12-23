@@ -68,12 +68,8 @@ extension OfflineProjectEditor.Session {
                 if object?["state"] as? String == "A" { return nil }
                 return (object?["hint"] ?? object?["reason_detail"]) as? String ?? result.message
             },
-            liveTempo: {
-                let result = await router.route(operation: "transport.get_state")
-                guard result.isSuccess, let data = result.message.data(using: .utf8),
-                      let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-                return (object["tempo"] as? NSNumber)?.doubleValue
-            },
+            // get_state can supply a default 120 when the slider was unreadable.
+            liveTempo: { await TransportDispatcher.observedTempo(router: router) },
             sleep: { seconds in try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) },
             logicVersion: { OfflineVersionGate.installedLogicVersion() }
         )

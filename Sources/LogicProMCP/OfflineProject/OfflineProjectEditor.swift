@@ -235,7 +235,7 @@ enum OfflineProjectEditor {
                 guard let s, !s.isEmpty else { throw fail("\(field) needs \(what)") }
                 return s
             }
-            if let edit = try TimelineEdit.parse(field: field, e) { return .timeline(edit) }
+            if let edit = try TimelineEdit.parse(field: field, e, project: source) { return .timeline(edit) }
             switch field {
             case "fader_db": return .fader(channel: try need(channel, "channel"), decibels: try number())
             case "pan": return .pan(channel: try need(channel, "channel"), value: try integer())
@@ -832,6 +832,8 @@ enum OfflineProjectEditor {
             if failure == nil { json["inverse_edits"] = Array(inverse.reversed()) }
         }
         if let failure {
+            // Sorted JSON previews otherwise end in the full expected snapshot, before the hint.
+            json["diagnostic"] = "Round \(rounds.count): \(failure)"
             var error = "readback_mismatch"
             if leftOpen {
                 // Never replace a bundle under an open document: its next save would overwrite it.
@@ -902,7 +904,7 @@ enum OfflineProjectEditor {
             let live = await session.liveTempo()
             report["live_tempo"] = live as Any? ?? NSNull()
             guard let live, abs(live - want) < 0.01 else {
-                return await fail("Logic's tempo read \(live.map { "\($0)" } ?? "nothing") after opening, expected \(want)")
+                return await fail("live_tempo after opening: expected \(want), observed \(live.map { "\($0)" } ?? "unreadable")")
             }
         }
         // Save only while the front document is still ours.
@@ -928,7 +930,13 @@ enum OfflineProjectEditor {
         let got = observe(expected.keys, in: resaved)
         report["readback"] = got
         let wrong = expected.keys.sorted().filter { got[$0] != expected[$0] }
-        if wrong.isEmpty { verified = resaved }
-        return wrong.isEmpty ? (report, nil, false) : (report, "Logic's save changed \(wrong.joined(separator: ", "))", false)
+        guard wrong.isEmpty else {
+            let differences = wrong.map { key in
+                "\(key) expected \(expected[key] ?? "missing"), observed \(got[key] ?? "missing")"
+            }
+            return (report, "Logic's save changed " + differences.joined(separator: " | "), false)
+        }
+        verified = resaved
+        return (report, nil, false)
     }
 }

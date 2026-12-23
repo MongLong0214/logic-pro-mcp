@@ -12,11 +12,13 @@ import Foundation
 extension LogicProjectData {
     enum FlexLayout {
         static let block = 80, entryLines = 4, blockLines = 5, mark: UInt8 = 0xAA, note: UInt8 = 0x40
+        /// Beside `note`: the note nearly touches the next one (Logic clears it when the two are merged).
+        static let near: UInt8 = 0x20
         static let frame = 0, tick = 12, length = 16, gain = 20, correction = 28, shift = 32, detected = 40
         static let vibrato = 48, driftIn = 64, formant = 72, driftOut = 76
         /// The entry's counter that names its audio region record.
         static let regionKey = 44
-        static let edited = [frame, length, gain, correction, shift, detected, vibrato, driftIn, formant, driftOut]
+        static let edited = [frame, tick, length, gain, correction, shift, detected, vibrato, driftIn, formant, driftOut]
     }
 
     struct FlexNote: Equatable {

@@ -487,7 +487,12 @@ Limitations
 - Volume moves in Logic's own 128 fader steps, so a value is rounded to the nearest one.
 - A fade or trim needs a parameter that moves continuously. A switch or a choice such as mute takes single points.
 - `notes` edits one MIDI region. An alias, a region with a key signature event and one with polyphonic aftertouch are refused.
-- `flex_notes` needs a region that Logic has analysed: turn on Flex Pitch for the track and save. Moving, resizing, splitting and joining Flex Pitch notes is not supported.
+- `flex_notes` needs a region that Logic has analysed: turn on Flex Pitch for the track and save.
+- `flex_move` moves a note and the start of the next one by the same distance. With `flex_resize`, a new end moves only the start of the next note, a new start only the note itself, and the audio in between is stretched. A note cannot pass its neighbour or leave the region.
+- After `flex_split` the first half keeps vibrato, drift, formant and correction; the second keeps gain and pitch shift. The pitch of both halves is measured in the audio file, so the split is refused when that file is missing.
+- `flex_merge` joins a note to the next one and keeps the first note’s edits. It needs the audio file to measure pitch across the full span, counting each unpitched moment as MIDI 69 (440 Hz). On the tested silent and touching pairs and silent sequences, the stored pitch was within 0.1 semitone of Logic 13’s Join tool.
+- Notes that touch, including transitions Logic marks as legato up to 15 ms apart, can merge. For other gaps, the editor ignores up to 10 ms at each edge (at most a quarter of the gap per edge) to allow for note boundaries. A peak of −60 dBFS or higher on any channel in the remaining gap counts as sound. Breath or noise can shift the result by more than 0.1 semitone, so the edit is refused before writing. Use Logic’s Join tool or edit the notes separately with `flex_notes`.
+- A region with flex markers that are not Flex Pitch notes, such as a quantized one, is refused.
 - `tempo_delete` refuses the first event and any event of a drawn curve.
 
 Destructive or file-writing paths require confirmation. `save_as` verifies the resulting `.logicx` package. `audit` marks GM Device / External MIDI tracks with MIDI regions as `external_midi_regions_bounce_risk` export blockers. `bounce` writes PCM (wav, aiff or caf; 16, 24 or 32f bit; 44.1 to 192 kHz; project or cycle range) and reports the format read from the written file's header. `overwrite` is `refuse` (default; refused before any dialog opens when the file exists), `replace`, or `unique` (`<filename> 2`). `export_plan` is read-only.

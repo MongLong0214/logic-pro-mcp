@@ -508,6 +508,364 @@ struct Issue884OfflineTimelineTests {
         Self.refuses(edit(["pitch_by": 1]), try Self.project(), "turn on Flex Pitch")
     }
 
+    // MARK: - Flex Pitch timing (#305)
+
+    /// (source frame, 1/65536 ticks from the region, length in frames, kind) of a block, as in the saves of Logic 13.0.
+    struct Mark: Equatable, CustomStringConvertible {
+        let frame: Int, place: Int, length: Int, kind: UInt8
+        init(_ frame: Int, _ tick: Int, _ fraction: Int, _ length: Int, _ kind: UInt8 = 0) {
+            self.frame = frame; self.place = tick << 16 | fraction; self.length = length; self.kind = kind
+        }
+        var description: String { "(\(frame), \(Double(place) / 65536), \(length), \(kind))" }
+    }
+
+    static let one = Mark(2304, 100, 0x4F69, 24156), two = Mark(31024, 1350, 0xB46B, 24101)
+    static let three = Mark(59734, 2600, 0xA9F8, 26261), end = Mark(88200, 3840, 0, 0, 3)
+
+    /// A flexed region with the three notes of the measured project; note 1 shifted and softer, note 3 with every edit.
+    static func timed() throws -> LogicProjectData {
+        var out = try installing([(one, 56.9862), (two, 61.2942), (three, 64.0216), (end, 0)], in: project())
+        try apply(["field": "flex_notes", "region": "#1", "note": 1, "change": ["pitch_by": 3, "gain_db": -6]], to: &out)
+        let every: [String: Any] = ["pitch_by": -2, "gain_db": 3, "vibrato_percent": 0, "drift_in": 0.5, "drift_out": -0.5, "formant": -100]
+        try apply(["field": "flex_notes", "region": "#1", "note": 3, "change": every], to: &out)
+        return out
+    }
+
+    static func installing(_ list: [(Mark, Double)], in d: LogicProjectData) throws -> LogicProjectData {
+        let r = try #require(d.regions().first { $0.kind == .audio })
+        var blocks: [UInt8] = []
+        for (mark, pitch) in list {
+            let noteFlag: UInt8 = mark.length > 0 ? 0x40 : 0
+            var head = Regions.line([5: noteFlag, 6: mark.kind, 7: 0xAA], u32: [0: mark.frame, 12: mark.place >> 16])
+            head[10] = UInt8(mark.place & 0xFF); head[11] = UInt8((mark.place >> 8) & 0xFF)
+            blocks += head
+            blocks += Regions.line([7: 0x88], u32: [0: mark.length])
+            blocks += Regions.line([7: 0x88], u32: [8: bits(pitch)])
+            for _ in 0..<2 { blocks += Regions.line([7: 0x88]) }
+        }
+        let song = try #require(d.songContainer())
+        var payload = Array(d.bytes[song.events.payload..<song.events.end])
+        payload.insert(contentsOf: blocks, at: r.entryHead + 80 - song.events.payload)
+        return try d.replacingPayload(of: song.events, with: payload)
+    }
+
+    static func marks(_ d: LogicProjectData) throws -> [Mark] {
+        let r = try #require(d.regions().first { $0.kind == .audio })
+        var out: [Mark] = [], at = r.entryHead + 80
+        while d.bytes[at + 7] == 0xAA {
+            let tick = LogicProjectData.u32(d.bytes, at + 12), fraction = LogicProjectData.u16(d.bytes, at + 10)
+            out.append(Mark(LogicProjectData.u32(d.bytes, at), tick, fraction, LogicProjectData.u32(d.bytes, at + 16), d.bytes[at + 6] & 0x7F))
+            at += 80
+        }
+        return out
+    }
+
+    struct Timing: Sendable {
+        let field: String, note: Int, key: String, value: Int, marks: [Mark]
+    }
+
+    /// What Logic wrote for each edit. A drag lands between two ticks, ours on whole ones, so the
+    /// distance is rounded; the last note's move is Logic's own number.
+    static let timings: [Timing] = [
+        Timing(field: "flex_move", note: 2, key: "by_ticks", value: -107, marks: [one, Mark(31024, 1243, 0xB46B, 24101), Mark(59734, 2493, 0xA9F8, 26261), end]),
+        Timing(field: "flex_move", note: 3, key: "by_ticks", value: 95, marks: [one, two, Mark(59734, 2695, 0xA9F8, 26261), Mark(85995, 3839, 0, 0, 4), end]),
+        Timing(field: "flex_resize", note: 2, key: "start_by_ticks", value: 134, marks: [one, Mark(31024, 1484, 0xB46B, 24101), three, end]),
+        Timing(field: "flex_resize", note: 2, key: "end_by_ticks", value: -162, marks: [one, two, Mark(59734, 2438, 0xA9F8, 26261), end]),
+        Timing(field: "flex_resize", note: 3, key: "end_by_ticks", value: -160, marks: [one, two, three, Mark(88200, 3680, 0, 0, 0)]),
+    ]
+
+    static func timing(_ field: String, _ note: Int, _ more: [String: Any] = [:]) -> [String: Any] {
+        ["field": field, "region": "#1", "note": note].merging(more) { _, b in b }
+    }
+
+    @Test("a Flex note is moved, resized, split and merged into the marks Logic wrote for the same edit", arguments: 0..<5)
+    func flexTiming(index: Int) throws {
+        let t = Self.timings[index]
+        var d = try Self.timed()
+        try Self.apply(Self.timing(t.field, t.note, [t.key: t.value]), to: &d)
+        #expect(try Self.marks(d) == t.marks)
+    }
+
+    @Test("a split copies gain and shift alone, a merge keeps the first note's edits, and merging undoes a split's marks")
+    func flexSplitValues() throws {
+        var d = try Self.timed()
+        try d.changeFlexTiming("#1", note: 3, .split(.tick(38400 + 3169), project: nil)) { frame, frames, near in
+            #expect([[59734, 13053], [72787, 13208]].contains([frame, frames]) && abs(near - 64.0216) < 1e-4)
+            return frame == 59734 ? 64.0856 : 64.0011
+        }
+        #expect(try Self.marks(d) == [Self.one, Self.two, Mark(59734, 2600, 0xA9F8, 13053), Mark(72787, 3169, 0, 13208), Self.end])
+        let halves = try Self.flex(d)
+        try #require(halves.count == 4)
+        #expect(abs(halves[2].detected - 64.0856) < 1e-4 && abs(halves[3].detected - 64.0011) < 1e-4)
+        #expect(halves[2].vibrato == -1 && halves[2].driftOut == -0.5 && halves[2].formant == -1)
+        #expect(halves[3].gain == 3 && halves[3].shift == -2 && halves[3].correction == 0)
+        #expect(halves[3].vibrato == 0 && halves[3].driftIn == 0 && halves[3].driftOut == 0 && halves[3].formant == 0)
+        try d.changeFlexTiming("#1", note: 3, .merge(project: nil)) { frame, frames, _ in
+            #expect(frame == 59734 && frames == 26261)
+            return 64.0433
+        }
+        #expect(try Self.marks(d) == [Self.one, Self.two, Self.three, Self.end])
+        try d.changeFlexTiming("#1", note: 1, .merge(project: nil)) { _, _, _ in 59.8977 }
+        #expect(try Self.marks(d) == [Mark(2304, 100, 0x4F69, 52821), Self.three, Self.end])
+        let joined = try Self.flex(d)[0]
+        #expect(joined.shift == 3 && joined.gain == -6 && abs(joined.detected - 59.8977) < 1e-4)
+        // A note that nearly touches the next carries 0x20 and a byte in three lines; Logic keeps both on the first half only.
+        d = try Self.timed()
+        var raw = d.bytes
+        let two = try Self.flex(d)[1].at
+        raw[two + 5] = 0x60; raw[two + 38] = 189; raw[two + 54] = 217; raw[two + 70] = 237
+        d = try LogicProjectData(bytes: raw)
+        try d.changeFlexTiming("#1", note: 2, .split(.tick(38400 + 1800), project: nil)) { _, _, near in near }
+        let at = try Self.flex(d).map(\.at)
+        #expect(d.bytes[at[1] + 5] == 0x60 && d.bytes[at[1] + 38] == 189)
+        #expect(d.bytes[at[2] + 5] == 0x40 && [38, 54, 70].allSatisfy { d.bytes[at[2] + $0] == 0 })
+        // Moved, moved again and moved back is where it was; the mark behind the last note stays.
+        d = try Self.timed()
+        for by in [40, 40, -80] { try Self.apply(Self.timing("flex_move", 3, ["by_ticks": by]), to: &d) }
+        #expect(try Self.marks(d) == [Self.one, Self.two, Self.three, Mark(85995, 3744, 0, 0, 4), Self.end])
+    }
+
+    @Test("the pitch of a stretch of audio is measured: steady, with vibrato, on both sides of a slide, not in noise")
+    func flexPitchMeasured() throws {
+        let rate = 44_100.0
+        func sung(_ seconds: Double, _ pitch: (Double) -> Double) -> [Float] {
+            var phase = 0.0
+            return (0..<Int(seconds * rate)).map { i in
+                phase += 2 * Double.pi * 440 * pow(2, (pitch(Double(i) / rate) - 69) / 12) / rate
+                let tone = (1...5).reduce(0.0) { $0 + sin(phase * Double($1)) / Double($1) }
+                return Float(0.2 * tone)
+            }
+        }
+        let steady = try #require(OfflineFlexAudio.pitch(sung(0.4) { _ in 57 }, rate: rate, near: 57.3))
+        #expect(abs(steady - 57) < 0.01)
+        let wavy = try #require(OfflineFlexAudio.pitch(sung(0.6) { 64 + 0.6 * sin(2 * Double.pi * 5 * $0) }, rate: rate, near: 64))
+        #expect(abs(wavy - 64) < 0.05)
+        let slide = sung(0.8) { $0 < 0.4 ? 60 : 64 }, half = slide.count / 2
+        let low = try #require(OfflineFlexAudio.pitch(Array(slide[..<half]), rate: rate, near: 62)), high = try #require(OfflineFlexAudio.pitch(Array(slide[half...]), rate: rate, near: 62))
+        #expect(abs(low - 60) < 0.02 && abs(high - 64) < 0.02)
+        #expect(OfflineFlexAudio.pitch([Float](repeating: 0, count: 20_000), rate: rate, near: 60) == nil)
+        #expect(OfflineFlexAudio.pitch(sung(0.02) { _ in 60 }, rate: rate, near: 60) == nil)
+    }
+
+    /// (start, end, pitch, vibrato in cents), in seconds: the lines played to Logic 13.0, made here by the same formula.
+    typealias Sung = (Double, Double, Double, Double)
+    static let lineA: [Sung] = [(0.05, 0.60, 57, 0), (0.70, 1.25, 61.3, 0), (1.35, 1.95, 64, 60)]
+    static let lineB: [Sung] = [(0.05, 0.45, 57, 0), (0.70, 1.10, 59, 0), (1.30, 1.62, 62, 0), (1.62, 1.95, 64, 0)]
+
+    static func played(_ notes: [Sung]) -> [Float] {
+        let rate = 44_100.0
+        var out = [Float](repeating: 0, count: 88_200)
+        for (start, end, pitch, cents) in notes {
+            let first = Int(start * rate), last = Int(end * rate), base = 440 * pow(2, (pitch - 69) / 12)
+            var phase = 0.0
+            for i in first..<min(last, out.count) {
+                let t = Double(i - first) / rate, bend = cents / 1200 * sin(2 * Double.pi * 5.5 * t)
+                phase += 2 * Double.pi * base * pow(2, bend) / rate
+                let envelope = min(1, t / 0.02, Double(last - i) / rate / 0.03)
+                let tone = (1...6).reduce(0.0) { $0 + sin(phase * Double($1)) / pow(Double($1), 1.3) }
+                out[i] = Float(Int(max(-1, min(1, 0.35 * envelope * tone)) * 32_000)) / 32_768
+            }
+        }
+        return out
+    }
+
+    // Python random.Random with one positive 32-bit seed. Reproduce the actual PCM that
+    // Logic heard in flex_gap.py and flex_unseen.py, including the 53-bit uniform draws.
+    private struct FixtureRandom {
+        var words = [UInt32](repeating: 0, count: 624)
+        var index = 0
+
+        init(_ seed: UInt32) {
+            words[0] = 19_650_218
+            for i in 1..<624 {
+                let v = words[i - 1]
+                words[i] = 1_812_433_253 &* (v ^ (v >> 30)) &+ UInt32(i)
+            }
+            var i = 1
+            for pass in 0...1 {
+                let factor: UInt32 = pass == 0 ? 1_664_525 : 1_566_083_941
+                for _ in 0..<(624 - pass) {
+                    let v = words[i - 1]
+                    let mixed = words[i] ^ ((v ^ (v >> 30)) &* factor)
+                    words[i] = pass == 0 ? mixed &+ seed : mixed &- UInt32(i)
+                    i += 1
+                    if i == 624 { words[0] = words[623]; i = 1 }
+                }
+            }
+            words[0] = 0x8000_0000
+        }
+
+        mutating func next() -> UInt32 {
+            let i = index
+            index = (i + 1) % 624
+            let v = (words[i] & 0x8000_0000) | (words[index] & 0x7fff_ffff)
+            var y = words[(i + 397) % 624] ^ (v >> 1)
+            if v & 1 != 0 { y ^= 0x9908_b0df }
+            words[i] = y
+            y ^= y >> 11
+            y ^= (y << 7) & 0x9d2c_5680
+            y ^= (y << 15) & 0xefc6_0000
+            return y ^ (y >> 18)
+        }
+
+        mutating func uniform() -> Double {
+            let high = Double(next() >> 5)
+            let low = Double(next() >> 6)
+            return 2 * (high * 67_108_864 + low) / 9_007_199_254_740_992 - 1
+        }
+    }
+
+    static func noisyLine() -> [Float] {
+        var b = played(lineB), random = FixtureRandom(5)
+        for i in Int(1.10 * 44100)..<Int(1.30 * 44100) {
+            b[i] = Float(Int(random.uniform() * 900)) / 32768
+        }
+        return b
+    }
+
+    static func unseenLine() -> [Float] {
+        var x = played([(0.03, 0.33, 55, 0), (0.45, 0.78, 60.2, 0), (0.93, 1.25, 57, 40),
+                        (1.40, 1.66, 63, 0), (1.80, 1.97, 59, 0)])
+        var random = FixtureRandom(11)
+        for (lo, hi, level) in [(0.33, 0.45, 2500.0), (0.78, 0.93, 250.0), (1.25, 1.40, 1200.0)] {
+            var soft = 0.0
+            for i in Int(lo * 44100)..<Int(hi * 44100) {
+                soft += 0.3 * (random.uniform() * level - soft)
+                x[i] = Float(Int(soft)) / 32768
+            }
+        }
+        return x
+    }
+
+    @Test("frozen merge estimates against Logic 13 and a half-step grid")
+    func flexMergedPitch() throws {
+        let a = Self.played(Self.lineA), b = Self.noisyLine(), u = Self.unseenLine()
+        // Logic Join pitch and frozen Python estimate. Noisy spans exercise the estimator
+        // alone, including multi-note spans that would require a refused intermediate join.
+        let rows: [([Float], Int, Int, Double, Double, Bool)] = [
+            (a, 2304, 52821, 59.8977, 59.8960, true), (a, 2304, 83691, 61.6628, 61.6345, true),
+            (a, 59734, 26261, 64.0433, 64.0422, true), (b, 2304, 46647, 60.5092, 60.5427, true),
+            (b, 57554, 28882, 63.0563, 63.0455, true), (b, 2304, 84132, 62.1635, 62.2073, false),
+            (b, 31047, 40395, 61.9751, 62.1330, false), (u, 1434, 32964, 59.2070, 59.3785, false),
+            (u, 20094, 35031, 60.4386, 60.4596, false), (u, 41112, 31653, 61.5277, 61.4781, false),
+            (u, 61951, 25367, 63.1623, 63.0736, true), (u, 1434, 85884, 61.4458, 61.4518, false),
+        ]
+        for (x, start, frames, logic, frozen, writable) in rows {
+            let span = start..<(start + frames)
+            let pitch = try #require(OfflineFlexAudio.mergedPitch(x, rate: 44100, span: span))
+            let fine = try #require(OfflineFlexAudio.mergedPitch(x, rate: 44100, span: span, stepSeconds: 0.0025))
+            #expect(abs(pitch - frozen) < 0.001, "span \(span)")
+            #expect(abs(pitch - fine) < 0.05, "span \(span)")
+            if writable { #expect(abs(Double(Float(pitch)) - logic) <= 0.1, "span \(span)") }
+        }
+        #expect(OfflineFlexAudio.mergedPitch([], rate: 44100) == nil)
+        #expect(OfflineFlexAudio.mergedPitch([Float](repeating: 0.1, count: 5000), rate: 44100) == 69)
+    }
+
+    @Test("the three unseen breaths and known noise refuse before writing, silence and legato merge")
+    func flexGapPolicy() async throws {
+        let dir = try Base.tempDir()
+        let media = dir.appendingPathComponent("Media/Audio Files")
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+        func fixture(_ x: [Float], _ notes: [(Int, Int, Double)], near: Int? = nil) throws -> LogicProjectData {
+            var wav = Regions.wav(frames: x.count)
+            for (i, sample) in x.enumerated() {
+                let word = UInt16(bitPattern: Int16(sample * 32768))
+                wav[44 + 2 * i] = UInt8(truncatingIfNeeded: word)
+                wav[45 + 2 * i] = UInt8(word >> 8)
+            }
+            try Data(wav).write(to: media.appendingPathComponent("tone.wav"))
+            var list: [(Mark, Double)] = []
+            for (frame, length, pitch) in notes {
+                list.append((Mark(frame, frame * 3840 / 88200, 0, length), pitch))
+            }
+            list.append((Self.end, 0))
+            let d = try Self.installing(list, in: LogicProjectData(bytes: Regions.audioProjectBytes()))
+            guard let near else { return d }
+            var raw = d.bytes
+            let at = try Self.flex(d)[near].at
+            raw[at + 5] |= 0x20
+            return try LogicProjectData(bytes: raw)
+        }
+        @discardableResult
+        func join(_ original: LogicProjectData, _ number: Int, _ logic: Double?) throws -> LogicProjectData {
+            var d = original
+            do {
+                try d.changeFlexTiming("#1", note: number, .merge(project: dir.path))
+                let wanted = try #require(logic)
+                let note = try Self.flex(d)[number - 1]
+                #expect(abs(note.detected - wanted) <= 0.1)
+                let before = try Self.flex(original)
+                #expect(try Self.flex(d).count == before.count - 1)
+            } catch LogicProjectData.Failure.outOfRange(let why) {
+                #expect(logic == nil && why.contains("sound") && why.contains("Join"), "\(why)")
+                #expect(d.bytes == original.bytes)
+            }
+            return d
+        }
+        var a = try fixture(Self.played(Self.lineA), [(2304, 24156, 57), (31024, 24101, 61.3),
+                                                     (59734, 13053, 64), (72787, 13208, 64)])
+        a = try join(a, 3, 64.0433)
+        a = try join(a, 1, 59.8977)
+        try join(a, 1, 61.6628)
+
+        let u = try fixture(Self.unseenLine(), [(1434, 13119, 55), (20094, 14304, 60.2), (41112, 14013, 57),
+                                              (61951, 10814, 63), (79558, 7760, 59)])
+        for n in 1...3 { try join(u, n, nil) }
+        try join(u, 4, 63.1623)
+        let source = try Base.makeProject(in: dir, bytes: u.bytes)
+        try FileManager.default.copyItem(at: media.deletingLastPathComponent(), to: source.appendingPathComponent("Media"))
+        let dest = dir.appendingPathComponent("Refused.logicx")
+        let request = try OfflineProjectEditor.parse(["source": source.path, "destination": dest.path,
+                                                      "edits": [Self.timing("flex_merge", 2)]])
+        let logic = Base.FakeLogic()
+        let out = await OfflineProjectEditor.run(request, session: logic.session())
+        #expect(out.json["write_attempted"] as? Bool == false)
+        #expect((out.json["hint"] as? String)?.contains("sound between") == true)
+        #expect(logic.log.isEmpty && !FileManager.default.fileExists(atPath: dest.path))
+
+        let b = try fixture(Self.noisyLine(), [(2304, 17541, 57), (31047, 17904, 59), (57554, 13888, 62),
+                                             (71909, 14527, 64)], near: 2)
+        try join(b, 1, 60.5092)
+        try join(b, 2, nil)
+        try join(b, 3, 63.0563)
+    }
+
+    @Test("the gap gate measures peaks, keeps short gaps and allows marked legato only up to 15 ms")
+    func flexGapEdges() throws {
+        func check(_ count: Int, _ peak: Float, at frame: Int, near: Bool = false) throws {
+            try OfflineFlexAudio.checkGap(0..<count, rate: 48000, near: near) { $0 == frame ? peak : 0 }
+        }
+        try check(0, 1, at: 0)
+        try check(1, -0.00099, at: 0)
+        try check(2000, 1, at: 479)
+        try check(720, 1, at: 360, near: true)
+        #expect(throws: LogicProjectData.Failure.self) { try check(1, -0.001, at: 0) }
+        #expect(throws: LogicProjectData.Failure.self) { try check(2000, 1, at: 480) }
+        #expect(throws: LogicProjectData.Failure.self) { try check(721, 1, at: 360, near: true) }
+    }
+
+    @Test("what a Flex timing edit refuses")
+    func flexTimingRefusals() throws {
+        let d = try Self.timed()
+        Self.refuses(Self.timing("flex_move", 1, ["by_ticks": -101]), d, "before the region")
+        Self.refuses(Self.timing("flex_move", 2, ["by_ticks": -1251]), d, "on or before the marker before it")
+        Self.refuses(Self.timing("flex_move", 2, ["by_ticks": 1239]), d, "would reach the next note or the region's end")
+        Self.refuses(Self.timing("flex_move", 3, ["by_ticks": 96]), d, "the region's end")
+        Self.refuses(Self.timing("flex_resize", 2, ["start_by_ticks": 1100]), d, "would reach")
+        Self.refuses(Self.timing("flex_resize", 2, ["end_by_ticks": -1250]), d, "on or before")
+        Self.refuses(Self.timing("flex_resize", 3, ["end_by_ticks": 10]), d, "cannot go past the region's end")
+        Self.refuses(Self.timing("flex_resize", 2, ["start_by_ticks": 5, "end_by_ticks": 5]), d, "one of them")
+        Self.refuses(Self.timing("flex_split", 2, ["tick": 38400 + 2500]), d, "is not inside Flex Pitch note 2")
+        Self.refuses(Self.timing("flex_split", 2, ["tick": 38400 + 1800]), d, "audio file is not recorded")
+        Self.refuses(Self.timing("flex_merge", 1), d, "audio file is not recorded")
+        Self.refuses(Self.timing("flex_merge", 3), d, "is the last one")
+        Self.refuses(Self.timing("flex_move", 4, ["by_ticks": 5]), d, "it has 3")
+        Self.refuses(Self.timing("flex_move", 1), d, "needs by_ticks")
+        Self.refuses(Self.timing("flex_move", 1, ["by_ticks": 5]), try Self.project(), "turn on Flex Pitch")
+        Self.refuses(Self.timing("flex_move", 1, ["by_ticks": 5, "region": "Lead"]), d, "is not an audio region")
+    }
+
     // MARK: - Through the editor
 
     private func run(_ edits: [[String: Any]], _ logic: Base.FakeLogic, lanes: [UInt8] = []) async throws -> (OfflineProjectEditor.Outcome, URL) {
@@ -516,6 +874,36 @@ struct Issue884OfflineTimelineTests {
         let dst = dir.appendingPathComponent("E.logicx")
         let request = try OfflineProjectEditor.parse(["source": src.path, "destination": dst.path, "edits": edits])
         return (await OfflineProjectEditor.run(request, session: logic.session()), dst)
+    }
+
+    @Test("Flex survives 120 to 110, distinguishing live failure from both changed tempo keys", arguments: [0, 1, 2])
+    func flexTempo(mode: Int) async throws {
+        let dir = try Base.tempDir(), original = try Self.timed()
+        let src = try Base.makeProject(in: dir, bytes: original.bytes)
+        let dst = dir.appendingPathComponent("Tempo.logicx")
+        let request = OfflineProjectEditor.Request(source: src.path, destination: dst.path, owned: false, operations: [.tempo(bpm: 110)])
+        let logic = Base.FakeLogic()
+        logic.tempo = mode == 1 ? 120 : 110
+        if mode == 2 { logic.resave = { _ in original.bytes } }
+        let out = await OfflineProjectEditor.run(request, session: logic.session())
+        if mode == 0 {
+            #expect(out.success)
+            #expect(logic.log == ["open", "save", "close", "open", "save", "close"])
+            let saved = try OfflineProjectEditor.load(dst)
+            #expect(saved.tempo()?.bpm == 110)
+            #expect(saved.flexState() == original.flexState())
+        } else {
+            #expect(!out.success)
+            let detail = try #require(out.json["diagnostic"] as? String)
+            #expect(detail.hasPrefix("Round 1:"))
+            if mode == 1 {
+                #expect(logic.log == ["open", "close"])
+                #expect(detail.contains("live_tempo after opening: expected 110.0, observed 120.0"))
+            } else {
+                #expect(detail.contains("tempo expected 110.0000, observed 120.0000"))
+                #expect(detail.contains("tempo_map expected 38400:110.0, observed 38400:120.0"))
+            }
+        }
     }
 
     @Test("automation, notes and a tempo deletion verify through two round trips, also when Logic sets the fader from its lane")

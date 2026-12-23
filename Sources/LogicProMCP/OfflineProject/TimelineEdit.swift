@@ -98,21 +98,23 @@ enum TimelineEdit: Equatable {
     case notes(region: String, NoteSelection, [NoteChange])
     case tempoDelete(Int)
     case flexNotes(region: String, NoteSelection, number: Int?, [FlexChange])
+    case flexTiming(region: String, note: Int, LogicProjectData.FlexTimingEdit)
 
     static let fields = ["automation_set", "automation_add", "automation_change", "automation_delete", "automation_clear",
-                         "automation_fade", "automation_trim", "notes", "tempo_delete", "flex_notes"]
+                         "automation_fade", "automation_trim", "notes", "tempo_delete", "flex_notes",
+                         "flex_move", "flex_resize", "flex_split", "flex_merge"]
 
     var lane: Lane? {
         switch self {
         case let .automationSet(l, _), let .automationAdd(l, _), let .automationChange(l, _), let .automationDelete(l, _),
              let .automationClear(l, _), let .automationFade(l, _, _, _), let .automationTrim(l, _, _): return l
-        case .notes, .tempoDelete, .flexNotes: return nil
+        case .notes, .tempoDelete, .flexNotes, .flexTiming: return nil
         }
     }
 
     // MARK: - Parameters
 
-    static func parse(field: String, _ e: [String: Any]) throws -> TimelineEdit? {
+    static func parse(field: String, _ e: [String: Any], project: String? = nil) throws -> TimelineEdit? {
         guard fields.contains(field) else { return nil }
         func fail(_ s: String) -> Failure { .outOfRange("\(field) \(s)") }
         func number(_ d: [String: Any], _ k: String) throws -> Double? {
@@ -187,6 +189,19 @@ enum TimelineEdit: Equatable {
             }
             return .automationTrim(try lane(), range.map(TrimScope.range) ?? .whole, by: by)
         case "tempo_delete": return .tempoDelete(try needed(try integer(e, "point"), "point: the 1-based tempo event number"))
+        case "flex_move", "flex_resize", "flex_split", "flex_merge":
+            let region = try needed(e["region"] as? String, "region (a unique name or #N)"), note = try needed(try integer(e, "note"), "note: its number in offline_read")
+            switch field {
+            case "flex_move": return .flexTiming(region: region, note: note, .move(by: try needed(try integer(e, "by_ticks"), "by_ticks (960 per quarter)")))
+            case "flex_resize":
+                switch (try integer(e, "start_by_ticks"), try integer(e, "end_by_ticks")) {
+                case let (by?, nil): return .flexTiming(region: region, note: note, .start(by: by))
+                case let (nil, by?): return .flexTiming(region: region, note: note, .end(by: by))
+                default: throw fail("needs start_by_ticks or end_by_ticks, one of them")
+                }
+            case "flex_split": return .flexTiming(region: region, note: note, .split(try needed(try place(e), "tick, bar or marker"), project: project))
+            default: return .flexTiming(region: region, note: note, .merge(project: project))
+            }
         case "flex_notes":
             var select = NoteSelection(span: try span(e))
             let low = try integer(e, "pitch_from") ?? 0, high = try integer(e, "pitch_to") ?? 127
@@ -263,6 +278,7 @@ enum TimelineEdit: Equatable {
         case let .notes(region, selection, changes): try d.changeNotes(region, selection, changes)
         case let .tempoDelete(n): try d.deleteTempoPoint(n)
         case let .flexNotes(region, selection, number, changes): try d.changeFlexNotes(region, selection, number: number, changes)
+        case let .flexTiming(region, note, edit): try d.changeFlexTiming(region, note: note, edit)
         default:
             guard let lane else { return }
             let target = try d.laneTarget(channel: lane.channel, parameter: lane.parameter, slot: lane.slot)
@@ -421,7 +437,7 @@ enum TimelineEdit: Equatable {
             let after = end + Format.edge
             let tail = old.contains { $0.position > end && $0.position <= after } ? [] : [Data.LanePoint(position: after, value: try value(at: after))]
             return filled(old.filter { $0.position < start || $0.position > end } + (try before(start)) + moved + tail, start, end)
-        case .notes, .tempoDelete, .flexNotes: return old
+        case .notes, .tempoDelete, .flexNotes, .flexTiming: return old
         }
     }
 
@@ -432,7 +448,7 @@ enum TimelineEdit: Equatable {
         switch self {
         case .notes(let region, _, _): return ["region:\(try d.regionEntry(region).slot)"]
         case .tempoDelete: return ["tempo_map"]
-        case .flexNotes(let region, _, _, _): return [d.flexKey(try d.regionEntry(region))]
+        case .flexNotes(let region, _, _, _), .flexTiming(let region, _, _): return [d.flexKey(try d.regionEntry(region))]
         default: return lane.map { ["automation:\($0.channel)"] } ?? []
         }
     }
