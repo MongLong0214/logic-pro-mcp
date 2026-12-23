@@ -14,9 +14,9 @@ from Scripts.score_rebuild.storage import Refuse, key, private_dir, publish, put
 BARS = song.BARS[:3] + song.BARS[9:11] + song.BARS[17:19] + song.BARS[25:27]      # pickup, 2 verse, 2 chorus, 2 of 6/8, 2 chorus
 
 
-def build(root):
-    clock, parts = song.clock(BARS), {}
-    for role, tick, length, k, v in song.score(BARS):
+def build(root, bars=BARS):
+    clock, parts = song.clock(bars), {}
+    for role, tick, length, k, v in song.score(bars):
         a = clock.seconds(tick); parts.setdefault(role, []).append(notes.Note(a, clock.seconds(min(clock.end, tick + length)), k, v))
     order = ('bass', 'drums', 'keyboard')
     score = arrange.make(clock, [(i, r, r, '', sorted(parts[r])) for i, r in enumerate(order)], ((0, 'Opening'),))
