@@ -927,6 +927,12 @@ extension AccessibilityChannel {
                 if let witnessSummary {
                     extras["modal_reconciliation_witness"] = witnessSummary.envelopeValue
                 }
+                // Everything this command promises was read back: Logic had no document before, no sheet or
+                // alert is open now, this window belongs to a document with a path, and the track that the
+                // sheet asks for is there. Without a path or a track the result stays unproven.
+                if createdTrack, projectPath(of: current, runtime: runtime) != nil {
+                    return .success(HonestContract.encodeStateA(extras: extras))
+                }
                 return .success(HonestContract.encodeStateB(
                     reason: .readbackUnavailable,
                     extras: extras
