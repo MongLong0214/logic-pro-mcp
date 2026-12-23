@@ -901,8 +901,11 @@ import Testing
             return .failure(.init(raw: (mode == "timeout" ? AXError.cannotComplete : .failure).rawValue))
         })
         let window = try #require(AXLogicProElements.mainWindow(runtime: runtime))
-        if case .read = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime) {
-            Issue.record("Ordinary track queries must retain the cell failure")
+        if case .read = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime, insideTables: true) {
+            Issue.record("The event reader's own header census must retain the cell failure")
+        }
+        guard case .read = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime) else {
+            Issue.record("An ordinary track query does not enter a table, so its cells cannot fail it"); return
         }
         if mode == "offscreen" {
             let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)

@@ -2377,12 +2377,19 @@ extension AccessibilityChannel {
         // The reads that prepare the write may reuse the rail their first lookup found
         // (`TrackRailSession`); the custody read in front of each write, every settle poll and the
         // verification below read the rail as discovery finds it now.
-        let outcome = TrackRailSession.scoped {
-            AXLogicProElements.selectTrackOutcome(
-                at: index,
-                runtime: runtime,
-                willWrite: { writeAttempted = true }
-            )
+        func select() -> AXLogicProElements.TrackSelectionOutcome {
+            TrackRailSession.scoped {
+                AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime, willWrite: { writeAttempted = true })
+            }
+        }
+        var outcome = select()
+        // Logic 13 moves the selection only through the Mixer. A hidden one is shown for the write and hidden again.
+        var mixerHidden: Bool?
+        if outcome == .mixerRefused("mixer_unavailable"),
+           let shown = decodedJSONObject(await defaultSetMixerVisibility(params: ["visible": "true"], runtime: runtime).message),
+           shown["before_visible"] as? Bool == false, shown["after_visible"] as? Bool == true {
+            outcome = select()
+            mixerHidden = channelResultIsVerified(await defaultSetMixerVisibility(params: ["visible": "false"], runtime: runtime))
         }
         if outcome == .mixerUnsettled {
             // A Mixer strip was written and the requested header did not settle as the only
@@ -2440,6 +2447,7 @@ extension AccessibilityChannel {
             base["mixer_write_attempted"] = false
             base["mixer_refusal"] = reason
         }
+        if let mixerHidden { base["mixer_shown_and_hidden_again"] = mixerHidden }
         switch verification {
         case .verified:
             return .success(HonestContract.encodeStateA(extras: base.merging([
@@ -2723,7 +2731,14 @@ extension AccessibilityChannel {
         case .landed(let action):
             // ARM honesty guard — only when we would otherwise claim State A.
             if buttonName == AXLocalePolicy.trackRecordButton.canonical {
-                guard let post = transportRecordingState(runtime: runtime) else {
+                // One whole-window read can fail while Logic redraws (seen with the Browser just opened), so
+                // it is read again for a moment; it changes nothing in Logic.
+                var recording: Bool?
+                _ = ReadbackPoll.until(bound: 1_000_000, step: 100_000, confirm: false) {
+                    recording = transportRecordingState(runtime: runtime)
+                    return recording != nil
+                }
+                guard let post = recording else {
                     // Transport Record UNREADABLE post-actuate: we cannot prove the
                     // arm key did not instead start transport recording, so never
                     // claim a clean arm (#2). Fail closed, distinct from State A.

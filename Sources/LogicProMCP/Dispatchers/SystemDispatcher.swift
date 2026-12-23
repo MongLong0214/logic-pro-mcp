@@ -2760,7 +2760,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                   set_automation    -> { index: Int, mode: String } (read/write/touch/latch/trim; independent readback required for State A)
                   set_instrument    -> { index: Int, path: String } OR { index: Int, category: String, preset: String }
                   list_library      -> { mode?: "ax"|"disk" } — ax reads the visible Library columns; disk lists the factory Library on disk
-                  scan_library      -> { mode?: "ax"|"disk"|"both" } — disk (default) dedupes user/app-bundle Instrument .patch candidates; ax runs legacy live Panel scan; both returns diff
+                  scan_library      -> {} — lists Logic's Instrument .patch files on disk (user and app bundle); Logic is not touched
                   resolve_path      -> { path: String } — Cache-backed Library lookup
                   scan_plugin_presets -> { submenuOpenDelayMs?: Int } — Focused plugin Setting-menu scan; { mode: "disk", plugin: String } reads .pst files
 

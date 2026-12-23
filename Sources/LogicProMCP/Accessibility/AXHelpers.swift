@@ -749,6 +749,7 @@ enum AXHelpers {
         title: String? = nil,
         identifier: String? = nil,
         maxDepth: Int = 10,
+        outsideContentTables: Bool = false,
         runtime: Runtime = .production,
         observingRole: (AXUIElement, String?) -> Void = { _, _ in },
         observingChildren: (AXUIElement, [AXUIElement]) -> Void = { _, _ in }
@@ -758,19 +759,24 @@ enum AXHelpers {
         observingChildren(element, children)
         for child in children {
             let roleMatch: Bool
+            var observedRole: String?
             if let role {
-                let observedRole = getRole(child, runtime: runtime)
+                observedRole = getRole(child, runtime: runtime)
                 observingRole(child, observedRole)
                 roleMatch = observedRole == role
-            } else { roleMatch = true }
+            } else {
+                if outsideContentTables { observedRole = getRole(child, runtime: runtime) }
+                roleMatch = true
+            }
             if roleMatch,
                title == nil || getTitle(child, runtime: runtime) == title,
                identifier == nil || getIdentifier(child, runtime: runtime) == identifier {
                 return child
             }
+            if outsideContentTables, let observedRole, contentTableRoles.contains(observedRole) { continue }
             if let found = findDescendant(
                 of: child, role: role, title: title, identifier: identifier,
-                maxDepth: maxDepth - 1, runtime: runtime,
+                maxDepth: maxDepth - 1, outsideContentTables: outsideContentTables, runtime: runtime,
                 observingRole: observingRole, observingChildren: observingChildren
             ) {
                 return found
@@ -872,7 +878,8 @@ enum AXHelpers {
     /// #1565, measured on Logic 13.0 (2026-12-07): Logic's Browser puts an AXTable of thousands of
     /// rows in the arrange window, and whole-window searches that walked it ran past the resource
     /// deadline. One rule for every broad search whose target is window chrome (the Control Bar,
-    /// the Mixer area): read a table's or outline's role, but do not walk inside it. A caller whose
+    /// the Mixer area, the track rail; `outsideContentTables` in the searches here): read a table's or
+    /// outline's role, but do not walk inside it. A caller whose
     /// target can live inside a table must not use this rule.
     static let contentTableRoles: Set<String> = [kAXTableRole as String, kAXOutlineRole as String]
 
@@ -1299,13 +1306,14 @@ enum AXHelpers {
         of element: AXUIElement,
         role: String? = nil,
         maxDepth: Int = 5,
+        outsideContentTables: Bool = false,
         runtime: Runtime = .production,
         batchingRoleAndChildren: Bool = false,
         observingRole: (AXUIElement, String?) -> Void = { _, _ in },
         observingChildren: (AXUIElement, [AXUIElement]) -> Void = { _, _ in }
     ) -> [AXUIElement] {
         var results: [AXUIElement] = []
-        collectDescendants(of: element, role: role, maxDepth: maxDepth, runtime: runtime,
+        collectDescendants(of: element, role: role, maxDepth: maxDepth, outsideContentTables: outsideContentTables, runtime: runtime,
             batchingRoleAndChildren: batchingRoleAndChildren,
             observingRole: observingRole, observingChildren: observingChildren, into: &results)
         return results
@@ -1315,6 +1323,7 @@ enum AXHelpers {
         of element: AXUIElement,
         role: String?,
         maxDepth: Int,
+        outsideContentTables: Bool,
         runtime: Runtime,
         batchingRoleAndChildren: Bool,
         sampledChildren: [AXUIElement]? = nil,
@@ -1328,8 +1337,8 @@ enum AXHelpers {
         for child in children {
             let matches: Bool
             var childChildren: [AXUIElement]?
+            var observedRole: String?
             if let role {
-                let observedRole: String?
                 if batchingRoleAndChildren, maxDepth > 1, runtime.attributeValuesResult != nil {
                     // One fresh node sample within this traversal, never another
                     // field's inventory. Last-depth nodes retain their role-only read.
@@ -1342,11 +1351,15 @@ enum AXHelpers {
                 } else { observedRole = getRole(child, runtime: runtime) }
                 observingRole(child, observedRole)
                 matches = observedRole == role
-            } else { matches = true }
+            } else {
+                if outsideContentTables { observedRole = getRole(child, runtime: runtime) }
+                matches = true
+            }
             if matches {
                 results.append(child)
             }
-            collectDescendants(of: child, role: role, maxDepth: maxDepth - 1, runtime: runtime,
+            if outsideContentTables, let observedRole, contentTableRoles.contains(observedRole) { continue }
+            collectDescendants(of: child, role: role, maxDepth: maxDepth - 1, outsideContentTables: outsideContentTables, runtime: runtime,
                 batchingRoleAndChildren: batchingRoleAndChildren, sampledChildren: childChildren,
                 observingRole: observingRole, observingChildren: observingChildren, into: &results)
         }

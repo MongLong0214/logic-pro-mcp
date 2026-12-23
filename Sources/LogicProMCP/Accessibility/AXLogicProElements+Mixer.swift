@@ -362,10 +362,10 @@ extension AXLogicProElements {
         // Preserve the ordinary reader's historical ID-first behavior. Request acquisition
         // uses the same candidate walk below with per-read cancellation checks instead.
         if let mixer = AXHelpers.findDescendant(
-            of: window, role: kAXGroupRole, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, runtime: runtime.ax
+            of: window, role: kAXGroupRole, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, outsideContentTables: true, runtime: runtime.ax
         ) { return .found(mixer) }
         if let mixer = AXHelpers.findDescendant(
-            of: window, role: kAXScrollAreaRole, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, runtime: runtime.ax
+            of: window, role: kAXScrollAreaRole, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, outsideContentTables: true, runtime: runtime.ax
         ) { return .found(mixer) }
         return (try? mixerPopulationAreaLookup(in: window, runtime: runtime))?.lookup ?? .childrenUnread
     }
@@ -2067,10 +2067,27 @@ extension AXLogicProElements {
         // rests on the create path's own settling in front of this, and the honest description of
         // this rule is "the slots stopped moving and the strip is still the same one", not "the
         // slots are fresh".
-        guard AXHelpers.getDescription(strip, runtime: runtime.ax) == expectedName else {
+        guard inspectorStripName(strip, runtime: runtime.ax) == expectedName else {
             return .undetermined
         }
         return value
+    }
+
+    /// The name in the strip's own Name field. After a rename Logic 13 leaves the old name in the strip's
+    /// AXDescription until the strip is rebuilt, for example by loading a patch (measured 2026-12-23); the
+    /// description serves only a strip whose field is not read.
+    private static func inspectorStripName(_ strip: AXUIElement, runtime: AXHelpers.Runtime) -> String? {
+        AXPluginInstanceIdentity.stripName(strip, runtime: runtime) ?? AXHelpers.getDescription(strip, runtime: runtime)
+    }
+
+    /// Descriptions of the buttons of the selected track's inspector strip, read once; nil when the strip is not
+    /// there. The strip's Setting button is described with the patch or setting the strip was loaded with.
+    static func inspectorStripButtons(expectedName: String, runtime: Runtime = .production) -> [String]? {
+        guard let window = mainWindow(runtime: runtime),
+              let strip = soleInspectorStrip(named: expectedName, in: window, runtime: runtime.ax) else { return nil }
+        return AXHelpers.getChildren(strip, runtime: runtime.ax)
+            .filter { AXHelpers.getRole($0, runtime: runtime.ax) == kAXButtonRole as String }
+            .compactMap { AXHelpers.getDescription($0, runtime: runtime.ax) }
     }
 
     /// Reads slot kinds until two consecutive readings AGREE, then classifies.
@@ -2204,13 +2221,13 @@ extension AXLogicProElements {
         runtime: AXHelpers.Runtime
     ) -> AXUIElement? {
         let matches = AXHelpers.findAllDescendants(
-            of: window, role: kAXLayoutItemRole as String, maxDepth: 8, runtime: runtime
+            of: window, role: kAXLayoutItemRole as String, maxDepth: 8, outsideContentTables: true, runtime: runtime
         ).filter { item in
             let help = AXHelpers.getHelp(item, runtime: runtime) ?? ""
             guard AXLocalePolicy.inspectorChannelStripHelpPrefix.hasPrefixAny(help) else {
                 return false
             }
-            return AXHelpers.getDescription(item, runtime: runtime) == expected
+            return inspectorStripName(item, runtime: runtime) == expected
         }
         if matches.count == 1 { return matches[0] }
         if matches.count > 1 {

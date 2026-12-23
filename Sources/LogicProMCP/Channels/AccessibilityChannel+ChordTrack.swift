@@ -550,7 +550,7 @@ extension AccessibilityChannel {
         let requested = "\(request.bar).1.1.1"
         func headerButton() -> AXUIElement? {
             let matches = AXHelpers.findAllDescendants(of: window, role: kAXButtonRole as String,
-                maxDepth: 12, runtime: runtime.ax).filter {
+                maxDepth: 12, outsideContentTables: true, runtime: runtime.ax).filter {
                     AXLocalePolicy.chordTrackCreateChordButton.matches(AXHelpers.getDescription($0, runtime: runtime.ax))
                 }
             guard matches.count == 1, let button = matches.first, let rect = frame(button, runtime: runtime),
@@ -706,7 +706,7 @@ extension AccessibilityChannel {
                   let window = AXLogicProElements.mainWindow(runtime: runtime) else { return false }
             await sleep(500_000_000)
             let menus = AXHelpers.findAllDescendants(of: window, role: kAXMenuRole as String,
-                                                     maxDepth: 14, runtime: runtime.ax)
+                                                     maxDepth: 14, outsideContentTables: true, runtime: runtime.ax)
             guard menus.count == 1, let menu = menus.first,
                   case .success(let items) = AXHelpers.childrenResult(menu, runtime: runtime.ax),
                   items.count == 18, items.indices.contains(index), items.indices.contains(witnessIndex),

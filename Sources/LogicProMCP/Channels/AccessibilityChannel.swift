@@ -48,8 +48,6 @@ actor AccessibilityChannel: Channel {
         if counted { waitingOperations.leave() }
         return try await work(self)
     }
-    private var lastRoutedCategory: String? = nil
-    private var lastRoutedPreset: String? = nil
 
     enum MixerTarget {
         case volume
@@ -69,24 +67,6 @@ actor AccessibilityChannel: Channel {
         private static func normalize(_ value: String) -> String {
             value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
-    }
-
-    /// v3.0.6 — testable scan-mode dispatch. Centralizes the
-    /// "params["mode"] → which scanner" decision so router tests can
-    /// assert it without actually running an AX probe or disk walk.
-    enum ScanMode: String {
-        case ax
-        case disk
-        case both
-    }
-
-    /// Parse the `mode` param for `library.scan_all`. Nil/empty/unknown values
-    /// default to `.disk`, the only unattended scanner that does not click
-    /// through Logic's live Library panel. Explicit `ax` preserves the legacy
-    /// Panel-authoritative scan for callers that can tolerate UI mutation.
-    static func parseScanMode(_ raw: String?) -> ScanMode {
-        guard let raw = raw?.lowercased(), !raw.isEmpty else { return .disk }
-        return ScanMode(rawValue: raw) ?? .disk
     }
 
     static func managedMIDIImportDirectoryPrefixes() -> [String] {
@@ -157,9 +137,6 @@ actor AccessibilityChannel: Channel {
         /// The front-document path read for the verified plug-in gates; nil = reads nothing.
         let frontDocumentPath: FrontDocumentPathProvider?
         let scanLibraryDisk: @Sendable () throws -> LibraryRoot
-        /// Replaces the live Library tree probe (AX reads, focus, clicks, settle
-        /// waits) for `library.scan_all {mode:ax}`; nil = production probe.
-        let libraryTreeProbe: (@Sendable (AXLogicProElements.Runtime) -> TreeProbe)?
         // v3.1.5 AppleScript-primary helpers (markersAppleScript /
         // projectInfoAppleScript / tracksAppleScript) removed in v3.1.8 —
         // see Issue #7. The dictionary terms they relied on (tracks /
@@ -213,7 +190,6 @@ actor AccessibilityChannel: Channel {
             scanLibraryDisk: @escaping @Sendable () throws -> LibraryRoot = {
                 try LibraryDiskScanner.scan()
             },
-            libraryTreeProbe: (@Sendable (AXLogicProElements.Runtime) -> TreeProbe)? = nil,
             logicRuntime: AXLogicProElements.Runtime = .production,
             observationMouseRuntime: AXMouseHelper.Runtime? = nil
         ) {
@@ -252,7 +228,6 @@ actor AccessibilityChannel: Channel {
             self.menuActuators = menuActuators
             self.frontDocumentPath = frontDocumentPath
             self.scanLibraryDisk = scanLibraryDisk
-            self.libraryTreeProbe = libraryTreeProbe
             self.logicRuntime = logicRuntime
             self.observationMouseRuntime = observationMouseRuntime
         }
@@ -276,7 +251,6 @@ actor AccessibilityChannel: Channel {
             scanLibraryDisk: @escaping @Sendable () throws -> LibraryRoot = {
                 try LibraryDiskScanner.scan()
             },
-            libraryTreeProbe: (@Sendable (AXLogicProElements.Runtime) -> TreeProbe)? = nil,
             libraryRuntime: LibraryAccessor.Runtime? = nil,
             menuActuators: MenuClickActuators? = nil,
             frontDocumentPath: FrontDocumentPathProvider? = nil,
@@ -380,7 +354,6 @@ actor AccessibilityChannel: Channel {
                 menuActuators: menuActuators,
                 frontDocumentPath: frontDocumentPath,
                 scanLibraryDisk: scanLibraryDisk,
-                libraryTreeProbe: libraryTreeProbe,
                 logicRuntime: logicRuntime,
                 observationMouseRuntime: observationMouseRuntime
             )
@@ -2274,7 +2247,7 @@ actor AccessibilityChannel: Channel {
             return await AccessibilityChannel.listLibrary(
                 runtime: runtime.logicRuntime, activate: runtime.activateLogicPro)
         case "library.scan_all":
-            // Atomic actor-local ownership covers list plus both scanners. Each
+            // Atomic actor-local ownership covers list plus the disk scan. Each
             // can suspend while observing/opening Logic UI, so no second AX
             // inventory operation may interleave before the first returns.
             if axInventoryOperationInProgress {
@@ -2282,17 +2255,7 @@ actor AccessibilityChannel: Channel {
             }
             axInventoryOperationInProgress = true
             defer { axInventoryOperationInProgress = false }
-            // "mode" selects between disk (default, filesystem-backed,
-            // Panel-taxonomy mapped), ax (legacy live Panel walk), or both
-            // (diff report).
-            switch Self.parseScanMode(params["mode"]) {
-            case .disk:
-                return await self.runDiskScan(runtime: runtime.logicRuntime)
-            case .both:
-                return await self.runBothScan(runtime: runtime.logicRuntime)
-            case .ax:
-                return await self.runLiveScan(runtime: runtime.logicRuntime, allowAutoOpen: true)
-            }
+            return runDiskScan()
         case "plugin.scan_presets":
             // F2 minimal scan handler — relies on currently-focused plugin window.
             // Full T6 (cache, persistence, axScanInProgress rename, AC-1.5b trackIndex
@@ -2307,76 +2270,12 @@ actor AccessibilityChannel: Channel {
                 runtime: runtime.logicRuntime, settleMs: settleMs
             )
         case "track.set_instrument":
-            // #135/#141/#222 — wire a cache-backed pre-resolver. A Panel cache
-            // can certify a path as Panel-present; an already-captured disk
-            // cache can fail fast for non-leaf factory paths, but we do not
-            // create a fresh disk scan here. Disk inventory is not the same
-            // denominator as the live Panel inventory, and treating an implicit
-            // disk miss as a hard Panel miss reintroduces the #222 contract bug.
-            let scans = libraryScans.snapshot
-            let panelScanSnapshot = scans.lastPanelScan
-            let diskScanSnapshot = scans.lastDiskScan
-            let staging = AccessibilityChannel.LibraryPanelStaging(
-                isPanelOpen: { rt in LibraryAccessor.isLibraryPanelOpen(runtime: rt) },
-                openPanel: { [activate = runtime.activateLogicPro] rt in
-                    await AccessibilityChannel.openLibraryPanelViaKeyCommand(runtime: rt, activate: activate)
-                },
-                resolvePathKind: { path in
-                    if let panelRoot = panelScanSnapshot {
-                        let panelResolution = LibraryAccessor.resolvePath(path, in: panelRoot)
-                        if panelResolution.exists {
-                            if let diskRoot = diskScanSnapshot {
-                                let diskResolution = LibraryAccessor.resolvePath(path, in: diskRoot)
-                                if diskResolution.exists, diskResolution.kind != .leaf {
-                                    return diskResolution.kind
-                                }
-                            }
-                            return panelResolution.kind
-                        }
-                    }
-                    if let diskRoot = diskScanSnapshot {
-                        let diskResolution = LibraryAccessor.resolvePath(path, in: diskRoot)
-                        if diskResolution.exists {
-                            return diskResolution.kind
-                        }
-                    }
-                    return nil
-                },
-                resolvePath: { path in
-                    if let root = panelScanSnapshot {
-                        let resolution = LibraryAccessor.resolvePath(path, in: root)
-                        return resolution.exists
-                    }
-                    if let root = diskScanSnapshot {
-                        let resolution = LibraryAccessor.resolvePath(path, in: root)
-                        return resolution.exists
-                    }
-                    return nil   // no cache → undecided, attempt nav
-                }
-            )
-            let result = await AccessibilityChannel.setTrackInstrument(
-                params: params,
-                runtime: runtime.logicRuntime,
-                staging: staging,
-                canPostEvents: runtime.canPostEvents,
-                activateLogicPro: runtime.activateLogicPro,
-                library: runtime.libraryRuntime
-            )
-            // T4 Tier-A cache population: remember what we routed for future scan restore.
-            // Covers both legacy {category, preset} and path-mode {path} callers.
-            if result.isSuccess {
-                if let cat = params["category"], !cat.isEmpty,
-                   let pre = params["preset"], !pre.isEmpty {
-                    lastRoutedCategory = cat
-                    lastRoutedPreset = pre
-                } else if let path = params["path"],
-                          let parts = LibraryAccessor.parsePath(path),
-                          parts.count >= 2 {
-                    lastRoutedCategory = parts[0]
-                    lastRoutedPreset = parts[parts.count - 1]
-                }
-            }
-            return result
+            return await AccessibilityChannel.setTrackInstrument(params: params, library: { [libraryScans, runtime] in
+                if let root = libraryScans.snapshot.lastDiskScan { return root }
+                let root = try runtime.scanLibraryDisk()
+                libraryScans.record(root, source: "disk")
+                return root
+            }, runtime: runtime.logicRuntime)
 
         // MARK: - Project lifecycle via AX
         case "project.new":
@@ -2652,200 +2551,29 @@ actor AccessibilityChannel: Channel {
         return .healthy(detail: "AX connected to Logic Pro")
     }
 
-    /// Production `library.scan_all` path — wires ScanOrchestration + live TreeProbe,
-    /// populates `lastScan` for resolve_path, restores Tier-A selection, writes JSON.
-    private static func terminalLibraryScanUnavailable(
-        hint: String,
-        precondition: String,
-        panelOpenAttempted: Bool
-    ) -> ChannelResult {
-        .error(HonestContract.encodeStateC(
-            error: .libraryPanelUnavailable,
-            hint: hint,
-            extras: [
-                "operation": "library.scan_all",
-                "precondition": precondition,
-                "terminal": true,
-                "terminal_scope": "mcp_request_only",
-                "human_intervention_required": false,
-                "human_intervention_requests": 0,
-                "human_dependent_transitions": 0,
-                "automatic_precondition_attempts_exhausted": true,
-                "safe_to_retry": false,
-                "panel_open_attempted": panelOpenAttempted,
-            ]
-        ))
-    }
-
-    private func runLiveScan(
-        runtime: AXLogicProElements.Runtime,
-        allowAutoOpen: Bool
-    ) async -> ChannelResult {
-        let t0 = Date()
-        Log.info("scan_all: entering runLiveScan", subsystem: "ax")
-        var panelOpenAttempted = false
-
-        // Fail closed when Logic is running in a headless/no-window state.
-        // Without this guard, AX can expose stale Library descendants from a
-        // previous session and the scan may descend into a long probe despite
-        // there being no visible project window to operate on.
-        guard self.runtime.hasVisibleWindow() else {
-            Log.info("scan_all: preflight failed — no visible Logic window", subsystem: "ax")
-            return Self.terminalLibraryScanUnavailable(
-                hint: "Library scan terminated because Logic exposed no visible window; no Library-panel action was attempted.",
-                precondition: "visible_window_unavailable",
-                panelOpenAttempted: false
-            )
-        }
-
-        // Reuse the existing bounded View > Show Library path instead of asking
-        // the caller to stage the panel. The menu command is not a project-data
-        // write, and the fresh panel read below is the authority for continuing.
-        if !LibraryAccessor.isLibraryPanelOpen(runtime: runtime) {
-            guard allowAutoOpen else {
-                return Self.terminalLibraryScanUnavailable(
-                    hint: "The disk fallback found no open Library panel and terminated without changing Logic UI.",
-                    precondition: "panel_closed_without_automatic_open",
-                    panelOpenAttempted: false
-                )
-            }
-            panelOpenAttempted = true
-            await Self.openLibraryPanelViaKeyCommand(runtime: runtime, activate: self.runtime.activateLogicPro)
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            guard LibraryAccessor.isLibraryPanelOpen(runtime: runtime) else {
-                Log.info("scan_all: automatic panel open exhausted in \(Int(Date().timeIntervalSince(t0) * 1000))ms", subsystem: "ax")
-                return Self.terminalLibraryScanUnavailable(
-                    hint: "The bounded automatic Library-panel open attempt did not establish an open panel; the scan terminated before inventory traversal.",
-                    precondition: "panel_closed_after_automatic_open",
-                    panelOpenAttempted: true
-                )
-            }
-        }
-        Log.info("scan_all: preflight OK in \(Int(Date().timeIntervalSince(t0) * 1000))ms", subsystem: "ax")
-
-        let snapshot: (category: String, preset: String)? = {
-            if let c = lastRoutedCategory, let p = lastRoutedPreset { return (c, p) }
-            return nil
-        }()
-        let channel = self
-        let probe = self.runtime.libraryTreeProbe?(runtime) ?? Self.buildLiveTreeProbe(runtime: runtime, library: self.runtime.libraryRuntime)
-
-        // 150ms settle is empirically sufficient on Apple Silicon; 500ms was
-        // overly conservative and pushed full Library scans past the client
-        // read-timeout (observed 164s at 500ms vs ~50s at 150ms).
-        let result = await LibraryAccessor.ScanOrchestration.run(
-            probe: probe,
-            cachedSelection: snapshot,
-            restoreSelection: { c, p in
-                let library = channel.runtime.libraryRuntime ?? .inert(ax: runtime.ax)
-                let okCat = LibraryAccessor.selectCategory(named: c, runtime: runtime, library: library)
-                if !okCat { return false }
-                try? await Task.sleep(nanoseconds: 150_000_000)
-                return LibraryAccessor.selectPreset(named: p, runtime: runtime, library: library)
-            },
-            writeJSON: { root in Self.writeInventoryJSON(root, source: "ax") },
-            onComplete: { root in channel.libraryScans.record(root, source: "panel") },
-            settleDelayMs: 150
-        )
-        guard let r = result else {
-            return Self.terminalLibraryScanUnavailable(
-                hint: "The Library panel was open, but the bounded inventory traversal produced no readable root; the scan terminated without a human continuation.",
-                precondition: "inventory_root_unavailable",
-                panelOpenAttempted: panelOpenAttempted
-            )
-        }
-        // v3.1.0 (T6) — AX scan response now includes `source:"panel"` so
-        // clients can distinguish it from disk/both responses and route
-        // `resolve_path` queries against the correct cache.
-        return Self.encodeLibraryRoot(r.root, sourceTag: "panel")
-    }
-
     /// Test-only seam for T6 cache-split coverage. Production call sites go
-    /// through `runLiveScan` / `runDiskScan` / `runBothScan`. Internal so
+    /// through `runDiskScan`. Internal so
     /// the `@testable import` surface sees it, external does not.
     func seedLastScanForTest(_ root: LibraryRoot, source: String) {
         libraryScans.record(root, source: source)
     }
 
-    // MARK: - v3.0.5 disk-backed scan
-
-    /// v3.0.5 — filesystem-backed `library.scan_all`. Enumerates the user
-    /// Logic Library and Logic Pro app-bundle Instrument patch roots, dedupes
-    /// relative `.patch` paths, and produces a schema-identical `LibraryRoot`
-    /// to the AX scan, but with full depth. Falls back to the legacy AX scan if
-    /// no configured bundle can be scanned. Populates `lastScan` so
-    /// `library.resolve_path` works against the disk tree.
-    private func runDiskScan(runtime: AXLogicProElements.Runtime) async -> ChannelResult {
-        let t0 = Date()
-        Log.info("scan_all: entering runDiskScan (mode=disk)", subsystem: "ax")
+    /// `library.scan_all`: the user's and the app bundle's patch folders on disk, without Logic. A walk
+    /// through the Library itself loaded patches: Logic loads a patch on the selected track when its row is
+    /// selected, so listing by clicking changed the project.
+    private func runDiskScan() -> ChannelResult {
         do {
-            let root = try self.runtime.scanLibraryDisk()
-            let durationMs = Int(Date().timeIntervalSince(t0) * 1000)
-            Log.info(
-                "scan_all: disk scan ok — \(root.leafCount) leaves, \(root.folderCount) folders in \(durationMs)ms",
-                subsystem: "ax"
-            )
+            let root = try runtime.scanLibraryDisk()
             libraryScans.record(root, source: "disk")
-            _ = Self.writeInventoryJSON(root, source: "disk")
+            _ = Self.writeInventoryJSON(root)
             return Self.encodeLibraryRoot(root, sourceTag: "disk")
         } catch {
-            Log.warn(
-                "scan_all: disk scan failed (\(error)); falling back to non-opening AX scan",
-                subsystem: "ax"
-            )
-            return await self.runLiveScan(runtime: runtime, allowAutoOpen: false)
+            return .error(HonestContract.encodeStateC(
+                error: .readbackUnavailable, hint: "library.scan_all could not read Logic's patch folders: \(error)",
+                extras: ["operation": "library.scan_all", "write_attempted": false]))
         }
     }
 
-    /// v3.0.5 — run both disk and AX scans, return a diff summary. Useful
-    /// for verifying coverage parity and catching schema drift between
-    /// Logic's disk layout and its Library Panel exposure. The AX scan is
-    /// kicked off after the disk scan because the AX scan both takes longer
-    /// and requires the Library Panel to be open — if the panel is closed
-    /// the disk result still ships and the AX block degrades to a zero-leaf
-    /// stub with `axAvailable:false`.
-    private func runBothScan(runtime: AXLogicProElements.Runtime) async -> ChannelResult {
-        let diskRoot: LibraryRoot
-        do {
-            diskRoot = try LibraryDiskScanner.scan()
-        } catch {
-            return .error("Disk scan failed: \(error); fall back to mode=ax")
-        }
-        libraryScans.record(diskRoot, source: "both")
-        _ = Self.writeInventoryJSON(diskRoot, source: "disk")
-
-        // Best-effort AX scan. If the panel is closed we still emit a diff
-        // structure with ax={available:false, leafCount:0, ...} so clients
-        // can detect the degraded case without parsing an error string.
-        var axLeafCount = 0
-        var axNodeCount = 0
-        var axAvailable = false
-        if LibraryAccessor.isLibraryPanelOpen(runtime: runtime) {
-            let probe = self.runtime.libraryTreeProbe?(runtime) ?? Self.buildLiveTreeProbe(runtime: runtime, library: self.runtime.libraryRuntime)
-            if let axRoot = await LibraryAccessor.enumerateTree(
-                maxDepth: 12, settleDelayMs: 150, probe: probe
-            ) {
-                axLeafCount = axRoot.leafCount
-                axNodeCount = axRoot.nodeCount
-                axAvailable = true
-                // v3.1.0 (Ralph-2 / C3) — mode=both did not previously expose
-                // its AX scan to `resolve_path`. The disk tree was stored as
-                // `lastBothScan` + `lastScan`, but `lastPanelScan` stayed nil,
-                // so resolve_path hit the legacy fallback and labelled every
-                // match `loadable:false` regardless of Panel presence. We
-                // now seed `lastPanelScan` from the inline AX scan too so
-                // Panel-loadable paths are correctly classified after
-                // `scan_library {mode:"both"}`.
-                libraryScans.recordPanel(axRoot)
-            }
-        }
-
-        let onlyOnDisk = max(0, diskRoot.leafCount - axLeafCount)
-        let summary = """
-        {"mode":"both","disk":{"leafCount":\(diskRoot.leafCount),"folderCount":\(diskRoot.folderCount),"nodeCount":\(diskRoot.nodeCount)},"ax":{"available":\(axAvailable),"leafCount":\(axLeafCount),"nodeCount":\(axNodeCount)},"diff":{"onlyOnDisk":\(onlyOnDisk)}}
-        """
-        return .success(summary)
-    }
     // MARK: - Removed in v3.1.8 (Issue #7)
     //
     // The v3.1.5 AppleScript-primary read helpers (`markersViaAppleScript`,

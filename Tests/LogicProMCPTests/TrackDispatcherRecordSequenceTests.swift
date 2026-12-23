@@ -80,6 +80,7 @@ private actor RecordingMockChannel: Channel {
             importCalls += 1
             return importResult
         }
+        if operation == "track.rename" || operation == "track.delete" { return .success(HonestContract.encodeStateA()) }
         // transport.goto_position is a precondition; succeed silently.
         return .success("ok")
     }
@@ -1591,6 +1592,60 @@ func testRecordSequenceRelocatesImportByMoveAndVerifiesTarget(gm: Bool) async th
     #expect(!sent.contains("edit.copy"))
     #expect(!sent.contains("edit.paste"))
     #expect(await keys.operations.isEmpty)
+}
+
+/// The inspector shows the selected track only. Before, a target that was not selected was refused as no instrument.
+@Test(arguments: [true, false])
+func testRecordSequenceSelectsAnUnselectedTargetToReadItsType(_ instrument: Bool) async throws {
+    let cache = StateCache()
+    await cache.updateDocumentState(true)
+    let (router, ax, _) = try await relocationRouter()
+    let target = relocationTrack(0, "Deluxe Classic", .unknown, identity: "target", selected: false)
+    let shown = SequentialIntBox([0])
+    let result = await TrackDispatcher.handleRecordSequenceSMF(
+        params: ["notes": minimalNoteSpec(), "target_track": .int(0), "target_expected_name": .string("Deluxe Classic")],
+        router: router, cache: cache, trackHeaderCount: { shown.next() }, trackNameAt: relocationTrackName,
+        relocationTrackInventory: { [target] }, targetStripReading: { _ in instrument ? .instrumentFamily : .type(.audio) },
+        readRegions: { .success([]) }, settleReadback: {})
+    #expect(await ax.operations.first == "track.select")
+    let refused = recordSequenceJSONObject(result)["error"] as? String == "target_not_software_instrument"
+    if instrument { #expect(!refused) } else { #expect(refused) }
+    if !instrument { #expect(await ax.importCalls == 0) }
+}
+
+/// The emptied import track goes only when it is read as empty and the same. A name another track also has is
+/// changed first, and the track is read again under its own.
+@Test(arguments: ["emptied", "region still there", "incomplete reading", "name shared", "name shared and kept", "tracks changed"])
+func testRecordSequenceDeletesOnlyItsOwnEmptiedTrack(_ scene: String) async throws {
+    let cache = StateCache()
+    await cache.updateDocumentState(true)
+    let (router, ax, _) = try await relocationRouter()
+    let target = relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target")
+    let chosen = relocationTrack(0, "Deluxe Classic", .softwareInstrument, identity: "target", selected: true)
+    let shared = scene.hasPrefix("name shared"), removed = scene == "emptied" || scene == "name shared"
+    let lane = relocationTrack(1, shared ? "Deluxe Classic" : "GM Device 1", .externalMIDI, identity: "gm", selected: false)
+    let changed = relocationTrack(1, "Vocals", .audio, identity: "other", selected: false)
+    let renamed = relocationTrack(1, scene == "name shared" ? "Imported take" : lane.name, .externalMIDI, identity: "gm", selected: true)
+    let trackCounts = SequentialIntBox([1, 2])
+    let inventories = SequentialRelocationInventoryBox([[target], [target], [target, lane], [chosen, lane], [chosen, scene == "tracks changed" ? changed : lane], [target, renamed]])
+    let source = makeRegion(name: "MIDI Region", trackIndex: 1, startBar: 1, endBar: 2)
+    let moved = makeRegion(name: "MIDI Region", trackIndex: 0, startBar: 1, endBar: 2)
+    let regionReads = SequentialRegionReadBox([
+        .success([]), .success([source]),
+        scene == "region still there" ? .success([moved, source]) : .success([moved], complete: scene != "incomplete reading"),
+    ])
+    let result = await TrackDispatcher.handleRecordSequenceSMF(
+        params: ["notes": minimalNoteSpec(), "target_track": .int(0), "target_expected_name": .string("Deluxe Classic")],
+        router: router, cache: cache, trackHeaderCount: { trackCounts.next() }, trackNameAt: { shared ? "Deluxe Classic" : relocationTrackName($0) },
+        relocationTrackInventory: { inventories.next() }, readRegions: { regionReads.next() }, settleReadback: {})
+    let object = recordSequenceJSONObject(result)
+    let verified = try #require(object["verified"] as? Bool), retained = try #require(object["imported_track_retained"] as? Bool)
+    #expect(verified)
+    if removed { #expect(!retained) } else { #expect(retained) }
+    #expect(await ax.operations.filter { $0 == "track.delete" }.count == (removed ? 1 : 0))
+    #expect(await ax.operations.filter { $0 == "track.rename" }.count == (shared ? 1 : 0))
+    let hasHint = object["cleanup_hint"] != nil
+    if removed { #expect(!hasHint) } else { #expect(hasHint) }
 }
 
 @Test func testRecordSequenceRelocationRefusesUnreadablePhysicalShapeBeforeTheMove() async throws {

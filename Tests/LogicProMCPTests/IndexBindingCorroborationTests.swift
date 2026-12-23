@@ -377,7 +377,7 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
 
 @Test func testSetInstrumentWithUniqueMatchingNameProceeds() async {
     let router = ChannelRouter()
-    let ax = MockChannel(id: .accessibility)
+    let ax = MockChannel(id: .accessibility, successEnvelope: HonestContract.encodeStateA(extras: [:]))
     await router.register(ax)
 
     _ = await TrackDispatcher.handle(
@@ -393,12 +393,14 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
     )
 
     let axOps = await ax.executedOps
-    #expect(axOps.count == 1, "corroborated set_instrument must reach the router")
-    guard axOps.count == 1 else { return }
-    #expect(axOps[0].0 == "track.set_instrument")
-    #expect(axOps[0].1["index"] == "1")
-    #expect(axOps[0].1["path"] == "Piano/Grand")
-    #expect(axOps[0].1["expected_name"] == nil, "binding proof must not leak into write params")
+    #expect(axOps.count == 2, "corroborated set_instrument must reach the router")
+    guard axOps.count == 2 else { return }
+    #expect(axOps[0].0 == "track.select")
+    #expect(axOps[1].0 == "track.set_instrument")
+    #expect(axOps[1].1["name"] == "Piano")
+    #expect(axOps[1].1["index"] == "1")
+    #expect(axOps[1].1["path"] == "Piano/Grand")
+    #expect(axOps[1].1["expected_name"] == nil, "binding proof must not leak into write params")
 }
 
 // MARK: - plugins.insert_verified (seed set — dispatcher-level, P2-2)

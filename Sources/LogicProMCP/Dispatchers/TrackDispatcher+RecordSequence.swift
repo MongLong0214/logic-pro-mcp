@@ -268,8 +268,24 @@ extension TrackDispatcher {
             // The track header cannot tell an audio track from a software instrument and answers
             // `unknown` for both (#766), so `unknown` is not evidence against the target. The
             // inspector channel strip, when it carries this exact name, is the same evidence
-            // create_instrument verifies with; it is read only here, with no write.
-            guard targetIsSoftwareInstrument(target, stripReading: targetStripReading) else {
+            // create_instrument verifies with. The inspector shows the selected track only, so a target
+            // that is not selected is selected first; nothing else is written before this is decided.
+            var isInstrument = false
+            if target.type != .unknown || target.selectionReadback != false {
+                isInstrument = targetIsSoftwareInstrument(target, stripReading: targetStripReading)
+            } else {
+                let selected = await withWriteBoundaryArmed(traceID, deadlineStage: "relocation_preflight_select") {
+                    await router.route(operation: "track.select", params: ["index": String(target.index)])
+                }
+                refusal.merge(["write_attempted": true, "selection_write_attempted": true, "target_mutation_attempted": false]) { _, new in new }
+                guard channelResultIsVerified(selected) else {
+                    refusal["error"] = "select_failed"
+                    refusal["hint"] = "The target could not be made the only selected track, so its type could not be read: \(selected.message)"
+                    return jsonToolTextResult(refusal, isError: true)
+                }
+                isInstrument = targetIsSoftwareInstrument(target, stripReading: targetStripReading)
+            }
+            guard isInstrument else {
                 refusal["error"] = "target_not_software_instrument"
                 refusal["hint"] = "target_track must be positively observed as a Software Instrument track."
                 return jsonToolTextResult(refusal, isError: true)
@@ -891,10 +907,72 @@ extension TrackDispatcher {
         payload["verify_source"] = "arrange_regions"
         payload["recorded_to_track"] = target.index
         payload["instrument"] = "existing_target_track"
-        payload["imported_track_retained"] = true
-        payload["cleanup_hint"] = "Track \(gmLane) (\"\(gmLaneName)\") is empty now. Remove it with logic_tracks delete and "
-            + (renewed.filter { $0.name == gmLaneName }.count == 1 ? "{ index: \(gmLane), expected_name: \"\(gmLaneName)\" }." : "a name of its own first: logic_tracks rename { index: \(gmLane), name: ... }; another track has the same name.")
+        let (kept, laneName) = await removeEmptiedImportTrack(
+            at: gmLane, name: gmLaneName, before: renewed, target: target.index, router: router, traceID: traceID,
+            relocationTrackInventory: relocationTrackInventory, readRegions: readRegions)
+        payload["imported_track_retained"] = kept != nil
+        if kept == nil {
+            payload["track_count_after"] = tracksBefore
+        } else {
+            payload["cleanup_refusal"] = kept
+            payload["cleanup_hint"] = "Track \(gmLane) (\"\(laneName)\") is empty now. Remove it with logic_tracks delete and "
+                + (laneName != gmLaneName || renewed.filter { $0.name == gmLaneName }.count == 1 ? "{ index: \(gmLane), expected_name: \"\(laneName)\" }." : "a name of its own first: logic_tracks rename { index: \(gmLane), name: ... }; another track has the same name.")
+        }
         return jsonToolTextResult(payload)
+    }
+
+    /// Deletes the track this request's import made, once, when it is read as the same last track and no region
+    /// is on it. Logic names an imported track after its default instrument, so another track often has that
+    /// name; then the empty track first gets a name of its own, and is read again under it. Anything else
+    /// leaves the track, and the take's result stands either way. Returns why it was kept, nil when it is gone,
+    /// and the name the track has now.
+    private static func removeEmptiedImportTrack(
+        at index: Int, name: String, before: [RecordSequenceRelocationTrackObservation], target: Int,
+        router: ChannelRouter, traceID: TraceID?,
+        relocationTrackInventory: @Sendable () -> [RecordSequenceRelocationTrackObservation]?,
+        readRegions: @Sendable () -> RecordSequenceRegionReadback
+    ) async -> (kept: String?, name: String) {
+        func isEmptied() -> Bool {
+            guard case .success(let regions, complete: true) = readRegions() else { return false }
+            return regions.contains { $0.trackIndex == target } && !regions.contains { $0.trackIndex == index }
+        }
+        guard index == before.count - 1, let now = relocationTrackInventory(), relocationInventoriesMatch(before, now),
+              isEmptied() else { return ("the track could not be read as the same, last and empty one", name) }
+        let selected = await withWriteBoundaryArmed(traceID, deadlineStage: "relocation_cleanup_select") {
+            await router.route(operation: "track.select", params: ["index": String(index)])
+        }
+        guard channelResultIsVerified(selected) else { return (selected.message, name) }
+        var name = name, kept: String?
+        var isOwn = before.filter { $0.name == name }.count == 1
+        if !isOwn {
+            let taken = Set(before.map(\.name))
+            let own = (["Imported take"] + (2...(taken.count + 2)).map { "Imported take \($0)" }).first { !taken.contains($0) } ?? name
+            let renamed = await withWriteBoundaryArmed(traceID, deadlineStage: "relocation_cleanup_rename") {
+                await router.route(operation: "track.rename", params: ["index": String(index), "name": own])
+            }
+            if channelResultIsVerified(renamed) {
+                isOwn = await AccessibilityChannel.waitForEffect(2) {
+                    let names = relocationTrackInventory()?.map(\.name) ?? []
+                    if names.indices.contains(index) { name = names[index] }
+                    // It was read as empty before it was selected; selecting the last track can scroll the others
+                    // out of view, so here a region on it speaks against it and an incomplete view does not.
+                    guard names == before.dropLast().map(\.name) + [own], case .success(let regions, _) = readRegions() else { return false }
+                    return !regions.contains { $0.trackIndex == index }
+                }
+                if !isOwn { kept = "after its rename the track could not be read as the same, last and empty one" }
+            } else { kept = renamed.message }
+        }
+        if isOwn {
+            let deleted = await withWriteBoundaryArmed(traceID, deadlineStage: "relocation_cleanup_delete") { [name] in
+                await router.route(operation: "track.delete", params: ["index": String(index), "name": name])
+            }
+            if !channelResultIsVerified(deleted) { kept = deleted.message }
+        }
+        // The caller's track is left selected, as it is without the cleanup.
+        _ = await withWriteBoundaryArmed(traceID, deadlineStage: "relocation_cleanup_reselect") {
+            await router.route(operation: "track.select", params: ["index": String(target)])
+        }
+        return (kept, name)
     }
 
     /// A header that read `software_instrument` is a positive reading. One that read `unknown`

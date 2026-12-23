@@ -765,7 +765,7 @@ struct TargetRefResolutionTests {
             let v1 = try #require(result.isError)
             #expect(!v1)
             #expect(echoedTargetRef(result) == reference.rawValue)
-            #expect(await opParams(channels, "track.set_instrument") == ["index": "2", "path": "/x.patch"])
+            #expect(await opParams(channels, "track.set_instrument") == ["index": "2", "path": "/x.patch", "name": "Bass"])
         }
     }
 
@@ -1163,7 +1163,7 @@ struct TargetRefResolutionTests {
             let hint = try #require(body(result)["hint"] as? String)
             #expect(hint.contains("more than one live track"))
             #expect(hint.localizedCaseInsensitiveContains("terminated"))
-            #expect(!hint.localizedCaseInsensitiveContains("rename"))
+            #expect(hint.contains("logic_tracks.rename and its index"), "the way out is named")
             #expect(!hint.localizedCaseInsensitiveContains("retry"))
             let v1 = try #require(body(result)["write_attempted"] as? Bool)
             #expect(!v1)

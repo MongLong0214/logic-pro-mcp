@@ -419,7 +419,7 @@ extension OperationRegistry {
                 "preset": .unconstrained("read as text, and not needed when a path is given", sample: .string("Electric Bass")),
             ], required: [["index", "target_ref"], ["path", "category+preset"], ["expected_name", "target_ref"]]),
             "tracks.resolve_path": .init(params: ["path": .enforced(.scalar, .string("Bass/Electric Bass"))], required: [["path"]]),
-            "tracks.scan_library": .init(params: ["mode": .unconstrained("read as text; an empty mode leaves the channel's default")],
+            "tracks.scan_library": .init(params: ["mode": .unconstrained("read as text; empty or disk, anything else is refused")],
                                         required: []),
             "tracks.scan_plugin_presets": .init(params: [
                 "submenuOpenDelayMs": index(250),

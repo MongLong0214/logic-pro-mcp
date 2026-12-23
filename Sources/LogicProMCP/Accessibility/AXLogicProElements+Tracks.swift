@@ -476,12 +476,12 @@ extension AXLogicProElements {
         if projectPickerPreventsTrackRead(window, runtime: runtime) { return nil }
         // Contracted / test-path lookups first.
         if let area = AXHelpers.findDescendant(
-            of: window, role: kAXListRole, identifier: "Track Headers", runtime: runtime.ax
+            of: window, role: kAXListRole, identifier: "Track Headers", outsideContentTables: true, runtime: runtime.ax
         ) {
             return area
         }
         if let area = AXHelpers.findDescendant(
-            of: window, role: kAXScrollAreaRole, identifier: AXLocalePolicy.mixerPresentationTracks.canonical, runtime: runtime.ax
+            of: window, role: kAXScrollAreaRole, identifier: AXLocalePolicy.mixerPresentationTracks.canonical, outsideContentTables: true, runtime: runtime.ax
         ) {
             return area
         }
@@ -490,7 +490,7 @@ extension AXLogicProElements {
         // inside the left scroll area rather than as an AXList/AXOutline.
         // Prefer the language-neutral selected-children structure, with
         // known ko/en descriptions retained as an explicit compatibility path.
-        let groups = AXHelpers.findAllDescendants(of: window, role: kAXGroupRole, maxDepth: 8, runtime: runtime.ax)
+        let groups = AXHelpers.findAllDescendants(of: window, role: kAXGroupRole, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax)
         if let headerGroup = groups.first(where: {
             isTrackHeadersGroup($0, runtime: runtime.ax)
         }) {
@@ -504,10 +504,10 @@ extension AXLogicProElements {
         // — which contains AXGroup field rows, not AXLayoutItem — from being
         // returned as a "track headers" candidate.
         let outlines = AXHelpers.findAllDescendants(
-            of: window, role: kAXOutlineRole, maxDepth: 8, runtime: runtime.ax
+            of: window, role: kAXOutlineRole, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax
         )
         let tables = AXHelpers.findAllDescendants(
-            of: window, role: kAXTableRole, maxDepth: 8, runtime: runtime.ax
+            of: window, role: kAXTableRole, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax
         )
         for candidate in outlines + tables {
             let children = AXHelpers.getChildren(candidate, runtime: runtime.ax)
@@ -532,9 +532,9 @@ extension AXLogicProElements {
     /// but cannot choose the first of competing named rails.
     static func uniqueTrackHeaderRail(in window: AXUIElement, runtime: Runtime,
                                       observingExposure: AXTrackBinding.Exposure? = nil,
-                                      eventRows: EventListReadbackCollector.CensusRows? = nil) -> AXUIElement? {
+                                      eventRows: EventListReadbackCollector.CensusRows? = nil, insideTables: Bool = false) -> AXUIElement? {
         guard case .complete(let candidates) = verifiedTrackHeaderCandidates(in: window, maxDepth: 32,
-            runtime: runtime.ax, observingExposure: observingExposure, eventRows: eventRows) else { return nil }
+            runtime: runtime.ax, observingExposure: observingExposure, eventRows: eventRows, insideTables: insideTables) else { return nil }
         let rails = !candidates.lists.isEmpty ? candidates.lists
             : !candidates.scrollAreas.isEmpty ? candidates.scrollAreas : candidates.groups
         guard rails.count == 1,
@@ -1131,14 +1131,15 @@ extension AXLogicProElements {
         runtime: Runtime = .production,
         observingExposure: AXTrackBinding.Exposure? = nil,
         requiringUniqueRail: Bool = false,
-        eventRows: EventListReadbackCollector.CensusRows? = nil
+        eventRows: EventListReadbackCollector.CensusRows? = nil,
+        insideTables: Bool = false
     ) -> VerifiedTrackHeaderRead {
         guard !projectPickerPreventsTrackRead(window, runtime: runtime) else {
             return .unavailable
         }
         switch verifiedTrackHeaderCandidates(in: window, maxDepth: 32, runtime: runtime.ax,
                                              observingExposure: observingExposure,
-                                             eventRows: eventRows) {
+                                             eventRows: eventRows, insideTables: insideTables) {
         case .complete(let candidates):
             if requiringUniqueRail,
                candidates.lists.count + candidates.scrollAreas.count + candidates.groups.count != 1 {
@@ -1277,8 +1278,11 @@ extension AXLogicProElements {
                           candidates.groups.isEmpty || observingExposure != nil,
                           isTrackHeadersGroup(element, runtime: runtime) {
                     candidates.groups.append(element)
-                } else if role == (kAXOutlineRole as String) || role == (kAXTableRole as String) {
+                } else if AXHelpers.contentTableRoles.contains(role) {
                     candidates.outlinesAndTables.append(element)
+                    // The rail is never below a table's rows. With Logic's Browser open this walk read
+                    // thousands of them and took 5 to 90 s. An exposure observer wants the whole tree.
+                    if observingExposure == nil { return }
                 }
             case .success(.none), .failure:
                 observingExposure?.observeRole(element: element, role: nil)
@@ -1317,7 +1321,8 @@ extension AXLogicProElements {
         maxDepth: Int,
         runtime: AXHelpers.Runtime,
         observingExposure: AXTrackBinding.Exposure? = nil,
-        eventRows: EventListReadbackCollector.CensusRows? = nil
+        eventRows: EventListReadbackCollector.CensusRows? = nil,
+        insideTables: Bool = false
     ) -> TrackHeaderCandidatesRead {
         var candidates = TrackHeaderCandidates()
         var encounteredUnreadableAX = false
@@ -1379,8 +1384,10 @@ extension AXLogicProElements {
                 } else if role == (kAXGroupRole as String),
                           isTrackHeadersGroup(element, runtime: runtime) {
                     candidates.groups.append(element)
-                } else if role == (kAXOutlineRole as String) || role == (kAXTableRole as String) {
+                } else if AXHelpers.contentTableRoles.contains(role) {
                     candidates.outlinesAndTables.append(element)
+                    // `insideTables`: the MIDI event reader wants every cell of its Event List read.
+                    if observingExposure == nil, !insideTables { return }
                 }
             case .success(.none):
                 observingExposure?.observeRole(element: element, role: nil)
@@ -1766,7 +1773,7 @@ extension AXLogicProElements {
     static func findHorizontalZoomSlider(runtime: Runtime = .production) -> AXUIElement? {
         guard let window = mainWindow(runtime: runtime) else { return nil }
         let labels = AXLocalePolicy.horizontalZoomSlider.labels
-        return AXHelpers.findAllDescendants(of: window, role: kAXSliderRole, maxDepth: 16, runtime: runtime.ax)
+        return AXHelpers.findAllDescendants(of: window, role: kAXSliderRole, maxDepth: 16, outsideContentTables: true, runtime: runtime.ax)
             .first { slider in
                 let desc = AXHelpers.getDescription(slider, runtime: runtime.ax) ?? ""
                 return labels.contains { !$0.isEmpty && desc.contains($0) }

@@ -846,6 +846,7 @@ enum EventListReadbackCollector {
             of: mainWindow,
             role: kAXRadioButtonRole as String,
             maxDepth: 20,
+            outsideContentTables: true,
             runtime: runtime
         ).filter { tab in
             // Through the policy, not against the literal `"Event"`. That comparison meant the

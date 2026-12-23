@@ -118,11 +118,11 @@ extension AXLogicProElements {
         if let toolbar = AXHelpers.findChild(of: window, role: kAXToolbarRole, runtime: runtime.ax) {
             return toolbar
         }
-        if let toolbar = AXHelpers.findDescendant(of: window, role: kAXToolbarRole, maxDepth: 6, runtime: runtime.ax),
+        if let toolbar = AXHelpers.findDescendant(of: window, role: kAXToolbarRole, maxDepth: 6, outsideContentTables: true, runtime: runtime.ax),
            looksLikeTransportContainer(toolbar, runtime: runtime.ax) {
             return toolbar
         }
-        if let group = AXHelpers.findDescendant(of: window, role: kAXGroupRole, identifier: "Transport", runtime: runtime.ax) {
+        if let group = AXHelpers.findDescendant(of: window, role: kAXGroupRole, identifier: "Transport", outsideContentTables: true, runtime: runtime.ax) {
             return group
         }
 
@@ -160,7 +160,7 @@ extension AXLogicProElements {
             return identified
         }
 
-        let groups = AXHelpers.findAllDescendants(of: window, role: kAXGroupRole, maxDepth: 6, runtime: runtime.ax)
+        let groups = AXHelpers.findAllDescendants(of: window, role: kAXGroupRole, maxDepth: 6, outsideContentTables: true, runtime: runtime.ax)
         let survivors = transportContainerCandidates(among: groups, runtime: runtime)
         if let candidate = survivors.first {
             // Reached only when `getControlBar` could NOT identify one, so more than one survivor
@@ -588,9 +588,9 @@ extension AXLogicProElements {
             // Preserve the existing scalar discovery contract for runtimes
             // without batching; do not expand unrelated readers' failure scope.
             let candidates = AXHelpers.findAllDescendants(
-                of: window, role: kAXGroupRole, maxDepth: 8, runtime: runtime)
+                of: window, role: kAXGroupRole, maxDepth: 8, outsideContentTables: true, runtime: runtime)
                 + AXHelpers.findAllDescendants(
-                    of: window, role: kAXToolbarRole, maxDepth: 8, runtime: runtime)
+                    of: window, role: kAXToolbarRole, maxDepth: 8, outsideContentTables: true, runtime: runtime)
             labelled = candidates.filter { group in
                     AXLocalePolicy.controlBarGroupLabel.matches(
                         AXHelpers.getDescription(group, runtime: runtime) ?? "", mode: .exactStrict)
@@ -904,7 +904,7 @@ extension AXLogicProElements {
             return ReadbackPoll.until(bound: 600_000, confirm: false) { on(element) == desired }
         }
         func tabs() -> [AXUIElement] {
-            AXHelpers.findAllDescendants(of: window, role: kAXRadioButtonRole as String, maxDepth: 5, runtime: runtime.ax)
+            AXHelpers.findAllDescendants(of: window, role: kAXRadioButtonRole as String, maxDepth: 5, outsideContentTables: true, runtime: runtime.ax)
                 .first { AXLocalePolicy.elementMatches($0, AXLocalePolicy.eventListTab, runtime: runtime.ax) }
                 .flatMap { AXHelpers.getAttribute($0, kAXParentAttribute, runtime: runtime.ax) as AXUIElement? }
                 .map { AXHelpers.getChildren($0, runtime: runtime.ax) } ?? []

@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import LogicProMCP
 
-@Suite("T3: resolvePath + selectByPath")
+@Suite("T3: resolvePath")
 struct LibraryAccessorResolvePathTests {
 
     // -- parsePath tests --
@@ -144,106 +144,7 @@ struct LibraryAccessorResolvePathTests {
 
     // -- selectByPath click sequence tests --
 
-    @Test func testSelectByPath_ClickSequence_InOrder() async throws {
-        let recorder = ClickRecorder()
-        let runtime = makeSelectByPathRuntime(recorder: recorder)
-        let ok = await LibraryAccessor.selectByPath("Orch/Strings/Warm", settleDelayMs: 100, runtime: runtime)
-        #expect(ok)
-        let recorded = await recorder.calls
-        #expect(recorded == ["Orch", "Strings", "Warm"])
-    }
-
-    @Test func testSelectByPath_AbortOnMissingIntermediate() async throws {
-        let recorder = ClickRecorder()
-        let runtime = makeSelectByPathRuntime(recorder: recorder, missingAfter: 1)
-        let ok = await LibraryAccessor.selectByPath("A/B/C", settleDelayMs: 0, runtime: runtime)
-        #expect(!ok)
-        // Only the first two clicks should have been attempted before abort
-        let recorded = await recorder.calls
-        #expect(recorded.count <= 2)
-    }
-
-    @Test func testSelectByPath_SettleDelayBetweenClicks() async throws {
-        let recorder = ClickRecorder()
-        let runtime = makeSelectByPathRuntime(recorder: recorder)
-        _ = await LibraryAccessor.selectByPath("A/B", settleDelayMs: 200, runtime: runtime)
-        let sleeps = await recorder.sleeps
-        #expect(sleeps.filter { $0 >= 200 }.count >= 1)
-    }
-
-    @Test func testSelectByPath_LegacyCategoryPresetStillWorks() async throws {
-        // Legacy caller uses setInstrument(category:preset:) — functionally same as path "Cat/Preset".
-        let recorder = ClickRecorder()
-        let runtime = makeSelectByPathRuntime(recorder: recorder)
-        let ok = await LibraryAccessor.selectByPath("Cat/Preset", settleDelayMs: 0, runtime: runtime)
-        #expect(ok)
-        let recorded = await recorder.calls
-        #expect(recorded == ["Cat", "Preset"])
-    }
-
-    // v3.0.4 — 3-segment N-column path (Isaac's actual live bug repro).
-    // Pre-3.0.4 setTrackInstrument dropped middle segments; this test locks
-    // the fix at the selectByPath level (which is what the production
-    // setTrackInstrument now delegates to via LibraryAccessor.selectPath).
-    @Test func testSelectByPath_ThreeSegment_Synthesizer_Bass_AcidEtchedBass() async throws {
-        let recorder = ClickRecorder()
-        let runtime = makeSelectByPathRuntime(recorder: recorder)
-        let ok = await LibraryAccessor.selectByPath(
-            "Synthesizer/Bass/Acid Etched Bass", settleDelayMs: 0, runtime: runtime
-        )
-        #expect(ok)
-        let recorded = await recorder.calls
-        #expect(recorded == ["Synthesizer", "Bass", "Acid Etched Bass"],
-                "v3.0.4 must click every segment in order — not parts[0]+parts[last]")
-    }
-
-    // v3.0.4 — 4-segment path (defence-in-depth: confirms the walker isn't
-    // hardcoded to exactly 3 levels).
-    @Test func testSelectByPath_FourSegment_DeepPath() async throws {
-        let recorder = ClickRecorder()
-        let runtime = makeSelectByPathRuntime(recorder: recorder)
-        let ok = await LibraryAccessor.selectByPath(
-            "Orchestral/Strings/Violins/Warm Legato", settleDelayMs: 0, runtime: runtime
-        )
-        #expect(ok)
-        let recorded = await recorder.calls
-        #expect(recorded == ["Orchestral", "Strings", "Violins", "Warm Legato"])
-    }
-
-    // v3.0.4 — middle-segment failure aborts, confirming no silent skip.
-    @Test func testSelectByPath_ThreeSegment_MissingMiddle_Aborts() async throws {
-        let recorder = ClickRecorder()
-        let runtime = makeSelectByPathRuntime(recorder: recorder, missingAfter: 1)
-        let ok = await LibraryAccessor.selectByPath(
-            "Synthesizer/MissingSubfolder/Whatever", settleDelayMs: 0, runtime: runtime
-        )
-        #expect(!ok, "missing intermediate segment must fail fast")
-        let recorded = await recorder.calls
-        #expect(recorded.count <= 2,
-                "should abort before clicking the final segment when middle is missing")
-    }
 }
 
 // MARK: - Test helpers
 
-private actor ClickRecorder {
-    var calls: [String] = []
-    var sleeps: [Int] = []
-    func recordClick(_ name: String) { calls.append(name) }
-    func recordSleep(_ ms: Int) { sleeps.append(ms) }
-}
-
-private func makeSelectByPathRuntime(recorder: ClickRecorder, missingAfter: Int? = nil) -> LibraryAccessor.PathRuntime {
-    return LibraryAccessor.PathRuntime(
-        clickByName: { name in
-            await recorder.recordClick(name)
-            if let m = missingAfter, await recorder.calls.count > m {
-                return false   // intermediate node "not found"
-            }
-            return true
-        },
-        sleep: { ms in
-            await recorder.recordSleep(ms)
-        }
-    )
-}

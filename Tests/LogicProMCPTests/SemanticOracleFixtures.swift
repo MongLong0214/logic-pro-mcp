@@ -1076,16 +1076,15 @@ enum SemanticOracleFixtures {
                 """,
             readback: "{}"
         ),
-        // AccessibilityChannel+Library.setTrackInstrument: observed preset == requested.
+        // AccessibilityChannel+PatchBrowser.setTrackInstrument: the track shows the requested patch.
         .tracksSetInstrument: SemanticOracleFixture(
             response: """
                 {"success":true,"verified":true,"state":"A",\
-                "requested":"Deep Sub","requested_patch_name":"Deep Sub",\
-                "requested_category":"Bass","requested_path":"Bass/Deep Sub",\
-                "category":"Bass","preset":"Deep Sub","path":"Bass/Deep Sub",\
-                "target_track_index":1,"target_track_name":"Bass",\
-                "observed":"Deep Sub","observed_patch_name":"Deep Sub",\
-                "verify_source":"library_selected_children","readback_state":"verified"}
+                "operation":"track.set_instrument","requested_path":"Bass/Deep Sub",\
+                "requested_patch_name":"Deep Sub","track":1,"track_name":"Bass",\
+                "write_attempted":true,"select_returned":true,"via":"browser_row",\
+                "observed_patch_name":"Deep Sub","observed_track_name":"Deep Sub",\
+                "verify_source":"track_name","browser_restored":true}
                 """,
             readback: "{}"
         ),

@@ -2282,20 +2282,13 @@ enum SemanticOracleTable {
         ]
     )
 
-    // AccessibilityChannel+Library `setTrackInstrument` → encodeStateA(base +
-    // observed/observed_patch_name + verify_source + readback_state:"verified").
-    // State A is reached ONLY when the Library panel's selected-preset read-back
-    // equals the requested preset (`observed == preset`), so requested==observed
-    // is the load-bearing invariant (base sets requested==preset and
-    // observed_patch_name==observed). verify_source/readback_state are the
-    // hardcoded honest-read markers.
+    // AccessibilityChannel+PatchBrowser `setTrackInstrument`: State A only when the track itself shows the
+    // requested patch, by its new name or by the Setting button of its channel strip.
     static let tracksSetInstrument = SafeMutationOracle.oracle(
         .tracksSetInstrument,
         semantics: [
-            .valueEquals(key: "verify_source", expected: .string("library_selected_children")),
-            .valueEquals(key: "readback_state", expected: .string("verified")),
-            .fieldsEqual(keyA: "requested", keyB: "observed"),
-            .fieldsEqual(keyA: "preset", keyB: "observed_patch_name"),
+            .enumMember(key: "verify_source", allowed: ["track_name", "channel_strip_setting"]),
+            .fieldsEqual(keyA: "requested_patch_name", keyB: "observed_patch_name"),
         ]
     )
 

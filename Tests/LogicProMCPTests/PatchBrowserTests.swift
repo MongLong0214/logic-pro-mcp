@@ -1,0 +1,270 @@
+@preconcurrency import ApplicationServices
+import Foundation
+import Testing
+
+@testable import LogicProMCP
+
+/// set_instrument selects one row of Logic 13's Browser through its element. The track's new name is the proof.
+@Suite("set_instrument loads a patch through the Browser's row")
+struct PatchBrowserTests {
+    /// Logic's Browser as measured on 13.0: AXConfirm filters and leaves a button named like the search text.
+    final class Logic: @unchecked Sendable {
+        let b = FakeAXRuntimeBuilder()
+        let app: AXUIElement, window: AXUIElement, rail: AXUIElement, menuItem: AXUIElement, panel: AXUIElement
+        let toggle: AXUIElement, field: AXUIElement, table: AXUIElement, chip: AXUIElement
+        var shown = false, menuPresses = 0, selections = 0, replaces = true
+        var patches = ["Soft Cinematic", "Sub Bass", "Easy"]
+        var tracks = ["Drums", "Bass"], selected = 1
+        var onSearch: ((Logic) -> Void)?
+        var loads = true, userNamed = false, menuWasOpened = false, strip = ["Studio Grand", "EQ"]
+
+        init() {
+            func e(_ n: Int) -> AXUIElement { b.element(n) }
+            app = b.element(1); window = b.element(2); rail = b.element(3); menuItem = b.element(4); panel = b.element(5)
+            toggle = b.element(6); field = b.element(7); table = b.element(8); chip = b.element(9)
+            let bar = e(10), view = e(11), menu = e(12)
+            b.setAttribute(app, kAXMainWindowAttribute, window); b.setAttribute(app, kAXWindowsAttribute, [window]); b.setAttribute(app, kAXMenuBarAttribute, bar)
+            b.setAttribute(app, kAXFocusedUIElementAttribute, rail); b.setAttribute(window, kAXModalAttribute, false)
+            b.setAttribute(rail, kAXRoleAttribute, kAXListRole); b.setAttribute(rail, kAXIdentifierAttribute, "Track Headers")
+            b.setAttribute(bar, kAXRoleAttribute, kAXMenuBarRole); b.setChildren(bar, [view])
+            b.setAttribute(view, kAXRoleAttribute, kAXMenuBarItemRole); b.setAttribute(view, kAXTitleAttribute, AXLocalePolicy.viewMenuBar.canonical); b.setChildren(view, [menu])
+            b.setAttribute(menu, kAXRoleAttribute, kAXMenuRole); b.setChildren(menu, [menuItem])
+            b.setAttribute(menuItem, kAXRoleAttribute, kAXMenuItemRole); b.setAttribute(menuItem, kAXTitleAttribute, AXLocalePolicy.browserMenuItem.canonical); b.setAttribute(menuItem, kAXEnabledAttribute, true)
+            b.setAttribute(toggle, kAXRoleAttribute, kAXCheckBoxRole); b.setAttribute(toggle, kAXIdentifierAttribute, PatchBrowser.replaceIdentifier); b.setAttribute(toggle, kAXParentAttribute, panel)
+            b.setAttribute(field, kAXRoleAttribute, kAXTextFieldRole); b.setAttribute(field, kAXValueAttribute, "")
+            b.setAttribute(table, kAXRoleAttribute, kAXTableRole); b.setAttribute(chip, kAXRoleAttribute, kAXButtonRole)
+            b.setAttribute(panel, kAXRoleAttribute, kAXGroupRole)
+            draw(filter: nil)
+        }
+        func draw(filter: String?) {
+            b.setAttribute(toggle, kAXValueAttribute, NSNumber(value: replaces ? 1 : 0))
+            if menuWasOpened { b.setAttribute(menuItem, kAXTitleAttribute, (shown ? AXLocalePolicy.hideBrowserMenuItem : AXLocalePolicy.showBrowserMenuItem).canonical) }
+            b.setChildren(window, shown ? [rail, panel] : [rail])
+            b.setChildren(panel, [toggle, field] + (filter == nil ? [] : [chip]) + [table])
+            if let filter { b.setAttribute(chip, kAXDescriptionAttribute, filter) }
+            b.setAttribute(table, kAXRowsAttribute, patches.enumerated().map { i, name in
+                let row = b.element(200 + i * 3), cell = b.element(201 + i * 3), text = b.element(202 + i * 3)
+                b.setAttribute(row, kAXRoleAttribute, kAXRowRole); b.setAttribute(cell, kAXRoleAttribute, kAXCellRole)
+                b.setAttribute(text, kAXRoleAttribute, kAXStaticTextRole); b.setAttribute(text, kAXValueAttribute, name)
+                b.setChildren(row, [cell]); b.setChildren(cell, [text]); return row
+            })
+            drawTracks()
+        }
+        func drawTracks() {
+            b.setChildren(rail, tracks.enumerated().map { i, name in
+                let h = b.element(100 + i)
+                b.setAttribute(h, kAXRoleAttribute, kAXLayoutItemRole); b.setAttribute(h, kAXTitleAttribute, name)
+                b.setAttribute(h, kAXSelectedAttribute, selected == i); b.setChildren(h, []); return h
+            })
+        }
+        var filtered: Bool { AXHelpers.getChildren(panel, runtime: runtime.ax).contains { CFEqual($0, chip) } }
+        var fieldText: String? { AXHelpers.getAttribute(field, kAXValueAttribute, runtime: runtime.ax) }
+        var runtime: AXLogicProElements.Runtime {
+            b.makeLogicRuntime(appElement: app, setAttributeHandler: { [self] element, attribute, value in
+                if attribute == kAXSelectedAttribute as String, let i = patches.indices.first(where: { CFEqual(element, b.element(200 + $0 * 3)) }) {
+                    selections += 1
+                    if loads { strip[0] = patches[i]; if !userNamed { tracks[selected] = patches[i] }; drawTracks() }
+                    return true
+                }
+                b.setAttribute(element, attribute, value); return true
+            }, performActionHandler: { [self] element, action in
+                if CFEqual(element, menuItem) { menuPresses += 1; shown.toggle(); draw(filter: nil) }
+                if CFEqual(element, field), action == "AXConfirm" { let text = fieldText; b.setAttribute(field, kAXValueAttribute, ""); draw(filter: text); onSearch?(self) }
+                if CFEqual(element, chip) { draw(filter: nil) }
+                return true
+            })
+        }
+        func load(_ path: String = "Bass/Sub Bass", index: Int = 1, name: String = "Bass", disk: [String] = ["Bass/Sub Bass"], instrument: Bool? = true) async -> [String: Any] {
+            let result = await AccessibilityChannel.setTrackInstrument(
+                params: ["index": String(index), "path": path, "name": name], library: { PatchBrowserTests.library(disk) },
+                runtime: runtime, instrument: { _ in instrument }, stripButtons: { [self] in $0 == tracks[selected] ? strip : nil }, seconds: 0.1)
+            return sharedJSONObject(result.message) ?? [:]
+        }
+    }
+
+    static func library(_ paths: [String]) -> LibraryRoot {
+        let folders = Dictionary(grouping: paths) { String($0.split(separator: "/")[0]) }
+        let children = folders.keys.sorted().map { folder in
+            LibraryNode(name: folder, path: folder, kind: .folder, children: folders[folder]!.map {
+                LibraryNode(name: String($0.split(separator: "/").last!), path: $0, kind: .leaf, children: [])
+            })
+        }
+        return LibraryRoot(generatedAt: "", scanDurationMs: 0, measuredSettleDelayMs: 0, selectionRestored: false, truncatedBranches: 0, probeTimeouts: 0,
+                           cycleCount: 0, nodeCount: 0, leafCount: paths.count, folderCount: folders.count,
+                           root: LibraryNode(name: "(library-root)", path: "", kind: .folder, children: children), categories: [], presetsByCategory: [:])
+    }
+
+    /// Before: the server looked for View > Show Library and an AXBrowser, which 13.0 does not have, and then clicked at screen points.
+    @Test func theRowIsSelectedOnceAndTheBrowserIsLeftAsItWas() async throws {
+        let logic = Logic()
+        let answer = await logic.load()
+        #expect(answer["state"] as? String == "A")
+        #expect(answer["observed_patch_name"] as? String == "Sub Bass")
+        let restored = try #require(answer["browser_restored"] as? Bool)
+        #expect(restored)
+        #expect(logic.selections == 1 && logic.menuPresses == 2 && !logic.shown && !logic.filtered)
+    }
+
+    /// Once the user has opened the View menu, Logic titles the item Show Browser or Hide Browser.
+    @Test func theBrowserOpensAndClosesAfterItsMenuWasOpened() async {
+        let logic = Logic(); logic.menuWasOpened = true; logic.draw(filter: nil)
+        #expect(await logic.load()["state"] as? String == "A")
+        #expect(logic.menuPresses == 2 && !logic.shown)
+    }
+
+    @Test func anOpenBrowserStaysOpenAndKeepsTheTypedText() async throws {
+        let logic = Logic(); logic.shown = true; logic.draw(filter: nil); logic.b.setAttribute(logic.field, kAXValueAttribute, "warm pad")
+        let answer = await logic.load()
+        let restored = try #require(answer["browser_restored"] as? Bool)
+        #expect(restored)
+        #expect(logic.shown && logic.menuPresses == 0 && logic.fieldText == "warm pad" && !logic.filtered)
+    }
+
+    /// Off means that Logic loads nothing on selection. The switch is the user's and is not touched.
+    @Test func replaceOnSelectionOffIsRefusedAndNotSwitched() async {
+        let logic = Logic(); logic.replaces = false
+        #expect(await logic.load()["error"] as? String == "unsupported_state")
+        #expect(logic.selections == 0 && !logic.shown)
+        #expect(AXHelpers.getAttribute(logic.toggle, kAXValueAttribute, runtime: logic.runtime.ax) == NSNumber(value: 0))
+    }
+
+    @Test func aNameThatSeveralPatchesShareIsRefusedWithItsNumber() async {
+        let onDisk = Logic()
+        let first = await onDisk.load(disk: ["Bass/Sub Bass", "Synthesizer/Sub Bass"])
+        #expect(first["error"] as? String == "ambiguous_target_name" && first["patches_with_this_name"] as? Int == 2)
+        #expect(onDisk.menuPresses == 0)
+        let inBrowser = Logic(); inBrowser.patches = ["Sub Bass", "Sub Bass"]
+        let second = await inBrowser.load()
+        #expect(second["error"] as? String == "ambiguous_target_name" && second["patches_with_this_name"] as? Int == 2)
+        #expect(inBrowser.selections == 0 && !inBrowser.shown)
+    }
+
+    /// Measured: 'Kick - Neo Soul' stood at row 471 of its own search.
+    @Test func anExactNameFarDownTheHitsIsFound() async {
+        let logic = Logic(); logic.patches = (0..<150).map { "Other \($0)" } + ["Sub Bass"]
+        #expect(await logic.load()["state"] as? String == "A")
+        #expect(logic.selections == 1)
+    }
+
+    @Test func onlyTheExactNameCounts() async {
+        let logic = Logic(); logic.patches = ["Sub Bass 2", "sub bass"]
+        #expect(await logic.load()["error"] as? String == "element_not_found")
+        #expect(logic.selections == 0 && !logic.shown)
+    }
+
+    @Test func aPathThatIsNotOnDiskTouchesNothing() async {
+        let logic = Logic()
+        #expect(await logic.load("Bass/Nothing")["error"] as? String == "path_not_in_library")
+        #expect(logic.menuPresses == 0 && logic.selections == 0)
+    }
+
+    @Test(arguments: [(false, "unsupported_track_type"), (nil, "readback_unavailable")] as [(Bool?, String)])
+    func onlyAReadInstrumentTrackIsATarget(_ reading: Bool?, _ error: String) async {
+        let logic = Logic()
+        #expect(await logic.load(instrument: reading)["error"] as? String == error)
+        #expect(logic.menuPresses == 0 && logic.selections == 0)
+    }
+
+    /// Logic loads the patch on whatever is selected at that moment.
+    @Test func aSelectionThatMovesWhileTheBrowserIsReadLoadsNothing() async {
+        let logic = Logic(); logic.onSearch = { $0.selected = 0; $0.drawTracks() }
+        #expect(await logic.load()["error"] as? String == "target_identity_mismatch")
+        #expect(logic.selections == 0 && logic.tracks == ["Drums", "Bass"] && !logic.shown)
+    }
+
+    @Test func anotherTrackSelectedOrRenamedIsRefusedBeforeTheBrowserOpens() async {
+        let logic = Logic(); logic.selected = 0; logic.drawTracks()
+        #expect(await logic.load()["error"] as? String == "selection_not_exclusive")
+        let renamed = Logic()
+        #expect(await renamed.load(name: "Lead")["state"] as? String == "C")
+        #expect(logic.menuPresses == 0 && renamed.menuPresses == 0)
+    }
+
+    @Test func aPatchThatDoesNotShowUpOnTheTrackIsNotConfirmed() async throws {
+        let logic = Logic(); logic.loads = false
+        let answer = await logic.load()
+        #expect(answer["state"] as? String == "B" && answer["reason"] as? String == "readback_mismatch")
+        let retry = try #require(answer["safe_to_retry"] as? Bool)
+        #expect(!retry)
+        #expect(logic.selections == 1)
+    }
+
+    /// Logic keeps a name the user gave the track. The strip's Setting button then shows the patch.
+    @Test(arguments: ["Bass", "Sub Bass"])
+    func aTrackTheUserNamedIsProvedByItsChannelStrip(_ name: String) async {
+        let logic = Logic(); logic.userNamed = true; logic.tracks = ["Drums", name]; logic.drawTracks()
+        let answer = await logic.load(name: name)
+        #expect(answer["state"] as? String == "A" && answer["verify_source"] as? String == "channel_strip_setting")
+        #expect(answer["observed_track_name"] as? String == name && answer["observed_patch_name"] as? String == "Sub Bass")
+    }
+
+    /// Nothing on the track changes when the patch was there before, so nothing proves a load.
+    @Test func aPatchThatWasAlreadyOnTheTrackIsNotConfirmed() async {
+        let logic = Logic(); logic.tracks = ["Drums", "Sub Bass"]; logic.strip[0] = "Sub Bass"; logic.drawTracks()
+        let answer = await logic.load(name: "Sub Bass")
+        #expect(answer["state"] as? String == "B" && answer["reason"] as? String == "noop_unobservable")
+        #expect(logic.selections == 1)
+    }
+}
+
+/// Logic's Browser puts a table of thousands of rows into the main window. Measured on 13.0: with it open, one
+/// mute took 21 to 25 s, nearly all of it in the search for the track rail, which read every row and cell.
+@Suite("Searches for a part of the main window do not read the Browser's rows")
+struct OpenBrowserWindowSearchTests {
+    private final class Reads: @unchecked Sendable { var rows = 0 }
+
+    @Test func theRailTheTracksTheMixerTheTransportAndTheZoomAreSearchedOutsideTheTable() throws {
+        let b = FakeAXRuntimeBuilder(), reads = Reads()
+        let app = b.element(1), window = b.element(2), panel = b.element(3), table = b.element(4), rail = b.element(5), header = b.element(6), content = b.element(7)
+        b.setAttribute(app, kAXMainWindowAttribute, window); b.setAttribute(app, kAXWindowsAttribute, [window])
+        for (e, role) in [(panel, kAXGroupRole), (table, kAXTableRole), (rail, kAXGroupRole), (header, kAXLayoutItemRole), (content, kAXGroupRole)] { b.setAttribute(e, kAXRoleAttribute, role) }
+        b.setAttribute(rail, kAXSelectedChildrenAttribute, [header]); b.setChildren(rail, [header])
+        b.setAttribute(content, kAXDescriptionAttribute, AXLocalePolicy.trackContentExplicit.canonical)
+        let rows = (0..<50).map { b.element(100 + $0) }
+        for row in rows { b.setAttribute(row, kAXRoleAttribute, kAXRowRole) }
+        b.setChildren(window, [panel, rail, content]); b.setChildren(panel, [table]); b.setChildren(table, rows)
+        let isRow: @Sendable (AXUIElement) -> Bool = { e in rows.contains { CFEqual($0, e) } }
+        let runtime = b.makeLogicRuntime(
+            appElement: app,
+            attributeValueHandler: { e, _ in if isRow(e) { reads.rows += 1 }; return nil },
+            childrenHandler: { e in if isRow(e) { reads.rows += 1 }; return nil },
+            setAttributeHandler: nil, performActionHandler: nil)
+
+        let found = try #require(AXLogicProElements.getTrackHeaders(runtime: runtime))
+        #expect(CFEqual(found, rail))
+        let tracks = try AccessibilityChannel.trackContent(in: window, runtime: runtime).get()
+        #expect(CFEqual(tracks, content))
+        guard case .read(let shared) = AXLogicProElements.allTrackHeadersRead(in: window, runtime: runtime),
+              case .read(let verified) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime) else {
+            Issue.record("the headers did not read"); return
+        }
+        #expect(shared.count == 1 && verified.count == 1)
+        _ = AXLogicProElements.getMixerArea(runtime: runtime)
+        _ = AXLogicProElements.getTransportBar(runtime: runtime)
+        _ = AXLogicProElements.getArrangementArea(runtime: runtime)
+        _ = AXLogicProElements.findHorizontalZoomSlider(runtime: runtime)
+        #expect(reads.rows == 0)
+
+        // A search that wants what is in the table still gets it.
+        #expect(AXHelpers.findAllDescendants(of: window, role: kAXRowRole, runtime: runtime.ax).count == rows.count)
+        #expect(AXHelpers.findAllDescendants(of: window, role: kAXTableRole, outsideContentTables: true, runtime: runtime.ax).count == 1)
+    }
+
+    /// After a rename Logic 13 keeps the old name in the strip's description until it rebuilds the strip.
+    @Test func theInspectorStripIsFoundByItsNameField() {
+        let b = FakeAXRuntimeBuilder()
+        let app = b.element(1), window = b.element(2), strip = b.element(3), name = b.element(4), slot = b.element(5), setting = b.element(6)
+        b.setAttribute(app, kAXMainWindowAttribute, window); b.setAttribute(app, kAXWindowsAttribute, [window])
+        b.setAttribute(strip, kAXRoleAttribute, kAXLayoutItemRole); b.setAttribute(strip, kAXDescriptionAttribute, "Imported take")
+        b.setAttribute(strip, kAXHelpAttribute, AXLocalePolicy.inspectorChannelStripHelpPrefix.canonical + ". ")
+        b.setAttribute(name, kAXRoleAttribute, kAXTextFieldRole); b.setAttribute(name, kAXDescriptionAttribute, AXLocalePolicy.mixerStripNameField.canonical)
+        b.setAttribute(name, kAXValueAttribute, "피아노 Übung")
+        b.setAttribute(slot, kAXRoleAttribute, kAXButtonRole); b.setAttribute(slot, kAXHelpAttribute, AXLocalePolicy.midiEffectSlotHelpKeyword.canonical + ". ")
+        b.setAttribute(setting, kAXRoleAttribute, kAXButtonRole); b.setAttribute(setting, kAXDescriptionAttribute, "Vintage Upright")
+        b.setChildren(window, [strip]); b.setChildren(strip, [name, slot, setting])
+        let runtime = b.makeLogicRuntime(appElement: app)
+        #expect(AXLogicProElements.inspectorStripReading(expectedName: "피아노 Übung", runtime: runtime) == .instrumentFamily)
+        #expect(AXLogicProElements.inspectorStripButtons(expectedName: "피아노 Übung", runtime: runtime) == ["Vintage Upright"])
+        #expect(AXLogicProElements.inspectorStripButtons(expectedName: "Imported take", runtime: runtime) == nil)
+    }
+}

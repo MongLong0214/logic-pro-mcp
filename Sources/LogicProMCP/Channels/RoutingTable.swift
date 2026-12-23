@@ -121,7 +121,7 @@ extension ChannelRouter {
         "track.set_color":            [.accessibility],
         "track.set_automation":       [.mcu],  // §4.3.1 new command
         "track.create_stack":         [.midiKeyCommands, .cgEvent],
-        "track.set_instrument":       [.accessibility],  // Library panel via AX + CGEvent
+        "track.set_instrument":       [.accessibility],  // Browser row through its element, no click
         "library.list":               [.accessibility],
         "library.scan_all":           [.accessibility],
         "library.resolve_path":       [.accessibility],

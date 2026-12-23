@@ -1185,7 +1185,7 @@ enum AXLogicProElements {
         runtime: AXHelpers.Runtime
     ) -> Bool {
         let groups = AXHelpers.findAllDescendants(
-            of: window, role: kAXGroupRole, maxDepth: 8, runtime: runtime
+            of: window, role: kAXGroupRole, maxDepth: 8, outsideContentTables: true, runtime: runtime
         )
         return groups.contains { group in
             isTrackHeadersGroup(group, runtime: runtime)
@@ -1243,12 +1243,12 @@ enum AXLogicProElements {
     static func getArrangementArea(runtime: Runtime = .production) -> AXUIElement? {
         guard let window = mainWindow(runtime: runtime) else { return nil }
         if let area = AXHelpers.findDescendant(
-            of: window, role: kAXGroupRole, identifier: "Arrangement", runtime: runtime.ax
+            of: window, role: kAXGroupRole, identifier: "Arrangement", outsideContentTables: true, runtime: runtime.ax
         ) {
             return area
         }
         return AXHelpers.findDescendant(
-            of: window, role: kAXScrollAreaRole, identifier: "Arrangement", runtime: runtime.ax
+            of: window, role: kAXScrollAreaRole, identifier: "Arrangement", outsideContentTables: true, runtime: runtime.ax
         )
     }
 
@@ -1287,8 +1287,8 @@ enum AXLogicProElements {
         in element: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> Set<String> {
-        let controls = AXHelpers.findAllDescendants(of: element, role: kAXButtonRole, maxDepth: 4, runtime: runtime)
-            + AXHelpers.findAllDescendants(of: element, role: kAXCheckBoxRole, maxDepth: 4, runtime: runtime)
+        let controls = AXHelpers.findAllDescendants(of: element, role: kAXButtonRole, maxDepth: 4, outsideContentTables: true, runtime: runtime)
+            + AXHelpers.findAllDescendants(of: element, role: kAXCheckBoxRole, maxDepth: 4, outsideContentTables: true, runtime: runtime)
         return controls.reduce(into: Set<String>()) { hits, control in
 
             let label = (
@@ -1354,7 +1354,7 @@ enum AXLogicProElements {
         }
 
         // Reuse the reader's slider authorities and preserve the legacy position/BPM hints.
-        let sliderHits = AXHelpers.findAllDescendants(of: element, role: kAXSliderRole, maxDepth: 4, runtime: runtime).contains { slider in
+        let sliderHits = AXHelpers.findAllDescendants(of: element, role: kAXSliderRole, maxDepth: 4, outsideContentTables: true, runtime: runtime).contains { slider in
             let description = AXHelpers.getDescription(slider, runtime: runtime)?.lowercased() ?? ""
             return AXLocalePolicy.tempoSliderLabel.containsAny(in: description)
                 || AXLocalePolicy.playheadPositionFieldLabel.containsAny(in: description)
@@ -1364,7 +1364,7 @@ enum AXLogicProElements {
 
         let textRoles = [kAXStaticTextRole, kAXTextFieldRole]
         let textHits = textRoles.flatMap {
-            AXHelpers.findAllDescendants(of: element, role: $0, maxDepth: 4, runtime: runtime)
+            AXHelpers.findAllDescendants(of: element, role: $0, maxDepth: 4, outsideContentTables: true, runtime: runtime)
         }.contains { text in
             let description = AXHelpers.getDescription(text, runtime: runtime)?.lowercased() ?? ""
             let value = (AXValueExtractors.extractTextValue(text, runtime: runtime) ?? "").lowercased()

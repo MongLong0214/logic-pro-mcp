@@ -2023,7 +2023,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
 
 @Test func testTrackDispatcherLibraryCommandsAndPluginScanRouteCorrectly() async {
     let router = ChannelRouter()
-    let ax = MockChannel(id: .accessibility)
+    let ax = MockChannel(id: .accessibility, successEnvelope: HonestContract.encodeStateA(extras: [:]))
     await router.register(ax)
     let cache = StateCache()
 
@@ -2096,8 +2096,10 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
 
     let ops = await ax.executedOps
     expectExecutedOps(ops, equals: [
-        ("track.set_instrument", ["index": "2", "path": "Bass/Sub Bass"]),
-        ("track.set_instrument", ["index": "1", "category": "Bass", "preset": "Sub Bass"]),
+        ("track.select", ["index": "2"]),
+        ("track.set_instrument", ["index": "2", "path": "Bass/Sub Bass", "name": "Bass Path"]),
+        ("track.select", ["index": "1"]),
+        ("track.set_instrument", ["index": "1", "category": "Bass", "preset": "Sub Bass", "name": "Bass Legacy"]),
         ("library.resolve_path", ["path": "Bass/Sub Bass"]),
         ("library.list", [:]),
         ("library.scan_all", [:]),
@@ -2105,51 +2107,19 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     ])
 }
 
-@Test func testTrackDispatcherScanLibraryForwardsModeParam() async {
-    // v3.0.7 regression: dispatcher dropped `mode` on the floor, making
-    // {mode:"disk"} fell back to the default scanner. Lock the forward path.
+/// Before: modes ax and both clicked through the Library and loaded patches on the selected track.
+@Test func testTrackDispatcherScanLibraryReadsTheDiskOnly() async throws {
     let router = ChannelRouter()
     let ax = MockChannel(id: .accessibility)
     await router.register(ax)
     let cache = StateCache()
-
-    let diskResult = await TrackDispatcher.handle(
-        command: "scan_library",
-        params: ["mode": .string("disk")],
-        router: router,
-        cache: cache
-    )
-    let bothResult = await TrackDispatcher.handle(
-        command: "scan_library",
-        params: ["mode": .string("both")],
-        router: router,
-        cache: cache
-    )
-    let mixedCaseResult = await TrackDispatcher.handle(
-        command: "scan_library",
-        params: ["mode": .string("AX")],
-        router: router,
-        cache: cache
-    )
-    let defaultResult = await TrackDispatcher.handle(
-        command: "scan_library",
-        params: [:],
-        router: router,
-        cache: cache
-    )
-
-    #expect(!diskResult.isError!)
-    #expect(!bothResult.isError!)
-    #expect(!mixedCaseResult.isError!)
-    #expect(!defaultResult.isError!)
-
+    for (mode, allowed) in [("disk", true), ("Disk", true), ("ax", false), ("both", false), ("legacy", false)] {
+        let result = await TrackDispatcher.handle(command: "scan_library", params: ["mode": .string(mode)], router: router, cache: cache)
+        let isError = try #require(result.isError as Bool?)
+        #expect(isError != allowed, "\(mode)")
+    }
     let ops = await ax.executedOps
-    expectExecutedOps(ops, equals: [
-        ("library.scan_all", ["mode": "disk"]),
-        ("library.scan_all", ["mode": "both"]),
-        ("library.scan_all", ["mode": "ax"]),
-        ("library.scan_all", [:]),
-    ])
+    expectExecutedOps(ops, equals: [("library.scan_all", [:]), ("library.scan_all", [:])])
 }
 
 @Test func testTrackDispatcherSelectByIndexAndName() async {

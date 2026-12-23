@@ -424,7 +424,8 @@ enum TargetRefResolver {
                 .ambiguousTargetName,
                 hint: "'\(expected)' names more than one live track, so the target could not be "
                     + "identified and this MCP request terminated without a write or a "
-                    + "human-intervention request.",
+                    + "human-intervention request. Give one of them another name with "
+                    + "logic_tracks.rename and its index, then read logic://tracks again for a new reference.",
                 extras: extras
             )
         }

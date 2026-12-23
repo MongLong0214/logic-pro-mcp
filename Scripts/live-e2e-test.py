@@ -1805,11 +1805,8 @@ def main():
 
     # #222 — deterministic apply contract / no panel-state drift. An invalid
     # path loads NOTHING (non-destructive), so we can fire it twice: both must
-    # return the SAME deterministic State C error (never cascade into a
-    # `library_panel_unavailable` inherited from the first attempt), the
-    # nav-failure path must report the panel left open
-    # (`panel_open_after_failure`), and a library read between the two attempts
-    # must still succeed (panel not wedged).
+    # return the SAME deterministic State C error, and a library read between the
+    # two attempts must still succeed.
     invalid_path = "ZZZNoSuchCategory/ZZZNoSuchPreset"
     # PRD-007 index binding: set_instrument is `.corroborated`. The binding gate
     # runs AFTER request-shape validation but BEFORE the (invalid-)path load, so
@@ -1829,10 +1826,6 @@ def main():
       lambda _: d2.get("success") is False and d2.get("error") == d1.get("error"))
     T("library read still works between failed set_instrument attempts (#222)", "ok",
       lambda _: mid_ok)
-    if d1.get("precondition") == "library_nav_failed":
-        T("set_instrument nav-failure leaves the Library panel open (#222)", "ok",
-          lambda _: d1.get("panel_open_after_failure") is True
-          and d2.get("panel_open_after_failure") is True)
 
     probe_category = None
     probe_preset = None
@@ -1879,7 +1872,7 @@ def main():
             client,
             "logic_tracks",
             "set_instrument",
-            {"index": 0, "category": probe_category, "preset": probe_preset},
+            {"index": 0, "category": probe_category, "preset": probe_preset, **corro},
         )
         set_instrument_text = tool_text(r)
         set_instrument_json = safe_json(set_instrument_text)
@@ -1892,32 +1885,17 @@ def main():
                     (
                         set_instrument_json.get("success") is True
                         and set_instrument_json.get("requested_patch_name") == probe_preset
-                        and set_instrument_json.get("requested_category") == probe_category
-                        and set_instrument_json.get("target_track_index") == 0
-                        and "target_track_selection_verified" in set_instrument_json
+                        and set_instrument_json.get("track") == 0
                         and "observed_patch_name" in set_instrument_json
-                        and "readback_state" in set_instrument_json
+                        and "browser_restored" in set_instrument_json
                     )
                     or (
                         set_instrument_json.get("success") is False
-                        and set_instrument_json.get("error") in {
-                            "track_selection_failed",
-                            "ax_write_failed",
-                            "element_not_found",
-                            "permission_denied",
-                            "readback_unavailable",
-                            "readback_mismatch",
-                            "folder_not_preset",
-                            "path_not_in_library",
-                            "unsupported_track_type",
-                        }
-                        and set_instrument_json.get("requested_patch_name") == probe_preset
-                        and set_instrument_json.get("requested_category") == probe_category
-                        and set_instrument_json.get("target_track_index") == 0
+                        and isinstance(set_instrument_json.get("error"), str)
+                        and set_instrument_json.get("operation") == "track.set_instrument"
                     )
                 )
-            ) or "Library panel not found" in set_instrument_text
-              or "Accessibility not trusted" in set_instrument_text
+            ) or "Accessibility not trusted" in set_instrument_text
               or "Event-post permission required" in set_instrument_text
               or "No document open" in set_instrument_text,
         )

@@ -7421,7 +7421,7 @@ extension AccessibilityChannel {
         // Prefer a window that actually holds a mixer area; else the main window.
         for window in windows {
             if AXHelpers.findDescendant(
-                of: window, role: kAXGroupRole as String, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, maxDepth: 6, runtime: runtime.ax
+                of: window, role: kAXGroupRole as String, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, maxDepth: 6, outsideContentTables: true, runtime: runtime.ax
             ) != nil {
                 return AXHelpers.performAction(window, kAXRaiseAction as String, runtime: runtime.ax)
             }
@@ -7545,7 +7545,7 @@ extension AccessibilityChannel {
             app, kAXWindowsAttribute as String, runtime: .production
         ) ?? []
         for window in windows where AXHelpers.findDescendant(
-            of: window, role: kAXGroupRole as String, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, maxDepth: 6, runtime: .production
+            of: window, role: kAXGroupRole as String, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, maxDepth: 6, outsideContentTables: true, runtime: .production
         ) != nil {
             _ = AXHelpers.setAttribute(window, kAXMainAttribute as String, true as CFTypeRef, runtime: .production)
             _ = AXHelpers.setAttribute(window, kAXFocusedAttribute as String, true as CFTypeRef, runtime: .production)

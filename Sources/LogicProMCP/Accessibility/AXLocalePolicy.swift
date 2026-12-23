@@ -2654,6 +2654,31 @@ enum AXLocalePolicy {
         "Cel"       // Dutch
     ]
 
+    /// View > Browser, the panel that holds the patches since Logic 13.
+    static let browserMenuItem = LabelSet(
+        canonical: "Browser",
+        variants: ["브라우저", "ブラウザ", "Übersicht", "Explorador", "Navigateur", "Navegador", "浏览器", "瀏覽器"],
+        rationale: "View menu leaf that shows and hides the Browser. ko pressed on Logic 13.0 (7801), 2026-12-23.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Browser#value"
+    )
+
+    /// The same item once Logic has validated its menu, for example after the user opened View: the title then
+    /// says what the press will do. Neither direction is trusted; whether the panel is open is read on the panel.
+    static let showBrowserMenuItem = LabelSet(
+        canonical: "Show Browser",
+        variants: ["브라우저 보기", "ブラウザを表示", "Übersicht einblenden", "Mostrar explorador", "Afficher le navigateur",
+                   "Mostra browser", "Mostrar Navegador", "显示浏览器", "顯示瀏覽器"],
+        rationale: "View > Browser after the menu was opened once, the panel closed. Apple's own row, beside Show Mixer's.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMobileGeneralUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Show%20Browser#value"
+    )
+    static let hideBrowserMenuItem = LabelSet(
+        canonical: "Hide Browser",
+        variants: ["브라우저 가리기", "ブラウザを非表示", "Übersicht ausblenden", "Ocultar explorador", "Masquer le navigateur",
+                   "Nascondi browser", "Ocultar Navegador", "隐藏浏览器", "隱藏瀏覽器"],
+        rationale: "View > Browser after the menu was opened once, the panel open. Apple's own row, beside Hide Mixer's.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMobileGeneralUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Hide%20Browser#value"
+    )
+
     /// Live Library panel/browser identifier (LibraryAccessor). Preserves the
     /// original `desc == "라이브러리" || desc.lowercased() == "library"` locator
     /// (round-1 #7): a whole-string, case-insensitive, DIACRITIC-SENSITIVE match
@@ -4318,6 +4343,9 @@ enum AXLocalePolicy {
         automationModeOff,
         settingPopupValue,
         markerContainerKeywords,
+        browserMenuItem,
+        showBrowserMenuItem,
+        hideBrowserMenuItem,
         showLibraryMenuItem,
         libraryPanelLabel,
         transportContainerMetadata,
