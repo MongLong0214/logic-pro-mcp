@@ -193,7 +193,9 @@ struct MutationSagaTests {
         switch operationID {
         case .tracksRename:
             valueParameter = "name"
-        case .mixerSetVolume, .mixerSetPan:
+        case .mixerSetVolume:
+            valueParameter = "level_db"
+        case .mixerSetPan:
             valueParameter = "value"
         case .tracksMute, .tracksSolo, .tracksArm:
             valueParameter = "enabled"
@@ -324,7 +326,7 @@ struct MutationSagaTests {
             SagaPlan(
                 steps: [
                     step(.tracksRename, target: valid, value: .string("After")),
-                    step(.mixerSetVolume, target: stale, value: .double(0.8)),
+                    step(.mixerSetVolume, target: stale, value: .string("-2.0")),
                 ],
                 idempotencyKey: "stale-plan"
             ),
@@ -361,7 +363,7 @@ struct MutationSagaTests {
         let renameTarget = await bind(registry, index: 0, name: "Bass")
         let volumeTarget = await bind(registry, index: 1, name: "Keys")
         let executor = MockSagaExecutor(
-            states: [renameTarget: .string("Bass"), volumeTarget: .double(0.25)],
+            states: [renameTarget: .string("Bass"), volumeTarget: .string("-12.0")],
             behaviors: [.applyStateA, .applyStateA]
         )
         let saga = MutationSaga(targetRegistry: registry, enabled: true, routeAvailable: { _ in true })
@@ -369,7 +371,7 @@ struct MutationSagaTests {
             SagaPlan(
                 steps: [
                     step(.tracksRename, target: renameTarget, value: .string("Sub Bass")),
-                    step(.mixerSetVolume, target: volumeTarget, value: .double(0.75)),
+                    step(.mixerSetVolume, target: volumeTarget, value: .string("-3.0")),
                 ],
                 idempotencyKey: "two-step-success"
             ),
@@ -393,7 +395,7 @@ struct MutationSagaTests {
         let renameRecord = try #require(outcome.journal.first)
         let volumeRecord = try #require(outcome.journal.last)
         #expect(renameRecord.inverseOperation?.params["name"] == .string("Bass"))
-        #expect(volumeRecord.inverseOperation?.params["value"] == .double(0.25))
+        #expect(volumeRecord.inverseOperation?.params["level_db"] == .string("-12.0"))
     }
 
     @Test
@@ -405,7 +407,7 @@ struct MutationSagaTests {
         let executor = MockSagaExecutor(
             states: [
                 renameTarget: .string("Lead"),
-                volumeTarget: .double(0.2),
+                volumeTarget: .string("-14.0"),
                 panTarget: .double(0),
             ],
             behaviors: [.applyStateA, .applyStateA, .failBeforeWrite, .applyStateA, .applyStateA]
@@ -415,7 +417,7 @@ struct MutationSagaTests {
             SagaPlan(
                 steps: [
                     step(.tracksRename, target: renameTarget, value: .string("Lead Vox")),
-                    step(.mixerSetVolume, target: volumeTarget, value: .double(0.9)),
+                    step(.mixerSetVolume, target: volumeTarget, value: .string("-1.0")),
                     step(.mixerSetPan, target: panTarget, value: .double(-0.5)),
                 ],
                 idempotencyKey: "reverse-compensation"
@@ -429,7 +431,7 @@ struct MutationSagaTests {
             .tracksRename, .mixerSetVolume, .mixerSetPan, .mixerSetVolume, .tracksRename,
         ])
         #expect(await executor.state(for: renameTarget) == .string("Lead"))
-        #expect(await executor.state(for: volumeTarget) == .double(0.2))
+        #expect(await executor.state(for: volumeTarget) == .string("-14.0"))
         #expect(outcome.journal[0].compensationEvidence?.disposition == .verified)
         #expect(outcome.journal[1].compensationEvidence?.disposition == .verified)
         #expect(outcome.journal[2].compensationEvidence?.disposition == .notNeeded)
@@ -441,13 +443,13 @@ struct MutationSagaTests {
     func compensationRefusesMissingOwnedAfterState() async throws {
         let registry = TargetRegistry()
         let target = await bind(registry, index: 0, name: "Bass")
-        let base = MockSagaExecutor(states: [target: .double(0.25)],
+        let base = MockSagaExecutor(states: [target: .string("-12.0")],
                                     behaviors: [.applyStateA, .applyStateA])
         let executor = CompensationReadProbeExecutor(base: base, unavailableRead: 2)
         let cancellation = StepBoundaryCancellationProbe()
         let outcome = await MutationSaga(targetRegistry: registry, enabled: true,
                                          routeAvailable: { _ in true }).execute(
-            SagaPlan(steps: [step(.mixerSetVolume, target: target, value: .double(0.75))],
+            SagaPlan(steps: [step(.mixerSetVolume, target: target, value: .string("-3.0"))],
                      idempotencyKey: "compensation-missing-owned-after"),
             executor: executor,
             cancellationRequested: { await cancellation.shouldCancel() })
@@ -457,16 +459,16 @@ struct MutationSagaTests {
         #expect(first.writeBoundaryCrossed)
         #expect(first.verificationEvidence?.disposition == .applied)
         #expect(first.verificationEvidence?.readback == nil)
-        #expect(first.verificationEvidence?.comparison?.desired == .double(0.75))
+        #expect(first.verificationEvidence?.comparison?.desired == .string("-3.0"))
         let observations = await executor.observations()
-        let expected: [Value?] = [.double(0.25), nil, .double(0.75)]
+        let expected: [Value?] = [.string("-12.0"), nil, .string("-3.0")]
         #expect(observations.map { $0?.value } == expected)
         #expect(await base.runCount() == 1)
-        #expect(await base.state(for: target) == .double(0.75))
+        #expect(await base.state(for: target) == .string("-3.0"))
         let compensation = try #require(first.compensationEvidence)
         #expect(compensation.disposition == .uncertain)
         #expect(compensation.executionResult == nil)
-        #expect(compensation.readback?.value == .double(0.75))
+        #expect(compensation.readback?.value == .string("-3.0"))
         #expect(compensation.comparison?.desired == nil)
         #expect(outcome.state == .rollbackUncertain)
         #expect(!outcome.complete)
@@ -476,7 +478,7 @@ struct MutationSagaTests {
     func compensationDeadlineExpiresDuringCurrentRead() async throws {
         let registry = TargetRegistry()
         let target = await bind(registry, index: 0, name: "Bass")
-        let base = MockSagaExecutor(states: [target: .double(0.25)],
+        let base = MockSagaExecutor(states: [target: .string("-12.0")],
                                     behaviors: [.applyStateA, .applyStateA])
         let deadline = DeadlineFlipProbe(flipAfter: 1)
         let executor = CompensationReadProbeExecutor(base: base, afterRead: { ordinal in
@@ -486,7 +488,7 @@ struct MutationSagaTests {
         let cancellation = StepBoundaryCancellationProbe()
         let outcome = await MutationSaga(targetRegistry: registry, enabled: true,
                                          routeAvailable: { _ in true }).execute(
-            SagaPlan(steps: [step(.mixerSetVolume, target: target, value: .double(0.75))],
+            SagaPlan(steps: [step(.mixerSetVolume, target: target, value: .string("-3.0"))],
                      idempotencyKey: "compensation-deadline-during-current-read"),
             executor: executor,
             cancellationRequested: { await cancellation.shouldCancel() },
@@ -494,12 +496,12 @@ struct MutationSagaTests {
 
         let first = try #require(outcome.journal.first)
         #expect(first.verificationEvidence?.disposition == .applied)
-        #expect(first.verificationEvidence?.readback?.value == .double(0.75))
+        #expect(first.verificationEvidence?.readback?.value == .string("-3.0"))
         let observations = await executor.observations()
-        let expected: [Value?] = [.double(0.25), .double(0.75), .double(0.75)]
+        let expected: [Value?] = [.string("-12.0"), .string("-3.0"), .string("-3.0")]
         #expect(observations.map { $0?.value } == expected)
         #expect(await base.runCount() == 1)
-        #expect(await base.state(for: target) == .double(0.75))
+        #expect(await base.state(for: target) == .string("-3.0"))
         #expect(deadline.reached())
         let compensation = try #require(first.compensationEvidence)
         #expect(compensation.disposition == .uncertain)
@@ -603,7 +605,7 @@ struct MutationSagaTests {
         let renameTarget = await bind(registry, index: 0, name: "Bass")
         let volumeTarget = await bind(registry, index: 1, name: "Keys")
         let executor = MockSagaExecutor(
-            states: [renameTarget: .string("Bass"), volumeTarget: .double(0.25)],
+            states: [renameTarget: .string("Bass"), volumeTarget: .string("-12.0")],
             behaviors: [.applyStateA, .applyStateA]
         )
         // Flips true on the 3rd checkpoint — the post-applied check after step 0's
@@ -617,7 +619,7 @@ struct MutationSagaTests {
             SagaPlan(
                 steps: [
                     step(.tracksRename, target: renameTarget, value: .string("Sub Bass")),
-                    step(.mixerSetVolume, target: volumeTarget, value: .double(0.75)),
+                    step(.mixerSetVolume, target: volumeTarget, value: .string("-3.0")),
                 ],
                 idempotencyKey: "deadline-forward-stop"
             ),
@@ -644,7 +646,7 @@ struct MutationSagaTests {
         let executor = MockSagaExecutor(
             states: [
                 renameTarget: .string("Lead"),
-                volumeTarget: .double(0.2),
+                volumeTarget: .string("-14.0"),
                 panTarget: .double(0),
             ],
             behaviors: [.applyStateA, .applyStateA, .failBeforeWrite]
@@ -657,7 +659,7 @@ struct MutationSagaTests {
             SagaPlan(
                 steps: [
                     step(.tracksRename, target: renameTarget, value: .string("Lead Vox")),
-                    step(.mixerSetVolume, target: volumeTarget, value: .double(0.9)),
+                    step(.mixerSetVolume, target: volumeTarget, value: .string("-1.0")),
                     step(.mixerSetPan, target: panTarget, value: .double(-0.5)),
                 ],
                 idempotencyKey: "deadline-compensation-flip"
@@ -815,7 +817,7 @@ struct MutationSagaTests {
         let firstTarget = await bind(registry, index: 0, name: "First")
         let secondTarget = await bind(registry, index: 1, name: "Second")
         let executor = MockSagaExecutor(
-            states: [firstTarget: .string("First"), secondTarget: .double(0.1)],
+            states: [firstTarget: .string("First"), secondTarget: .string("-20.0")],
             behaviors: [.applyStateA, .failBeforeWrite, .failBeforeWrite]
         )
         let saga = MutationSaga(targetRegistry: registry, enabled: true, routeAvailable: { _ in true })
@@ -823,7 +825,7 @@ struct MutationSagaTests {
             SagaPlan(
                 steps: [
                     step(.tracksRename, target: firstTarget, value: .string("Changed")),
-                    step(.mixerSetVolume, target: secondTarget, value: .double(0.8)),
+                    step(.mixerSetVolume, target: secondTarget, value: .string("-2.0")),
                 ],
                 idempotencyKey: "failed-compensation"
             ),
