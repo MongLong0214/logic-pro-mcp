@@ -141,6 +141,25 @@ struct RegionEditCommandTests {
         #expect(p.pressed.isEmpty)
     }
 
+    /// A region does not take the focus from elsewhere, the Tracks area around it does (Logic 13.0).
+    @Test(arguments: [true, false])
+    func focusTakenFromARegionGoesBackToTheTracksArea(startsOnARegion: Bool) async throws {
+        let p = project()
+        let list = p.b.element(900)
+        p.b.setAttribute(p.app, kAXFocusedWindowAttribute as String, p.window)
+        p.b.setAttribute(p.app, kAXFocusedUIElementAttribute as String, startsOnARegion ? p.regions[0] : p.rail)
+        let result = AccessibilityChannel.withFocusRestored(runtime: p.runtime) {
+            p.b.setAttribute(p.app, kAXFocusedUIElementAttribute as String, list)
+            return .success(#"{"success":true}"#)
+        }
+        let body = try #require(sharedJSONObject(result.message))
+        let restored = try #require(body["focus_restored"] as? Bool)
+        #expect(!restored)
+        #expect(body["focus_returned_to"] as? String == (startsOnARegion ? "tracks_area" : nil))
+        let focus = try #require(p.b.attributeValue(p.app, kAXFocusedUIElementAttribute as String))
+        #expect(CFEqual(focus as CFTypeRef, startsOnARegion ? p.tracksArea : list))
+    }
+
     /// Old: the keystroke went out with no reading at all.
     @Test func anUnreadableSelectionSendsNothing() async {
         let p = project()

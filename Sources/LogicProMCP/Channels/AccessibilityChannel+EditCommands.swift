@@ -194,6 +194,16 @@ extension AccessibilityChannel {
     /// the scroll area it takes from anywhere, reads back at once, stays there over Cut, Delete, Paste and
     /// Undo, and every Edit command here acted with it.
     static func focusTracksArea(_ runtime: AXLogicProElements.Runtime) -> AXUIElement? {
+        guard let group = tracksAreaGroup(runtime) else { return nil }
+        _ = AXHelpers.setAttribute(group, kAXFocusedAttribute as String, kCFBooleanTrue, runtime: runtime.ax)
+        for attempt in 0..<20 {
+            if tracksAreaHasFocus(group, runtime) { return group }
+            if attempt < 19 { usleep(50_000) }
+        }
+        return nil
+    }
+
+    private static func tracksAreaGroup(_ runtime: AXLogicProElements.Runtime) -> AXUIElement? {
         guard let window = AXLogicProElements.mainWindow(runtime: runtime),
               case .success(let content) = trackContent(in: window, runtime: runtime) else { return nil }
         var above: AXUIElement? = AXHelpers.getAttribute(content, kAXParentAttribute as String, runtime: runtime.ax)
@@ -202,12 +212,19 @@ extension AccessibilityChannel {
             above = AXHelpers.getAttribute(element, kAXParentAttribute as String, runtime: runtime.ax)
         }
         guard let group = above, AXHelpers.getRole(group, runtime: runtime.ax) == kAXGroupRole as String else { return nil }
-        _ = AXHelpers.setAttribute(group, kAXFocusedAttribute as String, kCFBooleanTrue, runtime: runtime.ax)
-        for attempt in 0..<20 {
-            if tracksAreaHasFocus(group, runtime) { return group }
-            if attempt < 19 { usleep(50_000) }
+        return group
+    }
+
+    /// Whether the element is the Tracks area's group or lies inside it, like a region or the content group.
+    static func isInTracksArea(_ element: AXUIElement, _ runtime: AXLogicProElements.Runtime) -> Bool {
+        guard let group = tracksAreaGroup(runtime) else { return false }
+        var above: AXUIElement? = element
+        for _ in 0..<8 {
+            guard let current = above else { return false }
+            if CFEqual(current, group) { return true }
+            above = AXHelpers.getAttribute(current, kAXParentAttribute as String, runtime: runtime.ax)
         }
-        return nil
+        return false
     }
 
     private static func tracksAreaHasFocus(_ group: AXUIElement, _ runtime: AXLogicProElements.Runtime) -> Bool {
