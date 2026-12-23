@@ -81,6 +81,7 @@ struct Issue1118MarkerCaptureReachabilityTests {
         }, setAttributeHandler: nil, performActionHandler: nil)
         let result = await AccessibilityChannel.defaultCaptureMarkers(runtime: runtime) { .error("not opened in this test") }
         let body = try #require(sharedJSONObject(result.message))
-        #expect((body["observation"] as? String == "scroll_inventory") == !unreadNodeIsACell, "\(result.message)")
+        // An unread node that is no cell still ends the capture with its AX status; an unread cell does not.
+        #expect((body["ax_status"] as? String == "-25200") == !unreadNodeIsACell, "\(result.message)")
     }
 }
