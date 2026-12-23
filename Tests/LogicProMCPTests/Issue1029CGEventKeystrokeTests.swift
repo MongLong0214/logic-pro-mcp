@@ -19,18 +19,6 @@ private func recordingRuntime(_ recorder: CGEventRecorder) -> CGEventChannel.Run
     )
 }
 
-struct CorrectedKeystroke: Sendable, CustomTestStringConvertible {
-    let operation: String
-    let keyCode: CGKeyCode
-    let flags: CGEventFlags
-    /// Apple's row, as the pinned table spells it.
-    let appleRow: String
-    /// The keyMap value before #1029. Restoring it is the mutation this case kills.
-    let killsRestoring: String
-
-    var testDescription: String { "\(operation) = \(appleRow); kills \(killsRestoring)" }
-}
-
 struct RemovedKeystroke: Sendable, CustomTestStringConvertible {
     let operation: String
     let why: String
@@ -42,21 +30,6 @@ struct RemovedKeystroke: Sendable, CustomTestStringConvertible {
 
 @Suite("#1029 CGEvent keystrokes are Apple's U.S. defaults")
 struct Issue1029CGEventKeystrokeTests {
-    static let corrected: [CorrectedKeystroke] = [
-        .init(operation: "transport.pause", keyCode: 65, flags: .maskNumericPad,
-              appleRow: "Pause | keypad Period", killsRestoring: ".key(49) Space bar = Play or Stop"),
-        .init(operation: "transport.rewind", keyCode: 43, flags: [],
-              appleRow: "Rewind | Comma", killsRestoring: ".key(123) Left Arrow = Select Previous Region"),
-        .init(operation: "transport.fast_forward", keyCode: 47, flags: [],
-              appleRow: "Forward | Period", killsRestoring: ".key(124) Right Arrow = Select Next Region"),
-        .init(operation: "view.toggle_score_editor", keyCode: 45, flags: [],
-              appleRow: "Show/Hide Score Editor | N",
-              killsRestoring: ".cmdOption(35) Option-Command-P = New Session Player SI Track"),
-        .init(operation: "edit.bounce_in_place", keyCode: 11, flags: .maskControl,
-              appleRow: "Bounce Regions/Cells in Place | Control-B",
-              killsRestoring: ".cmdOption(11) Option-Command-B = Time Stretch Region Length to Nearest Bar"),
-    ]
-
     static let removed: [RemovedKeystroke] = [
         .init(operation: "edit.delete", why: "Apple binds no plain delete command to Delete",
               killsRestoring: "\"edit.delete\": .key(51)"),
@@ -79,18 +52,6 @@ struct Issue1029CGEventKeystrokeTests {
         .init(operation: "track.delete", why: "the Track menu; Command-Delete deletes what the focused area has selected",
               killsRestoring: "\"track.delete\": .cmd(51)"),
     ]
-
-    @Test("a corrected op posts exactly Apple's key and modifiers", arguments: corrected)
-    func correctedOpPostsApplesKeystroke(_ entry: CorrectedKeystroke) async {
-        let recorder = CGEventRecorder()
-        let channel = CGEventChannel(runtime: recordingRuntime(recorder))
-        let result = await channel.execute(operation: entry.operation, params: [:])
-        #expect(result.isSuccess, "\(result.message)")
-        let events = recorder.snapshot()
-        #expect(events.count == 1)
-        #expect(events.first?.keyCode == entry.keyCode, "\(entry.operation) must post \(entry.appleRow)")
-        #expect(events.first?.flags == entry.flags, "\(entry.operation) must post \(entry.appleRow)")
-    }
 
     @Test("an op whose function Apple binds to no key posts nothing and says so", arguments: removed)
     func removedOpPostsNothing(_ entry: RemovedKeystroke) async {

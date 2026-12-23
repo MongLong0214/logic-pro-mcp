@@ -225,7 +225,7 @@ private func ownershipPayload(_ reading: ProcessUtils.KeyboardOwnershipObservati
     #expect(axObject["frontmost_observation"] == nil)
     #expect(axObject["frontmost_preparation"] as? String == "activation_refused")
 
-    let cg = await CGEventChannel(runtime: .init(
+    let cg = await CGEventChannel(keys: keysOfEveryKind, runtime: .init(
         isLogicProRunning: { true }, logicProPID: { 4242 },
         postKeyEvent: { _, _, _ in Issue.record("key post prohibited"); return false },
         sleepMicros: { _ in }, isLogicFrontmost: { false }, activateLogic: { false }
@@ -271,7 +271,7 @@ func cgMappedAndGotoRefusalsCarryOwnSnapshotAndPostZero(_ operation: String) asy
         postKeyEvent: { _, _, _ in probe.post() }, sleepMicros: { _ in },
         isLogicFrontmost: { Issue.record("Bool must not resample"); return true },
         activateLogic: { false }, observeFrontmost: { probe.read() })
-    let result = await CGEventChannel(runtime: runtime).execute(operation: operation, params: ["position": "1.1.1.1"])
+    let result = await CGEventChannel(keys: keysOfEveryKind, runtime: runtime).execute(operation: operation, params: ["position": "1.1.1.1"])
     #expect(probe.counts.posts == 0)
     #expect(probe.counts.samples == 1)
     let object = try #require(sharedJSONObject(result.message))
@@ -384,7 +384,7 @@ extension OperationTraceTests {
             executeAppleScript: { _ in Issue.record("dialog script prohibited"); return .error("owned refusal") },
             onScreenWindowList: { nil }, postPopupMenuEscape: { Issue.record("live Escape prohibited") })
         let ax = OwnershipAXGotoChannel(runtime: logicRuntime, probe: axProbe)
-        let cg = CGEventChannel(runtime: .init(
+        let cg = CGEventChannel(keys: keysOfEveryKind, runtime: .init(
             isLogicProRunning: { true }, logicProPID: { 4242 },
             postKeyEvent: { _, _, _ in cgProbe.post() }, sleepMicros: { _ in },
             isLogicFrontmost: { false }, activateLogic: { false },

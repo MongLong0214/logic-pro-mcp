@@ -114,39 +114,3 @@ extension AccessibilityChannel {
         }
     }
 }
-
-extension AccessibilityChannel {
-    /// Open a menu-bar item and confirm it actually opened.
-    ///
-    /// #864 — this operation opens the Edit menu three times (read, press, read), and AXPress on a
-    /// menu-bar item TOGGLES. A press that arrives while the previous Escape is still settling
-    /// closes the menu instead of opening it, and the row search then finds nothing — which this
-    /// function would have reported as "the entry vanished", a confident false statement about
-    /// Logic caused by our own pacing. So the open is confirmed by looking for the AXMenu child
-    /// rather than by the action's return value, and retried once. AX actions report what the API
-    /// returned, not what the application did.
-    static func openMenuAndConfirm(
-        _ barItem: AXUIElement,
-        runtime: AXLogicProElements.Runtime,
-        stillAuthorized: @Sendable () -> Bool = {
-            !Task.isCancelled && OperationTraceContext.claimDeadlineEffect("menu_open", rejectTaskCancellationWithoutContext: true)
-        }
-    ) async -> Bool {
-        for attempt in 0..<2 {
-            if !AXHelpers.getChildren(barItem, runtime: runtime.ax).contains(where: {
-                (AXHelpers.getRole($0, runtime: runtime.ax) ?? "") == (kAXMenuRole as String)
-            }) {
-                // #1733 review: authorized after the preparatory read, right before the action.
-                guard stillAuthorized() else { return false }
-                _ = AXHelpers.performAction(barItem, kAXPressAction, runtime: runtime.ax)
-            }
-            try? await Task.sleep(for: .milliseconds(attempt == 0 ? 200 : 450))
-            if AXHelpers.getChildren(barItem, runtime: runtime.ax).contains(where: {
-                (AXHelpers.getRole($0, runtime: runtime.ax) ?? "") == (kAXMenuRole as String)
-            }) {
-                return true
-            }
-        }
-        return false
-    }
-}

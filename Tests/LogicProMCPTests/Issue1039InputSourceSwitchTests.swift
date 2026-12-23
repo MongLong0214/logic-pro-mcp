@@ -231,8 +231,8 @@ enum FailedRestore: String, CaseIterable, Sendable {
     @Test("an ASCII-capable source posts the key with no switch", arguments: plainLetterOps)
     func asciiSourcePostsWithNoSwitch(_ operation: String) async throws {
         let tis = FakeTIS(current: abc)
-        let channel = CGEventChannel(runtime: tis.runtime())
-        let shortcut = try #require(CGEventChannel.keyMap[operation])
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: tis.runtime())
+        let shortcut = try #require(keysOfEveryKind[operation])
 
         let result = await channel.execute(operation: operation, params: [:])
 
@@ -253,8 +253,8 @@ enum FailedRestore: String, CaseIterable, Sendable {
     @Test("2-Set Korean switches to ABC, posts once and selects 2-Set Korean back", arguments: plainLetterOps)
     func koreanSourceSwitchesPostsAndRestores(_ operation: String) async throws {
         let tis = FakeTIS(current: korean)
-        let channel = CGEventChannel(runtime: tis.runtime())
-        let shortcut = try #require(CGEventChannel.keyMap[operation])
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: tis.runtime())
+        let shortcut = try #require(keysOfEveryKind[operation])
 
         let result = await channel.execute(operation: operation, params: [:])
 
@@ -289,8 +289,8 @@ enum FailedRestore: String, CaseIterable, Sendable {
     @Test("a layout that types another letter on the key is passed over for ABC", arguments: plainLetterOps)
     func aLayoutTypingAnotherLetterIsPassedOver(_ operation: String) async throws {
         let tis = FakeTIS(current: korean, layoutID: dvorakID, letters: [dvorakID: dvorakLetters, abcID: usLetters])
-        let channel = CGEventChannel(runtime: tis.runtime())
-        let shortcut = try #require(CGEventChannel.keyMap[operation])
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: tis.runtime())
+        let shortcut = try #require(keysOfEveryKind[operation])
         let letter = try #require(usLetters[shortcut.keyCode])
         let expected = dvorakLetters[shortcut.keyCode] == letter ? dvorakID : abcID
 
@@ -315,8 +315,8 @@ enum FailedRestore: String, CaseIterable, Sendable {
             letters: [dvorakID: dvorakLetters, abcID: usLetters, usID: usLetters],
             enabled: [dvorakID, usID]
         )
-        let channel = CGEventChannel(runtime: tis.runtime())
-        let shortcut = try #require(CGEventChannel.keyMap[operation])
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: tis.runtime())
+        let shortcut = try #require(keysOfEveryKind[operation])
         let letter = try #require(usLetters[shortcut.keyCode])
         let expected = dvorakLetters[shortcut.keyCode] == letter ? dvorakID : usID
 
@@ -337,8 +337,8 @@ enum FailedRestore: String, CaseIterable, Sendable {
             letters: [dvorakID: dvorakLetters, abcID: usLetters, usID: usLetters],
             enabled: [dvorakID]
         )
-        let channel = CGEventChannel(runtime: tis.runtime())
-        let shortcut = try #require(CGEventChannel.keyMap[operation])
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: tis.runtime())
+        let shortcut = try #require(keysOfEveryKind[operation])
         let letter = try #require(usLetters[shortcut.keyCode])
         // A types a under Dvorak, which is enabled, so it goes out; the case is the others.
         guard dvorakLetters[shortcut.keyCode] != letter else { return }
@@ -357,8 +357,8 @@ enum FailedRestore: String, CaseIterable, Sendable {
     @Test("no layout typing the key's letter refuses the key", arguments: plainLetterOps)
     func noLayoutTypingTheLetterRefuses(_ operation: String) async throws {
         let tis = FakeTIS(current: korean, layoutID: dvorakID, letters: [dvorakID: dvorakLetters])
-        let channel = CGEventChannel(runtime: tis.runtime())
-        let shortcut = try #require(CGEventChannel.keyMap[operation])
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: tis.runtime())
+        let shortcut = try #require(keysOfEveryKind[operation])
         let letter = try #require(usLetters[shortcut.keyCode])
         // A types a under Dvorak too, so Dvorak is a layout that types it; the case is the others.
         guard dvorakLetters[shortcut.keyCode] != letter else { return }
@@ -377,7 +377,7 @@ enum FailedRestore: String, CaseIterable, Sendable {
     func unverifiedSwitchPostsNothing(_ scenario: UnverifiedSwitch) async throws {
         let tis = scenario.tis
         let originalID = tis.source?.id
-        let channel = CGEventChannel(runtime: tis.runtime())
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: tis.runtime())
 
         let result = await channel.execute(operation: "view.toggle_library", params: [:])
 
@@ -414,7 +414,7 @@ enum FailedRestore: String, CaseIterable, Sendable {
     @Test("a restore that does not read back is named in the reply", arguments: FailedRestore.allCases)
     func failedRestoreIsReported(_ scenario: FailedRestore) async throws {
         let tis = FakeTIS(current: korean, outcomes: [koreanID: scenario.selection])
-        let channel = CGEventChannel(runtime: tis.runtime())
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: tis.runtime())
 
         let result = await channel.execute(operation: "view.toggle_mixer", params: [:])
 
@@ -452,7 +452,7 @@ enum FailedRestore: String, CaseIterable, Sendable {
     @Test("a source that does not read is refused with no switch", arguments: plainLetterOps)
     func unreadableSourceRefusesWithNoSwitch(_ operation: String) async throws {
         let tis = FakeTIS(current: nil)
-        let channel = CGEventChannel(runtime: tis.runtime())
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: tis.runtime())
 
         let result = await channel.execute(operation: operation, params: [:])
 
@@ -473,8 +473,8 @@ enum FailedRestore: String, CaseIterable, Sendable {
     @Test("the switch is verified before the post and undone after it", arguments: plainLetterOps)
     func switchIsVerifiedBeforeThePostAndRestoredAfter(_ operation: String) async throws {
         let tis = FakeTIS(current: korean)
-        let channel = CGEventChannel(runtime: tis.runtime())
-        let shortcut = try #require(CGEventChannel.keyMap[operation])
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: tis.runtime())
+        let shortcut = try #require(keysOfEveryKind[operation])
 
         _ = await channel.execute(operation: operation, params: [:])
 
@@ -497,7 +497,7 @@ enum FailedRestore: String, CaseIterable, Sendable {
     /// Kills: the restore made only when the key was sent.
     @Test func failedPostStillRestores() async throws {
         let tis = FakeTIS(current: korean, postSucceeds: false)
-        let channel = CGEventChannel(runtime: tis.runtime())
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: tis.runtime())
 
         let result = await channel.execute(operation: "view.toggle_library", params: [:])
 
@@ -507,21 +507,5 @@ enum FailedRestore: String, CaseIterable, Sendable {
         #expect(tis.source == korean)
         #expect(Array(tis.log.suffix(2)) == ["select:\(koreanID)", "read:\(koreanID)"], "\(tis.log)")
         #expect(!tis.log.suffix(3).contains("settle"), "no settle after a key that was not posted: \(tis.log)")
-    }
-
-    /// Through the real router: `view.toggle_mixer` with only CGEvent registered, under 2-Set
-    /// Korean and a TIS that can switch, posts X once and answers State B with the source restored.
-    /// Kills: the refusal kept for a non-ASCII source, which the router returns as the failure.
-    @Test func routerPostsThroughTheSwitchWhenCGEventIsTheOnlyRungLeft() async throws {
-        let tis = FakeTIS(current: korean)
-        let router = ChannelRouter()
-        await router.register(CGEventChannel(runtime: tis.runtime()))
-
-        let result = await router.route(operation: "view.toggle_mixer")
-
-        #expect(result.isSuccess, "\(result.message)")
-        #expect(tis.posts.map(\.keyCode) == [7])
-        #expect(tis.source == korean)
-        #expect(result.message.contains("\"input_source_restored\":true"), "\(result.message)")
     }
 }

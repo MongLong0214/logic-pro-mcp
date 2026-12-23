@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- No tool command needs a MIDI or key binding any more, and views, zoom, pause, one bar back and forward, bounce in place and normalize send no key (#1516). They act on Logic's own controls and read back what happened. Except for `step_editor`, `normalize` and a first `goto_position`, they leave another app in front.
+- `toggle_view` presses the view's button in the control bar or the Tracks toolbar; `piano_roll` and `score` choose the tab of the editor pane; `step_editor` opens and closes Logic's own window. A button that was removed from the control bar is refused with nothing pressed.
+- `zoom_to_fit` sets both zoom sliders and scrolls to the selected regions, or to all of them when none is selected. It no longer toggles back on the second call.
+- `rewind` and `fast_forward` write the bar number of the control bar and say where the playhead is afterwards.
+- `bounce_in_place` and `normalize` need a selected region, press Logic's menu item, confirm its panel with the settings shown there, and name the new region or the settings used.
+- `duplicate` presses Edit > Repeat > Once like the other edit commands. Before, it was refused when the Tracks area did not have the focus.
+- Menu titles are recognised when Logic writes a no-break space in them, as in German.
 - A saved project is organized in one call: `organize_plan { path }` shows every rename, color, move and folder stack and the track list after them, and `offline_edit { mode: "organize" }` writes exactly that to a new copy, never to the original. Tracks it does not recognize stay as they are and are listed with the reason. `overrides` set a track's kind, name or color, `order` gives an exact order, `steps` leaves parts out. If the file changed after the plan, nothing is written. `mode: "session_repair"` takes the same plan along, so one copy holds the repair and the order (#1688, #969, #970, #971).
 - A folder stack no longer needs an unused `Sub` strip in the project: a new strip is added, as Logic does. `offline_edit` now also compares which tracks lie in which stack after Logic has saved the copy; before, only the order of the rows was compared.
 - `organize_plan` can make summing stacks instead of folder stacks (`stack_type: "summing"`), and so can `track_stack` in `offline_edit` (`stack: "summing"`): each stack is an Aux fed from a free bus, and its members' outputs go to that bus (#1688).

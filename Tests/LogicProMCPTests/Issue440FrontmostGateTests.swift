@@ -86,7 +86,7 @@ struct Issue440FrontmostGateTests {
     @Test("a mapped shortcut posts zero events when Logic never becomes frontmost")
     func mappedShortcutPostsNothingWhenBackground() async {
         let recorder = PostRecorder(frontmostReadings: [false], frontmostAfterActivation: false)
-        let channel = CGEventChannel(runtime: recorder.runtime())
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: recorder.runtime())
 
         let result = await channel.execute(operation: "transport.pause", params: [:])
 
@@ -101,7 +101,7 @@ struct Issue440FrontmostGateTests {
     @Test("a goto_position sequence posts zero events when Logic never becomes frontmost")
     func sequencePostsNothingWhenBackground() async {
         let recorder = PostRecorder(frontmostReadings: [false], frontmostAfterActivation: false)
-        let channel = CGEventChannel(runtime: recorder.runtime(screen: GotoDialogScreen(pid: 4242)))
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: recorder.runtime(screen: GotoDialogScreen(pid: 4242)))
 
         let result = await channel.execute(
             operation: "transport.goto_position",
@@ -122,7 +122,7 @@ struct Issue440FrontmostGateTests {
             activationSucceeds: false,
             frontmostAfterActivation: false
         )
-        let channel = CGEventChannel(runtime: recorder.runtime())
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: recorder.runtime())
 
         let result = await channel.execute(operation: "transport.pause", params: [:])
 
@@ -137,7 +137,7 @@ struct Issue440FrontmostGateTests {
     @Test("an already-frontmost Logic is not activated and receives the keystroke")
     func alreadyFrontmostPostsWithoutActivating() async {
         let recorder = PostRecorder(frontmostReadings: [true, true])
-        let channel = CGEventChannel(runtime: recorder.runtime())
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: recorder.runtime())
 
         let result = await channel.execute(operation: "transport.pause", params: [:])
 
@@ -151,7 +151,7 @@ struct Issue440FrontmostGateTests {
     @Test("a background Logic is activated and then receives the full sequence")
     func activatedThenPostsFullSequence() async {
         let recorder = PostRecorder(frontmostReadings: [false], frontmostAfterActivation: true)
-        let channel = CGEventChannel(runtime: recorder.runtime(screen: GotoDialogScreen(pid: 4242)))
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: recorder.runtime(screen: GotoDialogScreen(pid: 4242)))
 
         let result = await channel.execute(
             operation: "transport.goto_position",
@@ -173,7 +173,7 @@ struct Issue440FrontmostGateTests {
             activationSucceeds: false,
             frontmostAfterActivation: false
         )
-        let channel = CGEventChannel(runtime: recorder.runtime())
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: recorder.runtime())
 
         let result = await channel.execute(operation: "transport.pause", params: [:])
 

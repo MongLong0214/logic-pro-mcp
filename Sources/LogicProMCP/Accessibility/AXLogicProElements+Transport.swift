@@ -1043,6 +1043,19 @@ extension AXLogicProElements {
         )
     }
 
+    /// The sliders of the control bar's position display, bar first: bar and beat, and division and tick when the
+    /// display shows them. Empty when the display shows no bars.
+    static func playheadPositionSliders(runtime: Runtime = .production) -> [AXUIElement] {
+        guard let controlBar = getControlBar(runtime: runtime),
+              let display = AXHelpers.findAllDescendants(of: controlBar, role: kAXGroupRole, maxDepth: 8, runtime: runtime.ax).first(where: {
+                  AXLocalePolicy.playheadPositionGroupLabel.matches(AXHelpers.getDescription($0, runtime: runtime.ax), mode: .exactStrict)
+              }) else { return [] }
+        let sliders = AXHelpers.findAllDescendants(of: display, role: kAXSliderRole, maxDepth: 8, runtime: runtime.ax)
+        guard let bar = sliders.first,
+              AXLocalePolicy.barSliderLabel.matches(AXHelpers.getDescription(bar, runtime: runtime.ax), mode: .exactStrict) else { return [] }
+        return sliders
+    }
+
     /// Locate a component slider below the named Playhead Position group. Logic
     /// 12.3 nests `bar` and `beat` beneath that group more deeply than the
     /// historical four-level control-bar scan, so resolve the structural owner

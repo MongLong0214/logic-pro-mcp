@@ -263,100 +263,10 @@ private final class FailOnce: @unchecked Sendable {
 }
 
 @Suite("Issue1692 duplicate scope and transport winding") struct Issue1692EditTransportContractTests {
-    private typealias Obs = AccessibilityChannel.DuplicateObservation
 
-    private typealias Key = AccessibilityChannel.DuplicateRegionKey
-    private static let r0 = Key.bars(0, 1, 5)
-    private static let r1 = Key.bars(1, 3, 7)
-    private static let r2 = Key.bars(2, 9, 13)
 
     private func state(_ r: ChannelResult) -> String? {
         (try? JSONSerialization.jsonObject(with: Data(r.message.utf8)) as? [String: Any])?["state"] as? String
-    }
-
-    @Test func duplicateIsStateAOnlyWhenEachSourceTrackGainsItsCopies() {
-        let before = Obs(regions: [Self.r0, Self.r1, Self.r2], selected: [Self.r0], complete: true)
-        let copy0 = Key.bars(0, 5, 9)
-        let ok = AccessibilityChannel.duplicateVerdict(scope: .selection, before: before, pressedWith: before,
-                                                       after: Obs(regions: before.regions + [copy0], selected: [], complete: true))
-        #expect(state(ok) == "A")
-        let short = AccessibilityChannel.duplicateVerdict(scope: .selection, before: before, pressedWith: before,
-                                                          after: Obs(regions: before.regions, selected: [], complete: true))
-        #expect(short.message.contains("readback_mismatch"))
-        let all = Obs(regions: before.regions, selected: before.regions, complete: true)
-        // Measured 2026-12-11 (ko, 13.0): Repeat > Once moves a multi-region selection as one block,
-        // by its last end minus its first start (1-2 and 2-3 landed at 3-4 and 4-5).
-        let copies = all.regions.map { $0.shifted(by: 12) }
-        let allOK = AccessibilityChannel.duplicateVerdict(scope: .selection, before: all, pressedWith: all,
-                                                          after: Obs(regions: before.regions + copies, selected: [], complete: true))
-        #expect(state(allOK) == "A")
-        let partial = AccessibilityChannel.duplicateVerdict(scope: .selection, before: all, pressedWith: all,
-                                                            after: Obs(regions: before.regions + copies, selected: [], complete: false))
-        #expect(partial.message.contains("readback_unavailable"))
-    }
-
-    /// The count grows by one, but on track 2 while the selected region is on track 0.
-    @Test func aCopyOnTheWrongTrackIsNotADuplicate() {
-        let before = Obs(regions: [Self.r0, Self.r2], selected: [Self.r0], complete: true)
-        let wrong = AccessibilityChannel.duplicateVerdict(
-            scope: .selection, before: before, pressedWith: before,
-            after: Obs(regions: before.regions + [Key.bars(2, 13, 17)], selected: [], complete: true))
-        #expect(state(wrong) == "B")
-        #expect(wrong.message.contains("copy_not_found_where_repeat_lands"))
-        // A source region that vanished while its track grew is not a duplicate either.
-        let moved = AccessibilityChannel.duplicateVerdict(
-            scope: .selection, before: before, pressedWith: before,
-            after: Obs(regions: [Self.r2, Key.bars(0, 5, 9), Key.bars(0, 9, 13)], selected: [], complete: true))
-        #expect(moved.message.contains("source_region_missing_after_repeat"))
-    }
-
-    /// Adapter level: two regions in view, one selected, the second's AXHelp read fails. The
-    /// enumeration drops it, so the read is not a full population, though the visible read alone
-    /// says "1 selected of 1".
-    @Test func aRegionWithUnreadableHelpIsNotAFullPopulation() throws {
-        let builder = FakeAXRuntimeBuilder()
-        let app = builder.element(1900), window = builder.element(1901), rail = builder.element(1902)
-        let header0 = builder.element(1903), header1 = builder.element(1904), content = builder.element(1905)
-        let seen = builder.element(1906), omitted = builder.element(1907)
-        builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-        builder.setChildren(window, [rail, content])
-        builder.setAttribute(window, kAXPositionAttribute as String, axPoint(0, 0))
-        builder.setAttribute(window, kAXSizeAttribute as String, axSize(1_200, 400))
-        builder.setAttribute(rail, kAXRoleAttribute as String, kAXGroupRole as String)
-        builder.setAttribute(rail, kAXDescriptionAttribute as String, "Tracks header")
-        builder.setChildren(rail, [header0, header1])
-        for (i, h) in [header0, header1].enumerated() {
-            builder.setAttribute(h, kAXRoleAttribute as String, kAXLayoutItemRole as String)
-            builder.setAttribute(h, kAXPositionAttribute as String, axPoint(0, CGFloat(100 + 60 * i)))
-            builder.setAttribute(h, kAXSizeAttribute as String, axSize(200, 40))
-        }
-        builder.setAttribute(content, kAXRoleAttribute as String, kAXGroupRole as String)
-        builder.setAttribute(content, kAXDescriptionAttribute as String, "Tracks contents")
-        builder.setChildren(content, [seen, omitted])
-        for (i, r) in [seen, omitted].enumerated() {
-            builder.setAttribute(r, kAXRoleAttribute as String, kAXLayoutItemRole as String)
-            builder.setAttribute(r, kAXDescriptionAttribute as String, "MIDI Region")
-            builder.setAttribute(r, kAXHelpAttribute as String, "Region starts at 1 bars and ends at 2 bars, MIDI region.")
-            builder.setAttribute(r, kAXPositionAttribute as String, axPoint(240, CGFloat(108 + 60 * i)))
-            builder.setAttribute(r, kAXSizeAttribute as String, axSize(320, 24))
-        }
-        builder.setAttribute(seen, kAXSelectedAttribute as String, true)
-        let omittedID = builder.elementID(omitted)
-        let runtime = builder.makeLogicRuntime(
-            appElement: app,
-            attributeValueResultHandler: { element, attribute in
-                guard attribute == kAXHelpAttribute as String, builder.elementID(element) == omittedID else { return nil }
-                return .failure(.init(raw: AXError.cannotComplete.rawValue))
-            },
-            setAttributeHandler: nil, performActionHandler: nil)
-        guard case .success(let result) = AccessibilityChannel.enumerateRegionItems(runtime: runtime) else {
-            Issue.record("enumeration failed"); return
-        }
-        #expect(result.regions.count == 1)
-        #expect(result.coversWholeArrangement, "the viewport rule alone would call this complete")
-        let observed = Obs(from: result, selectedIndices: try #require(Obs.selectedIndices(in: result, runtime: runtime.ax)), runtime: runtime.ax)
-        #expect(observed.selectedCount == 1 && observed.regionCount == 1)
-        #expect(!observed.complete)
     }
 
     @Test func duplicateRefusesAnUnknownScopeBeforeRouting() async {
@@ -373,8 +283,8 @@ private final class FailOnce: @unchecked Sendable {
     }
 
     @Test func continuousWindingIsAnMCURouteAndTheBarStepIsUnchanged() async {
-        #expect(ChannelRouter.v2RoutingTable["transport.rewind"] == [.cgEvent])
-        #expect(ChannelRouter.v2RoutingTable["transport.fast_forward"] == [.cgEvent])
+        #expect(ChannelRouter.v2RoutingTable["transport.rewind"] == [.accessibility])
+        #expect(ChannelRouter.v2RoutingTable["transport.fast_forward"] == [.accessibility])
         #expect(ChannelRouter.v2RoutingTable["transport.rewind_continuous"] == [.mcu])
         #expect(ChannelRouter.v2RoutingTable["transport.fast_forward_continuous"] == [.mcu])
 
@@ -756,37 +666,8 @@ private actor HealthyMCUFront: Channel {
 }
 
 @Suite("Issue1692 duplicate population and landing") struct Issue1692DuplicateLandingTests {
-    private typealias Obs = AccessibilityChannel.DuplicateObservation
-    private typealias Key = AccessibilityChannel.DuplicateRegionKey
     private func state(_ r: ChannelResult) -> String? {
         (try? JSONSerialization.jsonObject(with: Data(r.message.utf8)) as? [String: Any])?["state"] as? String
-    }
-
-    /// Same track, right count, wrong span: an unrelated region at bars 21-22 is not the copy of 1-5.
-    @Test func aSameTrackRegionThatIsNotWhereRepeatLandsIsNotACopy() {
-        let source = Key.bars(0, 1, 5)
-        let before = Obs(regions: [source], selected: [source], complete: true)
-        let wrong = AccessibilityChannel.duplicateVerdict(scope: .selection, before: before, pressedWith: before,
-            after: Obs(regions: [source, Key.bars(0, 21, 22)], selected: [], complete: true))
-        #expect(state(wrong) == "B")
-        #expect(wrong.message.contains("copy_not_found_where_repeat_lands"))
-    }
-
-    /// Two sources on two tracks repeat as one block: each lands after the block's last end.
-    @Test func aMultiTrackSelectionLandsAfterTheWholeSelection() {
-        let a = Key.bars(0, 1, 3), b = Key.bars(1, 2, 5)
-        let before = Obs(regions: [a, b], selected: [a, b], complete: true)
-        let ok = AccessibilityChannel.duplicateVerdict(scope: .selection, before: before, pressedWith: before,
-            after: Obs(regions: [a, b, a.shifted(by: 4), b.shifted(by: 4)], selected: [], complete: true))
-        #expect(state(ok) == "A")
-    }
-
-    /// An unread track (-1) or span (-1, -1) is no identity: the read is not complete, so State B.
-    @Test func unreadIdentitiesAreNotComparisonKeys() {
-        let unread = Key.bars(-1, -1, -1)
-        #expect(!unread.isRead)
-        #expect(Key.bars(0, 1, 5).isRead)
-        #expect(!AccessibilityChannel.DuplicateRegionKey(trackIndex: 0, startBar: 1, endBar: 5).isRead, "no frame, no identity")
     }
 
     /// Adapter level: the second region's ROLE read fails, so the best-effort walk drops it before
@@ -836,39 +717,9 @@ private actor HealthyMCUFront: Channel {
 }
 
 
-/// Test keys on a 100-point-per-bar arrange: bar b starts at x = (b - 1) * 100.
-extension AccessibilityChannel.DuplicateRegionKey {
-    static func bars(_ track: Int, _ start: Int, _ end: Int) -> Self {
-        Self(trackIndex: track, startBar: start, endBar: end,
-             x: start > 0 ? Double(start - 1) * 100 : -1, width: end > start ? Double(end - start) * 100 : -1)
-    }
-    func shifted(by bars: Int) -> Self {
-        Self(trackIndex: trackIndex, startBar: startBar + bars, endBar: endBar + bars, x: x + Double(bars) * 100, width: width)
-    }
-}
-
 @Suite("Issue1692 #1728 review witnesses") struct Issue1728ReviewTests {
-    private typealias Obs = AccessibilityChannel.DuplicateObservation
-    private typealias Key = AccessibilityChannel.DuplicateRegionKey
     private func state(_ r: ChannelResult) -> String? {
         (try? JSONSerialization.jsonObject(with: Data(r.message.utf8)) as? [String: Any])?["state"] as? String
-    }
-
-    /// 4/4 at 100 pt per bar: a source at 1.2-1.4 (x 25, width 50) whole-bar keys as bars 1-1.
-    /// Repeat lands it at 1.4-2.2 (x 75), which the help text calls bars 1-2: a correct
-    /// cross-bar landing. An unrelated region inside bar 1 (x 10) keys as 1-1 and must not pass.
-    @Test func aSubBarRepeatIsTiedToItsSourceByFrame() {
-        let source = Key(trackIndex: 0, startBar: 1, endBar: 1, x: 25, width: 50)
-        let before = Obs(regions: [source], selected: [source], complete: true)
-        let landed = Key(trackIndex: 0, startBar: 1, endBar: 2, x: 75, width: 50)
-        let ok = AccessibilityChannel.duplicateVerdict(scope: .selection, before: before, pressedWith: before,
-            after: Obs(regions: [source, landed], selected: [], complete: true))
-        #expect(state(ok) == "A")
-        let impostor = Key(trackIndex: 0, startBar: 1, endBar: 1, x: 10, width: 50)
-        let bad = AccessibilityChannel.duplicateVerdict(scope: .selection, before: before, pressedWith: before,
-            after: Obs(regions: [source, impostor], selected: [], complete: true))
-        #expect(state(bad) == "B")
-        #expect(bad.message.contains("copy_not_found_where_repeat_lands"))
     }
 
     /// A stack header whose role read fails: the best-effort rail drops it, the verified rail read
@@ -911,39 +762,12 @@ extension AccessibilityChannel.DuplicateRegionKey {
             Issue.record("enumeration failed"); return
         }
         #expect(!strict.coversWholePopulation)
-        let observed = Obs(from: strict, selectedIndices: try #require(Obs.selectedIndices(in: strict, runtime: runtime.ax)), runtime: runtime.ax)
-        #expect(!observed.complete)
     }
 
-    /// The deadline cancels the request's task; a press reached after that is not made.
-    @Test func noNativePressAfterTheRequestWasCancelled() async {
-        final class Presses: @unchecked Sendable { var count = 0 }
-        let presses = Presses()
-        let builder = FakeAXRuntimeBuilder()
-        let item = builder.element(4900)
-        builder.setAttribute(item, kAXEnabledAttribute as String, true)
-        let runtime = builder.makeLogicRuntime(appElement: item, attributeValueResultHandler: nil, setAttributeHandler: nil,
-                                               performActionHandler: { _, _ in presses.count += 1; return true })
-        final class Box: @unchecked Sendable {
-            let item: AXUIElement; let runtime: AXHelpers.Runtime
-            init(_ item: AXUIElement, _ runtime: AXHelpers.Runtime) { self.item = item; self.runtime = runtime }
-        }
-        let box = Box(item, runtime.ax)
-        let task = Task { () -> Bool in
-            withUnsafeCurrentTask { $0?.cancel() }
-            return AccessibilityChannel.pressIfStillAuthorized(box.item, runtime: box.runtime).attempted
-        }
-        #expect(!(await task.value))
-        #expect(presses.count == 0)
-        #expect(AccessibilityChannel.pressIfStillAuthorized(item, runtime: runtime.ax).attempted)
-        #expect(presses.count == 1)
-    }
 }
 
 
 @Suite("Issue1692 #1728 round 2 duplicate witnesses") struct Issue1728Round2DuplicateTests {
-    private typealias Obs = AccessibilityChannel.DuplicateObservation
-    private typealias Key = AccessibilityChannel.DuplicateRegionKey
     private func state(_ r: ChannelResult) -> String? {
         (try? JSONSerialization.jsonObject(with: Data(r.message.utf8)) as? [String: Any])?["state"] as? String
     }
@@ -981,152 +805,6 @@ extension AccessibilityChannel.DuplicateRegionKey {
         return (builder, app, elements)
     }
 
-    private enum Change: CaseIterable, Sendable {
-        case none, emptySelection, outerGroup, scrollableTimeline, scrollableTracks, hidden, collapsedStack, otherFocus
-        case selectError, subset, changedAtOnce, hiddenAfter, staleMenu, staysDisabled, lostOnRefresh
-    }
-
-    /// Drive the real selector, menu opening, press boundary and verdict. The same
-    /// two exposed regions are present even when there can be more off screen.
-    @Test func repeatingAllRequiresTheWholeFocusedPageAtEachBoundary() async throws {
-        for change in Change.allCases {
-            let help = "Region starts at 1 bars and ends at 2 bars, MIDI region."
-            let (b, app, _) = arrange([(240, 60, help, change != .emptySelection), (300, 60, help, false)])
-            let window = b.element(5901), rail = b.element(5902), content = b.element(5904)
-            func node(_ id: Int, _ role: String, children: [AXUIElement] = []) -> AXUIElement {
-                let e = b.element(id)
-                b.setAttribute(e, kAXRoleAttribute, role)
-                b.setAttribute(e, kAXWindowAttribute, window)
-                b.setChildren(e, children)
-                return e
-            }
-            b.setAttribute(window, kAXRoleAttribute, kAXWindowRole)
-            b.setAttribute(window, kAXTitleAttribute, "Example")
-            b.setAttribute(app, kAXFocusedWindowAttribute, window)
-            b.setAttribute(app, kAXFrontmostAttribute, true)
-            let focus = change == .otherFocus ? rail : (change == .none ? b.element(5910) : content)
-            b.setAttribute(app, kAXFocusedUIElementAttribute, focus)
-            let h = node(5920, kAXScrollBarRole), v = node(5921, kAXScrollBarRole)
-            for (bar, axis, enabled) in [(h, kAXHorizontalOrientationValue, change == .scrollableTimeline),
-                                          (v, kAXVerticalOrientationValue, change == .scrollableTracks)] {
-                b.setAttribute(bar, kAXOrientationAttribute, axis)
-                b.setAttribute(bar, kAXValueAttribute, 0)
-                b.setAttribute(bar, kAXEnabledAttribute, enabled)
-            }
-            if change == .collapsedStack {
-                let disclosure = node(5939, kAXDisclosureTriangleRole)
-                b.setAttribute(disclosure, kAXValueAttribute, 0)
-                b.setChildren(b.element(5903), [disclosure])
-            }
-            let headerArea = node(5922, kAXScrollAreaRole, children: [rail])
-            let corner = node(5929, kAXGroupRole)
-            b.setAttribute(corner, kAXPositionAttribute, axPoint(1083, 333))
-            b.setAttribute(corner, kAXSizeAttribute, axSize(17, 17))
-            let workspace = node(5923, kAXScrollAreaRole, children: [content, h, v, corner])
-            let split = node(5924, kAXSplitGroupRole, children: [headerArea, workspace])
-            for area in [content, workspace, headerArea] {
-                let isHeader = CFEqual(area, headerArea)
-                b.setAttribute(area, kAXPositionAttribute, axPoint(isHeader ? 0 : 200, 100))
-                let width: CGFloat = isHeader ? 200 : (CFEqual(area, content) ? 883 : 900)
-                b.setAttribute(area, kAXSizeAttribute, axSize(width, 250))
-            }
-            let hidden = node(5925, kAXCheckBoxRole)
-            b.setAttribute(hidden, kAXDescriptionAttribute, AXLocalePolicy.trackHiddenViewControl.canonical)
-            b.setAttribute(hidden, kAXValueAttribute, change == .hidden ? 0 : 1)
-            let controls = node(5926, kAXGroupRole, children: [hidden])
-            let legend = node(5927, kAXSplitGroupRole, children: [controls])
-            let legendSplit = node(5928, kAXSplitGroupRole, children: [split, legend])
-            let tracks = node(5937, kAXGroupRole, children: [legendSplit])
-            let outer = node(5938, kAXGroupRole, children: [tracks])
-            b.setChildren(window, [outer])
-            if change == .outerGroup { b.setAttribute(app, kAXFocusedUIElementAttribute, outer) }
-            if change == .emptySelection { b.setAttribute(app, kAXFocusedUIElementAttribute, tracks) }
-
-            let select = node(5930, kAXMenuItemRole)
-            let once = node(5931, kAXMenuItemRole)
-            let repeatMenu = node(5932, kAXMenuItemRole, children: [node(5933, kAXMenuRole, children: [once])])
-            let edit = node(5934, kAXMenuBarItemRole, children: [node(5935, kAXMenuRole, children: [select, repeatMenu])])
-            b.setAttribute(app, kAXMenuBarAttribute, node(5936, kAXMenuBarRole, children: [edit]))
-            b.setAttribute(edit, kAXTitleAttribute, AXLocalePolicy.editMenuBar.canonical)
-            b.setAttribute(repeatMenu, kAXTitleAttribute, AXLocalePolicy.editRepeatMenuItem.canonical)
-            b.setAttribute(once, kAXTitleAttribute, AXLocalePolicy.editRepeatOnceMenuItem.canonical)
-            for e in [select, once, repeatMenu] {
-                b.setAttribute(e, kAXIdentifierAttribute, CFEqual(e, select) ? "selectAll:" : "localMenuItemAction:")
-                b.setAttribute(e, kAXEnabledAttribute, true)
-            }
-            for i in 0..<2 {
-                let copy = node(5912 + i, kAXLayoutItemRole)
-                b.setAttribute(copy, kAXPositionAttribute, axPoint(360 + CGFloat(i) * 60, 108))
-                b.setAttribute(copy, kAXSizeAttribute, axSize(60, 24))
-                b.setAttribute(copy, kAXHelpAttribute, help)
-                b.setAttribute(copy, kAXSelectedAttribute, true)
-            }
-            let runtime = b.makeLogicRuntime(appElement: app, attributeValueHandler: { item, key in
-                if key == kAXEnabledAttribute, CFEqual(item, b.element(5931)) {
-                    if change == .changedAtOnce { b.setAttribute(b.element(5911), kAXSelectedAttribute, false) }
-                    if change == .staysDisabled { return NSNumber(value: false) }
-                    if (change == .staleMenu || change == .lostOnRefresh), b.attributeValue(item, "refreshed") == nil {
-                        b.setAttribute(item, "stale", true)
-                        return NSNumber(value: false)
-                    }
-                }
-                return nil
-            }, setAttributeHandler: nil, performActionHandler: { item, _ in
-                let presses = b.attributeValue(item, "attempted") as? Int ?? 0
-                b.setAttribute(item, "attempted", presses + 1)
-                if CFEqual(item, b.element(5930)) {
-                    b.setAttribute(b.element(5910), kAXSelectedAttribute, true)
-                    b.setAttribute(b.element(5911), kAXSelectedAttribute, change != .subset)
-                    return change != .selectError
-                }
-                if CFEqual(item, b.element(5931)) {
-                    b.setChildren(b.element(5904), [5913, 5911, 5912, 5910].map(b.element))
-                    if change == .hiddenAfter { b.setAttribute(b.element(5925), kAXValueAttribute, 0) }
-                }
-                return true
-            })
-            let result = await AccessibilityChannel.defaultDuplicateRegions(scope: .allRegions, runtime: runtime) {
-                let leaf = b.element(5931)
-                guard b.attributeValue(leaf, "stale") != nil else { return }
-                b.setAttribute(leaf, "refreshed", true)
-                if change == .lostOnRefresh { b.setAttribute(b.element(5911), kAXSelectedAttribute, false) }
-            }
-            let body = try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
-            let shouldSelect = ![Change.scrollableTimeline, .scrollableTracks, .hidden, .collapsedStack, .otherFocus, .outerGroup].contains(change)
-            let shouldRepeat = [Change.none, .emptySelection, .hiddenAfter, .staleMenu].contains(change)
-            let selections = b.attributeValue(select, "attempted") as? Int ?? 0
-            let repeats = b.attributeValue(once, "attempted") as? Int ?? 0
-            #expect(selections == (shouldSelect ? 1 : 0), "\(change) \(result.message)")
-            #expect(repeats == (shouldRepeat ? 1 : 0), "\(change) \(result.message)")
-            let writeAttempted = try #require(body["write_attempted"] as? Bool)
-            let repeatAttempted = try #require(body["repeat_attempted"] as? Bool)
-            if shouldSelect { #expect(writeAttempted) } else { #expect(!writeAttempted) }
-            if shouldRepeat { #expect(repeatAttempted) } else { #expect(!repeatAttempted) }
-            #expect(state(result) == (shouldRepeat && change != .hiddenAfter ? "A" : shouldSelect ? "B" : "C"), "\(change) \(result.message)")
-        }
-    }
-
-    /// Two Piano regions on one track, both bars 1-1. The second (x 160, width 15) is selected.
-    /// The selected key must carry the second's frame, so its copy is expected at x 175.
-    @Test func theSelectedSourceIsTheElementThatWasSelected() throws {
-        let help = "Region starts at 1 bars and ends at 1 bars, MIDI region."
-        let (builder, app, _) = arrange([(325, 20, help, false), (360, 15, help, true)])
-        let runtime = builder.makeLogicRuntime(appElement: app, attributeValueResultHandler: nil,
-                                               setAttributeHandler: nil, performActionHandler: nil)
-        guard case .success(let result) = AccessibilityChannel.enumerateRegionItems(runtime: runtime, requiringCompleteTraversal: true) else {
-            Issue.record("enumeration failed"); return
-        }
-        let indices = try #require(Obs.selectedIndices(in: result, runtime: runtime.ax))
-        #expect(indices == [1])
-        let observed = Obs(from: result, selectedIndices: indices, runtime: runtime.ax)
-        #expect(observed.selected.map(\.x) == [360])
-        #expect(observed.selected.map(\.width) == [15])
-        let landed = Key(trackIndex: observed.selected[0].trackIndex, startBar: 1, endBar: 1, x: 375, width: 15)
-        let pressed = Obs(regions: observed.regions, selected: observed.selected, complete: true)
-        let verdict = AccessibilityChannel.duplicateVerdict(scope: .selection, before: pressed, pressedWith: pressed,
-            after: Obs(regions: observed.regions + [landed], selected: [], complete: true))
-        #expect(state(verdict) == "A")
-    }
 
     /// A layout item with no AXHelp cannot be classified, so it may be a region: a population read
     /// with one is not complete.
@@ -1142,88 +820,4 @@ extension AccessibilityChannel.DuplicateRegionKey {
         #expect(!strict.coversWholePopulation)
     }
 
-    /// The deadline wins the race while the worker's cancellation flag is still false: the press
-    /// claims the deadline effect and loses, so nothing is pressed.
-    @Test func aDeadlineThatWonBeforeThePressStopsIt() {
-        final class Presses: @unchecked Sendable { var count = 0 }
-        let presses = Presses()
-        let builder = FakeAXRuntimeBuilder()
-        let item = builder.element(6900)
-        builder.setAttribute(item, kAXEnabledAttribute as String, true)
-        let runtime = builder.makeLogicRuntime(appElement: item, attributeValueResultHandler: nil, setAttributeHandler: nil,
-                                               performActionHandler: { _, _ in presses.count += 1; return true })
-        let lost = OperationTraceContext(claimDeadlineEffect: { _ in false })
-        let pressed = OperationTraceContext.$current.withValue(lost) {
-            AccessibilityChannel.pressIfStillAuthorized(item, stage: "edit_duplicate_repeat_once", runtime: runtime.ax).attempted
-        }
-        #expect(!Task.isCancelled)
-        #expect(!pressed)
-        #expect(presses.count == 0)
-        let won = OperationTraceContext(claimDeadlineEffect: { _ in true })
-        #expect(OperationTraceContext.$current.withValue(won) {
-            AccessibilityChannel.pressIfStillAuthorized(item, stage: "edit_duplicate_repeat_once", runtime: runtime.ax).attempted
-        })
-        #expect(presses.count == 1)
-    }
-}
-
-
-@Suite("Issue1733 duplicate review witnesses") struct Issue1733DuplicateReviewTests {
-    private typealias Obs = AccessibilityChannel.DuplicateObservation
-    private typealias Key = AccessibilityChannel.DuplicateRegionKey
-    private func state(_ r: ChannelResult) -> String? {
-        (try? JSONSerialization.jsonObject(with: Data(r.message.utf8)) as? [String: Any])?["state"] as? String
-    }
-
-    /// DUP-MATCH: three narrow regions at 240, 244, 246; repeating the first lands a copy at 242.
-    /// Every order of the after read gives the same answer.
-    @Test func theMatchDoesNotDependOnReadOrder() {
-        let a = Key(trackIndex: 0, startBar: 1, endBar: 1, x: 240, width: 2)
-        let b = Key(trackIndex: 0, startBar: 1, endBar: 1, x: 244, width: 2)
-        let c = Key(trackIndex: 0, startBar: 1, endBar: 1, x: 246, width: 2)
-        let copy = Key(trackIndex: 0, startBar: 1, endBar: 1, x: 242, width: 2)
-        let before = Obs(regions: [a, b, c], selected: [a], complete: true)
-        for order in [[a, copy, b, c], [a, b, c, copy], [copy, c, b, a], [b, a, c, copy]] {
-            let verdict = AccessibilityChannel.duplicateVerdict(scope: .selection, before: before, pressedWith: before,
-                after: Obs(regions: order, selected: [], complete: true))
-            #expect(state(verdict) == "A", "order \(order.map(\.x))")
-        }
-    }
-
-    /// DUP-PRESS-STATUS: an AX error after the call was issued is still an attempt, with its status kept.
-    @Test func aPressThatReturnsAnErrorIsStillAnAttempt() {
-        let builder = FakeAXRuntimeBuilder()
-        let item = builder.element(7900)
-        builder.setAttribute(item, kAXEnabledAttribute as String, true)
-        let runtime = builder.makeLogicRuntime(appElement: item, attributeValueResultHandler: nil, setAttributeHandler: nil,
-                                               performActionHandler: { _, _ in false })
-        let press = AccessibilityChannel.pressIfStillAuthorized(item, runtime: runtime.ax)
-        #expect(press.attempted)
-        #expect(press.status != "pressed")
-        builder.setAttribute(item, kAXEnabledAttribute as String, false)
-        let disabled = AccessibilityChannel.pressIfStillAuthorized(item, runtime: runtime.ax)
-        #expect(!disabled.attempted && disabled.status == "disabled")
-    }
-
-    /// DUP-ORDER-REFUSAL: the same regions and selection read in another order are the same scene.
-    @Test func theSceneDoesNotDependOnReadOrder() {
-        let a = Key.bars(0, 1, 2), b = Key.bars(1, 1, 2)
-        let first = Obs(regions: [a, b], selected: [a], complete: true)
-        #expect(first.sameScene(as: Obs(regions: [b, a], selected: [a], complete: true)))
-        #expect(!first.sameScene(as: Obs(regions: [b, a], selected: [b], complete: true)))
-        #expect(!first.sameScene(as: Obs(regions: [a, a, b], selected: [a], complete: true)))
-    }
-
-    /// DUP-COVERAGE: a copy that lands past the window's visible edge is not observed, so State B.
-    @Test func aCopyOutsideTheViewIsNotStateA() {
-        let a = Key.bars(0, 1, 2)
-        var before = Obs(regions: [a], selected: [a], complete: true)
-        before.visibleX = 0...150
-        var after = Obs(regions: [a, a.shifted(by: 1)], selected: [], complete: true)
-        after.visibleX = 0...150
-        #expect(state(AccessibilityChannel.duplicateVerdict(scope: .selection, before: before, pressedWith: before, after: after)) == "B")
-        after.visibleX = 0...400
-        before.visibleX = 0...400
-        #expect(state(AccessibilityChannel.duplicateVerdict(scope: .selection, before: before, pressedWith: before, after: after)) == "A")
-    }
 }

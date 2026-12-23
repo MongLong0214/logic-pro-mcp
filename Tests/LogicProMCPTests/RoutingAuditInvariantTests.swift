@@ -33,18 +33,8 @@ struct RoutingAuditInvariantTests {
     /// for one of these ops (e.g. add a `CGEventChannel.keyMap` shortcut or
     /// an AccessibilityChannel handler), remove it from this set.**
     static let expectedKeycmdOnlyOps: Set<String> = [
-        // Reachable from MCP tools — manual MIDI Learn binding is the only
-        // path that fires these on Logic 12.2.
-        // #1029: Apple's U.S. preset binds no key to these two functions, so
-        // CGEventChannel no longer posts the keys it used to guess (I,
-        // Option-Command-I); their chains are [.midiKeyCommands, .cgEvent].
-        "view.toggle_inspector",          // logic_navigate.toggle_view view=inspector
-        "view.toggle_step_editor",        // logic_navigate.toggle_view view=step_editor
-        "edit.normalize",                 // logic_edit.normalize
-        "nav.goto_marker",                // logic_navigate.goto_marker (with index)
-        // Channel-only router op — no public MCP tool command exposes it, but
-        // it remains a real mappingTable/routingTable path if a future surface
-        // promotes it.
+        // #1516: no public MCP command is left here. goto_marker goes by position.
+        "nav.goto_marker",
         "transport.capture_recording",
 
         // Orphans — present in mappingTable + routingTable but no MCP tool
@@ -100,18 +90,13 @@ struct RoutingAuditInvariantTests {
     @Test("MIDIKeyCommandsChannel health detail exactly enumerates keycmd-only ops")
     func healthDetailExactlyMatchesKeycmdOnlyOps() throws {
         let detail = MIDIKeyCommandsChannel.manualValidationDetailSuffix
-        let effectivePrefix = "Effectively keycmd-only (no working non-keycmd fallback on Logic 12.2): "
-        let effectiveSection = try #require(
-            detail.components(separatedBy: effectivePrefix).dropFirst().first?
-                .components(separatedBy: ". Other preset ops").first
-        )
         let orphanPrefix = "Orphans (in mappingTable + routingTable but no MCP tool exposes a call path): "
         let orphanSection = try #require(
             detail.components(separatedBy: orphanPrefix).dropFirst().first?
                 .components(separatedBy: ". Tracked in NG6 follow-up.").first
         )
         let declared = Set(
-            (effectiveSection + "," + orphanSection)
+            orphanSection
                 .split(separator: ",")
                 .map { entry in
                     entry.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -142,14 +127,13 @@ struct RoutingAuditInvariantTests {
         #expect(bytes < 1024, "manualValidationDetailSuffix is \(bytes) UTF-8 bytes; the surrounding comment claims < 1 KB.")
     }
 
-    /// #1029 review round 1 (R-01): a pause rung must pause. Logic's Pause key (keypad Period)
-    /// freezes the playhead with Play on. The Accessibility channel has no pause control and used
-    /// to press Stop, and Logic ignores MMC pause (#138), so neither may follow a refused CGEvent.
-    @Test("transport.pause routes to CGEvent alone")
-    func pauseRoutesOnlyThroughTheCGEventPauseKey() throws {
+    /// #1029 review round 1 (R-01): a pause rung must pause. The Accessibility channel has no pause control and
+    /// used to press Stop, and Logic ignores MMC pause (#138), so neither may follow a refused SHIFT + PLAY.
+    @Test("transport.pause routes to the Mackie surface alone")
+    func pauseRoutesOnlyThroughTheSurface() throws {
         // Mutation killed: `.accessibility` or `.coreMIDI` put back in the pause route.
         let chain = try #require(ChannelRouter.routingTable["transport.pause"])
-        #expect(chain == [.cgEvent], "transport.pause chain \(chain) may hold only the channel that posts Pause")
+        #expect(chain == [.mcu], "transport.pause chain \(chain) may hold only the channel that pauses")
     }
 
     @Test("transport.toggle_autopunch is AX-only and has no set_autopunch sibling")

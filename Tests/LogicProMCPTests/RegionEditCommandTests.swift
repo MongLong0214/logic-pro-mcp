@@ -51,13 +51,14 @@ struct RegionEditCommandTests {
                 let e = b.element(30 + i); b.setAttribute(e, kAXIdentifierAttribute, id); return e
             }
             let split = node(40, AXLocalePolicy.editSplitMenuItem, leaf: node(41, AXLocalePolicy.editSplitAtPlayheadMenuItem))
+            let again = node(48, AXLocalePolicy.editRepeatMenuItem, leaf: node(49, AXLocalePolicy.editRepeatOnceMenuItem))
             let join = node(43, AXLocalePolicy.editBounceOrJoinMenuItem, leaf: node(44, AXLocalePolicy.editJoinMenuItem))
             let move = node(46, AXLocalePolicy.moveMenuItem, leaf: node(47, AXLocalePolicy.toFocusedTrackMenuItem))
-            for e in items + [split, join, move, b.element(41), b.element(44), b.element(47)] {
+            for e in items + [split, join, move, again, b.element(41), b.element(44), b.element(47), b.element(49)] {
                 b.setAttribute(e, kAXRoleAttribute, kAXMenuItemRole); b.setAttribute(e, kAXEnabledAttribute, true)
             }
             let menu = b.element(50), edit = b.element(51), menuBar = b.element(52)
-            b.setAttribute(menu, kAXRoleAttribute, kAXMenuRole); b.setChildren(menu, items + [split, join, move])
+            b.setAttribute(menu, kAXRoleAttribute, kAXMenuRole); b.setChildren(menu, items + [split, join, move, again])
             b.setAttribute(edit, kAXRoleAttribute, kAXMenuBarItemRole); b.setAttribute(edit, kAXTitleAttribute, AXLocalePolicy.editMenuBar.canonical)
             b.setChildren(edit, [menu]); b.setAttribute(menuBar, kAXRoleAttribute, kAXMenuBarRole); b.setChildren(menuBar, [edit])
             b.setAttribute(app, kAXMenuBarAttribute, menuBar)
@@ -202,6 +203,7 @@ struct RegionEditCommandTests {
             (.delete, true, { p in p.regions.removeAll(where: p.isSelected) }),
             (.copy, true, { p in p.clipboard += 1 }),
             (.paste, false, { p in p.regions.append(p.make("Piano", 0, 12, 16, true)) }),
+            (.duplicate, true, { p in p.regions.append(p.make("Piano", 0, 5, 9, true)) }),
             (.selectAll, false, { p in for r in p.regions { p.b.setAttribute(r, kAXSelectedAttribute as String, true) } }),
             (.split, true, { p in p.regions = [p.make("Piano", 0, 1, 3, false), p.make("Piano", 0, 3, 5, true), p.regions[1]] }),
         ]
@@ -223,6 +225,12 @@ struct RegionEditCommandTests {
         #expect(reply["state"] as? String == "A")
         let pressReturned = try #require(reply["press_returned"] as? Bool)
         #expect(!pressReturned)
+    }
+
+    /// A copy on a track that had no selected region is not what Repeat makes.
+    @Test func aCopyOnAnotherTrackIsNotADuplicate() async {
+        let p = project(); p.effect = { _ in p.regions.append(p.make("Piano", 1, 12, 16, true)) }
+        #expect(await p.run(.duplicate)["state"] as? String == "B")
     }
 
     @Test func anotherEffectIsStateBAndIsNotSentAgain() async {

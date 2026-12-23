@@ -119,7 +119,7 @@ private func runPostGate(_ channel: PostGateChannel, operation: String,
 }
 
 private func postGateCG(_ runtime: CGEventChannel.Runtime) -> PostGateChannel {
-    let cg = CGEventChannel(runtime: runtime)
+    let cg = CGEventChannel(keys: keysOfEveryKind, runtime: runtime)
     return PostGateChannel(id: .cgEvent) { await cg.execute(operation: $0, params: $1) }
 }
 

@@ -268,8 +268,10 @@ actor CGEventChannel: Channel {
     static let activationPollMicros: useconds_t = 50_000
 
     private let runtime: Runtime
+    private let keys: [String: Shortcut]
 
-    init(runtime: Runtime = .production) {
+    init(keys: [String: Shortcut] = CGEventChannel.keyMap, runtime: Runtime = .production) {
+        self.keys = keys
         self.runtime = runtime
     }
 
@@ -354,6 +356,8 @@ actor CGEventChannel: Channel {
     /// back as current, then selects the user's source again (`KeyCommandInputSource`). When
     /// the switch cannot be made or read back it refuses and posts nothing (`inputSourceRefusal`).
     ///
+    /// Views, zoom, pause, one bar and bounce in place left this table with #1516: they act on Logic's own controls.
+    ///
     /// An op whose function has no default binding carries NO entry: a keystroke bound to some
     /// other command changes the wrong state and reports that it was sent, which is worse than the
     /// honest "No keyboard shortcut mapped". That is why edit.delete, view.toggle_inspector,
@@ -365,36 +369,11 @@ actor CGEventChannel: Channel {
     /// `ChannelRouter.routingTable` and `MIDIKeyCommandsChannel.mappingTable`.
     static let keyMap: [String: Shortcut] = [
         // Transport
-        "transport.pause":            .keypad(65),      // Pause: keypad Period
-        "transport.resume":           .keypad(76),      // Play: keypad Enter, sent only when paused
-        "transport.rewind":           .key(43),         // Rewind: Comma
-        "transport.fast_forward":     .key(47),         // Forward: Period
         "transport.goto_position":    .key(44),         // Go to Position: Slash
-
-        // Editing
-        // edit.quantize posts nothing: its `value` names a grid, and Apple's Q (Quantize Selected
-        // Regions/Cells/Events) applies whatever quantize value Logic holds, which no key can set.
-        // Measured 2026-10-03: Q changed the region's quantize parameter on one press in German
-        // and on no press after an undo, in either selection mode (#1029).
-        "edit.bounce_in_place":       .control(11),     // Bounce Regions/Cells in Place: Control-B
-
-        // Views
-        "view.toggle_mixer":          .key(7),          // Show/Hide Mixer: X
-        "view.toggle_piano_roll":     .key(35),         // Show/Hide Piano Roll: P
-        "view.toggle_library":        .key(16),         // Show/Hide Library: Y
-        "view.toggle_score_editor":   .key(45),         // Show/Hide Score Editor: N
-
-        // Project
 
         // Tracks
         "track.create_audio":         .cmdOption(0),    // New Audio Track: Option-Command-A
         "track.create_instrument":    .cmdOption(1),    // New Software Instrument Track: Option-Command-S
-
-        // Navigation
-        "nav.zoom_to_fit":            .key(6),          // Toggle Zoom to Fit Selection or All Contents: Z
-
-        // Automation
-        "automation.toggle_view":     .key(0),          // Show/Hide Automation: A
     ]
 
     func start() async throws {
@@ -469,7 +448,7 @@ actor CGEventChannel: Channel {
             }
         }
 
-        guard let shortcut = Self.keyMap[operation] else {
+        guard let shortcut = keys[operation] else {
             return .notSent("No keyboard shortcut mapped for: \(operation)")
         }
 

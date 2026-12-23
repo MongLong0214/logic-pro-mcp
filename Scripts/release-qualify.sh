@@ -136,5 +136,8 @@ run_live_lane debug
 # pull request that adds such a test is enforced by its own native run. A test that did not execute
 # would be absence reported as success, so host-tests.sh fails unless every listed test passed.
 bash "$TRUSTED_ROOT/Scripts/host-tests.sh" Tests/not-run-on-hosted.json .build/host-tests
+# The operations that are off the NOT_QUALIFIED list and that the gate cannot read itself (#1697). Last, because
+# it closes the open project and works on a copy of it.
+/usr/bin/python3 Scripts/livekit/live_1697_recipes.py --binary .build/release/LogicProMCP --release --limit 3600
 verify_candidate_bytes
 trap - EXIT INT TERM

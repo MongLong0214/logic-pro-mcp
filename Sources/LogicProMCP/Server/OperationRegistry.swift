@@ -928,9 +928,9 @@ enum OperationRegistry {
         (.editJoin, "join", .defaultInstall, .none, []),
         (.editQuantize, "quantize", .defaultInstall, .none, ["grid", "value"]),
         (.editBounceInPlace, "bounce_in_place", .defaultInstall, .none, []),
-        (.editNormalize, "normalize", .requiresKeyBinding, .none, []),
+        (.editNormalize, "normalize", .defaultInstall, .none, []),
         (.editDuplicate, "duplicate", .defaultInstall, .readbackRequired, ["scope"]),
-        (.editToggleStepInput, "toggle_step_input", .requiresKeyBinding, .none, []),
+        (.editToggleStepInput, "toggle_step_input", .defaultInstall, .none, []),
         // #575: implemented since v3.1.3 and reachable from nothing until now. Verification is
         // required because the channel actually performs it — it re-reads the selected region and
         // the playhead after the menu click and refuses State A unless the SAME region landed

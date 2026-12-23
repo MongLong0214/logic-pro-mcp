@@ -676,6 +676,12 @@ struct Issue1906BlockingWorkTests {
         #expect(label == "logic-pro-mcp.blocking-process")
     }
 
+    @Test("the Accessibility channel's reads run on its own queue")
+    func accessibilityRunsOnItsOwnQueue() async {
+        func label(on _: isolated AccessibilityChannel) -> String { BlockingWork.currentQueueLabel() }
+        #expect(await label(on: AccessibilityChannel()) == "logic-pro-mcp.AccessibilityChannel")
+    }
+
     /// Only the other async work lets the waits go, so waits that held the async threads would never
     /// be let go. A clock cannot tell that apart from the rest of the suite using those threads.
     @Test("many blocked waits do not hold up other async work")

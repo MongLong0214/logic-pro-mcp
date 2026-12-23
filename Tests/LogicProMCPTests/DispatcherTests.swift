@@ -458,8 +458,8 @@ private func liveTransportJSON(
         case "transport.toggle_autopunch": .accessibility
         case "transport.toggle_count_in": .accessibility
         case "transport.toggle_metronome": .midiKeyCommands
-        // #1092: a step is Apple's Rewind/Forward key; the MCU buttons shuttle.
-        case "transport.rewind", "transport.fast_forward": .cgEvent
+        // #1516: a step is one write on the bar slider; the MCU buttons shuttle.
+        case "transport.rewind", "transport.fast_forward": .accessibility
         default: .mcu
         }
         let channel = MockChannel(id: channelID)
@@ -827,7 +827,7 @@ private actor RecordedSleeps {
     // Play on with two equal positions a gap apart, not Play off.
     // Mutation killed: the old Play-off check restored (`if confirming.isPlaying == false`).
     let router = ChannelRouter()
-    let pauseWrite = FixedResultChannel(id: .cgEvent, result: .success("pause key sent"))
+    let pauseWrite = FixedResultChannel(id: .mcu, result: .success("pause key sent"))
     let readback = SequencedTransportReadbackChannel(
         id: .accessibility,
         transportStates: [
@@ -871,7 +871,7 @@ private actor RecordedSleeps {
     // Four still readings, so a mutant that presses can verify its own press as State A; only the
     // recorded keystroke and `write_attempted` tell the two apart, not readings running out.
     let router = ChannelRouter()
-    let pauseWrite = FixedResultChannel(id: .cgEvent, result: .success("pause key sent"))
+    let pauseWrite = FixedResultChannel(id: .mcu, result: .success("pause key sent"))
     let readback = SequencedTransportReadbackChannel(
         id: .accessibility,
         transportStates: [
@@ -907,7 +907,7 @@ private actor RecordedSleeps {
     // keystroke must not invite a retry.
     // Mutation killed: `safe_to_retry` restored to true on the mismatch.
     let router = ChannelRouter()
-    let pauseWrite = FixedResultChannel(id: .cgEvent, result: .success("pause key sent"))
+    let pauseWrite = FixedResultChannel(id: .mcu, result: .success("pause key sent"))
     let readback = SequencedTransportReadbackChannel(
         id: .accessibility,
         transportStates: [
@@ -952,7 +952,7 @@ private actor RecordedSleeps {
 
 @Test func testTransportDispatcherPausePostWriteReadFailureTerminatesWithoutContinuation() async throws {
     let router = ChannelRouter()
-    let pauseWrite = FixedResultChannel(id: .cgEvent, result: .success("pause key sent"))
+    let pauseWrite = FixedResultChannel(id: .mcu, result: .success("pause key sent"))
     let readback = SequencedTransportReadbackChannel(
         id: .accessibility,
         transportStates: [
@@ -1027,7 +1027,7 @@ func testTransportDispatcherStillnessWithTheTempoUnreadSendsNothingAndSaysSo(
     // -> `first.tempo`), which reads these equal positions as a paused transport; and the answer
     // back to State B (`unmeasured-is-state-b`).
     let router = ChannelRouter()
-    let keyWrite = FixedResultChannel(id: .cgEvent, result: .success("key sent"))
+    let keyWrite = FixedResultChannel(id: .mcu, result: .success("key sent"))
     let readback = SequencedTransportReadbackChannel(
         id: .accessibility,
         observedTempo: nil,
@@ -1094,7 +1094,7 @@ func testTransportDispatcherStillnessAtFiveBPMDoesNotReadEqualPositionsAsStill(
     // pause and a paused transport that gets the Play key for play; and the answer back to State B
     // with `success` true (`unmeasured-is-state-b`, round 2 R-04).
     let router = ChannelRouter()
-    let keyWrite = FixedResultChannel(id: .cgEvent, result: .success("key sent"))
+    let keyWrite = FixedResultChannel(id: .mcu, result: .success("key sent"))
     let readback = SequencedTransportReadbackChannel(
         id: .accessibility,
         observedTempo: 5.0,
@@ -1158,7 +1158,7 @@ private let stillnessPreWriteRefusals: [(command: String, write: String, failure
 
 @Test func testTransportPauseInitialReadFailureTerminatesWithoutHumanRecovery() async throws {
     let router = ChannelRouter()
-    let keyWrite = FixedResultChannel(id: .cgEvent, result: .success("pause key sent"))
+    let keyWrite = FixedResultChannel(id: .mcu, result: .success("pause key sent"))
     let readback = SequencedTransportReadbackChannel(
         id: .accessibility,
         observedTempo: 120.0,
@@ -1204,7 +1204,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     // Mutation killed: `refusalBeforeWrite` answering State B (`encodeStateB(reason:
     // .readbackUnavailable, ...)`) in either command.
     let router = ChannelRouter()
-    let keyWrite = FixedResultChannel(id: .cgEvent, result: .success("key sent"))
+    let keyWrite = FixedResultChannel(id: .mcu, result: .success("key sent"))
     let readings: [TransportState] = failure == "second_reading_failed"
         ? [pauseReading(playing: true, at: "12.1")]
         : [
@@ -1258,7 +1258,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     // readings a 1000 ms gap apart are still decided. Pause answers "already paused" and sends
     // nothing, from the observed tempo rather than the reading's.
     let router = ChannelRouter()
-    let pauseWrite = FixedResultChannel(id: .cgEvent, result: .success("pause key sent"))
+    let pauseWrite = FixedResultChannel(id: .mcu, result: .success("pause key sent"))
     let readback = SequencedTransportReadbackChannel(
         id: .accessibility,
         observedTempo: 120.0,
@@ -1294,7 +1294,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
 @Test func testTransportDispatcherPauseReturnsStateAUnchangedWhenAlreadyStopped() async throws {
     // Idempotent early-return: already stopped means no write is attempted.
     let router = ChannelRouter()
-    let pauseWrite = FixedResultChannel(id: .cgEvent, result: .success("pause key sent"))
+    let pauseWrite = FixedResultChannel(id: .mcu, result: .success("pause key sent"))
     let readback = SequencedTransportReadbackChannel(
         id: .accessibility,
         transportStates: [
@@ -1330,7 +1330,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     // Mutation killed: the reason dropped (`extras["not_playing"] = true` removed), so a caller
     // cannot tell a stopped transport from a paused one.
     let router = ChannelRouter()
-    let pauseWrite = FixedResultChannel(id: .cgEvent, result: .success("pause key sent"))
+    let pauseWrite = FixedResultChannel(id: .mcu, result: .success("pause key sent"))
     let readback = SequencedTransportReadbackChannel(
         id: .accessibility,
         transportStates: [pauseReading(playing: false, at: "4.2")]
@@ -1363,7 +1363,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     // Mutation killed: the play route sent instead of the play key (`transport.resume` ->
     // `transport.play`), which on a live Logic is the AX control's no-op.
     let router = ChannelRouter()
-    let keyWrite = FixedResultChannel(id: .cgEvent, result: .success("play key sent"))
+    let keyWrite = FixedResultChannel(id: .mcu, result: .success("play key sent"))
     let readback = SequencedTransportReadbackChannel(
         id: .accessibility,
         transportStates: [
@@ -1405,7 +1405,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     // Mutation killed: movement not recognised (`if stillBefore == false {` -> `if false {`), so a
     // playing transport is taken for paused and gets the play key.
     let router = ChannelRouter()
-    let keyWrite = FixedResultChannel(id: .cgEvent, result: .success("play key sent"))
+    let keyWrite = FixedResultChannel(id: .mcu, result: .success("play key sent"))
     let readback = SequencedTransportReadbackChannel(
         id: .accessibility,
         transportStates: [
@@ -1444,7 +1444,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     // is another keystroke into an unknown state, so the mismatch must not invite a retry.
     // Mutation killed: `safe_to_retry` set to true on the mismatch.
     let router = ChannelRouter()
-    let keyWrite = FixedResultChannel(id: .cgEvent, result: .success("play key sent"))
+    let keyWrite = FixedResultChannel(id: .mcu, result: .success("play key sent"))
     let readback = SequencedTransportReadbackChannel(
         id: .accessibility,
         transportStates: [
@@ -1487,7 +1487,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
 
 @Test func testTransportDispatcherPlayPostWriteReadFailureTerminatesWithoutContinuation() async throws {
     let router = ChannelRouter()
-    let keyWrite = FixedResultChannel(id: .cgEvent, result: .success("play key sent"))
+    let keyWrite = FixedResultChannel(id: .mcu, result: .success("play key sent"))
     let readback = SequencedTransportReadbackChannel(
         id: .accessibility,
         transportStates: [
@@ -1530,7 +1530,7 @@ func testTransportDispatcherStillnessRefusalsBeforeTheKeyAreStateC(
     // If no transport readback is ever available, pause must fail closed with
     // State C readback_unavailable, never bare success.
     let router = ChannelRouter()
-    let pauseWrite = FixedResultChannel(id: .cgEvent, result: .success("pause key sent"))
+    let pauseWrite = FixedResultChannel(id: .mcu, result: .success("pause key sent"))
     // SequencedTransportReadbackChannel returns .error when its queue is empty,
     // so an empty queue models a transport whose state can never be read.
     let readback = SequencedTransportReadbackChannel(
@@ -3218,8 +3218,8 @@ func testArmOnlyNeverForwardsSuccessfulChannelAfterLostSelection(_ lost: Int) as
 
 @Test func testEditDispatcherRoutesPrimaryCommands() async {
     let cases: [(command: String, operation: String, channel: ChannelID)] = [
-        ("bounce_in_place", "edit.bounce_in_place", .cgEvent),
-        ("normalize", "edit.normalize", .midiKeyCommands),
+        ("bounce_in_place", "edit.bounce_in_place", .accessibility),
+        ("normalize", "edit.normalize", .accessibility),
         // #1692: duplicate routes to Accessibility (Edit > Repeat > Once) with a named scope; see
         // Issue1692EditTransportContractTests.
     ]
@@ -4212,16 +4212,14 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
         // Learn, so on a default install it deleted nothing while reporting a readback problem.
         ("nav.delete_marker", ["index": "1"]),
         ("nav.rename_marker", ["index": "2", "name": "Big Chorus"]),
-        // #109 — set_zoom writes the Horizontal Zoom slider;
-        // zoom_to_fit is a key (no slider equivalent).
+        // #109, #1516: both write the Tracks area's zoom sliders.
+        ("nav.zoom_to_fit", [:]),
         ("nav.set_zoom_level", ["level": "8", "axis": "horizontal"]),
         ("nav.set_zoom_level", ["level": "2", "axis": "horizontal"]),
         ("nav.set_zoom_level", ["level": "5", "axis": "horizontal"]),
     ])
-    expectExecutedOps(keyOps, equals: [
-        // goto_marker never reaches the `nav.goto_marker` keycmd.
-        ("nav.zoom_to_fit", [:]),
-    ])
+    // goto_marker never reaches the `nav.goto_marker` keycmd.
+    #expect(keyOps.isEmpty)
 }
 
 @Test func testNavigateDispatcherGotoBarUsesTransportStateReadbackVerification() async throws {
@@ -4426,11 +4424,10 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
 
 @Test func testNavigateDispatcherZoomCommandsTreatUnverifiedStateBAsError() async {
     let router = ChannelRouter()
-    for (id, operation) in [(ChannelID.cgEvent, "nav.zoom_to_fit"), (.accessibility, "nav.set_zoom_level")] {
-        await router.register(StaticResultChannel(id: id, results: [
-            operation: .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [:])),
-        ]))
-    }
+    let unread = ChannelResult.success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [:]))
+    await router.register(StaticResultChannel(id: .accessibility, results: [
+        "nav.zoom_to_fit": unread, "nav.set_zoom_level": unread,
+    ]))
     let cache = StateCache()
 
     let fitResult = await NavigateDispatcher.handle(
@@ -4585,23 +4582,21 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
 
 @Test func testNavigateDispatcherToggleViewAndErrors() async {
     let router = ChannelRouter()
-    let learned = MockChannel(id: .midiKeyCommands)
-    let keys = MockChannel(id: .cgEvent)
-    await router.register(learned)
-    await router.register(keys)
+    let channel = MockChannel(id: .accessibility)
+    await router.register(channel)
     let cache = StateCache()
 
-    let viewCases: [(String, String, MockChannel)] = [
-        ("mixer", "view.toggle_mixer", keys),
-        ("piano_roll", "view.toggle_piano_roll", keys),
-        ("score", "view.toggle_score_editor", keys),
-        ("step_editor", "view.toggle_step_editor", learned),
-        ("library", "view.toggle_library", keys),
-        ("inspector", "view.toggle_inspector", learned),
-        ("automation", "automation.toggle_view", keys),
+    let viewCases: [(String, String)] = [
+        ("mixer", "view.toggle_mixer"),
+        ("piano_roll", "view.toggle_piano_roll"),
+        ("score", "view.toggle_score_editor"),
+        ("step_editor", "view.toggle_step_editor"),
+        ("library", "view.toggle_library"),
+        ("inspector", "view.toggle_inspector"),
+        ("automation", "automation.toggle_view"),
     ]
 
-    for (view, operation, channel) in viewCases {
+    for (view, operation) in viewCases {
         let result = await NavigateDispatcher.handle(
             command: "toggle_view",
             params: ["view": .string(view)],
@@ -4727,7 +4722,7 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
     _ = tool.inputSchema
 
     let router = ChannelRouter()
-    let keys = MockChannel(id: .cgEvent)
+    let keys = MockChannel(id: .accessibility)
     await router.register(keys)
 
     let fitResult = await NavigateDispatcher.handle(

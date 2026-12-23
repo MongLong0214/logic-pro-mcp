@@ -173,14 +173,14 @@ private func parseEnvelope(_ msg: String) -> [String: Any]? {
     //   - channelsExhausted: chain-level aggregate when no channel could
     //     handle the op (Logic not running, permissions, healthcheck
     //     failures across the entire chain).
-    let nonBypassResult = await router.route(operation: "edit.normalize")
+    let nonBypassResult = await router.route(operation: "transport.capture_recording")
     if case .error(let msg) = nonBypassResult {
         let nonBypassParsed = parseEnvelope(msg)
         #expect(
             nonBypassParsed?["error"] as? String == "channels_exhausted",
             "non-bypass chain exhaustion must be channels_exhausted, not port_unavailable"
         )
-        #expect(nonBypassParsed?["operation"] as? String == "edit.normalize")
+        #expect(nonBypassParsed?["operation"] as? String == "transport.capture_recording")
         #expect(
             nonBypassParsed?["last_error"] != nil,
             "chain-exhaustion path must carry last_error for diagnostics"
@@ -209,7 +209,7 @@ private func parseEnvelope(_ msg: String) -> [String: Any]? {
     await router.register(menu)
     await router.register(cgEvent)
 
-    let result = await router.route(operation: "edit.bounce_in_place")
+    let result = await router.route(operation: "track.create_audio")
     #expect(result.isSuccess, "fallback chain should reach cgEvent")
 
     let menuOps = await menu.executedOps

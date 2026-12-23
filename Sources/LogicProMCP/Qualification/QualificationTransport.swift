@@ -115,21 +115,21 @@ enum QualificationMutationRestorePolicy: Codable, Equatable, Sendable {
     case transportMotion(expected: Motion)
     case transportToggle(field: String)
     case tempo
-    case playheadStep(direction: Int)
     case playheadPosition
-    case markerNames
     case ownedFileArtifact
     case trackCreate
     case trackDelete
+    /// A row of `QualificationRecipes`: its reading moved as the row says and came back.
+    case recipe(reading: String)
 
     var isValid: Bool {
         switch self {
+        case .recipe(let reading):
+            return QualificationRecipe.gateReadings.contains(reading)
         case .trackNumeric(let field), .trackBoolean(let field), .transportToggle(let field):
             return !field.isEmpty
-        case .playheadStep(let direction):
-            return direction == -1 || direction == 1
         case .trackName, .trackSelection, .transportMotion, .tempo, .playheadPosition,
-             .markerNames, .ownedFileArtifact, .trackCreate, .trackDelete:
+             .ownedFileArtifact, .trackCreate, .trackDelete:
             return true
         }
     }
@@ -237,27 +237,6 @@ struct QualificationMutationRestoreRecord: Codable, Equatable, Sendable {
         if case .transportMotion(let expected) = policy {
             return QualificationTransport.recordedTransportMotion(readback)?.policyValue == expected
         }
-        if case .playheadStep(let direction) = policy {
-            guard let old = QualificationTransport.freshRecordedExactStepPosition(preState),
-                  let observed = QualificationTransport.freshRecordedExactStepPosition(readback),
-                  QualificationTransport.freshRecordedExactStepPosition(restoreReadback) == old,
-                  QualificationTransport.playheadStepMutationWasAttempted(mutation),
-                  QualificationTransport.verifiedPlayheadGotoReply(restore, expectedPosition: old)
-            else { return false }
-            let stepOrigin: String
-            switch (stagingMutation, stagingReadback) {
-            case (nil, nil): stepOrigin = old
-            case let (write?, reading?):
-                let boundary = QualificationTransport.barBoundary(from: old)
-                guard QualificationTransport.verifiedPlayheadGotoReply(write, expectedPosition: boundary),
-                      let position = QualificationTransport.freshRecordedExactStepPosition(reading),
-                      position == boundary, position != old
-                else { return false }
-                stepOrigin = position
-            default: return false
-            }
-            return QualificationTransport.stepPosition(from: stepOrigin, direction: direction) == observed
-        }
         return Self.sameRecipeValue(policy, before, after) == false
     }
 
@@ -324,16 +303,8 @@ struct QualificationMutationRestoreRecord: Codable, Equatable, Sendable {
             guard let old = Self.transportState(before)?["tempo"] as? Double,
                   let observed = Self.transportState(after)?["tempo"] as? Double else { return nil }
             return old == observed
-        case .playheadStep:
-            guard let old = QualificationTransport.recordedExactStepPosition(before),
-                  let observed = QualificationTransport.recordedExactStepPosition(after) else { return nil }
-            return old == observed
         case .playheadPosition:
             guard let old = Self.bar(before), let observed = Self.bar(after) else { return nil }
-            return old == observed
-        case .markerNames:
-            guard let old = Self.markerNames(before),
-                  let observed = Self.markerNames(after) else { return nil }
             return old == observed
         case .ownedFileArtifact:
             guard let old = Self.ownedFileArtifact(before),
@@ -342,6 +313,10 @@ struct QualificationMutationRestoreRecord: Codable, Equatable, Sendable {
             return old.exists == observed.exists
         case .trackCreate, .trackDelete:
             return nil
+        case .recipe(let reading):
+            guard let old = QualificationRecipes.values(reading, in: before),
+                  let observed = QualificationRecipes.values(reading, in: after) else { return nil }
+            return old == observed
         }
     }
 
@@ -418,12 +393,6 @@ struct QualificationMutationRestoreRecord: Codable, Equatable, Sendable {
         guard let position = transportState(envelope)?["position"] as? String,
               let first = position.split(separator: ".").first else { return nil }
         return Int(first)
-    }
-
-    private static func markerNames(_ envelope: [String: Any]) -> [String]? {
-        guard let rows = envelope["data"] as? [[String: Any]] else { return nil }
-        let names = rows.compactMap { $0["name"] as? String }
-        return names.count == rows.count ? names.sorted() : nil
     }
 
     /// A verifier-owned filesystem artifact is a valid observation only in one of two complete
@@ -1675,12 +1644,16 @@ struct QualificationTransport: Sendable {
     /// the track group the run started from). Answers nil once it is there, else why not. The
     /// live drive always sets it; without it a reopening recipe cannot restore focus and fails.
     let trackGroupFocuser: (@Sendable () -> String?)?
+    /// Selects regions of the fixture for a recipe row ("all", "none", "first"): no command of the server selects
+    /// one region. Answers nil once they read as wanted, else why not. Without it such a row refuses.
+    let regionSelector: (@Sendable (String) -> String?)?
 
     init(
         uiObserver: @escaping @Sendable () -> QualificationUIObservation?,
         startingWindowFacts: (@Sendable () -> QualificationStartingWindowFacts)? = nil,
         positionDisplay: QualificationPositionDisplay? = nil,
         trackGroupFocuser: (@Sendable () -> String?)? = nil,
+        regionSelector: (@Sendable (String) -> String?)? = nil,
         handshakeTimeout: TimeInterval = 45,
         requestTimeout: TimeInterval = 10,
         shutdownGrace: TimeInterval = 1,
@@ -1722,6 +1695,7 @@ struct QualificationTransport: Sendable {
         self.startingWindowFacts = startingWindowFacts
         self.positionDisplay = positionDisplay
         self.trackGroupFocuser = trackGroupFocuser
+        self.regionSelector = regionSelector
     }
 
     /// Environment the same-artifact qualification drives the server with.
@@ -1983,6 +1957,19 @@ struct QualificationTransport: Sendable {
                         // A refusal inside the cycle is NOT swallowed into a pass — the record is
                         // simply absent and the operation falls through to the existing zero-write
                         // deferral, which is what "no evidence" should look like.
+                        if case .recipe = Self.mutationRestorePolicy(for: spec.id), let row = QualificationRecipes.gateRow(for: spec.id) {
+                            do {
+                                let cycle = try recipeCycle(session, nextID: &nextID, spec: spec, row: row)
+                                mutationRestoreRecords.append(cycle)
+                                phaseBRecord = cycle
+                            } catch {
+                                phaseBRefusal = Self.observedFailureReason(from: error, during: "recipe row")
+                            }
+                            // The row's own steps move the keyboard between groups of the same name; back to the very element.
+                            if regionSelector != nil, let held = uiBefore?.focus?.element, !QualificationStartingState.refocus(held) {
+                                _ = trackGroupFocuser?()
+                            }
+                        }
                         if spec.id == .transportSetTempo {
                             do {
                                 let cycle = try tempoRestoreCycle(
@@ -2051,18 +2038,6 @@ struct QualificationTransport: Sendable {
                                 nextID += 4
                             }
                         }
-                        if let direction = Self.playheadStepDirections[spec.id] {
-                            do {
-                                let cycle = try playheadStepRestoreCycle(
-                                    session, startingAt: nextID, spec: spec, direction: direction)
-                                mutationRestoreRecords.append(cycle.record)
-                                phaseBRecord = cycle.record
-                                nextID = cycle.nextID
-                            } catch {
-                                phaseBRefusal = Self.observedFailureReason(from: error, during: "phase_b recipe")
-                                nextID += 24
-                            }
-                        }
                         if let field = Self.parameterlessToggleField[spec.id] {
                             do {
                                 let cycle = try parameterlessToggleRestoreCycle(
@@ -2101,70 +2076,6 @@ struct QualificationTransport: Sendable {
                             } catch {
                                 phaseBRefusal = Self.observedFailureReason(
                                     from: error, during: "phase_c recipe")
-                                    + "; cleanup: " + cleanupWitness.summary
-                                nextID += 40
-                            }
-                        }
-                        if let direction = Self.historyRestoreDirection[spec.id] {
-                            do {
-                                let cycle = try historyRestoreCycle(
-                                    session, startingAt: nextID, spec: spec, direction: direction)
-                                mutationRestoreRecords.append(cycle.record)
-                                phaseBRecord = cycle.record
-                                nextID = cycle.nextID
-                            } catch {
-                                phaseBRefusal = Self.observedFailureReason(
-                                    from: error, during: "phase_b recipe")
-                                nextID += 40
-                            }
-                        }
-                        // The marker cycles report what their cleanup did on a refusal: a probe
-                        // the cleanup could not identify on a fresh read is left, and named.
-                        if spec.id == .navigateGotoMarker {
-                            let cleanupWitness = PhaseCCleanupWitness()
-                            do {
-                                let cycle = try withBeatsPositionDisplay(session, nextID: &nextID) {
-                                    try markerNavigationRestoreCycle(
-                                        session, startingAt: $0, spec: spec, cleanup: cleanupWitness)
-                                }
-                                mutationRestoreRecords.append(cycle.record)
-                                phaseBRecord = cycle.record
-                                nextID = cycle.nextID
-                            } catch {
-                                try Self.abortIfDisplayModeHeld(session, cleanup: cleanupWitness)
-                                phaseBRefusal = Self.observedFailureReason(
-                                    from: error, during: "phase_b recipe")
-                                    + "; cleanup: " + cleanupWitness.summary
-                                nextID += 60
-                            }
-                        }
-                        if let mode = Self.markerStagedRestoreMode[spec.id] {
-                            let cleanupWitness = PhaseCCleanupWitness()
-                            do {
-                                let cycle = try markerStagedRestoreCycle(
-                                    session, startingAt: nextID, spec: spec, mode: mode,
-                                    cleanup: cleanupWitness)
-                                mutationRestoreRecords.append(cycle.record)
-                                phaseBRecord = cycle.record
-                                nextID = cycle.nextID
-                            } catch {
-                                phaseBRefusal = Self.observedFailureReason(
-                                    from: error, during: "phase_b recipe")
-                                    + "; cleanup: " + cleanupWitness.summary
-                                nextID += 60
-                            }
-                        }
-                        if spec.id == .navigateCreateMarker {
-                            let cleanupWitness = PhaseCCleanupWitness()
-                            do {
-                                let cycle = try markerCreateRestoreCycle(
-                                    session, startingAt: nextID, spec: spec, cleanup: cleanupWitness)
-                                mutationRestoreRecords.append(cycle.record)
-                                phaseBRecord = cycle.record
-                                nextID = cycle.nextID
-                            } catch {
-                                phaseBRefusal = Self.observedFailureReason(
-                                    from: error, during: "phase_b recipe")
                                     + "; cleanup: " + cleanupWitness.summary
                                 nextID += 40
                             }
@@ -2879,19 +2790,6 @@ struct QualificationTransport: Sendable {
         return Data(try result.text(phase: phase).utf8)
     }
 
-    /// #373 Phase B: the two history operations, and which way each one moves the stack.
-    static let historyRestoreDirection: [OperationID: HistoryDirection] = [
-        .editUndo: .undo,
-        .editRedo: .redo,
-    ]
-
-    /// #373 Phase B: the marker operations that need a marker to exist before they can run, and
-    /// the staged shape each one takes. See `markerStagedRestoreCycle`.
-    static let markerStagedRestoreMode: [OperationID: MarkerStagedMode] = [
-        .navigateRenameMarker: .rename,
-        .navigateDeleteMarker: .delete,
-    ]
-
     /// #373 Phase B: the mutating operations that move the playhead to a bar and are read back
     /// out of `logic://transport/state`.
     ///
@@ -2903,10 +2801,6 @@ struct QualificationTransport: Sendable {
     static let playheadRestoreOperations: Set<OperationID> = [
         .navigateGotoBar,
         .transportGotoPosition,
-    ]
-
-    static let playheadStepDirections: [OperationID: Int] = [
-        .transportRewind: -1, .transportFastForward: 1,
     ]
 
     /// #373 Phase B: the mutating operations whose recipe is a reversible boolean toggle, and the
@@ -3065,28 +2959,6 @@ struct QualificationTransport: Sendable {
                 "\(phase): logic://tracks was never read for \(field)")
         }
         return (last.0, last.1, spent)
-    }
-
-    /// The index of the single selected track, or nil when none or more than one is selected.
-    ///
-    /// nil is the honest answer for "more than one", because a caller staging an EXCLUSIVE
-    /// selection cannot restore a multi-selection it never captured.
-    private func observedSelectedTrackIndex(
-        _ session: QualificationSubprocessSession,
-        id: Int,
-        phase: String
-    ) throws -> (index: Int?, spent: Int) {
-        _ = try? invoke(
-            session, id: id, tool: "logic_system", command: "refresh_cache",
-            params: [:], phase: "\(phase).refresh")
-        let data = try resourceReadback(session, id: id + 1, uri: "logic://tracks", phase: phase)
-        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let rows = object["data"] as? [[String: Any]] else {
-            throw QualificationTransportError.protocolViolation(
-                "\(phase): logic://tracks did not report any rows")
-        }
-        let selected = rows.enumerated().filter { ($0.element["isSelected"] as? Bool) == true }
-        return (selected.count == 1 ? selected[0].offset : nil, 2)
     }
 
     /// Reads the starting state and stops the run, naming every unmet condition, unless it is the
@@ -3980,183 +3852,6 @@ struct QualificationTransport: Sendable {
         )
     }
 
-    /// The index of the marker carrying `name`, or nil. Marker indices are NOT append order: the
-    /// list is sorted by POSITION and `create_marker` places its marker at the playhead, so a new
-    /// marker lands wherever its bar sorts to. Assuming it arrives last is what made an earlier
-    /// version of this recipe delete SOMEBODY ELSE'S marker while its count check still balanced —
-    /// the cycle passed and the project lost a marker it was supposed to leave alone.
-    private func markerIndex(named name: String, in raw: String) -> Int? {
-        guard let data = raw.data(using: .utf8),
-              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let rows = object["data"] as? [[String: Any]] else { return nil }
-        return rows.firstIndex { ($0["name"] as? String) == name }
-    }
-
-    /// What a marker-list read is waiting FOR, and therefore when it may stop polling early.
-    ///
-    /// A count was the only condition this poll knew, and that is wrong for a rename: the list
-    /// length does not move, so the first — stale — read satisfies it and the recipe judges the
-    /// operation against a list taken before the write settled. Measured 2026-09-14:
-    /// `rename_marker` was refused by its own cycle for a name change that Logic had in fact made.
-    /// The settle condition has to name the thing the mutation actually changed.
-    enum MarkerSettle: Sendable {
-        /// Read once; the caller is not waiting for anything.
-        case read
-        /// Wait until the list holds exactly this many rows.
-        case count(Int)
-        /// Wait until every `present` name is in the list and no `absent` name is.
-        case names(present: [String], absent: [String])
-    }
-
-    /// Why a `logic://markers` body is not a fresh, readable reading of the Marker List taken at or
-    /// after `since`, or nil when it is one.
-    ///
-    /// Every marker decision in these recipes — which index to delete, rename or navigate to, and
-    /// whether a probe is present or gone — is taken from this read, so it has to be the list as
-    /// it stands now. The marker operations close the Marker List they open, and with it closed the
-    /// product keeps its last rows and only marks them unreadable (`source: cache`). Those rows
-    /// still parse: a cleanup that took its index from them deleted index 0 again after its probe
-    /// was gone, and index 0 was then the user's marker. A readable, recent body is not enough
-    /// either — the create's own readback lands in the cache before the list closes, and a refresh
-    /// that misses the poller's marker tick serves it unchanged. So the read must have been made
-    /// AFTER `since`, the moment the caller began this observation (after its last write).
-    static func markerReadRefusal(_ data: Data, since: Date) -> String? {
-        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            return "the body is not a JSON object"
-        }
-        let cause = (object["reason"] as? String).map { ", reason \($0)" } ?? ""
-        if let refusal = QualificationReadbackFreshness.verdict(
-            for: data, uri: "logic://markers", verification: .readbackRequired, deadline: .short
-        ).refusalReason {
-            return "\(refusal) (source \(object["source"] as? String ?? "absent")\(cause))"
-        }
-        guard let stamp = object["fetched_at"] as? String,
-              let fetched = ISO8601DateFormatter.cacheFormatter.date(from: stamp) else {
-            return "readback_fetched_at_unknown"
-        }
-        // The stamp carries milliseconds; compare against `since` truncated to the same grain so a
-        // read in the same millisecond is not refused for the formatter's rounding.
-        let floor = Date(timeIntervalSince1970: (since.timeIntervalSince1970 * 1000).rounded(.down) / 1000)
-        guard fetched >= floor else {
-            return "readback_predates_this_read (fetched_at \(stamp))"
-        }
-        guard object["data"] is [[String: Any]] else { return "readback_rows_absent" }
-        return nil
-    }
-
-    private func observedMarkerCount(
-        _ session: QualificationSubprocessSession,
-        id: Int,
-        settling: MarkerSettle,
-        phase: String
-    ) throws -> (count: Int, raw: String, spent: Int) {
-        // POLLS rather than reads once. The marker list settles more slowly than the other
-        // resources this file reads: measured 2026-09-14, a delete that had actually taken effect
-        // still read as present immediately after `refresh_cache`, and answered correctly a couple
-        // of seconds later. Reading once would make this recipe flaky and — worse — would report a
-        // working operation as one that did nothing.
-        //
-        // `settling` is what the caller is waiting FOR, and `.read` means "just read". Waiting is
-        // not relaxing the assertion: the loop exits early only on the state the caller already
-        // decided is correct, and a wrong state simply runs out the budget and is returned as it
-        // is, to be judged by the guard that asked.
-        //
-        // ONLY A FRESH READ COUNTS (`markerReadRefusal`). A body that is not one is skipped, never
-        // returned; if no attempt produces one this THROWS, so a caller has no rows to act on and
-        // stops — before staging when it has not written yet, and without deleting in a cleanup.
-        let since = Date()
-        var spent = 0
-        var last: (Int, String)?
-        var refusal = "no read was made"
-        for attempt in 0..<6 {
-            // WAIT between attempts. The first version polled with no delay, so six attempts
-            // finished in well under a second — far too fast for this list. Measured 2026-09-14: a
-            // `delete_marker` at the correct index still showed the marker 1.8 s later and was gone
-            // by 3 s. A poll that spins is not waiting; it is reading the same stale answer six
-            // times and then reporting it as the truth.
-            if attempt > 0 { Thread.sleep(forTimeInterval: 0.8) }
-            _ = try? invoke(
-                session, id: id + spent, tool: "logic_system", command: "refresh_cache",
-                params: [:], phase: "\(phase).refresh")
-            spent += 1
-            let data = try resourceReadback(
-                session, id: id + spent, uri: "logic://markers", phase: phase)
-            spent += 1
-            let raw = String(decoding: data, as: UTF8.self)
-            if let reason = Self.markerReadRefusal(data, since: since) {
-                refusal = reason
-                continue
-            }
-            let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            let rows = (object?["data"] as? [[String: Any]]) ?? []
-            last = (rows.count, raw)
-            let names = Set(rows.compactMap { $0["name"] as? String })
-            let settled: Bool = switch settling {
-            case .read: true
-            case .count(let expected): rows.count == expected
-            case .names(let present, let absent):
-                present.allSatisfy(names.contains) && !absent.contains(where: names.contains)
-            }
-            if settled { break }
-        }
-        guard let last else {
-            throw QualificationTransportError.protocolViolation(
-                "\(phase): logic://markers gave no fresh, readable marker list (\(refusal)), so there is "
-                    + "no marker identity to act on and nothing is written or deleted on it")
-        }
-        return (last.0, last.1, spent)
-    }
-
-    /// Removes what a marker cycle staged, found BY NAME on a fresh read before the delete.
-    ///
-    /// At most ONE delete is sent while its effect is unconfirmed. After a delete — this cleanup's
-    /// own, or one the cycle already sent (`deletePending`) — the next read waits for the names to
-    /// be gone, and if they still read present when that wait runs out, nothing more is sent: the
-    /// list settles slowly and keeps showing a deleted row, freshly read, and a second delete at
-    /// that row's index lands on whatever marker moved into it, which is the user's. A read that is
-    /// not fresh ends the cleanup the same way. Either way the marker may remain, and the witness
-    /// says so rather than guessing at an index.
-    private func removeStagedMarkers(
-        _ session: QualificationSubprocessSession,
-        startingAt id: Int,
-        names: [String],
-        deletePending: Bool,
-        tool: String,
-        cleanup: PhaseCCleanupWitness
-    ) {
-        var cleanupID = id
-        var deleted = deletePending
-        for _ in 0..<2 {
-            let seen: (count: Int, raw: String, spent: Int)
-            do {
-                seen = try observedMarkerCount(
-                    session, id: cleanupID,
-                    settling: deleted ? .names(present: [], absent: names) : .read,
-                    phase: "phase_b.cleanup_readback")
-            } catch {
-                cleanup.note("withheld, \(names.joined(separator: " or ")) may remain: \(error)")
-                return
-            }
-            cleanupID += seen.spent
-            guard let index = names.lazy.compactMap({ markerIndex(named: $0, in: seen.raw) }).first else {
-                cleanup.note(deleted ? "removed" : "nothing staged remains")
-                return
-            }
-            guard !deleted else {
-                cleanup.note("withheld, \(names.joined(separator: " or ")) still reads present after "
-                    + "delete_marker, so that delete's effect is unconfirmed and no further delete is "
-                    + "sent; it may remain")
-                return
-            }
-            _ = try? invoke(
-                session, id: cleanupID, tool: tool, command: "delete_marker",
-                params: ["index": index], phase: "phase_b.cleanup")
-            cleanupID += 1
-            deleted = true
-            cleanup.note("delete_marker index \(index)")
-        }
-    }
-
     /// #373 Phase B for the project tempo.
     ///
     /// `transport.set_tempo` refuses when the project holds more than one tempo event — Logic
@@ -4431,155 +4126,6 @@ struct QualificationTransport: Sendable {
                 "\(phase): could not read a bar out of the transport position")
         }
         return value
-    }
-
-    /// #373 Phase B for `navigate.goto_marker`.
-    ///
-    /// The operation needs a marker to go TO, and it must be somewhere the playhead is not, or the
-    /// readback would agree without the operation having moved anything. So the cycle stages both:
-    /// it parks the playhead at a bar of its own choosing, drops a marker there, brings the
-    /// playhead back, and only then asks `goto_marker` to find it.
-    ///
-    /// The marker is identified BY NAME in the request as well as in the cleanup — `goto_marker`
-    /// accepts an index, and using one would make the cycle depend on the position-sorted order
-    /// that has already caused one destructive defect in this file.
-    private func markerNavigationRestoreCycle(
-        _ session: QualificationSubprocessSession,
-        startingAt id: Int,
-        spec: OperationSpec,
-        cleanup: PhaseCCleanupWitness
-    ) throws -> (record: QualificationMutationRestoreRecord, nextID: Int) {
-        var nextID = id
-        let probeName = "qualification_phase_b_probe"
-        func readStep() -> Int { defer { nextID += 2 }; return nextID }
-        func step() -> Int { defer { nextID += 1 }; return nextID }
-
-        let origin = try observedTransportPosition(
-            session, id: readStep(), phase: "phase_b.stage_precondition")
-        let originBar = try observedBar(of: origin.raw, phase: "phase_b.stage_precondition")
-        guard let originPosition = Self.observedPlayheadPosition(origin.raw) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.stage_precondition: the playhead position did not read, so it could not "
-                    + "be put back; nothing is moved")
-        }
-        let markerBar = originBar > 4 ? originBar - 3 : originBar + 3
-
-        let existing = try observedMarkerCount(
-            session, id: nextID, settling: .read, phase: "phase_b.stage_precondition")
-        nextID += existing.spent
-        guard markerIndex(named: probeName, in: existing.raw) == nil else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.stage_precondition: a marker named \(probeName) is already in the "
-                    + "project — an earlier run left it, and this cycle cannot tell its own marker "
-                    + "from that one")
-        }
-        // FROM THE PARK ON THE PLAYHEAD IS MOVED, so every exit puts it back at the exact position
-        // it read, verified. Registered before the marker cleanup below, so it runs after it.
-        // A refusal after the park used to leave the playhead here, and the next run then started
-        // with the selected region out of view and refused its starting state.
-        var playheadOwed = true
-        defer {
-            if playheadOwed {
-                var restoreID = nextID + 950
-                cleanup.note(restorePlayhead(
-                    session, nextID: &restoreID, to: originPosition, phase: "phase_b.playhead_restore").summary)
-            }
-        }
-        _ = try invoke(
-            session, id: step(), tool: spec.tool.rawValue, command: "goto_bar",
-            params: ["bar": markerBar], phase: "phase_b.stage")
-        let parked = try observedTransportPosition(session, id: readStep(), phase: "phase_b.stage")
-        guard try observedBar(of: parked.raw, phase: "phase_b.stage") == markerBar else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.stage: could not park the playhead at bar \(markerBar), so a marker "
-                    + "dropped here would not be where this cycle thinks it is")
-        }
-        let staged = try invoke(
-            session, id: step(), tool: spec.tool.rawValue, command: "create_marker",
-            params: ["name": probeName], phase: "phase_b.stage")
-        guard !Self.mutationSaysItFailed(staged.text) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.stage: create_marker refused, so there is nothing for "
-                    + "\(spec.id.rawValue) to navigate to: " + staged.text)
-        }
-        // A MARKER NOW EXISTS. Every exit removes it, and the removal is verified — see
-        // `markerCreateRestoreCycle` for why an unchecked delete is not a removal.
-        defer {
-            removeStagedMarkers(
-                session, startingAt: nextID + 900, names: [probeName], deletePending: false,
-                tool: spec.tool.rawValue, cleanup: cleanup)
-        }
-        let listed = try observedMarkerCount(
-            session, id: nextID, settling: .names(present: [probeName], absent: []),
-            phase: "phase_b.stage_readback")
-        nextID += listed.spent
-        guard markerIndex(named: probeName, in: listed.raw) != nil else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.stage_readback: \(probeName) never appeared in the marker list")
-        }
-        _ = try invoke(
-            session, id: step(), tool: spec.tool.rawValue, command: "goto_bar",
-            params: ["bar": originBar], phase: "phase_b.stage_return")
-        let pre = try observedTransportPosition(session, id: readStep(), phase: "phase_b.pre_state")
-        let preBar = try observedBar(of: pre.raw, phase: "phase_b.pre_state")
-        guard preBar != markerBar else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.pre_state: the playhead is already at the marker's bar \(markerBar), so "
-                    + "arriving there would prove nothing")
-        }
-
-        let mutation = try invoke(
-            session, id: step(), tool: spec.tool.rawValue, command: spec.command,
-            params: ["name": probeName], phase: "phase_b.mutation",
-            timeout: spec.deadline.seconds + 5)
-        guard !Self.mutationSaysItFailed(mutation.text) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text)
-        }
-        let after = try observedTransportPosition(session, id: readStep(), phase: "phase_b.readback")
-        let afterBar = try observedBar(of: after.raw, phase: "phase_b.readback")
-        guard afterBar == markerBar else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.readback: playhead is at bar \(afterBar), expected the marker's bar "
-                    + "\(markerBar)")
-        }
-        let restore = try invoke(
-            session, id: step(), tool: spec.tool.rawValue, command: "goto_bar",
-            params: ["bar": preBar], phase: "phase_b.restore")
-        guard !Self.mutationSaysItFailed(restore.text) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.restore: goto_bar refused the restore: " + restore.text)
-        }
-        let restored = try observedTransportPosition(
-            session, id: readStep(), phase: "phase_b.restore_readback")
-        let restoredBar = try observedBar(of: restored.raw, phase: "phase_b.restore_readback")
-        guard restoredBar == preBar else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.restore_readback: playhead is at bar \(restoredBar), expected \(preBar)")
-        }
-        // Exact, not just the bar: the cycle's own return is a goto_bar, which lands on the bar's
-        // first beat. A failed exact move is a failed restore: it is thrown, so no cycle record is
-        // kept for a playhead that is not where it started (the defer above tries once more).
-        if Self.observedPlayheadPosition(restored.raw) != originPosition {
-            let fix = restorePlayhead(
-                session, nextID: &nextID, to: originPosition, phase: "phase_b.playhead_restore")
-            guard fix.restored else {
-                throw QualificationTransportError.protocolViolation("phase_b.playhead_restore: \(fix.summary)")
-            }
-        }
-        playheadOwed = false
-        return (
-            QualificationMutationRestoreRecord(
-                operationID: spec.id.rawValue,
-                preState: pre.raw,
-                mutation: mutation.text,
-                readback: after.raw,
-                restore: restore.text,
-                restoreReadback: restored.raw
-            ),
-            nextID
-        )
     }
 
     /// The playhead as `logic://transport/state` shows it (`data.state.position`), or nil unless it
@@ -5041,241 +4587,6 @@ struct QualificationTransport: Sendable {
         )
     }
 
-    /// Complete observed musical position only: never append unobserved subdivision or ticks.
-    static func recordedExactStepPosition(_ envelope: [String: Any]) -> String? {
-        guard let data = envelope["data"] as? [String: Any],
-              let fields = data["state"] as? [String: Any],
-              fields["isPlaying"] as? Bool == false, fields["isRecording"] as? Bool == false,
-              fields["observedCycleEnabled"] as? Bool == false,
-              let raw = fields["positionReadback"] as? [String: Any],
-              let bytes = try? JSONSerialization.data(withJSONObject: raw),
-              let readback = try? JSONDecoder().decode(TransportPositionReadback.self, from: bytes)
-        else { return nil }
-        var state = TransportState()
-        state.positionReadback = readback
-        guard let complete = TransportDispatcher.completeObservedMusicalPosition(state),
-              !complete.value.contains(":"), TransportDispatcher.isValidPositionString(complete.value)
-        else { return nil }
-        return complete.value
-    }
-
-    static func freshRecordedExactStepPosition(_ raw: String) -> String? {
-        guard let bytes = raw.data(using: .utf8),
-              QualificationReadbackFreshness.verdict(
-                for: bytes, uri: "logic://transport/state",
-                verification: .readbackRequired, deadline: .short
-              ).isAdmissible,
-              let envelope = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any]
-        else { return nil }
-        return recordedExactStepPosition(envelope)
-    }
-
-    static func stepPosition(from position: String, direction: Int) -> String? {
-        var components = position.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-        // Off-boundary keyboard stepping snaps differently; its exact formula is not qualified.
-        guard components.count == 4, components.dropFirst().allSatisfy({ $0 == "1" }),
-              let bar = Int(components[0]) else { return nil }
-        components[0] = String(bar + direction)
-        let target = components.joined(separator: ".")
-        return TransportDispatcher.isValidPositionString(target) ? target : nil
-    }
-
-    static func barBoundary(from position: String) -> String {
-        String(position.split(separator: ".")[0]) + ".1.1.1"
-    }
-
-    static func verifiedPlayheadGotoReply(_ raw: String, expectedPosition: String) -> Bool {
-        guard let bytes = raw.data(using: .utf8),
-              let fields = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { return false }
-        guard fields["state"] as? String == "A", fields["verified"] as? Bool == true,
-              fields["write_attempted"] as? Bool != false,
-              fields["unchanged"] as? Bool != true,
-              !playheadStepWriteWasIndeterminate(raw)
-        else { return false }
-        if fields["write_attempted"] as? Bool == true { return true }
-
-        let complete = Set(["bar", "beat", "subdivision", "tick"])
-        guard fields["verification_source"] as? String == "transport_state",
-              fields["requested"] as? String == expectedPosition,
-              fields["observed"] as? String == expectedPosition,
-              let observedBefore = fields["observed_before"] as? String,
-              observedBefore != expectedPosition,
-              TransportDispatcher.isValidPositionString(observedBefore),
-              Set(fields["observed_before_position_components"] as? [String] ?? []) == complete,
-              Set(fields["observed_position_components"] as? [String] ?? []) == complete,
-              (fields["unobserved_position_components"] as? [String])?.isEmpty == true
-        else { return false }
-        return true
-    }
-
-    /// A matching post-read may be another actor's movement. Only a receipt that says this call
-    /// attempted/delivered the step can acquire cleanup custody or persisted qualification credit.
-    static func playheadStepMutationWasAttempted(_ raw: String) -> Bool {
-        guard let bytes = raw.data(using: .utf8),
-              let fields = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-              fields["state"] as? String != "C",
-              fields["success"] as? Bool != false,
-              fields["write_attempted"] as? Bool != false,
-              fields["unchanged"] as? Bool != true,
-              !playheadStepWriteWasIndeterminate(raw)
-        else { return false }
-        return fields["write_attempted"] as? Bool == true || fields["sent"] as? Bool == true
-    }
-
-    /// A coincident landing cannot qualify input whose own target was explicitly unknown.
-    static func playheadStepWriteWasIndeterminate(_ raw: String) -> Bool {
-        guard let bytes = raw.data(using: .utf8),
-              let fields = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { return true }
-        return fields["fallback_unsafe"] as? Bool == true
-            || fields["write_attempted_indeterminate"] as? Bool == true
-            || fields["dialog_input_target"] as? String == "unknown"
-            || ["fallback_unsafe", "write_attempted_indeterminate", "dialog_input_target"]
-                .contains(fields["verification_withheld"] as? String ?? "")
-    }
-
-    /// Independent project-reference bookends and a fresh full position precede each dependent write.
-    private func playheadStepRestoreCycle(
-        _ session: QualificationSubprocessSession,
-        startingAt id: Int,
-        spec: OperationSpec,
-        direction: Int
-    ) throws -> (record: QualificationMutationRestoreRecord, nextID: Int) {
-        var nextID = id
-        var ownedStagedPosition: String?
-        func step() -> Int { defer { nextID += 1 }; return nextID }
-        func project(_ phase: String) throws -> (ref: String, path: String) {
-            let bytes = try resourceReadback(session, id: step(), uri: "logic://project/info", phase: phase)
-            guard let envelope = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-                  let data = envelope["data"] as? [String: Any],
-                  let ref = data["project_ref"] as? String, ref.hasPrefix("prj_"),
-                  let path = data["filePath"] as? String, !path.isEmpty,
-                  envelope["identity_source"] as? String == "current_document_project_file",
-                  let fetched = envelope["identity_fetched_at"] as? String,
-                  let date = ISO8601DateFormatter.cacheFormatter.date(from: fetched),
-                  Date().timeIntervalSince(date) >= 0, Date().timeIntervalSince(date) <= spec.deadline.seconds,
-                  QualificationReadbackFreshness.verdict(for: bytes, uri: "logic://project/info",
-                    verification: .readbackRequired, deadline: spec.deadline).isAdmissible
-            else { throw QualificationTransportError.protocolViolation("\(phase): current project identity unavailable") }
-            return (ref, path)
-        }
-        func read(_ phase: String, expectedProject: (ref: String, path: String)? = nil) throws
-            -> (raw: String, position: String, project: (ref: String, path: String)) {
-            // A failed deciding read cannot renew an earlier precondition's inverse authority.
-            ownedStagedPosition = nil
-            _ = try? invoke(session, id: step(), tool: "logic_system", command: "refresh_cache",
-                params: [:], phase: "\(phase).refresh")
-            let before = try project("\(phase).project_before")
-            if let expectedProject, before != expectedProject {
-                throw QualificationTransportError.protocolViolation("\(phase): project changed; dependent write withheld")
-            }
-            let bytes = try resourceReadback(session, id: step(), uri: "logic://transport/state", phase: phase)
-            guard let envelope = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-                  envelope["unverified"] as? Bool != true,
-                  QualificationReadbackFreshness.verdict(for: bytes, uri: "logic://transport/state",
-                    verification: .readbackRequired, deadline: spec.deadline).isAdmissible,
-                  let position = Self.recordedExactStepPosition(envelope)
-            else { throw QualificationTransportError.protocolViolation("\(phase): fresh stopped full position unavailable") }
-            let after = try project("\(phase).project_after")
-            guard before == after else {
-                throw QualificationTransportError.protocolViolation("\(phase): project changed during read; dependent write withheld")
-            }
-            return (String(decoding: bytes, as: UTF8.self), position, after)
-        }
-        let pre = try read("phase_b.pre_state")
-        let boundary = Self.barBoundary(from: pre.position)
-        guard let target = Self.stepPosition(from: boundary, direction: direction) else {
-            throw QualificationTransportError.protocolViolation("phase_b.pre_state: current bar's step leaves the supported range; staging withheld")
-        }
-        var stageWrite: String?
-        var stageReading: String?
-        do {
-            if pre.position != boundary {
-                let stage = try invoke(session, id: step(), tool: "logic_transport", command: "goto_position",
-                    params: ["position": boundary], phase: "phase_b.stage", timeout: spec.deadline.seconds + 5)
-                guard !stage.isError, Self.verifiedPlayheadGotoReply(stage.text, expectedPosition: boundary) else {
-                    throw QualificationTransportError.protocolViolation("phase_b.stage: exact boundary staging was not verified A")
-                }
-                let staged = try read("phase_b.stage_readback", expectedProject: pre.project)
-                guard staged.position == boundary else {
-                    throw QualificationTransportError.protocolViolation("phase_b.stage_readback: boundary was not observed")
-                }
-                stageWrite = stage.text; stageReading = staged.raw
-                ownedStagedPosition = boundary
-            }
-            // Dispatch can throw without telling us whether the step was issued. Retire the
-            // staged inverse before crossing that boundary, not only after parsing a reply.
-            ownedStagedPosition = nil
-            let mutation = try invoke(session, id: step(), tool: spec.tool.rawValue, command: spec.command,
-                params: [:], phase: "phase_b.mutation", timeout: spec.deadline.seconds + 5)
-            if stageWrite != nil,
-               !Self.playheadStepWriteWasIndeterminate(mutation.text),
-               let bytes = mutation.text.data(using: .utf8),
-               let reply = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-               (reply["write_attempted"] as? Bool == false
-                    || reply["unchanged"] as? Bool == true) {
-                let current = try read("phase_b.refused_step_readback", expectedProject: pre.project)
-                if current.position == boundary { ownedStagedPosition = boundary }
-            }
-            guard !Self.mutationSaysItFailed(mutation.text),
-                  Self.playheadStepMutationWasAttempted(mutation.text) else {
-                throw QualificationTransportError.protocolViolation("phase_b.mutation: step refused")
-            }
-            let after = try read("phase_b.readback", expectedProject: pre.project)
-            if after.position == target {
-                ownedStagedPosition = target
-            } else if stageWrite != nil, after.position == boundary {
-                ownedStagedPosition = after.position
-            }
-            guard after.position == target else {
-                throw QualificationTransportError.protocolViolation("phase_b.readback: exact directional step mismatch")
-            }
-            let lastOwned = ownedStagedPosition
-            ownedStagedPosition = nil
-            let restore = try invoke(session, id: step(), tool: "logic_transport", command: "goto_position",
-                params: ["position": pre.position], phase: "phase_b.restore", timeout: spec.deadline.seconds + 5)
-            if Self.mutationSaysItFailed(restore.text),
-               !Self.playheadStepWriteWasIndeterminate(restore.text),
-               let bytes = restore.text.data(using: .utf8),
-               let reply = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-               reply["write_attempted"] as? Bool == false {
-                ownedStagedPosition = lastOwned
-            }
-            guard !restore.isError, !Self.mutationSaysItFailed(restore.text),
-                  Self.verifiedPlayheadGotoReply(restore.text, expectedPosition: pre.position) else {
-                throw QualificationTransportError.protocolViolation("phase_b.restore: exact position restore refused or unverified")
-            }
-            let restored = try read("phase_b.restore_readback", expectedProject: pre.project)
-            guard restored.position == pre.position else {
-                throw QualificationTransportError.protocolViolation("phase_b.restore_readback: exact position was not restored")
-            }
-            return (.init(operationID: spec.id.rawValue, preState: pre.raw, mutation: mutation.text,
-                readback: after.raw, restore: restore.text, restoreReadback: restored.raw,
-                stagingMutation: stageWrite, stagingReadback: stageReading), nextID)
-        } catch {
-            guard let owned = ownedStagedPosition else { throw error }
-            let cause = String(describing: error)
-            do {
-                let current = try read("phase_b.cleanup_pre_state", expectedProject: pre.project)
-                guard current.position == owned else {
-                    throw QualificationTransportError.protocolViolation("staged cleanup withheld: position no longer owned")
-                }
-                let cleanup = try invoke(session, id: step(), tool: "logic_transport", command: "goto_position",
-                    params: ["position": pre.position], phase: "phase_b.cleanup", timeout: spec.deadline.seconds + 5)
-                guard !cleanup.isError,
-                      Self.verifiedPlayheadGotoReply(cleanup.text, expectedPosition: pre.position) else {
-                    throw QualificationTransportError.protocolViolation("staged cleanup was not verified A")
-                }
-                let restored = try read("phase_b.cleanup_readback", expectedProject: pre.project)
-                guard restored.position == pre.position else {
-                    throw QualificationTransportError.protocolViolation("staged cleanup did not restore original position")
-                }
-            } catch {
-                throw QualificationTransportError.protocolViolation(cause + " | " + String(describing: error))
-            }
-            throw QualificationTransportError.protocolViolation(cause + " | staged cleanup independently restored original position")
-        }
-    }
-
     private func observedTransportPosition(
         _ session: QualificationSubprocessSession,
         id: Int,
@@ -5409,6 +4720,139 @@ struct QualificationTransport: Sendable {
         )
     }
 
+    /// One row of `QualificationRecipes`: put the fixture in the row's state, call, read by another path, undo, read
+    /// again. The same rows run in `Scripts/livekit/live_1697_recipes.py`, there with the readings the server cannot give.
+    private func recipeCycle(
+        _ session: QualificationSubprocessSession, nextID: inout Int, spec: OperationSpec, row: QualificationRecipe
+    ) throws -> QualificationMutationRestoreRecord {
+        var id = nextID
+        defer { nextID = id }
+        func refused(_ phase: String, _ why: String) -> QualificationTransportError { .protocolViolation("recipe.\(phase): \(why)") }
+        func call(_ operation: String, _ params: [String: Any], _ phase: String) throws -> (text: String, isError: Bool) {
+            guard let spec = OperationID(rawValue: operation).flatMap({ id in OperationRegistry.specs.first { $0.id == id } }) else {
+                throw refused(phase, "no operation \(operation)")
+            }
+            defer { id += 1 }
+            return try invoke(session, id: id, tool: spec.tool.rawValue, command: spec.command, params: params,
+                              phase: "recipe.\(phase)", timeout: spec.deadline.seconds + 5)
+        }
+        func rows(_ reading: String, _ phase: String) throws -> (rows: [[String: Any]], values: [String], raw: String) {
+            var envelope: [String: Any]
+            if reading.hasPrefix("region") {
+                let text = try call("project.get_regions", [:], phase).text
+                envelope = (try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]) ?? [:]
+                envelope["data"] = envelope.removeValue(forKey: "regions")
+                if (envelope["data"] as? [Any])?.isEmpty == true { envelope["verified_empty"] = true }
+            } else {
+                _ = try? call("system.refresh_cache", [:], "\(phase).refresh")
+                defer { id += 1 }
+                let data = try resourceReadback(session, id: id, uri: "logic://tracks", phase: "recipe.\(phase)")
+                envelope = (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            }
+            guard let list = envelope["data"] as? [[String: Any]], let values = QualificationRecipes.values(reading, in: envelope) else {
+                throw refused(phase, "\(reading) could not be read")
+            }
+            return (list, values, String(decoding: try JSONSerialization.data(withJSONObject: envelope, options: .sortedKeys), as: UTF8.self))
+        }
+        func settled(_ phase: String, _ good: ([String]) -> Bool) throws -> (values: [String], raw: String) {
+            var last = try rows(row.read, phase)
+            for _ in 0..<5 where !good(last.values) { cleanupSleep(0.5); last = try rows(row.read, phase) }
+            return (last.values, last.raw)
+        }
+
+        let tracks = try rows("tracks", "names").values, regions = try rows("regions", "names").rows
+        guard tracks.count >= 4, let region = regions.first else { throw refused("names", "the fixture needs four tracks and a region") }
+        var names: [String: QualificationRecipe.Value] = ["region_count": .number(Double(regions.count))]
+        for (index, name) in tracks.enumerated() { names["track\(index)"] = .text(name) }
+        if let track = region["trackIndex"] as? Int { names["region_track"] = .number(Double(track)) }
+        if let name = region["name"] as? String { names["region_name"] = .text(name) }
+        func resolve(_ value: QualificationRecipe.Value) -> QualificationRecipe.Value {
+            if case .text(let text) = value, text.hasPrefix("$"), let known = names[String(text.dropFirst())] { known } else { value }
+        }
+        func plain(_ value: QualificationRecipe.Value) -> Any {
+            switch resolve(value) {
+            case .bool(let flag): flag
+            case .number(let number): number == number.rounded() ? Int(number) as Any : number
+            case .text(let text): text
+            case .list(let list): list.map(plain)
+            case .object(let fields): fields.mapValues(plain)
+            }
+        }
+        /// The playhead already stood there: Logic shows bar and beat only, so the reply cannot say it moved.
+        func alreadyThere(_ text: String, _ params: [String: Any]) -> Bool {
+            guard let reply = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+                  let observed = reply["observed"] as? String, let wanted = params["position"] as? String else { return false }
+            return observed == reply["observed_before"] as? String && (wanted + ".").hasPrefix(observed + ".")
+        }
+        @discardableResult
+        func run(_ steps: [QualificationRecipe.Step], _ phase: String) throws -> String {
+            var last = ""
+            for step in steps {
+                if let use = step.use {
+                    guard let state = QualificationRecipes.table.states[use] else { throw refused(phase, "no state \(use)") }
+                    try run(state, phase)
+                } else if let which = step.regions {
+                    guard let regionSelector else { throw refused(phase, "this drive cannot select regions") }
+                    if let why = regionSelector(which) { throw refused(phase, "regions \(which): \(why)") }
+                } else if let operation = step.call {
+                    let params = (step.params ?? [:]).mapValues(plain), reply = try call(operation, params, phase)
+                    guard !(reply.isError || Self.mutationSaysItFailed(reply.text)) || alreadyThere(reply.text, params) else {
+                        throw refused(phase, "\(operation) was refused: \(reply.text)")
+                    }
+                    last = reply.text
+                }
+            }
+            return last
+        }
+        /// Undo until the reading is as it was. A row may leave more than one step.
+        func undo(to wanted: [String], _ phase: String) throws -> (reply: String, values: [String], raw: String) {
+            var reply = ""
+            for _ in 0..<4 {
+                let now = try settled(phase) { $0 == wanted }
+                if now.values == wanted { return (reply, now.values, now.raw) }
+                reply = try call("edit.undo", [:], phase).text
+            }
+            let now = try settled(phase) { $0 == wanted }
+            return (reply, now.values, now.raw)
+        }
+
+        let clean = try rows(row.read, "clean").values
+        var finished = false
+        defer {
+            if !finished, row.undo == .edit || row.clean != nil { _ = try? undo(to: clean, "cleanup") }
+        }
+        if let state = row.state { try run([.init(use: state)], "state") }
+        let before = try rows(row.read, "pre_state")
+        let mutation = try call(spec.id.rawValue, (row.params ?? [:]).mapValues(plain), "mutation")
+        guard !mutation.isError, !Self.mutationSaysItFailed(mutation.text) else {
+            throw refused("mutation", "\(spec.id.rawValue) refused the real request: \(mutation.text)")
+        }
+        let after = try settled("readback") { QualificationRecipes.holds(row.expect, before: before.values, after: $0, resolve: resolve) }
+        guard QualificationRecipes.holds(row.expect, before: before.values, after: after.values, resolve: resolve) else {
+            throw refused("readback", "\(row.read) did not move as expected: \(before.values) then \(after.values)")
+        }
+        let restore: String, restored: (values: [String], raw: String)
+        switch row.undo {
+        case .edit:
+            let back = try undo(to: before.values, "restore")
+            restore = back.reply
+            restored = (back.values, back.raw)
+        case .steps(let steps):
+            restore = try run(steps, "restore")
+            restored = try settled("restore_readback") { $0 == before.values }
+        }
+        guard restored.values == before.values else {
+            throw refused("restore_readback", "\(row.read) is \(restored.values), expected \(before.values)")
+        }
+        if row.clean != nil {
+            guard try undo(to: clean, "clean").values == clean else { throw refused("clean", "the row's own preparation was not undone") }
+        }
+        finished = true
+        return QualificationMutationRestoreRecord(
+            operationID: spec.id.rawValue, preState: before.raw, mutation: mutation.text, readback: after.raw,
+            restore: restore, restoreReadback: restored.raw)
+    }
+
     private func observedTrackString(
         _ session: QualificationSubprocessSession,
         id: Int,
@@ -5431,201 +4875,6 @@ struct QualificationTransport: Sendable {
                 "\(phase): logic://tracks did not report \(field) and a unique track_ref for track \(trackIndex)")
         }
         return (value, trackRef, raw)
-    }
-
-    /// Which half of the undo stack a `historyRestoreCycle` run is exercising.
-    enum HistoryDirection: Sendable {
-        case undo
-        case redo
-    }
-
-    /// #373 Phase B for `edit.undo` and `edit.redo`.
-    ///
-    /// `logic://tracks` is read independently of the operation, which judges itself by its own reading of
-    /// the tracks, the Mixer strips and the regions.
-    ///
-    /// The cycle manufactures its own undoable edit rather than undoing whatever the operator did
-    /// last. Pressing undo against an unknown stack top is not a qualification; it is an edit to
-    /// somebody else's project whose effect this recipe could not even name.
-    private func historyRestoreCycle(
-        _ session: QualificationSubprocessSession,
-        startingAt id: Int,
-        spec: OperationSpec,
-        direction: HistoryDirection
-    ) throws -> (record: QualificationMutationRestoreRecord, nextID: Int) {
-        let probeName = "qualification_phase_b_probe"
-        var nextID = id
-        func readStep() -> Int { defer { nextID += 2 }; return nextID }
-        func step() -> Int { defer { nextID += 1 }; return nextID }
-
-        // The staged edit is a rename of the SELECTED track, read back from Logic: a track write
-        // acts only on the selected track on Logic 13, so a fixed row was never renamed and the
-        // edit this cycle meant to stage was not on the undo stack.
-        let target = try selectedTrackTarget(
-            session, id: nextID, phase: "phase_b.target_selection")
-        nextID += target.spent
-        let trackIndex = target.index
-
-        let original = try observedTrackString(
-            session, id: readStep(), trackIndex: trackIndex, field: "name",
-            phase: "phase_b.stage_precondition")
-        guard original.value != probeName else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.stage_precondition: track \(trackIndex) is already called \(probeName) "
-                    + "— an earlier run left it, and this cycle cannot tell its own edit from that "
-                    + "one")
-        }
-        // Arm the exact-reference cleanup BEFORE staging. The server can apply the rename and then
-        // return an operation-timeout response, or the client can reach its own deadline before the
-        // response arrives. In either case the first throwing exit is already past the write even
-        // though this function has not received a successful reply yet.
-        //
-        // The cleanup preflight distinguishes a refused zero-write request from that late write:
-        // the original value needs no action, while only this cycle's probe value may be restored.
-        // It never guesses through a changed reference or a third-party value.
-        let nameNeedsRestoring = true
-        var nameCustodyLost = false
-        defer {
-            if nameNeedsRestoring && !nameCustodyLost {
-                var cleanupID = nextID + 900
-                for _ in 0..<4 {
-                    guard let seen = try? observedTrackString(
-                        session, id: cleanupID, trackIndex: trackIndex, field: "name",
-                        phase: "phase_b.cleanup_readback") else { break }
-                    cleanupID += 2
-                    guard seen.trackRef == original.trackRef else { break }
-                    if seen.value == original.value { break }
-                    guard seen.value == probeName else { break }
-                    guard let cleanup = try? invoke(
-                        session, id: cleanupID, tool: "logic_tracks", command: "rename",
-                        params: ["target_ref": original.trackRef, "name": original.value],
-                        phase: "phase_b.cleanup",
-                        timeout: spec.deadline.seconds + 5) else { break }
-                    cleanupID += 1
-                    if let delay = Self.cleanupGateReclaimDelay(cleanup) {
-                        cleanupSleep(delay)
-                    }
-                }
-            }
-        }
-        let staged = try invoke(
-            session, id: step(), tool: "logic_tracks", command: "rename",
-            params: ["target_ref": original.trackRef, "name": probeName], phase: "phase_b.stage",
-            timeout: spec.deadline.seconds + 5)
-        guard !Self.mutationSaysItFailed(staged.text) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.stage: rename refused, so there is no edit for \(spec.id.rawValue) to "
-                    + "move over: " + staged.text)
-        }
-        nameCustodyLost = true
-        let renamed = try observedTrackString(
-            session, id: readStep(), trackIndex: trackIndex, field: "name",
-            phase: "phase_b.stage_readback")
-        guard renamed.trackRef == original.trackRef else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.stage_readback: track identity changed; history and cleanup withheld")
-        }
-        nameCustodyLost = false
-        guard renamed.value == probeName else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.stage_readback: track \(trackIndex) reads \(renamed.value), so the edit "
-                    + "this cycle meant to stage is not on the stack")
-        }
-        if direction == .redo {
-            // `redo` needs something to redo, so the staged edit is undone FIRST. That undo is
-            // arrangement, not evidence: it is not what the record reports on, and if it fails the
-            // cycle refuses rather than reporting a redo that had nothing to move.
-            _ = try invoke(
-                session, id: step(), tool: spec.tool.rawValue, command: "undo", params: [:],
-                phase: "phase_b.stage_undo")
-            nameCustodyLost = true
-            let reverted = try observedTrackString(
-                session, id: readStep(), trackIndex: trackIndex, field: "name",
-                phase: "phase_b.stage_undo_readback")
-            guard reverted.trackRef == original.trackRef else {
-                throw QualificationTransportError.protocolViolation(
-                    "phase_b.stage_undo_readback: track identity changed; history and cleanup withheld")
-            }
-            nameCustodyLost = false
-            guard reverted.value == original.value else {
-                throw QualificationTransportError.protocolViolation(
-                    "phase_b.stage_undo_readback: track \(trackIndex) reads \(reverted.value), "
-                        + "so there is nothing for redo to move forward to")
-            }
-        }
-
-        let expectedAfter = direction == .undo ? original.value : probeName
-        let expectedRestored = direction == .undo ? probeName : original.value
-        let restoreCommand = direction == .undo ? "redo" : "undo"
-
-        nameCustodyLost = true
-        let pre = try observedTrackString(
-            session, id: readStep(), trackIndex: trackIndex, field: "name",
-            phase: "phase_b.pre_state")
-        guard pre.trackRef == original.trackRef else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.pre_state: track identity changed; history and cleanup withheld")
-        }
-        nameCustodyLost = false
-        let mutation = try invoke(
-            session, id: step(), tool: spec.tool.rawValue, command: spec.command, params: [:],
-            phase: "phase_b.mutation", timeout: spec.deadline.seconds + 5)
-        guard !Self.mutationSaysItFailed(mutation.text) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text)
-        }
-        nameCustodyLost = true
-        let after = try observedTrackString(
-            session, id: readStep(), trackIndex: trackIndex, field: "name",
-            phase: "phase_b.readback")
-        guard after.trackRef == original.trackRef else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.readback: track identity changed; inverse and cleanup withheld")
-        }
-        nameCustodyLost = false
-        guard after.value == expectedAfter else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.readback: track \(trackIndex) reads \(after.value), expected "
-                    + "\(expectedAfter)")
-        }
-        let restore = try invoke(
-            session, id: step(), tool: spec.tool.rawValue, command: restoreCommand, params: [:],
-            phase: "phase_b.restore")
-        guard !Self.mutationSaysItFailed(restore.text) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.restore: \(restoreCommand) refused the restore: "
-                    + restore.text)
-        }
-        nameCustodyLost = true
-        let restored = try observedTrackString(
-            session, id: readStep(), trackIndex: trackIndex, field: "name",
-            phase: "phase_b.restore_readback")
-        guard restored.trackRef == original.trackRef else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.restore_readback: track identity changed; cleanup withheld")
-        }
-        nameCustodyLost = false
-        guard restored.value == expectedRestored else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.restore_readback: track \(trackIndex) reads \(restored.value), expected "
-                    + "\(expectedRestored)")
-        }
-        // The cycle is closed and the track may still be called `probeName` — for `undo` the
-        // restore is a redo, which puts the staged name back. The cleanup below is what returns the
-        // fixture, and the flag stays set so it runs.
-        _ = nameNeedsRestoring
-        return (
-            QualificationMutationRestoreRecord(
-                operationID: spec.id.rawValue,
-                preState: pre.raw,
-                mutation: mutation.text,
-                readback: after.raw,
-                restore: restore.text,
-                restoreReadback: restored.raw
-            ),
-            nextID
-        )
     }
 
     /// #373 Phase B for a PARAMETERLESS toggle, where the same call is both the mutation and the
@@ -5732,7 +4981,6 @@ struct QualificationTransport: Sendable {
         .transportToggleCycle: "isCycleEnabled",
         .transportToggleMetronome: "isMetronomeEnabled",
         .transportToggleCountIn: "isCountInEnabled",
-        .transportToggleAutopunch: "isAutopunchEnabled",
     ]
 
     // MARK: - Verifier-owned support-bundle artifact
@@ -6115,286 +5363,6 @@ struct QualificationTransport: Sendable {
         ]
         return String(decoding: try JSONSerialization.data(
             withJSONObject: receipt, options: [.sortedKeys]), as: UTF8.self)
-    }
-
-    /// #373 Phase B for a CREATE, whose restore is a delete.
-    ///
-    /// The other machines move something that already exists and put it back. This one brings
-    /// something into being and must remove it, which makes the restore the part that matters: a
-    /// cycle that created a marker and left it behind would have changed the project while
-    /// reporting success.
-    private func markerCreateRestoreCycle(
-        _ session: QualificationSubprocessSession,
-        startingAt id: Int,
-        spec: OperationSpec,
-        cleanup: PhaseCCleanupWitness
-    ) throws -> (record: QualificationMutationRestoreRecord, nextID: Int) {
-        var nextID = id
-        let probeName = "qualification_phase_b_probe"
-        let pre = try observedMarkerCount(
-            session, id: nextID, settling: .read, phase: "phase_b.pre_state")
-        guard markerIndex(named: probeName, in: pre.raw) == nil else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.pre_state: a marker named \(probeName) is already in the project — an "
-                    + "earlier run left it, and this cycle cannot tell its own marker from that one")
-        }
-        nextID += pre.spent
-        let mutation = try invoke(
-            session, id: nextID, tool: spec.tool.rawValue, command: spec.command,
-            params: ["name": probeName], phase: "phase_b.mutation",
-            timeout: spec.deadline.seconds + 5)
-        nextID += 1
-        guard !Self.mutationSaysItFailed(mutation.text) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text)
-        }
-        // FROM HERE ON A MARKER EXISTS, so every exit has to remove it. Measured 2026-09-14: a run
-        // whose cycle refused after the create left `qualification_phase_b_probe` in the project,
-        // and the NEXT run's `create_marker` then refused because of it — one failure became a
-        // permanent one, and the fixture needed manual cleaning. A create-shaped recipe that can
-        // throw between the create and the delete is a recipe that edits the project on failure.
-        var createdMarkerNeedsRemoval = true
-        // Set once the restore's delete is sent and cleared only when a fresh read shows the probe
-        // gone, so the cleanup never sends a second delete on top of an unconfirmed one.
-        var restoreDeletePending = false
-        defer {
-            if createdMarkerNeedsRemoval {
-                // THE CLEANUP VERIFIES. A first version issued one best-effort delete and moved on,
-                // and a live run still left `qualification_phase_b_probe` in the project —
-                // the marker list settles slowly enough that a single unchecked delete is not a
-                // removal, it is a request. An unverified cleanup is the same shape as the
-                // unverified success claims this whole change exists to remove, so it retries until
-                // the probe is gone or its budget runs out — on fresh reads only.
-                removeStagedMarkers(
-                    session, startingAt: nextID + 900, names: [probeName],
-                    deletePending: restoreDeletePending, tool: spec.tool.rawValue, cleanup: cleanup)
-            }
-        }
-
-        let after = try observedMarkerCount(
-            session, id: nextID, settling: .names(present: [probeName], absent: []),
-            phase: "phase_b.readback")
-        nextID += after.spent
-        guard after.count == pre.count + 1 else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.readback: marker count is \(after.count), expected \(pre.count + 1)")
-        }
-        // Delete the one just added, found BY NAME. See `markerIndex(named:in:)`.
-        guard let createdIndex = markerIndex(named: probeName, in: after.raw) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.readback: the marker count rose but no row carries \(probeName) — the "
-                    + "cycle cannot identify what it created and will not delete by guess")
-        }
-        restoreDeletePending = true
-        let restore = try invoke(
-            session, id: nextID, tool: spec.tool.rawValue, command: "delete_marker",
-            params: ["index": createdIndex], phase: "phase_b.restore")
-        nextID += 1
-        guard restore.isError == false else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.restore: delete_marker refused — the probe marker is still in the project")
-        }
-        let restored = try observedMarkerCount(
-            session, id: nextID, settling: .names(present: [], absent: [probeName]),
-            phase: "phase_b.restore_readback")
-        nextID += restored.spent
-        guard restored.count == pre.count, markerIndex(named: probeName, in: restored.raw) == nil else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.restore_readback: marker count is \(restored.count), expected "
-                    + "\(pre.count), and \(probeName) must be absent — a balanced count is not "
-                    + "proof the right marker went")
-        }
-        // The restore is confirmed, so the cleanup above has nothing left to do. Clearing the flag
-        // here rather than earlier keeps the window it covers exactly the window where a marker
-        // exists and has not been proven gone.
-        createdMarkerNeedsRemoval = false
-        return (
-            QualificationMutationRestoreRecord(
-                operationID: spec.id.rawValue,
-                preState: pre.raw,
-                mutation: mutation.text,
-                readback: after.raw,
-                restore: restore.text,
-                restoreReadback: restored.raw
-            ),
-            nextID
-        )
-    }
-
-    /// #373 Phase B for the two marker operations that need a marker to already be there:
-    /// `navigate.rename_marker` and `navigate.delete_marker`.
-    ///
-    /// Both are run against a marker this cycle STAGES, never against one the project came with.
-    /// That is the difference between qualifying an operation and editing the user's arrangement to
-    /// do it: a rename cycle that borrowed an existing marker would be correct on paper — it puts
-    /// the name back — and would still have written to something it did not own, with a window
-    /// where a crash leaves that marker called `qualification_phase_b_probe`.
-    ///
-    /// The staged marker means the record's `preState` is the list AFTER staging, which is the
-    /// honest pre-state OF THE MUTATION rather than of the run. The staging create and the final
-    /// removal both sit outside the record, and the removal is verified on every exit for the
-    /// reason `markerCreateRestoreCycle` records: an unverified cleanup is a request.
-    private func markerStagedRestoreCycle(
-        _ session: QualificationSubprocessSession,
-        startingAt id: Int,
-        spec: OperationSpec,
-        mode: MarkerStagedMode,
-        cleanup: PhaseCCleanupWitness
-    ) throws -> (record: QualificationMutationRestoreRecord, nextID: Int) {
-        var nextID = id
-        let probeName = "qualification_phase_b_probe"
-        let renamedName = "qualification_phase_b_renamed"
-
-        let original = try observedMarkerCount(
-            session, id: nextID, settling: .read, phase: "phase_b.stage_precondition")
-        nextID += original.spent
-        for leftover in [probeName, renamedName] where markerIndex(named: leftover, in: original.raw) != nil {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.stage_precondition: a marker named \(leftover) is already in the project "
-                    + "— an earlier run left it, and this cycle cannot tell its own marker from "
-                    + "that one")
-        }
-        let staged = try invoke(
-            session, id: nextID, tool: spec.tool.rawValue, command: "create_marker",
-            params: ["name": probeName], phase: "phase_b.stage")
-        nextID += 1
-        guard !Self.mutationSaysItFailed(staged.text) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.stage: create_marker refused, so there is nothing to exercise "
-                    + "\(spec.id.rawValue) against: " + staged.text)
-        }
-        // A MARKER NOW EXISTS under one of two names, and every exit from here has to remove it.
-        // `let` for the same reason as the history cycle: the staged marker is still there when the
-        // record closes, because that is what "restored" means for a rename or a delete.
-        let stagedMarkerNeedsRemoval = true
-        // The delete-mode mutation IS a delete of the staged marker: from when it is sent until a
-        // fresh read shows the marker gone, the cleanup must not send another on top of it.
-        var mutationDeletePending = false
-        defer {
-            if stagedMarkerNeedsRemoval {
-                // The mutation under test may have renamed it, so the cleanup looks for BOTH
-                // names. A cleanup that only knew the name it staged would leave the marker
-                // behind exactly when the rename half-succeeded.
-                removeStagedMarkers(
-                    session, startingAt: nextID + 900, names: [probeName, renamedName],
-                    deletePending: mutationDeletePending, tool: spec.tool.rawValue, cleanup: cleanup)
-            }
-        }
-
-        let pre = try observedMarkerCount(
-            session, id: nextID, settling: .names(present: [probeName], absent: []),
-            phase: "phase_b.pre_state")
-        nextID += pre.spent
-        guard let stagedIndex = markerIndex(named: probeName, in: pre.raw) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.pre_state: the staged marker \(probeName) is not in the list, so the "
-                    + "cycle has no target it can name")
-        }
-
-        let mutationParams: [String: Any] = switch mode {
-        case .rename: ["index": stagedIndex, "name": renamedName]
-        case .delete: ["index": stagedIndex]
-        }
-        if mode == .delete { mutationDeletePending = true }
-        let mutation = try invoke(
-            session, id: nextID, tool: spec.tool.rawValue, command: spec.command,
-            params: mutationParams, phase: "phase_b.mutation",
-            timeout: spec.deadline.seconds + 5)
-        nextID += 1
-        guard !Self.mutationSaysItFailed(mutation.text) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text)
-        }
-
-        // WAIT ON THE NAME, not the length. A rename leaves the count where it was, so a
-        // count-settled read is satisfied by the list as it stood BEFORE the write and the cycle
-        // then refuses a rename Logic actually performed — measured 2026-09-14, on this recipe's
-        // first live run.
-        let afterSettle: MarkerSettle = switch mode {
-        case .rename: .names(present: [renamedName], absent: [probeName])
-        case .delete: .names(present: [], absent: [probeName])
-        }
-        let after = try observedMarkerCount(
-            session, id: nextID, settling: afterSettle, phase: "phase_b.readback")
-        nextID += after.spent
-        switch mode {
-        case .rename:
-            guard after.count == pre.count,
-                  markerIndex(named: probeName, in: after.raw) == nil,
-                  markerIndex(named: renamedName, in: after.raw) != nil else {
-                throw QualificationTransportError.protocolViolation(
-                    "phase_b.readback: after rename_marker the list must carry \(renamedName) and "
-                        + "not \(probeName), at an unchanged count of \(pre.count); it reports "
-                        + "\(after.count)")
-            }
-        case .delete:
-            guard after.count == pre.count - 1,
-                  markerIndex(named: probeName, in: after.raw) == nil else {
-                throw QualificationTransportError.protocolViolation(
-                    "phase_b.readback: after delete_marker \(probeName) must be absent at a count "
-                        + "of \(pre.count - 1); the list reports \(after.count)")
-            }
-            mutationDeletePending = false // a fresh read shows it gone
-        }
-
-        // The restore's target is resolved AGAIN from the readback rather than reused from the
-        // pre-state. A delete shifts every later row down, so an index captured before the mutation
-        // names a different marker afterwards — the mistake that made an earlier version of the
-        // create cycle delete other people's markers while the count balanced.
-        let restoreCommand: String
-        let resolvedRestoreParams: [String: Any]
-        switch mode {
-        case .rename:
-            guard let renamedIndex = markerIndex(named: renamedName, in: after.raw) else {
-                throw QualificationTransportError.protocolViolation(
-                    "phase_b.readback: \(renamedName) is not in the list, so the restore has no "
-                        + "target it can name")
-            }
-            restoreCommand = spec.command
-            resolvedRestoreParams = ["index": renamedIndex, "name": probeName]
-        case .delete:
-            restoreCommand = "create_marker"
-            resolvedRestoreParams = ["name": probeName]
-        }
-        let restore = try invoke(
-            session, id: nextID, tool: spec.tool.rawValue, command: restoreCommand,
-            params: resolvedRestoreParams, phase: "phase_b.restore")
-        nextID += 1
-        guard !Self.mutationSaysItFailed(restore.text) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.restore: \(restoreCommand) refused the restore: "
-                    + restore.text)
-        }
-        let restored = try observedMarkerCount(
-            session, id: nextID,
-            settling: .names(present: [probeName], absent: [renamedName]),
-            phase: "phase_b.restore_readback")
-        nextID += restored.spent
-        guard restored.count == pre.count,
-              markerIndex(named: probeName, in: restored.raw) != nil,
-              markerIndex(named: renamedName, in: restored.raw) == nil else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.restore_readback: the list must be back to \(pre.count) rows carrying "
-                    + "\(probeName) and not \(renamedName); it reports \(restored.count)")
-        }
-
-        // The staged marker is still there — it is what "restored" means for these two — so the
-        // cleanup above is still owed, and the flag stays set. The record closes here; removing the
-        // staging is not part of what the operation is being qualified for.
-        _ = stagedMarkerNeedsRemoval
-        return (
-            QualificationMutationRestoreRecord(
-                operationID: spec.id.rawValue,
-                preState: pre.raw,
-                mutation: mutation.text,
-                readback: after.raw,
-                restore: restore.text,
-                restoreReadback: restored.raw
-            ),
-            nextID
-        )
     }
 
     /// #373 Phase C: the track operations that are each other's restore.
@@ -6954,11 +5922,13 @@ struct QualificationTransport: Sendable {
     static func mutationRestorePolicy(
         for operation: OperationID
     ) -> QualificationMutationRestorePolicy? {
+        let row = QualificationRecipes.gateRow(for: operation).map { QualificationMutationRestorePolicy.recipe(reading: $0.read) }
+        if !phaseCTrackCyclesEnabled, let row, trackCreateRestoreOperations.contains(operation) || operation == .tracksDelete { return row }
         if trackCreateRestoreOperations.contains(operation) { return .trackCreate }
         if operation == .tracksDelete { return .trackDelete }
         if let field = valueRestoreReadbackField[operation] { return .trackNumeric(field: field) }
         if let field = booleanToggleReadbackField[operation] { return .trackBoolean(field: field) }
-        if operation == .tracksRename || historyRestoreDirection[operation] != nil { return .trackName }
+        if operation == .tracksRename { return .trackName }
         if operation == .tracksSelect { return .trackSelection }
         if transportExpectedPlaying[operation] != nil {
             if operation == .transportPause { return .transportMotion(expected: .paused) }
@@ -6966,23 +5936,11 @@ struct QualificationTransport: Sendable {
         }
         if let field = parameterlessToggleField[operation] { return .transportToggle(field: field) }
         if operation == .transportSetTempo || operation == .projectOfflineEdit { return .tempo }
-        if let direction = playheadStepDirections[operation] { return .playheadStep(direction: direction) }
         if operation == .systemExportSupportBundle { return .ownedFileArtifact }
-        if playheadRestoreOperations.contains(operation) || operation == .navigateGotoMarker {
+        if playheadRestoreOperations.contains(operation) {
             return .playheadPosition
         }
-        if operation == .navigateCreateMarker || markerStagedRestoreMode[operation] != nil {
-            return .markerNames
-        }
-        return nil
-    }
-
-    /// Which staged-marker shape a `markerStagedRestoreCycle` run is exercising.
-    enum MarkerStagedMode: Sendable {
-        /// `navigate.rename_marker`: write a new name, read it back, write the old one.
-        case rename
-        /// `navigate.delete_marker`: remove the staged marker, read its absence, re-create it.
-        case delete
+        return row
     }
 
     /// ADR-001-c / #373 Phase B: the write-and-readback cycle, on one operation.

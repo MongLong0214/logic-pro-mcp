@@ -711,9 +711,9 @@ struct OperationRegistryTests {
         ("edit.join", "join", .defaultInstall, .none),
         ("edit.quantize", "quantize", .defaultInstall, .none),
         ("edit.bounce_in_place", "bounce_in_place", .defaultInstall, .none),
-        ("edit.normalize", "normalize", .requiresKeyBinding, .none),
+        ("edit.normalize", "normalize", .defaultInstall, .none),
         ("edit.duplicate", "duplicate", .defaultInstall, .readbackRequired),
-        ("edit.toggle_step_input", "toggle_step_input", .requiresKeyBinding, .none),
+        ("edit.toggle_step_input", "toggle_step_input", .defaultInstall, .none),
         // #575: the one edit command that verifies. It re-reads the selected region and the
         // playhead after the menu click, so `.readbackRequired` here is a claim the channel has to
         // keep — the rest of this family cannot read back what they did.

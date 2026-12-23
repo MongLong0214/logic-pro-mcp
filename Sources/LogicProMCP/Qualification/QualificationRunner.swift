@@ -61,7 +61,8 @@ package struct QualificationRunner: Sendable {
         ) -> QualificationTransport {
             QualificationTransport(
                 uiObserver: uiObserver, positionDisplay: .production,
-                trackGroupFocuser: QualificationStartingState.focusTrackGroup)
+                trackGroupFocuser: QualificationStartingState.focusTrackGroup,
+                regionSelector: QualificationStartingState.selectRegions)
         }
     }
 

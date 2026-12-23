@@ -389,3 +389,11 @@ extension FakeAXRuntimeBuilder {
         setFrame(element, x: x, y: y, width: width, height: height)
     }
 }
+
+/// The channel's own keys, and one of each kind it no longer posts for a command (#1516): plain letters, keypad and
+/// punctuation keys, and Control. The input source and focus rules apply to every key, whichever operation uses it.
+let keysOfEveryKind = CGEventChannel.keyMap.merging([
+    "transport.pause": .keypad(65), "transport.resume": .keypad(76), "transport.rewind": .key(43), "transport.fast_forward": .key(47),
+    "edit.bounce_in_place": .control(11), "view.toggle_mixer": .key(7), "view.toggle_piano_roll": .key(35), "view.toggle_library": .key(16),
+    "view.toggle_score_editor": .key(45), "nav.zoom_to_fit": .key(6), "automation.toggle_view": .key(0),
+]) { own, _ in own }

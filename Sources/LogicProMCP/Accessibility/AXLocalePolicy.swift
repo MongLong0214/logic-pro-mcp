@@ -133,10 +133,14 @@ enum AXLocalePolicy {
                 return labels.contains { text.caseInsensitiveCompare($0) == .orderedSame }
             }
 
-            let candidate = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Logic's strings hold a no-break space where its German menus read a plain one ("Datei …").
+            func plain(_ string: String) -> String {
+                string.contains("\u{A0}") ? string.replacingOccurrences(of: "\u{A0}", with: " ") : string
+            }
+            let candidate = plain(text).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !candidate.isEmpty else { return false }
 
-            return labels.contains { label in
+            return labels.lazy.map(plain).contains { label in
                 switch mode {
                 case .exact:
                     candidate.caseInsensitiveCompare(label) == .orderedSame
@@ -799,6 +803,60 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Regions%20at%20Playhead#value"
     )
 
+    static let bounceRegionsInPlaceMenuItem = LabelSet(
+        canonical: "Regions in Place…",
+        variants: ["리전 바운스 후 대치…", "リージョンを所定の場所に…", "Regionen an gleicher Stelle bouncen …", "Pasajes in situ…", "Régions en place…", "Regioni in posizione…", "Regiões in Loco…", "原位片段…", "原處區段⋯"],
+        rationale: "Leaf of File > Bounce: opens the sheet that renders the selected regions. Read off the Logic 13.0 (7801) navigation-free menu censuses of 2026-12-12 in all ten languages; its identifier names the dispatcher, not the item.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Regions%20in%20Place%E2%80%A6#value"
+    )
+    static let tracksAutomationButtonHelp = LabelSet(
+        canonical: "Show/Hide Automation",
+        variants: ["오토메이션 보기/가리기", "オートメーションを表示/非表示", "Automation ein-/ausblenden", "Mostrar/ocultar automatización", "Afficher/Masquer l’automation", "Mostra/nascondi automazione", "Mostrar/Ocultar Automação", "显示/隐藏自动化", "顯示/隱藏自動混音"],
+        rationale: "Start of the help tag of the automation button in the Tracks area's toolbar, an AXCheckBox without title, description or identifier; its shortcut follows. Read in ko on Logic 13.0 on 2026-12-23.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Show%2FHide%20Automation#value"
+    )
+    static let openStepEditorMenuItem = LabelSet(
+        canonical: "Open Step Editor",
+        variants: ["스텝 편집기 열기", "ステップエディタを開く", "Schritteditor öffnen …", "Abrir Editor de pasos", "Ouvrir l’éditeur pas à pas", "Apri editor step", "Abrir Editor de Passos", "打开逐步编辑器", "打開循步編輯器"],
+        rationale: "Window > Open Step Editor. Read off the Logic 13.0 (7801) navigation-free menu censuses of 2026-12-12 in all ten languages; its identifier names the dispatcher, not the item.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Open%20Step%20Editor#value"
+    )
+    static let stepEditorWindowTitle = LabelSet(
+        canonical: "Step Editor",
+        variants: ["스텝 편집기", "ステップエディタ", "Schritteditor", "Editor de pasos", "Éditeur pas à pas", "Editor degli step", "Editor de Passos", "逐步编辑器", "循步編輯器"],
+        rationale: "Last part of the Step Editor window's title, '<project> - <region> - Step Editor'. Read in ko on Logic 13.0 on 2026-12-23.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrTabBtnLabel%7C%7C%7CStep%20Editor#value"
+    )
+    static let pianoRollEditorTab = LabelSet(
+        canonical: "Piano Roll",
+        variants: ["피아노 롤", "ピアノロール", "Pianorolle", "Editor de teclado", "Partition défilante", "Piano roll", "钢琴卷帘", "鋼琴捲簾"],
+        rationale: "Tab of the editor pane, an AXRadioButton that this text describes. Read in ko on Logic 13.0 on 2026-12-23.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrTabBtnLabel%7C%7C%7CPiano%20Roll#value"
+    )
+    static let scoreEditorTab = LabelSet(
+        canonical: "Score",
+        variants: ["악보", "スコア", "Notation", "Partitura", "Partition", "乐谱", "樂譜"],
+        rationale: "Tab of the editor pane, an AXRadioButton that this text describes. Read in ko on Logic 13.0 on 2026-12-23.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrTabBtnLabel%7C%7C%7CScore#value"
+    )
+    static let tracksFunctionsControl = LabelSet(
+        canonical: "Functions",
+        variants: ["기능", "機能", "Funkt.", "Funciones", "Fonct.", "Funzioni", "Funções", "功能"],
+        rationale: "The Tracks area's local Functions menu, an AXMenuButton that this text describes. Read in ko on Logic 13.0 on 2026-12-23.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Functions%23Abb#value"
+    )
+    static let tracksFunctionsControlFullName = LabelSet(
+        canonical: "Functions",
+        variants: ["기능", "機能", "Funktionen", "Funciones", "Fonctions", "Funzioni", "Funções", "功能"],
+        rationale: "The unabbreviated name of the Tracks area's local Functions menu; only German and French shorten it.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Functions%23mti#value"
+    )
+    static let normalizeRegionGainMenuItem = LabelSet(
+        canonical: "Normalize Region Gain…",
+        variants: ["리전 게인 노멀라이즈…", "リージョンのゲインをノーマライズ…", "Regionspegel normalisieren …", "Normalizar ganancia de pasaje…", "Normaliser le gain de la région…", "Normalizza guadagno regione…", "Normalizar Ganho da Região…", "正常化片段增益…", "標準化區段增益⋯"],
+        rationale: "Item of the Functions menu of the Tracks area; opens the panel for the selected audio regions. Read in ko on Logic 13.0 on 2026-12-23.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Normalize%20Region%20Gain%E2%80%A6#value"
+    )
     static let editBounceOrJoinMenuItem = LabelSet(
         canonical: "Bounce or Join",
         variants: ["바운스 또는 결합", "Bouncen oder verbinden", "Bounce o unir", "Bounce ou joindre", "Esegui bounce o unisci", "バウンスまたは結合", "Renderizar ou Unir", "并轨或接合", "併軌或結合"],
@@ -4298,6 +4356,15 @@ enum AXLocalePolicy {
         editRepeatOnceMenuItem,
         editSplitMenuItem,
         editSplitAtPlayheadMenuItem,
+        bounceRegionsInPlaceMenuItem,
+        tracksAutomationButtonHelp,
+        openStepEditorMenuItem,
+        stepEditorWindowTitle,
+        pianoRollEditorTab,
+        scoreEditorTab,
+        tracksFunctionsControl,
+        tracksFunctionsControlFullName,
+        normalizeRegionGainMenuItem,
         editBounceOrJoinMenuItem,
         editJoinMenuItem,
         trackOtherMenuItem,

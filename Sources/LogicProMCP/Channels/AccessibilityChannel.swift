@@ -8,6 +8,10 @@ import Foundation
 actor AccessibilityChannel: Channel {
     let id: ChannelID = .accessibility
     private let runtime: Runtime
+    /// Accessibility reads block their thread until Logic answers. On a queue of its own this actor never holds a
+    /// Swift concurrency thread that the protocol handlers need (#1906).
+    private let executorQueue = DispatchSerialQueue(label: "logic-pro-mcp.AccessibilityChannel")
+    nonisolated var unownedExecutor: UnownedSerialExecutor { executorQueue.asUnownedSerialExecutor() }
 
     // T4: actor state for scanLibraryAll orchestration
     private var axInventoryOperationInProgress: Bool = false
@@ -2040,6 +2044,15 @@ actor AccessibilityChannel: Channel {
         Log.info("Accessibility channel stopped", subsystem: "ax")
     }
 
+    private func regionEdit(_ command: RegionEditCommand) async -> ChannelResult {
+        let live = ProcessUtils.Runtime.production
+        return await Self.runRegionEdit(
+            command, runtime: runtime.logicRuntime,
+            processRuntime: .init(logicProPID: live.logicProPID, fallbackLogicProPID: live.fallbackLogicProPID,
+                                  logicProRunning: live.logicProRunning, activateLogicPro: runtime.activateLogicPro,
+                                  logicIsFrontmost: { ProcessUtils.logicIsTheFocusedApplication() }, logicProBundleURL: live.logicProBundleURL))
+    }
+
     nonisolated func execute(operation: String, params: [String: String]) async -> ChannelResult {
         if let cancelled = Self.transportReadCancellation(operation: operation) { return cancelled }
         guard runtime.isLogicProRunning() else {
@@ -2108,7 +2121,25 @@ actor AccessibilityChannel: Channel {
                     hint: "edit.duplicate 'scope' must be selection or all_regions"
                 ))
             }
-            return await AccessibilityChannel.defaultDuplicateRegions(scope: scope, runtime: runtime.logicRuntime)
+            if scope == .allRegions {
+                let chosen = await regionEdit(.selectAll)
+                guard chosen.isSuccess, (try? JSONSerialization.jsonObject(with: Data(chosen.message.utf8)) as? [String: Any])?["state"] as? String == "A" else {
+                    return .error(HonestContract.encodeStateC(
+                        error: .readbackUnavailable, hint: "edit.duplicate: Select All did not select every region, so nothing was repeated",
+                        extras: ["operation": operation, "scope": scope.rawValue, "write_attempted": true]))
+                }
+            }
+            let result = await regionEdit(.duplicate)
+            return result.with(message: HonestContract.addExtras(["scope": scope.rawValue], into: result.message))
+
+        case "edit.bounce_in_place":
+            return await AccessibilityChannel.bounceRegionsInPlace(runtime: runtime.logicRuntime)
+
+        case "edit.normalize":
+            return await AccessibilityChannel.normalizeRegions(runtime: runtime.logicRuntime)
+
+        case "transport.rewind", "transport.fast_forward":
+            return await AccessibilityChannel.stepOneBar(forward: operation == "transport.fast_forward", runtime: runtime.logicRuntime)
 
         case "edit.move_to_focused_track":
             guard let move = RegionMove(params) else {
@@ -2118,14 +2149,7 @@ actor AccessibilityChannel: Channel {
         case "edit.undo", "edit.redo":
             return await AccessibilityChannel.runUndo(redo: operation == "edit.redo", runtime: runtime.logicRuntime)
         case "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select_all", "edit.split", "edit.join":
-            let live = ProcessUtils.Runtime.production
-            return await AccessibilityChannel.runRegionEdit(
-                RegionEditCommand(rawValue: String(operation.dropFirst("edit.".count)))!,
-                runtime: runtime.logicRuntime,
-                processRuntime: .init(logicProPID: live.logicProPID, fallbackLogicProPID: live.fallbackLogicProPID,
-                                      logicProRunning: live.logicProRunning, activateLogicPro: runtime.activateLogicPro,
-                                      logicIsFrontmost: { ProcessUtils.logicIsTheFocusedApplication() }, logicProBundleURL: live.logicProBundleURL)
-            )
+            return await regionEdit(RegionEditCommand(rawValue: String(operation.dropFirst("edit.".count)))!)
 
         case "transport.play":
             return runtime.toggleTransportButton("Play")
@@ -2138,7 +2162,7 @@ actor AccessibilityChannel: Channel {
             // It refuses instead, so no route or caller reaches Stop through "pause".
             return .notSent(HonestContract.encodeStateC(
                 error: .notSupported,
-                hint: "Logic's control bar has no pause control, and Stop is not pause, so the Accessibility channel sent nothing. Pause is the CGEvent Pause key (keypad Period).",
+                hint: "Logic's control bar has no pause control, and Stop is not pause, so the Accessibility channel sent nothing. Pause is SHIFT + PLAY on the Mackie Control surface.",
                 extras: [
                     "operation": "transport.pause",
                     "write_attempted": false,
@@ -2187,6 +2211,13 @@ actor AccessibilityChannel: Channel {
                 params: params, runtime: runtime.logicRuntime
             )
 
+        case "nav.zoom_to_fit":
+            return await AccessibilityChannel.zoomToFit(runtime: runtime.logicRuntime)
+
+        case "view.toggle_library", "view.toggle_inspector", "view.toggle_mixer", "view.toggle_piano_roll",
+             "view.toggle_score_editor", "view.toggle_step_editor", "automation.toggle_view":
+            return await AccessibilityChannel.toggleView(operation, runtime: runtime.logicRuntime)
+
         case "view.set_mixer_visibility":
             return await Self.defaultSetMixerVisibility(params: params, runtime: runtime.logicRuntime)
 
@@ -2212,6 +2243,9 @@ actor AccessibilityChannel: Channel {
             return runtime.setTrackToggle(params, AXLocalePolicy.trackSoloButton.canonical)
         case "track.set_arm":
             return runtime.setTrackToggle(params, AXLocalePolicy.trackRecordButton.canonical)
+        case "track.set_automation":
+            return AccessibilityChannel.setAutomationMode(params: params, runtime: runtime.logicRuntime)
+
         case "track.set_input_monitoring":
             return Self.defaultSetTrackInputMonitoring(params: params, runtime: runtime.logicRuntime)
         case "track.rename":

@@ -62,55 +62,50 @@ class TheGuardReadsTheRealTable(unittest.TestCase):
 
 class TheThreeMutantsTheRuleNames(unittest.TestCase):
     def test_one_keycode_changed_is_refused(self):
-        source = _mutated(self, '"view.toggle_score_editor":   .key(45)',
-                          '"view.toggle_score_editor":   .key(46)')
+        source = _mutated(self, '"transport.goto_position":    .key(44)',
+                          '"transport.goto_position":    .key(46)')
         failures = guard.check(source, guard.CANON)
-        self.assertTrue(any("view.toggle_score_editor: posts keycode 46" in f for f in failures), failures)
+        self.assertTrue(any("transport.goto_position: posts keycode 46" in f for f in failures), failures)
 
     def test_one_modifier_changed_is_refused(self):
-        source = _mutated(self, '"edit.bounce_in_place":       .control(11)',
-                          '"edit.bounce_in_place":       .cmd(11)')
+        source = _mutated(self, '"track.create_audio":         .cmdOption(0)',
+                          '"track.create_audio":         .cmd(0)')
         failures = guard.check(source, guard.CANON)
-        self.assertTrue(any(f.startswith("edit.bounce_in_place: posts keycode 11 with ['command']")
+        self.assertTrue(any(f.startswith("track.create_audio: posts keycode 0 with ['command']")
                             for f in failures), failures)
 
     def test_an_op_added_without_a_row_is_refused(self):
-        source = _mutated(self, '        "edit.bounce_in_place":',
-                          '        "edit.delete":                .key(51),\n        "edit.bounce_in_place":')
+        source = _mutated(self, '        "track.create_audio":',
+                          '        "edit.delete":                .key(51),\n        "track.create_audio":')
         failures = guard.check(source, guard.CANON)
         self.assertTrue(any(f.startswith("edit.delete posts a keystroke but names no Apple row")
                             for f in failures), failures)
 
 
 class TheGuardCatchesWhatItNames(unittest.TestCase):
-    def test_a_keypad_row_posted_on_the_main_row_is_refused(self):
-        source = _mutated(self, '"transport.pause":            .keypad(65)',
-                          '"transport.pause":            .key(65)')
-        self.assertTrue(any(f.startswith("transport.pause:") for f in guard.check(source, guard.CANON)))
-
-    def test_a_space_bar_play_is_refused(self):
-        source = _mutated(self, '"transport.resume":           .keypad(76)',
-                          '"transport.resume":           .key(49)')
-        self.assertTrue(any(f.startswith("transport.resume:") for f in guard.check(source, guard.CANON)))
+    def test_a_main_row_key_posted_on_the_keypad_is_refused(self):
+        source = _mutated(self, '"transport.goto_position":    .key(44)',
+                          '"transport.goto_position":    .keypad(44)')
+        self.assertTrue(any(f.startswith("transport.goto_position:") for f in guard.check(source, guard.CANON)))
 
     def test_a_constructor_whose_flags_change_is_refused(self):
-        source = _mutated(self, "Shortcut(keyCode: code, flags: .maskControl)",
+        source = _mutated(self, "Shortcut(keyCode: code, flags: [.maskCommand, .maskAlternate])",
                           "Shortcut(keyCode: code, flags: .maskCommand)")
-        self.assertTrue(any(f.startswith("edit.bounce_in_place:") for f in guard.check(source, guard.CANON)))
+        self.assertTrue(any(f.startswith("track.create_audio:") for f in guard.check(source, guard.CANON)))
 
     def test_a_line_it_cannot_read_is_refused_rather_than_skipped(self):
-        source = _mutated(self, '"edit.bounce_in_place":       .control(11),',
-                          '"edit.bounce_in_place":       Shortcut(keyCode: 11, flags: .maskControl),')
+        source = _mutated(self, '"track.create_audio":         .cmdOption(0),',
+                          '"track.create_audio":         Shortcut(keyCode: 0, flags: .maskCommand),')
         failures = guard.check(source, guard.CANON)
         self.assertTrue(any("cannot read, refused" in f for f in failures), failures)
 
     def test_a_join_row_for_a_removed_op_is_refused(self):
         source = _source()
-        line = next(l for l in source.split("\n") if l.strip().startswith('"nav.zoom_to_fit":'))
+        line = next(l for l in source.split("\n") if l.strip().startswith('"track.create_instrument":'))
         source = source.replace(line + "\n", "", 1)
-        self.assertNotIn('"nav.zoom_to_fit":', source)
+        self.assertNotIn('"track.create_instrument":', source)
         failures = guard.check(source, guard.CANON)
-        self.assertTrue(any("JOIN names nav.zoom_to_fit" in f for f in failures), failures)
+        self.assertTrue(any("JOIN names track.create_instrument" in f for f in failures), failures)
 
     def test_an_edited_pinned_table_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -119,10 +114,10 @@ class TheGuardCatchesWhatItNames(unittest.TestCase):
             path = os.path.join(canon, "global-commands.table.html")
             with open(path, encoding="utf-8") as handle:
                 data = handle.read()
-            self.assertIn("<p>Show/Hide Score Editor</p></td><td><p>N</p>", data)
+            self.assertIn("<p>Go to Position</p></td><td><p>Slash (/)</p>", data)
             with open(path, "w", encoding="utf-8") as handle:
-                handle.write(data.replace("<p>Show/Hide Score Editor</p></td><td><p>N</p>",
-                                          "<p>Show/Hide Score Editor</p></td><td><p>M</p>", 1))
+                handle.write(data.replace("<p>Go to Position</p></td><td><p>Slash (/)</p>",
+                                          "<p>Go to Position</p></td><td><p>M</p>", 1))
             failures = guard.check(_source(), canon)
             self.assertTrue(any("is not the bytes SOURCE.json pinned" in f for f in failures), failures)
 
@@ -134,8 +129,8 @@ class TheGuardCatchesWhatItNames(unittest.TestCase):
             path = os.path.join(canon, "global-commands.table.html")
             with open(path, encoding="utf-8") as handle:
                 data = handle.read().replace(
-                    "<p>Show/Hide Score Editor</p></td><td><p>N</p>",
-                    "<p>Show/Hide Score Editor</p></td><td><p>M</p>", 1)
+                    "<p>Go to Position</p></td><td><p>Slash (/)</p>",
+                    "<p>Go to Position</p></td><td><p>M</p>", 1)
             with open(path, "w", encoding="utf-8") as handle:
                 handle.write(data)
             meta_path = os.path.join(canon, "SOURCE.json")
@@ -145,7 +140,7 @@ class TheGuardCatchesWhatItNames(unittest.TestCase):
             with open(meta_path, "w", encoding="utf-8") as handle:
                 json.dump(meta, handle)
             failures = guard.check(_source(), canon)
-            self.assertTrue(any(f.startswith("view.toggle_score_editor:") for f in failures), failures)
+            self.assertTrue(any(f.startswith("transport.goto_position:") for f in failures), failures)
 
 
 class TheEntryPointRefuses(unittest.TestCase):
@@ -159,8 +154,8 @@ class TheEntryPointRefuses(unittest.TestCase):
                               capture_output=True, text=True, env=dict(os.environ, **env))
 
     def test_a_keycode_that_is_not_apples_is_refused(self):
-        source = _mutated(self, '"view.toggle_score_editor":   .key(45)',
-                          '"view.toggle_score_editor":   .key(46)')
+        source = _mutated(self, '"transport.goto_position":    .key(44)',
+                          '"transport.goto_position":    .key(46)')
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "CGEventChannel.swift")
             with open(path, "w", encoding="utf-8") as handle:

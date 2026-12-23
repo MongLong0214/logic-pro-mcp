@@ -38,7 +38,7 @@ private func t7StartedChannel(tag: String) async throws -> ChannelHealth {
     let health = try await t7StartedChannel(tag: "coverage")
     // The runtime detail names the actual fallback channels and the bounded
     // key-command-only set without offering a manual continuation.
-    #expect(health.detail.contains("AX/MCU/AppleScript/CGEvent fallback"))
+    #expect(health.detail.contains("AX/MCU/AppleScript/CGEvent path"))
 }
 
 @Test func testKeyCmdChannelDetailListsKeycmdOnlyOps() async throws {
@@ -47,11 +47,11 @@ private func t7StartedChannel(tag: String) async throws -> ChannelHealth {
     // runtime health detail so an LLM agent reading channel state knows exactly
     // which ops will fail without a binding. v3.7.x removes nav.set_zoom_level
     // from this list because logic_navigate.set_zoom has an Accessibility path.
-    #expect(health.detail.contains("Effectively keycmd-only"))
+    #expect(health.detail.contains("No MCP command needs a binding"))
     #expect(health.detail.contains("transport.capture_recording"))
     // #1692: duplicate runs through Edit > Repeat > Once on Accessibility, so it left this list.
     #expect(!health.detail.contains("edit.duplicate"))
-    #expect(health.detail.contains("edit.normalize"))
+    #expect(!health.detail.contains("edit.normalize"))
     #expect(!health.detail.contains("edit.toggle_step_input"))
     #expect(health.detail.contains("nav.goto_marker"))
     #expect(!health.detail.contains("nav.delete_marker"))

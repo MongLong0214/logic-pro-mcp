@@ -17,26 +17,16 @@ extension ChannelRouter {
         "transport.play":             [.accessibility, .mcu],
         "transport.stop":             [.accessibility, .mcu],
         "transport.record":           [.accessibility, .mcu],
-        // #1029: CGEvent alone. Apple's Pause key (keypad Period) freezes the
-        // playhead and leaves Play on; driven live in ko on 2026-09-27, it
-        // paused at 120 and 60 BPM. No other rung pauses. The Accessibility
-        // channel has no pause control and used to press Stop, which turns Play
-        // off and clears Record, and Logic ignores MMC pause (#138). A rung that
-        // cannot pause must not run, so when CGEvent refuses (Logic not
-        // frontmost, events not trusted), pause returns that refusal and nothing
-        // is sent.
-        "transport.pause":            [.cgEvent],
-        // #1029: internal, not a tool command. The play dispatcher sends it only to a paused
-        // transport (Play on, playhead still), where the AX Play control already reads on and
-        // would do nothing. Apple's Play key (keypad Enter) was measured to resume it.
-        "transport.resume":           [.cgEvent],
-        // #1092: CGEvent alone. Apple's Rewind and Forward keys (Comma, Period) move the playhead
-        // one bar and stop. The MCU Rewind/Forward buttons and MMC REWIND/FAST FORWARD start a
-        // shuttle that keeps winding after the reply: driven live in ko on 2026-10-03 from bar 9,
-        // the MCU rung read 5, 2, -3 at 0.5, 1.5 and 3 s for rewind and 13, 16, 19 for forward.
-        // Like pause, a rung that cannot step must not run.
-        "transport.rewind":           [.cgEvent],
-        "transport.fast_forward":     [.cgEvent],
+        // SHIFT + PLAY on the Mackie surface is Pause (Apple's control surface guide). Nothing else pauses: the
+        // control bar has no pause control, and Stop turns Play off and clears Record (#1029).
+        "transport.pause":            [.mcu],
+        // #1029: internal. The play dispatcher sends it only to a paused transport (Play on, playhead still),
+        // where the control bar's Play already reads on and would do nothing.
+        "transport.resume":           [.mcu],
+        // One bar, on the control bar's bar slider: one write is one bar, with any app in front (measured on Logic
+        // 13.0, 2026-12-23). The MCU buttons and MMC start a shuttle that keeps winding (#1092).
+        "transport.rewind":           [.accessibility],
+        "transport.fast_forward":     [.accessibility],
         // #1692: the shuttle #1092 measured above, as its own named operation: the MCU Rewind /
         // Forward buttons, locale-free, winding until a stop. Not MMC: driven live on 2026-12-08 in
         // ko, en and de, MMC REWIND / FAST FORWARD left the playhead at 9.1 and 40.1 after 3 s.
@@ -107,7 +97,7 @@ extension ChannelRouter {
         "track.set_input_monitoring": [.accessibility],
         "track.duplicate":            [.accessibility],
         "track.set_color":            [.accessibility],
-        "track.set_automation":       [.mcu],  // §4.3.1 new command
+        "track.set_automation":       [.accessibility, .mcu],  // the strip's own menu; MCU when the Mixer is hidden
         "track.create_stack":         [.midiKeyCommands],
         "track.set_instrument":       [.accessibility],  // Browser row through its element, no click
         "library.list":               [.accessibility],
@@ -249,7 +239,7 @@ extension ChannelRouter {
         "nav.rename_marker":          [.accessibility],
         "nav.get_markers":            [.accessibility],
         "nav.capture_markers":        [.accessibility],
-        "nav.zoom_to_fit":            [.cgEvent],
+        "nav.zoom_to_fit":            [.accessibility],
         // Accessibility alone: the slider of the Tracks area. No key says a level or an area.
         "nav.set_zoom_level":         [.accessibility],
 
@@ -267,8 +257,8 @@ extension ChannelRouter {
         // record_sequence's target form only; no tool command reaches it.
         "edit.move_to_focused_track": [.accessibility],
         "edit.quantize":              [.accessibility],
-        "edit.bounce_in_place":       [.cgEvent],
-        "edit.normalize":             [.midiKeyCommands],
+        "edit.bounce_in_place":       [.accessibility],
+        "edit.normalize":             [.accessibility],
         "edit.toggle_step_input":     [.accessibility],
         // #1692: Edit > Repeat > Once through Accessibility, scope named and region count read back.
         // No key-command rung: it would repeat whatever is selected, whatever scope was asked for.
@@ -299,12 +289,12 @@ extension ChannelRouter {
         // Views
         // An explicit final state is AX-only: a blind key fallback cannot express it.
         "view.set_mixer_visibility":  [.accessibility],
-        "view.toggle_mixer":          [.cgEvent],
-        "view.toggle_piano_roll":     [.cgEvent],
-        "view.toggle_score_editor":   [.cgEvent],
-        "view.toggle_step_editor":    [.midiKeyCommands],
-        "view.toggle_library":        [.cgEvent],
-        "view.toggle_inspector":      [.midiKeyCommands],
+        "view.toggle_mixer":          [.accessibility],
+        "view.toggle_piano_roll":     [.accessibility],
+        "view.toggle_score_editor":   [.accessibility],
+        "view.toggle_step_editor":    [.accessibility],
+        "view.toggle_library":        [.accessibility],
+        "view.toggle_inspector":      [.accessibility],
         "view.toggle_smart_controls": [.midiKeyCommands],
         "view.toggle_automation":     [.midiKeyCommands],
         "view.toggle_plugin_windows": [.midiKeyCommands],
@@ -338,7 +328,7 @@ extension ChannelRouter {
 
         // Automation
         "automation.set_mode":        [.midiKeyCommands],
-        "automation.toggle_view":     [.cgEvent],
+        "automation.toggle_view":     [.accessibility],
 
         // Note manipulation
         "note.up_semitone":           [.midiKeyCommands],

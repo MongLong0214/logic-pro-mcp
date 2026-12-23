@@ -4,8 +4,8 @@ import Testing
 @testable import LogicProMCP
 
 private actor StructuredContentJSONChannel: Channel {
-    // #1092: rewind routes to CGEvent alone, so the stub answers as CGEvent.
-    nonisolated let id: ChannelID = .cgEvent
+    // #1516: rewind routes to Accessibility alone, so the stub answers as Accessibility.
+    nonisolated let id: ChannelID = .accessibility
     private let response: String
     private(set) var executed: [String] = []
 

@@ -23,7 +23,7 @@ private func parseEnvelope(_ message: String) -> [String: Any]? {
         postKeyEvent: { keyCode, flags, pid in recorder.post(keyCode: keyCode, flags: flags, pid: pid) },
         sleepMicros: { _ in }
     )
-    let channel = CGEventChannel(runtime: runtime)
+    let channel = CGEventChannel(keys: keysOfEveryKind, runtime: runtime)
 
     let result = await channel.execute(operation: "transport.pause", params: [:])
     #expect(result.isSuccess)
@@ -49,7 +49,7 @@ private func parseEnvelope(_ message: String) -> [String: Any]? {
         sleepMicros: { _ in },
         onScreenWindowList: { screen.windows() }
     )
-    let channel = CGEventChannel(runtime: runtime)
+    let channel = CGEventChannel(keys: keysOfEveryKind, runtime: runtime)
 
     let result = await channel.execute(
         operation: "transport.goto_position",
@@ -76,7 +76,7 @@ private func parseEnvelope(_ message: String) -> [String: Any]? {
         postKeyEvent: { keyCode, flags, pid in recorder.post(keyCode: keyCode, flags: flags, pid: pid) },
         sleepMicros: { _ in }
     )
-    let channel = CGEventChannel(runtime: runtime)
+    let channel = CGEventChannel(keys: keysOfEveryKind, runtime: runtime)
 
     let result = await channel.execute(operation: "transport.pause", params: [:])
     #expect(!result.isSuccess)

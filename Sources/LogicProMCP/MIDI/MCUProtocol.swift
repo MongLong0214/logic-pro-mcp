@@ -62,6 +62,9 @@ struct MCUProtocol {
         case click = 0x59
         case soloGlobal = 0x5A
 
+        // Modifier: held while another button is pressed
+        case shift = 0x46
+
         /// Whether this function uses strip offset (0-7)
         var isStripRelative: Bool {
             switch self {

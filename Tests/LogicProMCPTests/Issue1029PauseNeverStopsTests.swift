@@ -117,14 +117,14 @@ private func pauseTestObject(_ raw: String) -> [String: Any]? {
     return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
 }
 
-@Test func pauseRefusedByCGEventDoesNotWalkOntoTheAccessibilityStop() async throws {
-    // Mutations killed: `.accessibility` put back in the pause route (the reply becomes
-    // `channels_exhausted`, or with the old AX case a State A stop), and the old AX case
+@Test func pauseRefusedByTheSurfaceDoesNotWalkOntoTheAccessibilityStop() async throws {
+    // Mutations killed: `.accessibility` put back in the pause route, and the old AX case
     // (`toggleTransportButton("Stop")`) with it (a press lands and Play goes off).
     let presses = ControlBarPresses()
     let posted = PostedKeys()
     let bar = PlayingControlBar(presses: presses)
     let router = ChannelRouter()
+    await router.register(MockChannel(id: .mcu, failWith: "CoreMIDI refused the MCU button press; nothing was sent"))
     await router.register(refusingCGEventChannel(posted))
     await router.register(bar.channel)
 
@@ -135,16 +135,7 @@ private func pauseTestObject(_ raw: String) -> [String: Any]? {
     let playOn = try #require(bar.playIsOn)
     #expect(playOn, "Play must still be on: nothing was paused and nothing was stopped")
     #expect(!result.isSuccess, "\(result.message)")
-    let object = try #require(pauseTestObject(result.message))
-    #expect(object["state"] as? String == "C")
-    #expect(object["state"] as? String != "A")
-    let success = try #require(object["success"] as? Bool)
-    #expect(!success)
-    // The CGEvent rung's own refusal, verbatim: it names why no key was posted.
-    #expect(object["error"] as? String == "ax_write_failed")
-    #expect(object["frontmost_preparation"] as? String != nil)
-    let writeAttempted = try #require(object["write_attempted"] as? Bool)
-    #expect(!writeAttempted)
+    #expect(result.message.contains("CoreMIDI refused the MCU button press"))
 }
 
 @Test func accessibilityPauseRefusesAndPressesNothing() async throws {

@@ -3,13 +3,13 @@ import Foundation
 import Testing
 @testable import LogicProMCP
 
-// #1092: rewind and fast_forward move the playhead one bar and stop. Apple's Rewind and Forward keys
-// (Comma, Period) do that. The MCU Rewind/Forward buttons and MMC REWIND/FAST FORWARD start a shuttle
+// #1092: rewind and fast_forward move the playhead one bar and stop, by one write on the control bar's bar
+// slider (#1516, Issue1516ViewTests). The MCU Rewind/Forward buttons and MMC REWIND/FAST FORWARD start a shuttle
 // that keeps winding after the reply: driven live in ko on 2026-10-03 from bar 9, the MCU rung read
 // 5, 2, -3 at 0.5, 1.5 and 3 s for rewind and 13, 16, 19 for forward. So neither rung may answer,
-// and a refused keystroke must not walk on to them.
+// and a refused step must not walk on to them.
 //
-// These tests drive the real router. Beside the CGEvent channel stand rungs that would answer
+// These tests drive the real router. Beside the Accessibility channel stand rungs that would answer
 // anything: healthy, so the router does not skip them for health, and successful, so reaching one
 // ends the walk with a reply. Each counts what reached it.
 
@@ -31,14 +31,11 @@ private actor AnsweringRung: Channel {
     func healthCheck() async -> ChannelHealth { .healthy(detail: "test rung") }
 }
 
-private let steps: [(operation: String, keyCode: CGKeyCode)] = [
-    ("transport.rewind", 43),        // Comma, Apple's Rewind
-    ("transport.fast_forward", 47),  // Period, Apple's Forward
-]
+private let steps = ["transport.rewind", "transport.fast_forward"]
 
-/// Every channel but CGEvent, as answering rungs.
+/// Every channel but Accessibility, as answering rungs.
 private func answeringRungs() -> [AnsweringRung] {
-    ChannelID.allCases.filter { $0 != .cgEvent }.map { AnsweringRung($0) }
+    ChannelID.allCases.filter { $0 != .accessibility }.map { AnsweringRung($0) }
 }
 
 private func reachedRungs(_ rungs: [AnsweringRung]) async -> [String] {
@@ -51,78 +48,44 @@ private func reachedRungs(_ rungs: [AnsweringRung]) async -> [String] {
     return reached
 }
 
-@Test func rewindAndForwardRouteToCGEventAlone() {
+@Test func rewindAndForwardRouteToTheBarSliderAlone() {
     // Mutation killed: `.mcu` or `.coreMIDI` put back in either chain.
-    for step in steps {
-        #expect(ChannelRouter.v2RoutingTable[step.operation] == [.cgEvent], "\(step.operation)")
-    }
-}
-
-@Test func aStepIsApplesKeyAndNoOtherRungRuns() async throws {
-    for step in steps {
-        let recorder = CGEventRecorder()
-        let router = ChannelRouter()
-        let rungs = answeringRungs()
-        await router.register(CGEventChannel(runtime: CGEventChannel.Runtime(
-            isLogicProRunning: { true },
-            logicProPID: { 42 },
-            postKeyEvent: { keyCode, flags, pid in recorder.post(keyCode: keyCode, flags: flags, pid: pid) },
-            sleepMicros: { _ in }
-        )))
-        for rung in rungs { await router.register(rung) }
-
-        let result = await router.route(operation: step.operation)
-
-        #expect(result.isSuccess, "\(step.operation): \(result.message)")
-        #expect(recorder.postedEvents.map(\.keyCode) == [step.keyCode], "\(step.operation)")
-        let reached = await reachedRungs(rungs)
-        #expect(reached.isEmpty, "\(step.operation) also reached \(reached)")
+    for operation in steps {
+        #expect(ChannelRouter.v2RoutingTable[operation] == [.accessibility], "\(operation)")
     }
 }
 
 @Test func aRefusedStepWalksOntoNoShuttle() async throws {
-    // Logic is not frontmost and cannot be brought forward, so CGEvent refuses. The reply is that
-    // refusal; no rung after it runs. Mutation killed: `.mcu` or `.coreMIDI` appended after
-    // `.cgEvent`, where the old chain had them before it (reached by the router, the refusal turns
-    // into a shuttle's success).
-    for step in steps {
-        let recorder = CGEventRecorder()
+    // The control bar shows no bars, so the step sends nothing; no other rung runs after it.
+    for operation in steps {
         let router = ChannelRouter()
         let rungs = answeringRungs()
-        await router.register(CGEventChannel(runtime: CGEventChannel.Runtime(
-            isLogicProRunning: { true },
-            logicProPID: { 42 },
-            postKeyEvent: { keyCode, flags, pid in recorder.post(keyCode: keyCode, flags: flags, pid: pid) },
-            sleepMicros: { _ in },
-            isLogicFrontmost: { false },
-            activateLogic: { false }
-        )))
+        await router.register(MockChannel(id: .accessibility, notSent: "Logic's control bar shows no bar and beat"))
         for rung in rungs { await router.register(rung) }
 
-        let result = await router.route(operation: step.operation)
+        let result = await router.route(operation: operation)
 
-        #expect(!result.isSuccess, "\(step.operation): \(result.message)")
-        #expect(recorder.postedEvents.isEmpty, "\(step.operation)")
+        #expect(!result.isSuccess, "\(operation): \(result.message)")
         let reached = await reachedRungs(rungs)
-        #expect(reached.isEmpty, "\(step.operation) walked on to \(reached)")
+        #expect(reached.isEmpty, "\(operation) walked on to \(reached)")
     }
 }
 
 @Test func theShuttleRungsSendNothingForAStep() async {
     // Called directly, the MCU and CoreMIDI channels have no step to send and send nothing.
     // Mutation killed: either channel's old case restored (a button press or an MMC SysEx).
-    for step in steps {
+    for operation in steps {
         let transport = MockMCUTransport()
-        let mcu = await MCUChannel(transport: transport, cache: StateCache()).execute(operation: step.operation, params: [:])
-        #expect(!mcu.isSuccess, "\(step.operation): \(mcu.message)")
+        let mcu = await MCUChannel(transport: transport, cache: StateCache()).execute(operation: operation, params: [:])
+        #expect(!mcu.isSuccess, "\(operation): \(mcu.message)")
         let pressed = await transport.sentBytes
-        #expect(pressed.isEmpty, "\(step.operation) pressed \(pressed)")
+        #expect(pressed.isEmpty, "\(operation) pressed \(pressed)")
 
         let engine = MockCoreMIDIEngine()
-        let mmc = await CoreMIDIChannel(engine: engine).execute(operation: step.operation, params: [:])
-        #expect(!mmc.isSuccess, "\(step.operation): \(mmc.message)")
+        let mmc = await CoreMIDIChannel(engine: engine).execute(operation: operation, params: [:])
+        #expect(!mmc.isSuccess, "\(operation): \(mmc.message)")
         let sent = await engine.sysexMessages
-        #expect(sent.isEmpty, "\(step.operation) sent \(sent)")
+        #expect(sent.isEmpty, "\(operation) sent \(sent)")
     }
 }
 
@@ -167,7 +130,7 @@ private func stateCObject(_ result: ChannelResult) -> [String: Any]? {
     // The original failure (#1095 review round 1, R1092-01): Logic owns the keyboard, posting is not
     // authorized, and the key went out to be discarded with a State B success. Mutation killed: the
     // check removed from the keystroke path (the key is posted and the reply is a success).
-    for step in steps {
+    for operation in ["track.create_audio"] {
         let recorder = CGEventRecorder()
         let channel = CGEventChannel(runtime: CGEventChannel.Runtime(
             isLogicProRunning: { true },
@@ -178,44 +141,34 @@ private func stateCObject(_ result: ChannelResult) -> [String: Any]? {
             canPostEvents: { false }
         ))
 
-        let result = await channel.execute(operation: step.operation, params: [:])
+        let result = await channel.execute(operation: operation, params: [:])
 
-        #expect(!result.isSuccess, "\(step.operation): \(result.message)")
-        let object = try #require(stateCObject(result), "\(step.operation): \(result.message)")
-        #expect(object["error"] as? String == "permission_denied", "\(step.operation)")
-        #expect(try #require(object["terminal"] as? Bool), "\(step.operation)")
-        #expect(object["terminal_scope"] as? String == "mcp_request_only", "\(step.operation)")
-        #expect(!(try #require(object["human_intervention_required"] as? Bool)), "\(step.operation)")
-        #expect(object["human_intervention_requests"] as? Int == 0, "\(step.operation)")
-        #expect(object["human_dependent_transitions"] as? Int == 0, "\(step.operation)")
-        #expect(!(try #require(object["safe_to_retry"] as? Bool)), "\(step.operation)")
-        #expect(try #require(object["automatic_permission_attempts_exhausted"] as? Bool), "\(step.operation)")
-        #expect(recorder.postedEvents.isEmpty, "\(step.operation)")
+        #expect(!result.isSuccess, "\(operation): \(result.message)")
+        let object = try #require(stateCObject(result), "\(operation): \(result.message)")
+        #expect(object["error"] as? String == "permission_denied", "\(operation)")
+        #expect(try #require(object["terminal"] as? Bool), "\(operation)")
+        #expect(object["terminal_scope"] as? String == "mcp_request_only", "\(operation)")
+        #expect(!(try #require(object["human_intervention_required"] as? Bool)), "\(operation)")
+        #expect(object["human_intervention_requests"] as? Int == 0, "\(operation)")
+        #expect(object["human_dependent_transitions"] as? Int == 0, "\(operation)")
+        #expect(!(try #require(object["safe_to_retry"] as? Bool)), "\(operation)")
+        #expect(try #require(object["automatic_permission_attempts_exhausted"] as? Bool), "\(operation)")
+        #expect(recorder.postedEvents.isEmpty, "\(operation)")
     }
 }
 
-@Test func aStepWithoutPostingAuthorizationIsRefusedAndWalksOntoNoShuttle() async throws {
-    // With Logic not in front as well: the refusal comes before Logic is brought forward, and no rung
-    // after CGEvent runs. Mutation killed: the check removed from the keystroke path (Logic is
-    // activated and the frontmost refusal answers instead of permission_denied).
-    for step in steps {
-        let recorder = CGEventRecorder()
-        let activations = Activations()
-        let router = ChannelRouter()
-        let rungs = answeringRungs()
-        await router.register(unauthorizedChannel(recorder, activations))
-        for rung in rungs { await router.register(rung) }
+@Test func aKeyWithoutPostingAuthorizationIsRefusedBeforeLogicIsBroughtForward() async throws {
+    // Mutation killed: the check removed from the keystroke path (Logic is activated and the frontmost
+    // refusal answers instead of permission_denied).
+    let recorder = CGEventRecorder()
+    let activations = Activations()
+    let result = await unauthorizedChannel(recorder, activations).execute(operation: "track.create_audio", params: [:])
 
-        let result = await router.route(operation: step.operation)
-
-        #expect(!result.isSuccess, "\(step.operation): \(result.message)")
-        let object = try #require(stateCObject(result), "\(step.operation): \(result.message)")
-        #expect(object["error"] as? String == "permission_denied", "\(step.operation)")
-        #expect(recorder.postedEvents.isEmpty, "\(step.operation)")
-        #expect(activations.total == 0, "\(step.operation) brought Logic forward")
-        let reached = await reachedRungs(rungs)
-        #expect(reached.isEmpty, "\(step.operation) walked on to \(reached)")
-    }
+    #expect(!result.isSuccess, "\(result.message)")
+    let object = try #require(stateCObject(result), "\(result.message)")
+    #expect(object["error"] as? String == "permission_denied")
+    #expect(recorder.postedEvents.isEmpty)
+    #expect(activations.total == 0)
 }
 
 @Test func goToPositionWithoutPostingAuthorizationTypesNothing() async throws {

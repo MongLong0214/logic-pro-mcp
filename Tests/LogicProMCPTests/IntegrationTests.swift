@@ -99,7 +99,7 @@ import Foundation
     await router.register(menu)
     await router.register(cgEvent)
 
-    let result = await router.route(operation: "edit.bounce_in_place")
+    let result = await router.route(operation: "track.create_audio")
     #expect(result.isSuccess)
 
     let cgOps = await cgEvent.executedOps
@@ -145,8 +145,8 @@ import Foundation
     await router.register(mcu)
     await router.register(keys)
 
-    // Edit (KeyCmd) should work
-    let editResult = await router.route(operation: "edit.bounce_in_place")
+    // A command with a key route should work
+    let editResult = await router.route(operation: "track.create_audio")
     #expect(editResult.isSuccess)
 }
 
@@ -158,6 +158,6 @@ import Foundation
     await router.register(keyCmd)
 
     // A command with a key-command route still has it.
-    let result = await router.route(operation: "edit.normalize")
+    let result = await router.route(operation: "transport.capture_recording")
     #expect(result.isSuccess)
 }

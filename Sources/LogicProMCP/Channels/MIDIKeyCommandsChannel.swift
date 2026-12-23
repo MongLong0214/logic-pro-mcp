@@ -89,7 +89,6 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
 
         // Additional mappings (CC 94-99) — router-keycmd gap fill
         "edit.normalize":               96,
-        "edit.duplicate":               97,
         "transport.toggle_metronome":   98,
 
         // Navigation (reusing CC range with CH16 — no conflict)
@@ -799,11 +798,9 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
     /// health string and the docs SETUP.md §4.1 matrix must agree.
     static let manualValidationDetailSuffix =
         "Mapped Logic key-command unattended execution unavailable: bindings have no programmatic setup or outcome readback. " +
-        "Effectively keycmd-only (no working non-keycmd fallback on Logic 12.2): " +
-        "edit.normalize, " +
-        "nav.goto_marker, transport.capture_recording, view.toggle_inspector, view.toggle_step_editor. " +
-        "Other preset ops have an AX/MCU/AppleScript/CGEvent fallback and do not use this unverified path. " +
+        "No MCP command needs a binding: every one has an AX/MCU/AppleScript/CGEvent path. " +
         "Orphans (in mappingTable + routingTable but no MCP tool exposes a call path): " +
+        "nav.goto_marker, transport.capture_recording, " +
         "automation.set_mode, note.up_semitone, note.up_octave, note.down_semitone, note.down_octave, " +
             "view.toggle_smart_controls, view.toggle_plugin_windows, view.toggle_automation (CC 57; distinct from automation.toggle_view CC 85), " +
             "track.create_stack. Tracked in NG6 follow-up."

@@ -166,17 +166,10 @@ History is scoped to the running Logic application, its version and a SHA-256 di
 saved KeyCommands table. A changed preset, unavailable identity or missing record counts as zero.
 Only the digest is stored for the preset. A saved record never enables routing.
 
-The following mapped keycmd-only/channel-only paths therefore report `unattended_unavailable`:
-
-- `edit.normalize`
-- `nav.goto_marker`
-- `transport.capture_recording`
-- `view.toggle_inspector`
-- `view.toggle_step_editor`
-
-`view.toggle_inspector` and `view.toggle_step_editor` are here because Apple's U.S.
-key-command preset binds no key to their functions, so the CGEvent fallback does not guess one.
-`edit.quantize` instead uses the Region inspector's Accessibility grid pop-up. Show the inspector
+No tool command needs such a binding, and views, zoom, pause, one bar back and forward, bounce in place and
+normalize send no key either (#1516). They act on Logic's own controls: the buttons of the control bar and the
+Tracks toolbar, the zoom sliders, the bar number of the position display, menu items, and SHIFT + PLAY on the
+Mackie Control surface for pause. `edit.quantize` uses the Region inspector's Accessibility grid pop-up. Show the inspector
 and select the intended regions. Q and MIDI Learn are not fallbacks: they apply Logic's current
 grid rather than carrying the requested value. An unreadable selection aggregate or incomplete
 region census is refused without opening the pop-up; live availability of this stricter path

@@ -341,7 +341,7 @@ func testRouterLevelsGoToAccessibilityOnly(_ operation: String) async {
     await router.register(menu)
     await router.register(cgEvent)
 
-    let result = await router.route(operation: "edit.bounce_in_place")
+    let result = await router.route(operation: "track.create_audio")
     #expect(result.isSuccess)
 
     let menuOps = await menu.executedOps
@@ -622,7 +622,7 @@ private func decodeRouterJSON(_ text: String) -> [String: Any] {
     await router.register(skipped)
     await router.register(cgEvent)
 
-    let result = await router.route(operation: "edit.bounce_in_place")
+    let result = await router.route(operation: "track.create_audio")
     #expect(result.isSuccess)
 
     let skippedOps = await skipped.executedOps

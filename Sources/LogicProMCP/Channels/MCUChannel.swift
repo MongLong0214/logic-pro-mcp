@@ -396,6 +396,11 @@ actor MCUChannel: Channel {
             return .error("MCU send targeting is not deterministic enough for the production MCP contract")
         case "transport.play":
             return await sendTransport(.play)
+        // Apple's control surface guide: SHIFT + PLAY is Pause.
+        case "transport.pause":
+            return await sendTransport(.play, shifted: true)
+        case "transport.resume":
+            return await sendTransport(.play)
         case "transport.stop":
             return await sendTransport(.stop)
         case "transport.record":
@@ -628,15 +633,16 @@ actor MCUChannel: Channel {
         return true
     }
 
-    private func sendTransport(_ command: MCUProtocol.TransportCommand) async -> ChannelResult {
+    private func sendTransport(_ command: MCUProtocol.TransportCommand, shifted: Bool = false) async -> ChannelResult {
         // #1692: the press and release outcomes are carried through. A refused press sent nothing;
         // a refused release after a sent press may leave the button's action (a wind) running.
         let button = MCUProtocol.transportButton(command)
-        let pressSent = await transport.sendReportingStatus(MCUProtocol.encodeButton(button, strip: 0, on: true))
+        // SHIFT goes down and up in the same packets as the button, so it cannot stay held on its own.
+        let press = (shifted ? MCUProtocol.encodeButton(.shift, on: true) : []) + MCUProtocol.encodeButton(button, on: true)
+        let release = MCUProtocol.encodeButton(button, on: false) + (shifted ? MCUProtocol.encodeButton(.shift, on: false) : [])
+        let pressSent = await transport.sendReportingStatus(press)
         // A refused press sent nothing to release.
-        let releaseSent = pressSent
-            ? await transport.sendReportingStatus(MCUProtocol.encodeButton(button, strip: 0, on: false))
-            : false
+        let releaseSent = pressSent ? await transport.sendReportingStatus(release) : false
         let extras: [String: Any] = ["function": "transport", "command": "\(command)",
                                      "mcu_press_sent": pressSent, "mcu_release_sent": releaseSent]
         // A refused press sent nothing. A refused release after a sent press may already have acted.

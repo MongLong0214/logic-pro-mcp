@@ -396,12 +396,10 @@ enum SemanticOracleTable {
         // channels and their handlers can never reach State A. Kept explicit so
         // their absence from the B2 increment is a reviewed decision, not a gap.
         .transportRewind:
-            "send-only — routes to [.cgEvent] alone (#1092); Apple's Rewind key is posted "
-            + "and the channel emits only State B readback_unavailable, so a rewind press "
-            + "has no read-back and no State A to verify",
+            "AX route [.accessibility] (one write on the bar slider of the position display, #1516); it can answer "
+            + "State A from that display, but no independent semantic oracle checks that readback yet",
         .transportFastForward:
-            "send-only — routes to [.cgEvent] alone exactly like rewind (#1092); the "
-            + "Forward keystroke is echo-less, so no State A exists",
+            "AX route [.accessibility], like rewind; no independent semantic oracle checks its readback yet",
         .transportRewindContinuous:
             "send-only — the MCU Rewind button (#1692); Logic keeps winding until a stop, so "
             + "the press has no end position to read back and no State A to verify",
@@ -409,9 +407,8 @@ enum SemanticOracleTable {
             "send-only — the MCU Forward button (#1692); winding continues until a stop, "
             + "so like rewind_continuous no State A exists",
         .navigateZoomToFit:
-            "send-only — routes to [.midiKeyCommands, .cgEvent]; both fire a blind key "
-            + "command (CC 46 / key Z) with no arrange-zoom read-back, so the op is honestly "
-            + "State B and never reaches a verified State A",
+            "AX route [.accessibility] (the Tracks area's zoom sliders); it can answer State A from the regions' "
+            + "frames, but no independent semantic oracle checks that readback yet",
         // B3 audit: project-lifecycle / tracks-topology / midi-send ops that
         // structurally cannot reach State A. Kept explicit so their absence from
         // the B3 increment is a reviewed decision, not a gap.
@@ -508,13 +505,11 @@ enum SemanticOracleTable {
             + "keystroke); the dispatcher maps its unverified State B to isError, and neither "
             + "channel reads the quantized grid back, so no State A exists",
         .editBounceInPlace:
-            "send-only — routes [.midiKeyCommands, .cgEvent] (blind CC key command / CGEvent "
-            + "keystroke); bounce-in-place has no region read-back and emits State B "
-            + "send_only_no_readback, so no State A exists",
+            "AX route [.accessibility] (File > Bounce > Regions in Place); it can answer State A from its own "
+            + "region readback, but no independent semantic oracle checks that readback yet",
         .editNormalize:
-            "send-only VerificationPolicy.none — routes [.midiKeyCommands, .cgEvent] (blind CC "
-            + "key command / keystroke; availability .requiresKeyBinding is a SETUP axis, not the "
-            + "reason it lacks State A); the normalize is echo-less (State B), so no State A exists",
+            "AX route [.accessibility] (Functions > Normalize Region Gain); it can answer State A from the name of "
+            + "the Undo step, but no independent semantic oracle checks that readback yet",
         .editDuplicate:
             "AX route [.accessibility] (#1692: Edit > Repeat > Once, selection or all_regions); "
             + "it can answer State A from its own region readback, but no independent semantic "

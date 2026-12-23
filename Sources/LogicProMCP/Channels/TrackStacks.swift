@@ -695,7 +695,7 @@ struct AXTrackStackSurface: TrackStackSurface {
     }
 
     /// Selection always requires exact names. Disclosure can use additional identity evidence.
-    private func mixerStrips(
+    func mixerStrips(
         matching rows: [TrackStackRow], disclosure: Int? = nil, restoring original: [TrackStackRow]? = nil
     ) -> (mixer: AXUIElement, strips: [AXUIElement])? {
         guard let window = window(),
@@ -738,8 +738,11 @@ struct AXTrackStackSurface: TrackStackSurface {
               AXHelpers.isAttributeSettable(mixer.mixer, kAXSelectedChildrenAttribute, runtime: ax) == true else { return false }
         let target = Set(wanted)
         if rows.indices.allSatisfy({ (rows[$0].selected == true) == target.contains($0) }) { return true }
-        guard permittingWrite(), Self.actuate({ AXHelpers.setAttribute(mixer.mixer, kAXSelectedChildrenAttribute,
-                                                    wanted.map { mixer.strips[$0] } as CFArray, runtime: ax) }) else { return false }
+        // What the write answered is not what it did: the track headers say it (#1991).
+        guard permittingWrite(), Self.actuate({
+            _ = AXHelpers.setAttribute(mixer.mixer, kAXSelectedChildrenAttribute, wanted.map { mixer.strips[$0] } as CFArray, runtime: ax)
+            return true
+        }) else { return false }
         return wait(1.5) {
             guard let now = self.rows(), now.count == rows.count else { return false }
             return now.indices.allSatisfy { (now[$0].selected == true) == target.contains($0) }

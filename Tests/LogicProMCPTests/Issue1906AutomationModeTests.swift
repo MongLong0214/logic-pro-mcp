@@ -1,0 +1,110 @@
+@preconcurrency import ApplicationServices
+import Foundation
+import Testing
+@testable import LogicProMCP
+
+/// `tracks.set_automation` through the strip's own menu: a Mixer with two strips, each with the automation group
+/// Logic 13.0 shows ("읽기, 오토메이션이 활성화됨", a checkbox and a list button whose menu hangs under the Mixer).
+@Suite("#1906 automation mode by the strip's menu")
+struct Issue1906AutomationModeTests {
+    private final class Fixture: @unchecked Sendable {
+        let b = FakeAXRuntimeBuilder(), app: AXUIElement, mixer: AXUIElement, menu: AXUIElement, strips: [AXUIElement]
+        var acts = true, cancelled = 0
+
+        init(names: [String] = ["Bass", "Drums"], items: [String] = ["읽기", "터치", "래치", "쓰기"]) {
+            let b = self.b
+            func make(_ id: Int, _ role: String, _ description: String? = nil, title: String? = nil, children: [AXUIElement] = []) -> AXUIElement {
+                let element = b.element(id)
+                b.setAttribute(element, kAXRoleAttribute as String, role)
+                if let description { b.setAttribute(element, kAXDescriptionAttribute as String, description) }
+                if let title { b.setAttribute(element, kAXTitleAttribute as String, title) }
+                b.setChildren(element, children)
+                return element
+            }
+            var headers: [AXUIElement] = [], strips: [AXUIElement] = []
+            for (i, name) in ["Bass", "Drums"].enumerated() {
+                headers.append(make(9100 + i * 10, kAXLayoutItemRole, title: name, children: [make(9101 + i * 10, kAXCheckBoxRole, "음소거")]))
+                let group = make(9202 + i * 10, kAXGroupRole, "읽기, 오토메이션이 활성화됨", children: [
+                    make(9203 + i * 10, kAXCheckBoxRole, "오토메이션"), make(9204 + i * 10, kAXButtonRole, "목록"),
+                ])
+                strips.append(make(9201 + i * 10, kAXLayoutItemRole, names[i], children: [make(9205 + i * 10, kAXSliderRole, "볼륨 페이더"), group]))
+            }
+            self.strips = strips
+            mixer = make(9002, kAXGroupRole, "믹서", children: strips)
+            b.setAttribute(mixer, kAXIdentifierAttribute as String, AXLocalePolicy.controlBarMixerToggle.canonical)
+            menu = make(9300, kAXMenuRole, children: items.enumerated().map { make(9301 + $0.offset, kAXMenuItemRole, title: $0.element) })
+            let rail = make(9001, kAXListRole, children: headers)
+            b.setAttribute(rail, kAXIdentifierAttribute as String, "Track Headers")
+            let window = make(9003, kAXWindowRole, children: [rail, mixer])
+            app = b.element(9000)
+            b.setAttribute(app, kAXMainWindowAttribute as String, window)
+            b.setAttribute(app, kAXFocusedWindowAttribute as String, window)
+            b.setAttribute(app, kAXWindowsAttribute as String, [window])
+        }
+
+        func mode(_ strip: Int) -> String? {
+            b.attributeValue(b.element(9202 + strip * 10), kAXDescriptionAttribute as String) as? String
+        }
+
+        var runtime: AXLogicProElements.Runtime {
+            .init(logicProPID: { 4242 }, ax: b.makeAXRuntime(appElement: app, setAttributeHandler: nil, performActionHandler: { [self] element, action in
+                if action == kAXCancelAction as String { cancelled += 1; b.setChildren(mixer, strips); return true }
+                for strip in 0..<2 where CFEqual(element, b.element(9204 + strip * 10)) {
+                    opened = strip
+                    b.setChildren(mixer, strips + [menu])
+                    return false   // Logic answers -25204 although its menu is open
+                }
+                if let title = b.attributeValue(element, kAXTitleAttribute as String) as? String, let opened {
+                    if acts { b.setAttribute(b.element(9202 + opened * 10), kAXDescriptionAttribute as String, "\(title), 오토메이션이 활성화됨") }
+                    b.setChildren(mixer, strips)
+                }
+                return true
+            }))
+        }
+        private var opened: Int?
+
+        func set(_ index: Int, _ mode: String) -> [String: Any] {
+            sharedJSONObject(AccessibilityChannel.setAutomationMode(params: ["index": String(index), "mode": mode], runtime: runtime,
+                                                                   wait: { _, check in check() }).message) ?? [:]
+        }
+    }
+
+    @Test("the asked track's strip changes, no other, and the strip says it")
+    func changes() {
+        let f = Fixture(), reply = f.set(1, "touch")
+        #expect(reply["state"] as? String == "A" && reply["observed_mode"] as? String == "touch", "\(reply)")
+        #expect(f.mode(1) == "터치, 오토메이션이 활성화됨" && f.mode(0) == "읽기, 오토메이션이 활성화됨")
+    }
+
+    @Test("a mode that is on already opens nothing")
+    func already() {
+        let f = Fixture(), reply = f.set(0, "read")
+        #expect(reply["state"] as? String == "A" && reply["write_attempted"] as? Bool == false, "\(reply)")
+        #expect(f.b.allActionCalls.isEmpty)
+    }
+
+    @Test("a press that changed nothing is not reported as done")
+    func nothingHappened() {
+        let f = Fixture(); f.acts = false
+        #expect(f.set(0, "write")["state"] as? String == "B")
+    }
+
+    @Test("a mode the menu does not offer closes the menu again")
+    func notOffered() {
+        let f = Fixture(items: ["읽기", "터치"]), reply = f.set(0, "latch")
+        #expect(reply["state"] as? String == "C" && reply["write_attempted"] as? Bool == false && f.cancelled == 1, "\(reply)")
+    }
+
+    @Test("strips that are not the tracks' own are left alone")
+    func otherStrips() {
+        let f = Fixture(names: ["Drums", "Bass"])
+        #expect(f.set(0, "touch")["state"] as? String == "C" && f.b.allActionCalls.isEmpty)
+    }
+
+    @Test("the group's words name one mode or none", arguments: [
+        ("Read, automation enabled", AutomationMode.read), ("터치, 오토메이션이 활성화됨", .touch), ("Trim-Touch, automation enabled", nil), ("", nil),
+    ] as [(String, AutomationMode?)])
+    func words(text: String, mode: AutomationMode?) {
+        #expect(AccessibilityChannel.automationMode(named: text) == mode)
+    }
+}

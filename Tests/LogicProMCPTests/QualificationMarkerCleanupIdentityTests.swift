@@ -2,17 +2,9 @@ import Foundation
 import Testing
 @testable import LogicProMCP
 
-/// Qualification marker cleanup must never delete by a row it did not read fresh.
-///
-/// The marker operations close the Marker List they open, and with the list closed the product's
-/// marker cache keeps its last rows and only marks them unreadable. A recipe that took its delete
-/// index from those rows deleted index 0 again after its probe was already gone, and index 0 was
-/// then somebody else's marker. These tests drive the real recipes against a server double whose
-/// marker cache behaves that way, and require every original marker to survive.
+/// The bar and position cycles against a server double that holds a playhead, a display mode and markers:
+/// whatever goes wrong, the playhead and the display mode are back and no marker is lost.
 @Suite(.serialized) struct QualificationMarkerCleanupIdentityTests {
-    static let markerOperations: [OperationID] = [
-        .navigateCreateMarker, .navigateRenameMarker, .navigateDeleteMarker, .navigateGotoMarker,
-    ]
     static let originals = ["Verse|5.1.1.1", "Chorus|9.1.1.1"]
 
     struct Fixture {
@@ -336,74 +328,6 @@ import Testing
         }
     }
 
-    /// The canonical gate state: the Marker List is closed, so the passive marker read is the
-    /// cache, unreadable. No recipe may stage a marker (or park the playhead for one) on that.
-    @Test(arguments: markerOperations)
-    func aClosedMarkerListRefusesBeforeAnythingIsStaged(operation: OperationID) throws {
-        let fixture = try Fixture(listOpenInitially: false)
-        defer { fixture.remove() }
-        let observed = try drive(fixture, operation)
-        #expect(fixture.bar == 1, "the playhead is back where it started: bar \(fixture.bar.map(String.init) ?? "unread"), writes \(fixture.writes)")
-
-        #expect(fixture.live == Self.originals, "every original marker survives: \(fixture.writes)")
-        #expect(fixture.writes.isEmpty, "nothing is staged on an unreadable marker read: \(fixture.writes)")
-        #expect(observed?.mutationRestore == nil)
-        let refusal: String = observed?.mutationRestoreRefusal ?? "no refusal"
-        #expect(refusal.contains("fresh"), "\(refusal)")
-    }
-
-    /// The list was open and readable when the recipe began, and closed once a marker was staged —
-    /// what an operation that closes the list it opened leaves behind. The cache then still holds
-    /// the probe at index 0. Cleanup must not delete on those rows.
-    @Test(arguments: markerOperations)
-    func aListThatClosesAfterStagingNeverLetsCleanupDeleteByStaleRows(operation: OperationID) throws {
-        let fixture = try Fixture(listOpenInitially: true, closeAfterCreate: true)
-        defer { fixture.remove() }
-        let observed = try drive(fixture, operation)
-        #expect(fixture.bar == 1, "the playhead is back where it started: bar \(fixture.bar.map(String.init) ?? "unread"), writes \(fixture.writes)")
-
-        #expect(Self.originals.allSatisfy(fixture.live.contains),
-                "every original marker survives: live \(fixture.live), writes \(fixture.writes)")
-        #expect(!fixture.writes.contains { $0.hasPrefix("delete") }, "no delete without a fresh read: \(fixture.writes)")
-        #expect(observed?.mutationRestore == nil)
-        let refusal: String = observed?.mutationRestoreRefusal ?? "no refusal"
-        #expect(refusal.contains("withheld"), "the leftover probe is named: \(refusal)")
-    }
-
-    /// The cache can also be READABLE and recent and still predate the read: the create's own
-    /// readback lands in it, and a refresh that misses the poller's marker tick leaves it there.
-    @Test func aReadableCacheThatPredatesTheReadIsNotFresh() throws {
-        let fixture = try Fixture(
-            listOpenInitially: true, closeAfterCreate: true, refreshPolls: "never_after_create")
-        defer { fixture.remove() }
-        let observed = try drive(fixture, .navigateCreateMarker)
-        #expect(fixture.bar == 1, "the playhead is back where it started: bar \(fixture.bar.map(String.init) ?? "unread"), writes \(fixture.writes)")
-
-        #expect(Self.originals.allSatisfy(fixture.live.contains),
-                "every original marker survives: live \(fixture.live), writes \(fixture.writes)")
-        #expect(!fixture.writes.contains { $0.hasPrefix("delete") }, "no delete without a fresh read: \(fixture.writes)")
-        #expect(observed?.mutationRestore == nil)
-    }
-
-    /// Logic's list settles slowly after a delete: it keeps showing the deleted probe, freshly read,
-    /// for longer than the disappearance wait. A cleanup that took those rows as a reason to delete
-    /// again sent its next delete at index 0, which was by then the user's marker. Once a delete's
-    /// effect is unconfirmed, no further delete may be sent.
-    @Test(arguments: markerOperations)
-    func aDeleteWhoseDisappearanceNeverSettlesIsNotFollowedByAnother(operation: OperationID) throws {
-        let fixture = try Fixture(listOpenInitially: true, ghostPolls: 8)
-        defer { fixture.remove() }
-        _ = try drive(fixture, operation)
-        #expect(fixture.bar == 1, "the playhead is back where it started: bar \(fixture.bar.map(String.init) ?? "unread"), writes \(fixture.writes)")
-
-        #expect(Self.originals.allSatisfy(fixture.live.contains),
-                "every original marker survives: live \(fixture.live), writes \(fixture.writes)")
-        let foreignDeletes = fixture.writes.filter {
-            $0.hasPrefix("delete") && !$0.contains("qualification_phase_b")
-        }
-        #expect(foreignDeletes.isEmpty, "only the probe is ever deleted: \(fixture.writes)")
-    }
-
     /// The playhead recipes (`navigate.goto_bar`, `transport.goto_position`) refuse when the move
     /// does not read back as requested, and that refusal used to leave the playhead where the
     /// mutation put it. Every exit after a move puts it back, verified by a read.
@@ -430,68 +354,11 @@ import Testing
         #expect(refusal.contains(error), "\(refusal)")
     }
 
-    /// Positive control: a list that stays open gives fresh reads throughout, and the cycle stages,
-    /// exercises, restores and removes its own marker by name.
-    @Test(arguments: markerOperations)
-    func aListThatStaysOpenCompletesTheCycleAndRemovesTheProbe(operation: OperationID) throws {
-        let fixture = try Fixture(listOpenInitially: true)
-        defer { fixture.remove() }
-        let observed = try drive(fixture, operation)
-        #expect(fixture.bar == 1, "the playhead is back where it started: bar \(fixture.bar.map(String.init) ?? "unread"), writes \(fixture.writes)")
-
-        #expect(fixture.live == Self.originals, "live \(fixture.live), writes \(fixture.writes)")
-        #expect(observed?.mutationRestore != nil, "\(observed?.mutationRestoreRefusal ?? "no refusal")")
-        #expect(observed?.mutationRestoreRefusal == nil)
-    }
-
-    /// The cycle's own return is a `goto_bar`, which lands on a bar's first beat. From a start off
-    /// that beat the exact origin is put back by a `goto_position` — and when that is refused the
-    /// playhead is left at 1.1, a position this cycle never started from. The refusal must reach
-    /// the caller, and no cycle record may be kept.
-    @Test func aRefusedExactOriginMoveAfterTheBarReturnIsNotACredit() throws {
-        let fixture = try Fixture(listOpenInitially: true, startBeat: 2, refuseGotoPosition: true)
-        defer { fixture.remove() }
-        let observed = try drive(fixture, .navigateGotoMarker)
-
-        #expect(observed?.mutationRestore == nil, "a playhead left off its origin earns no cycle record: \(fixture.writes)")
-        let refusal: String = observed?.mutationRestoreRefusal ?? "no refusal"
-        #expect(refusal.contains("playhead"), "the failed restore is named: \(refusal)")
-        #expect(fixture.live == Self.originals, "the probe is still removed: live \(fixture.live), writes \(fixture.writes)")
-    }
-
-    /// Positive control for the case above: the same start off the bar's first beat, with the exact
-    /// move accepted, completes the cycle and leaves the playhead where it started.
-    @Test func anExactOriginMoveAfterTheBarReturnCompletesTheCycle() throws {
-        let fixture = try Fixture(listOpenInitially: true, startBeat: 2)
-        defer { fixture.remove() }
-        let observed = try drive(fixture, .navigateGotoMarker)
-
-        #expect(observed?.mutationRestore != nil, "\(observed?.mutationRestoreRefusal ?? "no refusal")")
-        #expect(fixture.bar == 1 && fixture.beat == 2, "the playhead is back at 1.2: bar \(fixture.bar.map(String.init) ?? "unread") beat \(fixture.beat.map(String.init) ?? "unread")")
-        #expect(fixture.live == Self.originals, "live \(fixture.live), writes \(fixture.writes)")
-    }
-
-    /// With the position controls unreadable the resource publishes the display default `1.1.1.1`
-    /// and no `positionReadback`. That is no origin: the marker and bar recipes refuse before the
-    /// first position-changing call.
-    @Test(arguments: [OperationID.navigateGotoMarker])
-    func aDefaultPositionWithNoReadbackIsRefusedBeforeTheFirstMove(operation: OperationID) throws {
-        let fixture = try Fixture(listOpenInitially: true, defaultPosition: true)
-        defer { fixture.remove() }
-        let observed = try drive(fixture, operation)
-
-        #expect(observed?.mutationRestore == nil)
-        let refusal: String = observed?.mutationRestoreRefusal ?? "no refusal"
-        #expect(refusal.contains("position"), "the unreadable origin is named: \(refusal)")
-        let moves = fixture.writes.filter { $0.contains("goto_bar") || $0.contains("goto_position") || $0.hasPrefix("create") }
-        #expect(moves.isEmpty, "nothing moved or created: \(fixture.writes)")
-    }
-
     /// The origin must come from a live, verified read. When the live read fails the resource answers
     /// from its cache, `unverified: true`, and that snapshot can still carry a complete readback of
     /// where the playhead WAS. A readback that stops at bar and beat is no better: the recipe could
     /// not put the subdivision and tick back. Each is refused before the first move.
-    @Test(arguments: [OperationID.navigateGotoMarker, .navigateGotoBar, .transportGotoPosition],
+    @Test(arguments: [OperationID.navigateGotoBar, .transportGotoPosition],
           ["cache", "unverified", "prefix"])
     func anOriginThatIsNotALiveVerifiedFullReadbackIsRefusedBeforeTheFirstMove(
         operation: OperationID, shape: String
@@ -510,7 +377,7 @@ import Testing
 
     // MARK: State B: the dialog submitted, the dispatcher's immediate read failed
 
-    static let playheadOperations: [OperationID] = [.navigateGotoMarker, .navigateGotoBar, .transportGotoPosition]
+    static let playheadOperations: [OperationID] = [.navigateGotoBar, .transportGotoPosition]
 
     /// Go To Position can submit and close its dialog and the dispatcher's own read can then fail:
     /// State B, `isError`, `dialog_submission_attempted`. The playhead landed; the independent exact
@@ -544,7 +411,7 @@ import Testing
     // MARK: Display mode: Logic's default shows bar and beat only
 
     static let displayOrder: [OperationID: String] = [
-        .navigateGotoMarker: "goto_marker", .navigateGotoBar: "goto_bar", .transportGotoPosition: "goto_position",
+        .navigateGotoBar: "goto_bar", .transportGotoPosition: "goto_position",
     ]
 
     /// Logic's default control bar is Beats & Project, which publishes bar and beat, so every
@@ -680,38 +547,6 @@ import Testing
         #expect(both.sent == alone.sent, "nothing is sent for the next operation: \(both.sent)")
         // A switch that left no lease stops before the first request of the cycle: nothing at all.
         #expect(fault == .switchUnsettledNoLease ? both.sent.isEmpty : !both.sent.isEmpty, "\(both.sent)")
-    }
-
-    /// The abort of a display mode that is not confirmed back carries the cleanup the recipe had
-    /// completed: the staged marker whose deletion was withheld is named in the abort itself, and
-    /// nothing is sent after it.
-    @Test func aDisplayModeAbortCarriesTheNamedResidualMarker() throws {
-        func run(_ operations: [OperationID]) throws -> (detail: String, sent: [String], afterFault: [String]?) {
-            let fixture = try Fixture(
-                listOpenInitially: true, closeAfterCreate: true, startBeat: 2, displayMode: "Beats & Project")
-            defer { fixture.remove() }
-            let fake = try QualificationPositionDisplayFake(
-                directory: fixture.directory, start: QualificationPositionDisplayFake.beatsAndProject,
-                fault: .restoreRefused)
-            let outcome = try driveOperations(fixture, operations, display: fake.display)
-            guard case .failure(let error) = outcome,
-                  case QualificationTransportError.recoveryUnconfirmed(let detail)? = error as? QualificationTransportError
-            else {
-                Issue.record("expected recoveryUnconfirmed, got \(outcome)"); return ("", [], nil)
-            }
-            return (detail, sentRequests(fixture),
-                    QualificationPositionDisplayFake.rawLog(from: .restoreRefused, in: fixture.directory))
-        }
-        let alone = try run([.navigateGotoMarker])
-        let both = try run([.navigateGotoMarker, .navigateGotoBar])
-        for result in [alone, both] {
-            #expect(result.detail.contains("display mode"), "\(result.detail)")
-            #expect(result.detail.contains("withheld") && result.detail.contains("qualification_phase_b_probe"),
-                    "the residual marker is named in the abort: \(result.detail)")
-            #expect(result.afterFault == QualificationPositionDisplayFake.allowedLog(from: .restoreRefused),
-                    "nothing but the refused restore is in the log from the fault on: \(result.afterFault ?? [])")
-        }
-        #expect(!alone.sent.isEmpty && both.sent == alone.sent, "nothing is sent after the abort: \(both.sent)")
     }
 
     /// The same for the playhead cycle: the abort carries the cleanup the recipe completed.

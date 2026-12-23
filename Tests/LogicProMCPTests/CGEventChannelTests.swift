@@ -71,9 +71,9 @@ private func makeCGEventRuntime(
 }
 
 @Test func testCGEventHealthReflectsRuntimeState() async {
-    let notRunning = CGEventChannel(runtime: makeCGEventRuntime(isRunning: false, pid: nil))
-    let missingPID = CGEventChannel(runtime: makeCGEventRuntime(isRunning: true, pid: nil))
-    let healthy = CGEventChannel(runtime: makeCGEventRuntime())
+    let notRunning = CGEventChannel(keys: keysOfEveryKind, runtime: makeCGEventRuntime(isRunning: false, pid: nil))
+    let missingPID = CGEventChannel(keys: keysOfEveryKind, runtime: makeCGEventRuntime(isRunning: true, pid: nil))
+    let healthy = CGEventChannel(keys: keysOfEveryKind, runtime: makeCGEventRuntime())
 
     let unavailable = await notRunning.healthCheck()
     #expect(!(unavailable.available))
@@ -89,14 +89,14 @@ private func makeCGEventRuntime(
 }
 
 @Test func testCGEventExecuteRequiresRunningLogicProProcess() async {
-    let channel = CGEventChannel(runtime: makeCGEventRuntime(pid: nil))
+    let channel = CGEventChannel(keys: keysOfEveryKind, runtime: makeCGEventRuntime(pid: nil))
     let result = await channel.execute(operation: "transport.pause", params: [:])
     #expect(!result.isSuccess)
     #expect(result.message.contains("not running"))
 }
 
 @Test func testCGEventExecuteRejectsUnknownOperation() async {
-    let channel = CGEventChannel(runtime: makeCGEventRuntime())
+    let channel = CGEventChannel(keys: keysOfEveryKind, runtime: makeCGEventRuntime())
     let result = await channel.execute(operation: "view.toggle_arranger", params: [:])
     #expect(!result.isSuccess)
     #expect(result.message.contains("No keyboard shortcut mapped"))
@@ -104,31 +104,31 @@ private func makeCGEventRuntime(
 
 @Test func testCGEventExecutePostsMappedShortcut() async throws {
     let recorder = CGEventRecorder()
-    let channel = CGEventChannel(runtime: makeCGEventRuntime(recorder: recorder))
+    let channel = CGEventChannel(keys: keysOfEveryKind, runtime: makeCGEventRuntime(recorder: recorder))
 
-    let result = await channel.execute(operation: "edit.bounce_in_place", params: [:])
+    let result = await channel.execute(operation: "track.create_audio", params: [:])
     #expect(result.isSuccess)
 
     let events = recorder.snapshot()
     try #require(events.count == 1)
-    #expect(events[0].keyCode == 11)
-    #expect(events[0].flags == .maskControl)
-    #expect(events[0].pid == 42)
+    #expect(events.first?.keyCode == 0)
+    #expect(events.first?.flags == [.maskCommand, .maskAlternate])
+    #expect(events.first?.pid == 42)
     #expect(result.message.contains("\"sent\":true"))
 }
 
 @Test func testCGEventExecuteReportsPostingFailure() async {
     let recorder = CGEventRecorder()
     recorder.failAtEventIndex = 0
-    let channel = CGEventChannel(runtime: makeCGEventRuntime(recorder: recorder))
+    let channel = CGEventChannel(keys: keysOfEveryKind, runtime: makeCGEventRuntime(recorder: recorder))
 
-    let result = await channel.execute(operation: "edit.bounce_in_place", params: [:])
+    let result = await channel.execute(operation: "track.create_audio", params: [:])
     #expect(!result.isSuccess)
     #expect(result.message.contains("Failed to post CGEvent"))
 }
 
 @Test func testCGEventExecuteRejectsUnsupportedGotoFormat() async {
-    let channel = CGEventChannel(runtime: makeCGEventRuntime())
+    let channel = CGEventChannel(keys: keysOfEveryKind, runtime: makeCGEventRuntime())
     let result = await channel.execute(
         operation: "transport.goto_position",
         params: ["position": "Verse-A"]
@@ -139,7 +139,7 @@ private func makeCGEventRuntime(
 
 @Test func testCGEventExecutePostsGotoPositionSequence() async {
     let recorder = CGEventRecorder()
-    let channel = CGEventChannel(runtime: makeCGEventRuntime(recorder: recorder, screen: GotoDialogScreen(pid: 42)))
+    let channel = CGEventChannel(keys: keysOfEveryKind, runtime: makeCGEventRuntime(recorder: recorder, screen: GotoDialogScreen(pid: 42)))
 
     let result = await channel.execute(
         operation: "transport.goto_position",
@@ -156,7 +156,7 @@ private func makeCGEventRuntime(
 
 @Test func testCGEventExecuteSupportsTimeAliasAndDefaultPosition() async {
     let aliasRecorder = CGEventRecorder()
-    let aliasChannel = CGEventChannel(runtime: makeCGEventRuntime(recorder: aliasRecorder, screen: GotoDialogScreen(pid: 42)))
+    let aliasChannel = CGEventChannel(keys: keysOfEveryKind, runtime: makeCGEventRuntime(recorder: aliasRecorder, screen: GotoDialogScreen(pid: 42)))
 
     let aliasResult = await aliasChannel.execute(
         operation: "transport.goto_position",
@@ -166,7 +166,7 @@ private func makeCGEventRuntime(
     #expect(aliasResult.message.contains("\"position\":\"7.1.1.1\""))
 
     let defaultRecorder = CGEventRecorder()
-    let defaultChannel = CGEventChannel(runtime: makeCGEventRuntime(recorder: defaultRecorder, screen: GotoDialogScreen(pid: 42)))
+    let defaultChannel = CGEventChannel(keys: keysOfEveryKind, runtime: makeCGEventRuntime(recorder: defaultRecorder, screen: GotoDialogScreen(pid: 42)))
     let defaultResult = await defaultChannel.execute(
         operation: "transport.goto_position",
         params: [:]
@@ -178,7 +178,7 @@ private func makeCGEventRuntime(
 @Test func testCGEventExecuteReportsGotoPositionPostingFailure() async {
     let recorder = CGEventRecorder()
     recorder.failAtEventIndex = 2
-    let channel = CGEventChannel(runtime: makeCGEventRuntime(recorder: recorder, screen: GotoDialogScreen(pid: 42)))
+    let channel = CGEventChannel(keys: keysOfEveryKind, runtime: makeCGEventRuntime(recorder: recorder, screen: GotoDialogScreen(pid: 42)))
 
     let result = await channel.execute(
         operation: "transport.goto_position",
@@ -191,7 +191,7 @@ private func makeCGEventRuntime(
 @Test func testCGEventExecuteReportsGotoPositionFailureOnFirstShortcut() async {
     let recorder = CGEventRecorder()
     recorder.failAtEventIndex = 0
-    let channel = CGEventChannel(runtime: makeCGEventRuntime(recorder: recorder, screen: GotoDialogScreen(pid: 42)))
+    let channel = CGEventChannel(keys: keysOfEveryKind, runtime: makeCGEventRuntime(recorder: recorder, screen: GotoDialogScreen(pid: 42)))
 
     let result = await channel.execute(
         operation: "transport.goto_position",
@@ -203,8 +203,8 @@ private func makeCGEventRuntime(
 }
 
 @Test func testCGEventStartReturnsWithoutThrowingInBothRuntimeStates() async throws {
-    let notRunning = CGEventChannel(runtime: makeCGEventRuntime(isRunning: false))
-    let running = CGEventChannel(runtime: makeCGEventRuntime(isRunning: true))
+    let notRunning = CGEventChannel(keys: keysOfEveryKind, runtime: makeCGEventRuntime(isRunning: false))
+    let running = CGEventChannel(keys: keysOfEveryKind, runtime: makeCGEventRuntime(isRunning: true))
 
     try await notRunning.start()
     try await running.start()
@@ -234,7 +234,7 @@ func testCGEventProductionRuntimeSmokeExecutesWithoutCrash() {
 // `New Empty Project`. Kills: `"project.new": .cmd(45)` restored to keyMap.
 @Test func testProjectNewCGEventPostsNothing() async {
     let recorder = CGEventRecorder()
-    let channel = CGEventChannel(runtime: makeCGEventRuntime(recorder: recorder))
+    let channel = CGEventChannel(keys: keysOfEveryKind, runtime: makeCGEventRuntime(recorder: recorder))
 
     let result = await channel.execute(operation: "project.new", params: [:])
     #expect(!result.isSuccess)

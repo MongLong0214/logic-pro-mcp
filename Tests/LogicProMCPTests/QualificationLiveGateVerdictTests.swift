@@ -177,11 +177,12 @@ struct QualificationLiveGateVerdictTests {
         #expect(evaluation.verdict == .notQualified(.restoreNotVerified))
     }
 
-    @Test func recipesBehindTheKillSwitchAreNotQualifiedWhateverTheyRecord() {
+    /// Their old cycles are switched off; the row of the recipe table runs instead and must leave a record (#1697).
+    @Test func trackCreationAndDeletionNeedTheRecordOfTheirRow() {
         for id in [OperationID.tracksCreateAudio, .tracksCreateInstrument, .tracksDelete] {
             let evaluation = QualificationLiveGateVerdict.evaluate(
                 spec: Self.spec(id), result: Self.probeOnly(id), fixture: nil)
-            #expect(evaluation.verdict == .notQualified(.recipeDisabled), "\(id.rawValue)")
+            #expect(evaluation.verdict == .notQualified(.recipeRefused), "\(id.rawValue)")
         }
     }
 
@@ -338,14 +339,23 @@ struct QualificationLiveGateVerdictTests {
 
     @Test func aNewSilentGapFailsTheGateAndNamesTheOperation() throws {
         let committed = try QualificationNotQualifiedListFile.load()
-        // The committed list minus edit.copy: edit.copy is NOT_QUALIFIED and now unlisted.
-        let withoutCopy = QualificationNotQualifiedList(
-            schema: 1, platform: "test", entries: committed.entries.filter { $0.operation != "edit.copy" })
+        // The committed list minus one operation that has no recipe row either.
+        let without = QualificationNotQualifiedList(
+            schema: 1, platform: "test", entries: committed.entries.filter { $0.operation != "system.setup_arm_key" })
         let found = QualificationLiveGateVerdict.violations(
-            results: [Self.probeOnly(.editCopy)], requested: [Self.spec(.editCopy)],
-            fixture: nil, list: withoutCopy)
-        #expect(found.contains { $0.hasPrefix("edit.copy:") && $0.contains("not on the list") })
-        #expect(found.contains { $0.hasPrefix("edit.copy:") && $0.contains("missing from the list") })
+            results: [Self.probeOnly(.systemSetupArmKey)], requested: [Self.spec(.systemSetupArmKey)],
+            fixture: nil, list: without)
+        #expect(found.contains { $0.hasPrefix("system.setup_arm_key:") && $0.contains("not on the list") })
+        #expect(found.contains { $0.hasPrefix("system.setup_arm_key:") && $0.contains("missing from the list") })
+    }
+
+    @Test("an operation whose row the recipe script runs in the same qualification needs no place on the list")
+    func aRunnerRowIsNoGap() {
+        #expect(QualificationRecipes.provedByRunner(.editCopy) && !QualificationRecipes.provedByRunner(.editCut))
+        #expect(!QualificationRecipes.provedByRunner(.systemSetupArmKey))
+        let found = QualificationLiveGateVerdict.violations(
+            results: [Self.probeOnly(.editCopy)], requested: [Self.spec(.editCopy)], fixture: nil, list: Self.list([]))
+        #expect(found.isEmpty, "\(found)")
     }
 
     @Test func aStaleListEntryForAnExercisedOperationFailsTheGate() throws {
@@ -396,7 +406,7 @@ struct QualificationLiveGateVerdictTests {
     @Test func aListThatMissesAStaticallyUnexercisableOperationIsRejected() {
         let found = QualificationLiveGateVerdict.listViolations(
             list: Self.list([]), requested: OperationRegistry.specs, fixture: nil)
-        for id in [OperationID.editCopy, .tracksDelete, .systemSetupArmKey, .projectBounce, .systemHealth] {
+        for id in [OperationID.systemSetupArmKey, .systemSetupControlSurface, .transportSetCycleRange] {
             #expect(found.contains { $0.hasPrefix("\(id.rawValue):") && $0.contains("missing from the list") },
                     "\(id.rawValue)")
         }
