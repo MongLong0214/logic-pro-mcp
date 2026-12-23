@@ -209,7 +209,7 @@ enum AuxBus {
     // Diagnostic alignment only. An unread input must not turn an insertion before
     // Stereo Out into unrelated edits of Stereo Out and Master.
     static func observedChanges(before: [Strip], now: [Strip]?, source: Int, via: Via, bus: Int,
-                                inserted: Int? = nil, replaced: Set<Int> = []) -> [[String: Any]] {
+                                inserted: Int? = nil, replaced: Set<Int> = [], restoring: Strip? = nil) -> [[String: Any]] {
         guard let now else {
             return before.indices.map { ["strip_index": $0, "before": before[$0].report,
                                          "after": NSNull(), "unread": ["strip_enumeration"]] }
@@ -254,7 +254,12 @@ enum AuxBus {
                 row["changed_fields"] = fields
                 if isSource {
                     row["same_outside_route"] = strip.sameOutside(via, old)
-                    row["route_matches"] = via == .send ? strip.addingSend(to: bus, preserves: old) : strip.outputBus == bus
+                    if let restoring {
+                        row["route_matches"] = strip == restoring
+                        row["expected"] = restoring.report
+                    } else {
+                        row["route_matches"] = via == .send ? strip.addingSend(to: bus, preserves: old) : strip.outputBus == bus
+                    }
                 }
             }
             row["after"] = strip.report

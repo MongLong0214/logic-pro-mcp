@@ -47,6 +47,7 @@ private final class FakeMixer: @unchecked Sendable {
     var hideCheck = false
     var unreadableFilterMark = false
     var refuseFilter = false
+    var redrawRestoredOutput = false
     var replaceOnUnlink = false
     var replaceOnCancel = false
     private(set) var pressed: [String] = []
@@ -286,7 +287,8 @@ private final class FakeMixer: @unchecked Sendable {
             if addTrackOnCreation { tracks.append("Added track") }
             now.insert(.init(name: "Aux \(count + 1)", input: label, output: "스테레오 출력"), at: now.count - 1)
         }
-        if rebuildOnWrite && !replaceOnUnlink { retireDrawing() }
+        if redrawRestoredOutput && label == "Stereo Output" { redrawPeer(index) }
+        else if rebuildOnWrite && !replaceOnUnlink { retireDrawing() }
         strips = now
         if popupLeavesMixerFocused { b.setAttribute(app, kAXFocusedUIElementAttribute as String, pane!) }
     }
@@ -629,6 +631,11 @@ struct Issue967AuxBusTests {
         let made = try await ensure(f, journal)
         f.changePeerOnDelete = true
         let gone = try await remove(f, journal, made)
+        #expect(gone["landing_failure"] as? String == "source_or_peer_mismatch")
+        #expect(gone["landing_stable"] as? Bool == true)
+        let rows = try #require(gone["observed_changes"] as? [[String: Any]])
+        let peer = try #require(rows.first { $0["strip_index"] as? Int == 1 })
+        #expect((peer["changed_fields"] as? [String])?.contains("output") == true)
         #expect(gone["state"] as? String == "B")
         #expect(gone["connection_removed"] as? Bool == true)
         #expect(gone["aux_removed"] as? Bool != true)
@@ -665,6 +672,7 @@ struct Issue967AuxBusTests {
         #expect(f.strips[1].output == "버스 20")
         f.strips[0].output = "버스 20"
         f.strips[0].output = "스테레오 출력"
+        f.redrawRestoredOutput = true
         f.redrawPeer(0) // Same owner, only this peer has a new AX element.
         let result = try await remove(f, journal, made)
         #expect(result["state"] as? String == "A", "\(result)")
@@ -822,6 +830,8 @@ struct Issue967AuxBusTests {
         let other = try await ensure(f, journal, ["track": "1", "name": "Hall"])
         f.replaceOnUnlink = true
         let result = try await remove(f, journal, other)
+        #expect(result["landing_failure"] as? String == "identity")
+        #expect(result["landing_stable"] as? Bool == true)
         #expect(result["state"] as? String == "B")
         #expect(result["mixer_view_restored"] as? Bool == true)
         #expect(f.strips.count == 4)

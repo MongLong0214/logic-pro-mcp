@@ -13,12 +13,6 @@ extension AccessibilityChannel {
         func refuse(_ error: HonestContract.FailureError, _ hint: String, _ more: [String: Any] = [:]) -> ChannelResult {
             .error(HonestContract.encodeStateC(error: error, hint: hint, extras: extras.merging(more) { $1 }))
         }
-        func unsure(_ reason: HonestContract.UncertainReason, _ hint: String) -> ChannelResult {
-            extras["hint"] = hint
-            extras["safe_to_retry"] = false
-            extras["left"] = "inspect_source_and_aux"
-            return .success(HonestContract.encodeStateB(reason: reason, extras: extras))
-        }
         guard let id = params["receipt"], let execution = AuxBus.execution, execution.key == "remove_" + id,
               let journal = execution.journal, let claim = execution.claim,
               case .completed(let outcome)? = await journal.record(for: id),
@@ -114,13 +108,19 @@ extension AccessibilityChannel {
                 return nil
             }
             func current() -> Bool { ownershipFailure() == nil }
-            func stillOwned(_ drawing: AuxBus.Drawing) -> Bool {
-                guard current(), whole.routing(runtime: ax) == drawing.routes,
-                      drawing.held(in: whole, runtime: ax) else { return false }
-                guard let aux else { return true }
-                guard let live = auxFace(of: drawing.elements[aux], runtime: runtime),
-                      live.routing == drawing.routes[aux], live.controls == receipt.created?.controls else { return false }
-                return drawing.held(in: whole, runtime: ax)
+            func drawingFailure(_ drawing: AuxBus.Drawing) -> String? {
+                if let failure = ownershipFailure() { return failure }
+                guard whole.routing(runtime: ax) == drawing.routes else { return "routes" }
+                guard drawing.held(in: whole, runtime: ax) else { return "identity" }
+                guard let aux else { return nil }
+                guard let face = auxFace(of: drawing.elements[aux], runtime: runtime),
+                      let created = receipt.created else { return "aux_controls_or_plugin_slots" }
+                guard face.routing == drawing.routes[aux] else { return "aux_routing" }
+                guard face.controls == created.controls else {
+                    extras["aux_changes"] = created.changes(to: face)
+                    return "aux_controls"
+                }
+                return drawing.held(in: whole, runtime: ax) ? nil : "identity"
             }
             if let failure = ownershipFailure() { return changed([failure]) }
             if receipt.via == .output, case .bus(let original)? = receipt.outputBefore,
@@ -140,7 +140,7 @@ extension AccessibilityChannel {
                 return changed(["destination_or_mode_checks"], at: source)
             }
             guard case .item(let item, _) = choice, await journal.owns(claim),
-                  stillOwned(start), popup.isOpen(runtime: ax),
+                  drawingFailure(start) == nil, popup.isOpen(runtime: ax),
                   AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: ax) as Bool? == true else {
                 let closed = await popup.close(timing: timing, runtime: ax)
                 extras["menu_closed"] = closed
@@ -152,18 +152,84 @@ extension AccessibilityChannel {
             extras["write_attempted"] = true
             _ = AXHelpers.performAction(item, kAXPressAction as String, runtime: ax)
             extras["menu_closed"] = await popup.close(chosen: true, timing: timing, runtime: ax)
+            // Keep the actual failed reads, including uneven padding. A later
+            // census can lose the very difference that stopped the operation.
+            var baseline = start
+            var deleting: Int?
+            var samples = 0
+            var previous: [AuxBus.Strip]?
             var last: [AuxBus.Strip]?
+            var live: [AXUIElement]?
+            func sample() {
+                samples += 1
+                previous = last
+                live = whole.strips(runtime: ax)
+                last = live?.map { routing(of: $0, runtime: ax) }
+            }
+            func unsure(_ reason: HonestContract.UncertainReason, _ hint: String, _ failure: String) -> ChannelResult {
+                if deleting == nil, extras["connection_removed"] as? Bool == true,
+                   current() { sample() }
+                let stable = last != nil && last == previous
+                let expectedCount = before.count - (deleting == nil ? 0 : 1)
+                let prior = before.indices.filter { !($0 == deleting && last?.count == expectedCount) }
+                var replaced = Set<Int>()
+                if let live, prior.count == live.count {
+                    for i in live.indices where !CFEqual(live[i], baseline.elements[prior[i]]) { replaced.insert(i) }
+                }
+                extras["observed_changes"] = AuxBus.observedChanges(before: prior.map { baseline.routes[$0] },
+                    now: last, source: prior.firstIndex(of: source) ?? -1, via: receipt.via, bus: receipt.bus,
+                    replaced: replaced, restoring: receipt.original)
+                extras["strip_count_before"] = before.count
+                extras["strip_count_after"] = last?.count as Any? ?? NSNull()
+                extras["landing_samples"] = samples
+                extras["landing_stable"] = stable
+                extras["landing_phase"] = deleting == nil ? "unlink" : "delete"
+                var cause = failure
+                if failure == "source_or_peer_mismatch" {
+                    if last == nil { cause = "strip_enumeration" }
+                    else if !stable { cause = "no_two_equal_reads" }
+                    else if last?.count != expectedCount { cause = "strip_count" }
+                    else if let last, !AuxBus.uniformRows(last) { cause = "send_row_count" }
+                }
+                extras["landing_failure"] = cause
+                extras["hint"] = hint
+                extras["safe_to_retry"] = false
+                extras["left"] = "inspect_source_and_aux"
+                return .success(HonestContract.encodeStateB(reason: reason, extras: extras))
+            }
             let unlinked = await poll(timing.landing, every: timing.poll) { () -> [AuxBus.Strip]? in
-                let now = whole.routing(runtime: ax)
-                defer { last = now }
-                guard let now, now == last,
+                sample()
+                guard let now = last, now == previous,
                       AuxBus.unlinked(before: before, now: now, source: source, original: receipt.original, via: receipt.via)
                 else { return nil }
                 return now
             }
-            guard let unlinked, await journal.owns(claim), let disconnected = auxDrawing(whole, runtime: ax),
-                  disconnected.routes == unlinked, disconnected.follows(start), stillOwned(disconnected) else {
-                return unsure(.readbackMismatch, "The connection was taken back, but the Mixer does not show just that. The Aux stays. Look at the Mixer before the next write.")
+            let mismatch = "The Mixer did not verify just the requested disconnection. The Aux stays. Inspect it before the next write."
+            guard let unlinked else { return unsure(.readbackMismatch, mismatch, "source_or_peer_mismatch") }
+            guard await journal.owns(claim) else { return unsure(.readbackMismatch, mismatch, "journal") }
+            var refusal = "drawing"
+            guard let disconnected = auxDrawing(runtime: ax, onRefusal: { refusal = $0 },
+                                                strips: { whole.strips(runtime: ax) }) else {
+                sample()
+                return unsure(.readbackMismatch, mismatch, refusal)
+            }
+            guard disconnected.routes == unlinked else {
+                sample()
+                return unsure(.readbackMismatch, mismatch, "routes_after_unlink")
+            }
+            // Restoring a single output can redraw just its strip. Its full
+            // original content (including identifier) has already been proved.
+            // No further write targets it. Require every other element to stay
+            // put and the new element to be absent from the prior drawing.
+            let outputRedrawn = receipt.via == .output
+                && !elements.contains { CFEqual($0, disconnected.elements[source]) }
+                && elements.indices.allSatisfy { $0 == source || CFEqual(elements[$0], disconnected.elements[$0]) }
+            guard disconnected.follows(start) || outputRedrawn else {
+                return unsure(.readbackMismatch, mismatch, "identity")
+            }
+            if let failure = drawingFailure(disconnected) {
+                if failure == "routes" || failure == "identity" || failure == "aux_routing" { sample() }
+                return unsure(.readbackMismatch, mismatch, failure)
             }
             extras["connection_removed"] = true
             extras["aux_removed"] = false
@@ -172,42 +238,50 @@ extension AccessibilityChannel {
             }
 
             // The Aux: selected in the Mixer, then the Mixer's own Edit > Delete.
+            baseline = disconnected
             let target = disconnected.elements[aux]
             guard let active = whole.rebound(), disconnected.held(in: active, runtime: ax),
                   await selectOnly(target, in: active, timing: timing, runtime: ax) else {
-                return unsure(.readbackUnavailable, "The connection is gone, but the Aux could not be selected by itself. It stays.")
+                return unsure(.readbackUnavailable, "The connection is gone, but the Aux could not be selected by itself. It stays.", "selection")
             }
             guard let edit = mixerMenuButton(AXLocalePolicy.editMenuBar, in: active.pane, runtime: ax),
                   let menu = await MixerPopup.open(edit.button, in: edit.hosts, timing: timing, runtime: ax) else {
-                return unsure(.readbackUnavailable, "The connection is gone, but the Mixer's Edit menu did not open. The Aux stays.")
+                return unsure(.readbackUnavailable, "The connection is gone, but the Mixer's Edit menu did not open. The Aux stays.", "edit_menu")
             }
             let deletes = AXHelpers.getChildren(menu.menu, runtime: ax).filter {
                 AXHelpers.getAttribute($0, kAXIdentifierAttribute as String, runtime: ax) as String? == "delete:"
                     && AXHelpers.getAttribute($0, kAXEnabledAttribute as String, runtime: ax) as Bool? == true
             }
-            guard deletes.count == 1, await journal.owns(claim), stillOwned(disconnected), menu.isOpen(runtime: ax),
+            let ownsDelete = await journal.owns(claim)
+            let failure = ownsDelete && deletes.count == 1 ? drawingFailure(disconnected) : "delete_precondition"
+            guard failure == nil, menu.isOpen(runtime: ax),
                   isSelectedOnly(target, in: active.mixer, runtime: ax) else {
                 _ = await menu.close(timing: timing, runtime: ax)
-                return unsure(.readbackUnavailable, "The connection is gone, but the Mixer's Edit menu offers no Delete for just the Aux. It stays.")
+                return unsure(.readbackUnavailable, "The connection is gone, but the Mixer's Edit menu offers no Delete for just the Aux. It stays.", failure ?? "delete_precondition")
             }
             _ = AXHelpers.performAction(deletes[0], kAXPressAction as String, runtime: ax)
             _ = await menu.close(chosen: true, timing: timing, runtime: ax)
             var rest = unlinked
             rest.remove(at: aux)
+            deleting = aux
+            samples = 0
+            previous = nil
             last = nil
+            live = nil
             let gone = await poll(timing.landing, every: timing.poll) { () -> Bool? in
                 guard !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked,
                       document(of: whole.window, runtime: runtime) == receipt.document,
                       AXLogicProElements.trackNames(runtime: runtime) == receipt.tracks else { return false }
-                let now = whole.routing(runtime: ax)
-                defer { last = now }
-                return now == rest && now == last ? true : nil
+                sample()
+                guard let last, AuxBus.uniformRows(last) else { return nil }
+                return last == rest && last == previous ? true : nil
             }
             guard gone == true, await journal.owns(claim), current(),
                   let survivors = auxDrawing(whole, runtime: ax), survivors.routes == rest,
                   survivors.follows(disconnected, deleted: aux), current() else {
                 return unsure(.readbackMismatch, gone == false ? "A dialog or project change interrupted verification. Inspect the project and logic_system dialog_state."
-                    : "Delete was chosen, but the Mixer does not show just the Aux gone.")
+                    : "Delete was chosen, but the Mixer does not show just the Aux gone.",
+                    gone == false ? "dialog_or_project" : (gone == nil ? "source_or_peer_mismatch" : "ownership_after_delete"))
             }
             extras["aux_removed"] = true
             return .success(HonestContract.encodeStateA(extras: extras))
