@@ -61,7 +61,12 @@ def names(score):
     return dict(mix='Mix', parts={n: n for n in active}, without={n: 'Without ' + n for n in active}, silence='Silence', empty='No Notes')
 
 
-def every(names):return [names['mix'], *names['parts'].values(), *names['without'].values(), names['silence'], names['empty']]
+def every(names):return [n for n in (names['mix'], *names['parts'].values(), *names['without'].values(), names['silence'], names['empty']) if n]
+
+
+def bounced(record):
+    """The same record for Logic's bounces: it bounces everything but the score without its notes, which would be a project of its own."""
+    return dict(record, names=dict(record['names'], empty=None))
 
 
 def make(build, out, release=None, encoding=None):

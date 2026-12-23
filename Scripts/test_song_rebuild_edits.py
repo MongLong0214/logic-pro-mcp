@@ -123,6 +123,37 @@ class Edits(Case):
         self.assertEqual(sorted(self.build.rglob('*')), before)
 
 
+class LogicRun(Case):
+    """live_revisions.py with Logic replaced by the Sampler that writes 24-bit files the way Logic does (cut, not rounded)."""
+
+    def play(self, fault=None):
+        import live_revisions as L
+        from unittest import mock
+        out = self.root / ('run-' + (fault or 'good')); out.mkdir(mode=0o700); bass = self.lines['bass']; a, b, k, v = bass.rows[-1]
+        revision, _ = edits.make(self.build, dict(edits=[dict(region=bass.region, bar=9, beat=(a - self.score.clock.bars[8]) / 960 + 1, pitch=k, set=dict(pitch=k + 2))]), self.root / 'live'); count = []
+        def session(folder, kind, attempt):
+            root = Path(folder) / 'Host' / kind / attempt; score = edits.unattended.read_score(folder); count.append(root)
+            sound = {l.name: renders.part(folder, score, l)[0] for l in score.lines}; mix = sum(sound.values())
+            files = dict(sound, Mix=mix, Silence=mix * 0, **{'Without ' + n: mix - x for n, x in sound.items()})
+            if fault == 'reopen' and len(count) == 2:files['Keys'] = files['Keys'] * .999
+            if fault == 'spill' and len(count) == 3:files['Drums (Kit)'] = files['Drums (Kit)'] * .5
+            for n in renders.every(renders.bounced(dict(names=renders.names(score)))['names']):sf.write(str(root / (n + '.wav')), (np.floor(files[n] * 2 ** 23) * 256).astype('int32'), 44100, subtype='PCM_24')
+        with mock.patch.object(L.u, 'one_session', session), mock.patch.object(L, 'restart'):
+            runs = dict(build=L.session(self.build), again=L.session(self.build, L.again(None)), edited=L.session(revision))
+        return L.judge(self.build, revision, out, runs)
+
+    def test_a_good_run_passes_and_each_fault_is_found(self):
+        good = self.play(); self.assertEqual(good['failures'], []); bass = self.lines['bass'].name
+        self.assertEqual({n for n, (all_, _) in good['edit'].items() if all_}, {bass}); self.assertLess(good['build']['Mix'][0], -130)
+        self.assertEqual(self.play('reopen')['failures'][-1:], ['reopened:Keys'])
+        self.assertIn('changed_outside_the_edit:Drums (Kit)', self.play('spill')['failures'])
+
+    def test_a_build_asks_for_the_mix_without_each_part(self):
+        root = self.root / 'asks/Host/arrangement/1'; root.mkdir(parents=True); u = edits.unattended; muted = replace(self.score, lines=(replace(self.score.lines[0], muted=True), *self.score.lines[1:]))
+        self.assertEqual(u.minus_one(root, self.score), {}); (self.root / 'asks/render-set').touch(); a, b, c = muted.lines
+        self.assertEqual(u.minus_one(root, muted), {'Without ' + b.name: {a.region, b.region}, 'Without ' + c.name: {a.region, c.region}})
+
+
 edits_make = edits.make
 
 if __name__ == '__main__':unittest.main()
