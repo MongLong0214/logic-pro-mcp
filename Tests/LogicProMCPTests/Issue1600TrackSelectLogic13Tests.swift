@@ -369,6 +369,15 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(f.activations == 0)
     }
 
+    /// Logic renames every selected track, so a target selected beside another one is selected alone first.
+    @Test func aTargetSelectedBesideAnotherTrackIsNotSelectedAlone() {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 3)
+        #expect(!AccessibilityChannel.isNotSelectedAlone(f.rows[3], runtime: f.runtime))
+        #expect(AccessibilityChannel.isNotSelectedAlone(f.rows[1], runtime: f.runtime))
+        f.alsoSelect(1)
+        #expect(AccessibilityChannel.isNotSelectedAlone(f.rows[3], runtime: f.runtime))
+    }
+
     /// The View menu's way refuses while a region has the focus, which is where a click on one leaves it.
     @Test func aHiddenMixerIsShownForTheSelectionWhileARegionHasTheFocus() async throws {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Stereo Out", nil)], selected: 3)

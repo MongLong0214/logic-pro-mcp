@@ -515,10 +515,10 @@ struct TrackDispatcher: OperationTraceDispatching {
                 }
             } }
             // track.select has routes to a selection that the rename itself does not (the control surface, and
-            // showing a hidden Mixer). A referenced track that reads unselected is selected through it first; an
-            // index the rename refused before any write because another track is selected gets one more try.
+            // showing a hidden Mixer). A referenced track that is not the only selected one is selected through it
+            // first; an index the rename refused before any write because another track is selected gets one more try.
             if let physical, params["expected_name"] == nil,
-               AXValueExtractors.extractSelectedState(physical.header, runtime: physical.runtime.ax) == false {
+               AccessibilityChannel.isNotSelectedAlone(physical.header, runtime: physical.runtime) {
                 _ = await withWriteBoundaryArmed(traceID) {
                     await router.route(operation: "track.select", params: ["index": String(index)])
                 }

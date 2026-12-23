@@ -3732,6 +3732,14 @@ extension AccessibilityChannel {
         return selectionStatesAreExclusive(states, index: index)
     }
 
+    /// Whether `header` reads unselected, or another track reads selected. What does not read says neither.
+    static func isNotSelectedAlone(_ header: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
+        if AXValueExtractors.extractSelectedState(header, runtime: runtime.ax) == false { return true }
+        return AXLogicProElements.allTrackHeaders(runtime: runtime).contains {
+            !CFEqual($0, header) && AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) == true
+        }
+    }
+
     /// The same predicate over states already read: the target reads `true` and every other row
     /// reads a definitive `false`.
     static func selectionStatesAreExclusive(_ states: [Bool?], index: Int) -> Bool {
