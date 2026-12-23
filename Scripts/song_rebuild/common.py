@@ -6,17 +6,17 @@ from scipy.signal import fftconvolve,lfilter
 from stock_trials import cuts,portion,note_spans,audio
 from stock_distance import lufs  # D is scored only by Analysis/maskcheck/dv11.py (owner rule 12-18); no inspect_bar path
 from Scripts.score_rebuild import unattended,inventory,refine
-from Scripts.score_rebuild.storage import read_json
+from Scripts.score_rebuild.storage import digest, key, read_json
 
 SR=22050
 SHELVES=(-6,0,6)
 AMBIENCE=[(0,0)]  # D-v1.1 (12-18): fitted halls were metric fill on inaudible cells; no ambience stage
 SEARCH=4
 
-def load(folder,song_dir):
+def load(folder,song_dir,source=None):
     folder=Path(folder);song_dir=Path(song_dir)
     import os
-    song=refine.bind(inventory.collect(song_dir/'Mix.wav',song_dir/'stems'),Path(os.environ['PIPE_MIDI']))
+    song=refine.bind(source or inventory.collect(song_dir/'Mix.wav',song_dir/'stems'),Path(os.environ['PIPE_MIDI']))
     assert song.digest==folder.name,'song/folder mismatch'
     score=unattended.read_score(folder)
     sj=read_json(folder/'Score/performance.json')['score']
@@ -28,6 +28,12 @@ def load(folder,song_dir):
         if l.muted or p.clip is None or p.muted:continue
         parts[l.role]=dict(name=l.name,line=lj,stem=Path(p.clip.path),stemRms=p.clip.rms)
     return song,score,sj,nb,parts
+
+def evidence(folder, source, run, plan):
+    """Bind the structural/edit verdict to the inputs, performance, settings and actual WAVs."""
+    return dict(source=source.digest, performance=key(read_json(folder / 'Score/performance.json')['score']),
+                plan=key(plan), files={p.name: digest(p) for p in run.glob('*.wav')})
+
 
 def bars_of(sj,lj,nb):return [portion(lj,sj,j) for j in range(nb)]
 

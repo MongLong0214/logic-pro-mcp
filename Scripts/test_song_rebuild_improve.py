@@ -47,7 +47,7 @@ class Improve(unittest.TestCase):
 
     def test_wrong_notes_are_put_right_and_a_stop_in_the_middle_changes_nothing(self):
         whole = improve.run(self.build, self.song, self.root / 'whole', say=lambda s: None); bass = next(l for l in self.truth.lines if l.role == 'bass').rows
-        self.assertEqual((whole['status'], whole['publish']), ('matched', False), whole['bars'])
+        self.assertEqual((whole['status'], whole['publish']), ('improved', False), whole['bars'])
         for l in self.truth.lines:
             c = whole['corrections'][l.role]; now = set(next(x for x in self.wrong.lines if x.role == l.role).rows) - set(map(tuple, c['removed'])) | set(map(tuple, c['added']))
             near = [n for n in l.rows if any(n[2] == m[2] and abs(n[0] - m[0]) <= 24 for m in now)]
@@ -82,24 +82,102 @@ class Improve(unittest.TestCase):
         x[30000:] = np.roll(x[30000:], 3000, axis=0); sf.write(str(bass), x, 44100, subtype='PCM_24'); g = improve.follow(self.build, self.song, new, *folders)
         self.assertLess(g['logic']['gain'], f['logic']['gain']); self.assertGreater(g['parts']['bass']['logicAgainstSampler'][1]['rms'], -80); self.assertEqual(g['parts']['drums'], f['parts']['drums'])
 
-    def test_only_two_equal_passing_runs_replace_the_accepted_version(self):
-        out = self.root / 'accept'; reports = []
+    def test_two_stem_only_runs_never_publish_even_with_legacy_pass(self):
+        reports = []
         for i in range(2):
-            run = self.root / 'logic/Host/arrangement' / str(i); run.mkdir(parents=True)
-            for l in self.truth.lines:sf.write(str(run / (l.name + '.wav')), renders.part(self.build, self.truth, l)[0], 44100, subtype='PCM_24')
-            f = self.root / f'r{i}.json'; f.write_text(json.dumps(dict(PASS=True, folder=str(self.root / 'logic'), result=dict(run=str(i))))); reports.append(f)
-        go = lambda *r: improve.accept(self.build, self.song, out, r)
-        self.assertEqual(go(*reports), str(run)); now = (out / 'current.json').read_bytes(); bass = run / (self.truth.lines[0].name + '.wav')
-        with self.assertRaisesRegex(Refuse, 'two_runs_needed'):go(reports[0], reports[0])
-        x, _ = sf.read(str(bass), always_2d=True); good = bass.read_bytes(); other = bass.parents[1] / '0' / bass.name; a, b = (int(self.truth.clock.starts[i] * 44100) for i in (3, 4)); x[a:b] = 0
-        sf.write(str(bass), x, 44100, subtype='PCM_24')
-        with self.assertRaisesRegex(Refuse, 'runs_differ'):go(*reports)
-        other.write_bytes(bass.read_bytes())
-        with self.assertRaisesRegex(Refuse, 'failed_bar'):go(*reports)
-        for p in (bass, other):p.write_bytes(good)
-        reports[1].write_text(json.dumps(dict(PASS=False, folder=str(self.root / 'logic'), result=dict(run='1'))))
-        with self.assertRaisesRegex(Refuse, 'fidelity_unmet'):go(*reports)
-        self.assertEqual((out / 'current.json').read_bytes(), now)
+            run = self.root / 'logic/Host/arrangement' / str(i)
+            run.mkdir(parents=True)
+            for line in self.truth.lines:
+                sf.write(run / (line.name + '.wav'), renders.part(self.build, self.truth, line)[0], 44100, subtype='PCM_24')
+            path = self.root / f'r{i}.json'
+            path.write_text(json.dumps(dict(PASS=True, folder=str(self.root / 'logic'), result=dict(run=str(i)))))
+            reports.append(path)
+        out = self.root / 'legacy'
+        with self.assertRaises(Refuse):
+            improve.accept(self.build, self.song, out, reports)
+        self.assertFalse((out / 'current.json').exists())
+
+
+class Publication(unittest.TestCase):
+    """Two synthetic runs through the actual release ScoreSong executable."""
+
+    def setUp(self):
+        from Scripts.score_rebuild.beat import Clock
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.song = self.root / 'song'
+        (self.song / 'stems').mkdir(parents=True)
+        self.build = self.root / 'build'
+        (self.build / 'Score').mkdir(parents=True)
+        self.out = self.root / 'out'
+        self.runs = [self.build / 'Host/arrangement' / str(i) for i in range(2)]
+        for run in self.runs: run.mkdir(parents=True)
+        clock = Clock.make([250000], 4)
+        from Scripts.score_rebuild.notes import Note
+        score = improve.arrange.make(clock, [(0, 'bass', 'bass', '', [Note(.1, .4, 48, 90)])], ((0, 'Start'),))
+        self.name = score.lines[0].name + '.wav'
+        record = dict(score=asdict(score), measurements=dict(performance=key(asdict(score))))
+        (self.build / 'Score/performance.json').write_text(json.dumps(record))
+        t = np.arange(48000) % 24000 - 4800
+        phase = 2 * np.pi * 440 * t / 48000
+        x = .15 * np.clip(np.minimum(t, 14400 - t) / 240, 0, 1) * (np.sin(phase) + .4 * np.sin(3 * phase))
+        self.x = np.column_stack([x, x / 2])
+        for path in (self.song / 'Mix.wav', self.song / 'stems/Bass.wav'):
+            sf.write(path, self.x, 48000, subtype='FLOAT')
+        self.reports = [self.root / f'{i}.json' for i in range(2)]
+
+    def prepare(self, mix, part, improved=True):
+        source = improve.inventory.collect(self.song / 'Mix.wav', self.song / 'stems')
+        for run, path in zip(self.runs, self.reports):
+            for name, samples in [('Mix.wav', mix), (self.name, part)]:
+                if samples is None: (run / name).unlink(missing_ok=True)
+                else: sf.write(run / name, samples, 48000, subtype='FLOAT')
+            result = dict(run=run.name, AC=dict(passes=True), D=dict(passes=improved),
+                          evidence=improve.common.evidence(self.build, source, run, {}))
+            (run / 'score.json').write_text(json.dumps(result))
+            path.write_text(json.dumps(dict(improved=improved, publish=False, folder=str(self.build),
+                                            song=str(self.song), plan={}, result=result)))
+
+    def accept(self):
+        return improve.accept(self.build, self.song, self.out, self.reports)
+
+    def test_gain_fit_cannot_publish_and_identity_needs_no_relative_win(self):
+        self.prepare(self.x, self.x, improved=False)
+        self.assertEqual(self.accept(), str(self.runs[1]))
+        current = self.out / 'current.json'
+        accepted = current.read_bytes()
+        scores = json.loads(accepted)['scores']
+        self.assertEqual(len(scores), 2)
+        self.assertTrue(all(r['pass'] and len(r['comparisons']) == 2 for r in scores))
+        for mix, part in [(self.x * .7, self.x), (self.x, self.x * .7), (self.x, self.x * 0)]:
+            self.prepare(mix, part)
+            with self.assertRaisesRegex(Refuse, 'fidelity_unmet'): self.accept()
+            self.assertTrue(all(not r['pass'] for r in read_json(self.out / 'scores.json')))
+            self.assertEqual(current.read_bytes(), accepted)
+
+    def test_both_matrices_must_be_complete_and_bound(self):
+        for bad in (None, self.x[:-1], np.pad(self.x, ((0, 1), (0, 0)))):
+            for mix, part in [(bad, self.x), (self.x, bad)]:
+                self.prepare(mix, part)
+                with self.assertRaisesRegex(Refuse, 'incomplete_output'): self.accept()
+        self.prepare(self.x, self.x)
+        with self.assertRaisesRegex(Refuse, 'two_runs_needed'):
+            improve.accept(self.build, self.song, self.out, self.reports[:1] * 2)
+        (self.runs[0] / self.name).unlink()
+        with self.assertRaisesRegex(Refuse, 'incomplete_output'): self.accept()
+        self.prepare(self.x, self.x)
+        sf.write(self.runs[1] / self.name, self.x * .8, 48000, subtype='FLOAT')
+        with self.assertRaisesRegex(Refuse, 'input_changed'): self.accept()
+        report = read_json(self.reports[1])
+        result = report['result']
+        result['evidence']['files'][self.name] = improve.digest(self.runs[1] / self.name)
+        self.reports[1].write_text(json.dumps(report))
+        (self.runs[1] / 'score.json').write_text(json.dumps(result))
+        with self.assertRaisesRegex(Refuse, 'runs_differ'): self.accept()
+        sf.write(self.song / 'stems/Keys.wav', self.x * .001, 48000, subtype='FLOAT')
+        with self.assertRaisesRegex(Refuse, 'incomplete_part'): self.accept()
+        self.assertFalse((self.out / 'current.json').exists())
 
 
 if __name__ == '__main__':unittest.main()

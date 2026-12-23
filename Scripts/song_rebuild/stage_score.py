@@ -5,7 +5,8 @@ import numpy as np, soundfile as sf
 from common import *
 from stock_meter import uncertainty
 folder,song_dir,run,out,planf=map(Path,sys.argv[1:6])
-song,score,sj,nb,parts=load(folder,song_dir)
+source=inventory.collect(song_dir/'Mix.wav',song_dir/'stems')
+song,score,sj,nb,parts=load(folder,song_dir,source)
 MIX=audio(song_dir/'Mix.wav')
 base=json.loads((out/'baseline.json').read_text())
 fx=json.loads((run/'fx.json').read_text())
@@ -32,7 +33,8 @@ AC['levelFailures']+=[r for r,v in levels.items() if not math.isfinite(v)]
 D['unjudged']=[r for r in parts if not all(math.isfinite(x) for x in D['family'].get(r,[math.nan]))]
 D['passes']=bool(D['passes'] and not D['unjudged']);D['passesBefore']=bool(D['passesBefore'] and not D['unjudged'])
 AC['passes']=not(AC['frontEndFailures'] or AC['editFailures'] or AC['mixFailures'] or AC['levelFailures'])
-res=dict(run=run.name,AC=AC,D=D)
+inventory.verify(source)
+res=dict(run=run.name,AC=AC,D=D,evidence=evidence(folder,source,run,plan))
 (run/'parts.json').write_text(json.dumps({r:p['name'] for r,p in parts.items()}))
 (run/'score.json').write_text(json.dumps(res,indent=1))
 print(json.dumps(res),flush=True)

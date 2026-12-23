@@ -1,6 +1,6 @@
 """Correct the notes of a build where the scorer finds them wrong, bar by bar, until every bar is within the limits or nothing helps any more.
-The exact Sampler plays each candidate, the scorer of #1749 (dv11) judges it; what comes out is MIDI for one Logic run (run.py), and only that
-run can accept a version. Every visit to a bar is one file that is never changed: a second start replays them and goes on where it stopped.
+The exact Sampler plays each candidate, the scorer of #1749 (dv11) judges it; what comes out is MIDI for one Logic run (run.py), and only two strict
+Logic comparisons can accept a version. Every visit to a bar is one file that is never changed: a second start replays them and goes on where it stopped.
 argv: build song_dir out [--rows notefit-rows.json] [--visits N]"""
 import argparse, json, os, shutil, subprocess, sys, tempfile
 from dataclasses import asdict, replace
@@ -12,9 +12,9 @@ from stock_distance import lufs
 from stock_trials import cuts, note_spans
 from notefit import sampler
 import stage_notefit as N
-from Scripts.score_rebuild import arrange, midi, refine, runner, unattended
+from Scripts.score_rebuild import arrange, inventory, midi, refine, runner, unattended
 from Scripts.score_rebuild.notes import KIT, UNPITCHED
-from Scripts.score_rebuild.storage import digest, key, publish, put_json, read_json, require
+from Scripts.score_rebuild.storage import Refuse, digest, key, publish, put_json, read_json, require
 
 WORST = 18.                 # dB, the scorer's limit for the worst 5 % of bars; here no bar may be above it
 HALF = .5                   # share: distance of a bar over the distance silence would have there. The scorer's mean counts empty cells, so in a thin part
@@ -181,8 +181,8 @@ def reasons(voices, tried):
 
 
 def verdict(D, open_bars):
-    """matched: the scorer passes and no bar fails. One failed bar in a long song is enough to say no."""
-    return 'matched' if D['passes'] and not any(r['blocks'] for r in open_bars) else 'fidelity_unmet'
+    """Relative improvement only. Even a clean search is never a match."""
+    return 'improved' if D['passes'] and not any(r['blocks'] for r in open_bars) else 'fidelity_unmet'
 
 
 def editable(path, role):
@@ -210,7 +210,7 @@ def run(build, song, out, start=None, visits=None, say=print):
     D = common.aggregate({v.role: v.first for v in voices}, {v.role: v.bars for v in voices}, {v.role: v.held for v in voices}, {v.role: [q['quiet'] for q in v.first] for v in voices}, nb)
     left = reasons(voices, tried); (home / 'MIDI/banks-from').write_text(str(build)); (home / 'MIDI/release.json').write_text(json.dumps({v.role: v.release for v in voices if v.release}))
     (home / 'MIDI/unfitted.json').write_text(json.dumps([v.role for v in voices if v.rows == sorted(map(tuple, v.P.lj['rows']))]))
-    report = dict(status=verdict(D, left), publish=False, label='offline; only a Logic run of this MIDI can accept it', stopped=why, visits=n, D=D, parts=kept, bars=left, midi=str(home / 'MIDI'),
+    report = dict(status=verdict(D, left), publish=False, label='offline relative score; no publication', stopped=why, visits=n, D=D, parts=kept, bars=left, midi=str(home / 'MIDI'),
                   corrections={v.role: dict(removed=sorted(set(v.original) - set(v.rows)), added=sorted(set(v.rows) - set(v.original))) for v in voices}, scorer=common.scorer_id())
     save(home / 'report.json', report); save(out / 'latest.json', dict(revision=home.name, status=report['status'])); return report
 
@@ -248,18 +248,93 @@ def follow(build, song, new, before, after):
     return dict(label='corrected against the same stems it is scored on: no held-out evidence', offline=D['offline'], logic=D['logic'], parts=out, failedBars={k: sum(failed(q) and not q['quiet'] for v in sets[k].values() for q in v) for k in sets}, scorer=common.scorer_id())
 
 
+def strict_scores(job):
+    """ScoreSong reads both matrices in one process against one frozen #1750 reference."""
+    root = Path(__file__).resolve().parents[2]
+    result = subprocess.run([root / '.build/release/ScoreSong'], cwd=root, input=json.dumps(job),
+                            text=True, stdout=subprocess.PIPE, check=True)
+    reports = json.loads(result.stdout)
+    if isinstance(reports, dict): raise Refuse(reports['error'])
+    require(len(reports) == 2 and reports[0]['referenceHash'] == reports[1]['referenceHash'], 'incomplete_output')
+    return reports
+
+
+def strict_parts(score, source):
+    """The inventory determines membership, even for a quiet or untranscribed part."""
+    lines = {l.part: l for l in score.lines}
+    require(len(lines) == len(score.lines) and set(lines) == set(range(len(source.parts))), 'incomplete_part')
+    frames = (source.mix.frames * 48000 + source.mix.rate - 1) // source.mix.rate
+    boundaries = [round(t * 48000) for t in score.clock.starts[:-1]] + [frames]
+    require(boundaries[-2] < frames, 'incomplete_part')
+    stems = []
+    for i, part in enumerate(source.parts):
+        line = lines[i]
+        clip = part.clip
+        require(clip.channels == 2 and (clip.frames * 48000 + clip.rate - 1) // clip.rate == frames, 'incomplete_part')
+        require(line.role == part.role and line.rows and not line.muted, 'incomplete_part')
+        require(Path(line.name).name == line.name and line.name not in ('Mix', 'Mix Master', 'Silence'), 'invalid_part')
+        stems.append(dict(id=line.name, path=str(part.clip.path), tonal=part.role not in UNPITCHED | {'effects'}))
+    require(len({s['id'].casefold() for s in stems} | {'mix'}) == len(stems) + 1, 'invalid_part')
+    return frames, boundaries, stems
+
+
 def accept(build, song, out, runs):
-    """Make a version the current one: two complete Logic runs of it (run.py reports) that passed, sound the same sample for sample, and have no
-    bar that fails. Anything less leaves the last accepted version where it is."""
-    runs = [json.loads(Path(r).read_text()) for r in runs]; bounce = [Path(r['folder']) / 'Host/arrangement' / r['result']['run'] for r in runs]
-    require(len(runs) == 2 and bounce[0] != bounce[1], 'two_runs_needed'); require(all(r['PASS'] for r in runs), 'fidelity_unmet')
-    sound = [{p.name: renders.facts(p)['samples'] for p in sorted(b.glob('*.wav'))} for b in bounce]; require(sound[0] and sound[0] == sound[1], 'runs_differ')
-    _, sj, nb, parts = N.load_parts(Path(build), Path(song)); mix = common.audio(Path(song) / 'Mix.wav')
-    for p in parts.values():
-        bars = common.bars_of(sj, p['line'], nb); ref = cuts(common.audio(p['stem']), bars)
-        q, _ = common.rows(ref, common.audio(bounce[1] / (p['name'] + '.wav')), bars, common.panel(ref)[0] or list(range(nb)), cuts(mix, bars))
-        for x, y, b, m in zip(q, ref, bars, cuts(mix, bars)):require(x['quiet'] or not failed(dict(x, share=x['mean'] / max(1., dv11.measure(y, 0 * y, note_spans(b), m)['mean']))), 'failed_bar')
-    save(Path(out) / 'current.json', dict(accepted=str(bounce[1]), folder=runs[1]['folder'])); return str(bounce[1])
+    """Only two distinct, repeatable, complete Logic matrices may replace current.json."""
+    build, song, out = (Path(p).resolve() for p in (build, song, out))
+    reports = [read_json(Path(r).resolve()) for r in runs]
+    require(len(reports) == 2, 'two_runs_needed')
+    require(all(r.get('result', {}).get('AC', {}).get('passes') is True and 'plan' in r for r in reports),
+            'fidelity_unmet')
+    score = unattended.read_score(build)
+    source = inventory.collect(song / 'Mix.wav', song / 'stems')
+    frames, boundaries, stems = strict_parts(score, source)
+    plan = reports[0]['plan']
+    names = {s['id']: s['id'] + '.wav' for s in stems}
+    names['mix'] = 'Mix Master.wav' if plan.get('_master') else 'Mix.wav'
+    folders, matrices, sounds = [], [], []
+    seen = set()
+    for report in reports:
+        result = report['result']
+        folder, run = Path(report['folder']).resolve(), result['run']
+        require(Path(report['song']).resolve() == song and report['plan'] == plan and
+                Path(run).name == run and run not in ('', '..'), 'wrong_revision')
+        bounce = folder / 'Host/arrangement' / run
+        require(bounce == bounce.resolve() and bounce not in folders, 'two_runs_needed')
+        folders.append(bounce)
+        matrix = {k: str(bounce / name) for k, name in names.items()}
+        require(all(Path(p).is_file() for p in matrix.values()) and (bounce / 'Mix.wav').is_file(), 'incomplete_output')
+        for path in matrix.values():
+            info = sf.info(path)
+            require(info.channels == 2 and (info.frames * 48000 + info.samplerate - 1) // info.samplerate == frames,
+                    'incomplete_output')
+            stat = Path(path).stat()
+            identity = (stat.st_dev, stat.st_ino)
+            require(identity not in seen, 'duplicate_render')
+            seen.add(identity)
+        require(result == read_json(bounce / 'score.json') and
+                result.get('evidence') == common.evidence(folder, source, bounce, plan), 'input_changed')
+        evidence = result['evidence']
+        require(evidence['performance'] == key(asdict(score)), 'wrong_revision')
+        matrices.append(matrix)
+        sounds.append({n: renders.facts(bounce / n)['samples'] for n in evidence['files']})
+    require(sounds[0] == sounds[1], 'runs_differ')
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        inventory.freeze_accompaniment(source, root)
+        mix = dict(id='mix', path=str(root / 'Accompaniment.wav'), tonal=False)
+        scores = strict_scores(dict(sourceDigest=source.digest, boundaries=boundaries, mix=mix, stems=stems, runs=matrices))
+    save(out / 'scores.json', scores)
+    for report, measured in zip(reports, scores, strict=True):
+        files = report['result']['evidence']['files']
+        require(measured['scorerVersion'] == 'instrumental-v1+issue1750' and
+                {c['id']: c['renderHash'] for c in measured['comparisons']} == {k: files[v] for k, v in names.items()}
+                and all(len(c['bars']) == len(boundaries) - 1 for c in measured['comparisons']), 'incomplete_output')
+        require(measured['pass'] is True, 'fidelity_unmet')
+    inventory.verify(source)
+    for report, bounce in zip(reports, folders):
+        require(report['result']['evidence'] == common.evidence(Path(report['folder']).resolve(), source, bounce, plan), 'input_changed')
+    save(out / 'current.json', dict(accepted=str(folders[1]), folder=reports[1]['folder'], runs=list(map(str, folders)), scores=scores))
+    return str(folders[1])
 
 
 if __name__ == '__main__':

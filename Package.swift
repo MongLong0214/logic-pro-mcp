@@ -59,6 +59,7 @@ let package = Package(
                 .linkedFramework("AVFoundation"),
             ]
         ),
+        .executableTarget(name: "ScoreSong", dependencies: ["LogicProMCP"]),
         .executableTarget(
             name: "LogicProMCPCLI",
             dependencies: ["LogicProMCP"],

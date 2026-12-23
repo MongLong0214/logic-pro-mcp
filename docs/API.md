@@ -547,3 +547,11 @@ A few command tokens are recognised by the dispatchers but are deliberately **no
 State C errors use stable machine-readable strings such as `invalid_params`, `not_implemented`, `command_not_exposed`, `index_out_of_range`, `element_not_found`, `readback_mismatch`, `port_unavailable`, `channels_exhausted`, `unsupported_param_readback`, and `confirmation_required`.
 
 Clients should branch on `state`, `verified`, `error`, and `retry_safe`; do not parse human prose as the contract.
+
+## Local song rebuild
+
+`Scripts/song_rebuild/run.py` reports `improved` in place of `PASS` and always sets `publish` to false. The offline search in `improve.py` reports `improved` in place of `matched`. Neither relative result qualifies a revision.
+
+Build the offline scorer with `swift build -c release --product ScoreSong`. Call `improve.accept(build, song, out, runs)` with two distinct run reports for that performance and plan. Each needs passing structural and edit checks and the input and render hashes recorded by `stage_score.py`. Legacy reports lack this evidence. Both runs must reproduce the same samples.
+
+The scorer freezes the unscaled non-vocal stem sum and every included stem on the score grid at 48 kHz with zero latency. It checks the final mix (`Mix Master.wav` for a master limiter plan, otherwise `Mix.wav`) and each stereo part at exactly the reference frame count. It uses `instrumental-v1+issue1750` without gain fitting or alignment. Completed comparisons go to `scores.json` with per-bar and global failures. Only two complete passes replace `current.json` atomically. A failed limit returns `fidelity_unmet` and preserves the previous selection.

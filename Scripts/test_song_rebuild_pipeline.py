@@ -65,7 +65,7 @@ class Song:
         (self.folder / 'audit.json').write_text(json.dumps(dict(failures=[], edits=edits, host=dict(arrangement='Host/arrangement/native'))))
         (self.folder / 'Score').mkdir(); write_build(self.folder, self.sj)
 
-    def load(self, folder, song_dir):
+    def load(self, folder, song_dir, source=None):
         return None, None, self.sj, self.nb, self.parts
 
 
@@ -222,6 +222,8 @@ class Stages(unittest.TestCase):
         run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out, self.out / 'plan-0.json'], self.s)
         res = read(run / 'score.json')
         self.assertEqual(read(run / 'parts.json'), {'bass': 'Bass', 'keys': 'Keys'})
+        self.assertIn('Mix.wav', res['evidence']['files'])
+        self.assertEqual(res['evidence']['source'], common.inventory.collect(self.s.song / 'Mix.wav', self.s.song / 'stems').digest)
         ac, d = res['AC'], res['D']
         self.assertAlmostEqual(ac['levels']['bass'], -6.0, delta=.3)  # the native render is the stem at half level
         self.assertEqual(ac['levelFailures'], ['bass', 'keys']); self.assertFalse(ac['passes'])
@@ -345,7 +347,7 @@ class Stages(unittest.TestCase):
                            env=env(LPM_COORD_DIR=str(self.t), LPM_SCORER_PYTHON=sys.executable, LPM_HEAVY=''))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         rep = read(self.out / 'report.json')
-        self.assertTrue(rep['PASS']); self.assertEqual(rep['iterations'], 1)
+        self.assertTrue(rep['improved']); self.assertFalse(rep['publish']); self.assertNotIn('PASS', rep); self.assertEqual(rep['iterations'], 1)
         self.assertEqual(rep['plan']['bass']['release'], .144)  # supplied Sampler release reaches the plan
         self.assertTrue((self.out / 'MIDI/release.json').exists())
 
@@ -550,7 +552,7 @@ class RunAlone(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr[-800:])
                 self.assertIn('resume 0 7', r.stdout)
                 self.assertIn('stopped: the next plan is identical', r.stdout)
-                self.assertFalse(json.loads((out / 'report.json').read_text())['PASS'])
+                self.assertFalse(json.loads((out / 'report.json').read_text())['improved'])
 
 
 class UnfittedParts(unittest.TestCase):
