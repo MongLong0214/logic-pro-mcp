@@ -2286,7 +2286,7 @@
         "levelUnit",
         "showBrowserMenuItem"
       ],
-      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language. | #1988 levelUnit: the row is Apple's MAMixer Localizable.strings `dB`, confirmed in every locale; the census of 2026-12-12 holds the unit inside the fader's text, not as a label of its own"
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "cells_not_measured_on_current_version.en-US": {
       "date": "2026-12-23",
@@ -2296,7 +2296,7 @@
         "levelUnit",
         "showBrowserMenuItem"
       ],
-      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language. | #1988 levelUnit: the row is Apple's MAMixer Localizable.strings `dB`, confirmed in every locale; the census of 2026-12-12 holds the unit inside the fader's text, not as a label of its own"
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "cells_not_measured_on_current_version.es-ES": {
       "date": "2026-12-23",
@@ -2306,7 +2306,7 @@
         "levelUnit",
         "showBrowserMenuItem"
       ],
-      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language. | #1988 levelUnit: the row is Apple's MAMixer Localizable.strings `dB`, confirmed in every locale; the census of 2026-12-12 holds the unit inside the fader's text, not as a label of its own"
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "cells_not_measured_on_current_version.fr-FR": {
       "date": "2026-12-23",
@@ -2316,7 +2316,7 @@
         "levelUnit",
         "showBrowserMenuItem"
       ],
-      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language. | #1988 levelUnit: the row is Apple's MAMixer Localizable.strings `dB`, confirmed in every locale; the census of 2026-12-12 holds the unit inside the fader's text, not as a label of its own"
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "cells_not_measured_on_current_version.it-IT": {
       "date": "2026-12-23",
@@ -2326,7 +2326,7 @@
         "levelUnit",
         "showBrowserMenuItem"
       ],
-      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language. | #1988 levelUnit: the row is Apple's MAMixer Localizable.strings `dB`, confirmed in every locale; the census of 2026-12-12 holds the unit inside the fader's text, not as a label of its own"
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "cells_not_measured_on_current_version.ja-JP": {
       "date": "2026-12-23",
@@ -2336,7 +2336,7 @@
         "levelUnit",
         "showBrowserMenuItem"
       ],
-      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language. | #1988 levelUnit: the row is Apple's MAMixer Localizable.strings `dB`, confirmed in every locale; the census of 2026-12-12 holds the unit inside the fader's text, not as a label of its own"
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "cells_not_measured_on_current_version.ko-KR": {
       "date": "2026-12-23",
@@ -2346,7 +2346,7 @@
         "levelUnit",
         "showBrowserMenuItem"
       ],
-      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language. | #1988 levelUnit: the row is Apple's MAMixer Localizable.strings `dB`, confirmed in every locale; the census of 2026-12-12 holds the unit inside the fader's text, not as a label of its own"
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "cells_not_measured_on_current_version.pt-BR": {
       "date": "2026-12-23",
@@ -2356,7 +2356,7 @@
         "levelUnit",
         "showBrowserMenuItem"
       ],
-      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language. | #1988 levelUnit: the row is Apple's MAMixer Localizable.strings `dB`, confirmed in every locale; the census of 2026-12-12 holds the unit inside the fader's text, not as a label of its own"
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "cells_not_measured_on_current_version.zh-CN": {
       "date": "2026-12-23",
@@ -2366,7 +2366,7 @@
         "levelUnit",
         "showBrowserMenuItem"
       ],
-      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language. | #1988 levelUnit: the row is Apple's MAMixer Localizable.strings `dB`, confirmed in every locale; the census of 2026-12-12 holds the unit inside the fader's text, not as a label of its own"
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "cells_not_measured_on_current_version.zh-TW": {
       "date": "2026-12-23",
@@ -2376,14 +2376,14 @@
         "levelUnit",
         "showBrowserMenuItem"
       ],
-      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language. | #1988 levelUnit: the row is Apple's MAMixer Localizable.strings `dB`, confirmed in every locale; the census of 2026-12-12 holds the unit inside the fader's text, not as a label of its own"
+      "reason": "set_instrument finds patches in Logic's Browser (#1939). Its View menu item and the two titles the item shows are rows derived from Logic's own strings. The command was run on Korean Logic 13.0; no census of this menu exists yet in any language."
     },
     "manual_reverify": {
       "date": "2026-12-23",
       "members": [
         "2026-12-23-export-panels-by-element"
       ],
-      "reason": "Re-reading needs a live Logic: for the OSC records with the OSC surface connected, and for the project commands because which open project a command reaches, which file closing deletes, and where the export panels write show only there. No hosted runner has Logic. | #1988 levelUnit: the row is Apple's MAMixer Localizable.strings `dB`, confirmed in every locale; the census of 2026-12-12 holds the unit inside the fader's text, not as a label of its own"
+      "reason": "Re-reading needs a live Logic: where the export panels write shows only there. No hosted runner has Logic."
     },
     "undocumented_variants": {
       "date": "2026-12-20",

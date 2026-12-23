@@ -19,7 +19,7 @@ import Testing
 
     /// These rows reach Accessibility first; restricted, only CGEvent is left. Mutation this kills: keeping the chain from the restricted channel on
     /// (`drop(while:)`), which would leave later rungs in the restricted chain.
-    @Test(arguments: ["edit.undo", "track.create_audio", "transport.goto_position"])
+    @Test(arguments: ["track.create_audio", "track.create_instrument", "transport.goto_position"])
     func aLongerChainKeepsCGEventAlone(_ operation: String) throws {
         let chain = try #require(Router.routingTable[operation])
         #expect(chain.first == .accessibility)
