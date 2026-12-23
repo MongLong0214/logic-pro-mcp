@@ -36,6 +36,80 @@ extension Issue965HeldSelectionAssociationTests {
         #expect(f.scrollWrites.isEmpty, "Library redraw must not authorize a viewport inverse")
     }
 
+    @Test("A selected open stack keeps its physical Mixer relationship across strip orders",
+          arguments: ["strip", "pane", "toolbar", "document", "selection", "child", "foreign"], [false, true])
+    func openStackMixerCustody(profile: String, allView: Bool) async throws {
+        let f = try Fixture()
+        let b = f.builder
+        let disclosure = b.element(1_965_880)
+        b.setRole(disclosure, kAXDisclosureTriangleRole as String)
+        b.setAttribute(disclosure, kAXValueAttribute as String, NSNumber(value: 1))
+        b.setChildren(disclosure, [])
+        b.setChildren(f.headers[0], [disclosure])
+        let pane = b.element(1_965_881), toolbar = b.element(1_965_882)
+        b.setRole(f.mixer, kAXLayoutAreaRole as String)
+        for group in [pane, toolbar] {
+            b.setRole(group, kAXGroupRole as String)
+            b.setAttributeSettable(group, kAXValueAttribute as String, false)
+        }
+        for element in [pane, toolbar, f.mixer] {
+            b.setAttribute(element, kAXDescriptionAttribute as String, "믹서")
+        }
+        b.setChildren(f.window, [f.rail, pane, b.element(1_965_720)])
+        b.setChildren(pane, [toolbar, f.mixer])
+        b.setChildren(toolbar, [])
+        b.setChildren(f.strips[1], []) // no name field on the selected master
+        b.setChildren(f.mixer, allView ? f.strips : Array(f.strips.reversed()))
+        b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
+        if profile != "strip" {
+            let group = profile == "pane" ? pane : toolbar
+            if profile == "foreign" { b.setAttribute(group, kAXDescriptionAttribute as String, "Other") }
+            b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, group)
+            f.routingRead = { element, attribute in
+                if CFEqual(element, f.app), attribute == kAXFocusedUIElementAttribute as String {
+                    f.builder.setAttribute(f.app, attribute, group)
+                }
+            }
+            f.routingReadResult = { element, attribute in
+                if CFEqual(element, group), ["AXValue", "AXSelectedText", "AXNumberOfCharacters",
+                                             "AXInsertionPointLineNumber"].contains(attribute) {
+                    return .failure(.init(raw: AXError.attributeUnsupported.rawValue))
+                }
+                return nil
+            }
+        }
+        f.selectionKeepsPassiveRailFocus = true
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { gate.stillOwns(claim) })
+        try await OperationTraceContext.$current.withValue(context) {
+            let candidate = AccessibilityChannel.HeldSelectionAssociation(window: f.window, logic: f.logic(),
+                expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
+                allowsMixerGroupEntry: true)
+            if profile == "foreign" {
+                #expect(candidate == nil)
+                return
+            }
+            let held = try #require(candidate)
+            switch profile {
+            case "document": b.setAttribute(f.window, kAXDocumentAttribute as String, "file:///Other.logicx")
+            case "selection":
+                b.setAttribute(f.headers[0], kAXSelectedAttribute as String, false)
+                b.setAttribute(f.headers[1], kAXSelectedAttribute as String, true)
+            case "child": b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[0]])
+            default:
+                let pairs = await held.observe(referenceIsCurrent: { true }, stoppingWhen: { false }, allHeldHeaders: true)
+                #expect(pairs.count == 2)
+                #expect(pairs.contains { CFEqual($0.track.header, f.headers[0]) && CFEqual($0.strip.strip, f.strips[1]) })
+                #expect(held.effects.restoration == "restored")
+                return
+            }
+            #expect(!held.permitsRead())
+            #expect(f.selections.isEmpty)
+        }
+    }
+
     @Test("Duplicate names and a stack do not couple unrelated strip references", arguments: [false, true])
     func missingStripReferenceOnlyDropsItsOwnPair(closed: Bool) async throws {
         let f = try Fixture(fourTracks: true)

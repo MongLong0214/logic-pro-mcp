@@ -500,7 +500,7 @@ actor AccessibilityChannel: Channel {
            case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime.logicRuntime),
            let candidate = HeldSelectionAssociation(window: window, logic: runtime.logicRuntime,
                 expectedProject: navigationProject, requiresProjectReference: request.projectRef != nil,
-                allowsSelectedChildRailEntry: true) {
+                allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: request.scope == .wholeProject) {
             association = candidate
             readFocusScope?.retainAssociation(candidate)
         }
