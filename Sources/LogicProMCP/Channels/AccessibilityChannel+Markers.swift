@@ -99,7 +99,13 @@ extension AccessibilityChannel {
                 actionNames: base.actionNames, actionNamesResult: base.actionNamesResult,
                 childrenResult: { node in
                     if boundaries.contains(where: { CFEqual($0.cell, node) }) { return .success([]) }
-                    return AXHelpers.childrenResult(node, runtime: base)
+                    let read = AXHelpers.childrenResult(node, runtime: base)
+                    // With the List Editors shown, the first two cells of every row of the list in the main
+                    // window answer -25200 on every read (2026-12-23). A cell holds no scroll bar of the
+                    // window, so its unread children are no gap in this inventory (as in the sheet search, #549).
+                    if case .failure(let error) = read, !error.isDefinitiveAbsence,
+                       AXHelpers.getRole(node, runtime: base) == kAXCellRole as String { return .success([]) }
+                    return read
                 },
                 attributeValueResult: base.attributeValueResult,
                 performActionResult: base.performActionResult,

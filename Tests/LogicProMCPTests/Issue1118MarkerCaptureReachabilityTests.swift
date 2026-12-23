@@ -1,3 +1,4 @@
+@preconcurrency import ApplicationServices
 import Foundation
 import MCP
 import Testing
@@ -55,5 +56,31 @@ struct Issue1118MarkerCaptureReachabilityTests {
         } else {
             #expect(!failed)
         }
+    }
+}
+
+/// With the List Editors shown, the first two cells of every row of the list in the main window answer AXChildren
+/// with -25200 on every read (Logic 13.0, 2026-12-23). The capture ended there before it opened the Marker List.
+@Suite struct MarkerCaptureWithListEditorsTests {
+    @Test(arguments: [true, false])
+    func unreadCellsOfTheListEditorsDoNotEndTheCapture(unreadNodeIsACell: Bool) async throws {
+        let b = FakeAXRuntimeBuilder()
+        let app = b.element(88_000), window = b.element(88_001), table = b.element(88_002), row = b.element(88_003)
+        let cell = b.element(88_004), content = b.element(88_005)
+        b.setRole(window, kAXWindowRole as String); b.setRole(table, kAXTableRole as String); b.setRole(row, kAXRowRole as String)
+        b.setRole(cell, (unreadNodeIsACell ? kAXCellRole : kAXGroupRole) as String); b.setRole(content, kAXGroupRole as String)
+        b.setAttribute(window, kAXTitleAttribute as String, "Song.logicx - 트랙")
+        b.setAttribute(window, kAXDocumentAttribute as String, "file:///tmp/Song.logicx")
+        b.setAttribute(content, kAXWindowAttribute as String, window)
+        b.setChildren(window, [content, table]); b.setChildren(table, [row]); b.setChildren(row, [cell])
+        for name in [kAXMainWindowAttribute, kAXFocusedWindowAttribute] { b.setAttribute(app, name as String, window) }
+        b.setAttribute(app, kAXWindowsAttribute as String, [window])
+        b.setAttribute(app, kAXFocusedUIElementAttribute as String, content)
+        let runtime = b.makeLogicRuntime(appElement: app, childrenResultHandler: { element in
+            CFEqual(element, cell) ? .failure(.init(raw: AXError.failure.rawValue)) : nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let result = await AccessibilityChannel.defaultCaptureMarkers(runtime: runtime) { .error("not opened in this test") }
+        let body = try #require(sharedJSONObject(result.message))
+        #expect((body["observation"] as? String == "scroll_inventory") == !unreadNodeIsACell, "\(result.message)")
     }
 }
