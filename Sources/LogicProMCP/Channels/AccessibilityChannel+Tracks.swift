@@ -2767,6 +2767,7 @@ extension AccessibilityChannel {
                 extras: terminalNoHumanExtras(["requested": index, "frontmost_error": "logic_not_frontmost"])
             ))
         }
+        var focusWasOnTarget = false
         var writeAttempted = false
         // The reads that prepare the write may reuse the rail their first lookup found
         // (`TrackRailSession`); the custody read in front of each write, every settle poll and the
@@ -2775,7 +2776,7 @@ extension AccessibilityChannel {
             TrackRailSession.scoped {
                 AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime,
                     permittingWrite: { !AXHelpers.controlLookupStopped }, willWrite: { writeAttempted = true },
-                    requireMixer: ControlSelection.selectionLoan != nil)
+                    requireMixer: ControlSelection.selectionLoan != nil, onFocusDetour: { focusWasOnTarget = true })
             }
         }
         var outcome = select()
@@ -2808,6 +2809,7 @@ extension AccessibilityChannel {
                 extras: [
                     "requested": index,
                     "reason_detail": "mixer_write_unsettled",
+                    "focus_was_on_target": focusWasOnTarget,
                     "write_attempted": true,
                     "fallback_unsafe": true,
                     "safe_to_retry": false,
@@ -2854,6 +2856,7 @@ extension AccessibilityChannel {
                 extras: ["requested": index, "write_attempted": true, "safe_to_retry": false]))
         }
         var base: [String: Any] = ["requested": index, "selected": index]
+        if focusWasOnTarget { base["focus_was_on_target"] = true }
         if case .mixerRefused(let reason) = outcome {
             // The Logic 13 Mixer route wrote nothing: the read-back below is the selection as it was.
             base["mixer_write_attempted"] = false

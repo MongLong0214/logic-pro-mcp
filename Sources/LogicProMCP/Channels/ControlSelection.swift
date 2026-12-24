@@ -140,6 +140,13 @@ enum ControlSelection {
         }
     }
 
+    // LB-181: Undo can focus the target without selecting its header. Only
+    // an unchanged, fully observed rail permits a single trip away and back.
+    // A singleton already on the target is a successful Select (LB-179).
+    static func focusDetour(original: [Int], target: Int) -> Int? {
+        original.first { $0 != target }
+    }
+
     static func keyTargets(_ index: Int, runtime: AXLogicProElements.Runtime) -> Bool {
         !headerOnly && AccessibilityChannel.selectionIsExclusive(index: index, runtime: runtime)
     }

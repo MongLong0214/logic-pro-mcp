@@ -50,6 +50,17 @@ final class Logic13SelectFixture: @unchecked Sendable {
     /// Called for every attribute read of every element, before the value is answered.
     var onAttributeRead: ((AXUIElement, String) -> Void)?
     private(set) var selectedRow = 0
+    // LB-181: undoing a region split can focus a different track without
+    // changing either selection. A Select on that focus moves only the Mixer.
+    var focusedTrack: Int?
+    private func focus(_ index: Int) {
+        if focusedTrack != index { selectRow(index) }
+        if focusedTrack != nil { focusedTrack = index }
+    }
+    func pressSelect(_ index: Int) {
+        focus(index)
+        if let mixer { b.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [strips[index]]) }
+    }
     /// The Mixer write sends the selection to this row instead of the requested one, and the
     /// selection returns to where it was after this many reads of any row's AXSelected.
     var wanderRowOnMixerWrite: Int?
@@ -351,7 +362,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
                         return true
                     }
                     if let owner = owners[i] {
-                        selectRow(owner)
+                        focus(owner)
                         if let sharedChannelPeer { alsoSelect(sharedChannelPeer) }
                     }
                     b.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [strips[i]])
@@ -411,6 +422,63 @@ func inOrder(_ names: [String]) -> [Logic13SelectFixture.Strip] {
 @Suite("Issue 1600: tracks.select on Logic 13")
 struct Issue1600TrackSelectLogic13Tests {
     private let names = ["Audio 1", "Audio 2", "Deluxe Classic", "Studio Grand"]
+
+    @Test(arguments: [false, true], [false, true])
+    func undoSplitRequiresOneFocusChange(surface: Bool, ignoreReturn: Bool) async throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.focusedTrack = 3
+        let answer: ChannelResult
+        if surface {
+            let transport = MockMCUTransport()
+            let seen = MutableBox(0), sleeps = MutableBox(0)
+            let channel = MCUChannel(transport: transport, cache: StateCache(),
+                axReadback: .init(readSelectedTrack: {
+                    let packets = await transport.sentBytes
+                    while seen.value < packets.count {
+                        let packet = packets[seen.value]
+                        seen.value += 1
+                        if ignoreReturn && seen.value > 4 { continue }
+                        if let row = f.rows.indices.first(where: {
+                            MCUProtocol.encodeButton(.select, strip: $0, on: true) == packet
+                        }) { f.pressSelect(row) }
+                    }
+                    return f.selectedRow
+                }), sleep: { _ in sleeps.value += 1 })
+            answer = await channel.execute(operation: "track.select", params: ["index": "3"])
+            let expected = [3, 2, 3].flatMap { row in
+                [MCUProtocol.encodeButton(.select, strip: row, on: true),
+                 MCUProtocol.encodeButton(.select, strip: row, on: false)]
+            }
+            #expect(await transport.sentBytes == expected)
+            #expect(sleeps.value < MCUChannel.stripButtonReadbackPollBudget)
+        } else {
+            if ignoreReturn { f.mixerWritesAccepted = 2 }
+            answer = await f.publicSelect(3)
+            #expect(f.events.filter { $0.hasPrefix("mixer_write:") } ==
+                ["mixer_write:3", "mixer_write:2", "mixer_write:3"])
+        }
+        let body = try #require(decodedJSONObject(answer.message))
+        do {
+            let held = body["focus_was_on_target"] as? Bool == true
+            #expect(held)
+        }
+        #expect(channelResultIsVerified(answer) == !ignoreReturn)
+        #expect(f.selectedRow == (ignoreReturn ? 2 : 3))
+        #expect(f.mixerSelectedStrip == f.selectedRow)
+        #expect(f.focusedTrack == f.selectedRow)
+    }
+
+    @Test func focusedMemberOfAGroupUsesItsNeighbourOnce() async throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.selectTogether([2, 3])
+        f.focusedTrack = 2
+        let answer = await f.publicSelect(2)
+        #expect(channelResultIsVerified(answer))
+        #expect(f.events.filter { $0.hasPrefix("mixer_write:") } ==
+            ["mixer_write:2", "mixer_write:3", "mixer_write:2"])
+        #expect(f.selectedRow == 2)
+        #expect(f.mixerSelectedStrip == 2)
+    }
 
     @Test(arguments: [false, true])
     func afterUndoUniqueRowsSelectDespiteAStaleMixerChild(hidden: Bool) async throws {

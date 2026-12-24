@@ -725,6 +725,19 @@ actor MCUChannel: Channel {
             }
             // A Select press that lands on another track proves the bank is stale (#1906 review
             // 1): restore the selection, mark the bank untrusted and answer with what was selected.
+            // A nil ordinal can also mean several selected rows. Only use
+            // those when the complete rail can be retained and compared.
+            let runtime = ControlSelection.selectRuntime
+            let group = before == nil ? runtime.flatMap { AccessibilityChannel.ToggleSelection(runtime: $0) } : nil
+            let original = before.map { [$0] } ?? group.map { rail in rail.selected.indices.filter { rail.selected[$0] } } ?? []
+            let via = before != nil || original.count > 1
+                ? ControlSelection.focusDetour(original: original, target: track) : nil
+            func stillOriginal(_ observed: Int?) -> Bool {
+                if let before { return observed == before }
+                guard let group, let runtime, observed == nil else { return false }
+                return group.current(runtime: runtime) == group.selected
+            }
+            var detour: Int?
             var mismatch: (strip: Int, observed: Int?)?
             let result = await self.bankedStripWrite(targetTrack: track, operation: operation) { strip in
                 // Undo leaves the LCD stale. Select is itself the non-destructive
@@ -733,15 +746,60 @@ actor MCUChannel: Channel {
                     return Self.admissionRefusal(operation: operation, track: track)
                 }
                 extras["write_attempted"] = true
-                guard await self.pollSelectedTrack(track) else {
-                    mismatch = (strip, await self.axReadback?.readSelectedTrack())
-                    // Replaced by the refusal below once the walk home is done.
-                    return .success(HonestContract.encodeStateA(extras: ["write_attempted": false]))
+                var unchanged = via != nil
+                for attempt in 0..<Self.stripButtonReadbackPollBudget {
+                    let observed = await readback.readSelectedTrack()
+                    if observed == track {
+                        extras["observed"] = track
+                        return .success(HonestContract.encodeStateA(extras: extras))
+                    }
+                    if unchanged && !stillOriginal(observed) { unchanged = false }
+                    // Reserve the last two ticks of the existing settle for
+                    // the two Select presses. Never extend the poll budget.
+                    if unchanged, attempt == Self.stripButtonReadbackPollBudget - 3 {
+                        detour = via
+                        break
+                    }
+                    if attempt + 1 < Self.stripButtonReadbackPollBudget {
+                        await self.sleep(.milliseconds(Self.stripButtonReadbackPollMilliseconds))
+                    }
                 }
-                extras["observed"] = track
+                mismatch = (strip, await readback.readSelectedTrack())
+                // The final receipt follows the walk home.
                 return .success(HonestContract.encodeStateA(extras: extras))
             }
             guard let mismatch else { return result }
+            var observedAfterWalk = mismatch.observed
+            if detour != nil, stillOriginal(mismatch.observed) {
+                observedAfterWalk = await readback.readSelectedTrack()
+            }
+            if observedAfterWalk == track {
+                extras["observed"] = track
+                return .success(HonestContract.addExtras(extras, into: result.message))
+            }
+            if let detour, stillOriginal(mismatch.observed), stillOriginal(observedAfterWalk),
+               runtime.map({ AXLogicProElements.findTrackHeader(at: track, runtime: $0) != nil }) ?? true {
+                // Walk each row from the known bank, including across 7/8.
+                // Do not re-enter executeSelect or permit another AX attempt.
+                extras["focus_was_on_target"] = true
+                for row in [detour, track] {
+                    let press = await self.bankedStripWrite(targetTrack: row, operation: operation) { button in
+                        guard await self.pressButton(.select, strip: button) else {
+                            return Self.admissionRefusal(operation: operation, track: row)
+                        }
+                        return .success(HonestContract.encodeStateA())
+                    }
+                    if press.isSuccess { await self.sleep(.milliseconds(Self.stripButtonReadbackPollMilliseconds)) }
+                    let observed = await readback.readSelectedTrack()
+                    extras["observed"] = observed.map { $0 as Any } ?? NSNull()
+                    guard press.isSuccess, observed == row else {
+                        if let observed, observed != before && observed != detour { self.bankPositionUntrusted = true }
+                        extras["safe_to_retry"] = false
+                        return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
+                    }
+                }
+                return .success(HonestContract.addExtras(extras, into: result.message))
+            }
             self.bankPositionUntrusted = true
             var restored = false
             if let before {
@@ -750,10 +808,10 @@ actor MCUChannel: Channel {
             }
             return await self.stripBindingRefusal(
                 operation: operation, track: track, strip: mismatch.strip,
-                selectionProbeAttempted: true, observedSelectedTrack: mismatch.observed,
+                selectionProbeAttempted: true, observedSelectedTrack: observedAfterWalk,
                 selectionBefore: before, selectionRestored: restored, pressedOperation: true,
                 reason: "the MCU Select press on strip \(mismatch.strip) selected track "
-                    + "\(mismatch.observed.map { String($0) } ?? "unreadable") rather than \(track); the bank "
+                    + "\(observedAfterWalk.map { String($0) } ?? "unreadable") rather than \(track); the bank "
                     + "position is stale"
             )
         }

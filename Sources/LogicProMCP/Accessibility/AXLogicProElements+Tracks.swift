@@ -624,7 +624,8 @@ extension AXLogicProElements {
         permittingWrite: (() -> Bool)? = nil,
         willWrite: (() -> Void)? = nil,
         validateSelection: SelectionWriteGuard? = nil,
-        requireMixer: Bool = false
+        requireMixer: Bool = false,
+        onFocusDetour: (() -> Void)? = nil
     ) -> TrackSelectionOutcome {
         guard let header = findTrackHeader(at: index, runtime: runtime),
               heldHeader.map({ CFEqual($0, header) }) ?? true else { return .failed }
@@ -661,7 +662,7 @@ extension AXLogicProElements {
                     return permitted() ? .selected : .failed
                 }
                 switch selectViaMixerStrip(header: header, index: index, runtime: runtime,
-                                           permitted: { permitted() }, willWrite: willWrite) {
+                                           permitted: { permitted() }, willWrite: willWrite, onFocusDetour: onFocusDetour) {
                 case .selected: return .selected
                 case .custodyLost: return .failed
                 case .unsettled:
@@ -705,7 +706,7 @@ extension AXLogicProElements {
                 // The rail write was acknowledged without effect. The main Mixer's own
                 // AXSelectedChildren is the one setter measured to move the selection.
                 switch selectViaMixerStrip(header: header, index: index, runtime: runtime,
-                                           permitted: { permitted() }, willWrite: willWrite) {
+                                           permitted: { permitted() }, willWrite: willWrite, onFocusDetour: onFocusDetour) {
                 case .selected:
                     // The rail write was acknowledged, the selection did not move through the
                     // whole poll, and the Mixer write then moved it.
@@ -861,17 +862,17 @@ extension AXLogicProElements {
     /// rename (`docs/observations/2026-10-02-ko-KR-reading-axhelp-in-the-tracks-area-ends-an-inline-rename.json`).
     private static func selectViaMixerStrip(
         header: AXUIElement, index: Int, runtime: Runtime,
-        permitted: () -> Bool, willWrite: (() -> Void)?
+        permitted: () -> Bool, willWrite: (() -> Void)?, onFocusDetour: (() -> Void)?
     ) -> MixerSelectionOutcome {
         AXHelpers.HelpReadGuard.$current.withValue(.init(allowHelpReads: false, stop: { false })) {
             selectViaMixerStripWithoutHelp(header: header, index: index, runtime: runtime,
-                                           permitted: permitted, willWrite: willWrite)
+                                           permitted: permitted, willWrite: willWrite, onFocusDetour: onFocusDetour)
         }
     }
 
     private static func selectViaMixerStripWithoutHelp(
         header: AXUIElement, index: Int, runtime: Runtime,
-        permitted: () -> Bool, willWrite: (() -> Void)?
+        permitted: () -> Bool, willWrite: (() -> Void)?, onFocusDetour: (() -> Void)?
     ) -> MixerSelectionOutcome {
         // One track or several may be selected: several are ordinary use, and the write below replaces them all.
         guard let original = selectedRows(runtime: runtime), !original.isEmpty else {
@@ -936,6 +937,7 @@ extension AXLogicProElements {
                   zip(selected, rows).allSatisfy({ $0.index == $1.index && CFEqual($0.header, $1.header) }) else { return false }
             return true
         }
+        let alreadyOnStrip = !aligned && mixerHolds([candidate.strip])
         // The last AX reads before the setter renew every custody the write depends on. The
         // caller's permission is asked after them, with no read in between.
         guard candidate.currentIndex(runtime: runtime) == index,
@@ -953,13 +955,37 @@ extension AXLogicProElements {
         // Any sample that shows the selection anywhere but where it started, or that does not read,
         // is movement: a selection that went to a third row and came back is not "nothing moved".
         var sawMovement = false
+        // Keep the final 100 ms of the existing settle for the return press.
+        let start = ContinuousClock.now
+        var detoured = false
+        var stopped = false
         let landed = ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
             if settled([(index, header)]) { return true }
+            if detoured { return false }
             unchanged = settled(original)
             if !unchanged { sawMovement = true }
-            return false
+            guard !sawMovement, !alreadyOnStrip, start.duration(to: .now) >= .milliseconds(500),
+                  let other = ControlSelection.focusDetour(original: original.map(\.index), target: index),
+                  let otherRow = original.first(where: { $0.index == other }),
+                  mixerHolds([candidate.strip]) else { return false }
+            func held() -> Bool {
+                candidate.currentIndex(runtime: runtime) == index && sourcesHeld()
+                    && rowsHeld([(index, header)] + original.map { ($0.index, $0.header) })
+            }
+            guard held(), settled(original), permitted() else { stopped = true; return true }
+            detoured = true
+            onFocusDetour?()
+            willWrite?()
+            _ = AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute, [census[other]] as CFArray, runtime: runtime.ax)
+            guard held(), mixerHolds([census[other]]), settled([otherRow]),
+                  permitted() else { stopped = true; return true }
+            willWrite?()
+            _ = AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute, [candidate.strip] as CFArray, runtime: runtime.ax)
+            return settled([(index, header)])
         }
+        if stopped { return .unsettled }
         if landed { return .selected }
+        if detoured { return .unsettled }
         // Nothing moved at any sample: there is nothing to restore and the selection is as it was.
         if unchanged, !sawMovement { return .unsettledUnchanged }
         // It moved and came back: the selection is where it started, so nothing is restored, and
