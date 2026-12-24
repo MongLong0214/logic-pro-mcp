@@ -971,17 +971,29 @@ private func makeLibraryPanelFixture(
         return nil
     }, setAttributeHandler: { _, _, _ in events.record("write"); return false },
        performActionHandler: { _, _ in events.record("press"); return false })
-    do { let held = QualificationLibraryPanelReader.browserOpen(runtime: runtime) == true; #expect(held) }
+    do {
+        let held = QualificationLibraryPanelReader.browserOpen(runtime: runtime) == true
+        #expect(held)
+    }
     let snapshot = try #require(QualificationLibraryPanelReader.snapshot(runtime: runtime))
     #expect(snapshot.categories == ["Browser"])
     #expect(snapshot.presetsByCategory["Browser"] == (0..<200).map { "Patch \($0)" })
-    do { let held = snapshot.rows_shown == 201 && snapshot.complete == false; #expect(held) }
+    do {
+        let held = snapshot.rows_shown == 201 && snapshot.complete == false
+        #expect(held)
+    }
     #expect(reads.value == 200)
     #expect(polls.value >= 5)
     b.setChildren(window, [unrelated])
-    do { let held = QualificationLibraryPanelReader.browserOpen(runtime: runtime) == false; #expect(held) }
+    do {
+        let held = QualificationLibraryPanelReader.browserOpen(runtime: runtime) == false
+        #expect(held)
+    }
     let absent = try QualificationLibraryPanelReader.read(runtime: runtime)
-    do { let held = sharedJSONObject(String(decoding: absent, as: UTF8.self))?["available"] as? Bool == false; #expect(held) }
+    do {
+        let held = sharedJSONObject(String(decoding: absent, as: UTF8.self))?["available"] as? Bool == false
+        #expect(held)
+    }
     #expect(events.events().isEmpty)
 }
 
@@ -1048,12 +1060,18 @@ func qualificationJudgesBothBrowserCallsBeforeRestoring(_ fault: String) throws 
     #expect(calls == (fault == "open proof" ? [false] : [false, true]))
     #expect(focused.value)
     #expect(ui.value == (fault == "open cleanup focus" ? moved : tracks))
-    do { let held = visible.value == (fault == "open cleanup pane"); #expect(held) }
+    do {
+        let held = visible.value == (fault == "open cleanup pane")
+        #expect(held)
+    }
     if fault == "ok" {
         #expect(result.failure == nil)
         #expect(result.readback == Data(flatLibrary.utf8))
     } else {
         let phase = fault.hasPrefix("open cleanup") ? "open cleanup" : String(fault.prefix(while: { $0 != " " }))
-        do { let held = result.failure?.hasPrefix(phase) == true; #expect(held) }
+        do {
+            let held = result.failure?.hasPrefix(phase) == true
+            #expect(held)
+        }
     }
 }

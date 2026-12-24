@@ -138,7 +138,10 @@ struct Issue1516ViewTests {
         let w = Window()
         for visible in [true, true, false, false] {
             let result = await AccessibilityChannel.toggleView("view.toggle_library", runtime: w.runtime, visible: visible)
-            do { let held = sharedJSONObject(result.message)?["visible"] as? Bool == visible; #expect(held) }
+            do {
+                let held = sharedJSONObject(result.message)?["visible"] as? Bool == visible
+                #expect(held)
+            }
         }
         #expect(w.pressed.count == 2)
     }

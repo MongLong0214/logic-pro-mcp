@@ -1001,7 +1001,10 @@ struct Issue969MixerVisibilitySetterTests {
                 command: "toggle_view", params: ["view": .string("library"), "visible": .bool(visible)],
                 router: router, cache: StateCache())
             let ops = await channel.executedOps
-            do { let held = reply.isError != true; #expect(held) }
+            do {
+                let held = reply.isError != true
+                #expect(held)
+            }
             #expect(ops.last?.0 == "view.toggle_library")
             #expect(ops.last?.1["visible"] == String(visible))
         }
