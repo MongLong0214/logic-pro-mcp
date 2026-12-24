@@ -573,6 +573,10 @@ enum ControlSelection {
             return await checked(field, params: params, ordinal: ordinal, runtime: runtime, held: held, reading: reading, surface: surface,
                                  rail: initial, mixer: nil, isolation: isolation, write: write)
         }
+        if !surface, !field.headerControl, visible == nil {
+            // Without a project window there is no strip to protect; the command names what is missing itself.
+            guard case .found = AXLogicProElements.arrangeWindowRead(runtime: runtime) else { return await write() }
+        }
         if needsMixer, visible == nil,
            case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
            case .notFound = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime),
