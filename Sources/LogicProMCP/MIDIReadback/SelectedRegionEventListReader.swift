@@ -78,6 +78,7 @@ enum SelectedRegionEventListReader {
     enum Refusal: Error, Equatable, Sendable {
         case selectionUnreadable
         case selectionScopeIncomplete
+        case selectionGap(SavedTrackRail.Gap)
         /// The whole arrangement was read, and no region in it reads as selected. Only a COMPLETE,
         /// readable scope with zero selected regions says this; an unreadable or partial read
         /// never does.
@@ -306,7 +307,7 @@ enum SelectedRegionEventListReader {
         switch reportedError {
         case Refusal.selectionUnreadable:
             reason = "selection_unreadable"
-        case Refusal.selectionScopeIncomplete:
+        case Refusal.selectionScopeIncomplete, Refusal.selectionGap:
             reason = "selection_scope_incomplete"
         case Refusal.noRegionSelected:
             reason = "no_region_selected"
@@ -335,7 +336,7 @@ enum SelectedRegionEventListReader {
         default:
             reason = "event_list_observation_unavailable"
         }
-        return HonestContract.jsonString([
+        var response: [String: Any] = [
             "success": false,
             "state": "C",
             "error": "selected_region_event_read_unavailable",
@@ -350,6 +351,13 @@ enum SelectedRegionEventListReader {
             "row_selection_write_attempted": attemptFailure?.rowSelectionWriteAttempted ?? false,
             "row_selection_restored": attemptFailure?.rowSelectionRestored ?? false,
             "visible_rows_after_read": (attemptFailure?.visibleRowsAfterRead ?? .unknown).rawValue,
-        ])
+        ]
+        switch reportedError {
+        case Refusal.selectionGap(let gap): response["next_step"] = gap.rawValue
+        case Refusal.selectionScopeIncomplete: response["next_step"] = "Check that all track lanes and region selections are readable."
+        case Refusal.noRegionSelected, Refusal.selectedRegionCount: response["next_step"] = "Select one MIDI region."
+        default: break
+        }
+        return HonestContract.jsonString(response)
     }
 }

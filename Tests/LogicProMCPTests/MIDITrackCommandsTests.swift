@@ -102,6 +102,8 @@ func midiTrackCommandsRejectMalformedRequestsBeforeTheProvider(fault: String) as
     #expect(failed)
     let body = try #require(sharedJSONObject(sharedToolText(result)))
     #expect(body["error"] as? String == "incomplete_track_population")
+    let step = try #require(body["next_step"] as? String)
+    #expect(!step.contains("zoom") && !step.contains("timeline"))
     #expect(body["state"] as? String == "C")
     let verified = try #require(body["verified"] as? Bool)
     #expect(!verified)
@@ -113,6 +115,17 @@ func midiTrackCommandsRejectMalformedRequestsBeforeTheProvider(fault: String) as
     for request in ["inspect", "retry", "manual", "destination"] {
         #expect(!hint.localizedCaseInsensitiveContains(request))
     }
+}
+
+@Test func midiTrackDirtyProjectOnlyRequestsSave() async throws {
+    let result = await MIDIDispatcher.handle(command: "read_track_notes",
+        params: ["project_ref": .string(midiCommandProject), "target_ref": .string(midiCommandTrack)],
+        router: ChannelRouter(), cache: StateCache(), trackFileExport: { _, _, _, _ in
+            throw SavedTrackRail.Gap.save
+        })
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    #expect(body["error"] as? String == "incomplete_track_population")
+    #expect(body["next_step"] as? String == "Save the project.")
 }
 
 @Test func midiTrackExportFailurePreservesItsExplicitDestination() async throws {
@@ -142,6 +155,10 @@ func midiTrackCommandsRejectMalformedRequestsBeforeTheProvider(fault: String) as
     #expect(failed)
     let body = try #require(sharedJSONObject(sharedToolText(result)))
     #expect(body["error"] as? String == "ambiguous_target")
+    do {
+        let held = (body["next_step"] as? String)?.contains("unique") == true
+        #expect(held)
+    }
     #expect(body["colliding_track_indices"] as? [Int] == [4, 5])
     let available = try #require(body["temporary_rename_available"] as? Bool)
     #expect(available)

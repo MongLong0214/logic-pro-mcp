@@ -40,6 +40,7 @@ enum MIDITrackExportProvider {
                       report.project.projectRef == projectReference else { throw MIDITrackFileExport.Failure.unboundProject }
                 guard capture.freshPopulation?.stable == true, report.tracks.coverage == .complete,
                       report.tracks.rows.count == capture.tracks.count else {
+                    if let gap = capture.freshPopulation?.trackGap { throw gap }
                     throw MIDITrackFileExport.Failure.incompleteTrackPopulation
                 }
                 let observation = MIDITrackFileExport.Observation(projectReference: report.project.projectRef,

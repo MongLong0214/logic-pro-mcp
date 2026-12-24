@@ -4,6 +4,16 @@ import Foundation
 /// Logic 13 can omit the Hide checkbox entirely. Absence says nothing about
 /// visibility. A clean document can instead supply an independent ordered list.
 struct SavedTrackRail {
+    enum Gap: String, Error, Sendable {
+        case save = "Save the project."
+        case hidden = "Show hidden tracks."
+        case closedStack = "Open the closed track stacks."
+        case flat = "Use a flat track list without stacks."
+        case order = "Check that the complete track list matches the saved project in order."
+        case duplicates = "Give the target track a unique name."
+        case timeline = "Fit the full timeline horizontally to verify region coverage."
+    }
+
     static let source = "saved_arrange_order"
     private let document: String
     private let file: URL
@@ -35,8 +45,10 @@ struct SavedTrackRail {
         return names.count == rows.count - 1 ? names : nil
     }
 
+    // Completeness compares sequences including multiplicity. Target identity
+    // and name collisions remain the responsibility of the individual operation.
     static func agrees(_ saved: [String], live: [String], edited: Bool?) -> Bool {
-        edited == false && !saved.isEmpty && saved.count == live.count && Set(saved).count == saved.count
+        edited == false && !saved.isEmpty && saved.count == live.count
             && zip(saved, live).allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && $0.utf8.elementsEqual($1.utf8) }
     }
@@ -72,26 +84,44 @@ struct SavedTrackRail {
         return Self(document: document, file: file, modified: modified, names: names)
     }
 
-    /// Synchronous readers have no inspection metadata. Bind the plist to
-    /// the same alternative and bracket the live names with the dirty check.
-    static func matchesPage(_ headers: [AXUIElement], in window: AXUIElement, document: String,
+    // AXChildren includes rows beyond the viewport. Compare the unfiltered list:
+    // a repeated handle cannot stand in for two tracks even when names repeat.
+    static func holds(_ headers: [AXUIElement], on rail: AXUIElement, ax: AXHelpers.Runtime) -> Bool {
+        guard !headers.isEmpty, case .success(let rows) = AXHelpers.childrenResult(rail, runtime: ax),
+              rows.elementsEqual(headers, by: { CFEqual($0, $1) }) else { return false }
+        return headers.enumerated().allSatisfy { index, header in
+            !headers.prefix(index).contains(where: { CFEqual($0, header) })
+        }
+    }
+
+    /// Synchronous callers have already located a unique rail. A sort supplies
+    /// its first name read. Region observations make both reads here.
+    static func matchesRail(_ headers: [AXUIElement], in window: AXUIElement, document: String,
                             runtime: AXLogicProElements.Runtime, expectedNames: [String]? = nil) -> Bool {
         let reader = LogicProjectFileReader.Runtime.production
-        guard let saved = read(document: document, window: window, ax: runtime.ax, reader: reader) else { return false }
+        guard let first = headers.first,
+              let rail: AXUIElement = AXHelpers.getAttribute(first, kAXParentAttribute as String, runtime: runtime.ax),
+              holds(headers, on: rail, ax: runtime.ax),
+              let saved = read(document: document, window: window, ax: runtime.ax, reader: reader) else { return false }
         let plist = saved.file.deletingLastPathComponent().appendingPathComponent("MetaData.plist")
         guard let stamp = reader.mtime(plist), let bytes = reader.readPlistData(plist),
               let fields = try? PropertyListSerialization.propertyList(from: bytes, options: [], format: nil) as? [String: Any],
-              let count = fields["NumberOfTracks"] as? Int, count == headers.count else { return false }
-        var live: [String] = []
-        for header in headers {
-            guard !Task.isCancelled, AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.ax).isStackHeader == false,
-                  AccessibilityChannel.readTrackHideButton(header, in: window, runtime: runtime) != true,
-                  case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(from: header, runtime: runtime.ax)
-            else { return false }
-            live.append(name)
-        }
-        if let expectedNames, !expectedNames.elementsEqual(live, by: { $0.utf8.elementsEqual($1.utf8) }) {
+              let count = fields["NumberOfTracks"] as? Int, count == headers.count, saved.names.count == count else { return false }
+        if let expectedNames, !expectedNames.elementsEqual(saved.names, by: { $0.utf8.elementsEqual($1.utf8) }) {
             return false
+        }
+        var live: [String] = []
+        for _ in 0..<(expectedNames == nil ? 2 : 1) {
+            live.removeAll(keepingCapacity: true)
+            for (header, expected) in zip(headers, saved.names) {
+                guard !Task.isCancelled,
+                      AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.ax).isStackHeader == false,
+                      AccessibilityChannel.readTrackHideButton(header, in: window, runtime: runtime) != true,
+                      case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(from: header, runtime: runtime.ax),
+                      name.utf8.elementsEqual(expected.utf8) else { return false }
+                live.append(name)
+            }
+            guard holds(headers, on: rail, ax: runtime.ax) else { return false }
         }
         guard reader.mtime(plist) == stamp,
               saved.confirms(live, window: window, ax: runtime.ax, reader: reader),

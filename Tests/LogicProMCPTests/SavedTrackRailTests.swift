@@ -3,16 +3,18 @@ import Testing
 @testable import LogicProMCP
 
 struct SavedTrackRailTests {
-    static func twoTrackProject() -> Data {
+    private static func project(names: [String]) -> Data {
         typealias Edit = Issue1906OfflineTracksEditTests
         typealias Create = Issue1906OfflineTrackCreateTests
         var bytes = Array(Edit.projectBytes().prefix(24))
-        for (id, name, owner, label) in [(40, "Track 1", 1, "Audio 1"), (44, "Track 2", 2, "Audio 2"),
-                                         (80, "Output", 551, "Output 1-2")] {
-            bytes += Edit.record("OCuA", owner: owner, ver: 7, Edit.channel(label, own: owner))
-            bytes += Edit.record("ivnE", ver: 12, Edit.object(name, id: id, colour: 16, bound: owner))
+        let ids = Array(1...names.count) + [551]
+        for (index, id) in ids.enumerated() {
+            let name = id == 551 ? "Output" : names[index]
+            let label = id == 551 ? "Output 1-2" : "Audio \(id)"
+            bytes += Edit.record("OCuA", owner: id, ver: 7, Edit.channel(label, own: id))
+            bytes += Edit.record("ivnE", ver: 12, Edit.object(name, id: id, colour: 16, bound: id))
         }
-        for run in [[40, 44, 80], [40, 44, 80, 84]] {
+        for run in [ids, ids + [552]] {
             bytes += Edit.record("karT", ver: 1, [])
             for (key, id) in run.enumerated() {
                 bytes += Edit.record("karT", key: key, ver: 1, Create.row(object: id, depth: 0, type: 7, uuid: key + 1))
@@ -23,11 +25,11 @@ struct SavedTrackRailTests {
         return Data(bytes)
     }
 
-    static func writeBundle(at bundle: URL) throws {
+    static func writeBundle(at bundle: URL, names: [String] = ["Track 1", "Track 2"]) throws {
         let directory = bundle.appendingPathComponent("Alternatives/000")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try twoTrackProject().write(to: directory.appendingPathComponent("ProjectData"))
-        try PropertyListSerialization.data(fromPropertyList: ["NumberOfTracks": 2], format: .binary, options: 0)
+        try project(names: names).write(to: directory.appendingPathComponent("ProjectData"))
+        try PropertyListSerialization.data(fromPropertyList: ["NumberOfTracks": names.count], format: .binary, options: 0)
             .write(to: directory.appendingPathComponent("MetaData.plist"))
     }
 
@@ -71,6 +73,9 @@ struct SavedTrackRailTests {
         #expect(!SavedTrackRail.agrees(saved, live: Array(saved.reversed()), edited: false))
         #expect(!SavedTrackRail.agrees(saved, live: ["오디오 1"], edited: false))
         #expect(!SavedTrackRail.agrees(["é"], live: ["e\u{301}"], edited: false))
-        #expect(!SavedTrackRail.agrees(["A", "A"], live: ["A", "A"], edited: false))
+        let repeated = (0..<100).map { "Track \($0 % 7)" }
+        #expect(SavedTrackRail.agrees(repeated, live: repeated, edited: false))
+        #expect(!SavedTrackRail.agrees(repeated, live: Array(repeated.dropLast()), edited: false))
+        #expect(!SavedTrackRail.agrees(["A", "A", "B"], live: ["A", "B", "A"], edited: false))
     }
 }
