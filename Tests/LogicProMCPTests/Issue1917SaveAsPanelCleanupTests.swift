@@ -295,7 +295,8 @@ struct Issue1917SaveAsPanelCleanupTests {
         fake.cancelCloses = true
         fake.setPanelOpen(true)
         fake.setSheet(true)
-        let b = fake.b, item = b.element(80), menu = b.element(81)
+        let b = fake.b
+        nonisolated(unsafe) let item = b.element(80), menu = b.element(81)
         b.setAttribute(item, kAXSelectedAttribute, true)
         b.setChildren(item, [menu])
         b.setAttribute(menu, kAXRoleAttribute, kAXMenuRole)

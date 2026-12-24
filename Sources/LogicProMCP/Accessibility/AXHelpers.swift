@@ -1166,7 +1166,6 @@ enum AXHelpers {
             permittingRead: permittingRead,
             observingRole: observingRole,
             observingChildren: observingChildren,
-            leafRoles: leafRoles,
             visited: &visited,
             into: &hits
         ) {
@@ -1217,7 +1216,6 @@ enum AXHelpers {
         permittingRead: () -> Bool,
         observingRole: (AXUIElement, String?) -> Void,
         observingChildren: (AXUIElement, [AXUIElement]) -> Void,
-        leafRoles: Set<String>,
         visited: inout ElementIdentitySet?,
         into results: inout [AXUIElement]
     ) -> Result<Void, AXStatusError> {
@@ -1280,7 +1278,6 @@ enum AXHelpers {
                 permittingRead: permittingRead,
                 observingRole: observingRole,
                 observingChildren: observingChildren,
-                leafRoles: leafRoles,
                 visited: &visited,
                 into: &results
             ) {
