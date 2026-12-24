@@ -826,7 +826,9 @@ private func recordSequenceJSONObject(_ result: CallTool.Result) -> [String: Any
     let trackCounts = SequentialIntBox([1, 2])
     let regionReads = SequentialRegionReadBox([
         .success([]),
-        .success([makeRegion(trackIndex: 1, startBar: 1, endBar: 2)]),
+        .success([makeRegion(name: "Audio", trackIndex: 1, startBar: 1, endBar: 2, kind: "audio")], complete: false),
+        .success([makeRegion(trackIndex: 1, startBar: 1, endBar: 2)], complete: false),
+        .success([], complete: false),
     ])
 
     let result = await TrackDispatcher.handleRecordSequenceSMF(
@@ -904,6 +906,7 @@ private func recordSequenceJSONObject(_ result: CallTool.Result) -> [String: Any
     let regionReads = SequentialRegionReadBox([
         .success([]),
         .success([makeRegion(trackIndex: 1, startBar: 1, endBar: 3)]),
+        .success([], complete: false),
     ])
 
     let result = await TrackDispatcher.handleRecordSequenceSMF(
@@ -921,6 +924,8 @@ private func recordSequenceJSONObject(_ result: CallTool.Result) -> [String: Any
 
     #expect(result.isError!)
     let object = recordSequenceJSONObject(result)
+    #expect(object["region_count"] as? Int == 1)
+    #expect(object["new_region_count"] as? Int == 1)
     #expect(object["error"] as? String == "timing_mismatch")
     #expect(object["region_name"] as? String == "Imported Idea")
     #expect(object["start_bar"] as? Int == 1)

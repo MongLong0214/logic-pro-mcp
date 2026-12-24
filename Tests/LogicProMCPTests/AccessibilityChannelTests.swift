@@ -1509,6 +1509,61 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     #expect(regions[1].kind == "drummer")
 }
 
+@Test(arguments: [false, true])
+func midiImportKeepsBothAXRegionsBeyondWindowWithoutScrolling(vertical: Bool) async throws {
+    let builder = FakeAXRuntimeBuilder()
+    let window = builder.element(901)
+    let rail = builder.element(902)
+    let content = builder.element(903)
+    builder.setAttribute(builder.element(900), kAXMainWindowAttribute as String, window)
+    builder.setChildren(window, [rail, content])
+    builder.setAttribute(window, kAXPositionAttribute as String, axPoint(0, 0))
+    builder.setAttribute(window, kAXSizeAttribute as String, axSize(1200, 400))
+    for (group, label) in [(rail, "Tracks header"), (content, "Tracks contents")] {
+        builder.setAttribute(group, kAXRoleAttribute as String, kAXGroupRole as String)
+        builder.setAttribute(group, kAXDescriptionAttribute as String, label)
+    }
+    for index in 0..<6 {
+        let header = builder.element(910 + index)
+        let y = CGFloat(100 + 50 * index + (vertical && index >= 4 ? 150 : 0))
+        builder.setAttribute(header, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+        builder.setAttribute(header, kAXPositionAttribute as String, axPoint(0, y))
+        builder.setAttribute(header, kAXSizeAttribute as String, axSize(200, 40))
+        guard index >= 3 else { continue }
+        let region = builder.element(920 + index)
+        let bar = index == 3 ? 1 : 13
+        builder.setAttribute(region, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+        builder.setAttribute(region, kAXDescriptionAttribute as String, ["MIDI 리전", "First", "Other"][index - 3])
+        builder.setAttribute(region, kAXHelpAttribute as String, "Region starts at \(bar) bars and ends at \(bar + 1) bars, MIDI region.")
+        builder.setAttribute(region, kAXPositionAttribute as String, axPoint(index == 3 || vertical ? 240 : 2500, y))
+        builder.setAttribute(region, kAXSizeAttribute as String, axSize(320, 40))
+    }
+    builder.setChildren(rail, (910...913).map { builder.element($0) })
+    builder.setChildren(content, [builder.element(923)])
+    let runtime = builder.makeLogicRuntime(appElement: builder.element(900))
+    let result = await AccessibilityChannel.defaultImportMIDIFile(
+        systemEventsAuthorized: { true }, path: #filePath, runtime: runtime,
+        executeScript: { _ in
+            builder.setChildren(builder.element(902), (910...915).map { builder.element($0) })
+            builder.setChildren(builder.element(903), (923...925).map { builder.element($0) })
+            return .success("OK TEMPO_SEEN")
+        },
+        trackNames: { ["A", "B", "C", "D", "First", "Other"] },
+        deltaPoll: { Issue.record("Both regions were already observed") }
+    )
+    let payload = try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+    #expect(payload["state"] as? String == "A")
+    #expect(payload["observed_delta"] as? Int == 2)
+    #expect(payload["region_count_before"] as? Int == 1)
+    #expect(payload["region_count_after"] as? Int == 3)
+    let imported = try #require(payload["imported_regions"] as? [[String: Any]])
+    #expect(imported.compactMap { $0["name"] as? String } == ["First", "Other"])
+    let visible = try AccessibilityChannel.enumerateRegionItems(runtime: runtime).get()
+    #expect(visible.regions.count == 1)
+    #expect(visible.regionItemsOutsideViewport == 2)
+    #expect(!visible.coversWholeArrangement)
+}
+
 @Test func testAccessibilityChannelAXBackedRegionsMissingContentGroupIncludesHint() async {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(950)
