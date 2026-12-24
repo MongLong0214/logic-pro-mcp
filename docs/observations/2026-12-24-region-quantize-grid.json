@@ -1,0 +1,95 @@
+{
+  "schema": 3,
+  "id": "2026-12-24-region-quantize-grid",
+  "date": "2026-12-24",
+  "subject": "Region disclosure and the MIDI Quantize grid",
+  "question": "What exposes the grid, and what changes after choosing a division and undoing it?",
+  "verdict": "works",
+  "issues": [],
+  "surface": "inspector.region",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "Press the collapsed Region button on a MIDI region. Inspect the expanded Quantize section, press its grid button, enumerate the popup, choose the sixteenth note, refresh Edit, undo and press Region again.",
+    "expected": "The identifier stays fixed. The grid description changes and reverts, and the last Region press collapses the section.",
+    "cost": "Requires a disposable project and live AX access. Allow a few minutes."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Channels/AccessibilityChannel+Quantize.swift:AccessibilityChannel.quantizeSelectedRegions"
+  ],
+  "evidence": [
+    "evidence/2026-12-24-region-quantize-grid.trace.json"
+  ],
+  "method": "Compared AX frames, values and descriptions across two probes. The second also read the popup tree, window layers and Undo title.",
+  "observations": [
+    {
+      "role": "AXButton",
+      "description": "리전",
+      "identifier": "chevron.right",
+      "values": [
+        "축소됨",
+        "확장됨",
+        "축소됨"
+      ],
+      "heights": [
+        40,
+        236.5,
+        40
+      ]
+    },
+    {
+      "heading": "퀀타이즈",
+      "value": "확장됨",
+      "button_descriptions": [
+        "Q-알고리즘, 클래식 퀀타이즈",
+        "퀀타이즈, 끔",
+        "Q-스윙, 50 %"
+      ],
+      "button_values": [
+        "",
+        "",
+        ""
+      ]
+    },
+    {
+      "menu": "AXMenu",
+      "layer": 101,
+      "items": 34,
+      "marked": "끔",
+      "chosen": "16분음표",
+      "after": "퀀타이즈, 16분음표",
+      "undo": "리전 퀀타이즈 실행 취소",
+      "restored": "퀀타이즈, 끔"
+    }
+  ],
+  "conclusion": "The Region button reports expansion through AXValue while its identifier stays chevron.right. The grid setting appears in AXDescription. Choosing a sixteenth note dismissed the popup and changed that description. Undo restored Off.",
+  "limits": [
+    "The first probe reported a collapsed section despite expanded readings and failed cleanup. Only the second shows collapse after restoration. No MIDI note positions were measured.",
+    "One project fixture, one Logic host and one language (ko-KR)."
+  ],
+  "supersedes": null,
+  "canon": [
+    {
+      "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/ko/1%2F16%20Note#value",
+      "value": "16분음표",
+      "used_for": "The grid item selected in the popup.",
+      "binding": {
+        "kind": "record"
+      }
+    },
+    {
+      "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/ko/Quantize#value",
+      "value": "퀀타이즈",
+      "used_for": "The expanded section heading.",
+      "binding": {
+        "kind": "record"
+      }
+    }
+  ]
+}

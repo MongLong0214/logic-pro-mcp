@@ -1,0 +1,54 @@
+{
+ "record": "2026-09-03-sort-tracks-by-track-name-is-inert",
+ "note": "Follow-up only, 2026-12-24. Selection arrays are logged before each trial.",
+ "runs": [
+  {
+   "source": "sort-probe.log",
+   "lines": [
+    "rename 0 False",
+    "rename 1 False",
+    "rename 2 False",
+    "rename 3 False",
+    "start ['003 sort', '002 sort', '001 sort', '000 sort']",
+    "## plain enabled True selected [3]",
+    "   returned 0 -> ['003 sort', '002 sort', '001 sort', '000 sort'] unchanged dialog ''",
+    "## opened_menus enabled True selected [3]",
+    "   returned [0, 0, 0] -> ['003 sort', '002 sort', '001 sort', '000 sort'] unchanged dialog ''",
+    "## pick enabled True selected [3]",
+    "   returned 0 -> ['003 sort', '002 sort', '001 sort', '000 sort'] unchanged dialog ''",
+    "## first_track_selected enabled True selected [3]",
+    "   returned 0 -> ['003 sort', '002 sort', '001 sort', '000 sort'] unchanged dialog ''",
+    "## no_region enabled True selected [0]",
+    "   returned 0 -> ['003 sort', '002 sort', '001 sort', '000 sort'] unchanged dialog ''",
+    "## all_regions enabled True selected [0]",
+    "   returned 0 -> ['003 sort', '002 sort', '001 sort', '000 sort'] unchanged dialog ''",
+    "## all_tracks_selected enabled True selected [0]",
+    "   returned ([True, True, True, True], 0) -> ['003 sort', '002 sort', '001 sort', '000 sort'] unchanged dialog ''"
+   ]
+  },
+  {
+   "source": "sort2.log",
+   "lines": [
+    "rename 0 False",
+    "rename 1 False",
+    "rename 2 False",
+    "rename 3 False",
+    "start ['003 sort', '002 sort', '001 sort', '000 sort']",
+    "## system_events enabled True selected [3]",
+    "   undo item: 이름 변경 중 실행 취소 -> 이름 변경 중 실행 취소",
+    "   returned 0 -> ['003 sort', '002 sort', '001 sort', '000 sort'] unchanged dialog ''",
+    "## real_mouse enabled True selected [3]",
+    "   undo item: 이름 변경 중 실행 취소 -> 이름 변경 중 실행 취소",
+    "   returned (0.0, 1080.0, 0.0, 0.0) -> ['003 sort', '002 sort', '001 sort', '000 sort'] unchanged dialog ''",
+    "## by_creation enabled True selected [3]",
+    "   undo item: 이름 변경 중 실행 취소 -> 이름 변경 중 실행 취소",
+    "   returned 0 -> ['003 sort', '002 sort', '001 sort', '000 sort'] unchanged dialog ''",
+    "## by_instrument enabled True selected [3]",
+    "   undo item: 이름 변경 중 실행 취소 -> 트랙 정렬 실행 취소",
+    "   returned 0 -> ['000 sort', '001 sort', '002 sort', '003 sort'] SORTED dialog ''",
+    "   undone ['003 sort', '002 sort', '001 sort', '000 sort']",
+    "   ERROR IndexError list index out of range"
+   ]
+  }
+ ]
+}

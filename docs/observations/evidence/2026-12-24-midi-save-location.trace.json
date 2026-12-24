@@ -1,0 +1,25 @@
+{
+ "record": "2026-12-24-midi-save-location",
+ "note": "Both passes used a fresh <tmp> folder. The where popup value is its basename. Each sample had eight ColumnView lists and a separate sidebar AXOutline with count 20.",
+ "runs": [
+  {
+   "source": "midi-panel-probe.log",
+   "readings": [
+    "PASS 1 marker <tmp>/<marker>",
+    "sheet closed after 0.6",
+    "0.602s AXPopUpButton where popup=<tmp> AXList counts [0, 0, 0, 0, 0, 0, 0, 0]",
+    "2.005s AXPopUpButton where popup=<tmp> AXList counts [0, 0, 0, 0, 0, 0, 0, 0]",
+    "5.006s AXPopUpButton where popup=<tmp> AXList counts [0, 0, 0, 0, 0, 0, 0, 0]",
+    "10.006s AXPopUpButton where popup=<tmp> AXList counts [0, 0, 0, 0, 0, 0, 0, 0]",
+    "Cancel AXPress 0",
+    "PASS 2 marker <tmp>/<marker>",
+    "sheet closed after 0.597",
+    "0.599s AXPopUpButton where popup=<tmp> AXList counts [0, 0, 0, 0, 0, 0, 0, 0]",
+    "2.006s AXPopUpButton where popup=<tmp> AXList counts [0, 0, 0, 0, 0, 0, 0, 0]",
+    "5.006s AXPopUpButton where popup=<tmp> AXList counts [0, 0, 0, 0, 0, 0, 0, 0]",
+    "10.006s AXPopUpButton where popup=<tmp> AXList counts [0, 0, 0, 0, 0, 0, 0, 0]",
+    "Cancel AXPress 0"
+   ]
+  }
+ ]
+}
