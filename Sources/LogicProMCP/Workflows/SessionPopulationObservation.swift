@@ -42,7 +42,6 @@ enum SessionPopulationObservation {
         /// Request-local physical witnesses from explicit selection and verified restoration.
         /// Never decoded or reconstructed from a wire reference, name or ordinal.
         var selectionAssociations: [AccessibilityChannel.HeldSelectionAssociation.Pair] = []
-        var associationCollectionTimedOut = false
         /// Native global membership after an owned Edit Select All and verified original selection/view inverse.
         /// Never reconstructed from the currently exposed strip count or a wire reference.
         var ownedMixerSelectedPopulation: [AXMixerStripBinding.Binding]? = nil
@@ -1474,9 +1473,7 @@ enum SessionPopulationObservation {
                 }
                 let candidates = pairs.filter { CFEqual(binding.header, $0.track.header) }
                 guard let pair = candidates.first else {
-                    missing(capture.freshPopulation?.associationCollectionTimedOut == true
-                        ? "association_time_budget_exhausted" : "selection_transition_not_observed")
-                    continue
+                    missing("selection_transition_not_observed"); continue
                 }
                 guard candidates.count == 1 else {
                     missing("competing_selection_proofs"); continue
