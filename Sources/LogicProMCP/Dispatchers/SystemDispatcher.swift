@@ -1654,16 +1654,17 @@ struct SystemDispatcher: OperationTraceDispatching {
                     ?? ContinuousClock.now.advanced(by: .seconds(lifecycleBudgetSeconds))
                 let inherited = OperationTraceContext.current
                 let dispatcherCancellation = SagaAbandonFlag()
-                let forwardCancellation = await sagaJournal.cancellationSignal(for: journalClaim)
-                let outerTraceContext = OperationTraceContext(parentTraceID: inherited?.traceID,
-                    mutationGateAcquired: mutationClaim != nil,
-                    ownsGate: {
-                        guard let mutationGate, let mutationClaim else { return false }
-                        return mutationGate.stillOwns(mutationClaim) && (inherited?.ownsGate() ?? true)
-                    }, deadline: lifecycleDeadline,
-                    cancellationRequested: { Task.isCancelled || inherited?.cancellationRequested() == true
-                        || dispatcherCancellation.value })
-                if let traceID { outerTraceContext.register(traceID) }
+                let sagaContext = (mutationClaim != nil || approvedSessionRepair != nil || pluginPlan
+                    || sendRemoval != nil || sendMode != nil || sendLevel != nil || inputBus != nil) ?
+                    OperationTraceContext(parentTraceID: inherited?.traceID,
+                        mutationGateAcquired: mutationClaim != nil,
+                        ownsGate: {
+                            guard let mutationGate, let mutationClaim else { return false }
+                            return mutationGate.stillOwns(mutationClaim) && (inherited?.ownsGate() ?? true)
+                        }, deadline: lifecycleDeadline,
+                        cancellationRequested: { Task.isCancelled || inherited?.cancellationRequested() == true
+                            || (pluginPlan && dispatcherCancellation.value) }) : nil
+                if let traceID { sagaContext?.register(traceID) }
                 let refreshAfterWrite: @Sendable () async -> Void
                 if let sagaRefreshAfterWrite {
                     refreshAfterWrite = sagaRefreshAfterWrite
@@ -1753,6 +1754,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                 // bytes. Abandon side effects fire ONLY when the timeout actually
                 // terminalized the saga as a timeout, and BEFORE the continuation
                 // resumes so the dispatcher `defer` above observes the flag.
+                let outerTraceContext = sagaContext ?? inherited
                 let raceResult: CallTool.Result = await withTaskCancellationHandler {
                   await withCheckedContinuation { continuation in
                     let race = SagaDeadlineRace()
@@ -1873,9 +1875,9 @@ struct SystemDispatcher: OperationTraceDispatching {
                                 await saga.execute(
                                     plan,
                                     executor: surfaceExecutor,
-                                    forwardCancellation: forwardCancellation,
                                     cancellationRequested: {
-                                        if outerTraceContext.cancellationRequested() { return true }
+                                        if deadlineReached() || dispatcherCancellation.value { return true }
+                                        if pluginPlan, outerTraceContext?.cancellationRequested() == true { return true }
                                         return await sagaJournal.record(for: plan.idempotencyKey)
                                             == .cancellationRequested
                                     },
@@ -1889,7 +1891,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                             let journalCancelled = await sagaJournal.record(for: plan.idempotencyKey)
                                 == .cancellationRequested
                             if outcome.state == .completed,
-                               journalCancelled || outerTraceContext.cancellationRequested() {
+                               journalCancelled || dispatcherCancellation.value {
                                 finalOutcome = await saga.cancel(
                                     outcome: outcome,
                                     executor: surfaceExecutor,

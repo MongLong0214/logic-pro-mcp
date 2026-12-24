@@ -424,7 +424,7 @@ actor ChannelRouter {
 
         // MCU submission has no delivery acknowledgement. Exclude it before readiness,
         // deferred startup and debug routing for direct writes and saga steps alike.
-        let tableChain = OperationTraceContext.isSingleStepMutation
+        let tableChain = OperationTraceContext.current?.requiresAcknowledgedDelivery == true
             ? configuredChain.filter { $0 != .mcu } : configuredChain
         if configuredChain.isEmpty {
             return Self.emptyChainResult(operation: operation, restriction: debugRestriction)
