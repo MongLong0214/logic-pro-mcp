@@ -2528,11 +2528,21 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Display%20Mode#value"
     )
 
+    /// The menu item is the row `Beats`. `beats` is the unit after a number and differs from it in
+    /// Japanese (拍), German (Schläge) and Simplified Chinese (个节拍): with that row the item was never
+    /// found there, and every exact position, recording and MIDI export failed (ja-JP, 2026-12-25).
     static let beatsDisplayModeItem = LabelSet(
+        canonical: "Beats",
+        variants: ["비트", "ビート", "Tiempos", "Temps", "Battiti", "Batidas", "节拍", "節拍"],
+        rationale: "The display-mode menu item whose Playhead Position group exposes bar, beat, division and tick. Read live 2026-09-14: selecting it by title moved the group from two named sliders to four, and its own AXValueDescription from `4 마디 1 비트 ` to `4 마디 1 비트 1 디비전 1 틱 `."
+            + " Ten locales from Apple's row `Beats`, the sibling of `Beats & Project` in the same menu; German says Beats.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Beats#value"
+    )
+
+    static let beatsUnitWord = LabelSet(
         canonical: "beats",
         variants: ["비트", "拍", "Schläge", "tiempos", "temps", "battiti", "batidas", "个节拍", "節拍"],
-        rationale: "The display-mode menu item whose Playhead Position group exposes bar, beat, division and tick. Read live 2026-09-14: selecting it by title moved the group from two named sliders to four, and its own AXValueDescription from `4 마디 1 비트 ` to `4 마디 1 비트 1 디비전 1 틱 `."
-            + " Extended on 2026-09-16 to every locale Logic ships by reading the row Apple keys this control; the strings this label already carried are each one of that row's own values, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        rationale: "The unit after a number of beats, as in the help of a chord group; matched at the start of the word after the number, read-only.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/beats#value"
     )
 
@@ -4490,6 +4500,7 @@ enum AXLocalePolicy {
         keySignaturePopupLabel,
         displayModePopupLabel,
         beatsDisplayModeItem,
+        beatsUnitWord,
         tempoSliderLabel,
         tempoSliderContainsLabel,
         horizontalZoomSlider,
@@ -4575,6 +4586,11 @@ enum AXLocalePolicy {
         sendLevelKnobHelpKeyword,
         stereoOutputLabel,
         noOutputLabel,
+        noSendMenuItem,
+        postPanMenuItem,
+        preFaderMenuItem,
+        postFaderMenuItem,
+        independentPanMenuItem,
         unassignedInputSlotLabel,
         noInputMenuLabel,
         busOutputLabelPrefix,
@@ -4750,11 +4766,43 @@ extension AXLocalePolicy {
         return checks.count == 1 && postFaderTitles.contains(checks[0])
     }
 
-    static let noSendTitles: Set<String> = ["No Send", "센드 없음"]
-    static let postPanTitles: Set<String> = ["Post Pan", "포스트 패닝"]
-    static let preFaderTitles: Set<String> = ["Pre Fader", "프리 페이더"]
-    static let postFaderTitles: Set<String> = ["Post Fader", "포스트 페이더"]
-    static let independentPanTitles: Set<String> = ["Independent Pan", "독립 패닝"]
+    // Exact spellings of the Send slot's menu, compared whole. Apple's rows in all ten languages:
+    // with only English and Korean here, the other eight could not change a Send's mode or remove it.
+    static let noSendMenuItem = LabelSet(
+        canonical: "No Send",
+        variants: ["센드 없음", "センド解除", "Kein Send", "Sin envío", "Pas d’envoi", "Nessuna mandata", "Sem Send", "没有发送", "無傳送"],
+        rationale: "Item of an occupied Send slot's own menu, compared whole before a routing write or read. Ten locales from Apple's row of the same name.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/No%20Send#value"
+    )
+    static let postPanMenuItem = LabelSet(
+        canonical: "Post Pan",
+        variants: ["포스트 패닝", "ポストパン", "Post-Pan", "Post-panorámica", "Post-balance", "Post panning", "Pós-pan", "后声像", "後置聲像"],
+        rationale: "Item of an occupied Send slot's own menu, compared whole before a routing write or read. Ten locales from Apple's row of the same name.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Post%20Pan#value"
+    )
+    static let preFaderMenuItem = LabelSet(
+        canonical: "Pre Fader",
+        variants: ["프리 페이더", "プリフェーダー", "Pre-Fader", "Pre-fader", "Pré-fader", "推子前", "前推子"],
+        rationale: "Item of an occupied Send slot's own menu, compared whole before a routing write or read. Ten locales from Apple's row of the same name.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Pre%20Fader#value"
+    )
+    static let postFaderMenuItem = LabelSet(
+        canonical: "Post Fader",
+        variants: ["포스트 페이더", "ポストフェーダー", "Post-Fader", "Post-fader", "Pós-fader", "推子后", "後推子"],
+        rationale: "Item of an occupied Send slot's own menu, compared whole before a routing write or read. Ten locales from Apple's row of the same name.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Post%20Fader#value"
+    )
+    static let independentPanMenuItem = LabelSet(
+        canonical: "Independent Pan",
+        variants: ["독립 패닝", "インディペンデントパン", "Unabhängiger Pan", "Panorámica independiente", "Panoramique indépendant", "Panning indipendente", "Pan Independente", "独立声像", "獨立聲像"],
+        rationale: "Item of an occupied Send slot's own menu, compared whole before a routing write or read. Ten locales from Apple's row of the same name.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Independent%20Pan#value"
+    )
+    static let noSendTitles = Set(noSendMenuItem.labels)
+    static let postPanTitles = Set(postPanMenuItem.labels)
+    static let preFaderTitles = Set(preFaderMenuItem.labels)
+    static let postFaderTitles = Set(postFaderMenuItem.labels)
+    static let independentPanTitles = Set(independentPanMenuItem.labels)
     // Use the same ordered compositions the command-name policy verifies.
     // A language alone cannot choose between the two Chinese scripts.
     static let metronomeSearchNames: [String: String] = {

@@ -159,7 +159,7 @@ extension AccessibilityChannel {
             }
         }
         guard numbers.count > 1,
-              unit(after: 1, is: AXLocalePolicy.beatSliderLabel.labels + AXLocalePolicy.beatsDisplayModeItem.labels),
+              unit(after: 1, is: AXLocalePolicy.beatSliderLabel.labels + AXLocalePolicy.beatsUnitWord.labels),
               let beat = Int(numbers[1].output) else { return ChordStart(bar: bar, beat: 1) }
         var remainder: [String] = []
         for (index, labels) in [(2, AXLocalePolicy.subdivisionSliderLabel.labels), (3, AXLocalePolicy.tickSliderLabel.labels)]
