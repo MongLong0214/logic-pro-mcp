@@ -350,13 +350,13 @@ extension AXLogicProElements {
     /// below the main arrange area that contains Play, Record, Cycle, Metronome,
     /// etc. as AXCheckBox widgets.
     static func getControlBar(runtime: Runtime = .production) -> AXUIElement? {
-        guard !AXHelpers.walkStopped else { return nil }
+        guard !Task.isCancelled else { return nil }
         ReadTimeline.mark("main_window_resolve")
         guard let window = mainWindow(runtime: runtime) else {
             ReadTimeline.mark("main_window_missing")
             return nil
         }
-        guard !AXHelpers.walkStopped else { return nil }
+        guard !Task.isCancelled else { return nil }
         if PeriodicRead.active {
             return periodicControlBar(in: window, runtime: runtime.ax)
         }
@@ -397,8 +397,8 @@ extension AXLogicProElements {
             if let window { return getControlBar(in: window, runtime: runtime.ax) }
             return getControlBar(runtime: runtime)
         }
-        if AXHelpers.walkStopped { return .refused("cancelled") }
         if let bar { return .found(bar) }
+        if Task.isCancelled { return .refused("cancelled") }
         if let reason = box.reason { return .refused(reason) }
         return .absent
     }
@@ -432,26 +432,26 @@ extension AXLogicProElements {
         runtime: AXHelpers.Runtime,
         cache: ControlBarCache = sharedControlBarCache
     ) -> AXUIElement? {
-        guard !AXHelpers.walkStopped else { return nil }
+        guard !Task.isCancelled else { return nil }
         if let cached = cache.get(), CFEqual(cached.window, window),
            let role = AXHelpers.getRole(cached.bar, runtime: runtime),
-           !AXHelpers.walkStopped,
+           !Task.isCancelled,
            role == kAXGroupRole as String || role == kAXToolbarRole as String,
            AXLocalePolicy.controlBarGroupLabel.matches(
             AXHelpers.getDescription(cached.bar, runtime: runtime) ?? "", mode: .exactStrict),
-           !AXHelpers.walkStopped {
+           !Task.isCancelled {
             return cached.bar
         }
-        guard !AXHelpers.walkStopped else { return nil }
+        guard !Task.isCancelled else { return nil }
         cache.clear()
-        guard let bar = getControlBar(in: window, runtime: runtime), !AXHelpers.walkStopped else { return nil }
+        guard let bar = getControlBar(in: window, runtime: runtime), !Task.isCancelled else { return nil }
         cache.set(window: window, bar: bar)
         return bar
     }
 
     /// The same discriminator, scoped to the window the caller actually acquired.
     static func getControlBar(in window: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
-        guard !AXHelpers.walkStopped else { return nil }
+        guard !Task.isCancelled else { return nil }
 
         // #628: "Control Bar" is not a unique AXDescription. Measured on one arrange window, two
         // groups carry it — (10, 54, 1900, 58) with twenty direct checkboxes, and
@@ -482,7 +482,7 @@ extension AXLogicProElements {
                 alsoMatching: controlBarCandidateRoles,
                 terminalRoles: [kAXButtonRole as String], leafRoles: controlBarCensusLeafRoles,
                 readingAbortDetail: true,
-                permittingRead: { ReadTimeline.tick(); return !AXHelpers.walkStopped },
+                permittingRead: { ReadTimeline.tick(); return !Task.isCancelled },
                 observingAbort: { ReadTimeline.noteAbort($0) }
             )
             if case .success = batched {
@@ -491,7 +491,7 @@ extension AXLogicProElements {
                 ReadTimeline.endWalk(batchedPass, completed: false)
             }
             // A cancelled census is not a failed batch that authorizes another complete walk.
-            guard !AXHelpers.walkStopped else { return nil }
+            guard !Task.isCancelled else { return nil }
             let census: AXHelpers.Census
             switch batched {
             case .success(let observed):
@@ -499,7 +499,7 @@ extension AXLogicProElements {
                 let directChildren: [AXUIElement]
                 let children = AXHelpers.getNonHelpAttributes(
                     window, [kAXChildrenAttribute as String], runtime: runtime,
-                    permittingRead: { !AXHelpers.walkStopped })
+                    permittingRead: { !Task.isCancelled })
                 switch children[0] {
                 case .success(.some(let raw)):
                     guard case .success(let observed) = AXHelpers.projectChildrenStatus(
@@ -510,11 +510,11 @@ extension AXLogicProElements {
                 }
                 var seen = AXHelpers.ElementIdentitySet()
                 for child in directChildren {
-                    guard !AXHelpers.walkStopped else { return nil }
+                    guard !Task.isCancelled else { return nil }
                     guard seen.insert(child) else { continue }
                     let reading = AXHelpers.getNonHelpAttributes(
                         child, [kAXRoleAttribute as String], runtime: runtime,
-                        permittingRead: { !AXHelpers.walkStopped })
+                        permittingRead: { !Task.isCancelled })
                     guard case .success(.some(let rawRole)) = reading[0],
                           CFGetTypeID(rawRole) == CFStringGetTypeID(),
                           let role = rawRole as? String else { return refusedControlBar("window_child_role_unread") }
@@ -535,7 +535,7 @@ extension AXLogicProElements {
                     runtime: runtime,
                     leafRoles: controlBarCensusLeafRoles,
                     maxUniqueNodes: controlBarCensusUniqueNodeBudget, readingAbortDetail: true,
-                    permittingRead: { ReadTimeline.tick(); return !AXHelpers.walkStopped },
+                    permittingRead: { ReadTimeline.tick(); return !Task.isCancelled },
                     observingAbort: { ReadTimeline.noteAbort($0) }
                 )
                 let observed: AXHelpers.Census
@@ -549,10 +549,10 @@ extension AXLogicProElements {
                 census = observed
             }
             for group in census.matches {
-                guard !AXHelpers.walkStopped else { return nil }
+                guard !Task.isCancelled else { return nil }
                 let reading: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
                     group, kAXDescriptionAttribute as String, runtime: runtime)
-                guard !AXHelpers.walkStopped else { return nil }
+                guard !Task.isCancelled else { return nil }
                 let description: String?
                 switch reading {
                 case .success(.some(let value)):
@@ -582,11 +582,11 @@ extension AXLogicProElements {
         }
         var withControls: [AXUIElement] = []
         for group in labelled {
-            if AXHelpers.walkStopped { break }
+            if Task.isCancelled { break }
             if runtime.attributeValuesResult == nil {
                 let controls = AXHelpers.findAllDescendants(
                     of: group, role: kAXCheckBoxRole, maxDepth: 4, outsideContentTables: true, runtime: runtime)
-                if AXHelpers.walkStopped { break }
+                if Task.isCancelled { break }
                 if controls.contains(where: { exactTransportControl($0, runtime: runtime) }) {
                     withControls.append(group)
                 }
@@ -595,8 +595,8 @@ extension AXLogicProElements {
             let batchedControls = AXHelpers.censusDescendantResult(
                 of: group, role: kAXCheckBoxRole, maxDepth: 4, runtime: runtime,
                 requiresCompleteTraversal: true, batchingRoleAndChildren: true,
-                permittingRead: { !AXHelpers.walkStopped })
-            guard !AXHelpers.walkStopped else { return nil }
+                permittingRead: { !Task.isCancelled })
+            guard !Task.isCancelled else { return nil }
             let controls: AXHelpers.Census
             switch batchedControls {
             case .success(let observed): controls = observed
@@ -608,17 +608,17 @@ extension AXLogicProElements {
                     maxDepth: 4,
                     runtime: runtime,
                     deduplicatingElements: false,
-                    permittingRead: { !AXHelpers.walkStopped }
+                    permittingRead: { !Task.isCancelled }
                 ) else { return refusedControlBar("control_bar_controls_census_refused") }
                 controls = observed
             }
             var holdsTransportControl = false
             var unreadControlMetadata = false
             for control in controls.matches {
-                guard !AXHelpers.walkStopped else { return nil }
+                guard !Task.isCancelled else { return nil }
                 let role: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
                     control, kAXRoleAttribute as String, runtime: runtime)
-                guard !AXHelpers.walkStopped else { return nil }
+                guard !Task.isCancelled else { return nil }
                 guard case .success(.some(let observedRole)) = role else {
                     unreadControlMetadata = true
                     continue
@@ -626,10 +626,10 @@ extension AXLogicProElements {
                 guard observedRole == kAXCheckBoxRole as String else { continue }
                 let title: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
                     control, kAXTitleAttribute as String, runtime: runtime)
-                guard !AXHelpers.walkStopped else { return nil }
+                guard !Task.isCancelled else { return nil }
                 let description: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
                     control, kAXDescriptionAttribute as String, runtime: runtime)
-                guard !AXHelpers.walkStopped else { return nil }
+                guard !Task.isCancelled else { return nil }
                 let readTitle: String?
                 let readDescription: String?
                 switch title {
@@ -657,7 +657,7 @@ extension AXLogicProElements {
         }
         // Exactly one, or nothing. Two bars that both hold transport controls is a tree this code
         // has never seen and must not guess about; the callers all fail closed on nil.
-        guard !AXHelpers.walkStopped else { return nil }
+        guard !Task.isCancelled else { return nil }
         // #1677 review: two qualifying bars is an ambiguity, not an absence, so it refuses and
         // can never authorize the legacy fallback.
         let candidates = withControls.isEmpty ? labelled : withControls
@@ -1121,27 +1121,27 @@ extension AXLogicProElements {
         ]
 
         for resolve in searchRoots {
-            guard !AXHelpers.walkStopped else { return .refused("cancelled") }
+            guard !Task.isCancelled else { return .refused("cancelled") }
             let root: AXUIElement
             switch resolve() {
             case .refused(let reason): return .refused(reason)
             case .absent: continue
             case .found(let element): root = element
             }
-            guard !AXHelpers.walkStopped else { return .refused("cancelled") }
+            guard !Task.isCancelled else { return .refused("cancelled") }
             let sliders = AXHelpers.findAllDescendants(
                 of: root, role: kAXSliderRole, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax
             )
             for s in sliders {
-                guard !AXHelpers.walkStopped else { return .refused("cancelled") }
+                guard !Task.isCancelled else { return .refused("cancelled") }
                 let desc = (AXHelpers.getDescription(s, runtime: runtime.ax) ?? "").lowercased()
-                guard !AXHelpers.walkStopped else { return .refused("cancelled") }
+                guard !Task.isCancelled else { return .refused("cancelled") }
                 if AXLocalePolicy.tempoSliderLabel.matches(desc, mode: .exactStrict) {
                     return .found(s)
                 }
             }
         }
-        return AXHelpers.walkStopped ? .refused("cancelled") : .absent
+        return .absent
     }
 
     /// Find the `beat` component below Logic Pro 12.3's Playhead Position group.

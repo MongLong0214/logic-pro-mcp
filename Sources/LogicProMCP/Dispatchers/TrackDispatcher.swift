@@ -191,9 +191,9 @@ struct TrackDispatcher: OperationTraceDispatching {
             if !name.isEmpty {
                 // The row a name points at is read from Logic now, never from the poller's cache:
                 // a track moved, added or renamed since the last poll puts another track there.
-                let names = liveTrackNames?()
-                guard !AXHelpers.walkStopped else {
-                    return toolTextResult(AccessibilityChannel.trackLookupTimeout("track.select"))
+                let names = AXHelpers.deadlineSearch { liveTrackNames?() }
+                guard !AXHelpers.controlLookupStopped else {
+                    return toolTextResult(AccessibilityChannel.trackLookupInterrupted("track.select"))
                 }
                 guard let liveNames = names else {
                     return toolStateCResult(
@@ -796,9 +796,9 @@ struct TrackDispatcher: OperationTraceDispatching {
             // cache one poll old let a refused request disarm a track (measured on Logic 13:
             // `arm_only {index: 99}` refused and the armed row 1 read back disarmed), skipped a
             // track armed after the poll, and refused a track added after it.
-            let liveArms = liveTrackArms?()
-            guard !AXHelpers.walkStopped else {
-                return await finalizeTrace(toolTextResult(AccessibilityChannel.trackLookupTimeout("track.arm_only")), traceID: traceID)
+            let liveArms = AXHelpers.deadlineSearch { liveTrackArms?() }
+            guard !AXHelpers.controlLookupStopped else {
+                return await finalizeTrace(toolTextResult(AccessibilityChannel.trackLookupInterrupted("track.arm_only")), traceID: traceID)
             }
             guard let inventory = liveArms, !inventory.isEmpty else {
                 return await finalizeTrace(toolStateCResult(

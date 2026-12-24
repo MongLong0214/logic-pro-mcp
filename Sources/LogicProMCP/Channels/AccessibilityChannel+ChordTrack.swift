@@ -177,7 +177,6 @@ extension AccessibilityChannel {
         var headers = 0
         var visited = 0
         while let (parent, depth, isScrollArea) = pending.popLast() {
-            guard !AXHelpers.walkStopped else { return nil }
             guard depth < 12 else { continue }
             switch AXHelpers.childrenResult(parent, runtime: runtime.ax) {
             case .failure(let error) where error.isDefinitiveAbsence: continue
@@ -212,7 +211,7 @@ extension AccessibilityChannel {
             }
         }
         // A visible header without its matching lane is never evidence of a hidden track.
-        return !AXHelpers.walkStopped && headers == lanes.count ? lanes : nil
+        return headers == lanes.count ? lanes : nil
     }
 
     static func chordTrackLane(runtime: AXLogicProElements.Runtime) -> AXUIElement? {
@@ -334,7 +333,7 @@ extension AccessibilityChannel {
     /// track is shown (measured), so the lane's presence is the visibility witness.
     private static func revealChordTrack(owner: ChordWindow, runtime: AXLogicProElements.Runtime, attempted: inout Bool,
                                          sleep: @Sendable (UInt64) async -> Void) async -> (wasShown: Bool, lane: AXUIElement)? {
-        guard owner.held(runtime), let lanes = chordLanes(runtime: runtime), owner.held(runtime), !AXHelpers.walkStopped, lanes.count <= 1 else { return nil }
+        guard owner.held(runtime), let lanes = chordLanes(runtime: runtime), owner.held(runtime), lanes.count <= 1 else { return nil }
         if let lane = lanes.first { return (true, lane) }
         // The item belongs to the Tracks window and stays disabled while another window is Logic's main
         // one, such as the Marker List.
@@ -345,12 +344,12 @@ extension AccessibilityChannel {
             _ = AXHelpers.performAction(owner.element, kAXRaiseAction, runtime: runtime.ax)
             await sleep(100_000_000)
         }
-        guard !AXHelpers.walkStopped, let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime), !AXHelpers.walkStopped else { return nil }
+        guard !Task.isCancelled, let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime) else { return nil }
         attempted = true
         Press.once(item, runtime: runtime.ax) // the lane decides (#1991)
         for look in 0..<24 {
             await sleep(250_000_000)
-            guard !AXHelpers.walkStopped, owner.held(runtime) else { return nil }
+            guard owner.held(runtime) else { return nil }
             if let lane = chordTrackLane(runtime: runtime), owner.held(runtime) { return (false, lane) }
             // A press on an item that is still disabled only refreshes its menu, and Logic then replaces
             // the item and its title (LB-149). The lane reads as absent, so a press on the new item shows it.
@@ -365,19 +364,17 @@ extension AccessibilityChannel {
     /// Hide the Chord Track again when this request showed it. True when the lane is gone.
     private static func restoreChordTrack(owner: ChordWindow, wasShown: Bool, runtime: AXLogicProElements.Runtime,
                                           sleep: @Sendable (UInt64) async -> Void) async -> Bool {
-        await AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-            guard owner.held(runtime), let lanes = chordLanes(runtime: runtime), owner.held(runtime), lanes.count <= 1 else { return false }
-            if wasShown { return lanes.count == 1 }
-            guard !lanes.isEmpty else { return true }
-            guard let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime) else { return false }
-            Press.once(item, runtime: runtime.ax)
-            for _ in 0..<12 {
-                await sleep(250_000_000)
-                guard owner.held(runtime) else { return false }
-                if chordLanes(runtime: runtime)?.isEmpty == true, owner.held(runtime) { return true }
-            }
-            return false
+        guard owner.held(runtime), let lanes = chordLanes(runtime: runtime), owner.held(runtime), lanes.count <= 1 else { return false }
+        if wasShown { return lanes.count == 1 }
+        guard !lanes.isEmpty else { return true }
+        guard let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime) else { return false }
+        Press.once(item, runtime: runtime.ax)
+        for _ in 0..<12 {
+            await sleep(250_000_000)
+            guard owner.held(runtime) else { return false }
+            if chordLanes(runtime: runtime)?.isEmpty == true, owner.held(runtime) { return true }
         }
+        return false
     }
 
     private static func popovers(in window: AXUIElement, runtime: AXLogicProElements.Runtime) -> [AXUIElement]? {
@@ -389,7 +386,7 @@ extension AccessibilityChannel {
         var found: [AXUIElement] = []
         var budget = 12_000
         while let (element, depth, owned) = pending.popLast() {
-            guard !AXHelpers.walkStopped, depth < 24, budget > 0, let role = AXHelpers.getRole(element, runtime: runtime.ax) else { return nil }
+            guard depth < 24, budget > 0, let role = AXHelpers.getRole(element, runtime: runtime.ax) else { return nil }
             budget -= 1
             if role == "AXPopover" {
                 guard owned else { return nil }

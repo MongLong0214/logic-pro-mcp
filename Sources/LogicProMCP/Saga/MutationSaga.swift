@@ -774,19 +774,6 @@ actor MutationSaga {
         outcome initialOutcome: SagaOutcome,
         deadlineReached: @Sendable () -> Bool
     ) async -> SagaOutcome {
-        await AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-            await compensateWithinBudget(appliedIndices: appliedIndices, rollbackIsUncertain: rollbackIsUncertain,
-                                         executor: executor, outcome: initialOutcome, deadlineReached: deadlineReached)
-        }
-    }
-
-    private func compensateWithinBudget<Executor: SagaStepExecutor>(
-        appliedIndices: [Int],
-        rollbackIsUncertain: Bool,
-        executor: Executor,
-        outcome initialOutcome: SagaOutcome,
-        deadlineReached: @Sendable () -> Bool
-    ) async -> SagaOutcome {
         // ADR-005: compensation begin is visible on the PARENT saga trace
         // (the step scopes below carry parent_trace_id for the inverse
         // dispatches themselves).
@@ -816,7 +803,7 @@ actor MutationSaga {
             // `uncertain` then drives the honest `rollbackUncertain` terminal.
             // There is no reserved compensation budget: a full-budget forward
             // legitimately leaves all inverses abandoned as uncertain.
-            if deadlineReached() || AXHelpers.walkStopped {
+            if deadlineReached() {
                 markRemainingUncertain(appliedIndices, from: index, outcome: &outcome)
                 uncertain = true
                 break
@@ -837,7 +824,7 @@ actor MutationSaga {
             let ownedAfterState = outcome.journal[index].verificationEvidence?.readback
             let currentState = await executor.readState(inverse)
             // A live read can consume the remaining lifecycle allowance.
-            if deadlineReached() || AXHelpers.walkStopped {
+            if deadlineReached() {
                 markRemainingUncertain(appliedIndices, from: index, outcome: &outcome)
                 uncertain = true
                 break

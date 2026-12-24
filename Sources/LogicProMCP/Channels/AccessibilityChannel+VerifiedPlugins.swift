@@ -1713,12 +1713,6 @@ extension AccessibilityChannel {
         }
 
         func restore(stoppingWhen stop: @Sendable () -> Bool) async -> SessionPopulationObservation.UIEffects {
-            await AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-                await restoreCleanup(stoppingWhen: stop)
-            }
-        }
-
-        func restoreCleanup(stoppingWhen stop: @Sendable () -> Bool) async -> SessionPopulationObservation.UIEffects {
             guard effects.navigationPerformed else { return effects }
             if mixerSelectionRestorationPending {
                 _ = await dismissOwnedMenu(stoppingWhen: stop)
@@ -6202,14 +6196,6 @@ extension AccessibilityChannel {
     private static func dismissLogicPopupMenuAfterPluginWindowAcquisition(
         runtime: AXLogicProElements.Runtime
     ) -> PluginPopupMenuCleanupOutcome {
-        AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-            dismissLogicPopupMenuAfterPluginWindowAcquisitionCleanup(runtime: runtime)
-        }
-    }
-
-    private static func dismissLogicPopupMenuAfterPluginWindowAcquisitionCleanup(
-        runtime: AXLogicProElements.Runtime
-    ) -> PluginPopupMenuCleanupOutcome {
         let firstPopupCount = logicOwnedPopupMenuWindowCount(runtime: runtime)
         guard firstPopupCount != 0 else {
             return .noPopupObserved
@@ -6222,7 +6208,7 @@ extension AccessibilityChannel {
             Thread.sleep(forTimeInterval: 0.05)
             remainingPopupCount = logicOwnedPopupMenuWindowCount(runtime: runtime)
         }
-        guard !AXHelpers.walkStopped, let remainingPopupCount else { return .popupCountUnavailable }
+        guard let remainingPopupCount else { return .popupCountUnavailable }
         if remainingPopupCount == 0 {
             return firstPopupCount != nil || cancelledMenus > 0 ? .dismissed : .noPopupObserved
         }
@@ -7365,14 +7351,12 @@ extension AccessibilityChannel {
         trace["slot_popup_menu_found"] = true
         // Closes only the menu this attempt opened. AX's answer is recorded, it proves nothing.
         func cancelOwnMenu() {
-            AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-                let canCancel = !AXHelpers.walkStopped && OperationTraceContext.current?.ownsGate() != false
-                trace["slot_popup_cancel_attempted"] = canCancel
-                if canCancel {
-                    trace["slot_popup_cancel_returned"] = AXHelpers.performAction(
-                        rootMenu, kAXCancelAction as String, runtime: runtime.ax
-                    )
-                }
+            let canCancel = pluginOperationIsCurrent()
+            trace["slot_popup_cancel_attempted"] = canCancel
+            if canCancel {
+                trace["slot_popup_cancel_returned"] = AXHelpers.performAction(
+                    rootMenu, kAXCancelAction as String, runtime: runtime.ax
+                )
             }
         }
         if let position = AXHelpers.getPosition(rootMenu, runtime: runtime.ax),
@@ -7821,7 +7805,7 @@ extension AccessibilityChannel {
         let menus = AXHelpers.findAllDescendants(
             of: app, role: kAXMenuRole as String, maxDepth: 9, outsideContentTables: true, runtime: runtime.ax
         )
-        let visible = menus.filter { menu in
+        return menus.filter { menu in
             isVisibleMenu(menu, runtime: runtime.ax)
                 && AXHelpers.findDescendant(
                     of: menu, role: kAXTextFieldRole as String, maxDepth: 3, runtime: runtime.ax
@@ -7830,7 +7814,6 @@ extension AccessibilityChannel {
                     (AXHelpers.getRole($0, runtime: runtime.ax) ?? "") == (kAXMenuItemRole as String)
                 })
         }
-        return AXHelpers.walkStopped ? nil : visible
     }
 
     private static func slotPopupMenu(runtime: AXLogicProElements.Runtime) -> AXUIElement? {

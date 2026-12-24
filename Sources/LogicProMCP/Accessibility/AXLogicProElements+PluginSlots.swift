@@ -645,13 +645,12 @@ extension AXLogicProElements {
         guard !headers.isEmpty else { return nil }
         var selected: [Int] = []
         for (index, header) in headers.enumerated() {
-            guard !AXHelpers.walkStopped else { return nil }
             guard case .success(.some(let isSelected)) = AXHelpers.getAttributeResult(header,
                     kAXSelectedAttribute as String, runtime: runtime.ax) as Result<Bool?, AXHelpers.AXStatusError>
             else { return nil }
             if isSelected { selected.append(index) }
         }
-        return AXHelpers.walkStopped ? nil : selected
+        return selected
     }
 
     /// A host-normalized title cannot authorize an editor. It can still

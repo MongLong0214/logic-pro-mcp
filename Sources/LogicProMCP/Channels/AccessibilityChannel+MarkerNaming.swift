@@ -212,11 +212,9 @@ extension AccessibilityChannel {
         let failedStage = write()
 
         var extras: [String: Any] = [:]
-        AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-            _ = setEditing(false)
-            if wasCatching?.boolValue == true, setCatch(true) != nil { extras["marker_text_catch_restored"] = false }
-            if !closeMarkerText(window, runtime: runtime) { extras["marker_text_window_closed"] = false }
-        }
+        _ = setEditing(false)
+        if wasCatching?.boolValue == true, setCatch(true) != nil { extras["marker_text_catch_restored"] = false }
+        if !closeMarkerText(window, runtime: runtime) { extras["marker_text_window_closed"] = false }
         return (failedStage, extras)
     }
 
@@ -228,12 +226,10 @@ extension AccessibilityChannel {
     }
 
     private static func closeMarkerText(_ window: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
-        AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-            if let button: AXUIElement = AXHelpers.getAttribute(window, kAXCloseButtonAttribute, runtime: runtime.ax) {
-                _ = AXHelpers.performAction(button, kAXPressAction, runtime: runtime.ax)
-            }
-            return settled({ AXLogicProElements.markerTextWindows(runtime: runtime).isEmpty && !AXHelpers.walkStopped ? true : nil }) != nil
+        if let button: AXUIElement = AXHelpers.getAttribute(window, kAXCloseButtonAttribute, runtime: runtime.ax) {
+            _ = AXHelpers.performAction(button, kAXPressAction, runtime: runtime.ax)
         }
+        return settled({ AXLogicProElements.markerTextWindows(runtime: runtime).isEmpty ? true : nil }) != nil
     }
 
     // MARK: - Navigate > Rename Marker

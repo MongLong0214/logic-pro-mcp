@@ -168,16 +168,11 @@ extension AccessibilityChannel {
     /// Looks at once, then every 50 ms for up to `seconds`. A read that takes longer than that is one look.
     static func waitForEffect(_ seconds: Double, _ check: () -> Bool) async -> Bool {
         let end = ContinuousClock.now + .seconds(seconds)
-        while !AXHelpers.walkStopped, !check() {
-            guard ContinuousClock.now < end else { return false }
-            if Task.isCancelled {
-                guard AXHelpers.cleanupDeadline != nil else { return false }
-                _ = await Task { try? await Task.sleep(for: .milliseconds(50)) }.value
-            } else {
-                try? await Task.sleep(for: .milliseconds(50))
-            }
+        while !check() {
+            guard ContinuousClock.now < end, !Task.isCancelled else { return false }
+            try? await Task.sleep(for: .milliseconds(50))
         }
-        return !AXHelpers.walkStopped
+        return true
     }
 
     /// Whether Logic shows the menu item enabled; nil when that does not read. A closed menu can show an item
@@ -257,11 +252,8 @@ extension AccessibilityChannel {
         func open() -> Bool { AXHelpers.getAttribute(title, kAXSelectedAttribute as String, runtime: runtime.ax) == true }
         _ = AXHelpers.performAction(title, kAXPressAction as String, runtime: runtime.ax)
         _ = await waitForEffect(1) { open() }
-        let closed = await AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-            _ = AXHelpers.performAction(menu, kAXCancelAction as String, runtime: runtime.ax)
-            return await waitForEffect(1) { !open() }
-        }
-        return closed && !AXHelpers.walkStopped
+        _ = AXHelpers.performAction(menu, kAXCancelAction as String, runtime: runtime.ax)
+        return await waitForEffect(1) { !open() }
     }
 
     static func runRegionEdit(
@@ -394,17 +386,15 @@ extension AccessibilityChannel {
 
     /// Presses the one Cancel button of the one dialog that is open, and waits until it is gone.
     private static func cancelDialog(_ runtime: AXLogicProElements.Runtime) async -> Bool {
-        await AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-            guard let app = AXLogicProElements.appRoot(runtime: runtime),
-                  let windows: [AXUIElement] = AXHelpers.getAttribute(app, kAXWindowsAttribute as String, runtime: runtime.ax) else { return false }
-            let dialogs = windows.filter { AXHelpers.getAttribute($0, kAXSubroleAttribute as String, runtime: runtime.ax) == kAXDialogSubrole as String }
-            guard dialogs.count == 1 else { return false }
-            let cancels = AXHelpers.findAllDescendants(of: dialogs[0], role: kAXButtonRole as String, maxDepth: 6, runtime: runtime.ax)
-                .filter { AXLocalePolicy.elementMatches($0, AXLocalePolicy.cancelButton, runtime: runtime.ax) }
-            guard cancels.count == 1 else { return false }
-            _ = AXHelpers.performAction(cancels[0], kAXPressAction as String, runtime: runtime.ax)
-            return await waitForEffect(1) { !AXLogicProElements.dialogPresent(runtime: runtime) }
-        }
+        guard let app = AXLogicProElements.appRoot(runtime: runtime),
+              let windows: [AXUIElement] = AXHelpers.getAttribute(app, kAXWindowsAttribute as String, runtime: runtime.ax) else { return false }
+        let dialogs = windows.filter { AXHelpers.getAttribute($0, kAXSubroleAttribute as String, runtime: runtime.ax) == kAXDialogSubrole as String }
+        guard dialogs.count == 1 else { return false }
+        let cancels = AXHelpers.findAllDescendants(of: dialogs[0], role: kAXButtonRole as String, maxDepth: 6, runtime: runtime.ax)
+            .filter { AXLocalePolicy.elementMatches($0, AXLocalePolicy.cancelButton, runtime: runtime.ax) }
+        guard cancels.count == 1 else { return false }
+        _ = AXHelpers.performAction(cancels[0], kAXPressAction as String, runtime: runtime.ax)
+        return await waitForEffect(1) { !AXLogicProElements.dialogPresent(runtime: runtime) }
     }
 
     /// Edit > Undo or Redo, once. The title of the closed menu names an older step at times (measured), so
@@ -450,13 +440,7 @@ extension AccessibilityChannel {
         }
         // With nothing left to undo since the project was opened, Logic asks whether to undo work from before
         // that (measured on 13.0). The caller did not ask for that, and the open question blocks Logic.
-        // The forward poll can stop before its first dialog read.
-        if !landed, AXHelpers.walkStopped, OperationTraceContext.current?.ownsGate() != false {
-            asked = AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-                AXLogicProElements.dialogPresent(runtime: runtime)
-            }
-        }
-        if asked, OperationTraceContext.current?.ownsGate() != false, await cancelDialog(runtime) {
+        if asked, await cancelDialog(runtime) {
             return .error(HonestContract.encodeStateC(
                 error: .unsupportedState,
                 hint: "\(operation): there was nothing to undo since the project was opened. Logic asked whether to take back "

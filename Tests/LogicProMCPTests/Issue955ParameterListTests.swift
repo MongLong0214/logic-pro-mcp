@@ -33,6 +33,8 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     func stopFeedback() { mute = true }
     /// Logic in front with the plug-in window closed: a write is taken and not answered until an insert press opens it.
     private var windowClosed = false
+    private var silenceNextWrite = false
+    func withholdNextEcho() { silenceNextWrite = true }
     func closeWindow() { windowClosed = true }
     /// Logic on a new connection: the last step it got for each parameter counts as 0, and the same step again is dropped.
     private var received: [String: Int]?
@@ -127,7 +129,8 @@ private actor PluginPagesSurface: OSCSurfaceLink {
                 }
             }
             steps[selected][index] = stuck.removeValue(forKey: parameters[index].name) ?? step
-            if !windowClosed { push() }
+            if !windowClosed && !silenceNextWrite { push() }
+            silenceNextWrite = false
             if echoOnly == parameters[index].name { steps[selected][index] = previous }
             if let next = intruder, writes.count == next.after { intruder = nil; turn(next.name, to: next.step, track: selected) }
             return true
@@ -404,14 +407,23 @@ struct Issue955ParameterListTests {
             params: request("Phat FX").merging(["param": "P3", "value": "0.9", "unit": "osc_control"]) { _, new in new }))
         #expect(single["state"] as? String == "A", "\(single)")
         #expect(await fake.text("P3") == "9.0 dB")
-        // With no echo, a different value cannot be attributed to this write.
-        await fake.closeWindow()
+    }
+
+    @Test(arguments: [0.55, 0.58, 0.54, 0.1])
+    func silentThirdValue(requested: Double) async {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        let channel = listChannel(fake)
+        // Focusing the insert can reopen the window before the first write.
+        await fake.withholdNextEcho()
         await fake.makeStuck("P5", at: 6)
         let other = body(await channel.execute(operation: "plugin.apply_parameters_verified",
-            params: request("Phat FX", key: "b", changes: [["param": "P5", "value": 0.1]])))
-        #expect(statuses(other) == ["P5": "unknown"], "\(other)")
-        #expect((other["restoration"] as? [String: Any])?["outcome"] as? String == "restoration_failed")
-        #expect(await fake.text("P5") == "6.0 dB")
+            params: request("Phat FX", key: "b", changes: [["param": "P5", "value": requested]])))
+        let rounded = requested == 0.55 || requested == 0.58
+        #expect(statuses(other) == ["P5": rounded ? "rejected" : "unknown"], "\(other)")
+        let outcome = (other["restoration"] as? [String: Any])?["outcome"] as? String
+        #expect(outcome == (rounded ? "fully_restored" : "restoration_failed"))
+        #expect(await fake.writes == (rounded ? ["P5", "P5"] : ["P5"]))
+        #expect(await fake.text("P5") == (rounded ? "5.0 dB" : "6.0 dB"))
     }
 
     @Test("no answer to a write is reported as unknown, never as unchanged")
