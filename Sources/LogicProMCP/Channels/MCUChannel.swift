@@ -793,7 +793,15 @@ actor MCUChannel: Channel {
                     let observed = await readback.readSelectedTrack()
                     extras["observed"] = observed.map { $0 as Any } ?? NSNull()
                     guard press.isSuccess, observed == row else {
-                        if let observed, observed != before && observed != detour { self.bankPositionUntrusted = true }
+                        // The return press can land back on the old row even with
+                        // an offset bank. A restored selection does not verify the bank.
+                        if press.isSuccess || (observed != nil && observed != before && observed != detour) {
+                            self.bankPositionUntrusted = true
+                        }
+                        if let before {
+                            extras["selection_before"] = before
+                            extras["selection_restored"] = observed == before
+                        }
                         extras["safe_to_retry"] = false
                         return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
                     }

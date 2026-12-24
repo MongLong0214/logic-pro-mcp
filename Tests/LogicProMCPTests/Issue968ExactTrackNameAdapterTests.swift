@@ -2140,6 +2140,22 @@ struct Issue968ExactTrackNameAdapterTests {
         }
     }
 
+    @Test func coupledEditorRefusesAGroupAddedOnlyInTheMixer() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let f = ExactNameFixture()
+            let (capture, project, target, _, _) = try await f.coupledCapture(peerStripName: "Aux")
+            f.onPress = {
+                let mixer = f.builder.element(968_170)
+                f.builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String,
+                                       f.builder.makeAXRuntime().children(mixer))
+            }
+            let result = await f.applyCoupled(capture, project: project, target: target)
+            #expect(result.status == .attemptedUnverified)
+            #expect(result.inverse == nil)
+            #expect(f.writes.isEmpty)
+        }
+    }
+
     @Test func aLaterMirrorReadCannotHideANewerPrimaryName() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let f = ExactNameFixture()

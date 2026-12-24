@@ -181,7 +181,10 @@ private final class R2Fixture: @unchecked Sendable {
         strips = [audio, aux, stereoOut]
         b.setChildren(mixer, strips)
         let rail = make(role: kAXGroupRole as String, description: "트랙 헤더")
-        b.setChildren(rail, [make(role: kAXLayoutItemRole as String, description: "1개의 ‘Audio 1’ 트랙")])
+        let header = make(role: kAXLayoutItemRole as String, description: "1개의 ‘Audio 1’ 트랙")
+        b.setChildren(rail, [header])
+        b.setAttribute(header, kAXSelectedAttribute as String, true)
+        b.linkMixerSelection(mixer, headers: [header], strips: [audio])
         b.setAttribute(window, kAXRoleAttribute as String, kAXWindowRole as String)
         b.setAttribute(app, kAXWindowsAttribute as String, [window])
         b.setChildren(window, options.mixerVisible ? [controlBar, rail, mixer] : [controlBar, rail])
@@ -290,6 +293,7 @@ private final class R2Fixture: @unchecked Sendable {
         invalidated.insert(id(old))
         for child in stripChildren[id(old)] ?? [] { invalidated.insert(id(child)) }
         strips[0] = strip(name: "Audio 1", output: output, input: options.sourceInput, inputHelp: options.sourceInputHelp).0
+        b.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [strips[0]])
         replacedStrips += 1
     }
 

@@ -111,13 +111,15 @@ func onlyRestoredMCUSelectMayContinueToAX(restored: Bool) async {
 @Test func verifiedZeroAnchorResumesStripAddressingWithoutAnExtraPress() async throws {
     let reader = WriteFollowingAXReadback(originalSelection: 2, stripOffset: 1)
     let (channel, transport) = bindingChannel(reader)
-    // Strip 1 left the original selection at 2, so there was nothing to restore.
+    // The offset sends strip 1 to 2, even after the one focus detour.
+    // Being back on 2 proves restoration, never the zero anchor.
     let mismatch = await channel.execute(operation: "track.select", params: ["index": "1"])
     do {
         let held = decode(mismatch.message)["selection_restored"] as? Bool == true
         #expect(held)
     }
     let before = await transport.sentBytes.count
+    #expect(before == 6) // Select 1, 2, 1, each with its release.
     await channel.observeAXBankZero()
     _ = await channel.execute(operation: "track.select", params: ["index": "1"])
     #expect(await transport.sentBytes.count == before)

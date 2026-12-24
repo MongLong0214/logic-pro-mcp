@@ -4180,7 +4180,9 @@ extension AccessibilityChannel {
     static func isNotSelectedAlone(_ header: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
         guard let rail = ToggleSelection(runtime: runtime),
               let index = rail.headers.firstIndex(where: { CFEqual($0, header) }) else { return true }
-        return !selectionStatesAreExclusive(rail.selected, index: index) || !ControlSelection.mixerTargets(index, runtime: runtime)
+        guard selectionStatesAreExclusive(rail.selected, index: index) else { return true }
+        if let selected = ExactTrackNameAdapter.coupledStripSelected(for: header) { return !selected }
+        return !ControlSelection.mixerTargets(index, runtime: runtime)
     }
 
     /// The same predicate over states already read: the target reads `true` and every other row
@@ -4838,10 +4840,10 @@ extension AccessibilityChannel {
         processRuntime: ProcessUtils.Runtime = .production
     ) -> ChannelResult {
         guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.rename") }
-        func names() -> [String?]? {
+        func names() -> [(header: AXUIElement, name: String?)]? {
             guard let rail = TrackRailSession.fresh({ AXLogicProElements.getTrackHeaders(runtime: runtime) }),
                   case .success(let rows) = AXHelpers.childrenResult(rail, runtime: runtime.ax) else { return nil }
-            return rows.map { try? AXValueExtractors.extractTrackNameResult(from: $0, runtime: runtime.ax).get() }
+            return rows.map { ($0, try? AXValueExtractors.extractTrackNameResult(from: $0, runtime: runtime.ax).get()) }
         }
         let before = AXHelpers.deadlineSearch { names() }
         let result = performRenameTrack(params: params, runtime: runtime, mouseRuntime: mouseRuntime,
@@ -4853,9 +4855,16 @@ extension AccessibilityChannel {
         var changed: [String] = [], observed: [String] = []
         var complete = false
         if let before, let after, before.count == after.count, before.indices.contains(index) {
-            complete = true
-            for i in before.indices where i != index {
-                guard let old = before[i], let new = after[i] else { complete = false; continue }
+            // A retained header can move while its editor opens. Compare
+            // each peer to itself, never to the new occupant of its old row.
+            let held = AXTrackBinding.current?.header
+            let target = held ?? before[index].header
+            complete = held == nil || (before.contains { CFEqual($0.header, target) }
+                && after.contains { CFEqual($0.header, target) })
+            for i in before.indices where !CFEqual(before[i].header, target) {
+                let j = held == nil || CFEqual(before[i].header, after[i].header)
+                    ? i : after.firstIndex { CFEqual($0.header, before[i].header) }
+                guard let j, let old = before[i].name, let new = after[j].name else { complete = false; continue }
                 if !old.utf8.elementsEqual(new.utf8) { changed.append(old); observed.append(new) }
             }
         }
@@ -5359,6 +5368,7 @@ extension AccessibilityChannel {
                 permittingWrite: {
                     guard ordinaryWindowIsFocused(), targetStillHeld(requiringExclusiveSelection: true),
                           let current = readHeldName(), current.utf8.elementsEqual(expected.utf8),
+                          ExactTrackNameAdapter.coupledStripSelected(for: header) != false,
                           ordinaryWindowIsFocused() else { return false }
                     if parent {
                         guard let heldApp, let focus: AXUIElement = AXHelpers.getAttribute(

@@ -5,7 +5,11 @@ import MCP
 /// #968: exact-local Arrange naming, including one producer-observed coupled
 /// pair, with earlier canonical effects carried only by this adapter's owned receipts.
 enum ExactTrackNameAdapter {
-    @TaskLocal private static var coupledWriteBoundary: (@Sendable (Bool, AXUIElement?) -> Bool)?
+    private struct CoupledWriteBoundary: Sendable {
+        let pair: AccessibilityChannel.HeldSelectionAssociation.Pair
+        let permits: @Sendable (Bool, AXUIElement?) -> Bool
+    }
+    @TaskLocal private static var coupledWriteBoundary: CoupledWriteBoundary?
     @TaskLocal private static var coupledFootprintFocusBookends = false
     @TaskLocal private static var coupledMenuRail: MenuRailCustody?
     @TaskLocal private static var coupledMenuEditor: MenuEditorIdentity?
@@ -54,7 +58,20 @@ enum ExactTrackNameAdapter {
     }
 
     static func coupledWritePermitted(allowOwnPreview: Bool = false, ownedEditor: AXUIElement? = nil) -> Bool {
-        coupledWriteBoundary?(allowOwnPreview, ownedEditor) ?? true
+        guard let boundary = coupledWriteBoundary else { return true }
+        return coupledStripSelected(for: boundary.pair.track.header) == true
+            && boundary.permits(allowOwnPreview, ownedEditor)
+    }
+
+    // A captured pair can be non-positional and have duplicate names.
+    // Its native strip, not the header ordinal, must be the sole selected child.
+    static func coupledStripSelected(for header: AXUIElement) -> Bool? {
+        guard let pair = coupledWriteBoundary?.pair else { return nil }
+        guard CFEqual(pair.track.header, header),
+              case .success(.elements(let selected)) = AXHelpers.getAXUIElementArrayRead(
+                pair.strip.mixer, kAXSelectedChildrenAttribute as String, runtime: pair.track.runtime.ax)
+        else { return false }
+        return selected.count == 1 && CFEqual(selected[0], pair.strip.strip)
     }
 
     /// Only the existing writer's successfully opened Rename menu supplies this
@@ -895,9 +912,9 @@ enum ExactTrackNameAdapter {
         // inverse must validate the writer's exact editor, not the observation's
         // preceding passive focus, while the ordinary Rename menu is open.
         let holdsEditorCustody = preservingFootprint != nil || mirror?.renewal != nil
-        let prewrite: (@Sendable (Bool, AXUIElement?) -> Bool)?
+        let prewrite: CoupledWriteBoundary?
         if let mirror {
-            prewrite = { allowPreview, editor in
+            prewrite = CoupledWriteBoundary(pair: mirror.pair) { allowPreview, editor in
                 let activeEditor: AXUIElement?
                 if holdsEditorCustody, let editor,
                    let app = AXLogicProElements.appRoot(runtime: mirror.pair.track.runtime),
