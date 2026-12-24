@@ -120,7 +120,7 @@ struct Issue1063HelpTagIsNotModalTests {
 
         let read = AccessibilityChannel.readModalSignalsAndAlertTarget(runtime: runtime)
 
-        #expect(modalReads.current() > 0, "the help tag's AXModal -25205 seam must fire, or this test proves nothing")
+        #expect(modalReads.current() == 0, "AXWindows must remove a confirmed tooltip before any AXModal read")
         #expect(roleReads.current() > 0, "the help tag's role must be read to leave the scan")
         #expect(ModalReconciliation.classify(read.signals) == .none)
         #expect(read.unreadableReason == nil)
@@ -148,7 +148,7 @@ struct Issue1063HelpTagIsNotModalTests {
 
         let read = AccessibilityChannel.readModalSignalsAndAlertTarget(runtime: runtime)
 
-        #expect(modalReads.current() > 0, "the help tag's nil AXModal seam must fire, or this test proves nothing")
+        #expect(modalReads.current() == 0, "AXWindows must remove a confirmed tooltip before any AXModal read")
         #expect(roleReads.current() > 0)
         #expect(read.unreadableReason == nil)
         #expect(read.modalObservationIsComplete)
@@ -254,7 +254,7 @@ struct Issue1063HelpTagIsNotModalTests {
 
         let read = AccessibilityChannel.readModalSignalsAndAlertTarget(runtime: runtime)
 
-        #expect(modalReads.current() > 0, "the help tag's AXModal true seam must fire, or this test proves nothing")
+        #expect(modalReads.current() == 0, "AXWindows must remove a confirmed tooltip before any AXModal read")
         #expect(roleReads.current() > 0, "the help tag's role must be read to leave the scan")
         #expect(ModalReconciliation.classify(read.signals) == .none)
         #expect(read.alertTarget == nil)
@@ -291,7 +291,7 @@ struct Issue1063HelpTagIsNotModalTests {
 
         let read = AccessibilityChannel.readModalSignalsAndAlertTarget(runtime: runtime)
 
-        #expect(modalReads.current() > 0, "the help tag must be reached before the dialog, or this test proves nothing")
+        #expect(modalReads.current() == 0, "AXWindows must remove a confirmed tooltip before any AXModal read")
         #expect(roleReads.current() > 0)
         // The help tag is listed first. Were it kept as the first blocker, its unreadable subrole would
         // reduce the scan to an unknown blocker and the dialog behind it would never be the target.
@@ -407,7 +407,7 @@ struct Issue1063HelpTagIsNotModalTests {
         let verified = try #require(envelope["verified"] as? Bool)
 
         #expect(createPresses.current() == 1, "the count increase must be caused by the requested menu press")
-        #expect(modalReads.current() > 0, "the help tag's AXModal seam must fire, or this test proves nothing")
+        #expect(modalReads.current() == 0, "AXWindows must remove a confirmed tooltip before any AXModal read")
         #expect(roleReads.current() > 0, "the help tag's role must be read to leave the scan")
         #expect(state == "A", "got: \(result.message)")
         #expect(verified)

@@ -140,11 +140,11 @@ final class MIDITrackExportPanel {
                 let candidates = try self.windows(app).filter { candidate in
                     !originalWindows.contains(where: { CFEqual($0, candidate) })
                 }
-                guard candidates.count <= 1 else { throw Failure.unavailable("ambiguous_new_windows") }
+                guard candidates.count <= 1 else { throw Failure.unavailable("ambiguous_new_windows:" + candidates.map { self.message($0) }.joined(separator: " | ")) }
                 guard let panel = candidates.first else { return nil }
                 guard AXHelpers.getIdentifier(panel, runtime: self.runtime.ax) == "save-panel",
                       AXHelpers.getRole(panel, runtime: self.runtime.ax) == kAXWindowRole as String else {
-                    throw Failure.unavailable("unexpected_new_window")
+                    throw Failure.unavailable("unexpected_new_window:" + self.message(panel))
                 }
                 return panel
             }
@@ -247,23 +247,23 @@ final class MIDITrackExportPanel {
                 let current = try windows(app)
                 let visible = current.contains { CFEqual($0, panel) }
                 MIDIExportContext.ui?.panel = visible ? "still_open" : "closed"
-                // The first export after Logic starts shows a window without a label for a moment. Only a window
-                // that keeps standing there with a button asks something.
-                if let other = current.first(where: { candidate in
+                // A stable parsed file, a retired Save panel and the original
+                // project back in front prove completion. A passive window
+                // cannot veto that evidence or obscure another window's alert.
+                let prompt = current.first { candidate in
                     !CFEqual(candidate, panel) && !originalWindows.contains { CFEqual($0, candidate) }
-                }) {
-                    if let seen = asking, CFEqual(seen.window, other) {
-                        if seen.since.duration(to: now()) >= .seconds(2), hasButton(other) {
-                            throw Failure.unavailable("new_window:" + message(other))
-                        }
-                    } else { asking = (other, now()) }
-                    try await pause()
-                    continue
+                        && hasButton(candidate)
                 }
-                asking = nil
-                // The subsequent physical track binding needs the original
-                // main window. It can lag behind removal of the panel.
-                if !visible, ready, let main = try? mainWindow(in: app), CFEqual(main, window) { return }
+                if let prompt {
+                    if let seen = asking, CFEqual(seen.window, prompt) {
+                        if seen.since.duration(to: now()) >= .seconds(2) {
+                            throw Failure.unavailable("new_window:" + message(prompt))
+                        }
+                    } else { asking = (prompt, now()) }
+                } else {
+                    asking = nil
+                    if !visible, ready, let main = try? mainWindow(in: app), CFEqual(main, window) { return }
+                }
                 if visible {
                     do {
                         if let choice = try sheet(in: panel) {

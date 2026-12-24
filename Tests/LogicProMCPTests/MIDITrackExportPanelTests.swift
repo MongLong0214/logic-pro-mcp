@@ -20,6 +20,9 @@ private struct MIDIExportPanelFixture {
         let splitLayout = fault.hasPrefix("where_") || ["split", "marker", "icons", "outline"].contains(fault)
         app = b.element(0); window = b.element(1); panel = b.element(8)
         let app = app, window = window, panel = panel
+        let tag = b.element(45)
+        b.setRole(tag, "AXHelpTag")
+        b.setFrame(tag, x: 550, y: 230, width: 108, height: 18)
         let bar = b.element(2), file = b.element(3), menu = b.element(4)
         let export = b.element(5), submenu = b.element(6), leaf = b.element(7)
         let name = b.element(9), save = b.element(10), cancel = b.element(11)
@@ -43,6 +46,7 @@ private struct MIDIExportPanelFixture {
         b.setAttribute(app, kAXFocusedWindowAttribute as String, window)
         b.setAttribute(app, "AXMenuBar", bar)
         b.setAttribute(app, kAXWindowsAttribute as String, fault == "preexisting" ? [window, panel] : [window])
+        if fault == "standing_tag" { b.setAttribute(app, "AXWindows", [tag, window]) }
         let other = b.element(30), selection = b.element(31)
         b.setRole(other, "AXMenuBarItem")
         b.setAttribute(other, "AXTitle", "편집")
@@ -172,7 +176,14 @@ private struct MIDIExportPanelFixture {
             return true
         }, performActionHandler: { element, action in
             if CFEqual(element, leaf), action == kAXPressAction as String {
-                b.setAttribute(app, kAXWindowsAttribute as String, [window, panel])
+                if fault == "foreign_window" {
+                    let other = b.element(46)
+                    b.setRole(other, "AXWindow")
+                    b.setAttribute(other, "AXTitle", "User window")
+                    b.setAttribute(app, "AXWindows", [window, other])
+                    return true
+                }
+                b.setAttribute(app, "AXWindows", ["standing_tag", "panel_tag"].contains(fault) ? [tag, window, panel] : [window, panel])
                 b.setAttribute(app, kAXFocusedWindowAttribute as String, panel)
                 if fault == "changed_document" { b.setAttribute(window, kAXDocumentAttribute as String, "file:///other.logicx/") }
             }
@@ -193,7 +204,7 @@ private struct MIDIExportPanelFixture {
             if CFEqual(element, save) || CFEqual(element, cancel) {
                 b.setAttribute(element, "presses", (b.attributeValue(element, "presses") as? Int ?? 0) + 1)
                 if CFEqual(element, save) {
-                    if fault == "disk" {
+                    if fault == "disk" || fault == "saved_alert" {
                         let alert = b.element(42)
                         b.setRole(alert, "AXWindow")
                         b.setAttribute(alert, "AXModal", true)
@@ -201,15 +212,24 @@ private struct MIDIExportPanelFixture {
                         let ok = b.element(43)
                         b.setRole(ok, "AXButton")
                         b.setChildren(alert, [ok])
-                        b.setAttribute(app, "AXWindows", [window, panel, alert])
+                        if fault == "saved_alert" {
+                            try? panelSMF.write(to: destination)
+                            b.setRole(b.element(44), "AXWindow")
+                            b.setAttribute(app, "AXWindows", [window, b.element(44), alert])
+                        } else {
+                            b.setAttribute(app, "AXWindows", [window, panel, alert])
+                        }
                         return true
                     }
-                    if fault == "passing_window" {
+                    if fault == "passing_window" || fault == "standing_window" {
                         // The first export after Logic starts: a window without label or button, gone a moment later.
                         let passing = b.element(44)
                         b.setRole(passing, "AXWindow")
                         try? panelSMF.write(to: destination)
                         b.setAttribute(app, "AXWindows", [window, passing])
+                        // A passing window can own main until the project
+                        // returns. The standing passive window never does.
+                        if fault == "passing_window" { b.setAttribute(app, "AXMainWindow", passing) }
                         return true
                     }
                     if fault != "missing" {
@@ -218,7 +238,7 @@ private struct MIDIExportPanelFixture {
                     }
                     if ["slow", "stays", "stuck", "missing"].contains(fault) { return true }
                 } else if fault == "stuck" { return true }
-                b.setAttribute(app, kAXWindowsAttribute as String, [window])
+                b.setAttribute(app, "AXWindows", ["standing_tag", "saved_tag"].contains(fault) ? [tag, window] : [window])
                 b.setAttribute(app, kAXFocusedWindowAttribute as String, window)
             }
             return true
@@ -370,6 +390,7 @@ func midiSaveObservesBothArtifactAndPanel(fault: String) async throws {
         if tick == 125 {
             if fault == "where_delayed" { f.builder.setAttribute(f.app, "folder_ready", true) }
             if fault == "slow" || fault == "passing_window" { f.builder.setAttribute(f.app, "AXWindows", [f.window]) }
+            if fault == "passing_window" { f.builder.setAttribute(f.app, "AXMainWindow", f.window) }
             if fault == "growing" { try? panelSMF.write(to: temporary.fileURL) }
         }
     }
@@ -386,4 +407,32 @@ func midiSaveObservesBothArtifactAndPanel(fault: String) async throws {
     }
     #expect(f.savePresses == 1)
     #expect(f.cancelPresses == (["missing", "stays", "stuck"].contains(fault) ? 1 : 0))
+}
+
+@MainActor @Test(arguments: ["standing_tag", "panel_tag", "saved_tag", "standing_window", "foreign_window", "saved_alert"])
+func midiExportDistinguishesTagsFromWindows(fault: String) async throws {
+    let temporary = try ExportTemporaryFiles.temporaryExportFile()
+    defer { ExportTemporaryFiles.cleanupTemporaryExportFile(temporary) }
+    let f = MIDIExportPanelFixture(destination: temporary.fileURL, fault: fault)
+    var polls = 0
+    let driver = f.driver { polls = $0 }
+    let ui = MIDIExportUI()
+    do {
+        try await MIDIExportContext.$ui.withValue(ui) { try await driver.exportAll(to: temporary.fileURL) }
+        #expect(fault != "foreign_window" && fault != "saved_alert")
+        #expect(f.savePresses == 1)
+        #expect(ui.panel == "closed")
+        #expect(try Data(contentsOf: temporary.fileURL) == panelSMF)
+    } catch {
+        if fault == "saved_alert" {
+            #expect(String(describing: error).contains("디스크 공간 부족"))
+            #expect(f.savePresses == 1)
+        } else {
+            #expect(fault == "foreign_window")
+            #expect(String(describing: error).contains("User window"))
+            #expect(f.savePresses == 0)
+        }
+    }
+    #expect(f.cancelPresses == 0)
+    #expect(polls < 125)
 }

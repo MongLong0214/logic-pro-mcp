@@ -314,6 +314,38 @@ enum AXHelpers {
         }
     }
 
+    /// Logic puts floating help tags in AXWindows. Only a positive role
+    /// read removes a member. Keep malformed payloads intact for callers
+    /// that distinguish them from an absent or empty window list.
+    private static func productAttribute(_ value: AnyObject, _ attribute: String, runtime: Runtime,
+                                         permittingRead: () -> Bool = { true }) -> AnyObject {
+        guard attribute == kAXWindowsAttribute as String,
+              case .elements(let windows) = decodeElementArray(value) else { return value }
+        let kept = productWindows(windows, runtime: runtime, permittingRead: permittingRead)
+        return kept.count == windows.count ? value : kept as NSArray
+    }
+
+    static func windowRoleReadsAsHelpTag(_ window: AXUIElement, runtime: Runtime) -> Bool {
+        let role: Result<String?, AXStatusError> = getAttributeResult(window, kAXRoleAttribute as String, runtime: runtime)
+        guard case .success(let value) = role else { return false }
+        return value == kAXHelpTagRole as String
+    }
+
+    private static func productWindows(_ windows: [AXUIElement], runtime: Runtime,
+                                       permittingRead: () -> Bool = { true }) -> [AXUIElement] {
+        windows.filter { !permittingRead() || !windowRoleReadsAsHelpTag($0, runtime: runtime) }
+    }
+
+    /// Qualification pairs the raw AX entries with window-server frames.
+    static func rawWindowsForQualification(_ app: AXUIElement, runtime: Runtime) -> Result<[AXUIElement]?, AXStatusError> {
+        let raw = runtime.attributeValueResult?(app, kAXWindowsAttribute as String)
+            ?? .success(runtime.attributeValue(app, kAXWindowsAttribute as String))
+        return raw.map { value in
+            guard case .elements(let windows) = decodeElementArray(value) else { return nil }
+            return windows
+        }
+    }
+
     /// Get a typed attribute value from an AX element.
     /// Returns nil on any error (element gone, attribute missing, type mismatch).
     static func getAttribute<T>(_ element: AXUIElement, _ attribute: String, runtime: Runtime = .production) -> T? {
@@ -325,7 +357,8 @@ enum AXHelpers {
            !guardian.permits(delegatingToGuardedRead: runtime.helpReadsAreGuarded) {
             return nil
         }
-        return runtime.attributeValue(element, attribute) as? T
+        guard let value = runtime.attributeValue(element, attribute) else { return nil }
+        return productAttribute(value, attribute, runtime: runtime) as? T
     }
 
     /// Get a typed attribute value without collapsing an AX read failure into `nil`.
@@ -356,10 +389,10 @@ enum AXHelpers {
             // blocking sheet on a window that has none.
             return read(element, attribute).map { value in
                 guard let value else { return nil }
-                return value as? T
+                return productAttribute(value, attribute, runtime: runtime) as? T
             }
         }
-        return .success(runtime.attributeValue(element, attribute).flatMap { $0 as? T })
+        return .success(runtime.attributeValue(element, attribute).flatMap { productAttribute($0, attribute, runtime: runtime) as? T })
     }
 
     /// Preserve each requested position and its native status. AXHelp is intentionally
@@ -403,7 +436,7 @@ enum AXHelpers {
                         return .failure(AXStatusError(raw: error.rawValue))
                     }
                 }
-                return .success(value)
+                return .success(productAttribute(value, attribute, runtime: runtime, permittingRead: permittingRead))
             }
         }
     }
@@ -431,24 +464,25 @@ enum AXHelpers {
         _ attribute: String,
         runtime: Runtime = .production
     ) -> Result<AXUIElementArrayRead, AXStatusError> {
-        let raw: Result<AnyObject?, AXStatusError>
-        if let read = runtime.attributeValueResult {
-            raw = read(element, attribute)
-        } else {
-            raw = .success(runtime.attributeValue(element, attribute))
-        }
+        let raw = runtime.attributeValueResult?(element, attribute) ?? .success(runtime.attributeValue(element, attribute))
         return raw.map { value in
-            guard let value else { return .absent }
-            guard CFGetTypeID(value) == CFArrayGetTypeID() else { return .malformed }
-            // A member that is not an AXUIElement is a malformed payload, not an
-            // element to decode (decodeChildrenArray bit-casts blindly).
-            let array = unsafeDowncast(value, to: CFArray.self)
-            for index in 0..<CFArrayGetCount(array) {
-                let item = unsafeBitCast(CFArrayGetValueAtIndex(array, index), to: CFTypeRef.self)
-                guard CFGetTypeID(item) == AXUIElementGetTypeID() else { return .malformed }
-            }
-            return .elements(decodeChildrenArray(value))
+            let decoded = decodeElementArray(value)
+            guard attribute == kAXWindowsAttribute as String, case .elements(let windows) = decoded else { return decoded }
+            return .elements(productWindows(windows, runtime: runtime))
         }
+    }
+
+    private static func decodeElementArray(_ value: AnyObject?) -> AXUIElementArrayRead {
+        guard let value else { return .absent }
+        guard CFGetTypeID(value) == CFArrayGetTypeID() else { return .malformed }
+        // A member that is not an AXUIElement is a malformed payload, not an
+        // element to decode (decodeChildrenArray bit-casts blindly).
+        let array = unsafeDowncast(value, to: CFArray.self)
+        for index in 0..<CFArrayGetCount(array) {
+            let item = unsafeBitCast(CFArrayGetValueAtIndex(array, index), to: CFTypeRef.self)
+            guard CFGetTypeID(item) == AXUIElementGetTypeID() else { return .malformed }
+        }
+        return .elements(decodeChildrenArray(value))
     }
 
     /// Set an attribute value on an AX element.

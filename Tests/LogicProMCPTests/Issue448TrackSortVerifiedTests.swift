@@ -108,7 +108,7 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         case firstPostPressWindowFailure, firstInstrumentWindowFailure, stackDuringNames, stackDuringSecondPoll, retitle, disable, replace, rename
         case missingRole, malformedRole, missingRoleAfterPress, malformedRoleAfterPress
         case recycledStack, recycledName, hiddenStack, disabledAtLookup, scrollable, competingRail, transientWindowFailure
-        case stackDuringVisibility, stackDuringSecondVisibility, documentAfterPress, duplicateAfterPress
+        case stackDuringVisibility, stackDuringSecondVisibility, documentAfterPress, windowAfterPress, duplicateAfterPress
         case recordingDuringNames
         /// After every shape check of one census, before its closing document read.
         case stackAfterCensusShapes, stackAfterSettlingShapes, reorderAfterCensusShapes
@@ -149,6 +149,8 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         drift: Drift? = nil,
         railUnreadableAfterPress: Bool = false,
         postPressOrders: [[Int]]? = nil,
+        failedPolls: Set<Int> = [],
+        failedStage: String = "AXWindows",
         windowsReadStatus: AXHelpers.AXStatusError? = nil,
         railRoleReadStatus: AXHelpers.AXStatusError? = nil,
         menuEnabledReadStatus: AXHelpers.AXStatusError? = nil,
@@ -399,10 +401,20 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                     builder.setChildren(headers[0], [disclosure])
                 }
                 if probe.pressCount > 0, CFEqual(element, app), attribute == kAXWindowsAttribute as String {
+                    probe.beginPoll()
+                    if failedStage == "AXWindows", failedPolls.contains(probe.poll) {
+                        return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                    }
                     if (drift == .firstPostPressWindowFailure || (drift == .firstInstrumentWindowFailure && probe.pressCount == 2)),
                        !probe.driftInjected {
                         probe.driftInjected = true
                         return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                    }
+                    if drift == .windowAfterPress {
+                        let other = builder.element(448_999)
+                        builder.setRole(other, "AXWindow")
+                        builder.setAttribute(other, "AXDocument", "file:///tmp/SortFixture.logicx")
+                        return .success([other] as NSArray)
                     }
                     if drift == .documentAfterPress {
                         builder.setAttribute(arrange, kAXDocumentAttribute as String, "file:///tmp/Other.logicx")
@@ -410,11 +422,14 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                     if drift == .duplicateAfterPress {
                         builder.setAttribute(headers[0], kAXTitleAttribute as String, names[1])
                     }
-                    probe.beginPoll()
                     if let postPressOrders, !postPressOrders.isEmpty {
                         let observation = min(probe.poll - 1, postPressOrders.count - 1)
                         display(postPressOrders[observation].map { headers[$0] })
                     }
+                }
+                if failedPolls.contains(probe.poll), failedStage == "AXDocument",
+                   CFEqual(element, arrange), attribute == kAXDocumentAttribute as String {
+                    return .failure(.init(raw: AXError.cannotComplete.rawValue))
                 }
                 if CFEqual(element, extra), attribute == kAXRoleAttribute as String,
                    drift == .missingRole || drift == .missingRoleAfterPress {
@@ -1578,13 +1593,17 @@ struct Issue448TrackSortVerifiedTests {
     }
 
     @Test(arguments: [TrackSortAXFixture.Drift.stackDuringSecondPoll, .missingRoleAfterPress,
-                      .malformedRoleAfterPress, .stackDuringSecondVisibility, .documentAfterPress, .duplicateAfterPress])
+                      .malformedRoleAfterPress, .stackDuringSecondVisibility, .documentAfterPress, .windowAfterPress, .duplicateAfterPress])
     private func sortDiscardsInvalidatedReadback(drift: TrackSortAXFixture.Drift) throws {
         let f = TrackSortAXFixture(orderAfterPress: [1, 0, 2], drift: drift)
         let result = AccessibilityChannel.defaultSortTracks(
             params: ["criterion": "track_name", "expected_order_json": f.expectedOrderJSON],
             runtime: f.runtime)
         let body = try #require(sharedJSONObject(result.message))
+        if drift == .windowAfterPress || drift == .documentAfterPress {
+            #expect(f.actionProbe.poll == 1)
+            #expect(body["read_failure_stage"] as? String == (drift == .windowAfterPress ? "arrange_window" : "AXDocument"))
+        }
         if drift == .stackDuringSecondPoll || drift == .stackDuringSecondVisibility {
             #expect(f.actionProbe.driftInjected)
             #expect(f.actionProbe.poll == 2)
@@ -1595,6 +1614,26 @@ struct Issue448TrackSortVerifiedTests {
         #expect(body["after_order"] is NSNull)
         #expect(body["after_tracks"] is NSNull)
         #expect(body["after_track_count"] is NSNull)
+    }
+
+    @Test(arguments: ["AXWindows", "AXDocument"], [[1], [1, 2], [2], [2, 3], [1, 2, 3, 4]])
+    func sortNeedsTwoCompleteReadsAfterTheLastFailure(stage: String, failures: [Int]) throws {
+        let f = TrackSortAXFixture(orderAfterPress: [3, 2, 1, 0], names: ["003", "002", "001", "000"],
+            failedPolls: Set(failures), failedStage: stage)
+        let result = AccessibilityChannel.defaultSortTracks(
+            params: ["criterion": "track_name", "expected_order_json": f.expectedOrderJSON], runtime: f.runtime)
+        let body = try #require(sharedJSONObject(result.message))
+        let last = try #require(failures.last)
+        #expect(f.actionProbe.pressCount == 1)
+        #expect(f.actionProbe.poll == min(4, last + 2))
+        if last <= 2 {
+            #expect(body["state"] as? String == "A")
+            #expect(body["after_order"] as? [String] == ["trk_3", "trk_2", "trk_1", "trk_0"])
+        } else {
+            #expect(body["state"] as? String == "B")
+            #expect(body["after_order"] is NSNull)
+            #expect(body["read_failure_stage"] as? String == stage)
+        }
     }
 
     @Test func sortLoneFinalMatchCannotSettle() throws {
@@ -1785,7 +1824,8 @@ struct Issue448TrackSortVerifiedTests {
 
     /// Only a virtualized rail is walked page by page. Each census read first
     /// tries both scroll ends (one write of 0), then walks (a second write of 0):
-    /// census 2 is the renewal at the press, census 5 the post-press confirmation.
+    /// census 2 is the renewal at the press. Show the old order on poll 1
+    /// so census 5 still tests the deciding poll, with only one poll left.
     @Test(arguments: [OverlapCase.Phase.prePress, .postPress])
     func scrollWalkPagesMustAgreeInTheirOverlap(phase: OverlapCase.Phase) throws {
         let virtualized = true
@@ -1795,6 +1835,7 @@ struct Issue448TrackSortVerifiedTests {
             for fromRow in [0, count / 2 - page / 2, count - page] {
                 let names = (0..<count).map { "Track \($0)" }
                 let f = TrackSortAXFixture(orderAfterPress: [1, 0] + Array(2..<count), names: names,
+                    postPressOrders: [Array(0..<count), [1, 0] + Array(2..<count)],
                     pageSize: page, virtualized: virtualized, initialScroll: 0.5,
                     overlapMutation: .init(kind: kind, walk: phase == .prePress ? 4 : 10, fromRow: fromRow))
                 let result = AccessibilityChannel.defaultSortTracks(

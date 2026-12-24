@@ -107,32 +107,14 @@ extension AccessibilityChannel {
         }
     }
 
-    /// Status-preserving AXWindows read with element-shape validation. The
-    /// generic array helper preserves the outer CFArray shape but assumes each
-    /// member is an AXUIElement while decoding; this positive-only classifier
-    /// must reject a malformed member before attempting that cast.
+    /// Require a status-preserving reader even on injected runtimes.
     private static func projectChooserAXWindowsRead(
         _ app: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> [AXUIElement]? {
-        guard let attributeValueResult = runtime.attributeValueResult else { return nil }
-        let read: Result<AnyObject?, AXHelpers.AXStatusError> =
-            attributeValueResult(app, kAXWindowsAttribute as String)
-        guard case let .success(value?) = read,
-              CFGetTypeID(value) == CFArrayGetTypeID() else {
-            return nil
-        }
-        let array = unsafeDowncast(value, to: CFArray.self)
-        var windows: [AXUIElement] = []
-        windows.reserveCapacity(CFArrayGetCount(array))
-        for index in 0..<CFArrayGetCount(array) {
-            let item = unsafeBitCast(
-                CFArrayGetValueAtIndex(array, index),
-                to: CFTypeRef.self
-            )
-            guard CFGetTypeID(item) == AXUIElementGetTypeID() else { return nil }
-            windows.append(unsafeBitCast(item, to: AXUIElement.self))
-        }
+        guard runtime.attributeValueResult != nil,
+              case .success(.elements(let windows)) = AXHelpers.getAXUIElementArrayRead(
+                app, kAXWindowsAttribute as String, runtime: runtime) else { return nil }
         return windows
     }
 

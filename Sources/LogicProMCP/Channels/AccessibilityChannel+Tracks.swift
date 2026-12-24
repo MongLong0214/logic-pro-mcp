@@ -1460,10 +1460,7 @@ extension AccessibilityChannel {
 
     // MARK: - Verified track sort (#448)
 
-    /// How many times the post-sort arrangement is read before the loop gives up waiting for it to
-    /// move, and how long it waits before each read — including the first, which is the part #757
-    /// was about. Four reads at 75 ms is 300 ms of watching, which covered every landing observed
-    /// on an idle machine; the one drive that missed was under a full test suite.
+    /// Four complete census attempts, with a pause between them.
     private static let trackSortSettleAttempts = 4
     private static let trackSortSettlePollMicroseconds: UInt32 = 20_000
 
@@ -1517,6 +1514,7 @@ extension AccessibilityChannel {
         var beforeTracks: [TrackState]?
         var settled: (order: [String], tracks: [TrackState])?
         var ambiguousNames: [String]?
+        var afterFailure: (stage: String, status: String)?
         var actuatedMenuItem: TrackSortVerifier.ActuatedMenuItem?
         var menuPressReportedSuccess: Bool?
         // Resolve the menu before acquiring the one complete pre-sort census.
@@ -1575,7 +1573,7 @@ extension AccessibilityChannel {
             return trackSortStateC(.readbackUnavailable, criterion: criterion.rawValue,
                 reason: "before_order_unreadable", hint: "The full track order could not be verified before sorting.",
                 extras: ["next_step": gap.rawValue])
-        case .unavailable:
+        case .unavailable, .identityChanged:
             return trackSortStateC(
                 .readbackUnavailable,
                 criterion: criterion.rawValue,
@@ -1719,89 +1717,60 @@ extension AccessibilityChannel {
                     return pressSucceeded ? .actuated(observedItem) : .pressReportedFailure(observedItem)
                 },
                 after: {
-                    // #757. The previous loop took its first read with NO delay and accepted the first
-                    // pair of equal observations, so a sort landing slower than the poll had its own
-                    // PRE-sort order reported as settled. Measured live 2026-09-03: 1 of 5 drives, under
-                    // load, produced a receipt whose `after_tracks` were sorted beside an `after_order`
-                    // that was not — the two halves came from different reads.
-                    //
-                    // What makes the rule decidable is upstream: `TrackSortVerifier.execute` refuses
-                    // `beforeOrder == expectedOrder` as `alreadySortedCommandUnobservable`, so wherever
-                    // State A is reachable at all the arrangement MUST move. An observation still equal
-                    // to the before-order is therefore "has not landed", not "settled", and the loop
-                    // keeps watching. Once it differs, two consecutive equal reads settle it.
-                    //
-                    // If the budget expires with nothing having moved, the unchanged order is returned
-                    // rather than `.unavailable`: "the command produced no observable change" is an
-                    // answer, and `execute` turns it into a mismatch. Reporting it as unreadable would
-                    // claim the arrangement could not be read when it was read four times.
-                    func afterRead() -> StrictTrackSortStateRead {
-                        let sample = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead)
-                        if case .read(let read) = sample, CFEqual(read.window, beforeRead.window),
-                           read.document.utf8.elementsEqual(beforeRead.document.utf8) {
-                            let names = read.tracks.map(\.name)
-                            if Set(names).count != names.count { ambiguousNames = names }
-                        }
-                        return sample
-                    }
-                    // AX can briefly lose the window during menu dismissal. Only a
-                    // fresh pair of complete, unchanged reads may recover that case.
-                    // A failed census must never turn into a verified mutation.
-                    func confirmUnchanged() -> TrackSortVerifier.OrderRead {
-                        guard beforeRead.savedHeaders != nil else { return .unavailable }
-                        var consecutive = 0
-                        for _ in 0..<trackSortSettleAttempts {
-                            guard !Task.isCancelled, !AXHelpers.requestDeadlineReached else { return .unavailable }
-                            usleep(trackSortSettlePollMicroseconds)
-                            guard case .read(let current) = afterRead() else {
-                                consecutive = 0
-                                continue
-                            }
-                            guard trackSortReadsAgree(current, beforeRead),
-                                  let order = trackSortAfterOrder(afterNames: current.tracks.map(\.name),
-                                    beforeNames: beforeRead.tracks.map(\.name), beforeReferences: beforeReferences),
-                                  order == beforeReferences else { return .unavailable }
-                            consecutive += 1
-                            if consecutive == 2 {
-                                settled = (order, current.tracks)
-                                return .read(order)
-                            }
-                        }
-                        return .unavailable
-                    }
-                    var previousOrder: [String]?
-                    var alwaysUnchanged = true
+                    // #757: an unchanged pair may precede the actual sort.
+                    // Wait the full budget for a move. A failed census breaks
+                    // continuity, so neither side of it can confirm the other.
+                    afterFailure = nil
+                    var previous: (order: [String], read: TrackSortStateRead)?
+                    let originalNames = beforeRead.tracks.map(\.name)
                     for attempt in 1...trackSortSettleAttempts {
-                        // Each census read already spans real time; wait only between
-                        // reads that have not yet seen the order land.
                         if attempt > 1 { usleep(trackSortSettlePollMicroseconds) }
-                        let sample = afterRead()
-                        // A window-list failure supplies no order. Spend the remaining
-                        // polls on fresh reads, even when the sort already landed.
-                        if attempt == 1, beforeRead.savedHeaders != nil,
-                           case .unreadable("AXWindows", _) = sample { continue }
-                        guard case .read(let read) = sample else {
-                            return alwaysUnchanged ? confirmUnchanged() : .unavailable
-                        }
-                        guard CFEqual(read.window, beforeRead.window),
-                              read.document.utf8.elementsEqual(beforeRead.document.utf8) else { return .unavailable }
-                        let names = read.tracks.map(\.name)
-                        guard let order = trackSortAfterOrder(afterNames: names, beforeNames: beforeRead.tracks.map(\.name),
-                                                             beforeReferences: beforeReferences) else {
+                        guard !Task.isCancelled, !AXHelpers.requestDeadlineReached else {
+                            afterFailure = ("settle", "interrupted")
                             return .unavailable
                         }
-                        alwaysUnchanged = alwaysUnchanged && order == beforeReferences
-                        if trackSortObservationIsSettled(current: order, previous: previousOrder, before: beforeReferences)
-                            || (attempt == trackSortSettleAttempts && alwaysUnchanged) {
-                            // The deciding read checked each shape before its last
-                            // header. Confirm it with a read that starts after it.
-                            guard case .read(let confirmation) = afterRead()
-                            else { return alwaysUnchanged ? confirmUnchanged() : .unavailable }
-                            guard trackSortReadsAgree(confirmation, read) else { return .unavailable }
+                        let prior = previous
+                        previous = nil
+                        let read: TrackSortStateRead
+                        switch strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead) {
+                        case .read(let current):
+                            read = current
+                        case .identityChanged(let stage):
+                            afterFailure = (stage, "changed")
+                            return .unavailable
+                        case .expandedStack, .collapsedStack:
+                            afterFailure = ("track_stack", "not_flat")
+                            return .unavailable
+                        case .unreadable(let stage, let status):
+                            afterFailure = (stage, status)
+                            continue
+                        case .stackStateUnreadable:
+                            afterFailure = ("track_stack", "unreadable")
+                            continue
+                        case .populationGap(let gap):
+                            afterFailure = ("track_population", gap.rawValue)
+                            continue
+                        case .unavailable:
+                            afterFailure = ("track_census", "unavailable")
+                            continue
+                        }
+                        let names = read.tracks.map(\.name)
+                        guard let order = trackSortAfterOrder(afterNames: names, beforeNames: originalNames,
+                                                             beforeReferences: beforeReferences) else {
+                            afterFailure = ("track_identity", "names_changed")
+                            if Set(names).count != names.count {
+                                ambiguousNames = names
+                                return .unavailable
+                            }
+                            continue
+                        }
+                        if let prior, trackSortReadsAgree(prior.read, read),
+                           trackSortObservationIsSettled(current: order, previous: prior.order, before: beforeReferences)
+                            || (attempt == trackSortSettleAttempts && order == beforeReferences && prior.order == order) {
                             settled = (order, read.tracks)
                             return .read(order)
                         }
-                        previousOrder = order
+                        previous = (order, read)
                     }
                     return .unavailable
                 }
@@ -1840,6 +1809,10 @@ extension AccessibilityChannel {
             menuPressReportedSuccess: menuPressReportedSuccess
         )
         evidence["criteria_pressed"] = attempted
+        if case .uncertain(.afterOrderUnreadable) = outcome {
+            evidence["read_failure_stage"] = afterFailure?.stage ?? "order_agreement"
+            evidence["read_failure_status"] = afterFailure?.status ?? "no_consecutive_pair"
+        }
         if let ambiguousNames {
             evidence["observed_names_after"] = ambiguousNames
             evidence["identity_error"] = "duplicate_track_names"
@@ -1864,8 +1837,9 @@ extension AccessibilityChannel {
                 var matched = false
                 for _ in 0..<trackSortSettleAttempts {
                     usleep(trackSortSettlePollMicroseconds)
-                    guard case .read(let restored) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead),
-                          trackSortReadsAgree(restored, beforeRead) else {
+                    let sample = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead)
+                    if case .identityChanged = sample { break }
+                    guard case .read(let restored) = sample, trackSortReadsAgree(restored, beforeRead) else {
                         matched = false
                         continue
                     }
@@ -1900,6 +1874,7 @@ extension AccessibilityChannel {
 
     private enum StrictTrackSortStateRead {
         case read(TrackSortStateRead)
+        case identityChanged(String)
         case populationGap(SavedTrackRail.Gap)
         case unavailable
         case unreadable(stage: String, status: String)
@@ -1918,18 +1893,26 @@ extension AccessibilityChannel {
         let window: AXUIElement
         switch AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime) {
         case .found(let resolved):
+            if let original, !CFEqual(original.window, resolved) { return .identityChanged("arrange_window") }
             window = resolved
         case .absent:
-            return .unavailable
+            return original == nil ? .unavailable : .unreadable(stage: "arrange_window", status: "absent")
         case .unreadable(let stage, let status):
             return .unreadable(stage: stage, status: status)
         }
         guard case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
-              !document.isEmpty else { return .unavailable }
+              !document.isEmpty else {
+            return original == nil ? .unavailable : .unreadable(stage: "AXDocument", status: "unavailable")
+        }
+        if let original, !original.document.utf8.elementsEqual(document.utf8) { return .identityChanged("AXDocument") }
+        func failed(_ failure: TrackSortReadFailure, at stage: String) -> StrictTrackSortStateRead {
+            if original != nil, case .unavailable = failure.read { return .unreadable(stage: stage, status: "unavailable") }
+            return failure.read
+        }
         let headers: [AXUIElement]
         switch trackSortRail(in: window, runtime: runtime) {
         case .success(let read): headers = read
-        case .failure(let failure): return failure.read
+        case .failure(let failure): return failed(failure, at: "track_rail")
         }
         let names: [String]
         var savedHeaders: [AXUIElement]?
@@ -1977,7 +1960,7 @@ extension AccessibilityChannel {
                 guard observedView == true, page == nil, original?.savedHeaders == nil else { return missingOrder(observedView) }
                 switch scrolledTrackSortCensus(headers, window: window, document: document, runtime: runtime) {
                 case .success(let census): names = census
-                case .failure(let failure): return failure.read
+                case .failure(let failure): return failed(failure, at: "scroll_census")
                 }
             }
             if savedHeaders != nil {
@@ -1988,18 +1971,33 @@ extension AccessibilityChannel {
                       SavedTrackRail.holds(headers, on: rail, ax: runtime.ax),
                       AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)?.shown != false,
                       original != nil || SavedTrackRail.edited(window, runtime.ax) == false
-                else { return .unavailable }
+                else { return original == nil ? .unavailable : .unreadable(stage: "saved_track_rail", status: "unavailable") }
             }
         } else {
             let shown = AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)?.shown
             guard shown == true else { return missingOrder(shown) }
             switch scrolledTrackSortCensus(headers, window: window, document: document, runtime: runtime) {
             case .success(let census): names = census
-            case .failure(let failure): return failure.read
+            case .failure(let failure): return failed(failure, at: "scroll_census")
             }
         }
         guard case .success(.some(let current)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
-              current.utf8.elementsEqual(document.utf8) else { return .unavailable }
+              !current.isEmpty else {
+            return original == nil ? .unavailable : .unreadable(stage: "AXDocument", status: "unavailable")
+        }
+        guard current.utf8.elementsEqual(document.utf8) else {
+            return original == nil ? .unavailable : .identityChanged("AXDocument")
+        }
+        // A disclosure may appear while the last document read is in flight.
+        // Recheck the actual rows of a single-page or saved census without
+        // starting another window poll. Scrolled pages verify their own rows.
+        if original != nil, page != nil || savedHeaders != nil {
+            guard names.count == headers.count else { return .unreadable(stage: "track_count", status: "changed") }
+            for (index, header) in headers.enumerated() {
+                if let failure = sortShapeFailure(header, index: index, name: names[index], window: window,
+                                                  document: document, runtime: runtime) { return failure }
+            }
+        }
         // Type help can move focus in Logic. The receipt only needs identity and shape.
         let tracks = names.enumerated().map { TrackState(id: $0.offset, name: $0.element, type: .unknown, isStackHeader: false) }
         return .read(.init(window: window, document: document, tracks: tracks, savedHeaders: savedHeaders))
@@ -2022,6 +2020,16 @@ extension AccessibilityChannel {
         case .read, .unavailable: return .failure(.init(read: .unavailable))
         case .unreadable(let stage, let status): return .failure(.init(read: .unreadable(stage: stage, status: status)))
         }
+    }
+
+    private static func sortShapeFailure(_ header: AXUIElement, index: Int, name: String, window: AXUIElement,
+                                         document: String, runtime: AXLogicProElements.Runtime) -> StrictTrackSortStateRead? {
+        let stack = AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.ax)
+        guard let isStack = stack.isStackHeader else { return .stackStateUnreadable(index: index, name: name) }
+        guard isStack else { return nil }
+        guard let collapsed = stack.collapsed else { return .stackStateUnreadable(index: index, name: name) }
+        AXTrackBinding.contradictions?.record(window: window, header: header, document: document)
+        return collapsed ? .collapsedStack(index: index, name: name) : .expandedStack(index: index, name: name)
     }
 
     /// Names and flat shapes of the `visible` rows of one fully read rail page,
@@ -2049,17 +2057,8 @@ extension AccessibilityChannel {
         var page: [String] = []
         for (index, header) in headers.enumerated() where visible.contains(where: { CFEqual($0, header) }) {
             let name = names[index]
-            let stack = AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.ax)
-            guard let isStack = stack.isStackHeader else {
-                return .failure(.init(read: .stackStateUnreadable(index: index, name: name)))
-            }
-            if isStack {
-                guard let collapsed = stack.collapsed else {
-                    return .failure(.init(read: .stackStateUnreadable(index: index, name: name)))
-                }
-                AXTrackBinding.contradictions?.record(window: window, header: header, document: document)
-                return .failure(.init(read: collapsed ? .collapsedStack(index: index, name: name)
-                    : .expandedStack(index: index, name: name)))
+            if let failure = sortShapeFailure(header, index: index, name: name, window: window, document: document, runtime: runtime) {
+                return .failure(.init(read: failure))
             }
             page.append(name)
         }

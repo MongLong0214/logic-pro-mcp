@@ -132,6 +132,64 @@ struct Issue1906AutomationModeTests {
         #expect(AccessibilityChannel.PopupWatch.covers(operation))
     }
 
+    @Test(arguments: ["stack", "bounce", "normalize", "import"], ["standing", "appearing", "gone"])
+    func panelOwnershipSurvivesHelpTags(operation: String, timing: String) throws {
+        let f = Fixture(), b = f.b
+        let window = b.element(9003), tag = b.element(9401), panel = b.element(9400)
+        b.setRole(tag, "AXHelpTag")
+        b.setFrame(tag, x: 550, y: 230, width: 108, height: 18)
+        b.setAttribute(f.app, "AXWindows", timing == "appearing" ? [window] : [tag, window])
+        var next = 9410
+        func node(_ role: String, _ id: String, _ title: String? = nil) -> AXUIElement {
+            next += 1
+            let item = b.element(next)
+            b.setRole(item, role)
+            b.setAttribute(item, "AXIdentifier", id)
+            if let title { b.setAttribute(item, "AXTitle", title) }
+            b.setChildren(item, [])
+            return item
+        }
+        let kind: AccessibilityChannel.PanelWatch.Kind
+        let attached = operation == "stack" || operation == "bounce"
+        b.setRole(panel, attached ? "AXSheet" : "AXWindow")
+        switch operation {
+        case "stack":
+            kind = .stack
+            b.setAttribute(panel, "AXIdentifier", "_NS:125")
+            b.setChildren(panel, [node("AXRadioButton", "folder", AXLocalePolicy.folderStackRadio.canonical),
+                                  node("AXRadioButton", "summing", AXLocalePolicy.summingStackRadio.canonical)])
+        case "bounce":
+            kind = .bounce
+            b.setAttribute(panel, "AXIdentifier", "_NS:182")
+            b.setChildren(panel, [node("AXStaticText", "_NS:169"), node("AXPopUpButton", "_NS:126"),
+                                  node("AXCheckBox", "_NS:104"), node("AXCheckBox", "_NS:21"),
+                                  node("AXButton", "_NS:202"), node("AXButton", "_NS:195")])
+        case "normalize":
+            kind = .normalize
+            b.setAttribute(panel, "AXIdentifier", "_NS:103")
+            b.setAttribute(panel, "AXSubrole", "AXFloatingWindow")
+            b.setChildren(panel, [node("AXPopUpButton", "_NS:23"), node("AXPopUpButton", "_NS:58"),
+                                  node("AXStaticText", "_NS:111"), node("AXButton", "_NS:124")])
+        default:
+            kind = .midi("/ours.mid")
+            b.setAttribute(panel, "AXIdentifier", "open-panel")
+            b.setAttribute(panel, "AXTitle", AXLocalePolicy.midiImportPanelTitle.canonical)
+            let sheet = node("AXSheet", "GoToWindow"), field = node("AXTextField", "PathTextField")
+            b.setAttribute(field, "AXValue", "/ours.mid")
+            b.setChildren(sheet, [field])
+            b.setChildren(panel, [node("AXButton", "OKButton", AXLocalePolicy.midiImportCommitButton.canonical), sheet])
+        }
+        let watch = try #require(AccessibilityChannel.PanelWatch(owner: window, runtime: f.runtime, kind: kind))
+        if attached { b.setChildren(window, [b.element(9001), f.mixer, panel]) }
+        let windows = attached ? [window] : [window, panel]
+        b.setAttribute(f.app, "AXWindows", timing == "gone" ? windows : [tag] + windows)
+        #expect(try #require(watch.identified()) == panel)
+        b.setAttribute(f.app, "AXWindows", [tag, window])
+        b.setChildren(window, [b.element(9001), f.mixer])
+        #expect(watch.close())
+        #expect(f.cancelled == 0)
+    }
+
     @Test func cleanupNeedsEvidenceBeyondOneNewSheetAndNeverAcceptsAReplacement() throws {
         let f = Fixture(), b = f.b
         let window = b.element(9003), rail = b.element(9001), sheet = b.element(9400), other = b.element(9401)

@@ -412,14 +412,13 @@ enum QualificationUIInvariants {
         }
         var axWindows: [QualificationAXWindowFacts] = []
         var axWindowsRead = false
-        switch AXHelpers.getAttributeResult(root, kAXWindowsAttribute as String, runtime: runtime)
-            as Result<[AXUIElement]?, AXHelpers.AXStatusError> {
+        switch AXHelpers.rawWindowsForQualification(root, runtime: runtime) {
         case .success(let windows?):
             axWindowsRead = true
             axWindows = windows.map { window in
                 let title = text(window, kAXTitleAttribute as String, "window")
                 let subrole = text(window, kAXSubroleAttribute as String, "window \"\(title ?? "")\"")
-                let helpTag = AccessibilityChannel.windowRoleReadsAsHelpTag(window, runtime: runtime)
+                let helpTag = AXHelpers.windowRoleReadsAsHelpTag(window, runtime: runtime)
                 var frame: CGRect?
                 if let origin = AXHelpers.getPosition(window, runtime: runtime),
                    let size = AXHelpers.getSize(window, runtime: runtime) {
