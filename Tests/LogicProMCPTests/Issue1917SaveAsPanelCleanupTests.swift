@@ -307,17 +307,14 @@ struct Issue1917SaveAsPanelCleanupTests {
             return true
         })
         await OperationTraceContext.$current.withValue(OperationTraceContext(deadline: .now)) {
-            #expect(AXHelpers.walkStopped)
+            #expect(!AXHelpers.walkStopped)
             let closed = await AccessibilityChannel.closeMenu(of: item, runtime: runtime)
             #expect(closed && AXHelpers.getChildren(item, runtime: runtime.ax).isEmpty)
             let dismissal = await AccessibilityChannel.closeSavePanels(runtime: fake.runtime(),
                 clock: .init(phase: "cleanup", budget: .seconds(4)))
             #expect(dismissal.confirmedGone && !fake.panelOpen)
-            #expect(AXHelpers.walkStopped)
-            AXHelpers.$cleanupDeadline.withValue(.now) {
-                #expect(AXHelpers.cleanupLimit() <= ContinuousClock.now)
-                #expect(AXHelpers.walkStopped)
-            }
+            #expect(!AXHelpers.walkStopped)
+            #expect(AXHelpers.requestDeadlineReached)
         }
     }
 

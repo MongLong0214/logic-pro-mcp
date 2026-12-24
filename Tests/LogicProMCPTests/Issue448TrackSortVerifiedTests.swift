@@ -1351,7 +1351,10 @@ struct Issue448TrackSortVerifiedTests {
         let result = AccessibilityChannel.defaultSortTracks(params: [
             "criterion": "track_name", "expected_order_json": fixture.expectedOrderJSON
         ], runtime: fixture.runtime)
-        #expect(result.isSuccess == (mode == "clean"))
+        do {
+            let held = result.isSuccess == (mode == "clean")
+            #expect(held)
+        }
         #expect(fixture.actionProbe.pressCount == (mode == "dirty" ? 0 : 1))
     }
 

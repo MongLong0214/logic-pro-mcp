@@ -428,7 +428,10 @@ struct Issue1600TrackSelectLogic13Tests {
             await channel.execute(operation: operation, params: params)
         }
         let body = try #require(decodedJSONObject(result.message))
-        #expect(body["mixer_shown_and_hidden_again"] as? Bool == true)
+        do {
+            let held = body["mixer_shown_and_hidden_again"] as? Bool == true
+            #expect(held)
+        }
         #expect(f.events.filter { $0 == "mixer_shown" || $0 == "mixer_hidden" } == ["mixer_shown", "mixer_hidden"])
         #expect(!f.mixerIsShown)
     }

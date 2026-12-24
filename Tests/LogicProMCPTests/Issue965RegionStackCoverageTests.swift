@@ -136,7 +136,10 @@ struct Issue965RegionStackCoverageTests {
         effects.navigationPerformed = true
         selection.restore(runtime: runtime, effects: &effects)
         let reading = try #require(AccessibilityChannel.regionSelectionReading(runtime: runtime))
-        #expect(reading.regions.first?.selected == true)
+        do {
+            let held = reading.regions.first?.selected == true
+            #expect(held)
+        }
         #expect(effects.changed.contains("region_selection"))
     }
 
@@ -149,7 +152,10 @@ struct Issue965RegionStackCoverageTests {
         #expect(visible.regions.isEmpty)
         let reading = try #require(AccessibilityChannel.regionSelectionReading(runtime: runtime))
         #expect(reading.regions.count == 1)
-        #expect(reading.regions.first?.selected == true)
+        do {
+            let held = reading.regions.first?.selected == true
+            #expect(held)
+        }
     }
 
     @Test(arguments: [false, true])

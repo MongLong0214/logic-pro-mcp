@@ -460,7 +460,7 @@ enum AXHelpers {
         _ value: CFTypeRef,
         runtime: Runtime = .production
     ) -> Bool {
-        guard cleanupDeadline == nil || !walkStopped, OperationTraceContext.admitPhysicalEffect() else { return false }
+        guard OperationTraceContext.admitPhysicalEffect() else { return false }
         return runtime.setAttributeValue(element, attribute, value)
     }
 
@@ -669,7 +669,7 @@ enum AXHelpers {
     /// Returns true on success.
     @discardableResult
     static func performAction(_ element: AXUIElement, _ action: String, runtime: Runtime = .production) -> Bool {
-        guard cleanupDeadline == nil || !walkStopped, OperationTraceContext.admitPhysicalEffect() else { return false }
+        guard OperationTraceContext.admitPhysicalEffect() else { return false }
         return runtime.performAction(element, action)
     }
 
@@ -682,7 +682,7 @@ enum AXHelpers {
         _ action: String,
         runtime: Runtime = .production
     ) -> Result<Void, AXActionError> {
-        guard cleanupDeadline == nil || !walkStopped, OperationTraceContext.admitPhysicalEffect() else { return .failure(.statusUnavailable) }
+        guard OperationTraceContext.admitPhysicalEffect() else { return .failure(.statusUnavailable) }
         if let perform = runtime.performActionResult {
             return perform(element, action).mapError(AXActionError.status)
         }
@@ -722,21 +722,22 @@ enum AXHelpers {
         getAttribute(element, kAXIdentifierAttribute, runtime: runtime)
     }
 
-    /// Only for undoing UI already acquired by this operation. A nested cleanup
-    /// inherits the earlier cutoff. The request, gate and effect admission stay intact.
-    @TaskLocal static var cleanupDeadline: ContinuousClock.Instant?
+    // Only pure searches opt in. A caller that owns UI must be able to find it again.
+    @TaskLocal static var searchEndsWithRequest = false
 
-    static func cleanupLimit(_ allowance: Duration = .seconds(5)) -> ContinuousClock.Instant {
-        let end = ContinuousClock.now + allowance
-        return min(cleanupDeadline ?? end, end)
+    static func deadlineSearch<T>(_ read: () throws -> T) rethrows -> T {
+        try $searchEndsWithRequest.withValue(true, operation: read)
     }
 
-    // Read the current deadline at each boundary because an operation may extend it.
-    static var walkStopped: Bool {
-        if let cleanupDeadline { return ContinuousClock.now >= cleanupDeadline }
-        if Task.isCancelled { return true }
-        guard let request = OperationTraceContext.current else { return false }
-        return request.cancellationRequested() || (request.deadline.map { ContinuousClock.now >= $0 } ?? false)
+    static var requestDeadlineReached: Bool {
+        OperationTraceContext.current?.deadline.map { ContinuousClock.now >= $0 } ?? false
+    }
+
+    static var walkStopped: Bool { searchEndsWithRequest && requestDeadlineReached }
+
+    // Cancellation belongs to the caller's pre-write decision, never to tree traversal.
+    static var controlLookupStopped: Bool {
+        requestDeadlineReached || Task.isCancelled || OperationTraceContext.current?.cancellationRequested() == true
     }
 
     /// Find a child element matching optional criteria.

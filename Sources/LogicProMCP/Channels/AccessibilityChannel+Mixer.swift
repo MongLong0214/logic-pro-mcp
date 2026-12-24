@@ -342,15 +342,15 @@ extension AccessibilityChannel {
             }
             requested = .pan(pan)
         }
-        guard !AXHelpers.walkStopped else { return trackLookupTimeout(operation) }
+        guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted(operation) }
         let runtime = runtime.stopping(when: { AXHelpers.walkStopped })
         let physical = AXMixerStripBinding.current
         var physicalIndex: Int?
         if let physical {
-            switch physical.liveIndex(runtime: runtime) {
+            switch AXHelpers.deadlineSearch({ physical.liveIndex(runtime: runtime) }) {
             case .index(let current): physicalIndex = current
             case .refused(let check, let observed):
-                guard !AXHelpers.walkStopped else { return trackLookupTimeout(operation) }
+                guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted(operation) }
                 return .error(HonestContract.encodeStateC(error: .staleTargetReference,
                     hint: "Logic's Mixer no longer shows the strip this reference was read from; nothing was moved. "
                         + "Changing the Mixer's view or its strips makes new ones. Call refresh_cache, read "
@@ -368,9 +368,11 @@ extension AccessibilityChannel {
         let slider: AXUIElement?
         var header: AXUIElement?
         if let physical {
-            switch target {
-            case .volume: slider = AXLogicProElements.findVolumeFader(in: physical.strip, runtime: runtime.ax, requireUnique: true)
-            case .pan: slider = AXLogicProElements.findPanControl(in: physical.strip, runtime: runtime.ax, requireUnique: true)
+            slider = AXHelpers.deadlineSearch {
+                switch target {
+                case .volume: AXLogicProElements.findVolumeFader(in: physical.strip, runtime: runtime.ax, requireUnique: true)
+                case .pan: AXLogicProElements.findPanControl(in: physical.strip, runtime: runtime.ax, requireUnique: true)
+                }
             }
         } else {
             func control(in header: AXUIElement) -> AXUIElement? {
@@ -383,15 +385,15 @@ extension AccessibilityChannel {
             }
 
             var resolved: AXUIElement?
-            if let arrangeWindow = AXLogicProElements.mainWindow(runtime: runtime) {
-                headerReadForDiagnostics = AXTrackHeaderRailCache.shared.headers(
-                    in: arrangeWindow, runtime: runtime
-                )
+            if let arrangeWindow = AXHelpers.deadlineSearch({ AXLogicProElements.mainWindow(runtime: runtime) }) {
+                headerReadForDiagnostics = AXHelpers.deadlineSearch {
+                    AXTrackHeaderRailCache.shared.headers(in: arrangeWindow, runtime: runtime)
+                }
                 if case .read(let headers) = headerReadForDiagnostics,
                    index >= 0, index < headers.count {
                     header = headers[index]
-                    resolved = control(in: headers[index])
-                    if resolved == nil, !AXHelpers.walkStopped,
+                    resolved = AXHelpers.deadlineSearch { control(in: headers[index]) }
+                    if resolved == nil, !AXHelpers.controlLookupStopped,
                        AXHelpers.performAction(
                         arrangeWindow, kAXRaiseAction as String, runtime: runtime.ax
                        ) {
@@ -407,14 +409,14 @@ extension AccessibilityChannel {
                         if case .read(let refreshedHeaders) = headerReadForDiagnostics,
                            index < refreshedHeaders.count {
                             header = refreshedHeaders[index]
-                            resolved = control(in: refreshedHeaders[index])
+                            resolved = AXHelpers.deadlineSearch { control(in: refreshedHeaders[index]) }
                         }
                     }
                 }
             }
             slider = resolved
         }
-        guard !AXHelpers.walkStopped else { return trackLookupTimeout(operation) }
+        guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted(operation) }
         guard let slider else {
             if physical != nil {
                 return .error(HonestContract.encodeStateC(error: .elementNotFound,
@@ -461,10 +463,10 @@ extension AccessibilityChannel {
                     stepBeforeHeader = "no_header_at_index"
                 }
             }
-            let sliderCount = headerAtIndex.map {
-                AXHelpers.findAllDescendants(of: $0, role: kAXSliderRole, maxDepth: 4, runtime: runtime.ax).count
+            let sliderCount = headerAtIndex.map { header in
+                AXHelpers.deadlineSearch { AXHelpers.findAllDescendants(of: header, role: kAXSliderRole, maxDepth: 4, runtime: runtime.ax).count }
             }
-            guard !AXHelpers.walkStopped else { return trackLookupTimeout(operation) }
+            guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted(operation) }
             let resolvedStep = stepBeforeHeader ?? ((sliderCount ?? 0) == 0
                 ? "header_has_no_slider_within_depth_4"
                 : "sliders_present_but_none_selected")
@@ -497,14 +499,14 @@ extension AccessibilityChannel {
             header.flatMap { try? AXValueExtractors.extractTrackNameResult(from: $0, runtime: runtime.ax).get() }
         }
         let nameBefore = name()
-        guard !AXHelpers.walkStopped else { return trackLookupTimeout(operation) }
+        guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted(operation) }
         func isCurrent() -> Bool {
-            guard let physical else { return name() == nameBefore && !AXHelpers.walkStopped }
+            guard let physical else { return name() == nameBefore && !AXHelpers.controlLookupStopped }
             // The strip can stay while Logic puts a new control in it.
             let now = target == .volume
                 ? AXLogicProElements.findVolumeFader(in: physical.strip, runtime: runtime.ax, requireUnique: true)
                 : AXLogicProElements.findPanControl(in: physical.strip, runtime: runtime.ax, requireUnique: true)
-            return physical.currentIndex(runtime: runtime) != nil && now.map { CFEqual($0, slider) } == true && !AXHelpers.walkStopped
+            return physical.currentIndex(runtime: runtime) != nil && now.map { CFEqual($0, slider) } == true && !AXHelpers.controlLookupStopped
         }
         return moveSlider(slider, to: requested, runtime: runtime.ax, isCurrent: isCurrent, extras: [
             "operation": operation,
@@ -539,8 +541,8 @@ extension AccessibilityChannel {
             "write_attempted": false,
         ]) { _, new in new }
         func refused(_ error: HonestContract.FailureError, _ hint: String) -> ChannelResult {
-            if AXHelpers.walkStopped, extras["write_attempted"] as? Bool == false,
-               let operation = identity["operation"] as? String { return trackLookupTimeout(operation) }
+            if AXHelpers.controlLookupStopped, extras["write_attempted"] as? Bool == false,
+               let operation = identity["operation"] as? String { return trackLookupInterrupted(operation) }
             return .error(HonestContract.encodeStateC(error: error, hint: hint, extras: extras))
         }
         guard let range = AXValueExtractors.extractSliderRange(slider, runtime: runtime), range.max > range.min,

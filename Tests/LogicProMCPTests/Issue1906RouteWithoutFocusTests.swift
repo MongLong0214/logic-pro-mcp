@@ -98,7 +98,10 @@ func onlyRestoredMCUSelectMayContinueToAX(restored: Bool) async {
     await router.register(MockChannel(id: .mcu, failWith: message))
     await router.register(ax)
     let result = await router.route(operation: "track.select", params: ["index": "3"])
-    #expect(result.isSuccess == restored)
+    do {
+        let held = result.isSuccess == restored
+        #expect(held)
+    }
     let calls = await ax.executedOps
     #expect(calls.count == (restored ? 1 : 0))
 }

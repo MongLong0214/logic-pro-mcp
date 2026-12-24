@@ -79,6 +79,7 @@ enum HonestContract {
     enum FailureError: String {
         /// Cooperative cancellation before an operation can publish a verified result.
         case cancelled = "cancelled"
+        case mutationGateNotOwned = "mutation_gate_not_owned"
         case axWriteFailed = "ax_write_failed"
         case elementNotFound = "element_not_found"
         case permissionDenied = "permission_denied"

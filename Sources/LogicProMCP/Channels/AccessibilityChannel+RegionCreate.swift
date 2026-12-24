@@ -101,9 +101,7 @@ extension AccessibilityChannel {
             return refused(.slotOccupied, "Bar \(startBar) of track \(track) already has the region '\(there.info.name)'.")
         }
         let headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
-        let arrange = AXLogicProElements.mainWindow(runtime: runtime)
-        guard !AXHelpers.walkStopped else { return refused(.readbackUnavailable, "Track lookup interrupted.") }
-        guard headers.indices.contains(track), let window = arrange else {
+        guard headers.indices.contains(track), let window = AXLogicProElements.mainWindow(runtime: runtime) else {
             return refused(.elementNotFound, "Track \(track) was not found in the Tracks area.")
         }
         let observedName = AXLogicProElements.trackName(at: track, runtime: runtime)
@@ -119,9 +117,7 @@ extension AccessibilityChannel {
                   AXHelpers.getDescription(lanes[track], runtime: ax)?.contains(trackName) == true else { return nil }
             return lanes[track]
         }
-        let initialLane = lane()
-        guard !AXHelpers.walkStopped else { return refused(.readbackUnavailable, "Lane lookup interrupted.") }
-        guard initialLane != nil else {
+        guard lane() != nil else {
             return refused(.elementNotFound, "The lane of track \(track) was not found.")
         }
         guard let home = playhead.position() else {
@@ -139,12 +135,6 @@ extension AccessibilityChannel {
         }
         // With a menu open the way to another position would go into it, so the playhead then stays.
         func finish(_ result: ([String: Any]) -> ChannelResult) async -> ChannelResult {
-            await AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-                await finishCleanup(result)
-            }
-        }
-
-        func finishCleanup(_ result: ([String: Any]) -> ChannelResult) async -> ChannelResult {
             let shown = home.split(separator: ".").map(String.init)
             let back = (shown + Array(repeating: "1", count: max(0, 4 - shown.count))).joined(separator: ".")
             if menuIsOpen {
@@ -161,7 +151,6 @@ extension AccessibilityChannel {
             return result(extras)
         }
         // The Tracks area can answer a selection and keep the old one, so only a selection read back counts.
-        guard !AXHelpers.walkStopped else { return refused(.readbackUnavailable, "Track read interrupted.") }
         let selection = await selectTrack(track, runtime)
         let selectionAnswer = decodedJSONObject(selection.message)
         if let hidden = selectionAnswer?["mixer_shown_and_hidden_again"] { extras["mixer_shown_and_hidden_again"] = hidden }
@@ -190,11 +179,7 @@ extension AccessibilityChannel {
             }.first
         }
         let menusBefore = openMenus()
-        let existing = createItem(in: menusBefore)
-        guard !AXHelpers.walkStopped else {
-            return await finish { _ in refused(.readbackUnavailable, "The menu inventory was interrupted.") }
-        }
-        guard existing == nil else {
+        guard createItem(in: menusBefore) == nil else {
             return await finish { _ in refused(.unsupportedState, "A track's shortcut menu is already open in Logic.") }
         }
         func newMenus() -> [AXUIElement] { openMenus().filter { menu in !menusBefore.contains { CFEqual($0, menu) } } }
@@ -215,15 +200,8 @@ extension AccessibilityChannel {
         /// Cancels the menu this request opened, on the menu, and reads for some seconds that none is open and
         /// that Logic has answered the request for it. Where none was seen yet, one can still come.
         func closeMenu(seen: Bool) async -> Bool {
-            await AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-                await closeMenuCleanup(seen: seen)
-            }
-        }
-
-        func closeMenuCleanup(seen: Bool) async -> Bool {
             var seen = seen, cancelled: [AXUIElement] = [], quiet = 0
             for _ in 1...80 {
-                guard !AXHelpers.walkStopped else { return false }
                 if let menu = newMenus().first {
                     seen = true
                     quiet = 0
@@ -231,7 +209,7 @@ extension AccessibilityChannel {
                         cancelled.append(menu)
                         _ = AXHelpers.performAction(menu, kAXCancelAction, runtime: ax)
                     }
-                } else if !AXHelpers.walkStopped, answered.isRaised {
+                } else if answered.isRaised {
                     quiet += 1
                     if quiet >= (seen ? 2 : 10) { return true }
                 }
@@ -239,12 +217,10 @@ extension AccessibilityChannel {
             }
             return false
         }
-        guard let item = createItem(in: menus), !AXHelpers.walkStopped, AXHelpers.getAttribute(item, kAXEnabledAttribute, runtime: ax) != false else {
-            let interrupted = AXHelpers.walkStopped
+        guard let item = createItem(in: menus), AXHelpers.getAttribute(item, kAXEnabledAttribute, runtime: ax) != false else {
             let shown = !menus.isEmpty
             menuIsOpen = await !closeMenu(seen: shown)
             extras["menu_closed"] = !menuIsOpen
-            if interrupted { return await finish { _ in refused(.readbackUnavailable, "Menu discovery was interrupted.") } }
             return await finish { _ in refused(.elementNotFound, (shown
                 ? "The shortcut menu of track \(track) has no Create MIDI Region. Only software instrument tracks have it."
                 : "The shortcut menu of track \(track) did not open.")

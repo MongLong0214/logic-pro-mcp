@@ -26,7 +26,15 @@ extension AccessibilityChannel {
     static let regionReadbackLimitReason = "logic_ax_viewport_only"
 
     static func defaultGetRegions(runtime: AXLogicProElements.Runtime = .production) -> ChannelResult {
-        switch enumerateRegionItems(runtime: runtime) {
+        let inventory = AXHelpers.deadlineSearch {
+            enumerateRegionItems(runtime: runtime.stopping(when: { AXHelpers.walkStopped }))
+        }
+        if AXHelpers.requestDeadlineReached {
+            return .error(HonestContract.encodeStateC(error: .operationTimeout,
+                hint: "Time ran out while reading the arrangement.",
+                extras: ["operation": "region.get_regions", "write_attempted": false]))
+        }
+        switch inventory {
         case .failure(let err):
             return .error(err.message)
         case .success(let result):
@@ -320,6 +328,7 @@ extension AccessibilityChannel {
         var genericContentGroup: AXUIElement? = nil
         var groupDescSamples: [String] = []
         for g in candidates {
+            if AXHelpers.walkStopped { break }
             let desc = AXHelpers.getDescription(g, runtime: runtime.ax) ?? ""
             if !desc.isEmpty { groupDescSamples.append(desc) }
             if isExplicitTrackContentDescription(desc) {
@@ -408,6 +417,7 @@ extension AccessibilityChannel {
         var regionItemsOutsideViewport = 0
         var layoutItemsWithUnreadableHelp = 0
         for item in items {
+            if AXHelpers.walkStopped { break }
             let helpRead: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
                 item, kAXHelpAttribute, runtime: runtime.ax
             )
@@ -660,7 +670,6 @@ extension AccessibilityChannel {
             return nil
         }
         let state = AXValueExtractors.extractTransportState(from: transport, runtime: runtime.ax)
-        guard !AXHelpers.walkStopped else { return nil }
         let head = state.position.split(separator: ".").first.map(String.init) ?? ""
         return Int(head)
     }

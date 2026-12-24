@@ -136,12 +136,6 @@ extension AccessibilityChannel {
     /// that were READ on both sides compare: a failed read is not a reading, so two failed reads
     /// are not equal focus, and a focus that could not be read before cannot be shown restored.
     static func restoreFocus(_ origin: MarkerListOrigin, runtime: AXLogicProElements.Runtime) -> Bool {
-        AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-            restoreFocusCleanup(origin, runtime: runtime)
-        }
-    }
-
-    static func restoreFocusCleanup(_ origin: MarkerListOrigin, runtime: AXLogicProElements.Runtime) -> Bool {
         guard let focusedWindow = origin.focusedWindow,
               let focusedElement = origin.focusedElement else { return false }
         func current(_ attribute: String) -> AXUIElement? {
@@ -175,26 +169,15 @@ extension AccessibilityChannel {
     ) -> ChannelResult {
         guard let origin = markerListOrigin(runtime: runtime, listWasOpen: true) else { return operation() }
         let result = operation()
-        return AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-            if restoreFocus(origin, runtime: runtime) { return annotate(result, with: ["focus_restored": true]) }
-            var facts: [String: Any] = ["focus_restored": false]
-            if let before = origin.focusedElement, isInTracksArea(before, runtime), focusTracksArea(runtime) != nil {
-                facts["focus_returned_to"] = "tracks_area"
-            }
-            return annotate(result, with: facts)
+        if restoreFocus(origin, runtime: runtime) { return annotate(result, with: ["focus_restored": true]) }
+        var facts: [String: Any] = ["focus_restored": false]
+        if let before = origin.focusedElement, isInTracksArea(before, runtime), focusTracksArea(runtime) != nil {
+            facts["focus_returned_to"] = "tracks_area"
         }
+        return annotate(result, with: facts)
     }
 
     static func restoreMarkerListOrigin(
-        _ opened: OpenedMarkerList,
-        runtime: AXLogicProElements.Runtime
-    ) async -> MarkerListRestoration {
-        await AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-            await restoreMarkerListOriginCleanup(opened, runtime: runtime)
-        }
-    }
-
-    static func restoreMarkerListOriginCleanup(
         _ opened: OpenedMarkerList,
         runtime: AXLogicProElements.Runtime
     ) async -> MarkerListRestoration {

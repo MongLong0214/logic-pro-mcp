@@ -68,7 +68,7 @@ struct ExportPanel: @unchecked Sendable {
             beside = AccessibilityChannel.readDialogs(beside: [window], runtime: runtime)?.beside
             return beside != nil
         }
-        guard !AXHelpers.walkStopped, let beside else {
+        guard let beside else {
             throw Refusal(stage: "dialogs_unreadable", hint: "Whether another dialog is open in Logic could not be read.")
         }
         guard beside.isEmpty, isOurs(window) else {
@@ -145,10 +145,8 @@ struct ExportPanel: @unchecked Sendable {
             func isOpen() -> Bool { AXHelpers.getAttribute(menu, kAXSelectedAttribute as String, runtime: runtime.ax) == true }
             AXHelpers.performAction(menu, kAXPressAction as String, runtime: runtime.ax)
             _ = wait(3) { isOpen() && isOn() }
-            AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-                if let list = children(menu).first(where: { role($0) == kAXMenuRole as String }) {
-                    AXHelpers.performAction(list, kAXCancelAction as String, runtime: runtime.ax)
-                }
+            if let list = children(menu).first(where: { role($0) == kAXMenuRole as String }) {
+                AXHelpers.performAction(list, kAXCancelAction as String, runtime: runtime.ax)
             }
             guard wait(3, { !isOpen() }) else {
                 throw Refusal(stage: "menu_stays_open", hint: "Logic's File menu did not close.")
@@ -273,7 +271,6 @@ struct ExportPanel: @unchecked Sendable {
             let chosen: [AXUIElement]? = AXHelpers.getAttribute(list, kAXSelectedChildrenAttribute as String, runtime: runtime.ax)
             return chosen.flatMap { $0.isEmpty ? nil : $0.flatMap(paths) }
         }.last
-        guard !AXHelpers.walkStopped else { return false }
         if let selected, selected.count == 1, Self.isSame(selected[0], folder) { return true }
         // A folder of many files answers slowly; its innermost column comes last.
         let end = now() + 10
@@ -305,29 +302,26 @@ struct ExportPanel: @unchecked Sendable {
 
     /// Nil once no dialog is left, else what is still open.
     private func closeOpened() -> String? {
-        AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit(.seconds(15))) {
-            for _ in 0..<4 {
-                guard let open = openDialogs() else {
-                    pause(0.5)
-                    continue
-                }
-                guard !AXHelpers.walkStopped else { break }
-                if open.isEmpty { return nil }
-                let ours = open.filter(isOurs), names = AccessibilityChannel.titles(open, runtime: runtime)
-                guard ours.count == open.count else {
-                    return ours.isEmpty ? "Logic's dialog \(names.joined(separator: ", ")) is not of this export and was left open."
-                        : AccessibilityChannel.leftSideBySide(names)
-                }
-                for window in ours {
-                    let sheet = children(window).first { role($0) == kAXSheetRole as String }
-                    if let button = sheet.flatMap(closeButton) ?? cancelButton(in: window) {
-                        AXHelpers.performAction(button, kAXPressAction as String, runtime: runtime.ax)
-                    }
-                }
-                _ = wait(3) { openDialogs()?.isEmpty == true }
+        for _ in 0..<4 {
+            guard let open = openDialogs() else {
+                pause(0.5)
+                continue
             }
-            return "A Logic panel may still be open."
+            if open.isEmpty { return nil }
+            let ours = open.filter(isOurs), names = AccessibilityChannel.titles(open, runtime: runtime)
+            guard ours.count == open.count else {
+                return ours.isEmpty ? "Logic's dialog \(names.joined(separator: ", ")) is not of this export and was left open."
+                    : AccessibilityChannel.leftSideBySide(names)
+            }
+            for window in ours {
+                let sheet = children(window).first { role($0) == kAXSheetRole as String }
+                if let button = sheet.flatMap(closeButton) ?? cancelButton(in: window) {
+                    AXHelpers.performAction(button, kAXPressAction as String, runtime: runtime.ax)
+                }
+            }
+            _ = wait(3) { openDialogs()?.isEmpty == true }
         }
+        return "A Logic panel may still be open."
     }
 
     private func closeButton(of sheet: AXUIElement) -> AXUIElement? {
@@ -393,8 +387,7 @@ struct ExportPanel: @unchecked Sendable {
     func wait(_ seconds: TimeInterval, _ isDone: () -> Bool) -> Bool {
         let end = now() + seconds
         while true {
-            guard !AXHelpers.walkStopped else { return false }
-            if isDone() { return !AXHelpers.walkStopped }
+            if isDone() { return true }
             guard now() < end else { return false }
             pause(0.05)
         }

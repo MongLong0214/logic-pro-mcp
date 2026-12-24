@@ -18,7 +18,7 @@ extension AccessibilityChannel {
     static func paneBoxes(_ pane: MainWindowPane, in window: AXUIElement? = nil, runtime: AXLogicProElements.Runtime) -> [AXUIElement]? {
         switch AXLogicProElements.controlBarResolution(in: window, runtime: runtime) {
         case .refused: return nil
-        case .absent: return AXHelpers.walkStopped ? nil : []
+        case .absent: return []
         case .found(let bar):
             var matches: [AXUIElement] = []
             for box in AXLogicProElements.controlBarCheckboxes(in: bar, runtime: runtime) {
@@ -30,7 +30,7 @@ extension AccessibilityChannel {
                 default: break
                 }
             }
-            return AXHelpers.walkStopped ? nil : matches
+            return matches
         }
     }
 
@@ -101,7 +101,6 @@ extension AccessibilityChannel {
             AXHelpers.getAttribute($0, kAXSubroleAttribute as String, runtime: runtime.ax) == "AXSegment"
                 && AXLocalePolicy.tracksAutomationButtonHelp.matches(AXHelpers.getHelp($0, runtime: runtime.ax), mode: .prefix)
         }
-        guard !AXHelpers.walkStopped else { return viewRefusal(operation, .readbackUnavailable, "Automation controls were not read") }
         guard buttons.count == 1,
               let press = Press.reach(buttons[0], to: nil, within: 3_000_000, runtime: runtime.ax, read: { isOn(buttons[0], runtime: runtime) }) else {
             return viewRefusal(operation, .elementNotFound, "the automation button of the Tracks area was not found or could not be read; nothing was pressed")
@@ -141,11 +140,7 @@ extension AccessibilityChannel {
             return viewResult(operation, before: false, target: true, after: shown(), via: "control_bar_button")
         }
         guard await waitForEffect(2, { tab() != nil }), let found = tab() else {
-            let restored = open || AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) { pressBox(false) }
-            if AXHelpers.walkStopped {
-                return .error(HonestContract.encodeStateC(error: .readbackUnavailable, hint: "Editor tab discovery was interrupted.",
-                    extras: ["operation": operation, "write_attempted": !open, "editors_restored": restored]))
-            }
+            let restored = open || pressBox(false)
             return .error(HonestContract.encodeStateC(
                 error: .unsupportedState,
                 hint: "\(operation): Logic offers this editor only for a MIDI region or an instrument track, and the present selection has none. "

@@ -233,18 +233,34 @@ actor ChannelRouter {
         midiGroupDeferred = channelStartOrder.contains(where: Self.deferredMIDIGroup.contains)
     }
 
-    static var mcuUsePermitted: Bool {
-        guard !Task.isCancelled else { return false }
-        guard let context = OperationTraceContext.current else { return true }
-        return context.mutationGateAcquired && context.ownsGate()
-            && !context.cancellationRequested()
-            && (context.deadline.map { ContinuousClock.now < $0 } ?? true)
+    private static var mcuDenial: (error: HonestContract.FailureError, hint: String)? {
+        let context = OperationTraceContext.current
+        if let deadline = context?.deadline, ContinuousClock.now >= deadline {
+            return (.operationTimeout, "The MCU request deadline expired.")
+        }
+        if Task.isCancelled || context?.cancellationRequested() == true {
+            return (.cancelled, "The MCU request was cancelled.")
+        }
+        if let context, !context.mutationGateAcquired || !context.ownsGate() {
+            return (.mutationGateNotOwned, "MCU execution requires ownership of the mutation gate.")
+        }
+        return nil
+    }
+
+    static var mcuUsePermitted: Bool { mcuDenial == nil }
+
+    private func mcuRefusal(_ operation: String) -> ChannelResult? {
+        let shutdown: (HonestContract.FailureError, String)? = stopping ? (.cancelled, "MCU shutdown") : nil
+        guard let (error, hint) = Self.mcuDenial ?? shutdown else { return nil }
+        return .error(HonestContract.encodeStateC(error: error, hint: hint,
+            extras: ["operation": operation, "write_attempted": false]))
     }
 
     /// Endpoint publication is an explicit setup side effect, or a reached MCU write rung.
     /// It is not feedback proof: callers still perform the ordinary channel readiness check.
     func startMCUForUse() async -> String? {
-        guard !stopping, Self.mcuUsePermitted else { return "MCU startup cancelled or ownership expired" }
+        guard !stopping else { return "MCU shutdown" }
+        if let denial = Self.mcuDenial { return denial.hint }
         guard mcuDeferred else { return nil }
         guard let channel = channels[.mcu] else { return "MCU channel is not registered" }
         let start: (id: UUID, task: Task<String?, Never>)
@@ -252,7 +268,7 @@ actor ChannelRouter {
             start = existing
         } else {
             let task = Task<String?, Never> {
-                guard Self.mcuUsePermitted else { return "MCU startup cancelled or ownership expired" }
+                if let denial = Self.mcuDenial { return denial.hint }
                 do {
                     try await channel.start()
                     return nil
@@ -275,7 +291,8 @@ actor ChannelRouter {
             // may retry; only this flight may clear itself, never a successor's task.
             mcuStartTask = nil
         }
-        guard !stopping, Self.mcuUsePermitted else { return "MCU startup cancelled or ownership expired" }
+        guard !stopping else { return "MCU shutdown" }
+        if let denial = Self.mcuDenial { return denial.hint }
         return failure
     }
 
@@ -401,13 +418,21 @@ actor ChannelRouter {
         debugRestriction: DebugOnlyChannel = ChannelRouter.debugOnlyChannel,
         debugPassOperations: Set<String> = ChannelRouter.debugPassOperations
     ) async -> ChannelResult {
-        guard let tableChain = Self.routingTable[operation] else {
+        guard let configuredChain = Self.routingTable[operation] else {
             return .error("Unknown operation: \(operation)")
         }
 
-        // Operations with empty chain don't need a channel.
-        if tableChain.isEmpty {
+        // MCU submission has no delivery acknowledgement. Exclude it before readiness,
+        // deferred startup and debug routing for direct writes and saga steps alike.
+        let tableChain = OperationTraceContext.isSingleStepMutation
+            ? configuredChain.filter { $0 != .mcu } : configuredChain
+        if configuredChain.isEmpty {
             return Self.emptyChainResult(operation: operation, restriction: debugRestriction)
+        }
+        guard !tableChain.isEmpty else {
+            return .error(HonestContract.encodeStateC(error: .channelsExhausted,
+                hint: "No channel with delivery acknowledgement is available.",
+                extras: ["operation": operation, "write_attempted": false]))
         }
 
         let restrictedTableChain: [ChannelID]
@@ -503,11 +528,7 @@ actor ChannelRouter {
 
             if channelID == .mcu && mcuDeferred {
                 if let failure = await startMCUForUse() {
-                    if stopping || !Self.mcuUsePermitted {
-                        return .error(HonestContract.encodeStateC(
-                            error: .cancelled, hint: failure, extras: ["operation": operation]
-                        ))
-                    }
+                    if let refusal = mcuRefusal(operation) { return refusal }
                     lastError = "Channel MCU: \(failure)"
                     continue
                 }
@@ -569,13 +590,7 @@ actor ChannelRouter {
                 continue
             }
 
-            if channelID == .mcu,
-               stopping || !Self.mcuUsePermitted {
-                return .error(HonestContract.encodeStateC(
-                    error: .cancelled, hint: "MCU execution cancelled or ownership expired",
-                    extras: ["operation": operation, "write_attempted": false]
-                ))
-            }
+            if channelID == .mcu, let refusal = mcuRefusal(operation) { return refusal }
             let result: ChannelResult
             if operationReadyChannels.contains(channelID) {
                 guard let provider = channel as? any OperationReadinessProviding else {
@@ -623,13 +638,7 @@ actor ChannelRouter {
                         extras: ["operation": operation, "write_attempted": false]
                     ))
                 }
-                if channelID == .mcu,
-                   stopping || !Self.mcuUsePermitted {
-                    return .error(HonestContract.encodeStateC(
-                        error: .cancelled, hint: "MCU execution cancelled or ownership expired",
-                        extras: ["operation": operation, "write_attempted": false]
-                    ))
-                }
+                if channelID == .mcu, let refusal = mcuRefusal(operation) { return refusal }
                 result = await channel.execute(operation: operation, params: params)
             }
             executedChannelCount += 1

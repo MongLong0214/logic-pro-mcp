@@ -10,7 +10,7 @@ extension AccessibilityChannel {
     /// A cancelled read must neither start another lookup nor publish a partial native reading.
     /// Scope this to reads: mutation recovery may still need to finish its owned cleanup.
     static func transportReadCancellation(operation: String) -> ChannelResult? {
-        guard AXHelpers.walkStopped,
+        guard Task.isCancelled,
               operation == "transport.get_state" || operation == "transport.get_tempo" else { return nil }
         return .error(HonestContract.encodeStateC(
             error: .cancelled,

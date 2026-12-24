@@ -353,8 +353,13 @@ extension OSCChannel {
             if wanted.holds(read.control, read.display) {
                 return .shown(control: read.control, display: read.display)
             }
-            // A third value can be a user's edit. Never claim it as our write for rollback.
+            // A nearby step can be Logic rounding the sent Float. Record the actual
+            // step so rollback still requires it to be held. A distant edit stays put.
             guard let (plugin, value) = previous, read.display == value.display, read.control == value.control else {
+                let roundingRange = Float(control - 0.05)...Float(control + 0.05)
+                if roundingRange.contains(Float(read.control)) {
+                    return .shown(control: read.control, display: read.display)
+                }
                 return .unknown("Logic shows \(read.display) after a silent write to \(address)")
             }
             // Sent twice and still the value from before: Logic does not take it, and nothing was changed.

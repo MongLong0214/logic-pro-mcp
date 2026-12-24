@@ -20,6 +20,7 @@ A step or row may say "answers": "B" where the command can only say that it was 
 
 A row passes when the reading by another path moved as expected, nothing else moved, the undo
 brought the first reading back, and the operation refused the wrong call without changing anything.
+A refuse.report probe requires a non-error report with those exact JSON fields.
 An unknown-key probe only reaches the parser. Its best verdict is "parser only".
 """
 from collections import Counter

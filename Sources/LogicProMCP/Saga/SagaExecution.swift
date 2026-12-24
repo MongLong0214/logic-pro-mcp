@@ -728,16 +728,24 @@ struct ProductionSagaStepExecutor: SagaStepExecutor {
         // and child traces would be uncorrelated orphans.
         let parent = OperationTraceContext.current
         let parentTraceID = parent?.traceID ?? parent?.parentTraceID
-        let child: OperationTraceContext
-        if approvedSessionRepair == nil && sendRemoval == nil && sendMode == nil && sendLevel == nil && inputBus == nil && step.operationID != .pluginsSetParamVerified && step.operationID != .pluginsSetEQBandVerified {
-            child = OperationTraceContext(parentTraceID: parentTraceID)
+        let forwardCancellation = MutationSaga.forwardCancellation
+        let cancelled: @Sendable () -> Bool = {
+            Task.isCancelled || parent?.cancellationRequested() == true || forwardCancellation?.value == true
         }
-        else {
-            child = OperationTraceContext(parentTraceID: parentTraceID,
-                mutationGateAcquired: parent?.mutationGateAcquired ?? false,
-                ownsGate: { parent?.ownsGate() ?? false }, deadline: parent?.deadline,
-                cancellationRequested: { parent?.cancellationRequested() ?? true })
+        // The saga owns the timer and gate. Never acquire a second claim or
+        // let a step take ownership of the whole saga response.
+        var admission: (@Sendable () -> Bool)?
+        if LogicProServer.singleStepMutations.contains(step.operationID) {
+            admission = {
+                guard let parent, parent.mutationGateAcquired, parent.ownsGate(), !cancelled(),
+                      let deadline = parent.deadline, ContinuousClock.now < deadline else { return false }
+                return parent.physicalEffectAdmission?() ?? true
+            }
         }
+        let child = OperationTraceContext(parentTraceID: parentTraceID,
+            mutationGateAcquired: parent?.mutationGateAcquired ?? false,
+            ownsGate: { parent?.ownsGate() ?? false }, deadline: parent?.deadline,
+            cancellationRequested: cancelled, admitPhysicalEffect: admission)
         return await OperationTraceContext.$current.withValue(child) {
             await runInChildTraceScope(step)
         }

@@ -2826,15 +2826,6 @@ extension AccessibilityChannel {
             referenceIsCurrent: @Sendable () async -> Bool,
             stoppingWhen stop: @Sendable () -> Bool
         ) async -> Bool {
-            await AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-                await restorePreparedPopulationFocusCleanup(referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop)
-            }
-        }
-
-        func restorePreparedPopulationFocusCleanup(
-            referenceIsCurrent: @Sendable () async -> Bool,
-            stoppingWhen stop: @Sendable () -> Bool
-        ) async -> Bool {
             guard effects.attempted.contains("mixer_focus_acquisition") else { return true }
             guard !stop(), await referenceIsCurrent() else {
                 effects.restoration = "not_restored"

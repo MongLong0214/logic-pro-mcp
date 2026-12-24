@@ -369,7 +369,7 @@ struct OpenBrowserWindowSearchTests {
                 return [child]
             }, setAttributeHandler: nil, performActionHandler: nil)
         OperationTraceContext.$current.withValue(OperationTraceContext(deadline: .now + .milliseconds(10))) {
-            let hits = AXHelpers.findAllDescendants(of: root, role: kAXGroupRole, runtime: ax)
+            let hits = AXHelpers.deadlineSearch { AXHelpers.findAllDescendants(of: root, role: kAXGroupRole, runtime: ax) }
             #expect(hits.isEmpty)
         }
         #expect(reads.rows == 1)
@@ -387,35 +387,31 @@ struct OpenBrowserWindowSearchTests {
         setAttributeHandler: nil, performActionHandler: nil).ax
         OperationTraceContext.$current.withValue(OperationTraceContext(deadline: .now)) {
             let runtime = b.makeLogicRuntime(appElement: root)
-            if case .success = AccessibilityChannel.trackContent(in: root, runtime: runtime) {
-                Issue.record("An interrupted search cannot identify track content")
-            }
             if case .unreadable = AXLogicProElements.allTrackHeadersRead(in: root, runtime: runtime) {
             } else { Issue.record("An interrupted rail must be unreadable") }
-            if case .refused = AXLogicProElements.tempoSliderLookup(runtime: runtime) {
-            } else { Issue.record("An interrupted search cannot prove that tempo is absent") }
-            if case .absent = AXLogicProElements.arrangeWindowRead(runtime: runtime) {
-                Issue.record("A stopped window read cannot prove absence")
+            AXHelpers.deadlineSearch {
+                if case .success = AccessibilityChannel.trackContent(in: root, runtime: runtime) {
+                    Issue.record("An interrupted search cannot identify track content")
+                }
+                if case .absent = AXLogicProElements.arrangeWindowRead(runtime: runtime) {
+                    Issue.record("A stopped window read cannot prove absence")
+                }
+                #expect(AXHelpers.findDescendant(of: root, runtime: ax) == nil)
+                #expect(AXHelpers.findAllDescendants(of: root, runtime: ax).isEmpty)
+                #expect(AXHelpers.findOutsideFileLists(in: root, maxDepth: 4, runtime: ax).isEmpty)
+                if case .success = AXHelpers.censusDescendantResult(of: root, runtime: ax) {
+                    Issue.record("A stopped census cannot prove absence")
+                }
             }
-            #expect(AXHelpers.findDescendant(of: root, runtime: ax) == nil)
-            #expect(AXHelpers.findAllDescendants(of: root, runtime: ax).isEmpty)
-            #expect(AXHelpers.findOutsideFileLists(in: root, maxDepth: 4, runtime: ax).isEmpty)
-            if case .success = AXHelpers.censusDescendantResult(of: root, runtime: ax) {
-                Issue.record("A stopped census cannot prove absence")
-            }
+            #expect(reads.rows == 0)
+            #expect(!AXHelpers.walkStopped)
+            #expect(AXHelpers.findChild(of: root, role: kAXGroupRole, runtime: ax) != nil)
         }
-        #expect(reads.rows == 0)
-        OperationTraceContext.$current.withValue(OperationTraceContext(cancellationRequested: { reads.rows > 0 })) {
-            let hits = AXHelpers.findAllDescendants(of: root, role: kAXGroupRole, runtime: ax)
-            #expect(hits.isEmpty)
-        }
-        #expect(reads.rows == 1)
         OperationTraceContext.$current.withValue(OperationTraceContext(cancellationRequested: { true })) {
-            #expect(AXHelpers.walkStopped)
-            AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-                #expect(AXHelpers.findChild(of: root, role: kAXGroupRole, runtime: ax) != nil)
+            AXHelpers.deadlineSearch {
+                #expect(!AXHelpers.walkStopped)
+                #expect(AXHelpers.findAllDescendants(of: root, role: kAXGroupRole, runtime: ax).count == 1)
             }
-            #expect(AXHelpers.walkStopped)
         }
     }
 

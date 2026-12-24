@@ -83,12 +83,12 @@ enum TargetRefResolver {
         ) {
             return .failure(projectFailure)
         }
+        let controlLookup = ["track.rename", "track.select", "track.set_mute", "track.set_solo",
+                             "track.set_arm", "track.arm_only", "mixer.set_pan", "mixer.set_volume"].contains(operation)
         if params["target_ref"] != nil {
             let outcome = await resolveReference()
-            // Live identity and physical custody both walk the Arrange rail before routing.
-            if AXHelpers.walkStopped, ["track.rename", "track.select", "track.set_mute", "track.set_solo",
-                                       "track.set_arm", "track.arm_only", "mixer.set_pan", "mixer.set_volume"].contains(operation) {
-                return .failure(toolTextResult(AccessibilityChannel.trackLookupTimeout(operation)))
+            if controlLookup, AXHelpers.controlLookupStopped {
+                return .failure(toolTextResult(AccessibilityChannel.trackLookupInterrupted(operation)))
             }
             return outcome
         }
@@ -218,13 +218,11 @@ enum TargetRefResolver {
             // over that possibly-stale cache before the write target is returned.
             // No-op when both live-track probes are nil (plugin / resolver-unit path) —
             // the explicit-index and flag-off paths never reach here at all.
-            if let liveIdentityFailure = liveTrackIdentityGuard(
-                binding: binding,
-                rawReference: rawReference,
-                operation: operation,
-                liveTrackName: liveTrackName,
-                liveTrackNames: liveTrackNames
-            ) {
+            let liveIdentityFailure = AXHelpers.$searchEndsWithRequest.withValue(controlLookup) {
+                liveTrackIdentityGuard(binding: binding, rawReference: rawReference, operation: operation,
+                                       liveTrackName: liveTrackName, liveTrackNames: liveTrackNames)
+            }
+            if let liveIdentityFailure {
                 return .failure(liveIdentityFailure)
             }
             if let physical = binding.physicalTrack,
