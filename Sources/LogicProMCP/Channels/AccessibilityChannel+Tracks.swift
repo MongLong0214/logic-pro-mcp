@@ -1516,6 +1516,7 @@ extension AccessibilityChannel {
 
         var beforeTracks: [TrackState]?
         var settled: (order: [String], tracks: [TrackState])?
+        var ambiguousNames: [String]?
         var actuatedMenuItem: TrackSortVerifier.ActuatedMenuItem?
         var menuPressReportedSuccess: Bool?
         // Resolve the menu before acquiring the one complete pre-sort census.
@@ -1635,7 +1636,7 @@ extension AccessibilityChannel {
                     criterion: criterion.rawValue,
                     reason: "duplicate_name_reference_identity_unprovable",
                     hint: "sort_verified terminated before the menu action because duplicate track names have no issued per-track identity beyond index and name.",
-                    extras: ["ambiguous_track_refs": references]
+                    extras: ["ambiguous_track_refs": references, "observed_names_before": beforeRead.tracks.map(\.name)]
                 )
             case .matched:
                 preconditionFailure("The matched case is handled by the guard")
@@ -1697,7 +1698,7 @@ extension AccessibilityChannel {
                     // The census was decided before the menu reads. Renew it at the
                     // press so a structural change during that census cannot pass.
                     guard case .read(let renewed) = strictTrackSortStateRead(runtime: runtime, afterPress: actuatedMenuItem == nil ? nil : beforeRead),
-                          trackSortReadsAgree(renewed, beforeRead) else {
+                          trackSortReadsAgree(renewed, beforeRead, requireSameHeaders: actuatedMenuItem == nil) else {
                         return .menuReadFailed(stage: "track_census_renewal", status: "changed")
                     }
                     guard !Task.isCancelled else { return .cancelled }
@@ -1734,6 +1735,15 @@ extension AccessibilityChannel {
                     // rather than `.unavailable`: "the command produced no observable change" is an
                     // answer, and `execute` turns it into a mismatch. Reporting it as unreadable would
                     // claim the arrangement could not be read when it was read four times.
+                    func afterRead() -> StrictTrackSortStateRead {
+                        let sample = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead)
+                        if case .read(let read) = sample, CFEqual(read.window, beforeRead.window),
+                           read.document.utf8.elementsEqual(beforeRead.document.utf8) {
+                            let names = read.tracks.map(\.name)
+                            if Set(names).count != names.count { ambiguousNames = names }
+                        }
+                        return sample
+                    }
                     // AX can briefly lose the window during menu dismissal. Only a
                     // fresh pair of complete, unchanged reads may recover that case.
                     // A failed census must never turn into a verified mutation.
@@ -1743,7 +1753,7 @@ extension AccessibilityChannel {
                         for _ in 0..<trackSortSettleAttempts {
                             guard !Task.isCancelled, !AXHelpers.requestDeadlineReached else { return .unavailable }
                             usleep(trackSortSettlePollMicroseconds)
-                            guard case .read(let current) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead) else {
+                            guard case .read(let current) = afterRead() else {
                                 consecutive = 0
                                 continue
                             }
@@ -1765,21 +1775,27 @@ extension AccessibilityChannel {
                         // Each census read already spans real time; wait only between
                         // reads that have not yet seen the order land.
                         if attempt > 1 { usleep(trackSortSettlePollMicroseconds) }
-                        guard case .read(let read) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead)
-                        else { return alwaysUnchanged ? confirmUnchanged() : .unavailable }
+                        let sample = afterRead()
+                        // A window-list failure supplies no order. Spend the remaining
+                        // polls on fresh reads, even when the sort already landed.
+                        if attempt == 1, beforeRead.savedHeaders != nil,
+                           case .unreadable("AXWindows", _) = sample { continue }
+                        guard case .read(let read) = sample else {
+                            return alwaysUnchanged ? confirmUnchanged() : .unavailable
+                        }
                         guard CFEqual(read.window, beforeRead.window),
-                              read.document.utf8.elementsEqual(beforeRead.document.utf8),
-                              let order = trackSortAfterOrder(
-                                afterNames: read.tracks.map(\.name),
-                                beforeNames: beforeRead.tracks.map(\.name),
-                                beforeReferences: beforeReferences
-                              ) else { return .unavailable }
+                              read.document.utf8.elementsEqual(beforeRead.document.utf8) else { return .unavailable }
+                        let names = read.tracks.map(\.name)
+                        guard let order = trackSortAfterOrder(afterNames: names, beforeNames: beforeRead.tracks.map(\.name),
+                                                             beforeReferences: beforeReferences) else {
+                            return .unavailable
+                        }
                         alwaysUnchanged = alwaysUnchanged && order == beforeReferences
                         if trackSortObservationIsSettled(current: order, previous: previousOrder, before: beforeReferences)
                             || (attempt == trackSortSettleAttempts && alwaysUnchanged) {
                             // The deciding read checked each shape before its last
                             // header. Confirm it with a read that starts after it.
-                            guard case .read(let confirmation) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead)
+                            guard case .read(let confirmation) = afterRead()
                             else { return alwaysUnchanged ? confirmUnchanged() : .unavailable }
                             guard trackSortReadsAgree(confirmation, read) else { return .unavailable }
                             settled = (order, read.tracks)
@@ -1824,6 +1840,11 @@ extension AccessibilityChannel {
             menuPressReportedSuccess: menuPressReportedSuccess
         )
         evidence["criteria_pressed"] = attempted
+        if let ambiguousNames {
+            evidence["observed_names_after"] = ambiguousNames
+            evidence["identity_error"] = "duplicate_track_names"
+            evidence["hint"] = "Duplicate track names after sorting prevent matching each row to one original track reference."
+        }
         if criterion == .trackName, case .uncertain(.afterOrderMismatch) = outcome,
            let wrong = settled, wrong.order != beforeReferences {
             // Undo only a new, specifically named sort in this project, and
@@ -1831,8 +1852,8 @@ extension AccessibilityChannel {
             evidence["order_restored"] = false
             if let undoBefore, let title = AXLocalePolicy.sortUndoTitle(locale), title != undoBefore,
                case .read(let now) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead),
-               CFEqual(now.window, beforeRead.window), now.document == beforeRead.document,
-               now.tracks.map(\.name) == wrong.tracks.map(\.name),
+               CFEqual(now.window, beforeRead.window), now.document.utf8.elementsEqual(beforeRead.document.utf8),
+               now.tracks.elementsEqual(wrong.tracks, by: { $0.name.utf8.elementsEqual($1.name.utf8) }),
                !AXLogicProElements.dialogPresent(runtime: runtime),
                let undo = undoItem(), menuItemShownEnabled(undo, runtime: runtime) == true,
                AXHelpers.getTitle(undo, runtime: runtime.ax) == title,
@@ -1840,13 +1861,19 @@ extension AccessibilityChannel {
                ApprovedSessionRepair.current?.permitsSortLeaf() != false {
                 evidence["undo_attempted"] = true
                 _ = AXHelpers.performAction(undo, kAXPressAction as String, runtime: runtime.ax)
+                var matched = false
                 for _ in 0..<trackSortSettleAttempts {
                     usleep(trackSortSettlePollMicroseconds)
-                    if case .read(let restored) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead),
-                       trackSortReadsAgree(restored, beforeRead) {
+                    guard case .read(let restored) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead),
+                          trackSortReadsAgree(restored, beforeRead) else {
+                        matched = false
+                        continue
+                    }
+                    if matched {
                         evidence["order_restored"] = true
                         break
                     }
+                    matched = true
                 }
             }
         }
@@ -1927,16 +1954,14 @@ extension AccessibilityChannel {
                 verifyOrder: { observed, shown in
                     observedView = shown
                     guard shown != false else { return false }
-                    if let held = original?.savedHeaders, let original {
-                        // The menu can dirty the project. Verify the exact original
-                        // headers and names after the press, never the old disk order.
-                        guard held.count == headers.count, CFEqual(original.window, window),
-                              original.document.utf8.elementsEqual(document.utf8) else { return false }
-                        for (i, header) in held.enumerated() {
-                            guard let j = headers.firstIndex(where: { CFEqual($0, header) }),
-                                  observed[j].utf8.elementsEqual(original.tracks[i].name.utf8),
-                                  readTrackHideButton(header, in: window, runtime: runtime) != true else { return false }
-                        }
+                    if let original, original.savedHeaders != nil {
+                        // Logic can reuse row elements or replace the entire rail. Prove
+                        // coverage here, then join the fresh names to the original refs
+                        // in trackSortAfterOrder. A duplicate remains readable evidence.
+                        guard original.tracks.count == observed.count, CFEqual(original.window, window),
+                              original.document.utf8.elementsEqual(document.utf8),
+                              headers.allSatisfy({ readTrackHideButton($0, in: window, runtime: runtime) != true })
+                        else { return false }
                     } else {
                         if page != nil && shown == true { return true }
                         guard verifySaved, SavedTrackRail.matchesRail(headers, in: window, document: document,
@@ -2233,11 +2258,12 @@ extension AccessibilityChannel {
         return .success(census)
     }
 
-    private static func trackSortReadsAgree(_ lhs: TrackSortStateRead, _ rhs: TrackSortStateRead) -> Bool {
+    private static func trackSortReadsAgree(_ lhs: TrackSortStateRead, _ rhs: TrackSortStateRead,
+                                           requireSameHeaders: Bool = false) -> Bool {
         CFEqual(lhs.window, rhs.window) && lhs.document.utf8.elementsEqual(rhs.document.utf8)
             && lhs.tracks.count == rhs.tracks.count
             && (lhs.savedHeaders == nil) == (rhs.savedHeaders == nil)
-            && zip(lhs.savedHeaders ?? [], rhs.savedHeaders ?? []).allSatisfy { CFEqual($0, $1) }
+            && (!requireSameHeaders || zip(lhs.savedHeaders ?? [], rhs.savedHeaders ?? []).allSatisfy { CFEqual($0, $1) })
             && zip(lhs.tracks, rhs.tracks).allSatisfy { $0.name.utf8.elementsEqual($1.name.utf8) }
     }
 

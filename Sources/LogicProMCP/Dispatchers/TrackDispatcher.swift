@@ -1123,7 +1123,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             }
             let traceID = await startTraceIfEnabled(command: command)
             let contradictions = AXTrackBinding.StructuralContradictions()
-            let result = await withWriteBoundaryArmed(traceID) {
+            var result = await withWriteBoundaryArmed(traceID) {
                 await AXTrackBinding.$contradictions.withValue(contradictions) {
                     await router.route(
                         operation: "track.sort_verified",
@@ -1142,9 +1142,14 @@ struct TrackDispatcher: OperationTraceDispatching {
             // A sent press may reorder the rail even when AX reports the press
             // as failed or the following read is State B. Existing index/name
             // target bindings must never survive that possible topology change.
-            if FeatureFlags.adr002TargetRef,
-               channelResultIsVerified(result) || channelResultIsUnverified(result) {
-                await targetRegistry?.bumpTopologyGeneration()
+            if FeatureFlags.adr002TargetRef, let targetRegistry,
+               channelResultIsVerified(result) || channelResultIsUnverified(result)
+                || (decodedJSONObject(result.message)?["write_attempted"] as? Bool) == true {
+                await targetRegistry.bumpTopologyGeneration()
+                result = result.with(message: HonestContract.addExtras([
+                    "track_refs_retired": true,
+                    "reference_note": "The order lists use pre-sort references. Read logic://tracks for current references."
+                ], into: result.message))
             }
             // State B (after-order unavailable, mismatch, or already-sorted
             // no-op) is an error to callers of this verified surface. The menu
