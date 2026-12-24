@@ -84,6 +84,15 @@ enum TargetRefResolver {
             return .failure(projectFailure)
         }
         if params["target_ref"] != nil {
+            let outcome = await resolveReference()
+            // Live identity and physical custody both walk the Arrange rail before routing.
+            if AXHelpers.walkStopped, ["track.rename", "track.select", "track.set_mute", "track.set_solo",
+                                       "track.set_arm", "track.arm_only", "mixer.set_pan", "mixer.set_volume"].contains(operation) {
+                return .failure(toolTextResult(AccessibilityChannel.trackLookupTimeout(operation)))
+            }
+            return outcome
+        }
+        func resolveReference() async -> Outcome {
             let rawReference = params["target_ref"]?.stringValue?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let allowedKinds = acceptedKinds ?? [requiredKind]

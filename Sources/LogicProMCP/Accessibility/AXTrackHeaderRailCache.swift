@@ -46,16 +46,19 @@ final class AXTrackHeaderRailCache: @unchecked Sendable {
     /// Header rows of `window`, from the cached rail when every witness still matches.
     func headers(in window: AXUIElement, runtime: AXLogicProElements.Runtime) -> AXLogicProElements.TrackHeaderRead {
         lock.lock(); defer { lock.unlock() }
+        guard !AXHelpers.walkStopped else { return .unreadable }
+        let runtime = runtime.stopping(when: { AXHelpers.walkStopped })
         let outcome = validate(window: window, runtime: runtime)
+        guard !AXHelpers.walkStopped else { return .unreadable }
         lastOutcome = outcome
         if outcome == .hit, let entry { return .read(entry.rows) }
         entry = nil
         let walk = AXLogicProElements.allTrackHeadersReadWithRail(in: window, runtime: runtime)
         if case .read(let rows) = walk.read, !rows.isEmpty, let rail = walk.rail,
-           let names = Self.names(of: rows, runtime: runtime.ax) {
+           let names = Self.names(of: rows, runtime: runtime.ax), !AXHelpers.walkStopped {
             entry = Entry(window: window, rail: rail, rows: rows, names: names)
         }
-        return walk.read
+        return AXHelpers.walkStopped ? .unreadable : walk.read
     }
 
     private func validate(window: AXUIElement, runtime: AXLogicProElements.Runtime) -> Outcome {

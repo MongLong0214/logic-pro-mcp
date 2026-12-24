@@ -68,7 +68,7 @@ extension SetupDoctor {
             status: status.postEventAccess ? .pass : .fail,
             summary: status.postEventAccess
                 ? "PostEvent access for CGEvent-family operations is granted\(principalClause(status))."
-                : "PostEvent access is denied\(principalClause(status)); CGEvent-family ops (transport.stop/pause + most edit/view/track fallbacks) will fail.",
+                : "PostEvent access is denied\(principalClause(status)); synthetic keys and clicks are unavailable. Commands with an event-free route can still run.",
             evidence: principalEvidence(status, ["post_event_access": status.postEventAccess ? "granted" : "denied"]),
             remediationType: .none
         )

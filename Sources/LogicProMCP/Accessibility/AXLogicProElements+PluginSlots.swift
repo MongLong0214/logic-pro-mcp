@@ -619,7 +619,7 @@ extension AXLogicProElements {
     static func trackName(at index: Int, runtime: Runtime = .production) -> String? {
         guard let header = findTrackHeader(at: index, runtime: runtime) else { return nil }
         let track = AXValueExtractors.extractTrackState(from: header, index: index, runtime: runtime.ax)
-        guard track.liveIdentityBacked else { return nil }
+        guard !AXHelpers.walkStopped, track.liveIdentityBacked else { return nil }
         guard !track.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return track.name
     }
@@ -629,12 +629,13 @@ extension AXLogicProElements {
         guard !headers.isEmpty else { return nil }
         var names: [Int: String] = [:]
         for (index, header) in headers.enumerated() {
+            guard !AXHelpers.walkStopped else { return nil }
             guard case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(
                 from: header, runtime: runtime.ax
             ) else { return nil }
             names[index] = name
         }
-        return names
+        return AXHelpers.walkStopped ? nil : names
     }
 
     /// Indices of the Arrange track headers Logic marks selected (AX read, no focus or click).
@@ -644,12 +645,13 @@ extension AXLogicProElements {
         guard !headers.isEmpty else { return nil }
         var selected: [Int] = []
         for (index, header) in headers.enumerated() {
+            guard !AXHelpers.walkStopped else { return nil }
             guard case .success(.some(let isSelected)) = AXHelpers.getAttributeResult(header,
                     kAXSelectedAttribute as String, runtime: runtime.ax) as Result<Bool?, AXHelpers.AXStatusError>
             else { return nil }
             if isSelected { selected.append(index) }
         }
-        return selected
+        return AXHelpers.walkStopped ? nil : selected
     }
 
     /// A host-normalized title cannot authorize an editor. It can still

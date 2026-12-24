@@ -342,12 +342,15 @@ extension AccessibilityChannel {
             }
             requested = .pan(pan)
         }
+        guard !AXHelpers.walkStopped else { return trackLookupTimeout(operation) }
+        let runtime = runtime.stopping(when: { AXHelpers.walkStopped })
         let physical = AXMixerStripBinding.current
         var physicalIndex: Int?
         if let physical {
             switch physical.liveIndex(runtime: runtime) {
             case .index(let current): physicalIndex = current
             case .refused(let check, let observed):
+                guard !AXHelpers.walkStopped else { return trackLookupTimeout(operation) }
                 return .error(HonestContract.encodeStateC(error: .staleTargetReference,
                     hint: "Logic's Mixer no longer shows the strip this reference was read from; nothing was moved. "
                         + "Changing the Mixer's view or its strips makes new ones. Call refresh_cache, read "
@@ -388,7 +391,7 @@ extension AccessibilityChannel {
                    index >= 0, index < headers.count {
                     header = headers[index]
                     resolved = control(in: headers[index])
-                    if resolved == nil,
+                    if resolved == nil, !AXHelpers.walkStopped,
                        AXHelpers.performAction(
                         arrangeWindow, kAXRaiseAction as String, runtime: runtime.ax
                        ) {
@@ -411,6 +414,7 @@ extension AccessibilityChannel {
             }
             slider = resolved
         }
+        guard !AXHelpers.walkStopped else { return trackLookupTimeout(operation) }
         guard let slider else {
             if physical != nil {
                 return .error(HonestContract.encodeStateC(error: .elementNotFound,
@@ -460,12 +464,7 @@ extension AccessibilityChannel {
             let sliderCount = headerAtIndex.map {
                 AXHelpers.findAllDescendants(of: $0, role: kAXSliderRole, maxDepth: 4, runtime: runtime.ax).count
             }
-            guard !AXHelpers.walkStopped else {
-                return .error(HonestContract.encodeStateC(
-                    error: .readbackUnavailable, hint: "Track control lookup interrupted.",
-                    extras: ["operation": operation, "write_attempted": false]
-                ))
-            }
+            guard !AXHelpers.walkStopped else { return trackLookupTimeout(operation) }
             let resolvedStep = stepBeforeHeader ?? ((sliderCount ?? 0) == 0
                 ? "header_has_no_slider_within_depth_4"
                 : "sliders_present_but_none_selected")
@@ -498,13 +497,14 @@ extension AccessibilityChannel {
             header.flatMap { try? AXValueExtractors.extractTrackNameResult(from: $0, runtime: runtime.ax).get() }
         }
         let nameBefore = name()
+        guard !AXHelpers.walkStopped else { return trackLookupTimeout(operation) }
         func isCurrent() -> Bool {
-            guard let physical else { return name() == nameBefore }
+            guard let physical else { return name() == nameBefore && !AXHelpers.walkStopped }
             // The strip can stay while Logic puts a new control in it.
             let now = target == .volume
                 ? AXLogicProElements.findVolumeFader(in: physical.strip, runtime: runtime.ax, requireUnique: true)
                 : AXLogicProElements.findPanControl(in: physical.strip, runtime: runtime.ax, requireUnique: true)
-            return physical.currentIndex(runtime: runtime) != nil && now.map { CFEqual($0, slider) } == true
+            return physical.currentIndex(runtime: runtime) != nil && now.map { CFEqual($0, slider) } == true && !AXHelpers.walkStopped
         }
         return moveSlider(slider, to: requested, runtime: runtime.ax, isCurrent: isCurrent, extras: [
             "operation": operation,
@@ -539,7 +539,9 @@ extension AccessibilityChannel {
             "write_attempted": false,
         ]) { _, new in new }
         func refused(_ error: HonestContract.FailureError, _ hint: String) -> ChannelResult {
-            .error(HonestContract.encodeStateC(error: error, hint: hint, extras: extras))
+            if AXHelpers.walkStopped, extras["write_attempted"] as? Bool == false,
+               let operation = identity["operation"] as? String { return trackLookupTimeout(operation) }
+            return .error(HonestContract.encodeStateC(error: error, hint: hint, extras: extras))
         }
         guard let range = AXValueExtractors.extractSliderRange(slider, runtime: runtime), range.max > range.min,
               let raw = AXValueExtractors.extractSliderValue(slider, runtime: runtime), raw.isFinite else {

@@ -468,6 +468,8 @@ extension AXLogicProElements {
     static func getTrackHeaders(runtime: Runtime = .production) -> AXUIElement? {
         // Inside one track operation the rail found by its first walk is reused while it is proven
         // to still be the rail of the same window and document (`TrackRailSession`).
+        guard !AXHelpers.walkStopped else { return nil }
+        let runtime = runtime.stopping(when: { AXHelpers.walkStopped })
         let session = TrackRailSession.current
         if let rail = session?.provenRail(runtime: runtime) { return rail }
         guard let window = mainWindow(runtime: runtime) else { return nil }
@@ -508,12 +510,13 @@ extension AXLogicProElements {
             of: window, role: kAXTableRole, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax
         )
         for candidate in outlines + tables {
+            guard !AXHelpers.walkStopped else { return nil }
             let children = AXHelpers.getChildren(candidate, runtime: runtime.ax)
-            let hasLayoutItem = children.contains {
-                (AXHelpers.getRole($0, runtime: runtime.ax) ?? "") == (kAXLayoutItemRole as String)
-            }
-            if hasLayoutItem {
-                return candidate
+            for child in children {
+                guard !AXHelpers.walkStopped else { return nil }
+                if AXHelpers.getRole(child, runtime: runtime.ax) == kAXLayoutItemRole as String {
+                    return AXHelpers.walkStopped ? nil : candidate
+                }
             }
         }
         return nil
@@ -625,16 +628,17 @@ extension AXLogicProElements {
         guard let header = findTrackHeader(at: index, runtime: runtime),
               heldHeader.map({ CFEqual($0, header) }) ?? true else { return .failed }
         func permitted(on rail: AXUIElement? = nil) -> Bool {
+            guard !AXHelpers.walkStopped else { return false }
             if let heldHeader {
                 guard permittingWrite?() ?? true,
                       TrackRailSession.fresh({ findTrackHeader(at: index, runtime: runtime) })
                         .map({ CFEqual($0, heldHeader) }) ?? false else { return false }
             }
-            guard permittingWrite?() ?? true else { return false }
+            guard permittingWrite?() ?? true, !AXHelpers.walkStopped else { return false }
             guard let validateSelection else { return true }
             guard let current = rail ?? TrackRailSession.fresh({ getTrackHeaders(runtime: runtime) })
             else { return false }
-            return validateSelection(current, header)
+            return validateSelection(current, header) && !AXHelpers.walkStopped
         }
 
         // Step 1 (v3.0.9 primary path) — AXSelectedChildren on parent group.
@@ -1054,23 +1058,20 @@ extension AXLogicProElements {
     /// with fake AX trees that don't set explicit roles on test rows.
     static func allTrackHeaders(runtime: Runtime = .production) -> [AXUIElement] {
         guard let headers = getTrackHeaders(runtime: runtime) else { return [] }
+        guard !AXHelpers.walkStopped else { return [] }
         let directChildren = AXHelpers.getChildren(headers, runtime: runtime.ax)
-        if !directChildren.isEmpty {
-            if directChildren.contains(where: {
-                (AXHelpers.getRole($0, runtime: runtime.ax) ?? "") == (kAXLayoutItemRole as String)
-            }) {
-                return directChildren.filter {
-                    (AXHelpers.getRole($0, runtime: runtime.ax) ?? "") == (kAXLayoutItemRole as String)
-                }
+        guard !directChildren.isEmpty else {
+            return AXHelpers.findAllDescendants(of: headers, role: kAXLayoutItemRole, maxDepth: 3, runtime: runtime.ax)
+        }
+        var layoutItems: [AXUIElement] = []
+        for child in directChildren {
+            guard !AXHelpers.walkStopped else { return [] }
+            if AXHelpers.getRole(child, runtime: runtime.ax) == kAXLayoutItemRole as String {
+                layoutItems.append(child)
             }
-            return directChildren
         }
-
-        let layoutItems = AXHelpers.findAllDescendants(of: headers, role: kAXLayoutItemRole, maxDepth: 3, runtime: runtime.ax)
-        if !layoutItems.isEmpty {
-            return layoutItems
-        }
-        return []
+        guard !AXHelpers.walkStopped else { return [] }
+        return layoutItems.isEmpty ? directChildren : layoutItems
     }
 
     /// The state poller only needs the exact Arrange rail that Logic exposes near the window root.
@@ -1083,12 +1084,14 @@ extension AXLogicProElements {
         maximumDepth: Int = 8,
         runtime: Runtime = .production
     ) -> TrackHeaderRead? {
-        guard !projectPickerPreventsTrackRead(window, runtime: runtime) else {
-            return .unavailable
-        }
+        guard !AXHelpers.walkStopped else { return .unreadable }
+        let picker = projectPickerPreventsTrackRead(window, runtime: runtime)
+        guard !AXHelpers.walkStopped else { return .unreadable }
+        if picker { return .unavailable }
         var pending: [(element: AXUIElement, depth: Int)] = [(window, 0)]
         var next = 0
         while next < pending.count {
+            guard !AXHelpers.walkStopped else { return .unreadable }
             let current = pending[next]
             next += 1
             let role = try? trackStringAttribute(
@@ -1106,6 +1109,7 @@ extension AXLogicProElements {
             // A text field's descendants cannot own the Arrange rail. This also keeps an editor's
             // private accessibility tree outside the poller's read-only fast path.
             if role == (kAXTextFieldRole as String) || current.depth >= maximumDepth { continue }
+            if let role, AXHelpers.contentTableRoles.contains(role) { continue }
             guard case .success(let children) = AXHelpers.childrenResult(current.element, runtime: runtime.ax)
             else { continue }
             pending.append(contentsOf: children.map { ($0, current.depth + 1) })
@@ -1124,9 +1128,9 @@ extension AXLogicProElements {
         observingExposure: AXTrackBinding.Exposure? = nil
     ) -> TrackHeaderRead {
         guard !AXHelpers.walkStopped else { return .unreadable }
-        guard !projectPickerPreventsTrackRead(window, runtime: runtime) else {
-            return .unavailable
-        }
+        let picker = projectPickerPreventsTrackRead(window, runtime: runtime)
+        guard !AXHelpers.walkStopped else { return .unreadable }
+        if picker { return .unavailable }
 
         // Preserve this shared reader's historic tolerance for an unrelated
         // subtree being mid-load. `allTrackHeadersVerifiedRead` below is the
@@ -1143,9 +1147,9 @@ extension AXLogicProElements {
         runtime: Runtime = .production
     ) -> (read: TrackHeaderRead, rail: AXUIElement?) {
         guard !AXHelpers.walkStopped else { return (.unreadable, nil) }
-        guard !projectPickerPreventsTrackRead(window, runtime: runtime) else {
-            return (.unavailable, nil)
-        }
+        let picker = projectPickerPreventsTrackRead(window, runtime: runtime)
+        guard !AXHelpers.walkStopped else { return (.unreadable, nil) }
+        if picker { return (.unavailable, nil) }
         let candidates = trackHeaderCandidates(in: window, maxDepth: 32, runtime: runtime.ax,
                                               observingExposure: nil)
         return readTrackHeaderCandidatesWithRail(candidates, runtime: runtime.ax)
@@ -1164,9 +1168,9 @@ extension AXLogicProElements {
         insideTables: Bool = false
     ) -> VerifiedTrackHeaderRead {
         guard !AXHelpers.walkStopped else { return .unreadable(stage: "track_header_search", status: "interrupted") }
-        guard !projectPickerPreventsTrackRead(window, runtime: runtime) else {
-            return .unavailable
-        }
+        let picker = projectPickerPreventsTrackRead(window, runtime: runtime)
+        guard !AXHelpers.walkStopped else { return .unreadable(stage: "track_header_search", status: "interrupted") }
+        if picker { return .unavailable }
         switch verifiedTrackHeaderCandidates(in: window, maxDepth: 32, runtime: runtime.ax,
                                              observingExposure: observingExposure,
                                              eventRows: eventRows, insideTables: insideTables) {
@@ -1176,7 +1180,9 @@ extension AXLogicProElements {
                candidates.lists.count + candidates.scrollAreas.count + candidates.groups.count != 1 {
                 return .unavailable
             }
-            switch readTrackHeaderCandidates(candidates, runtime: runtime.ax) {
+            let read = readTrackHeaderCandidates(candidates, runtime: runtime.ax)
+            guard !AXHelpers.walkStopped else { return .unreadable(stage: "track_header_rows", status: "interrupted") }
+            switch read {
             case .read(let headers):
                 return .read(headers)
             case .unavailable:
@@ -1211,6 +1217,7 @@ extension AXLogicProElements {
             return (enumerateTrackHeaderRows(in: candidate, runtime: runtime), candidate)
         }
         for candidate in candidates.outlinesAndTables {
+            guard !AXHelpers.walkStopped else { return (.unreadable, nil) }
             switch AXHelpers.childrenResult(candidate, runtime: runtime) {
             case .failure:
                 // This candidate was not established as the rail, so an
@@ -1221,6 +1228,7 @@ extension AXLogicProElements {
                 var hasLayoutItem = false
                 var childRoleUnreadable = false
                 for child in children {
+                    guard !AXHelpers.walkStopped else { return (.unreadable, nil) }
                     switch trackStringAttribute(child, kAXRoleAttribute as String, runtime: runtime) {
                     case .success(let role):
                         hasLayoutItem = hasLayoutItem || role == (kAXLayoutItemRole as String)
@@ -1237,7 +1245,7 @@ extension AXLogicProElements {
                 }
             }
         }
-        return (.unavailable, nil)
+        return (AXHelpers.walkStopped ? .unreadable : .unavailable, nil)
     }
 
     private struct TrackHeaderCandidates {
@@ -1260,6 +1268,7 @@ extension AXLogicProElements {
         runtime: AXHelpers.Runtime,
         observingExposure: AXTrackBinding.Exposure? = nil
     ) -> TrackHeaderCandidates {
+        let runtime = runtime.stopping(when: { AXHelpers.walkStopped })
         var candidates = TrackHeaderCandidates()
 
         func visit(_ element: AXUIElement, remainingDepth: Int) {
@@ -1331,6 +1340,7 @@ extension AXLogicProElements {
             }
             observingExposure?.observeChildren(element: element, children: children)
             for child in children {
+                guard !AXHelpers.walkStopped else { return }
                 visit(child, remainingDepth: remainingDepth - 1)
             }
         }
@@ -1355,6 +1365,7 @@ extension AXLogicProElements {
         eventRows: EventListReadbackCollector.CensusRows? = nil,
         insideTables: Bool = false
     ) -> TrackHeaderCandidatesRead {
+        let runtime = runtime.stopping(when: { AXHelpers.walkStopped })
         var candidates = TrackHeaderCandidates()
         var encounteredUnreadableAX = false
         var unreadableStage = "track_header_candidate"
@@ -1440,6 +1451,7 @@ extension AXLogicProElements {
             case .success(let children):
                 observingExposure?.observeChildren(element: element, children: children)
                 for (index, child) in children.enumerated() {
+                    guard !encounteredUnreadableAX, !AXHelpers.walkStopped else { return }
                     let allowed = isRow && eventRows?.permitsFailure(
                         in: element, column: index, cellCount: children.count
                     ) == true
@@ -1483,6 +1495,7 @@ extension AXLogicProElements {
         maxDepth: Int,
         runtime: AXHelpers.Runtime
     ) -> TrackDescendantsRead {
+        guard !AXHelpers.walkStopped else { return .unresolved }
         switch AXHelpers.childrenResult(element, runtime: runtime) {
         case .failure(let error):
             return trackStatusIsDefinitiveAbsence(error) ? .complete([]) : .unresolved
@@ -1511,6 +1524,7 @@ extension AXLogicProElements {
         in headers: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> TrackHeaderRead {
+        guard !AXHelpers.walkStopped else { return .unreadable }
         switch AXHelpers.childrenResult(headers, runtime: runtime) {
         case .failure:
             return .unreadable
@@ -1518,6 +1532,7 @@ extension AXLogicProElements {
             if !directChildren.isEmpty {
                 var layoutItems: [AXUIElement] = []
                 for child in directChildren {
+                    guard !AXHelpers.walkStopped else { return .unreadable }
                     switch trackStringAttribute(child, kAXRoleAttribute as String, runtime: runtime) {
                     case .success(let role):
                         if role == (kAXLayoutItemRole as String) {
@@ -1527,6 +1542,7 @@ extension AXLogicProElements {
                         return .unreadable
                     }
                 }
+                guard !AXHelpers.walkStopped else { return .unreadable }
                 return .read(layoutItems.isEmpty ? directChildren : layoutItems)
             }
 
@@ -1536,6 +1552,7 @@ extension AXLogicProElements {
             case .complete(let descendants):
                 var layoutItems: [AXUIElement] = []
                 for child in descendants {
+                    guard !AXHelpers.walkStopped else { return .unreadable }
                     switch trackStringAttribute(child, kAXRoleAttribute as String, runtime: runtime) {
                     case .success(let role):
                         if role == (kAXLayoutItemRole as String) {
@@ -1545,6 +1562,7 @@ extension AXLogicProElements {
                         return .unreadable
                     }
                 }
+                guard !AXHelpers.walkStopped else { return .unreadable }
                 return .read(layoutItems)
             }
         }
@@ -1705,7 +1723,9 @@ extension AXLogicProElements {
         guard let window = mainWindow(runtime: runtime),
               case .read(let headers) = allTrackHeadersVerifiedRead(in: window, runtime: runtime)
         else { return nil }
-        return headers.map { header in
+        var rows: [LiveArmRow] = []
+        for header in headers {
+            guard !AXHelpers.walkStopped else { return nil }
             var name: String?
             if case .success(.some(let read)) = AXValueExtractors.extractTrackNameResult(
                 from: header, runtime: runtime.ax) {
@@ -1713,8 +1733,9 @@ extension AXLogicProElements {
             }
             let armed = trackArmControl(in: header, ax: runtime.ax)
                 .flatMap { AXValueExtractors.extractButtonState($0, runtime: runtime.ax) }
-            return LiveArmRow(name: name, isArmed: armed)
+            rows.append(LiveArmRow(name: name, isArmed: armed))
         }
+        return AXHelpers.walkStopped ? nil : rows
     }
 
     /// The record-enable control inside one track header.

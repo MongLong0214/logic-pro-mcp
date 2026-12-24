@@ -10,6 +10,15 @@ import Foundation
 extension AccessibilityChannel {
     // MARK: - Tracks
 
+    // Only before a control write. A stopped verification cannot promise a safe retry.
+    static func trackLookupTimeout(_ operation: String) -> ChannelResult {
+        .error(HonestContract.encodeStateC(
+            error: .operationTimeout,
+            hint: "Time ran out before the track control could be located. Retry once Logic has settled.",
+            extras: ["operation": operation, "write_attempted": false, "safe_to_retry": true]
+        ))
+    }
+
     struct RailDocument: @unchecked Sendable {
         let window: AXUIElement
         let path: String?
@@ -24,7 +33,9 @@ extension AccessibilityChannel {
     typealias RailRead = (states: [TrackState]?, yielded: Bool, document: RailDocument?, ambiguous: Bool)
 
     static func defaultGetTracks(runtime: AXLogicProElements.Runtime = .production) -> ChannelResult {
-        guard let states = defaultGetTrackStates(runtime: runtime) else {
+        let read = defaultGetTrackStates(runtime: runtime)
+        guard !AXHelpers.walkStopped else { return trackLookupTimeout("track.get_tracks") }
+        guard let states = read else {
             return .error("Track population unavailable: the Arrange track rail could not be read.")
         }
         return encodeResult(states)
@@ -87,7 +98,7 @@ extension AccessibilityChannel {
         var states: [TrackState] = []
         states.reserveCapacity(headers.count)
         for (index, header) in headers.enumerated() {
-            if stop() { return (nil, true, nil, false) }
+            if AXHelpers.walkStopped || stop() { return (nil, true, nil, false) }
             func extract() -> TrackState? {
                 AXValueExtractors.extractTrackState(
                     from: header, index: index, runtime: runtime.ax,
@@ -124,6 +135,7 @@ extension AccessibilityChannel {
             }
             states.append(state)
         }
+        guard !AXHelpers.walkStopped else { return (nil, true, nil, false) }
         guard observingDocument, let window,
               case .found(let front) = AXLogicProElements.pollWindow(runtime: runtime),
               CFEqual(front, window),
@@ -2376,11 +2388,13 @@ extension AccessibilityChannel {
     static func defaultGetSelectedTrack(runtime: AXLogicProElements.Runtime = .production) -> ChannelResult {
         let headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
         for (index, header) in headers.enumerated() {
+            guard !AXHelpers.walkStopped else { return trackLookupTimeout("track.get_selected") }
             if AXValueExtractors.extractSelectedState(header, runtime: runtime.ax) == true {
                 let track = AXValueExtractors.extractTrackState(from: header, index: index, runtime: runtime.ax)
                 return encodeResult(track)
             }
         }
+        guard !AXHelpers.walkStopped else { return trackLookupTimeout("track.get_selected") }
         return .error("No track is currently selected")
     }
 
@@ -2411,6 +2425,7 @@ extension AccessibilityChannel {
         guard let indexStr = params["index"], let index = Int(indexStr) else {
             return .error("Missing or invalid 'index' parameter")
         }
+        guard !AXHelpers.walkStopped else { return trackLookupTimeout("track.select") }
         // Read the focus before anything else touches Logic, as the mute, solo and arm entry point
         // does. Moving the selection ends an open text editor and Logic commits its pending text.
         // Measured on Logic 13.0 (7801), ko-KR, at b024d60c: with Track > Rename Track open on
@@ -2419,13 +2434,16 @@ extension AccessibilityChannel {
         if let refusal = textEditorFocusedRefusal(runtime: runtime, operation: "track selection", sendsNoKey: true),
            !(refusal.extras["focus_guard"] as? String == kAXTextFieldRole as String
              && leaveUnchangedNameField(runtime: runtime)) {
+            guard !AXHelpers.walkStopped else { return trackLookupTimeout("track.select") }
             return .error(HonestContract.encodeStateC(
                 error: refusal.error,
                 hint: refusal.hint,
                 extras: ["requested": index].merging(refusal.extras) { _, new in new }
             ))
         }
-        guard let target = AXLogicProElements.findTrackHeader(at: index, runtime: runtime) else {
+        let target = AXLogicProElements.findTrackHeader(at: index, runtime: runtime)
+        guard !AXHelpers.walkStopped else { return trackLookupTimeout("track.select") }
+        guard let target else {
             // v3.1.0 (T3) — missing track is a hard failure; no retry will
             // help. Keep legacy error-string path for ChannelResult.error so
             // existing callers that look at .isSuccess still see a failure,
@@ -2460,6 +2478,7 @@ extension AccessibilityChannel {
             }
         }
         var outcome = select()
+        if !writeAttempted && AXHelpers.walkStopped { return trackLookupTimeout("track.select") }
         // Logic 13 moves the selection only through the Mixer. A hidden one is shown for the write and hidden again.
         var mixerHidden: Bool?
         var mixerShowError: Any?
@@ -2529,6 +2548,11 @@ extension AccessibilityChannel {
         // legacy free-form text. Existing `verified:true/false` JSON path
         // stays valid because the new envelope still contains those keys.
         let verification = await verifyTrackSelection(index: index, runtime: runtime, retained: target)
+        if AXHelpers.walkStopped {
+            guard writeAttempted else { return trackLookupTimeout("track.select") }
+            return .success(HonestContract.encodeStateB(reason: .readbackUnavailable,
+                extras: ["requested": index, "write_attempted": true, "safe_to_retry": false]))
+        }
         var base: [String: Any] = ["requested": index, "selected": index]
         if case .mixerRefused(let reason) = outcome {
             // The Logic 13 Mixer route wrote nothing: the read-back below is the selection as it was.
@@ -2598,6 +2622,12 @@ extension AccessibilityChannel {
         guard let indexStr = params["index"], let index = Int(indexStr) else {
             return .error("Missing or invalid 'index' parameter")
         }
+        let operation = switch buttonName {
+        case AXLocalePolicy.trackMuteButton.canonical: "track.set_mute"
+        case AXLocalePolicy.trackSoloButton.canonical: "track.set_solo"
+        default: "track.set_arm"
+        }
+        guard !AXHelpers.walkStopped else { return trackLookupTimeout(operation) }
         // #1906: a key-command rung activates Logic when it is not frontmost, which breaks the
         // click-free contract; every activation this toggle makes is counted so the reply says so.
         let activation = ActivationWitness()
@@ -2616,6 +2646,7 @@ extension AccessibilityChannel {
         if let refusal = textEditorFocusedRefusal(runtime: runtime),
            !(refusal.extras["focus_guard"] as? String == kAXTextFieldRole as String
              && leaveUnchangedNameField(runtime: runtime)) {
+            guard !AXHelpers.walkStopped else { return trackLookupTimeout(operation) }
             return .error(HonestContract.encodeStateC(
                 error: refusal.error,
                 hint: refusal.hint,
@@ -2632,7 +2663,9 @@ extension AccessibilityChannel {
         case AXLocalePolicy.trackRecordButton.canonical: { AXLogicProElements.findTrackArmButton(trackIndex: $0, runtime: runtime) }
         default: { _ in nil }
         }
-        guard let button = finder(index) else {
+        let found = finder(index)
+        guard !AXHelpers.walkStopped else { return trackLookupTimeout(operation) }
+        guard let button = found else {
             return .error("Cannot find \(buttonName) button on track \(index)")
         }
         let desired: Bool = (params["enabled"] ?? "true") == "true"
@@ -2665,7 +2698,9 @@ extension AccessibilityChannel {
 
         // Toggle-from-read: already at the desired state → verified no-op. No
         // rung runs, so no keyboard/coordinate event is ever fired.
-        if let current = readValue(), current == desired {
+        let initial = readValue()
+        guard !AXHelpers.walkStopped else { return trackLookupTimeout(operation) }
+        if let current = initial, current == desired {
             return .success(HonestContract.encodeStateA(extras: baseExtras.merging([
                 "observed": desired,
                 "action": "no-op"
@@ -2723,6 +2758,7 @@ extension AccessibilityChannel {
                 onKeyPosting: { lastKeyPosting = $0 }
             )
         }
+        guard !AXHelpers.walkStopped else { return trackLookupTimeout(operation) }
         var outcome = runTrackToggleLadder(
             rungs: ladder(includePress: !pressIsInert),
             desired: desired,
@@ -4438,6 +4474,7 @@ extension AccessibilityChannel {
         mouseRuntime: AXMouseHelper.Runtime = .production,
         processRuntime: ProcessUtils.Runtime = .production
     ) -> ChannelResult {
+        guard !AXHelpers.walkStopped else { return trackLookupTimeout("track.rename") }
         // #968: the exact-local adapter is additive; the legacy scalar/menu route below
         // retains its existing behavior. Never retry an attempted exact write via a menu.
         if params["expected_name"] != nil {
@@ -4475,7 +4512,9 @@ extension AccessibilityChannel {
             ))
         }
 
-        guard let renameHeader = AXLogicProElements.findTrackHeader(at: index, runtime: runtime) else {
+        let renameHeader = AXLogicProElements.findTrackHeader(at: index, runtime: runtime)
+        guard !AXHelpers.walkStopped else { return trackLookupTimeout("track.rename") }
+        guard let renameHeader else {
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
                 hint: "Track at index \(index) not found",
@@ -4485,7 +4524,9 @@ extension AccessibilityChannel {
 
         // A newly created stack may still have every member selected. Even the
         // scalar command must use the retained window and application editor.
-        guard let isParent = AXValueExtractors.extractTrackStackState(from: renameHeader, runtime: runtime.ax).isStackHeader else {
+        let stack = AXValueExtractors.extractTrackStackState(from: renameHeader, runtime: runtime.ax)
+        guard !AXHelpers.walkStopped else { return trackLookupTimeout("track.rename") }
+        guard let isParent = stack.isStackHeader else {
             return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
                 hint: "Cannot distinguish a stack parent from an ordinary track", extras: ["write_attempted": false]))
         }
@@ -4494,7 +4535,9 @@ extension AccessibilityChannel {
                                     processRuntime: processRuntime, scalarParent: renameHeader)
         }
 
-        if let currentName = observedTrackName(), currentName.utf8.elementsEqual(name.utf8) {
+        let before = observedTrackName()
+        guard !AXHelpers.walkStopped else { return trackLookupTimeout("track.rename") }
+        if let currentName = before, currentName.utf8.elementsEqual(name.utf8) {
             return .success(HonestContract.encodeStateA(
                 extras: baseExtras.merging([
                     "observed": currentName,
@@ -4510,14 +4553,23 @@ extension AccessibilityChannel {
         // row is not read as unselected, the target is selected alone before anything is written,
         // under the rule the key rungs use; when that cannot be shown, nothing is renamed.
         // All-unread is still unknown, not a reason to bypass this multi-track guard.
+        var attempted = false
+        func interrupted() -> ChannelResult {
+            guard attempted else { return trackLookupTimeout("track.rename") }
+            return .success(HonestContract.encodeStateB(reason: .readbackUnavailable,
+                extras: ["track": index, "write_attempted": true, "safe_to_retry": false]))
+        }
         let selectionStates = AXLogicProElements.allTrackHeaders(runtime: runtime)
             .map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }
+        guard !AXHelpers.walkStopped else { return interrupted() }
         let otherRowsNotUnselected = selectionStates.enumerated()
             .contains { $0.offset != index && $0.element != false }
         if otherRowsNotUnselected {
             let hasSelectionMetadata = selectionStates.contains(where: { $0 != nil })
             if hasSelectionMetadata { _ = ProcessUtils.activateLogicPro(runtime: processRuntime) }
-            guard hasSelectionMetadata, confirmExclusiveSelection(index: index, runtime: runtime) else {
+            guard hasSelectionMetadata, confirmExclusiveSelection(index: index, runtime: runtime,
+                willWrite: { attempted = true }) else {
+                guard !AXHelpers.walkStopped else { return interrupted() }
                 let states = AXLogicProElements.allTrackHeaders(runtime: runtime)
                     .map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }
                 return .error(HonestContract.encodeStateC(
@@ -4538,7 +4590,10 @@ extension AccessibilityChannel {
             }
         }
 
-        if let field = AXLogicProElements.findTrackNameField(trackIndex: index, runtime: runtime) {
+        let nameField = AXLogicProElements.findTrackNameField(trackIndex: index, runtime: runtime)
+        guard !AXHelpers.walkStopped else { return interrupted() }
+        if let field = nameField {
+            attempted = true
             AXHelpers.performAction(field, kAXPressAction, runtime: runtime.ax)
             AXHelpers.setAttribute(field, kAXValueAttribute, name as CFTypeRef, runtime: runtime.ax)
             AXHelpers.performAction(field, kAXConfirmAction, runtime: runtime.ax)
@@ -4551,6 +4606,7 @@ extension AccessibilityChannel {
         // The menu route types the name as synthetic keys. Without PostEvent macOS discards them
         // and Logic is left with an open name editor this process cannot type into or escape, so
         // the route is refused before the menu is opened.
+        guard !AXHelpers.walkStopped else { return interrupted() }
         guard mouseRuntime.canPost() else {
             return .error(HonestContract.encodeStateC(
                 error: .postEventDenied,
@@ -4578,7 +4634,8 @@ extension AccessibilityChannel {
                 extras: baseExtras.merging(["write_attempted": false, "events_posted": 0]) { _, new in new }
             ))
         }
-        guard selectTrackForRename(index: index, runtime: runtime) else {
+        guard selectTrackForRename(index: index, runtime: runtime, willWrite: { attempted = true }) else {
+            guard !AXHelpers.walkStopped else { return interrupted() }
             return .error(HonestContract.encodeStateC(
                 error: .axWriteFailed,
                 hint: "Failed to select track \(index) before rename",
@@ -4587,11 +4644,13 @@ extension AccessibilityChannel {
         }
         raiseTrackWindowForRename(index: index, runtime: runtime)
 
+        guard !AXHelpers.walkStopped else { return interrupted() }
         let click = clickTrackMenu(
             AXLocalePolicy.renameTrackMenuItem.labels,
             runtime: runtime
         )
         guard click.isSuccess else {
+            guard !AXHelpers.walkStopped else { return interrupted() }
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
                 hint: "Track > Rename Track menu item not found / not pressable",
@@ -4655,6 +4714,7 @@ extension AccessibilityChannel {
         var actualBefore: String?
         var attempted = false
         func refusal(_ hint: String) -> ChannelResult {
+            if !attempted && AXHelpers.walkStopped { return trackLookupTimeout("track.rename") }
             Log.info("Exact rename refused: \(hint)", subsystem: "ax")
             let extras: [String: Any] = [
                 "before": actualBefore as Any? ?? NSNull(),
@@ -4726,6 +4786,7 @@ extension AccessibilityChannel {
             return candidate
         }
         var field = nameField()
+        guard !AXHelpers.walkStopped else { return trackLookupTimeout("track.rename") }
         guard acquire || field != nil else { return refusal("Exact rename requires a held track name field") }
         let heldPID = acquire ? runtime.logicProPID() : nil
         let heldApp = acquire ? AXLogicProElements.appRoot(runtime: runtime) : nil
@@ -5294,7 +5355,8 @@ extension AccessibilityChannel {
 
     private static func selectTrackForRename(
         index: Int,
-        runtime: AXLogicProElements.Runtime = .production
+        runtime: AXLogicProElements.Runtime,
+        willWrite: @escaping () -> Void
     ) -> Bool {
         let initialHeaders = AXLogicProElements.allTrackHeaders(runtime: runtime)
         guard index >= 0 && index < initialHeaders.count else { return false }
@@ -5302,7 +5364,7 @@ extension AccessibilityChannel {
             return true
         }
 
-        guard AXLogicProElements.selectTrackViaAX(at: index, runtime: runtime) else {
+        guard AXLogicProElements.selectTrackViaAX(at: index, runtime: runtime, willWrite: willWrite) else {
             return false
         }
 
@@ -5356,6 +5418,7 @@ extension AccessibilityChannel {
         // read; when the caller holds the target header, the row must still be that element.
         for attempt in 0..<6 {
             let headers = TrackRailSession.fresh { AXLogicProElements.allTrackHeaders(runtime: runtime) }
+            guard !AXHelpers.walkStopped else { return .selectionMetadataUnavailable }
             guard index >= 0 && index < headers.count else {
                 return .trackDisappeared
             }
