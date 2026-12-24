@@ -9,19 +9,17 @@ An operation with a row in the recipe table that the gate cannot read itself is 
 `Scripts/livekit/recipe_runner.py`, which the same qualification runs on the same binary.
 Nothing listed here is reported as qualified.
 
-Listed operations: 124
+Listed operations: 121
 
 ## By reason
 
 | reason | count |
 |---|---|
 | `consent_probe_only` | 3 |
-| `env_precondition` | 2 |
+| `env_precondition` | 1 |
 | `needs_fixture_value_check` | 2 |
 | `readback_not_compared` | 22 |
 | `readback_not_independent` | 1 |
-| `recipe_refused` | 1 |
-| `restore_not_verified` | 1 |
 | `semantic_validator_unavailable` | 11 |
 | `unknown_param_probe_only` | 80 |
 | `unsupported_by_contract` | 1 |
@@ -33,7 +31,6 @@ Listed operations: 124
 | `system.setup_arm_key` | `consent_probe_only` | consent-first zero-write probe only (consent_required / invalid_params); the handler changes persistent Logic preferences, so qualifying it needs an owner decision (DESIGN 9) |
 | `system.setup_control_surface` | `consent_probe_only` | consent-first zero-write probe only (consent_required / invalid_params); the handler changes persistent Logic preferences, so qualifying it needs an owner decision (DESIGN 9) |
 | `system.setup_midi_key_commands` | `consent_probe_only` | consent-first zero-write probe only (consent_required / invalid_params); the handler changes persistent Logic preferences, so qualifying it needs an owner decision (DESIGN 9) |
-| `tracks.list_library` | `env_precondition` | requires an exact open Library panel with readable inventory; no fixture opens it (needs product P3) |
 | `tracks.scan_plugin_presets` | `env_precondition` | requires an open plug-in window with a Setting dropdown and has no target identity (needs product P5) |
 | `midi.read_selected_region_events` | `needs_fixture_value_check` | credit needs the fixture-bound value check: raw_rows.count == N and the Event List count text == N (measured M4: empty rows next to '0개의 이벤트'); no fixture is built yet (DESIGN 3/4) |
 | `plugins.get_inventory` | `needs_fixture_value_check` | credit needs the fixture-bound value check: the SI track's inventory is State A and complete; the response is otherwise never compared with logic://mixer, and no fixture is built yet (DESIGN 3/4) |
@@ -60,8 +57,6 @@ Listed operations: 124
 | `tracks.resolve_path` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `tracks.scan_library` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `system.health` | `readback_not_independent` | the readback is a second read of the SAME producer (logic://system/health), so equality is an echo, not an independent observation (SemanticOracleTable.bespokeOperationIDs) |
-| `edit.redo` | `recipe_refused` | Logic 13 re-mints the track_ref of a track whose rename is undone, and redo is staged by undoing a rename first (measured on the selected track in the live gate: phase_b.stage_undo_readback: track identity changed), so the cycle cannot prove it undid its own edit on the same track and withholds the history step |
-| `tracks.select` | `restore_not_verified` | on Logic 13 the rail AXSelectedChildren write is accepted with no effect (R5/M4-railwrite-S1); since #1600 select moves the selection through the main Mixer's strip only when the Mixer is in Tracks view with every type filter on and every header name equal to its strip's name field, and refuses before any write otherwise; the qualification cycle for it is not verified: the live gate on 2026-11-28 observed record status not_qualified with cycle shape verified false, so nothing is claimed |
 | `mixer.get_input_bus_verified` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); needs a fixture Aux; logic13_strip_parent_unreadable: under strip focus the passive Mixer witness cannot be built because the focused strip's AXParent reads -25212 (R4/L32-strip-pm); no new witness shape in v3.19.0 (CTO decision); with track-group focus it refuses 'no exact held selection scope', whose failing checkpoint is not yet named (D1 not built), although the Mixer route it needs does move the selection (R5/M4-write-S1-1..3) |
 | `mixer.get_output_verified` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); the product's own strip listing does supply a physical mix_ target_ref on Logic 13 (inspect_session strips: six strips, each audio strip with an observed output) and the read answered with it (current_output stereo_output), but the sweep's classifier of the listing's output label does not recognise the Korean label of the Stereo Output slot, so the gate sent no target_ref and the read refused with invalid_params; even with a target_ref the oracle's best status here is protocolSmoke |
 | `mixer.get_send_bypass_verified` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); needs an occupied send; readback_unavailable 3/3 on Logic 13 (P10); logic13_strip_parent_unreadable: under strip focus the passive Mixer witness cannot be built because the focused strip's AXParent reads -25212 (R4/L32-strip-pm); no new witness shape in v3.19.0 (CTO decision) |

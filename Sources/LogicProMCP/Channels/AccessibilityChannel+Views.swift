@@ -50,9 +50,9 @@ extension AccessibilityChannel {
         (AXHelpers.getAttribute(element, kAXValueAttribute as String, runtime: runtime.ax) as NSNumber?)?.boolValue
     }
 
-    static func toggleView(_ operation: String, runtime: AXLogicProElements.Runtime) async -> ChannelResult {
+    static func toggleView(_ operation: String, runtime: AXLogicProElements.Runtime, visible: Bool? = nil) async -> ChannelResult {
         switch operation {
-        case "view.toggle_library": return togglePane(.library, operation, runtime)
+        case "view.toggle_library": return togglePane(.library, operation, runtime, desired: visible)
         case "view.toggle_inspector": return togglePane(.inspector, operation, runtime)
         case "view.toggle_mixer": return togglePane(.mixer, operation, runtime)
         case "view.toggle_piano_roll": return await toggleEditor(AXLocalePolicy.pianoRollEditorTab, operation, runtime)
@@ -69,10 +69,10 @@ extension AccessibilityChannel {
     }
 
     private static func viewResult(
-        _ operation: String, before: Bool, target: Bool, after: Bool?, via: String, answer: String? = nil
+        _ operation: String, before: Bool, target: Bool, after: Bool?, via: String, answer: String? = nil, pressed: Bool = true
     ) -> ChannelResult {
         var extras: [String: Any] = ["operation": operation, "visible_before": before, "requested_visible": target,
-                                     "visible": after ?? NSNull(), "via": via, "write_attempted": true]
+                                     "visible": after ?? NSNull(), "via": via, "write_attempted": pressed]
         if let answer { extras["press_answer"] = answer }
         if after == target { return .success(HonestContract.encodeStateA(extras: extras)) }
         return .success(HonestContract.encodeStateB(reason: after == nil ? .readbackUnavailable : .readbackMismatch, extras: extras))
@@ -81,13 +81,13 @@ extension AccessibilityChannel {
     private static let customizedBar = "its button is not in Logic's control bar, or could not be read; nothing was pressed. "
         + "View > Customize Control Bar and Display shows it again"
 
-    private static func togglePane(_ pane: MainWindowPane, _ operation: String, _ runtime: AXLogicProElements.Runtime) -> ChannelResult {
+    private static func togglePane(_ pane: MainWindowPane, _ operation: String, _ runtime: AXLogicProElements.Runtime, desired: Bool? = nil) -> ChannelResult {
         guard let box = paneBox(pane, runtime: runtime),
-              let press = reachPane(box, to: nil, runtime: runtime) else {
+              let press = reachPane(box, to: desired, runtime: runtime) else {
             return viewRefusal(operation, .elementNotFound, customizedBar)
         }
         return viewResult(operation, before: press.before, target: press.target, after: press.after,
-                          via: "control_bar_button", answer: press.refusal)
+                          via: "control_bar_button", answer: press.refusal, pressed: press.pressed)
     }
 
     /// The automation button of the Tracks area's own toolbar. Logic gives it no name, only a help tag that ends in

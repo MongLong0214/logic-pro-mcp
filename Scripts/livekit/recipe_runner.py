@@ -1148,6 +1148,8 @@ def tone(path, *partials, steps=(1.0,)):
 
 def released(row):
     """A row the release gate leaves to this script (QualificationRecipes.gateRow says which it runs itself)."""
+    if row["op"] == "tracks.select":  # QualificationTransport's dedicated trackSelection cycle
+        return False
     own = {"regions", "region_names", "tracks", "tracks_armed", "tracks_monitoring"}
     return not (row.get("gate") is not False and row["read"] in own and row["undo"] != []
                 and set(row["expect"]) <= {"delta", "adds", "removes", "equals", "differs"})

@@ -116,7 +116,8 @@ class Recipes(unittest.TestCase):
     def test_refusal_cannot_move_selection(self):
         it = Mock(behind=False, typing=False, names={})
         it.read.return_value = it.settle.return_value = True
-        it.call.side_effect = [({}, False), ({}, True)]
+        it.recipe_call.return_value = ({}, False)
+        it.call.return_value = ({}, True)
         view = {"tracks_selected": [0]}
         it.whole.side_effect = [view] * 5 + [{"tracks_selected": [1]}, view]
         row = dict(op="project.is_running", read="logic_running", expect={"is": True},
@@ -188,7 +189,8 @@ class Recipes(unittest.TestCase):
 
     def test_the_release_run_leaves_the_gate_its_own_rows(self):
         rows = {r["op"]: r for r in R.read_table()["recipes"]}
-        self.assertFalse(R.released(rows["edit.cut"]))
+        for op in ("edit.cut", "edit.redo", "tracks.select"):
+            self.assertFalse(R.released(rows[op]), op)
         for op in ("edit.copy", "midi.send_note", "edit.undo", "tracks.stack"):
             self.assertTrue(R.released(rows[op]), op)
 

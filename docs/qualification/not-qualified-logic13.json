@@ -53,11 +53,6 @@
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture with chords on the Chord Track and an independent readback (#1588)"
     },
     {
-      "operation": "edit.redo",
-      "reason": "recipe_refused",
-      "detail": "Logic 13 re-mints the track_ref of a track whose rename is undone, and redo is staged by undoing a rename first (measured on the selected track in the live gate: phase_b.stage_undo_readback: track identity changed), so the cycle cannot prove it undid its own edit on the same track and withholds the history step"
-    },
-    {
       "operation": "edit.select_all",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a known region census and a host count of selected regions (recipe, DESIGN 6a)"
@@ -538,11 +533,6 @@
       "detail": "consent-first zero-write probe only (consent_required / invalid_params); the handler changes persistent Logic preferences, so qualifying it needs an owner decision (DESIGN 9)"
     },
     {
-      "operation": "tracks.list_library",
-      "reason": "env_precondition",
-      "detail": "requires an exact open Library panel with readable inventory; no fixture opens it (needs product P3)"
-    },
-    {
       "operation": "tracks.record_sequence",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; the fixture builder's first live call (DESIGN 3 F9); leaves a layer-101 display-mode menu unless closed; its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select"
@@ -561,11 +551,6 @@
       "operation": "tracks.scan_plugin_presets",
       "reason": "env_precondition",
       "detail": "requires an open plug-in window with a Setting dropdown and has no target identity (needs product P5)"
-    },
-    {
-      "operation": "tracks.select",
-      "reason": "restore_not_verified",
-      "detail": "on Logic 13 the rail AXSelectedChildren write is accepted with no effect (R5/M4-railwrite-S1); since #1600 select moves the selection through the main Mixer's strip only when the Mixer is in Tracks view with every type filter on and every header name equal to its strip's name field, and refuses before any write otherwise; the qualification cycle for it is not verified: the live gate on 2026-11-28 observed record status not_qualified with cycle shape verified false, so nothing is claimed"
     },
     {
       "operation": "tracks.set_automation",

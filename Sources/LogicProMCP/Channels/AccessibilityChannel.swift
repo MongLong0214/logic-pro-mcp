@@ -2218,7 +2218,8 @@ actor AccessibilityChannel: Channel {
 
         case "view.toggle_library", "view.toggle_inspector", "view.toggle_mixer", "view.toggle_piano_roll",
              "view.toggle_score_editor", "view.toggle_step_editor", "automation.toggle_view":
-            return await AccessibilityChannel.toggleView(operation, runtime: runtime.logicRuntime)
+            return await AccessibilityChannel.toggleView(
+                operation, runtime: runtime.logicRuntime, visible: params["visible"].flatMap(Bool.init))
 
         case "view.set_mixer_visibility":
             return await Self.defaultSetMixerVisibility(params: params, runtime: runtime.logicRuntime)
