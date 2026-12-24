@@ -2484,6 +2484,7 @@ extension Issue965HeldSelectionAssociationTests {
                         f.builder.setChildren(f.mixer, f.strips)
                         return true
                     }
+                    f.builder.removeAttribute(f.mixer, kAXSelectedChildrenAttribute as String)
                     f.routingReplacement = replacement
                     f.builder.setChildren(f.mixer, [f.strips[0], replacement])
                     f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String,
@@ -2534,6 +2535,9 @@ extension Issue965HeldSelectionAssociationTests {
                 f.builder.setChildren(f.mixer, [f.strips[0], replacement])
                 f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, replacement)
             }
+            // The output write observes membership on the original strip.
+            // After redraw each case supplies its own association evidence.
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
             let router = ChannelRouter(); await router.register(f.channel())
             let gate = LogicMutationGate()
             let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry,

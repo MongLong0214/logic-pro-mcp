@@ -40,6 +40,7 @@ private final class RenameByteProofFixture: @unchecked Sendable {
         builder.setChildren(header, [field])
         builder.setChildren(rail, [header])
         builder.setChildren(window, [rail])
+        builder.installTrackMixer(window: window, rail: rail)
         builder.setChildren(app, [window])
         builder.setAttribute(app, kAXWindowsAttribute as String, [window])
         builder.setAttribute(app, kAXMainWindowAttribute as String, window)

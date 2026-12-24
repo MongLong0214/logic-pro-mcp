@@ -623,7 +623,8 @@ extension AXLogicProElements {
         heldHeader: AXUIElement? = nil,
         permittingWrite: (() -> Bool)? = nil,
         willWrite: (() -> Void)? = nil,
-        validateSelection: SelectionWriteGuard? = nil
+        validateSelection: SelectionWriteGuard? = nil,
+        requireMixer: Bool = false
     ) -> TrackSelectionOutcome {
         guard let header = findTrackHeader(at: index, runtime: runtime),
               heldHeader.map({ CFEqual($0, header) }) ?? true else { return .failed }
@@ -648,7 +649,7 @@ extension AXLogicProElements {
             // rail write is the fallback. Only a visible singleton in both views
             // lets us omit the write. After it, the retained header proves selection.
             let rungScope = trackRungScope(runtime: runtime)
-            let mixerOnly = runtime.logicProPID().flatMap(runtime.observeHost)?.logicVersion == "13.0"
+            let mixerOnly = requireMixer || runtime.logicProPID().flatMap(runtime.observeHost)?.logicVersion == "13.0"
             let railIsInert = mixerOnly || runtime.rungMemory.isInert(.railSelectionWrite, in: rungScope)
             var mixerRefusal: String?
             var mixerUnchanged = false

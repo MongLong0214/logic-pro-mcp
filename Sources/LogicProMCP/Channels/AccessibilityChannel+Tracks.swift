@@ -2622,6 +2622,7 @@ extension AccessibilityChannel {
     /// press we issued owns the inverse even if the strips never finish loading.
     private static func borrowingTrackMixer<Value: Sendable>(
         runtime: AXLogicProElements.Runtime, matchingSelection: Bool = true, controlLoan: Bool = false,
+        loan: ControlSelection.SelectionLoan? = nil,
         isolation: isolated (any Actor)? = #isolation, write: () async -> Value
     ) async -> (value: Value?, hidden: Bool?, reason: Any?) {
         var prior: (mixer: AXUIElement, strips: [AXUIElement])?
@@ -2652,6 +2653,10 @@ extension AccessibilityChannel {
             if shown.reached, await waitForEffect(2, ready) {
                 result = await write()
             }
+            if let loan, result != nil {
+                await loan.retain { pressMixerButton(to: false, runtime: runtime)?.reached ?? false }
+                return (result, nil, nil)
+            }
             return (result, pressMixerButton(to: false, runtime: runtime)?.reached ?? false, nil)
         }
         let shown = decodedJSONObject(await defaultSetMixerVisibility(params: ["visible": "true"], runtime: runtime).message)
@@ -2660,6 +2665,12 @@ extension AccessibilityChannel {
         }
         var result: Value?
         if await waitForEffect(2, ready) { result = await write() }
+        if let loan, result != nil {
+            await loan.retain {
+                channelResultIsVerified(await defaultSetMixerVisibility(params: ["visible": "false"], runtime: runtime))
+            }
+            return (result, nil, nil)
+        }
         let hidden = channelResultIsVerified(await defaultSetMixerVisibility(params: ["visible": "false"], runtime: runtime))
         return (result, hidden, nil)
     }
@@ -2763,7 +2774,8 @@ extension AccessibilityChannel {
         func select() -> AXLogicProElements.TrackSelectionOutcome {
             TrackRailSession.scoped {
                 AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime,
-                    permittingWrite: { !AXHelpers.controlLookupStopped }, willWrite: { writeAttempted = true })
+                    permittingWrite: { !AXHelpers.controlLookupStopped }, willWrite: { writeAttempted = true },
+                    requireMixer: ControlSelection.selectionLoan != nil)
             }
         }
         var outcome = select()
@@ -2776,10 +2788,15 @@ extension AccessibilityChannel {
             outcome = select()
         }
         if outcome == .mixerRefused("mixer_unavailable") {
-            let loan = await borrowingTrackMixer(runtime: runtime) { select() }
+            let loan = await borrowingTrackMixer(runtime: runtime, loan: ControlSelection.selectionLoan) { select() }
             if let selected = loan.value { outcome = selected }
             mixerHidden = loan.hidden
             mixerShowError = loan.reason
+        }
+        if ControlSelection.selectionLoan != nil, case .mixerRefused(let reason) = outcome {
+            return .error(HonestContract.encodeStateC(error: .selectionNotExclusive,
+                hint: "Could not show a readable Mixer and verify the target strip. The action was not sent.",
+                extras: ["requested": index, "mixer_refusal": reason, "write_attempted": writeAttempted]))
         }
         if outcome == .mixerUnsettled {
             // A Mixer strip was written and the requested header did not settle as the only
@@ -2846,7 +2863,19 @@ extension AccessibilityChannel {
         if let mixerShowError { base["mixer_show_error"] = mixerShowError }
         switch verification {
         case .verified:
-            if case .mixerRefused = outcome {
+            if ControlSelection.selectionLoan != nil {
+                guard ReadbackPoll.until(bound: 240_000, step: 8_000, confirm: false, check: {
+                    ControlSelection.mixerTargets(index, runtime: runtime) &&
+                        ToggleSelection(runtime: runtime).map { rows in
+                            rows.headers.indices.contains(index) && CFEqual(rows.headers[index], target)
+                                && rows.selected == rows.headers.indices.map { $0 == index }
+                        } == true
+                }) else {
+                    return .error(HonestContract.encodeStateC(error: .selectionNotExclusive,
+                        hint: "The Mixer could not be shown or did not confirm the target alone. The action was not sent.",
+                        extras: base.merging(["write_attempted": writeAttempted]) { _, new in new }))
+                }
+            } else if case .mixerRefused = outcome {
                 return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: base))
             }
             return .success(HonestContract.encodeStateA(extras: base.merging([
@@ -3923,6 +3952,10 @@ extension AccessibilityChannel {
             postKey: () -> Void
         ) -> RungOutcome {
             // A directed press that did nothing is not permission to retarget the keyboard.
+            if ControlSelection.headerOnly {
+                return .refused(ToggleSelection(runtime: runtime) == nil
+                    ? unreadableSelectionRefusal() : selectionNotExclusiveRefusal(index: index))
+            }
             if ControlSelection.directedToggle && !ControlSelection.keyTargets(index, runtime: runtime) {
                 return .exhausted
             }
@@ -3934,6 +3967,11 @@ extension AccessibilityChannel {
             }
             if let refusal = syntheticKeyFocusRefusal(runtime: runtime) {
                 return .refused(refusal)
+            }
+            // Refuse before any temporary selection. The async caller can now
+            // press Select or keep the Mixer open across selection and posting.
+            if let origin = ControlSelection.toggleOrigin, origin.mixer == nil {
+                return .refused(selectionNotExclusiveRefusal(index: index))
             }
             if !ControlSelection.directedToggle, let refusal = confirmExclusiveSelectionRefusal(
                 index: index,
@@ -3952,9 +3990,10 @@ extension AccessibilityChannel {
             /// control the result is read from, the focus, and last whether Logic owns the keyboard.
             func gates() -> KeyAttempt? {
                 if readValue() == desired { return .alreadyDesired }
-                guard !ControlSelection.directedToggle || ControlSelection.pressedTrack == index
-                        || ControlSelection.Mixer.read(runtime)?.selected == [index],
-                      TrackRailSession.fresh({
+                guard ControlSelection.pressedTrack == index || ControlSelection.mixerTargets(index, runtime: runtime) else {
+                    return .refused(selectionNotExclusiveRefusal(index: index))
+                }
+                guard TrackRailSession.fresh({
                     selectionIsExclusive(index: index, runtime: runtime, owning: button)
                 }) else {
                     return .refused(selectionNotExclusiveRefusal(index: index))
@@ -4624,7 +4663,7 @@ extension AccessibilityChannel {
         RungRefusal(
             error: .selectionNotExclusive,
             hint: "track \(index) could not be exclusively selected before the key command "
-                + "(another track is selected, or a header's selection state was unreadable). "
+                + "(another track is selected, or the track list or Mixer could not be read). "
                 + "The key was not posted and the invocation terminated.",
             extras: terminalNoHumanExtras(["selection_error": "selection_not_exclusive"])
         )
@@ -4917,7 +4956,7 @@ extension AccessibilityChannel {
             let hasSelectionMetadata = selectionStates.contains(where: { $0 != nil })
             if hasSelectionMetadata { _ = ProcessUtils.activateLogicPro(runtime: processRuntime) }
             guard hasSelectionMetadata, confirmExclusiveSelection(index: index, runtime: runtime,
-                willWrite: { attempted = true }) else {
+                willWrite: { attempted = true }), ControlSelection.mixerTargets(index, runtime: runtime) else {
                 guard !AXHelpers.controlLookupStopped else { return interrupted() }
                 let states = AXLogicProElements.allTrackHeaders(runtime: runtime)
                     .map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }

@@ -361,6 +361,26 @@ struct ControlSelectionTests {
         #expect(await transport.sentBytes == presses)
     }
 
+    @Test func hiddenUndoGroupWithoutSurfaceOrMixerCannotRename() async throws {
+        let f = fixture(.undo)
+        f.hideMixerWithRegionInFocus()
+        f.mixerCanOpen = false
+        f.renamePeers = [1, 2, 3]
+        let router = ChannelRouter()
+        await router.register(AccessibilityChannel(runtime: .axBacked(
+            isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true },
+            logicRuntime: f.runtime, processRuntime: f.processRuntime, canPostEvents: { false })))
+        let answer = await TrackDispatcher.handle(command: "rename",
+            params: ["index": .int(0), "name": .string("TrialName")], router: router, cache: StateCache())
+        let body = try #require(decodedJSONObject(sharedToolText(answer)))
+        #expect(body["state"] as? String == "C")
+        do {
+            let held = (body["select_response"] as? String)?.contains("Mixer") == true
+            #expect(held)
+        }
+        #expect(f.events == ["show_blocked"])
+    }
+
     @Test(arguments: [false, true], [false, true])
     func renameChecksUndoSelectionAndAuditsEveryPeer(hidden: Bool, peerMoved: Bool) async throws {
         let f = fixture(.undo)
@@ -380,7 +400,7 @@ struct ControlSelectionTests {
         let body = try #require(decodedJSONObject(sharedToolText(answer)))
         #expect(body["state"] as? String == (peerMoved ? "B" : "A"))
         #expect(f.events.filter { $0.hasPrefix("mixer_") || $0.hasPrefix("rename:") } ==
-            (hidden ? ["mixer_shown", "mixer_write:0", "mixer_hidden", "rename:0"] : ["mixer_write:0", "rename:0"]))
+            (hidden ? ["mixer_shown", "mixer_write:0", "rename:0", "mixer_hidden"] : ["mixer_write:0", "rename:0"]))
         if peerMoved {
             #expect(body["changed_peers"] as? [String] == ["Keys"])
             #expect(body["peer_names_after"] as? [String] == ["TrialName"])

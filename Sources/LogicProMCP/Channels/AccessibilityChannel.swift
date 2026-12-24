@@ -2352,8 +2352,15 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 return result.with(message: MCUChannel.withProbeSelection(result.message,
                     probeExtras: ["selection_before": original, "selection_restored": restored], restored: restored))
             }
-            let second = await trackMixerWrite(operation: operation, runtime: runtime.logicRuntime, write: write)
-            // The Mixer could not be shown: the first refusal names the real obstacle.
+            let second = await trackMixerWrite(operation: operation, runtime: runtime.logicRuntime) {
+                // Rebind the guard inside the loan. The hidden Mixer may hold
+                // an Undo group even when the rail was already a singleton.
+                guard runtime.observesWriteEffects else { return await write() }
+                guard let field = ControlSelection.fields[operation],
+                      ControlSelection.Mixer.read(runtime.logicRuntime) != nil else { return first }
+                return await ControlSelection.protect(field, params: params, runtime: runtime.logicRuntime,
+                                                      operation: operation, write: write)
+            }
             return HonestContract.stateCErrorCode(second.message) == "element_not_found" ? first : second
         }
         if operation == "track.stack" && params["action"] != "create" {

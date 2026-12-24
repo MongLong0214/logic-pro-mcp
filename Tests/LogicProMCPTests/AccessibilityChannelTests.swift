@@ -3359,19 +3359,19 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
     #expect(muteNoopResult.isSuccess)
     #expect(muteNoopResult.message.contains("\"action\":\"no-op\""))
     #expect(!builder.actionCalls.contains { $0.elementID == builder.elementID(muteButton) && $0.action == kAXPressAction as String })
-    // A singleton can use the keyboard fallback with the Mixer hidden.
-    let hidden = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "false"])
-    #expect(hidden.isSuccess)
-    #expect(hidden.message.contains("\"action\":\"keyboard-mute\""))
+    // With no Mixer the header press is the only authorized actuator. This
+    // fixture ignores the press, so a key must not rescue it or change the value.
+    let headerOnly = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "false"])
+    #expect(!headerOnly.isSuccess)
     #expect(builder.actionCalls.contains { $0.elementID == builder.elementID(muteButton) && $0.action == kAXPressAction as String })
-    #expect(muteKeyRecorder.keyEvents == [AccessibilityChannel.trackMuteKeyCode])
+    #expect(muteKeyRecorder.keyEvents.isEmpty)
     do {
-        let held = (builder.attributeValue(muteButton, kAXValueAttribute as String) as? NSNumber)?.boolValue == false
+        let held = (builder.attributeValue(muteButton, kAXValueAttribute as String) as? NSNumber)?.boolValue == true
         #expect(held)
     }
 
-    // Exercise the same fallback with a visible Mixer and a folded toolbar.
-    builder.setAttribute(muteButton, kAXValueAttribute as String, 1)
+    // The key rung requires a readable, matching Mixer. Model its folded toolbar
+    // for the key test, then return to the original static-text rename fixture.
     let mixer = builder.element(2070), strip = builder.element(2071), stripName = builder.element(2072)
     let toolbar = builder.element(2073), more = builder.element(2074)
     builder.setRole(window, kAXWindowRole as String)
@@ -3399,7 +3399,7 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
     let muteOffResult = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "false"])
     #expect(muteOffResult.isSuccess)
     #expect(muteOffResult.message.contains("\"action\":\"keyboard-mute\""))
-    #expect(muteKeyRecorder.keyEvents == Array(repeating: AccessibilityChannel.trackMuteKeyCode, count: 2))
+    #expect(muteKeyRecorder.keyEvents.contains(AccessibilityChannel.trackMuteKeyCode))
     // ADR-001: zero mouse/coordinate events — the actuator is keyboard-only.
     #expect(muteKeyRecorder.mouseEvents.isEmpty)
     #expect(builder.actionCalls.contains { $0.elementID == builder.elementID(muteButton) && $0.action == kAXPressAction as String })

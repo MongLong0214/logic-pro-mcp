@@ -101,6 +101,20 @@ struct TrackDispatcher: OperationTraceDispatching {
         // the deterministic suite never reaches into live AX; production wires the real reader.
         liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)? = nil
     ) async -> CallTool.Result {
+        let needsSelection = ["rename", "delete", "duplicate", "set_instrument"].contains(command)
+        return await ControlSelection.withSelectionLoan(enabled: needsSelection) {
+            await dispatchTrack(command: command, params: params, router: router, cache: cache,
+                                targetRegistry: targetRegistry, dialogPresent: dialogPresent,
+                                liveTrackName: liveTrackName, liveTrackNames: liveTrackNames, liveTrackArms: liveTrackArms)
+        }
+    }
+
+    private static func dispatchTrack(
+        command: String, params: [String: Value], router: ChannelRouter, cache: StateCache,
+        targetRegistry: TargetRegistry?, dialogPresent: @escaping @Sendable () -> Bool,
+        liveTrackName: (@Sendable (Int) -> String?)?, liveTrackNames: (@Sendable () -> [Int: String]?)?,
+        liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)?
+    ) async -> CallTool.Result {
         if let projectFailure = await TargetRefResolver.validateProjectReference(
             params,
             targetRegistry: targetRegistry,
@@ -528,13 +542,12 @@ struct TrackDispatcher: OperationTraceDispatching {
             } }
             // Select is the proof for this rename only. Even a singleton rail
             // can hide a group in the Mixer after Undo.
-            let ax = await router.channel(.accessibility) as? AccessibilityChannel
-            let logic = physical?.runtime ?? ax?.selectionRuntime
+            let logic = (await router.channel(.accessibility) as? AccessibilityChannel)?.selectionRuntime
             var selected = false
             // The exact adapter cannot acquire a different row. It can
             // reassert the same one before opening its name editor.
             if let logic, params["expected_name"] == nil ||
-                (ax?.selectionRuntime != nil && AccessibilityChannel.selectionIsExclusive(index: index, runtime: logic)),
+                AccessibilityChannel.selectionIsExclusive(index: index, runtime: logic),
                let header = physical?.header ?? AXLogicProElements.findTrackHeader(at: index, runtime: logic),
                AccessibilityChannel.isNotSelectedAlone(header, runtime: logic) {
                 let selection = await withWriteBoundaryArmed(traceID) {
@@ -542,12 +555,22 @@ struct TrackDispatcher: OperationTraceDispatching {
                 }
                 guard channelResultIsVerified(selection) else {
                     return await finalizeTrace(toolStateCResult(.trackSelectionFailed,
-                        hint: "The track could not be selected for rename. No name was written.",
+                        hint: "Select or a readable Mixer could not confirm the track alone. No name was written.",
                         extras: ["select_response": selection.message, "write_attempted": false]), traceID: traceID)
                 }
                 selected = true
             }
-            let result = await rename(selected: selected)
+            var result = await rename(selected: selected)
+            // A channel that acquires its own editor can ask for selection,
+            // but only its explicit pre-write refusal permits a second call.
+            if logic == nil, !result.isSuccess, let refusal = decodedJSONObject(result.message),
+               refusal["error"] as? String == HonestContract.FailureError.selectionNotExclusive.rawValue,
+               refusal["write_attempted"] as? Bool == false {
+                let selection = await withWriteBoundaryArmed(traceID) {
+                    await router.route(operation: "track.select", params: ["index": String(index)])
+                }
+                if channelResultIsVerified(selection) { result = await rename(selected: true) }
+            }
             guard result.isSuccess else {
                 return await finalizeTrace(
                     toolTextResult(result.message, isError: true),

@@ -20,6 +20,8 @@ struct Issue968MixerNameWriterTests {
 
         init() throws {
             source = try .init(aux: true)
+            // Selecting this Aux leaves the rail empty.
+            source.b.setAttribute(source.mixer, kAXSelectedChildrenAttribute as String, [source.strips[2]])
             originalChildren = AXHelpers.getChildren(source.strips[2], runtime: source.b.makeAXRuntime())
             plate = originalChildren[0]
             editor = source.b.element(968_500)

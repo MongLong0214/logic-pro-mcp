@@ -83,7 +83,29 @@ enum ControlSelection {
             }
         }
     }
-    /// With unknown Mixer membership neither a key nor a surface may target its selection.
+
+    // Only AX selection can open this loan. The enclosing command owns its
+    // inverse, including when identity or permission is lost before the action.
+    actor SelectionLoan {
+        private var close: (@Sendable () async -> Bool)?
+        func retain(_ inverse: @escaping @Sendable () async -> Bool) { close = inverse }
+        func finish() async {
+            guard let close else { return }
+            self.close = nil
+            if !(await close()) { Log.info("Could not hide the borrowed track Mixer", subsystem: "ax") }
+        }
+    }
+    @TaskLocal static var selectionLoan: SelectionLoan?
+
+    static func withSelectionLoan<T>(enabled: Bool = true, isolation: isolated (any Actor)? = #isolation,
+                                     _ body: () async -> T) async -> T {
+        if !enabled || selectionLoan != nil { return await body() }
+        let loan = SelectionLoan()
+        let result = await $selectionLoan.withValue(loan, operation: body)
+        await loan.finish()
+        return result
+    }
+
     @TaskLocal static var headerOnly = false
     @TaskLocal static var selectRuntime: AXLogicProElements.Runtime?
     @TaskLocal static var pressedTrack: Int?
@@ -132,7 +154,8 @@ enum ControlSelection {
     // A key cannot address a track outside the selection. Use its own native button
     // when the Mixer proves the complete mapping. The header still supplies readback.
     static func directedButton(_ index: Int, name: String, runtime: AXLogicProElements.Runtime) -> AXUIElement? {
-        guard directedToggle, !headerOnly, let mixer = Mixer.read(runtime), mixer.strips.indices.contains(index),
+        guard directedToggle || (probe?.source.mixer?.selected.count ?? 0) > 1,
+              !headerOnly, let mixer = Mixer.read(runtime), mixer.strips.indices.contains(index),
               !mixer.selected.contains(index),
               AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips,
                   runtime: runtime, requireUniqueMapping: true, allowAll: true) == nil,
@@ -584,11 +607,11 @@ enum ControlSelection {
         } else if (!checks.isEmpty && !source.sameRows(checkSelection: true)) || AXHelpers.controlLookupStopped {
             return source.refusal("The selection or rows changed during preflight. The control was not written.")
         }
-        let witness = surface && !headerOnly ? Probe(source) : nil
+        let witness = (surface || field.toggle) && !headerOnly ? Probe(source) : nil
         let result = await $probe.withValue(witness) {
             await $covered.withValue(surface ? field : nil) {
                 await $pressedTrack.withValue(selectGroup == nil ? nil : index) {
-                    await $directedToggle.withValue(field.toggle && !ordinaryToggle) { await write() }
+                    await $directedToggle.withValue(field.toggle && (headerOnly || !risk.isEmpty)) { await write() }
                 }
             }
         }

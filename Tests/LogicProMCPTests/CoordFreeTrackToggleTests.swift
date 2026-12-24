@@ -105,7 +105,9 @@ struct CoordFreeTrackToggleTests {
         b.setAttribute(trackList, kAXRoleAttribute as String, kAXListRole as String)
         b.setAttribute(trackList, kAXIdentifierAttribute as String, "Track Headers")
         b.setAttribute(app, kAXFocusedUIElementAttribute as String, trackList)
-        b.setAttribute(app, kAXWindowsAttribute as String, [AXUIElement]())
+        b.setRole(window, kAXWindowRole as String)
+        b.setAttribute(window, kAXTitleAttribute as String, "Toggle - Tracks")
+        b.setAttribute(app, kAXWindowsAttribute as String, [window])
         // Control bar with the transport Record checkbox (value 0 = not
         // recording) so `transportRecordingState` can read it in arm tests.
         b.setAttribute(controlBar, kAXRoleAttribute as String, kAXGroupRole as String)
@@ -137,10 +139,15 @@ struct CoordFreeTrackToggleTests {
                 b.setAttribute(control, kAXDescriptionAttribute as String, desc)
                 b.setAttribute(control, kAXValueAttribute as String, 0)
             }
-            b.setChildren(header, [mute, solo, arm])
+            let name = b.element(base + 4)
+            b.setRole(name, kAXTextFieldRole as String)
+            b.setAttribute(name, kAXDescriptionAttribute as String, "Track \(i + 1)")
+            b.setChildren(name, [])
+            b.setChildren(header, [mute, solo, arm, name])
             headers.append(header); mutes.append(mute); solos.append(solo); arms.append(arm)
         }
         b.setChildren(trackList, headers)
+        b.installTrackMixer(window: window, rail: trackList)
         return ToggleFixture(
             builder: b, app: app, headers: headers,
             mute: mutes, solo: solos, arm: arms, recordCheckbox: recordCheckbox
@@ -2560,7 +2567,7 @@ struct CoordFreeTrackToggleTests {
         b.setAttribute(field, kAXValueAttribute as String, typed)
         b.setAttributeSettable(field, kAXValueAttribute as String, true)
         b.setAttributeSettable(field, kAXSelectedTextRangeAttribute as String, true)
-        b.setChildren(window, [f.builder.element(9002), f.builder.element(9003), tracksGroup])
+        b.setChildren(window, b.makeAXRuntime().children(window) + [tracksGroup])
         b.setChildren(tracksGroup, [split])
         b.setChildren(split, [headerGroup])
         b.setChildren(headerGroup, [row])

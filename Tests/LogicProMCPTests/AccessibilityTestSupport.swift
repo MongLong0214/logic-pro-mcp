@@ -71,6 +71,43 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
         return element
     }
 
+    // Opt in only for fixtures modelling linked track strips. Keep this
+    // relationship in the backing store so it adds no synthetic AX reads.
+    private var linkedMixer: (id: Int, pairs: [(Int, AXUIElement)])?
+
+    func linkMixerSelection(_ mixer: AXUIElement, headers: [AXUIElement], strips: [AXUIElement]) {
+        let mapping = zip(headers, strips).map { (key(for: $0.0), $0.1) }
+        let id = key(for: mixer)
+        attributesLock.withLock { linkedMixer = (id, mapping) }
+    }
+
+    func installTrackMixer(window: AXUIElement, rail: AXUIElement) {
+        let mixer = element(8_700_000), toolbar = element(8_700_001), more = element(8_700_002)
+        setRole(mixer, kAXGroupRole as String)
+        setAttribute(mixer, kAXIdentifierAttribute as String, "Mixer")
+        setRole(toolbar, kAXGroupRole as String)
+        setRole(more, kAXMenuButtonRole as String)
+        setChildren(toolbar, [more])
+        let ax = makeAXRuntime()
+        let headers = ax.children(rail)
+        let strips = headers.enumerated().map { offset, header -> AXUIElement in
+            let strip = element(8_701_000 + 2 * offset), name = element(8_701_001 + 2 * offset)
+            setRole(strip, kAXLayoutItemRole as String)
+            setRole(name, kAXTextFieldRole as String)
+            if let field = ax.children(header).first(where: { AXHelpers.getRole($0, runtime: ax) == kAXTextFieldRole as String }),
+               let label = AXHelpers.getDescription(field, runtime: ax) {
+                setAttribute(name, kAXValueAttribute as String, label)
+            }
+            setChildren(name, [])
+            setChildren(strip, [name])
+            return strip
+        }
+        setChildren(mixer, strips)
+        linkMixerSelection(mixer, headers: headers, strips: strips)
+        let children = ax.children(window)
+        if !children.contains(where: { CFEqual($0, mixer) }) { setChildren(window, children + [mixer, toolbar]) }
+    }
+
     func setAttribute(_ element: AXUIElement, _ attribute: String, _ value: Any) {
         let elementKey = key(for: element)
         attributesLock.withLock { attributeStorage[elementKey, default: [:]][attribute] = value }
@@ -115,7 +152,14 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
 
     private func storedAttribute(_ element: AXUIElement, _ attribute: String) -> Any? {
         let elementKey = key(for: element)
-        return attributesLock.withLock { attributeStorage[elementKey]?[attribute] }
+        return attributesLock.withLock {
+            if let value = attributeStorage[elementKey]?[attribute] { return value }
+            guard attribute == kAXSelectedChildrenAttribute as String,
+                  let linkedMixer, linkedMixer.id == elementKey else { return nil }
+            return linkedMixer.pairs.compactMap { id, strip in
+                (attributeStorage[id]?[kAXSelectedAttribute as String] as? NSNumber)?.boolValue == true ? strip : nil
+            }
+        }
     }
 
     func removeAttribute(_ element: AXUIElement, _ attribute: String) {
