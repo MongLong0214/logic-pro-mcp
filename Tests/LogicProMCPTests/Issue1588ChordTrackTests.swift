@@ -58,6 +58,7 @@ private final class ChordFake: @unchecked Sendable {
     var displayFault: String?
     var displayRestores = 0
     var unreadableCell: AXUIElement?
+    var editorHasLeafTextField = false
     var menuReads = 0
     var itemPresses = 0
     /// Presses on the menu item that only refresh it, because it was still disabled.
@@ -259,7 +260,14 @@ private final class ChordFake: @unchecked Sendable {
         b.setChildren(types, typeLabels.enumerated().map { mk($1, 600 + CGFloat($0) * 60, 300) })
         let extLabels = ["♭5", "♯5", "6", "7", "메이저 7", "♭9", "9", "♯9", "11", "♯11", "♭13", "13"]
         b.setChildren(extGrid, extLabels.enumerated().map { mk($1, 600 + CGFloat($0) * 60, 400) })
-        b.setChildren(content, [rootBtn, types, extGrid, bassBtn])
+        var controls = [rootBtn, types, extGrid, bassBtn]
+        if editorHasLeafTextField {
+            let field = b.element(id())
+            b.setRole(field, "AXTextField")
+            controls.append(field)
+            unreadableCell = field
+        }
+        b.setChildren(content, controls)
         b.setChildren(pop, [content])
         popover = pop
         syncToggles()
@@ -919,6 +927,16 @@ struct Issue1588ChordTrackTests {
         let restored = try #require(decode(failed.message)["chord_track_restored"] as? Bool)
         #expect(restored)
         #expect(fake.shown)
+    }
+
+    @Test func aTextFieldRejectingChildrenCannotStrandTheChordEditor() async throws {
+        let fake = ChordFake()
+        fake.editorHasLeafTextField = true
+        let result = await write(fake, ["bar": "5", "root": "C", "quality": "major"])
+        let body = decode(result.message)
+        #expect(body["state"] as? String == "A")
+        #expect(try #require(body["editor_closed"] as? Bool))
+        #expect(fake.popover == nil)
     }
 
     @Test func unrelatedTableCellCannotBlockChordDiscovery() async throws {

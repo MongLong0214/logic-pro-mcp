@@ -96,6 +96,20 @@ func midiTrackCommandsRejectMalformedRequestsBeforeTheProvider(fault: String) as
     #expect(await recorder.calls.isEmpty)
 }
 
+@Test func unboundRegionExplainsTheUniqueEventListPath() async throws {
+    let result = await MIDIDispatcher.handle(command: "read_selected_region_events", params: [:],
+        router: ChannelRouter(), cache: StateCache(), selectedRegionEventRead: {
+            throw SelectedRegionEventListReader.Refusal.regionBindingUnavailable
+        })
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    let step = try #require(body["next_step"] as? String)
+    #expect(step.contains("unique name") && step.contains("Event tab"))
+    do {
+        let held = result.isError == true
+        #expect(held)
+    }
+}
+
 @Test func incompleteSelectedRegionScopeExplainsTheSavedPageRequirement() async throws {
     let result = await MIDIDispatcher.handle(command: "read_selected_region_events", params: [:],
         router: ChannelRouter(), cache: StateCache(), selectedRegionEventRead: {

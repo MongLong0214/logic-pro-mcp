@@ -352,7 +352,7 @@ extension AccessibilityChannel {
                         Log.info("association_refusal reason=unverified_path step=entry_mixer_group", subsystem: "ax")
                         return nil
                     }
-                    guard let area = passiveMixerArea(groupPath, window: window, ax: logic.ax) else {
+                    guard let area = passiveMixerArea(groupPath, railPath: railPath, window: window, ax: logic.ax) else {
                         Log.info("association_refusal reason=unowned_group step=entry_mixer_group depth=\(groupPath.count)", subsystem: "ax")
                         return nil
                     }
@@ -376,19 +376,38 @@ extension AccessibilityChannel {
             return (mixer, nil)
         }
 
-        // Only the main window's unique Mixer pane or its unique Mixer toolbar.
+        // The unique Mixer pane/toolbar or the passive legend beside the held Tracks rail.
         // The focused group is never a strip witness. Require a reciprocal child
         // from the sibling layout area and preserve this path on every renewal.
-        private static func passiveMixerArea(_ groupPath: [AXUIElement], window: AXUIElement,
+        private static func passiveMixerArea(_ groupPath: [AXUIElement], railPath: [AXUIElement],
+                                             window: AXUIElement,
                                              ax: AXHelpers.Runtime) -> AXUIElement? {
             func named(_ element: AXUIElement, _ role: String) -> Bool {
                 AXHelpers.getRole(element, runtime: ax) == role
                     && AXLocalePolicy.mixerNamedElement.containsNormalized(AXHelpers.getDescription(element, runtime: ax))
             }
-            guard groupPath.count == 2 || groupPath.count == 3,
+            // The ruler/legend split and the rail/content split share an
+            // outer split (Logic 13). Require both reciprocal paths. Depth alone
+            // cannot distinguish this from an inspector or a different editor.
+            let legend = groupPath.count == 6
+            if legend {
+                let split = groupPath[1]
+                guard AXHelpers.getRole(split, runtime: ax) == kAXSplitGroupRole as String,
+                      AXHelpers.getRole(groupPath[2], runtime: ax) == kAXSplitGroupRole as String,
+                      let i = railPath.firstIndex(where: { CFEqual($0, groupPath[2]) }), i >= 2,
+                      !CFEqual(railPath[i - 1], split),
+                      AXHelpers.getRole(railPath[i - 1], runtime: ax) == kAXSplitGroupRole as String,
+                      AXHelpers.getRole(railPath[i - 2], runtime: ax) == kAXScrollAreaRole as String,
+                      same(Array(railPath[i...]), Array(groupPath.dropFirst(2))),
+                      case .success(let siblings) = AXHelpers.childrenResult(split, runtime: ax),
+                      siblings.allSatisfy({ AXHelpers.getRole($0, runtime: ax) != nil }),
+                      same(siblings.filter { AXHelpers.getRole($0, runtime: ax) == kAXGroupRole as String },
+                           [groupPath[0]]) else { return nil }
+            }
+            guard legend || groupPath.count == 2 || groupPath.count == 3,
                   case .success(let roots) = AXHelpers.childrenResult(window, runtime: ax) else { return nil }
             let panes = roots.filter { named($0, kAXGroupRole as String) }
-            guard panes.count == 1, let pane = panes.first, CFEqual(pane, groupPath[groupPath.count - 2]),
+            guard panes.count == 1, let pane = panes.first, legend || CFEqual(pane, groupPath[groupPath.count - 2]),
                   case .success(let children) = AXHelpers.childrenResult(pane, runtime: ax) else { return nil }
             if groupPath.count == 3 {
                 let toolbars = children.filter { named($0, kAXGroupRole as String) }
@@ -1260,7 +1279,8 @@ extension AccessibilityChannel {
                 guard CFEqual(focus, originalFocus), let child = expectedSelectedChild,
                       AXHelpers.getRole(child, runtime: logic.ax) == kAXLayoutItemRole as String,
                       let current = Self.path(focus, to: window, ax: logic.ax), Self.same(current, mixerGroupPath),
-                      let area = Self.passiveMixerArea(current, window: window, ax: logic.ax),
+                      let currentRail = Self.path(rail, to: window, ax: logic.ax), Self.same(currentRail, railPath),
+                      let area = Self.passiveMixerArea(current, railPath: currentRail, window: window, ax: logic.ax),
                       CFEqual(area, mixer) else { lost = true; return false }
             } else {
                 guard let currentPath = Self.path(rail, to: window, ax: logic.ax), Self.same(railPath, currentPath),

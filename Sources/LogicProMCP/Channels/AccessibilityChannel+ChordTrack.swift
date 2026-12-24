@@ -398,6 +398,10 @@ extension AccessibilityChannel {
             case .success(let children):
                 guard children.count <= budget - pending.count else { return nil }
                 pending.append(contentsOf: children.map { ($0, depth + 1, owned) })
+            // An active chord editor adds an AXTextField. Logic 13 rejects
+            // AXChildren on that leaf with -25200. Keep scanning its siblings.
+            case .failure(let error) where role == kAXTextFieldRole as String && error.raw == AXError.failure.rawValue:
+                continue
             case .failure(let error) where error.isDefinitiveAbsence && depth > 0
                 && role != kAXGroupRole as String && role != "AXPopover":
                 continue
@@ -606,8 +610,16 @@ extension AccessibilityChannel {
         func finish(_ result: (inout [String: Any]) -> ChannelResult) async -> ChannelResult {
             // The editor this write opened is closed by its own AXCancel, which also works once the input
             // was cut off because something came between (a notification over the point to click).
-            if clicked, editor == nil { await sleep(500_000_000) }
-            if clicked, let own = ownEditor() {
+            var owned = clicked ? ownEditor() : nil
+            if clicked, owned == nil {
+                // The chord and editor can finish drawing separately.
+                for _ in 0..<5 {
+                    await sleep(100_000_000)
+                    owned = ownEditor()
+                    if owned != nil { break }
+                }
+            }
+            if let own = owned {
                 _ = AXHelpers.performAction(own, kAXCancelAction, runtime: runtime.ax)
                 await sleep(500_000_000)
                 if editor != nil, drive.frontmost(), uniqueEditor() != nil {
@@ -910,7 +922,8 @@ extension AccessibilityChannel {
             if editor != nil { break }
         }
         guard editor != nil else {
-            return await refuse(.elementNotFound, "Logic did not open the chord editor.")
+            extras["editor_readback"] = "unique_anchor_unverified"
+            return await refuse(.elementNotFound, "The chord editor could not be matched to the requested chord.")
         }
         extras["write_attempted"] = true
         func heldEditor() -> AXUIElement? {

@@ -368,7 +368,7 @@ extension AccessibilityChannel {
         var outputRestorationGeometry: HeldSelectionAssociation.MixerViewportGeometry?
         if let physical, outputAssociation != nil,
            let observation = HeldSelectionAssociation(window: physical.window, logic: runtime,
-               expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
+               expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true,
                retainedMixerSource: physical),
            CFEqual(observation.mixer, physical.mixer),
            observation.document.utf8.elementsEqual(physical.document.utf8) {
@@ -809,7 +809,7 @@ extension AccessibilityChannel {
         }
         guard originalPair.strip.matches(original), originalPair.track.currentIndex() != nil,
               let observation = HeldSelectionAssociation(window: original.window, logic: runtime,
-                  expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
+                  expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true,
                   retainedMixerSource: original),
               CFEqual(observation.mixer, original.mixer),
               observation.document.utf8.elementsEqual(original.document.utf8),

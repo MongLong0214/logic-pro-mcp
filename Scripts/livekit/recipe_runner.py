@@ -345,6 +345,10 @@ def report_errors(expected, reply, refused):
 
 def effect_view(before, after, effect, reply):
     """Account only for the documented transition. Compare everything else as usual."""
+    if (effect == "threshold_selects_audio_1" and len(before["tracks_selected"]) == 1
+            and after["tracks_selected"] == [0] and reply.get("target_identity", {}).get("track_index") == 0
+            and reply.get("observed_track_selection") == {"before": before["tracks_selected"], "after": [0]}):
+        return dict(before, tracks_selected=[0])
     evidence = reply.get("observed_region_selection", {})
     if effect in ("clear_only_region", "insert_selects_audio_1", "selected_session_player_region"):
         if effect == "insert_selects_audio_1":
@@ -412,6 +416,7 @@ class Live:
         self.page_hid_mixer = False
         self.owned_mixer = False
         self.created_document = None
+        self.owned_lists, self.previous_list_tab = False, None
         self.pinned_document = None
 
     # server
@@ -709,15 +714,24 @@ class Live:
 
     def read_markers(self):
         """The names in Logic's Marker List, opened and closed by this script when it is not open."""
-        names = self.read_marker_window()
+        def settled(limit):
+            previous = None
+            end = time.monotonic() + limit
+            while time.monotonic() < end:
+                names = self.read_marker_window()
+                if names and names == previous:
+                    return names
+                previous = names
+                time.sleep(0.05)
+            return []
+
+        names = settled(0.6)
         if names:
             return names
-        own = [w for w in self.get(self.app(), "AXWindows") or []]
+        own = list(self.get(self.app(), "AXWindows") or [])
         try:
             self.press_menu(["navigateMenuBar", "openMarkerListMenuItem"])
-            end = time.monotonic() + 5
-            while not names and time.monotonic() < end:
-                names = self.read_marker_window()
+            names = settled(5)
             if not names:
                 raise RuntimeError("unreadable Marker List")
             return names
@@ -744,11 +758,17 @@ class Live:
         if self.pinned_document:
             # The inactive project's control-bar toggle follows the front
             # document. Inspect the pinned window's actual Mixer on both reads.
-            # The Inspector also has a Mixer-labelled two-strip area.
+            # The inactive area can stop exposing its strips. Its pane is
+            # a direct window child, unlike the Inspector's nested Mixer.
+            roots = self.ax.children(self.window())
+            if not roots:
+                raise RuntimeError("original window children unavailable")
             panes = []
-            for area in self.project_mixers(self.window()):
-                if area not in panes:
-                    panes.append(area)
+            for group in roots:
+                if (self.get(group, "AXRole") == "AXGroup"
+                        and self.L.matches(self.get(group, "AXDescription") or "", "mixerNamedElement")
+                        and group not in panes):
+                    panes.append(group)
             if len(panes) > 1:
                 raise RuntimeError("ambiguous Mixer in original project")
             return bool(panes)
@@ -1128,9 +1148,18 @@ RunLoop.main.run()
         for window in self.get(self.app(), "AXWindows") or []:
             for table, _ in self.ax.walk(window, 8):
                 if self.get(table, "AXRole") == "AXTable":
-                    cells = [self.ax.children(row) for row in self.get(table, "AXRows") or []]
-                    names = [self.get(self.ax.children(c[2])[0], "AXDescription") for c in cells if len(c) > 3 and self.ax.children(c[2])]
-                    if names:
+                    rows = list(self.get(table, "AXRows") or [])
+                    names = []
+                    for row in rows:
+                        cells = self.ax.children(row)
+                        # Logic can rebuild the list between AX calls. Read the
+                        # name cell only once and reject the entire partial list.
+                        fields = self.ax.children(cells[2]) if len(cells) > 3 else []
+                        name = self.get(fields[0], "AXDescription") if fields else None
+                        if not isinstance(name, str) or not name:
+                            break
+                        names.append(name)
+                    if names and len(names) == len(rows):
                         return names
         return []
 
@@ -1266,6 +1295,7 @@ RunLoop.main.run()
                 self.dismiss(target)
             previous = target
             time.sleep(0.2)
+        self.restore_event_list()
         self.restore_mixer()
         self.restore_rail()
         if getattr(self, "original_zoom", None) is not None:
@@ -1397,6 +1427,54 @@ RunLoop.main.run()
             time.sleep(0.5)
             if abs(self.get(slider, "AXValue") - value) > 0.001:
                 raise RuntimeError("vertical zoom did not settle")
+
+    def event_tabs(self):
+        tabs = [e for e, _ in self.ax.walk(self.window(), 20)
+                if self.get(e, "AXRole") == "AXRadioButton" and not self.get(e, "AXTitle")
+                and self.L.matches(self.get(e, "AXDescription"), "eventListTab")]
+        if len(tabs) != 1:
+            return None, None
+        siblings = self.ax.children(self.get(tabs[0], "AXParent"))
+        active = [e for e in siblings if self.get(e, "AXRole") == "AXRadioButton" and self.get(e, "AXValue") == 1]
+        return tabs[0], active[0] if len(active) == 1 else None
+
+    def prepare_event_list(self):
+        # The reader proves ownership from the Event List path. Leave the
+        # recorded region as Logic named it and distinguish the fixture region.
+        names = self.read_region_names()
+        if len(names) != 2 or len(set(names)) != 2 or "Recipe original" not in names:
+            raise RuntimeError("Event List needs two distinct region names")
+        button = self.pane("listEditors")
+        if button is None or self.get(button, "AXValue") != 0:
+            raise RuntimeError("expected closed List Editors after fixture setup")
+        self.owned_lists = True
+        self.ax.perform(button, "AXPress")
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            event, active = self.event_tabs()
+            if event is not None and active is not None:
+                if event == active:
+                    return
+                if self.previous_list_tab is None:
+                    self.previous_list_tab = active
+                    self.ax.perform(event, "AXPress")
+            time.sleep(0.1)
+        raise RuntimeError("Event tab not selected")
+
+    def restore_event_list(self):
+        if not getattr(self, "owned_lists", False):
+            return
+        button = self.pane("listEditors")
+        if self.get(button, "AXValue") == 1:
+            if self.previous_list_tab is not None:
+                self.ax.perform(self.previous_list_tab, "AXPress")
+            self.ax.perform(button, "AXPress")
+        end = time.monotonic() + 4
+        while self.get(button, "AXValue") != 0:
+            if time.monotonic() >= end:
+                raise RuntimeError("List Editors did not close")
+            time.sleep(0.1)
+        self.owned_lists, self.previous_list_tab = False, None
 
     def fit_notes(self):
         # Zoom to Fit changes the number of sliders exposed on each header.
@@ -1602,29 +1680,24 @@ RunLoop.main.run()
         return self.settle(what, lambda x: x == first) == first
 
     def learn_sort(self, original):
-        # Logic's collation depends on its language. Exercise the native menu on
-        # the disposable project, then undo before obtaining any target refs.
-        first = "000 Recipe sort"
-        if len(original) != 4 or not all(original) or len(set(original)) != 4 or first in original or self.read_tracks() != original:
+        # Give every name the same script and width. A single digit-prefixed
+        # name among localized names did not reliably move to the front.
+        before = [f"{i:03} Recipe sort" for i in reversed(range(4))]
+        if (len(original) != 4 or not all(original) or len(set(original)) != 4
+                or set(before).intersection(original) or self.read_tracks() != original):
             raise RuntimeError("ambiguous sort fixture")
-        before = original[:3] + [first]
-        reply, refused = self.call("tracks.rename", {"index": 3, "name": first})
-        if refused or not reply.get("verified") or self.settle("tracks", lambda v: v == before) != before:
-            raise RuntimeError("sort fixture rename failed")
-        self.press_menu(["trackMenuBar", "sortTracksByMenuItem", "sortTracksByTrackNameMenuItem"])
-
-        def reordered(v):
-            return len(v) == len(before) and v[0] == first and set(v) == set(before)
-
-        order = self.settle("tracks", reordered)
-        if not reordered(order) or not self.edit_undo("tracks", before, limit=1):
-            raise RuntimeError("could not learn and undo Logic's track order")
+        for index, name in enumerate(before):
+            expected = before[:index + 1] + original[index + 1:]
+            reply, refused = self.call("tracks.rename", {"index": index, "name": name})
+            if refused or not reply.get("verified") or self.settle("tracks", lambda v: v == expected) != expected:
+                raise RuntimeError(f"sort fixture rename failed at {index}")
+        order = list(reversed(before))
         self.save_rail(force=True)
         rows = self.resource("logic://tracks")["data"]
         refs = {t["name"]: t["track_ref"] for t in rows}
         if ([t["name"] for t in rows] != before or not all(refs.values())
                 or len(set(refs.values())) != len(before) or self.read_tracks() != before):
-            raise RuntimeError("sort references do not match the restored rail")
+            raise RuntimeError("sort references do not match the renamed rail")
         self.names.update(sorted_names=order, sorted_refs=[refs[name] for name in order])
 
     def learn(self):
@@ -1699,6 +1772,8 @@ RunLoop.main.run()
         self.steps([{"use": r["state"]}] if "state" in r else [], states)
         if r["op"] in ("midi.export_track_midi", "midi.read_track_notes", "midi.read_selected_region_events", "tracks.sort_verified"):
             self.fit_rail()
+            if r["op"] == "midi.read_selected_region_events":
+                self.prepare_event_list()
             self.fit_notes()
             if r["op"] == "tracks.sort_verified":
                 self.learn_sort(clean)
@@ -1733,6 +1808,8 @@ RunLoop.main.run()
         stayed = not self.behind or self.stayed()
         arrived = not self.typing or self.arrived()
         expect = fill(r["expect"], self.names)
+        # The independent Compressor read opens the editor a second time.
+        command_view = self.whole() if what == "threshold" else None
         after = self.settle(what, lambda x: not unmet(expect, before, x, reply))
         wrong = unmet(expect, before, after, reply) + (["refused"] if refused else [])
         if not stayed:
@@ -1742,7 +1819,9 @@ RunLoop.main.run()
         if reply.get("state") in ("B", "C") and reply["state"] != r.get("answers"):
             wrong.append(f"state {reply['state']}")
         observed = self.whole()
-        expected_view = effect_view(view, observed, r.get("effect"), reply)
+        if command_view is not None and command_view != observed:
+            wrong.append("independent threshold read changed state")
+        expected_view = effect_view(view, command_view or observed, r.get("effect"), reply)
         wrong += changed(expected_view, observed, r)
         if self.behind:
             self.bring("com.apple.logic10")
@@ -1758,7 +1837,7 @@ RunLoop.main.run()
             # operation itself already had to preserve selection above.
             if ((r["op"] == "edit.rename_region" and (self.read_tracks_selected() != view["tracks_selected"]
                                                       or self.whole()["regions_selected"] != view["regions_selected"]))
-                    or (r.get("effect") == "insert_selects_audio_1" and expected_view != view)):
+                    or (r.get("effect") in ("insert_selects_audio_1", "threshold_selects_audio_1") and expected_view != view)):
                 if self.read_tracks() != [t["name"] for t in view["tracks"]] or len(view["tracks_selected"]) != 1:
                     raise RuntimeError("cannot restore the original track safely")
                 if self.read_tracks_selected() != view["tracks_selected"]:
@@ -1768,6 +1847,8 @@ RunLoop.main.run()
                 self.restore_selection(view)
         lost = [] if back else ["not undone"]
         restored = self.whole()
+        if self.pinned_document and restored["mixer"] != view["mixer"]:
+            lost.append("original Mixer not restored")
         for key in ("tracks_selected", "regions_selected"):
             if key not in r.get("moves", []) and restored.get(key) != view.get(key):
                 lost.append(f"{key} not restored")
@@ -1795,7 +1876,7 @@ RunLoop.main.run()
             self.restore_selection(prior)
             if self.whole() != prior:
                 return wrong, ["refusal selection not restored"], before, after
-        if "clean" in r and not self.edit_undo(r["clean"], clean, limit=8 if r.get("state") == "sequence" else 4):
+        if "clean" in r and not self.edit_undo(r["clean"], clean, limit=9 if r.get("state") == "event_sequence" else 8 if r.get("state") == "sequence" else 4):
             lost.append("preparation not undone")
         end_view = self.whole()
         # Setup itself can select a different track or region. Compare selection around

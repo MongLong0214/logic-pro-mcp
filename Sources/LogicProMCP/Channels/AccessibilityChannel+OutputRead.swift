@@ -137,7 +137,7 @@ extension AccessibilityChannel {
         }
         guard let observation = HeldSelectionAssociation(
                 window: original.window, logic: runtime, expectedProject: nil,
-                requiresProjectReference: false, allowsSelectedChildRailEntry: true,
+                requiresProjectReference: false, allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true,
                 retainedMixerSource: original),
               CFEqual(observation.mixer, original.mixer),
               observation.document.utf8.elementsEqual(original.document.utf8),

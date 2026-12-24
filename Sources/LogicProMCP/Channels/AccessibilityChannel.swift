@@ -2161,24 +2161,69 @@ actor AccessibilityChannel: Channel {
         return ObservedRegions(runtime: runtime.logicRuntime)
     }
 
+    struct PluginSelection {
+        let document: String
+        let selected: [Int]
+
+        func reportingChange(to after: PluginSelection?, in result: ChannelResult) -> ChannelResult {
+            guard let after, document.utf8.elementsEqual(after.document.utf8),
+                  selected != after.selected else { return result }
+            let change = ["before": selected, "after": after.selected]
+            return result.with(message: HonestContract.addExtras(["observed_track_selection": change], into: result.message))
+        }
+    }
+
+    private func pluginSelection() -> PluginSelection? {
+        let logic = runtime.logicRuntime
+        guard runtime.observesWriteEffects, runtime.isLogicProRunning(),
+              let window = AXLogicProElements.mainWindow(runtime: logic),
+              case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: logic),
+              !document.isEmpty, let rows = ToggleSelection(runtime: logic),
+              let current = AXLogicProElements.mainWindow(runtime: logic), CFEqual(window, current) else { return nil }
+        return PluginSelection(document: document, selected: rows.selected.indices.filter { rows.selected[$0] })
+    }
+
     struct ObservedArm: Sendable {
         let document: String
         let index: Int
         let armed: Bool
     }
 
-    func observedArm() -> ObservedArm? {
+    enum ArmRead: Sendable {
+        case observed(ObservedArm)
+        case unavailable(String)
+    }
+
+    static func headerArm(_ header: AXUIElement, document: String, index: Int, ax: AXHelpers.Runtime) -> ArmRead {
+        guard case .success(let controls) = AXHelpers.childrenResult(header, runtime: ax) else {
+            return .unavailable("header_children")
+        }
+        // The header exposes Record Enable directly. A nested transport
+        // control or a checkbox with a mixed value is not evidence.
+        let matches = controls.filter {
+            guard AXHelpers.getRole($0, runtime: ax) == kAXCheckBoxRole as String,
+                  let description = AXHelpers.getDescription($0, runtime: ax) else { return false }
+            return AXLocalePolicy.trackRecordEnableCheckbox.matches(description, mode: .exact)
+                || AXLocalePolicy.trackRecordButton.matches(description, mode: .exact)
+        }
+        guard matches.count == 1 else { return .unavailable(matches.isEmpty ? "checkbox_missing" : "checkbox_ambiguous") }
+        guard let armed = AXValueExtractors.extractButtonState(matches[0], runtime: ax) else {
+            return .unavailable("checkbox_value")
+        }
+        return .observed(ObservedArm(document: document, index: index, armed: armed))
+    }
+
+    func observedArm() -> ArmRead {
         let logic = runtime.logicRuntime
-        // A checkbox read requires neither edit focus nor a second discovery
-        // of the rail. Keep the selected header and its button on one read.
-        guard runtime.observesWriteEffects, runtime.isLogicProRunning(),
-              let window = AXLogicProElements.mainWindow(runtime: logic),
-              case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: logic),
-              !document.isEmpty, let rows = ToggleSelection(runtime: logic),
-              rows.selected.filter({ $0 }).count == 1, let index = rows.selected.firstIndex(of: true),
-              let button = AXLogicProElements.trackArmControl(in: rows.headers[index], ax: logic.ax),
-              let armed = AXValueExtractors.extractButtonState(button, runtime: logic.ax) else { return nil }
-        return ObservedArm(document: document, index: index, armed: armed)
+        guard runtime.observesWriteEffects, runtime.isLogicProRunning() else { return .unavailable("observer") }
+        guard let window = AXLogicProElements.mainWindow(runtime: logic) else { return .unavailable("window") }
+        guard case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: logic),
+              !document.isEmpty else { return .unavailable("document") }
+        guard let rows = ToggleSelection(runtime: logic) else { return .unavailable("headers_or_selection") }
+        guard rows.selected.filter({ $0 }).count == 1, let index = rows.selected.firstIndex(of: true) else {
+            return .unavailable("selection_not_exclusive")
+        }
+        return Self.headerArm(rows.headers[index], document: document, index: index, ax: logic.ax)
     }
 
     static func performTrackWrite(operation: String, params: [String: String], runtime: Runtime) async -> ChannelResult {
@@ -2674,8 +2719,10 @@ actor AccessibilityChannel: Channel {
         case "plugin.get_channel_eq_state_verified":
             return await AccessibilityChannel.defaultGetChannelEQStateVerified(params: params, runtime: runtime.logicRuntime)
         case "plugin.set_param_verified":
-            return await AccessibilityChannel.defaultSetParamVerified(
+            let before = pluginSelection()
+            let result = await AccessibilityChannel.defaultSetParamVerified(
                 params: params, runtime: runtime.logicRuntime, frontDocumentPath: runtime.frontDocumentPath ?? { nil })
+            return before?.reportingChange(to: pluginSelection(), in: result) ?? result
         case "plugin.set_eq_band_verified":
             return await AccessibilityChannel.defaultSetEQBandVerified(
                 params: params, runtime: runtime.logicRuntime, frontDocumentPath: runtime.frontDocumentPath ?? { nil })

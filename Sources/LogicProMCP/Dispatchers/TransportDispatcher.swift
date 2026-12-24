@@ -1320,21 +1320,41 @@ struct TransportDispatcher: OperationTraceDispatching {
         )
     }
 
-    /// Logic's Record light can precede the header's Record Enable light.
-    /// Poll only the observation. A changed selection or project ends the comparison.
-    static func recordArmChange(
-        from before: AccessibilityChannel.ObservedArm,
-        read: () async -> AccessibilityChannel.ObservedArm?,
+    // Logic can already report Recording during the count-in (9.1 → 8.1
+    // on the Korean fixture). Reacquire the header through that first bar.
+    static func recordArmEvidence(
+        before: AccessibilityChannel.ArmRead,
+        read: () async -> AccessibilityChannel.ArmRead,
         sleep: (UInt64) async -> Void
-    ) async -> AccessibilityChannel.ObservedArm? {
-        for attempt in 0...10 {
-            if attempt > 0 { await sleep(50_000_000) }
-            guard !Task.isCancelled else { return nil }
-            guard let now = await read() else { continue }
-            guard before.index == now.index, before.document.utf8.elementsEqual(now.document.utf8) else { return nil }
-            if now.armed != before.armed { return now }
+    ) async -> [String: Any] {
+        func missing(_ phase: String, _ reason: String, _ polls: Int) -> [String: Any] {
+            ["record_arm_note": "record arm not readable", "record_arm_phase": phase,
+             "record_arm_reason": reason, "record_arm_polls": polls]
         }
-        return nil
+        switch before {
+        case .unavailable(let reason): return missing("before", reason, 0)
+        case .observed(let original):
+            let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+            for poll in 1...31 {
+                if poll > 1 { await sleep(100_000_000) }
+                guard !Task.isCancelled else { return missing("after", "cancelled", poll - 1) }
+                let sample = await read()
+                let last = poll == 31 || ContinuousClock.now >= deadline
+                switch sample {
+                case .unavailable(let reason):
+                    if last || reason == "selection_not_exclusive" { return missing("after", reason, poll) }
+                case .observed(let current):
+                    guard original.index == current.index, original.document.utf8.elementsEqual(current.document.utf8)
+                    else { return missing("after", "selection_or_document_changed", poll) }
+                    if current.armed != original.armed || original.armed || last {
+                        return ["record_arm_polls": poll,
+                                "observed_record_arm": ["track": original.index, "before": original.armed,
+                                                        "after": current.armed] as [String: Any]]
+                    }
+                }
+            }
+            return missing("after", "timeout", 31)
+        }
     }
 
     /// The write half of `handleVerifiedTransportCommand`: route the action, then poll until the
@@ -1348,7 +1368,14 @@ struct TransportDispatcher: OperationTraceDispatching {
         traceID: TraceID?
     ) async -> CallTool.Result {
         let observer = action == .record ? await router.channel(.accessibility) as? AccessibilityChannel : nil
-        let armBefore = await observer?.observedArm()
+        var armBefore = await observer?.observedArm()
+        if let observer {
+            for _ in 0..<2 {
+                guard case .some(.unavailable(let reason)) = armBefore, reason != "selection_not_exclusive" else { break }
+                await sleep(50_000_000)
+                armBefore = await observer.observedArm()
+            }
+        }
         let writeResult = await withWriteBoundaryArmed(traceID) {
             await router.route(operation: action.operation)
         }
@@ -1371,11 +1398,11 @@ struct TransportDispatcher: OperationTraceDispatching {
                     if let beforeState {
                         extras["observed_before"] = transportStateSummary(beforeState)
                     }
-                    if action == .record { extras["recording_note"] = recordingLeftBehind }
-                    if let armBefore, let observer,
-                       let armAfter = await recordArmChange(from: armBefore, read: { await observer.observedArm() }, sleep: sleep) {
-                        extras["observed_record_arm"] = ["track": armBefore.index, "before": armBefore.armed,
-                                                         "after": armAfter.armed] as [String: Any]
+                    if action == .record {
+                        extras["recording_note"] = recordingLeftBehind
+                        let evidence = await recordArmEvidence(before: armBefore ?? .unavailable("observer"),
+                            read: { await observer?.observedArm() ?? .unavailable("observer") }, sleep: sleep)
+                        extras.merge(evidence) { _, new in new }
                     }
                     if !writeResult.isSuccess {
                         extras["write_result_error"] = writeResult.message

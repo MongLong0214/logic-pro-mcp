@@ -37,7 +37,7 @@ extension Issue965HeldSelectionAssociationTests {
     }
 
     @Test("A selected open stack keeps its physical Mixer relationship across strip orders",
-          arguments: ["strip", "pane", "toolbar", "document", "selection", "child", "foreign", "scroll", "duplicate"], [false, true])
+          arguments: ["strip", "pane", "toolbar", "legend", "document", "selection", "child", "foreign", "scroll", "duplicate"], [false, true])
     func openStackMixerCustody(profile: String, allView: Bool) async throws {
         let fallback = profile == "scroll" || profile == "duplicate"
         let f = try Fixture(withViewport: fallback)
@@ -64,6 +64,21 @@ extension Issue965HeldSelectionAssociationTests {
         b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
         if profile != "strip" {
             let group = profile == "pane" || fallback ? pane : toolbar
+            if profile == "legend" {
+                let chain = (0..<5).map { b.element(1_965_900 + $0) }
+                let roles = ["AXGroup", "AXGroup", "AXSplitGroup", "AXSplitGroup", "AXScrollArea"]
+                for (element, role) in zip(chain, roles) { b.setRole(element, role) }
+                b.setChildren(f.window, [chain[0], pane, b.element(1_965_720)])
+                for i in 0..<2 { b.setChildren(chain[i], [chain[i + 1]]) }
+                let railSplit = b.element(1_965_906)
+                b.setRole(railSplit, "AXSplitGroup")
+                b.setChildren(chain[2], [chain[3], railSplit])
+                b.setChildren(railSplit, [chain[4]])
+                b.setChildren(chain[3], [group])
+                b.setChildren(chain[4], [f.rail])
+                b.setChildren(pane, [f.mixer])
+                b.setAttribute(group, kAXDescriptionAttribute as String, "트랙 범례")
+            }
             if profile == "foreign" { b.setAttribute(group, kAXDescriptionAttribute as String, "Other") }
             b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, group)
             f.routingRead = { element, attribute in

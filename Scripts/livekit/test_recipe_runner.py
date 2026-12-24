@@ -16,13 +16,14 @@ class PinnedMixerTests(unittest.TestCase):
         live = R.Live.__new__(R.Live)
         live.pinned_document, live.window = "copy", Mock(return_value="window")
         live.ax, live.L = Mock(), Mock()
-        live.get = lambda e, k: "AXLayoutItem" if isinstance(e, int) else "AXLayoutArea"
-        live.ax.children.side_effect = lambda e: list(range(2 if e == "inspector" else 5))
-        live.ax.walk.return_value = [("inspector", 1), ("area", 2), ("area", 3)]
+        live.get = lambda e, k: "AXGroup" if k == "AXRole" else e
+        live.L.matches.side_effect = lambda text, label: text.startswith("mixer")
+        live.ax.children.return_value = ["inspector", "mixer", "mixer"]
         self.assertTrue(live.read_mixer_visible())
-        live.ax.walk.return_value = [("inspector", 1)]
+        live.ax.children.assert_called_once_with("window")
+        live.ax.children.return_value = ["inspector"]
         self.assertFalse(live.read_mixer_visible())
-        live.ax.walk.return_value = [("area", 1), ("other", 2)]
+        live.ax.children.return_value = ["mixer", "mixer2"]
         with self.assertRaisesRegex(RuntimeError, "ambiguous Mixer"):
             live.read_mixer_visible()
 
@@ -37,25 +38,26 @@ class SagaCancellationTests(unittest.TestCase):
 
 
 class SortPreparationTests(unittest.TestCase):
-    def test_learn_sort_maps_native_collation_after_undo(self):
+    def test_sort_maps_all_four_numeric_names_to_fresh_refs(self):
         live = Mock(names={})
         original = ["오디오 1", "오디오 2", "Deluxe", "오디오 3"]
-        before = original[:3] + ["000 Recipe sort"]
+        before = ["003 Recipe sort", "002 Recipe sort", "001 Recipe sort", "000 Recipe sort"]
         live.read_tracks.side_effect = [original, before]
         live.call.return_value = ({"verified": True}, False)
-        live.settle.side_effect = [before, before[-1:] + before[:3]]
+        live.settle.side_effect = [before[:i] + original[i:] for i in range(1, 5)]
         live.resource.return_value = {"data": [{"name": n, "track_ref": str(i)} for i, n in enumerate(before)]}
         R.Live.learn_sort(live, original)
-        live.edit_undo.assert_called_once_with("tracks", before, limit=1)
-        self.assertEqual(live.names["sorted_refs"], ["3", "0", "1", "2"])
+        self.assertEqual(live.names["sorted_refs"], ["3", "2", "1", "0"])
+        self.assertEqual(live.names["sorted_names"], before[::-1])
+        self.assertEqual(live.call.call_count, 4)
 
-    def test_unchanged_sort_cannot_be_learned(self):
+    def test_sort_requires_each_rename_to_land(self):
         live = Mock()
         original = list("ABCD")
         live.read_tracks.return_value = original
         live.call.return_value = ({"verified": True}, False)
-        live.settle.return_value = original[:3] + ["000 Recipe sort"]
-        with self.assertRaisesRegex(RuntimeError, "learn and undo"):
+        live.settle.return_value = original
+        with self.assertRaisesRegex(RuntimeError, "rename failed"):
             R.Live.learn_sort(live, original)
 
 
@@ -98,6 +100,14 @@ class Recipes(unittest.TestCase):
             self.assertEqual(R.Live.reference(live, 0), "mix_1")
         self.assertEqual(R.Live.send_ordinal(live), 1)
         self.assertEqual([c.args[0] for c in live.call.call_args_list], ["project.inspect_session"] * 2)
+
+    def test_threshold_requires_both_selection_samples(self):
+        before = dict(tracks_selected=[3])
+        after = dict(tracks_selected=[0])
+        reply = dict(target_identity=dict(track_index=0), observed_track_selection=dict(before=[3], after=[0]))
+        self.assertEqual(R.effect_view(before, after, "threshold_selects_audio_1", reply), after)
+        reply["observed_track_selection"]["before"] = [1]
+        self.assertEqual(R.effect_view(before, after, "threshold_selects_audio_1", reply), before)
 
     def test_insert_requires_selection_disclosure_and_preserves_every_other_field(self):
         before = dict(tracks_selected=[3], regions_selected=[0], regions=[["MIDI", "help"]], mixer=True)
@@ -295,6 +305,17 @@ class Recipes(unittest.TestCase):
         self.assertNotEqual(R.effect_view(before, after, "arm_selected_track_3", {}), after)
         after["tracks"][3]["mute"] = 1
         self.assertNotEqual(expected, after)
+
+    def test_marker_name_cell_is_read_once_and_partial_tables_are_retried(self):
+        it = Mock()
+        it.app.return_value = "app"
+        it.ax.walk.return_value = [("table", 0)]
+        it.get.side_effect = lambda obj, key: {"app": ["window"], "table": {
+            "AXRole": "AXTable", "AXRows": ["one", "two"]}.get(key), "name": "Marker"}[obj]
+        cells = [0, 1, "cell", 3]
+        it.ax.children.side_effect = [cells, ["name"], cells, [], cells, ["name"], cells, ["name"]]
+        self.assertEqual(R.Live.read_marker_window(it), [])
+        self.assertEqual(R.Live.read_marker_window(it), ["Marker", "Marker"])
 
     def test_marker_count_does_not_call_delete(self):
         it = Mock()

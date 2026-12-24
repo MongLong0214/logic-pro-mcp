@@ -220,14 +220,27 @@ extension AccessibilityChannel {
         guard !Task.isCancelled else { return quit.refuse(.cancelled, "The request was cancelled.", open) }
         if let busy = await quit.refuseWhileBusy(open) { return busy }
         let accepted = environment.terminate(pid)
+        // During teardown process discovery can switch to a window owner.
+        // Never target the other PID. Wait for stable absence or a persistent
+        // replacement, and never repeat the terminate request.
+        var absent = false
+        var otherReads = 0
         for _ in 0..<environment.resultReads where !Task.isCancelled {
-            switch runtime.logicProPID() {
-            case nil: return .success(HonestContract.encodeStateA(extras: quit.sent(["process_gone": true, "saving": saving as Any? ?? NSNull()])))
-            case pid?: await environment.pause()
-            default: return quit.unknown("The Logic process that was asked to quit is gone, but another one is running.")
+            if let current = runtime.logicProPID() {
+                absent = false
+                otherReads = current == pid ? 0 : otherReads + 1
+                if otherReads >= 10 {
+                    return quit.unknown("Another Logic PID is still visible after the quit request.")
+                }
+            } else if absent {
+                return .success(HonestContract.encodeStateA(extras: quit.sent(["process_gone": true, "saving": saving as Any? ?? NSNull()])))
+            } else {
+                absent = true
+                otherReads = 0
             }
+            await environment.pause()
         }
-        return quit.unknown("Logic was asked to quit (accepted: \(accepted)) and is still running.", readOpenProjects(runtime: runtime))
+        return quit.unknown("Logic was asked to quit (accepted: \(accepted)), but its exit was not confirmed.", readOpenProjects(runtime: runtime))
     }
 
     /// One command on one project, sent at most once.
