@@ -1867,6 +1867,9 @@ RunLoop.main.run()
             back = after == before and observed == view
         elif r["undo"] == "edit":
             back = self.edit_undo(what, before)
+            if back and r["op"] == "tracks.record_sequence":
+                # The notes leave the target one step before the imported track goes.
+                back = self.edit_undo("tracks", [t["name"] for t in view["tracks"]])
         else:
             self.steps(r["undo"], states)
             back = not r["undo"] or r.get("inverse") is False or self.settle(what, lambda x: x == before) == before
