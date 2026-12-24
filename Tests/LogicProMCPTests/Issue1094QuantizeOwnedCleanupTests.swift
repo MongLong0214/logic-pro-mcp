@@ -33,7 +33,7 @@ private final class OwnedQuantizeCleanupFixture: @unchecked Sendable {
                         otherCancels += 1; otherPresent = false
                         f.b.setChildren(f.window, base.children(f.window).filter { !CFEqual($0, other) })
                     } else if CFEqual(element, f.menu) {
-                        ownCancels += 1; f.b.setChildren(f.value, [])
+                        ownCancels += 1; f.b.setChildren(f.app, [])
                     } else { Issue.record("cancel targeted an unowned fixture element") }
                     return true
                 }
@@ -43,7 +43,7 @@ private final class OwnedQuantizeCleanupFixture: @unchecked Sendable {
             actionNamesResult: base.actionNamesResult, childrenResult: base.childrenResult,
             attributeValueResult: { [self] element, attribute in
                 if injectDuringReadback, !injectedDuringReadback, f.leafPresses == 1,
-                   postChoiceWindowReads >= 2, CFEqual(element, f.value), attribute == kAXValueAttribute as String {
+                   postChoiceWindowReads >= 2, CFEqual(element, f.value), attribute == kAXDescriptionAttribute as String {
                     injectedDuringReadback = true
                     exposeOtherMenu()
                 }
@@ -53,10 +53,13 @@ private final class OwnedQuantizeCleanupFixture: @unchecked Sendable {
                           executeAppleScript: { _ in Issue.record("no native script"); return .error("owned") },
                           onScreenWindowList: { [self] in
                               if f.leafPresses > 0 { postChoiceWindowReads += 1 }
-                              let ownPresent = base.children(f.value).contains { CFEqual($0, f.menu) }
-                              return (0..<((ownPresent ? 1 : 0) + (otherPresent ? 1 : 0))).map { index in
+                              let ownPresent = base.children(f.app).contains { CFEqual($0, f.menu) }
+                              let normal: [String: Any] = [kCGWindowOwnerPID as String: 4242,
+                                                           kCGWindowNumber as String: 109_493,
+                                                           kCGWindowLayer as String: 0]
+                              return [normal] + (0..<((ownPresent ? 1 : 0) + (otherPresent ? 1 : 0))).map { index in
                                   [kCGWindowOwnerPID as String: 4242,
-                                   kCGWindowNumber as String: 109_494 + index,
+                                   kCGWindowNumber as String: (ownPresent ? 109_494 : 109_495) + index,
                                    kCGWindowLayer as String: Int(CGWindowLevelForKey(.popUpMenuWindow))]
                               }
                           },
@@ -70,12 +73,54 @@ private final class OwnedQuantizeCleanupFixture: @unchecked Sendable {
 
     func run() async -> ChannelResult {
         await AccessibilityChannel.quantizeSelectedRegions(
-            params: ["value": "1/16"], runtime: f.runtime, timing: .immediate)
+            params: ["value": "1/16"], runtime: f.runtime, timing: .immediate, escape: { [self] _ in
+                escapes += 1
+                f.b.setChildren(f.app, [])
+            })
     }
 }
 
 @Suite("#1094 quantize owns only its causally opened popup cleanup")
 struct Issue1094QuantizeOwnedCleanupTests {
+    @Test func unreadMenuDismissesTheRetainedWindowBeforeFolding() async throws {
+        let fixture = OwnedQuantizeCleanupFixture()
+        let f = fixture.f
+        f.regionOpen = false
+        f.drawSection()
+        f.onOpen = { f.failingChildren = f.app }
+        let result = await fixture.run()
+        #expect(!result.isSuccess)
+        #expect(f.leafPresses == 0)
+        #expect(fixture.ownCancels == 0 && fixture.escapes == 1)
+        #expect(f.sectionPresses == ["region", "region"])
+    }
+
+    @Test func absentTitleCancelsOnlyTheNewMenuBeforeFolding() async throws {
+        let fixture = OwnedQuantizeCleanupFixture()
+        let f = fixture.f
+        f.regionOpen = false
+        f.drawSection()
+        f.b.setChildren(f.menu, Array(f.items.prefix(2)))
+        let result = await fixture.run()
+        #expect(!result.isSuccess)
+        #expect(f.leafPresses == 0)
+        #expect(fixture.ownCancels == 1 && fixture.escapes == 0)
+        #expect(f.sectionPresses == ["region", "region"])
+        #expect(f.runtime.ax.children(f.app).isEmpty)
+    }
+
+    @Test func watchDoesNotDismissAReplacementPopup() async throws {
+        let fixture = OwnedQuantizeCleanupFixture()
+        let watch = try #require(AccessibilityChannel.PopupWatch(fixture.f.runtime))
+        fixture.f.onChoice = { fixture.exposeOtherMenu() }
+        let result = await fixture.run()
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["quantize_popup_window"] as? Int == 109_494)
+        let finished = watch.finishing(result, runtime: fixture.f.runtime, escape: { _ in fixture.escapes += 1 })
+        #expect(!finished.isSuccess)
+        #expect(fixture.otherPresent && fixture.escapes == 0 && fixture.otherCancels == 0)
+    }
+
     @Test func aUserPopupAppearingDuringReadbackCannotInheritTheEarlierCleanCertificate() async throws {
         let fixture = OwnedQuantizeCleanupFixture()
         fixture.injectDuringReadback = true
@@ -107,7 +152,7 @@ struct Issue1094QuantizeOwnedCleanupTests {
     @Test func unreadOwnedPopupIdentityDoesNotCancelAnyUserMenu() async throws {
         let fixture = OwnedQuantizeCleanupFixture()
         fixture.f.onOpen = {
-            fixture.f.failingChildren = fixture.f.value
+            fixture.f.failingChildren = fixture.f.app
             fixture.exposeOtherMenu()
         }
         let result = await fixture.run()
@@ -122,11 +167,11 @@ struct Issue1094QuantizeOwnedCleanupTests {
 
     @Test func theStillAttachedOwnedPopupCanBeCancelledAndItsRemovalCertified() async throws {
         let fixture = OwnedQuantizeCleanupFixture()
-        fixture.f.onChoice = { fixture.f.b.setChildren(fixture.f.value, [fixture.f.menu]) }
+        fixture.f.onChoice = { fixture.f.b.setChildren(fixture.f.app, [fixture.f.menu]) }
         let result = await fixture.run()
         #expect(fixture.f.popupPresses == 1); #expect(fixture.f.leafPresses == 1)
         #expect(fixture.ownCancels == 1); #expect(fixture.otherCancels == 0); #expect(fixture.escapes == 0)
-        #expect(fixture.f.runtime.ax.children(fixture.f.value).isEmpty)
+        #expect(fixture.f.runtime.ax.children(fixture.f.app).isEmpty)
         #expect(result.isSuccess, "\(result.message)")
     }
 }
