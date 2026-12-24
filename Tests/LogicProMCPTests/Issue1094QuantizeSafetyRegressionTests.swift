@@ -234,7 +234,8 @@ struct Issue1094QuantizeSafetyRegressionTests {
         #expect(f.sectionPresses == expected)
         let succeeded = ["both", "region", "quantize"].contains(fault)
         #expect(result.isSuccess == succeeded)
-        let restored = try #require(body["region_inspector_restored"] as? Bool)
+        // Each section that was opened is reported by its own name.
+        let restored = try #require(body[fault == "quantize" ? "quantize_section_restored" : "region_inspector_restored"] as? Bool)
         do {
             let held = restored == (fault != "stuck")
             #expect(held)
