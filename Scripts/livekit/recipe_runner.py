@@ -1881,9 +1881,9 @@ RunLoop.main.run()
                     wrong.append("native comparison changed original project")
         wrong += changed(expected_view, observed, r)
         if back and (not wrong or r.get("effect") == "threshold_selects_audio_1"):
-            # Logic's Undo of an inline rename can select its track. The
-            # operation itself already had to preserve selection above.
-            if ((r["op"] == "edit.rename_region" and (self.read_tracks_selected() != view["tracks_selected"]
+            # Logic's Undo of an inline rename or of an import can select its
+            # track. The operation itself already had to preserve selection above.
+            if ((r["op"] in ("edit.rename_region", "tracks.record_sequence") and (self.read_tracks_selected() != view["tracks_selected"]
                                                       or self.whole()["regions_selected"] != view["regions_selected"]))
                     or (r.get("effect") in ("insert_selects_audio_1", "threshold_selects_audio_1") and expected_view != view)):
                 if self.read_tracks() != [t["name"] for t in view["tracks"]] or len(view["tracks_selected"]) != 1:
