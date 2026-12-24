@@ -56,6 +56,7 @@ struct PatchBrowserTests {
                 b.setAttribute(h, kAXRoleAttribute, kAXLayoutItemRole); b.setAttribute(h, kAXTitleAttribute, name)
                 b.setAttribute(h, kAXSelectedAttribute, selected == i); b.setChildren(h, []); return h
             })
+            b.installTrackMixer(window: window, rail: rail)
         }
         var filtered: Bool { AXHelpers.getChildren(panel, runtime: runtime.ax).contains { CFEqual($0, chip) } }
         var fieldText: String? { AXHelpers.getAttribute(field, kAXValueAttribute, runtime: runtime.ax) }

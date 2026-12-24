@@ -87,6 +87,8 @@ private final class ToggleRig: @unchecked Sendable {
         b.setChildren(header, [mute, solo, arm])
         b.setChildren(rail, [header])
         b.setChildren(window, [rail, controlBar])
+        b.setAttribute(header, kAXTitleAttribute as String, "Audio 1")
+        b.installTrackMixer(window: window, rail: rail)
         b.setChildren(app, [window])
         keyFlips = [AccessibilityChannel.trackMuteKeyCode: mute, AccessibilityChannel.trackSoloKeyCode: solo]
     }

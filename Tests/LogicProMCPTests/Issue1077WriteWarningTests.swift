@@ -250,6 +250,8 @@ private func makeDeleteAX(_ warning: WriteWarning) -> AXLogicProElements.Runtime
     builder.setAttribute(header, kAXRoleAttribute as String, kAXLayoutItemRole as String)
     builder.setAttribute(header, kAXTitleAttribute as String, "Audio 1")
     builder.setAttribute(header, kAXSelectedAttribute as String, true)
+    builder.setChildren(headers, [header])
+    builder.installTrackMixer(window: arrange, rail: headers)
     builder.setChildren(menuBar, [trackMenu])
     builder.setAttribute(trackMenu, kAXTitleAttribute as String, AXLocalePolicy.trackMenuBar.canonical)
     builder.setChildren(trackMenu, [deleteItem])

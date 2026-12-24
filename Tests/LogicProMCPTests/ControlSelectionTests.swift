@@ -361,6 +361,25 @@ struct ControlSelectionTests {
         #expect(await transport.sentBytes == presses)
     }
 
+    @Test func sameNameNeedsNeitherSelectionNorMixer() async throws {
+        let f = Logic13SelectFixture(headers: names, strips: [], selected: 2, withMixer: false)
+        let router = ChannelRouter()
+        await router.register(AccessibilityChannel(runtime: .axBacked(
+            isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true },
+            logicRuntime: f.runtime, processRuntime: f.processRuntime, canPostEvents: { false })))
+        let answer = await TrackDispatcher.handle(command: "rename",
+            params: ["index": .int(0), "name": .string(names[0])], router: router, cache: StateCache())
+        let body = try #require(decodedJSONObject(sharedToolText(answer)))
+        #expect(body["state"] as? String == "A")
+        #expect(body["via"] as? String == "no-op")
+        do {
+            let held = body["write_attempted"] as? Bool == false
+            #expect(held)
+        }
+        #expect(f.selectedRow == 2)
+        #expect(f.events.isEmpty)
+    }
+
     @Test func hiddenUndoGroupWithoutSurfaceOrMixerCannotRename() async throws {
         let f = fixture(.undo)
         f.hideMixerWithRegionInFocus()

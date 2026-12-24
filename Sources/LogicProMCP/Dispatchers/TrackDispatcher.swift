@@ -544,11 +544,12 @@ struct TrackDispatcher: OperationTraceDispatching {
             // can hide a group in the Mixer after Undo.
             let logic = (await router.channel(.accessibility) as? AccessibilityChannel)?.selectionRuntime
             var selected = false
-            // The exact adapter cannot acquire a different row. It can
-            // reassert the same one before opening its name editor.
-            if let logic, params["expected_name"] == nil ||
-                AccessibilityChannel.selectionIsExclusive(index: index, runtime: logic),
+            // Skip only selection. The adapter must still verify the live
+            // name and any exact project and track preconditions itself.
+            if let logic,
                let header = physical?.header ?? AXLogicProElements.findTrackHeader(at: index, runtime: logic),
+               (exactBefore ?? AccessibilityChannel.nameBeforeRename(header, runtime: logic))?.utf8.elementsEqual(name.utf8) != true,
+               params["expected_name"] == nil || AccessibilityChannel.selectionIsExclusive(index: index, runtime: logic),
                AccessibilityChannel.isNotSelectedAlone(header, runtime: logic) {
                 let selection = await withWriteBoundaryArmed(traceID) {
                     await router.route(operation: "track.select", params: ["index": String(index)])

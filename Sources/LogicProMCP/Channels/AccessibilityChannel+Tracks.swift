@@ -4823,6 +4823,14 @@ extension AccessibilityChannel {
         )
     }
 
+    // Read only the name. A full TrackState also reads selection and AXHelp,
+    // which can dismiss an inline editor before the selection guard runs.
+    static func nameBeforeRename(_ header: AXUIElement, runtime: AXLogicProElements.Runtime) -> String? {
+        AXHelpers.deadlineSearch {
+            try? AXValueExtractors.extractTrackNameResult(from: header, runtime: runtime.ax).get()
+        }
+    }
+
     static func defaultRenameTrack(
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
@@ -4925,7 +4933,7 @@ extension AccessibilityChannel {
                                     processRuntime: processRuntime, scalarParent: renameHeader)
         }
 
-        let before = AXHelpers.deadlineSearch { observedTrackName() }
+        let before = nameBeforeRename(renameHeader, runtime: runtime)
         guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.rename") }
         if let currentName = before, currentName.utf8.elementsEqual(name.utf8) {
             return .success(HonestContract.encodeStateA(

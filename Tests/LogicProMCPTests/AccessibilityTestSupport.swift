@@ -81,7 +81,13 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
         attributesLock.withLock { linkedMixer = (id, mapping) }
     }
 
-    func installTrackMixer(window: AXUIElement, rail: AXUIElement) {
+    func installTrackMixer(window: AXUIElement, rail: AXUIElement, app: AXUIElement? = nil) {
+        if let app {
+            setRole(window, kAXWindowRole as String)
+            setAttribute(window, kAXTitleAttribute as String, "Session - Tracks")
+            setAttribute(window, kAXDocumentAttribute as String, "file:///tmp/Session.logicx")
+            setAttribute(app, kAXWindowsAttribute as String, [window])
+        }
         let mixer = element(8_700_000), toolbar = element(8_700_001), more = element(8_700_002)
         setRole(mixer, kAXGroupRole as String)
         setAttribute(mixer, kAXIdentifierAttribute as String, "Mixer")
@@ -94,6 +100,17 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
             let strip = element(8_701_000 + 2 * offset), name = element(8_701_001 + 2 * offset)
             setRole(strip, kAXLayoutItemRole as String)
             setRole(name, kAXTextFieldRole as String)
+            // Title-only menu fixtures also need the matching name field
+            // that Logic exposes on the rail beside a visible Mixer.
+            let controls = ax.children(header)
+            if !controls.contains(where: { AXHelpers.getRole($0, runtime: ax) == kAXTextFieldRole as String }),
+               let title = attributeValue(header, kAXTitleAttribute as String) as? String {
+                let field = element(8_801_000 + offset)
+                setRole(field, kAXTextFieldRole as String)
+                setAttribute(field, kAXDescriptionAttribute as String, title)
+                setChildren(field, [])
+                setChildren(header, controls + [field])
+            }
             if let field = ax.children(header).first(where: { AXHelpers.getRole($0, runtime: ax) == kAXTextFieldRole as String }),
                let label = AXHelpers.getDescription(field, runtime: ax) {
                 setAttribute(name, kAXValueAttribute as String, label)

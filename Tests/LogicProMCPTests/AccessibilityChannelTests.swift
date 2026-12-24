@@ -3324,6 +3324,9 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
         setAttributeHandler: { element, attribute, value in
             guard attribute != kAXSelectedChildrenAttribute as String,
                   attribute != kAXSelectedAttribute as String else { return false }
+            if CFEqual(element, nameField), attribute == kAXValueAttribute as String {
+                builder.setAttribute(nameField, kAXDescriptionAttribute as String, value)
+            }
             builder.setAttribute(element, attribute, value)
             return true
         },
@@ -3370,28 +3373,10 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
         #expect(held)
     }
 
-    // The key rung requires a readable, matching Mixer. Model its folded toolbar
-    // for the key test, then return to the original static-text rename fixture.
-    let mixer = builder.element(2070), strip = builder.element(2071), stripName = builder.element(2072)
-    let toolbar = builder.element(2073), more = builder.element(2074)
-    builder.setRole(window, kAXWindowRole as String)
-    builder.setAttribute(window, kAXTitleAttribute as String, "Mute - Tracks")
-    builder.setAttribute(window, kAXDocumentAttribute as String, "file:///tmp/Mute.logicx")
-    builder.setAttribute(app, kAXWindowsAttribute as String, [window])
-    builder.setRole(mixer, kAXGroupRole as String)
-    builder.setAttribute(mixer, kAXIdentifierAttribute as String, "Mixer")
-    builder.setRole(toolbar, kAXGroupRole as String)
-    builder.setRole(more, kAXMenuButtonRole as String)
-    builder.setChildren(toolbar, [more])
-    builder.setRole(strip, kAXLayoutItemRole as String)
-    builder.setRole(stripName, kAXTextFieldRole as String)
-    builder.setAttribute(stripName, kAXValueAttribute as String, "Lead Vox")
-    builder.setChildren(strip, [stripName])
-    builder.setChildren(mixer, [strip])
-    builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [strip])
-    builder.setChildren(window, [trackList, mixer, toolbar])
+    // Show the linked Mixer for both the keyboard rung and the rename.
     builder.setRole(nameField, kAXTextFieldRole as String)
     builder.setAttribute(nameField, kAXDescriptionAttribute as String, "Lead Vox")
+    builder.installTrackMixer(window: window, rail: trackList, app: app)
     let pressesBeforeKey = builder.actionCalls.count
     // Explicitly request disable (enabled=false) — current=true, desired=false.
     // AXPress runs first (natural primary; a no-op on the real control), then
@@ -3406,9 +3391,6 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
     #expect(builder.actionCalls.dropFirst(pressesBeforeKey).contains {
         $0.elementID == builder.elementID(muteButton) && $0.action == kAXPressAction as String
     })
-    builder.setChildren(window, [trackList])
-    builder.setRole(nameField, kAXStaticTextRole as String)
-    builder.removeAttribute(nameField, kAXDescriptionAttribute as String)
     let v1 = try #require((builder.attributeValue(muteButton, kAXValueAttribute as String) as? NSNumber)?.boolValue)
     #expect(!v1)
 
@@ -3420,10 +3402,17 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
     let confirmCount = builder.actionCalls.filter {
         $0.elementID == builder.elementID(nameField) && $0.action == kAXConfirmAction as String
     }.count
+    // A byte-identical request must not acquire the unselected track.
+    builder.setChildren(window, [trackList])
+    builder.setAttribute(header, kAXSelectedAttribute as String, false)
     let renameNoOp = await channel.execute(
         operation: "track.rename", params: ["index": "0", "name": "Lead"]
     )
     #expect(renameNoOp.isSuccess)
+    do {
+        let held = builder.attributeValue(header, kAXSelectedAttribute as String) as? Bool == false
+        #expect(held)
+    }
     let renameNoOpReceipt = decodeAccessibilityJSON(renameNoOp.message)
     #expect(renameNoOpReceipt["via"] as? String == "no-op")
     #expect(!(try #require(renameNoOpReceipt["write_attempted"] as? Bool)))
@@ -3536,6 +3525,7 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
         }
     }
 
+    builder.installTrackMixer(window: window, rail: trackList, app: app)
     let logicRuntime = builder.makeLogicRuntime(
         appElement: app,
         // This fixture commits selection through AXPress, not an accepted but inert setter.
@@ -3616,6 +3606,7 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
 
     let mouseRecorder = ControlBarMouseRecorder()
     let session = TrackRenameSession()
+    builder.installTrackMixer(window: window, rail: trackList, app: app)
     let logicRuntime = builder.makeLogicRuntime(
         appElement: app,
         // Retain the same AXPress-owned selection rung as the positive rename control.
@@ -3698,6 +3689,7 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
 
     let mouseRecorder = ControlBarMouseRecorder()
     let session = TrackRenameSession()
+    builder.installTrackMixer(window: window, rail: trackList, app: app)
     let logicRuntime = builder.makeLogicRuntime(
         appElement: app,
         // Retain the same AXPress-owned selection rung as the positive rename control.
@@ -3920,6 +3912,7 @@ private final class LockedFlag: @unchecked Sendable {
 
     // The missing-menu case must pass rename's exclusive-selection gate.
     builder.setAttribute(header, kAXSelectedAttribute as String, true)
+    builder.installTrackMixer(window: window, rail: trackList, app: app)
     let missingRenameMenu = await channel.execute(operation: "track.rename", params: ["index": "0", "name": "Lead"])
     #expect(!missingRenameMenu.isSuccess)
     #expect(missingRenameMenu.message.contains("\"error\":\"element_not_found\""))
@@ -3949,7 +3942,7 @@ private final class LockedFlag: @unchecked Sendable {
     #expect(selectFailure.message.contains("\"human_intervention_required\":false"))
 
     let soloButton = builder.element(234)
-    builder.setChildren(header, [soloButton])
+    builder.setChildren(header, builder.makeAXRuntime().children(header) + [soloButton])
     builder.setAttribute(soloButton, kAXRoleAttribute as String, kAXButtonRole as String)
     builder.setAttribute(soloButton, kAXDescriptionAttribute as String, "Solo Track 1")
     builder.setAttribute(app, kAXFocusedUIElementAttribute as String, trackList)
@@ -5368,9 +5361,11 @@ private struct Issue1097Rail {
                 builder.setAttribute(header, kAXSelectedAttribute as String, state)
             }
             builder.setChildren(header, [nameFields[offset]])
-            builder.setAttribute(nameFields[offset], kAXRoleAttribute as String, kAXStaticTextRole as String)
+            builder.setAttribute(nameFields[offset], kAXRoleAttribute as String, kAXTextFieldRole as String)
+            builder.setAttribute(nameFields[offset], kAXDescriptionAttribute as String, "Track \(offset + 1)")
             builder.setAttribute(nameFields[offset], kAXValueAttribute as String, "Track \(offset + 1)")
         }
+        builder.installTrackMixer(window: window, rail: rail, app: app)
         let select: @Sendable ([AXUIElement]) -> Void = { chosen in
             for header in headers {
                 if chosen.contains(where: { CFEqual($0, header) }) {
@@ -5390,6 +5385,9 @@ private struct Issue1097Rail {
                 if CFEqual(element, rail), attribute == kAXSelectedChildrenAttribute as String {
                     select(((value as? NSArray) as? [AnyObject] ?? []).map { $0 as! AXUIElement })
                     return true
+                }
+                if attribute == kAXValueAttribute as String, nameFields.contains(where: { CFEqual($0, element) }) {
+                    builder.setAttribute(element, kAXDescriptionAttribute as String, value)
                 }
                 builder.setAttribute(element, attribute, value)
                 return true
