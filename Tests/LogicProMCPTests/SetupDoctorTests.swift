@@ -1314,6 +1314,7 @@ private func registrationFromTemporaryConfig(_ json: String) -> SetupDoctor.Clau
     #expect(check.remediation.type == .none)
     #expect(check.remediation.value.isEmpty)
     #expect(check.evidence["native_click"] == "denied")
+    #expect(check.evidence["terminal_scope"] == "synthetic_click")
     #expect(check.evidence["terminal"] == "true")
     #expect(check.evidence["human_intervention_required"] == "false")
     #expect(check.evidence["human_intervention_requests"] == "0")

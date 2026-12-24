@@ -207,6 +207,7 @@ extension SetupDoctor {
                     + "was retired (a present tool is not a server click path).",
             evidence: [
                 fallbackTool: (fallbackToolPresent ? "present" : "absent") + " (informational; retired as a server path)",
+                "terminal_scope": "synthetic_click",
                 "native_click": nativeAvailable ? "available" : "denied",
                 "terminal": String(!nativeAvailable),
                 "human_intervention_required": "false",
