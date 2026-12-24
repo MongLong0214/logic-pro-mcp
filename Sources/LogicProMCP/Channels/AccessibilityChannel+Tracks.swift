@@ -1729,14 +1729,40 @@ extension AccessibilityChannel {
                 // rather than `.unavailable`: "the command produced no observable change" is an
                 // answer, and `execute` turns it into a mismatch. Reporting it as unreadable would
                 // claim the arrangement could not be read when it was read four times.
+                // AX can briefly lose the window during menu dismissal. Only a
+                // fresh pair of complete, unchanged reads may recover that case.
+                // A failed census must never turn into a verified mutation.
+                func confirmUnchanged() -> TrackSortVerifier.OrderRead {
+                    guard beforeRead.savedHeaders != nil else { return .unavailable }
+                    var consecutive = 0
+                    for _ in 0..<trackSortSettleAttempts {
+                        guard !Task.isCancelled, !AXHelpers.requestDeadlineReached else { return .unavailable }
+                        usleep(trackSortSettlePollMicroseconds)
+                        guard case .read(let current) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead) else {
+                            consecutive = 0
+                            continue
+                        }
+                        guard trackSortReadsAgree(current, beforeRead),
+                              let order = trackSortAfterOrder(afterNames: current.tracks.map(\.name),
+                                beforeNames: beforeRead.tracks.map(\.name), beforeReferences: beforeReferences),
+                              order == beforeReferences else { return .unavailable }
+                        consecutive += 1
+                        if consecutive == 2 {
+                            settled = (order, current.tracks)
+                            return .read(order)
+                        }
+                    }
+                    return .unavailable
+                }
                 var previousOrder: [String]?
                 var alwaysUnchanged = true
                 for attempt in 1...trackSortSettleAttempts {
                     // Each census read already spans real time; wait only between
                     // reads that have not yet seen the order land.
                     if attempt > 1 { usleep(trackSortSettlePollMicroseconds) }
-                    guard case .read(let read) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead),
-                          CFEqual(read.window, beforeRead.window),
+                    guard case .read(let read) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead)
+                    else { return alwaysUnchanged ? confirmUnchanged() : .unavailable }
+                    guard CFEqual(read.window, beforeRead.window),
                           read.document.utf8.elementsEqual(beforeRead.document.utf8),
                           let order = trackSortAfterOrder(
                             afterNames: read.tracks.map(\.name),
@@ -1748,8 +1774,9 @@ extension AccessibilityChannel {
                         || (attempt == trackSortSettleAttempts && alwaysUnchanged) {
                         // The deciding read checked each shape before its last
                         // header. Confirm it with a read that starts after it.
-                        guard case .read(let confirmation) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead),
-                              trackSortReadsAgree(confirmation, read) else { return .unavailable }
+                        guard case .read(let confirmation) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead)
+                        else { return alwaysUnchanged ? confirmUnchanged() : .unavailable }
+                        guard trackSortReadsAgree(confirmation, read) else { return .unavailable }
                         settled = (order, read.tracks)
                         return .read(order)
                     }
@@ -2446,12 +2473,20 @@ extension AccessibilityChannel {
             return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: details))
         case .afterOrderMismatch:
             details["detail"] = "after_order_did_not_match_requested_criterion"
+            let unchanged = (extras["before_order"] as? [String]) == (extras["after_order"] as? [String])
+            details["order_unchanged"] = unchanged
+            let result = unchanged ? "Logic kept the original order." : "Logic produced a different order."
+            details["hint"] = result + (extras["criterion"] as? String == "track_name"
+                ? " Logic sorts track names according to its own language. Check expected_order against the observed order."
+                : " Check expected_order against the observed order.")
             return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: details))
         case .alreadySortedCommandUnobservable:
             // The arrangement was read, four times, and matched the request. What cannot be read is
             // whether the menu command did anything, because a correct sort of a sorted project is
             // a no-op. `readbackUnavailable` said the opposite of what happened (#448).
             details["detail"] = "already_sorted_command_unobservable"
+            details["order_unchanged"] = true
+            details["hint"] = "The current order already matched expected_order and remained unchanged after the press."
             return .success(HonestContract.encodeStateB(reason: .noopUnobservable, extras: details))
         }
     }
@@ -2510,7 +2545,7 @@ extension AccessibilityChannel {
         var prior: (mixer: AXUIElement, strips: [AXUIElement])?
         func ready() -> Bool {
             if matchingSelection { return mixerIsReadable(runtime: runtime) }
-            // Automation needs the redrawn strip controls. Match the same
+            // Automation and stacks need the redrawn strips; a stack makes its own selection. Match the same
             // live Mixer and ordered strip handles on two successive polls.
             let surface = AXTrackStackSurface(runtime: runtime)
             guard let rows = surface.rows(), let fresh = surface.mixerStrips(matching: rows) else {
@@ -2545,7 +2580,7 @@ extension AccessibilityChannel {
         guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
               case .notFound = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime),
               !AXLogicProElements.dialogPresent(runtime: runtime) else { return await write() }
-        let loan = await borrowingTrackMixer(runtime: runtime, matchingSelection: operation != "track.set_automation",
+        let loan = await borrowingTrackMixer(runtime: runtime, matchingSelection: !["track.set_automation", "track.stack"].contains(operation),
                                              write: write)
         var facts: [String: Any] = [:]
         if let hidden = loan.hidden { facts["mixer_shown_and_hidden_again"] = hidden }

@@ -1,5 +1,6 @@
 @preconcurrency import ApplicationServices
 import Foundation
+import Darwin
 
 /// Connects the existing request-owned population reader to the shared file
 /// flow. The capture's physical bindings are mandatory; wire rows cannot
@@ -84,9 +85,30 @@ enum MIDITrackExportProvider {
             let panel = MIDITrackExportPanel(window: binding.window, document: binding.document,
                 runtime: nativeRuntime, permittingAction: {
                     (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
+                }, permittingCleanup: {
+                    // Cancellation can stop the export while its own sheet is open.
+                    // Only Cancel is allowed under the still-owned mutation gate.
+                    guard let context = OperationTraceContext.current else { return false }
+                    return context.mutationGateAcquired && context.ownsGate()
                 })
-            do { try await panel.exportAll(to: destination) }
-            catch {
+            do {
+                try await panel.exportAll(to: destination)
+                // Save can close before the writer publishes the SMF. Wait for
+                // two matching nonempty sizes, never repeat the menu or Save.
+                // The shared flow still opens O_NOFOLLOW and parses the file.
+                var previous: Int64?
+                for _ in 0..<100 {
+                    try SessionPopulationObservation.requireOwnedAcquisition()
+                    var info = stat()
+                    if lstat(destination.path, &info) == 0 {
+                        guard info.st_mode & S_IFMT == S_IFREG else { throw MIDITrackFileExport.Failure.unreadableArtifact }
+                        if info.st_size > 0, previous == info.st_size { return }
+                        previous = info.st_size
+                    } else { previous = nil }
+                    try await Task.sleep(nanoseconds: 100_000_000)
+                }
+                throw MIDITrackFileExport.Failure.unreadableArtifact
+            } catch {
                 if !session.temporaryRenameActive { session.ended = true }
                 throw error
             }

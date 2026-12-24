@@ -39,11 +39,21 @@ private struct MIDIExportPanelFixture {
         b.setAttribute(app, kAXFocusedWindowAttribute as String, window)
         b.setAttribute(app, "AXMenuBar", bar)
         b.setAttribute(app, kAXWindowsAttribute as String, fault == "preexisting" ? [window, panel] : [window])
-        b.setChildren(bar, [file]); b.setChildren(file, [menu]); b.setChildren(menu, [export])
-        b.setChildren(export, [submenu]); b.setChildren(submenu, [leaf])
-        b.setAttribute(file, kAXTitleAttribute as String, "File")
-        b.setAttribute(export, kAXTitleAttribute as String, "Export")
-        b.setAttribute(leaf, kAXTitleAttribute as String, "All MIDI Tracks as MIDI File…")
+        let other = b.element(30), selection = b.element(31)
+        b.setRole(other, "AXMenuBarItem")
+        b.setAttribute(other, "AXTitle", "편집")
+        b.setChildren(other, [b.element(32)])
+        b.setRole(selection, "AXMenuItem")
+        b.setAttribute(selection, "AXTitle", fault == "duplicate" ? "모든 MIDI 트랙을 MIDI 파일로…" : "선택 범위를 MIDI 파일로…")
+        for item in [selection, leaf] {
+            b.setAttribute(item, "AXIdentifier", "globalMenuItemCall:")
+            b.setAttribute(item, "AXEnabled", true)
+        }
+        b.setChildren(bar, [other, file]); b.setChildren(file, [menu]); b.setChildren(menu, [export])
+        b.setChildren(export, [submenu]); b.setChildren(submenu, [selection, leaf])
+        b.setAttribute(file, kAXTitleAttribute as String, "파일")
+        b.setAttribute(export, kAXTitleAttribute as String, "내보내기")
+        b.setAttribute(leaf, kAXTitleAttribute as String, "모든 MIDI 트랙을 MIDI 파일로…")
         for element in [file, export, leaf, save, cancel] { b.setAttribute(element, kAXEnabledAttribute as String, true) }
         b.setChildren(panel, [name, save, cancel, browser]); b.setChildren(browser, [list])
         b.setChildren(list, [group]); b.setChildren(group, [folder]); b.setChildren(go, [path])
@@ -61,6 +71,14 @@ private struct MIDIExportPanelFixture {
         }
         b.setAttribute(list, kAXSelectedChildrenAttribute as String, [group])
         b.setAttribute(folder, kAXURLAttribute as String, (fault == "wrong_folder" ? URL(fileURLWithPath: "/other") : destination.deletingLastPathComponent()) as NSURL)
+        if fault == "split" || fault == "marker" {
+            let split = b.element(37)
+            b.setRole(split, "AXSplitGroup"); b.setRole(browser, "AXSplitGroup")
+            b.setChildren(split, [name, save, cancel, browser])
+            b.setChildren(panel, [split])
+            b.setAttribute(list, "AXSelectedChildren", fault == "marker" ? [] : [folder])
+            b.setChildren(list, [folder])
+        }
         b.setAttribute(name, kAXValueAttribute as String, "initial.mid")
         b.setAttribute(path, kAXValueAttribute as String, "")
         runtime = b.makeLogicRuntime(appElement: app, attributeValueHandler: { element, attribute in
@@ -93,6 +111,9 @@ private struct MIDIExportPanelFixture {
                 if fault == "retiring_go" { b.setChildren(panel, [name, save, cancel, browser]) }
                 return .failure(.init(raw: AXError.invalidUIElement.rawValue))
             }
+            if CFEqual(element, b.element(32)), attribute == "AXRole" {
+                return .failure(.init(raw: AXError.cannotComplete.rawValue))
+            }
             if fault == "unreadable_role", CFEqual(element, b.element(18)), attribute == kAXRoleAttribute as String {
                 return .failure(.init(raw: AXError.cannotComplete.rawValue))
             }
@@ -100,25 +121,54 @@ private struct MIDIExportPanelFixture {
                 return .failure(.init(raw: AXError.cannotComplete.rawValue))
             }
             return nil
-        }, setAttributeHandler: nil, performActionHandler: { element, action in
-            if CFEqual(element, leaf), action == kAXPickAction as String {
+        }, setAttributeHandler: { element, attribute, value in
+            b.setAttribute(element, attribute, value)
+            if CFEqual(element, name), attribute == "AXSelectedText", value as? String == "/" {
+                b.setChildren(panel, (fault == "split" || fault == "marker") ? [b.element(37), go] : [name, save, cancel, browser, go])
+                b.setAttribute(app, "AXFocusedUIElement", fault == "lost_field" ? name : path)
+                let close = b.element(33)
+                b.setRole(close, "AXButton")
+                b.setAttribute(close, "AXIdentifier", "CloseButton")
+                b.setChildren(go, [path, close])
+            }
+            return true
+        }, performActionHandler: { element, action in
+            if CFEqual(element, leaf), action == kAXPressAction as String {
                 b.setAttribute(app, kAXWindowsAttribute as String, [window, panel])
                 b.setAttribute(app, kAXFocusedWindowAttribute as String, panel)
                 if fault == "changed_document" { b.setAttribute(window, kAXDocumentAttribute as String, "file:///other.logicx/") }
             }
+            if CFEqual(element, save), fault == "replace" {
+                b.setAttribute(save, "presses", 1)
+                let alert = b.element(34), back = b.element(35), replace = b.element(36)
+                b.setRole(alert, "AXSheet")
+                b.setRole(back, "AXButton"); b.setRole(replace, "AXButton")
+                b.setAttribute(back, "AXTitle", "취소"); b.setAttribute(replace, "AXTitle", "대치")
+                b.setChildren(alert, [back, replace])
+                b.setChildren(panel, [name, save, cancel, browser, alert])
+                return true
+            }
+            if CFEqual(element, b.element(33)) || CFEqual(element, b.element(35)) {
+                b.setChildren(panel, [name, save, cancel, browser])
+            }
             if CFEqual(element, save) || CFEqual(element, cancel) {
                 b.setAttribute(element, "presses", (b.attributeValue(element, "presses") as? Int ?? 0) + 1)
                 b.setAttribute(app, kAXWindowsAttribute as String, [window])
+                b.setAttribute(app, kAXFocusedWindowAttribute as String, window)
             }
             return true
         })
         keyboard = .init(post: { key, _ in
             let extras = fault == "unreadable_identifier" ? [b.element(18)] : []
-            if key == 5 { b.setAttribute(app, kAXFocusedUIElementAttribute as String, fault == "lost_field" ? name : path) }
-            if key == 5 { b.setChildren(panel, [name, save, cancel, browser, go] + extras) }
+            guard key == 36, fault != "keyboard_refused" else { return false }
+            if fault == "marker",
+               let files = try? FileManager.default.contentsOfDirectory(at: destination.deletingLastPathComponent(), includingPropertiesForKeys: nil),
+               let marker = files.first(where: { $0.pathExtension == "txt" }) {
+                b.setAttribute(folder, "AXURL", marker as NSURL)
+            }
             if key == 36 {
                 b.setAttribute(app, "returns", (b.attributeValue(app, "returns") as? Int ?? 0) + 1)
-                b.setChildren(panel, [name, save, cancel, browser] + extras)
+                b.setChildren(panel, (fault == "split" || fault == "marker") ? [b.element(37)] : [name, save, cancel, browser] + extras)
                 if fault == "retiring_go" || fault == "persistent_retiring_go" { b.setChildren(panel, [name, save, cancel, browser, go]) }
                 if fault == "replaced_panel" { b.setAttribute(app, kAXWindowsAttribute as String, [window, b.element(20)]) }
                 if fault == "other_focused_window" {
@@ -135,6 +185,12 @@ private struct MIDIExportPanelFixture {
               keyboard: keyboard, permittingAction: { true }, sleep: { _ in })
     }
 
+    var pressed: [Int] {
+        builder.allActionCalls.map { call in
+            (0...36).first { builder.elementID(builder.element($0)) == call.elementID } ?? -1
+        }
+    }
+
     var savePresses: Int { builder.attributeValue(builder.element(10), "presses") as? Int ?? 0 }
     var cancelPresses: Int { builder.attributeValue(builder.element(11), "presses") as? Int ?? 0 }
 }
@@ -148,17 +204,20 @@ private struct MIDIExportPanelFixture {
     #expect(f.builder.attributeValue(f.app, "returns") as? Int == 1)
 }
 
-@MainActor @Test func midiExportPanelUsesFolderThenBasenameAndSavesOnlyOnce() async throws {
+@MainActor @Test(arguments: ["", "split", "marker"]) func midiExportPanelUsesFolderThenBasenameAndSavesOnlyOnce(layout: String) async throws {
     let temporary = try ExportTemporaryFiles.temporaryExportFile()
     defer { ExportTemporaryFiles.cleanupTemporaryExportFile(temporary) }
-    let f = MIDIExportPanelFixture(destination: temporary.fileURL)
+    let f = MIDIExportPanelFixture(destination: temporary.fileURL, fault: layout)
     let driver = f.driver()
-    try await driver.exportAll(to: temporary.fileURL)
+    let ui = MIDIExportUI()
+    try await MIDIExportContext.$ui.withValue(ui) { try await driver.exportAll(to: temporary.fileURL) }
+    #expect(ui.panel == "closed")
     #expect(f.savePresses == 1 && f.cancelPresses == 0)
-    #expect(f.builder.attributeValue(f.builder.element(17), kAXValueAttribute as String) as? String == temporary.directoryURL.path)
+    #expect(f.builder.attributeValue(f.builder.element(17), kAXValueAttribute as String) as? String == temporary.directoryURL.resolvingSymlinksInPath().path + "/")
     #expect(f.builder.attributeValue(f.builder.element(9), kAXValueAttribute as String) as? String == temporary.fileURL.lastPathComponent)
     do { try await driver.exportAll(to: temporary.fileURL); Issue.record("Repeated export was admitted") } catch { }
     #expect(f.savePresses == 1)
+    #expect(f.pressed == [7, 10])
 }
 
 @MainActor @Test(arguments: ["lost_field", "preexisting", "wrong_folder", "changed_document", "replaced_panel", "keyboard_refused", "unreadable_identifier", "unreadable_role", "persistent_retiring_go", "deeper_selected", "other_focused_window", "replaced_go", "late_panel_replaced", "late_folder", "late_name"])
@@ -199,4 +258,20 @@ func midiExportPanelRefusesWrongOwnershipAndDestination(fault: String) async thr
     f.builder.setAttribute(ancestorField, kAXURLAttribute as String, URL(fileURLWithPath: "/private", isDirectory: true) as NSURL)
     try await f.driver().exportAll(to: temporary.fileURL)
     #expect(f.savePresses == 1)
+}
+
+@MainActor @Test(arguments: ["duplicate", "replace", "lost_field", "keyboard_refused"])
+func midiExportCancelsOnlyOwnedSurfaces(fault: String) async throws {
+    let temporary = try ExportTemporaryFiles.temporaryExportFile()
+    defer { ExportTemporaryFiles.cleanupTemporaryExportFile(temporary) }
+    let f = MIDIExportPanelFixture(destination: temporary.fileURL, fault: fault)
+    let ui = MIDIExportUI()
+    do {
+        try await MIDIExportContext.$ui.withValue(ui) { try await f.driver().exportAll(to: temporary.fileURL) }
+        Issue.record("Unexpected save")
+    } catch {
+        #expect(ui.panel == (fault == "duplicate" ? "not_opened" : "closed"))
+        let actions = f.pressed
+        #expect(actions == (fault == "duplicate" ? [] : fault == "replace" ? [7, 10, 35, 11] : [7, 33, 11]))
+    }
 }

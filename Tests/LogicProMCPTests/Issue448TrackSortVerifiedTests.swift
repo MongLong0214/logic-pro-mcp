@@ -104,7 +104,7 @@ private let trackNameActuation = TrackSortVerifier.ActuatedMenuItem(
 // Builder access is sequential in these tests; no production AX reference is captured here.
 private struct TrackSortAXFixture: @unchecked Sendable {
     enum Drift: Sendable {
-        case stackDuringNames, stackDuringSecondPoll, retitle, disable, replace, rename
+        case firstPostPressWindowFailure, stackDuringNames, stackDuringSecondPoll, retitle, disable, replace, rename
         case missingRole, malformedRole, missingRoleAfterPress, malformedRoleAfterPress
         case recycledStack, recycledName, hiddenStack, disabledAtLookup, scrollable, competingRail, transientWindowFailure
         case stackDuringVisibility, stackDuringSecondVisibility, documentAfterPress, duplicateAfterPress
@@ -365,6 +365,10 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                     builder.setChildren(headers[0], [disclosure])
                 }
                 if probe.pressCount > 0, CFEqual(element, app), attribute == kAXWindowsAttribute as String {
+                    if drift == .firstPostPressWindowFailure, !probe.driftInjected {
+                        probe.driftInjected = true
+                        return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                    }
                     if drift == .documentAfterPress {
                         builder.setAttribute(arrange, kAXDocumentAttribute as String, "file:///tmp/Other.logicx")
                     }
@@ -1334,6 +1338,36 @@ struct Issue448TrackSortVerifiedTests {
 
         #expect(duplicateNamesWerePresent)
         #expect(refusedWithoutAXPress)
+    }
+
+    @Test(arguments: [true, false])
+    func koreanNameSortKeepsReadableSavedOrder(alreadyMatches: Bool) throws {
+        let names = ["오디오 1", "오디오 2", "Deluxe Classic", "Studio Grand"]
+        let fixture = TrackSortAXFixture(orderAfterPress: [0, 1, 2, 3],
+            expectedReferenceOrder: alreadyMatches ? [0, 1, 2, 3] : [2, 3, 0, 1],
+            names: names, drift: .firstPostPressWindowFailure)
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).logicx")
+        defer { try? FileManager.default.removeItem(at: bundle) }
+        try SavedTrackRailTests.writeBundle(at: bundle, names: names)
+        let b = fixture.builder, close = b.element(969_099)
+        b.setChildren(b.element(969_024), [])
+        b.setAttribute(fixture.arrangeWindow, "AXDocument", bundle.absoluteString)
+        b.setAttribute(fixture.arrangeWindow, "AXCloseButton", close)
+        b.setAttribute(close, "AXEdited", NSNumber(value: false))
+        b.setFrame(b.element(969_020), x: 0, y: 0, width: 220, height: 40)
+        let result = AccessibilityChannel.defaultSortTracks(params: [
+            "criterion": "track_name", "expected_order_json": fixture.expectedOrderJSON
+        ], runtime: fixture.runtime)
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["state"] as? String == "B")
+        #expect(body["reason"] as? String == (alreadyMatches ? "noop_unobservable" : "readback_mismatch"))
+        #expect(body["after_order"] as? [String] == ["trk_0", "trk_1", "trk_2", "trk_3"])
+        #expect(body["after_track_count"] as? Int == 4)
+        do {
+            let held = (body["hint"] as? String)?.contains(alreadyMatches ? "already" : "language") == true
+            #expect(held)
+        }
+        #expect(fixture.actionProbe.pressCount == 1)
     }
 
     @Test(arguments: ["clean", "dirty", "renamed", "scrolled"])

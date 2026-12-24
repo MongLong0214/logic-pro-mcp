@@ -40,8 +40,11 @@ extension MIDIDispatcher {
                 isError: true), traceID: traceID)
         }
         let result: CallTool.Result
+        let ui = MIDIExportUI()
         do {
-            let exported = try await export(project, track, path, allowTemporaryRename)
+            let exported = try await MIDIExportContext.$ui.withValue(ui) {
+                try await export(project, track, path, allowTemporaryRename)
+            }
             let document = exported.document
             var payload: [String: Any] = [
                 "success": true, "state": "A", "operation": "midi.\(command)",
@@ -57,7 +60,7 @@ extension MIDIDispatcher {
                     "end_tick": $0.endTick, "duration_ticks": $0.durationTicks] },
                 "tempo_changes": document.tempoChanges.map { ["tick": $0.tick, "microseconds_per_quarter": $0.microsecondsPerQuarter] },
                 "time_signatures": document.timeSignatures.map { ["tick": $0.tick, "numerator": $0.signature.numerator, "denominator": $0.signature.denominator] },
-                "ui_effects": ["export_panel": "closed", "selection_cycle": "not_changed_by_provider", "last_export_folder": "not_restored"],
+                "ui_effects": ["restoration": true, "export_panel": "closed", "selection_cycle": "not_changed_by_provider", "last_export_folder": "not_restored"],
             ]
             if let rename = exported.temporaryRename {
                 payload["temporary_track_rename"] = [
@@ -66,7 +69,7 @@ extension MIDIDispatcher {
                     "restoration": rename.restoration,
                 ]
                 payload["ui_effects"] = [
-                    "export_panel": "closed", "selection_cycle": "not_changed_by_provider",
+                    "restoration": true, "export_panel": "closed", "selection_cycle": "not_changed_by_provider",
                     "last_export_folder": "not_restored", "temporary_track_name": rename.restoration,
                 ]
             }
@@ -136,6 +139,11 @@ extension MIDIDispatcher {
             case SMFReader.TrackExtractionError.unsupportedFileLayout: code = "unsupported_midi_export_layout"
             case is MIDITrackExportPanel.Failure: code = "native_export_unverified"
             default: code = "midi_export_failed"
+            }
+            if let panel = await ui.panel {
+                uiEffects["export_panel"] = panel
+                uiEffects["restoration"] = uiEffects["temporary_track_name"] as? String != "unconfirmed"
+                if panel == "closed" { uiEffects["last_export_folder"] = "not_restored" }
             }
             let terminalHint: String
             if path != nil {
