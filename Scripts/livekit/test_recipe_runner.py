@@ -296,6 +296,18 @@ class Recipes(unittest.TestCase):
             self.assertEqual(R.effect_view(start, bad, effect, reply), start)
         self.assertEqual(R.effect_view(start, after, effect, {}), start)
 
+    def test_recording_snapshot_reads_the_live_checkbox(self):
+        live = Mock(apart=False, labels=json.loads(R.LEDGER.read_text())["labels"])
+        live.headers.return_value, live.regions.return_value = ["header"], []
+        live.ax.children.return_value = ["name", "box"]
+        fields = {"name": {"AXRole": "AXTextField", "AXDescription": "instrument"},
+                  "box": {"AXRole": "AXCheckBox", "AXDescription": "녹음 중 녹음 활성화", "AXValue": 1},
+                  "header": {"AXSelected": True}}
+        live.get.side_effect = lambda node, key: fields[node].get(key)
+        self.assertEqual(R.Live.snapshot(live)["tracks"][0]["armed"], 1)
+        fields["box"]["AXDescription"] += " extra"
+        self.assertNotIn("armed", R.Live.snapshot(live)["tracks"][0])
+
     def test_record_accounts_for_only_the_selected_tracks_arm_bit(self):
         before = dict(tracks=[dict(armed=0, mute=0) for _ in range(4)], tracks_selected=[3])
         after = dict(before, tracks=before["tracks"][:3] + [dict(armed=1, mute=0)])

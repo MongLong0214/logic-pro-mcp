@@ -2204,6 +2204,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             guard AXHelpers.getRole($0, runtime: ax) == kAXCheckBoxRole as String,
                   let description = AXHelpers.getDescription($0, runtime: ax) else { return false }
             return AXLocalePolicy.trackRecordEnableCheckbox.matches(description, mode: .exact)
+                || AXLocalePolicy.trackRecordEnableRecording.matches(description, mode: .exact)
                 || AXLocalePolicy.trackRecordButton.matches(description, mode: .exact)
         }
         guard matches.count == 1 else { return .unavailable(matches.isEmpty ? "checkbox_missing" : "checkbox_ambiguous") }
@@ -2213,20 +2214,27 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         return .observed(ObservedArm(document: document, index: index, armed: armed))
     }
 
-    /// Recovery can make sound. Require fresh Record Enable values for the
-    /// whole rail, including the non-selected tracks, never cached MCU LEDs.
-    func gotoPlaybackEvidence() -> GotoPlaybackEvidence? {
-        let logic = runtime.logicRuntime, ax = logic.ax
-        guard runtime.observesWriteEffects, runtime.isLogicProRunning(),
-              let pid = logic.logicProPID(), logic.focusedApplicationPID() == pid,
-              !AXLogicProElements.dialogPresent(runtime: logic),
-              let window = AXLogicProElements.mainWindow(runtime: logic),
-              case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: logic),
-              case .read(let rows) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: logic),
-              !rows.isEmpty else { return nil }
-        let hidden = AXLogicProElements.hiddenTrackViewRead(headers: rows, in: window, runtime: logic)
-        guard hidden?.shown == true || (hidden == nil &&
-            SavedTrackRail.matchesRail(rows, in: window, document: document, runtime: logic)) else { return nil }
+    // The mutation gate serializes seeks. Keep the actual project window from
+    // before submission, including when the project has unsaved recordings.
+    private var gotoWindow: AXUIElement?
+
+    func gotoPlaybackEvidence() -> GotoPlaybackEvidence {
+        guard let window = gotoWindow else { return .unavailable("project_unavailable") }
+        return Self.gotoPlaybackEvidence(in: window, runtime: runtime.logicRuntime)
+    }
+
+    static func gotoPlaybackEvidence(in window: AXUIElement, runtime logic: AXLogicProElements.Runtime) -> GotoPlaybackEvidence {
+        let ax = logic.ax
+        func blocker() -> String? {
+            guard let pid = logic.logicProPID(), logic.focusedApplicationPID() == pid else {
+                return "logic_not_frontmost"
+            }
+            let dialog = AXLogicProElements.dialogPresenceReason(runtime: logic)
+            if dialog.isBlocked { return dialog.namesAnActualDialog ? "dialog_present" : dialog.rawValue }
+            guard let current = AXLogicProElements.mainWindow(runtime: logic) else { return "project_unavailable" }
+            return CFEqual(current, window) ? nil : "project_changed"
+        }
+        if let reason = blocker() { return .unavailable(reason) }
 
         // The position field's ranges give the carries. In Beats & Project
         // the LCD also shows the current meter as a single numerator/denominator.
@@ -2248,19 +2256,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             if meters.count == 1 { maxima[1] = meters[0] }
             if meters.count > 1 { maxima[1] = nil }
         }
-        var arms: [Bool?] = []
-        for (index, header) in rows.enumerated() {
-            let stack = AXValueExtractors.extractTrackStackState(from: header, runtime: ax)
-            guard !Task.isCancelled, stack.isStackHeader == false || stack.collapsed == false,
-                  case .observed(let sample) = Self.headerArm(header, document: document, index: index, ax: ax)
-            else { return nil }
-            arms.append(sample.armed)
-        }
-        guard logic.focusedApplicationPID() == pid, let current = AXLogicProElements.mainWindow(runtime: logic),
-              CFEqual(current, window), case .read(let renewed) = AXLogicProElements.allTrackHeadersVerifiedRead(in: current, runtime: logic),
-              rows.elementsEqual(renewed, by: { CFEqual($0, $1) }),
-              !AXLogicProElements.dialogPresent(runtime: logic) else { return nil }
-        return GotoPlaybackEvidence(arms: arms, maxima: maxima)
+        if let reason = blocker() { return .unavailable(reason) }
+        return .observed(maxima: maxima)
     }
 
     func observedArm() -> ArmRead {
@@ -2419,6 +2416,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             // Why the route needs it is NOT established. What is established is the pair above: an
             // in-request read fixes it and an earlier one does not. Do not delete this as a
             // pointless warm-up without reproducing that pair first.
+            gotoWindow = runtime.observesWriteEffects ? AXLogicProElements.mainWindow(runtime: runtime.logicRuntime) : nil
             _ = runtime.transportState()
             return await AccessibilityChannel.gotoPositionViaBarSlider(
                 params: params, runtime: runtime.logicRuntime,

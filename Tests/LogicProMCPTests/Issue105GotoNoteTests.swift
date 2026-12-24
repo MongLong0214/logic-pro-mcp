@@ -44,16 +44,17 @@ struct Issue105GotoNoteTests {
         func start() async throws {}
         func stop() async {}
         func healthCheck() async -> ChannelHealth { .healthy(detail: "seek") }
-        func gotoPlaybackEvidence() -> GotoPlaybackEvidence? {
+        func gotoPlaybackEvidence() -> GotoPlaybackEvidence {
             if scenario == "cancelled" { withUnsafeCurrentTask { $0?.cancel() } }
-            return .init(arms: [false, scenario == "unreadable" ? nil : scenario == "armed"],
-                         maxima: [nil, 7])
+            if scenario == "dialog" { return .unavailable("dialog_present") }
+            if scenario == "switched" { return .unavailable("project_changed") }
+            return .observed(maxima: [nil, scenario == "no_meter" ? nil : 7])
         }
         func execute(operation: String, params: [String: String]) async -> ChannelResult {
             if operation == "transport.get_state" {
                 var state = Issue105GotoNoteTests.transportState(position)
                 state.positionReadback?.observedComponents = [.bar, .beat]
-                state.isPlaying = playing
+                state.isPlaying = playing || scenario == "playing"
                 state.isRecording = scenario == "recording"
                 let encoder = JSONEncoder()
                 encoder.dateEncodingStrategy = .iso8601
@@ -81,7 +82,8 @@ struct Issue105GotoNoteTests {
             "dialog_submission_attempted": true, "dialog_cleanup": "closed", "via": "dialog"]))
     }
 
-    @Test(arguments: ["cleared", "still_wrong", "retry_refused", "cancel_after_play", "recording", "armed", "unreadable", "cancelled", "wrong", "recording_before"])
+    @Test(arguments: ["cleared", "still_wrong", "retry_refused", "cancel_after_play", "recording", "playing",
+                      "dialog", "switched", "no_meter", "cancelled", "wrong", "recording_before"])
     func oneStoppedSeekRecovery(_ scenario: String) async throws {
         let channel = SeekChannel(scenario)
         let router = ChannelRouter()
@@ -104,6 +106,10 @@ struct Issue105GotoNoteTests {
             #expect(held)
         }
         if attempted { #expect(body["recovery_playback"] as? String == "played briefly") }
+        let reasons = ["recording": "recording", "playing": "playing", "recording_before": "recording_before",
+                       "dialog": "dialog_present", "switched": "project_changed", "cancelled": "cancelled",
+                       "wrong": "not_one_unit_early", "no_meter": "meter_unavailable"]
+        #expect(body["recovery_skipped"] as? String == reasons[scenario])
     }
 
     @Test(arguments: [("logic_transport", "goto_position"), ("logic_navigate", "goto_bar"),
@@ -118,11 +124,28 @@ struct Issue105GotoNoteTests {
         #expect(text(result) == "cancelled")
     }
 
+    @Test func dirtyProjectNeedsOnlyTheControlBarForRecovery() {
+        let fixture = Issue1516ViewTests.Position(4, 4)
+        let builder = fixture.b
+        builder.setAttribute(fixture.window, "AXEdited", true)
+        let meter = builder.element(8)
+        builder.setRole(meter, kAXPopUpButtonRole as String)
+        builder.setAttribute(meter, kAXValueAttribute, "4/4")
+        builder.setChildren(fixture.bar, [fixture.group, fixture.play, meter])
+        let logic = AXLogicProElements.Runtime(logicProPID: { 42 }, ax: builder.makeAXRuntime(appElement: fixture.app),
+                                              focusedApplicationPID: { 42 })
+        let read = TransportPositionReadback(value: "4.4", observedComponents: [.bar, .beat])
+        let evidence = AccessibilityChannel.gotoPlaybackEvidence(in: fixture.window, runtime: logic)
+        #expect(evidence.skipReason(read, requested: "5.1.1.1") == nil)
+        let changed = AccessibilityChannel.gotoPlaybackEvidence(in: builder.element(9), runtime: logic)
+        #expect(changed.skipReason(read, requested: "5.1.1.1") == "project_changed")
+    }
+
     @Test func previousUnitUsesObservedPrecisionAndCurrentMeter() {
         func prior(_ from: String, _ to: String, _ limits: [Int?]) -> Bool {
             let read = TransportPositionReadback(value: from, observedComponents:
                 Array(TransportPositionComponent.allCases.prefix(limits.count)))
-            return GotoPlaybackEvidence(arms: [false], maxima: limits).allows(read, requested: to)
+            return GotoPlaybackEvidence.observed(maxima: limits).skipReason(read, requested: to) == nil
         }
         #expect(prior("8.2", "8.3.1.1", [nil, nil]))
         #expect(prior("8.3.6", "9.1.1.1", [nil, 3, 6]))
@@ -252,6 +275,7 @@ struct Issue105GotoNoteTests {
         let o = try #require(obj(result))
         #expect(!((o["verified"] as? Bool)!))
         #expect(o["observed"] as? String == "1.2.1.1")
+        #expect(o["recovery_skipped"] as? String == "dialog_submission_unconfirmed")
         let resultIsError = result.isError ?? false
         #expect(resultIsError)
     }

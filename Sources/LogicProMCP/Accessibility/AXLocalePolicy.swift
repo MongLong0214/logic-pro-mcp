@@ -2605,6 +2605,13 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Record%20Enable#value"
     )
 
+    static let trackRecordEnableRecording = LabelSet(
+        canonical: "Record Enable, recording",
+        variants: ["녹음 중 녹음 활성화", "録音中に録音を可能にする", "Aufnahme aktiviert, Aufnahme läuft", "Activar grabación, grabación", "Enregistrement activé, enregistrement", "Abilita registrazione, registrazione in corso", "Ativar Gravação, gravando", "录音启用，正在录音", "錄音啟用, 錄製"],
+        rationale: "During recording the audio and instrument track headers expose the Record Enable checkbox under this description. Its AXValue supplies the arm state.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Record%20Enable%2C%20recording#value"
+    )
+
     /// The track header's Input Monitoring checkbox, read into `TrackState.isInputMonitoring` (#1040).
     static let trackInputMonitoringButton = LabelSet(
         canonical: "Input Monitoring",
@@ -4469,6 +4476,7 @@ enum AXLocalePolicy {
         trackSoloButton,
         trackRecordButton,
         trackRecordEnableCheckbox,
+        trackRecordEnableRecording,
         trackInputMonitoringButton,
         automationModeContext,
         automationModeWrite,

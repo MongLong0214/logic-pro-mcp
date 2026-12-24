@@ -2,41 +2,47 @@ import Foundation
 import MCP
 
 protocol GotoPlaybackObserver: Sendable {
-    func gotoPlaybackEvidence() async -> GotoPlaybackEvidence?
+    func gotoPlaybackEvidence() async -> GotoPlaybackEvidence
 }
 
-struct GotoPlaybackEvidence: Sendable {
-    let arms: [Bool?]
-    let maxima: [Int?]
+enum GotoPlaybackEvidence: Sendable {
+    case unavailable(String)
+    case observed(maxima: [Int?])
 
     /// Subtract one displayed unit from the request. Every borrow must
     /// be witnessed by the actual meter or slider range at the landing.
-    func allows(_ read: TransportPositionReadback, requested: String) -> Bool {
+    func skipReason(_ read: TransportPositionReadback, requested: String) -> String? {
+        let maxima: [Int?]
+        switch self {
+        case .unavailable(let reason): return reason
+        case .observed(let limits): maxima = limits
+        }
         let n = read.observedComponents.count
         let target = requested.split(separator: ".", omittingEmptySubsequences: false)
         let actual = read.value.split(separator: ".", omittingEmptySubsequences: false)
         let want = target.compactMap { Int($0) }
         let have = actual.compactMap { Int($0) }
-        guard !arms.isEmpty, arms.allSatisfy({ $0 == false }),
-              n >= 2, n == maxima.count, n == have.count, actual.count == n, target.count == want.count,
+        guard n >= 2, n == maxima.count, n == have.count, actual.count == n, target.count == want.count,
               read.observedComponents.elementsEqual(TransportPositionComponent.allCases.prefix(n)),
               want.count == TransportPositionComponent.allCases.count, want.allSatisfy({ $0 > 0 }),
-              want.dropFirst(n).allSatisfy({ $0 == 1 }) else { return false }
+              want.dropFirst(n).allSatisfy({ $0 == 1 }) else { return "precision_unavailable" }
         // Reject an out-of-range request rather than carrying it into the
         // next unit. The meter here describes the *observed* bar.
         for i in 1..<n {
-            if let last = maxima[i], have[i] > last || (want[0] == have[0] && want[i] > last) { return false }
+            if let last = maxima[i], have[i] > last || (want[0] == have[0] && want[i] > last) { return "position_out_of_range" }
         }
         var previous = Array(want.prefix(n))
         for i in previous.indices.reversed() {
             if i == 0 || previous[i] > 1 {
                 previous[i] -= 1
-                return previous == have
+                return previous == have ? nil : "not_one_unit_early"
             }
-            guard let last = maxima[i], last > 0 else { return false }
+            guard let last = maxima[i], last > 0 else {
+                return i == 1 ? "meter_unavailable" : "slider_range_unavailable"
+            }
             previous[i] = last
         }
-        return false
+        return "not_one_unit_early"
     }
 }
 
@@ -1114,7 +1120,8 @@ struct TransportDispatcher: OperationTraceDispatching {
             // below and never carries it.
             return toolTextResult(
                 HonestContract.addExtras(
-                    ["verification_source": "transport_state", "post_write_readback": "unavailable"],
+                    ["verification_source": "transport_state", "post_write_readback": "unavailable",
+                     "recovery_skipped": "post_write_readback_unavailable"],
                     into: result.message
                 ),
                 isError: true
@@ -1150,20 +1157,53 @@ struct TransportDispatcher: OperationTraceDispatching {
             return (state, !matching)
         }
 
-        if cleanSubmission(extras), beforeTransport?.isPlaying == false, beforeTransport?.isRecording == false,
-           musicalPrefixMatch(beforeTransport?.positionReadback, requested: requestedPosition) == false,
-           let initial = observedTransport.positionReadback {
+        enum Recovery {
+            case skip(String)
+            case play(TransportState)
+        }
+        func recovery(_ initial: TransportPositionReadback, stableMiss: Bool) async -> Recovery {
+            // Record-sequence preparation shares this verifier and must never start playback.
+            guard !requireAllComponents else { return .skip("exact_position_required") }
+            guard canRecoverSeek else { return .skip("cancelled") }
+            guard !observedTransport.isRecording else { return .skip("recording") }
+            guard !observedTransport.isPlaying else { return .skip("playing") }
+            guard musicalPrefixMatch(observedTransport.positionReadback, requested: requestedPosition) == false else {
+                return .skip("no_displayed_miss")
+            }
+            guard stableMiss else { return .skip("landing_unstable") }
+            guard !(await router.windState.isActive()) else { return .skip("wind_active") }
+            guard let observer = await router.channel(.accessibility) as? any GotoPlaybackObserver else {
+                return .skip("observer_unavailable")
+            }
+            let evidence = await observer.gotoPlaybackEvidence()
+            guard canRecoverSeek else { return .skip("cancelled") }
+            if let reason = evidence.skipReason(initial, requested: requestedPosition) { return .skip(reason) }
+            guard let fresh = await liveTransportState(router: router, cache: cache) else {
+                return .skip("transport_unavailable")
+            }
+            guard !fresh.isRecording else { return .skip("recording") }
+            guard !fresh.isPlaying else { return .skip("playing") }
+            guard fresh.positionReadback == initial else { return .skip("landing_unstable") }
+            guard canRecoverSeek else { return .skip("cancelled") }
+            return .play(fresh)
+        }
+
+        if !cleanSubmission(extras) {
+            extras["recovery_skipped"] = "dialog_submission_unconfirmed"
+        } else if beforeTransport?.isRecording == true {
+            extras["recovery_skipped"] = "recording_before"
+        } else if beforeTransport?.isPlaying == true {
+            extras["recovery_skipped"] = "playing_before"
+        } else if musicalPrefixMatch(beforeTransport?.positionReadback, requested: requestedPosition) != false {
+            extras["recovery_skipped"] = "no_distinct_start_position"
+        } else if let initial = observedTransport.positionReadback {
             let landing = await settled(observedTransport)
             observedTransport = landing.state
             if observedTransport.positionReadback != initial { extras["first_observed"] = initial.value }
-            // Only public musical seeks may play. Record-sequence preparation
-            // uses this verifier too and must never start transport here.
-            if landing.stableMiss, !requireAllComponents, canRecoverSeek,
-               !(await router.windState.isActive()),
-               let observer = await router.channel(.accessibility) as? any GotoPlaybackObserver,
-               let evidence = await observer.gotoPlaybackEvidence(), evidence.allows(initial, requested: requestedPosition),
-               let fresh = await liveTransportState(router: router, cache: cache),
-               fresh.positionReadback == initial, !fresh.isPlaying, !fresh.isRecording, canRecoverSeek {
+            switch await recovery(initial, stableMiss: landing.stableMiss) {
+            case .skip(let reason):
+                extras["recovery_skipped"] = reason
+            case .play(let fresh):
                 extras["first_observed"] = initial.value
                 extras["requested"] = requestedPosition
                 extras["safe_to_retry"] = false
@@ -1213,6 +1253,8 @@ struct TransportDispatcher: OperationTraceDispatching {
                     extras["wind_offset_cleared"] = "played briefly"
                 }
             }
+        } else {
+            extras["recovery_skipped"] = "position_unavailable"
         }
         // #105: drop any channel-level "keystroke sent; not read back" note —
         // this finalize step IS the authoritative read-back, so carrying that
@@ -1283,6 +1325,7 @@ struct TransportDispatcher: OperationTraceDispatching {
         // record_sequence imports at the playhead, so it accepts only a tick-exact reading (#1420).
         if verificationWithheld == nil, observedEffect, !unreadableRequestedBeyondDefault,
            !(requireAllComponents && !unobservedMusicalComponents.isEmpty) {
+            extras.removeValue(forKey: "recovery_skipped")
             return toolTextResult(HonestContract.encodeStateA(extras: extras))
         }
 

@@ -960,7 +960,8 @@
         "transportRecordArmExclusion",
         "transportRewindControl",
         "unassignedInputSlotLabel",
-        "undoPluginInsertMenuItem"
+        "undoPluginInsertMenuItem",
+        "trackRecordEnableRecording"
       ],
       "ko-KR": [
         "applicationMenuBarItem",
@@ -1109,7 +1110,8 @@
         "transportRecordArmExclusion",
         "transportRewindControl",
         "undoMenuItemPrefix",
-        "undoPluginInsertMenuItem"
+        "undoPluginInsertMenuItem",
+        "trackRecordEnableRecording"
       ],
       "ja-JP": [
         "assignControlHelpKeyword",
@@ -1267,7 +1269,8 @@
         "transportRewindControl",
         "unassignedInputSlotLabel",
         "undoMenuItemPrefix",
-        "undoPluginInsertMenuItem"
+        "undoPluginInsertMenuItem",
+        "trackRecordEnableRecording"
       ],
       "de-DE": [
         "allMIDITracksAsMIDIFileMenuItem",
@@ -1424,7 +1427,8 @@
         "transportRewindControl",
         "unassignedInputSlotLabel",
         "undoMenuItemPrefix",
-        "undoPluginInsertMenuItem"
+        "undoPluginInsertMenuItem",
+        "trackRecordEnableRecording"
       ],
       "es-ES": [
         "applicationMenuBarItem",
@@ -1580,7 +1584,8 @@
         "transportRewindControl",
         "unassignedInputSlotLabel",
         "undoMenuItemPrefix",
-        "undoPluginInsertMenuItem"
+        "undoPluginInsertMenuItem",
+        "trackRecordEnableRecording"
       ],
       "fr-FR": [
         "applicationMenuBarItem",
@@ -1739,7 +1744,8 @@
         "unassignedInputSlotLabel",
         "undoMenuItemPrefix",
         "undoPluginInsertMenuItem",
-        "verticalZoomSlider"
+        "verticalZoomSlider",
+        "trackRecordEnableRecording"
       ],
       "it-IT": [
         "arrangeWindowTitleSuffix",
@@ -1903,7 +1909,8 @@
         "transportRecordArmExclusion",
         "unassignedInputSlotLabel",
         "undoMenuItemPrefix",
-        "undoPluginInsertMenuItem"
+        "undoPluginInsertMenuItem",
+        "trackRecordEnableRecording"
       ],
       "pt-BR": [
         "arrangeWindowTitleSuffix",
@@ -2088,7 +2095,8 @@
         "unassignedInputSlotLabel",
         "undoMenuItemPrefix",
         "undoPluginInsertMenuItem",
-        "verticalZoomSlider"
+        "verticalZoomSlider",
+        "trackRecordEnableRecording"
       ],
       "zh-CN": [
         "assignControlHelpKeyword",
@@ -2248,7 +2256,8 @@
         "transportRewindControl",
         "transportStopControl",
         "undoMenuItemPrefix",
-        "undoPluginInsertMenuItem"
+        "undoPluginInsertMenuItem",
+        "trackRecordEnableRecording"
       ],
       "zh-TW": [
         "automationModeLatch",
@@ -2419,7 +2428,8 @@
         "transportRewindControl",
         "transportStopControl",
         "undoMenuItemPrefix",
-        "undoPluginInsertMenuItem"
+        "undoPluginInsertMenuItem",
+        "trackRecordEnableRecording"
       ]
     },
     "canon_pinned_to_a_superseded_logic": []
@@ -2427,247 +2437,74 @@
   "note": "What the ledger does not know, as SETS of identities. A member may leave; a new member fails CI. Sets rather than counts because a count is defeated by a swap — add one undocumented variant, document a different one, and the total is unchanged while the ledger knows strictly less about a new string. The guard also compares against the MERGE BASE, so raising the file in the same commit as the regression does not help. Raising requires a dated reason under `raised`. ADR-019 D8. Live: observations-status.py --unproven",
   "raised": {
     "cells_not_measured_on_current_version.de-DE": {
-      "date": "2026-12-23",
-      "reason": "New rows derived from Logic's own strings and named by it: the Browser, Create MIDI Region, Rename Marker, the Chord Track, the unit of a level and the playhead mark (#1939, #1988, #1588), the editors' windows and tabs and the region commands of Bounce in Place and Normalize (#1516), the Peak Level Meter and the side chain menu (#967, #291). A cell counts as measured only after a run of the locale campaign, which goes over every language on the next Logic update.",
+      "date": "2026-12-24",
       "members": [
-        "bounceRegionsInPlaceMenuItem",
-        "browserMenuItem",
-        "createMIDIRegionMenuItem",
-        "hideBrowserMenuItem",
-        "hideChordTrackMenuItem",
-        "levelUnit",
-        "mixerPeakLevelMeter",
-        "normalizeRegionGainMenuItem",
-        "pianoRollEditorTab",
-        "playheadThumb",
-        "renameMarkerMenuItem",
-        "scoreEditorTab",
-        "showBrowserMenuItem",
-        "showChordTrackMenuItem",
-        "sideChainPopupHelp",
-        "stepEditorWindowTitle",
-        "tracksAutomationButtonHelp",
-        "tracksFunctionsControl",
-        "tracksFunctionsControlFullName"
-      ]
+        "trackRecordEnableRecording"
+      ],
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign."
     },
     "cells_not_measured_on_current_version.en-US": {
-      "date": "2026-12-23",
-      "reason": "New rows derived from Logic's own strings and named by it: the Browser, Create MIDI Region, Rename Marker, the Chord Track, the unit of a level and the playhead mark (#1939, #1988, #1588), the editors' windows and tabs and the region commands of Bounce in Place and Normalize (#1516), the Peak Level Meter and the side chain menu (#967, #291). A cell counts as measured only after a run of the locale campaign, which goes over every language on the next Logic update.",
+      "date": "2026-12-24",
       "members": [
-        "bounceRegionsInPlaceMenuItem",
-        "browserMenuItem",
-        "createMIDIRegionMenuItem",
-        "hideBrowserMenuItem",
-        "hideChordTrackMenuItem",
-        "levelUnit",
-        "mixerPeakLevelMeter",
-        "normalizeRegionGainMenuItem",
-        "openStepEditorMenuItem",
-        "pianoRollEditorTab",
-        "playheadThumb",
-        "renameMarkerMenuItem",
-        "scoreEditorTab",
-        "showBrowserMenuItem",
-        "showChordTrackMenuItem",
-        "sideChainPopupHelp",
-        "stepEditorWindowTitle",
-        "tracksAutomationButtonHelp",
-        "tracksFunctionsControl",
-        "tracksFunctionsControlFullName"
-      ]
+        "trackRecordEnableRecording"
+      ],
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign."
     },
     "cells_not_measured_on_current_version.es-ES": {
-      "date": "2026-12-23",
-      "reason": "New rows derived from Logic's own strings and named by it: the Browser, Create MIDI Region, Rename Marker, the Chord Track, the unit of a level and the playhead mark (#1939, #1988, #1588), the editors' windows and tabs and the region commands of Bounce in Place and Normalize (#1516), the Peak Level Meter and the side chain menu (#967, #291). A cell counts as measured only after a run of the locale campaign, which goes over every language on the next Logic update.",
+      "date": "2026-12-24",
       "members": [
-        "browserMenuItem",
-        "createMIDIRegionMenuItem",
-        "hideBrowserMenuItem",
-        "hideChordTrackMenuItem",
-        "levelUnit",
-        "mixerPeakLevelMeter",
-        "normalizeRegionGainMenuItem",
-        "pianoRollEditorTab",
-        "playheadThumb",
-        "renameMarkerMenuItem",
-        "scoreEditorTab",
-        "showBrowserMenuItem",
-        "showChordTrackMenuItem",
-        "sideChainPopupHelp",
-        "stepEditorWindowTitle",
-        "tracksAutomationButtonHelp",
-        "tracksFunctionsControl",
-        "tracksFunctionsControlFullName"
-      ]
+        "trackRecordEnableRecording"
+      ],
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign."
     },
     "cells_not_measured_on_current_version.fr-FR": {
-      "date": "2026-12-23",
-      "reason": "New rows derived from Logic's own strings and named by it: the Browser, Create MIDI Region, Rename Marker, the Chord Track, the unit of a level and the playhead mark (#1939, #1988, #1588), the editors' windows and tabs and the region commands of Bounce in Place and Normalize (#1516), the Peak Level Meter and the side chain menu (#967, #291). A cell counts as measured only after a run of the locale campaign, which goes over every language on the next Logic update.",
+      "date": "2026-12-24",
       "members": [
-        "browserMenuItem",
-        "createMIDIRegionMenuItem",
-        "hideBrowserMenuItem",
-        "hideChordTrackMenuItem",
-        "levelUnit",
-        "mixerPeakLevelMeter",
-        "normalizeRegionGainMenuItem",
-        "pianoRollEditorTab",
-        "playheadThumb",
-        "renameMarkerMenuItem",
-        "scoreEditorTab",
-        "showBrowserMenuItem",
-        "showChordTrackMenuItem",
-        "sideChainPopupHelp",
-        "stepEditorWindowTitle",
-        "tracksAutomationButtonHelp",
-        "tracksFunctionsControl",
-        "tracksFunctionsControlFullName"
-      ]
+        "trackRecordEnableRecording"
+      ],
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign."
     },
     "cells_not_measured_on_current_version.it-IT": {
-      "date": "2026-12-23",
-      "reason": "New rows derived from Logic's own strings and named by it: the Browser, Create MIDI Region, Rename Marker, the Chord Track, the unit of a level and the playhead mark (#1939, #1988, #1588), the editors' windows and tabs and the region commands of Bounce in Place and Normalize (#1516), the Peak Level Meter and the side chain menu (#967, #291). A cell counts as measured only after a run of the locale campaign, which goes over every language on the next Logic update.",
+      "date": "2026-12-24",
       "members": [
-        "browserMenuItem",
-        "createMIDIRegionMenuItem",
-        "hideBrowserMenuItem",
-        "hideChordTrackMenuItem",
-        "levelUnit",
-        "mixerPeakLevelMeter",
-        "normalizeRegionGainMenuItem",
-        "pianoRollEditorTab",
-        "playheadThumb",
-        "renameMarkerMenuItem",
-        "scoreEditorTab",
-        "showBrowserMenuItem",
-        "showChordTrackMenuItem",
-        "sideChainPopupHelp",
-        "stepEditorWindowTitle",
-        "tracksAutomationButtonHelp",
-        "tracksFunctionsControl",
-        "tracksFunctionsControlFullName"
-      ]
+        "trackRecordEnableRecording"
+      ],
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign."
     },
     "cells_not_measured_on_current_version.ja-JP": {
-      "date": "2026-12-23",
-      "reason": "New rows derived from Logic's own strings and named by it: the Browser, Create MIDI Region, Rename Marker, the Chord Track, the unit of a level and the playhead mark (#1939, #1988, #1588), the editors' windows and tabs and the region commands of Bounce in Place and Normalize (#1516), the Peak Level Meter and the side chain menu (#967, #291). A cell counts as measured only after a run of the locale campaign, which goes over every language on the next Logic update.",
+      "date": "2026-12-24",
       "members": [
-        "browserMenuItem",
-        "createMIDIRegionMenuItem",
-        "hideBrowserMenuItem",
-        "hideChordTrackMenuItem",
-        "levelUnit",
-        "mixerPeakLevelMeter",
-        "normalizeRegionGainMenuItem",
-        "pianoRollEditorTab",
-        "playheadThumb",
-        "renameMarkerMenuItem",
-        "scoreEditorTab",
-        "showBrowserMenuItem",
-        "showChordTrackMenuItem",
-        "sideChainPopupHelp",
-        "stepEditorWindowTitle",
-        "tracksAutomationButtonHelp",
-        "tracksFunctionsControl",
-        "tracksFunctionsControlFullName"
-      ]
+        "trackRecordEnableRecording"
+      ],
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign."
     },
     "cells_not_measured_on_current_version.ko-KR": {
-      "date": "2026-12-23",
-      "reason": "New rows derived from Logic's own strings and named by it: the Browser, Create MIDI Region, Rename Marker, the Chord Track, the unit of a level and the playhead mark (#1939, #1988, #1588), the editors' windows and tabs and the region commands of Bounce in Place and Normalize (#1516), the Peak Level Meter and the side chain menu (#967, #291). A cell counts as measured only after a run of the locale campaign, which goes over every language on the next Logic update.",
+      "date": "2026-12-24",
       "members": [
-        "browserMenuItem",
-        "createMIDIRegionMenuItem",
-        "hideBrowserMenuItem",
-        "hideChordTrackMenuItem",
-        "levelUnit",
-        "mixerPeakLevelMeter",
-        "normalizeRegionGainMenuItem",
-        "pianoRollEditorTab",
-        "playheadThumb",
-        "renameMarkerMenuItem",
-        "scoreEditorTab",
-        "showBrowserMenuItem",
-        "showChordTrackMenuItem",
-        "sideChainPopupHelp",
-        "stepEditorWindowTitle",
-        "tracksAutomationButtonHelp",
-        "tracksFunctionsControl",
-        "tracksFunctionsControlFullName"
-      ]
+        "trackRecordEnableRecording"
+      ],
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign."
     },
     "cells_not_measured_on_current_version.pt-BR": {
-      "date": "2026-12-23",
-      "reason": "New rows derived from Logic's own strings and named by it: the Browser, Create MIDI Region, Rename Marker, the Chord Track, the unit of a level and the playhead mark (#1939, #1988, #1588), the editors' windows and tabs and the region commands of Bounce in Place and Normalize (#1516), the Peak Level Meter and the side chain menu (#967, #291). A cell counts as measured only after a run of the locale campaign, which goes over every language on the next Logic update.",
+      "date": "2026-12-24",
       "members": [
-        "browserMenuItem",
-        "createMIDIRegionMenuItem",
-        "hideBrowserMenuItem",
-        "hideChordTrackMenuItem",
-        "levelUnit",
-        "mixerPeakLevelMeter",
-        "normalizeRegionGainMenuItem",
-        "pianoRollEditorTab",
-        "playheadThumb",
-        "renameMarkerMenuItem",
-        "scoreEditorTab",
-        "showBrowserMenuItem",
-        "showChordTrackMenuItem",
-        "sideChainPopupHelp",
-        "stepEditorWindowTitle",
-        "tracksAutomationButtonHelp",
-        "tracksFunctionsControl",
-        "tracksFunctionsControlFullName"
-      ]
+        "trackRecordEnableRecording"
+      ],
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign."
     },
     "cells_not_measured_on_current_version.zh-CN": {
-      "date": "2026-12-23",
-      "reason": "New rows derived from Logic's own strings and named by it: the Browser, Create MIDI Region, Rename Marker, the Chord Track, the unit of a level and the playhead mark (#1939, #1988, #1588), the editors' windows and tabs and the region commands of Bounce in Place and Normalize (#1516), the Peak Level Meter and the side chain menu (#967, #291). A cell counts as measured only after a run of the locale campaign, which goes over every language on the next Logic update.",
+      "date": "2026-12-24",
       "members": [
-        "browserMenuItem",
-        "createMIDIRegionMenuItem",
-        "hideBrowserMenuItem",
-        "hideChordTrackMenuItem",
-        "levelUnit",
-        "mixerPeakLevelMeter",
-        "normalizeRegionGainMenuItem",
-        "pianoRollEditorTab",
-        "playheadThumb",
-        "renameMarkerMenuItem",
-        "scoreEditorTab",
-        "showBrowserMenuItem",
-        "showChordTrackMenuItem",
-        "sideChainPopupHelp",
-        "stepEditorWindowTitle",
-        "tracksAutomationButtonHelp",
-        "tracksFunctionsControl",
-        "tracksFunctionsControlFullName"
-      ]
+        "trackRecordEnableRecording"
+      ],
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign."
     },
     "cells_not_measured_on_current_version.zh-TW": {
-      "date": "2026-12-23",
-      "reason": "New rows derived from Logic's own strings and named by it: the Browser, Create MIDI Region, Rename Marker, the Chord Track, the unit of a level and the playhead mark (#1939, #1988, #1588), the editors' windows and tabs and the region commands of Bounce in Place and Normalize (#1516), the Peak Level Meter and the side chain menu (#967, #291). A cell counts as measured only after a run of the locale campaign, which goes over every language on the next Logic update.",
+      "date": "2026-12-24",
       "members": [
-        "browserMenuItem",
-        "createMIDIRegionMenuItem",
-        "hideBrowserMenuItem",
-        "hideChordTrackMenuItem",
-        "levelUnit",
-        "mixerPeakLevelMeter",
-        "normalizeRegionGainMenuItem",
-        "pianoRollEditorTab",
-        "playheadThumb",
-        "renameMarkerMenuItem",
-        "scoreEditorTab",
-        "showBrowserMenuItem",
-        "showChordTrackMenuItem",
-        "sideChainPopupHelp",
-        "stepEditorWindowTitle",
-        "tracksAutomationButtonHelp",
-        "tracksFunctionsControl",
-        "tracksFunctionsControlFullName"
-      ]
+        "trackRecordEnableRecording"
+      ],
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign."
     },
     "manual_reverify": {
       "date": "2026-12-23",

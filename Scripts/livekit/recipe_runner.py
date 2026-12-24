@@ -1590,6 +1590,7 @@ RunLoop.main.run()
                 elif role == "AXCheckBox":
                     for key, label in (("mute", "MuteButton"), ("solo", "SoloButton"),
                                        ("armed", "RecordEnableCheckbox"), ("armed", "RecordButton"),
+                                       ("armed", "RecordEnableRecording"),
                                        ("monitoring", "InputMonitoringButton")):
                         if label_matches(desc or "", self.labels["track" + label]):
                             fields[key] = self.get(k, "AXValue")

@@ -100,12 +100,16 @@ struct LateTransportPressTests {
         }
     }
 
-    @Test func directHeaderCheckboxUsesBothRecordLabelsAndRejectsMixedValues() {
+    @Test func directHeaderCheckboxReadsIdleAndRecordingLabelsAndRejectsMixedValues() {
         let b = FakeAXRuntimeBuilder()
         let header = b.element(1), box = b.element(2)
         b.setChildren(header, [box])
         b.setRole(box, kAXCheckBoxRole as String)
-        for label in [AXLocalePolicy.trackRecordEnableCheckbox.canonical, AXLocalePolicy.trackRecordButton.variants[0]] {
+        let active = AXLocalePolicy.trackRecordEnableRecording.labels
+        #expect(active.contains("녹음 중 녹음 활성화"))
+        #expect(active.count == 10)
+        let idle = [AXLocalePolicy.trackRecordEnableCheckbox.canonical, AXLocalePolicy.trackRecordButton.variants[0]]
+        for label in idle + active {
             b.setAttribute(box, kAXDescriptionAttribute as String, label)
             for value in [0, 1, 2] {
                 b.setAttribute(box, kAXValueAttribute as String, value)
