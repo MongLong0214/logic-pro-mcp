@@ -394,7 +394,8 @@ class Recipes(unittest.TestCase):
         self.assertIn("refusal changed state", lost)
 
     def test_only_complete_same_binary_results_can_cut_the_list(self):
-        with tempfile.TemporaryDirectory() as folder:
+        unread = patch.object(R, "missing_reader", lambda row: row["op"] == "plugins.get_param_verified" and "threshold")
+        with unread, tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             ledger = root / R.LIST.name
             md = root / "NOT_QUALIFIED_ON_LOGIC13.md"
