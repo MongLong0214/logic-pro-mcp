@@ -97,9 +97,13 @@ extension AccessibilityChannel {
                 aux = readers[0]
             }
 
-            func ownershipFailure() -> String? {
+            func ownershipFailure(excluding popup: MixerPopup? = nil) -> String? {
                 guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return "session" }
-                guard auxStopped(runtime) else { return "transport" }
+                // The restoration and Delete menus are transient descendants
+                // of this project, just like the connection menu during ensure.
+                let stopped = popup.map { auxStopped(in: whole.window, excluding: $0, runtime: runtime) }
+                    ?? auxStopped(runtime)
+                guard stopped else { return "transport" }
                 guard document(of: whole.window, runtime: runtime) == receipt.document else { return "document" }
                 guard !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked else { return "dialog" }
                 guard AXLogicProElements.trackNames(runtime: runtime) == receipt.tracks else { return "track_names" }
@@ -108,8 +112,8 @@ extension AccessibilityChannel {
                 return nil
             }
             func current() -> Bool { ownershipFailure() == nil }
-            func drawingFailure(_ drawing: AuxBus.Drawing) -> String? {
-                if let failure = ownershipFailure() { return failure }
+            func drawingFailure(_ drawing: AuxBus.Drawing, excluding popup: MixerPopup? = nil) -> String? {
+                if let failure = ownershipFailure(excluding: popup) { return failure }
                 guard whole.routing(runtime: ax) == drawing.routes else { return "routes" }
                 guard drawing.held(in: whole, runtime: ax) else { return "identity" }
                 guard let aux else { return nil }
@@ -139,15 +143,26 @@ extension AccessibilityChannel {
                 extras["menu_closed"] = await popup.close(timing: timing, runtime: ax)
                 return changed(["destination_or_mode_checks"], at: source)
             }
-            guard case .item(let item, _) = choice, await journal.owns(claim),
-                  drawingFailure(start) == nil, popup.isOpen(runtime: ax),
-                  AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: ax) as Bool? == true else {
-                let closed = await popup.close(timing: timing, runtime: ax)
-                extras["menu_closed"] = closed
-                if let failure = ownershipFailure() { return changed([failure]) }
-                if let live = whole.routing(runtime: ax), let failure = differences(live) { return failure }
+            // Record the failed check while the menu is still present. A
+            // successful read after closing it cannot explain the refusal.
+            let item: AXUIElement?
+            if case .item(let leaf, _) = choice { item = leaf } else { item = nil }
+            let restoreFailure: String?
+            if item == nil { restoreFailure = "restoration_menu_choice" }
+            else if !(await journal.owns(claim)) { restoreFailure = "journal_ownership" }
+            else if let check = drawingFailure(start, excluding: popup) { restoreFailure = check }
+            else if !popup.isOpen(runtime: ax) { restoreFailure = "restoration_menu_closed" }
+            else if let item, AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: ax) as Bool? == true {
+                restoreFailure = nil
+            } else { restoreFailure = "restoration_item_not_enabled" }
+            guard let item, restoreFailure == nil else {
+                let check = restoreFailure ?? "restoration_menu_choice"
+                extras["restoration_check"] = check
+                extras["menu_closed"] = await popup.close(timing: timing, runtime: ax)
+                if let reason = ownershipFailure() { return changed([reason]) }
+                if let live = whole.routing(runtime: ax), let difference = differences(live) { return difference }
                 if !start.held(in: whole, runtime: ax) { return changed(["identity"]) }
-                return changed(["restoration_menu_or_ownership"], at: source)
+                return changed([check], at: source)
             }
             extras["write_attempted"] = true
             _ = AXHelpers.performAction(item, kAXPressAction as String, runtime: ax)
@@ -246,7 +261,7 @@ extension AccessibilityChannel {
                     && AXHelpers.getAttribute($0, kAXEnabledAttribute as String, runtime: ax) as Bool? == true
             }
             let ownsDelete = await journal.owns(claim)
-            let failure = ownsDelete && deletes.count == 1 ? drawingFailure(disconnected) : "delete_precondition"
+            let failure = ownsDelete && deletes.count == 1 ? drawingFailure(disconnected, excluding: menu) : "delete_precondition"
             guard failure == nil, menu.isOpen(runtime: ax),
                   isSelectedOnly(target, in: active.mixer, runtime: ax) else {
                 _ = await menu.close(timing: timing, runtime: ax)

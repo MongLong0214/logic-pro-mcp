@@ -132,22 +132,84 @@ struct Issue1906AutomationModeTests {
         #expect(AccessibilityChannel.PopupWatch.covers(operation))
     }
 
-    @Test func cleanupNeedsOneNewSheetAndNeverAcceptsAReplacement() throws {
+    @Test func cleanupNeedsEvidenceBeyondOneNewSheetAndNeverAcceptsAReplacement() throws {
         let f = Fixture(), b = f.b
         let window = b.element(9003), rail = b.element(9001), sheet = b.element(9400), other = b.element(9401)
-        let watch = try #require(AccessibilityChannel.PanelWatch(owner: window, runtime: f.runtime))
+        let watch = try #require(AccessibilityChannel.PanelWatch(owner: window, runtime: f.runtime, kind: .stack))
         for item in [sheet, other] {
             b.setRole(item, kAXSheetRole as String)
             b.setChildren(item, [])
         }
         b.setChildren(window, [rail, f.mixer, sheet, other])
-        #expect(!watch.close(sheet: true))
+        #expect(!watch.close())
         b.setChildren(window, [rail, f.mixer, sheet])
-        #expect(AccessibilityChannel.PanelWatch(owner: window, runtime: f.runtime) == nil)
-        #expect(!watch.close(sheet: true, matching: other))
+        #expect(AccessibilityChannel.PanelWatch(owner: window, runtime: f.runtime, kind: .stack) == nil)
+        #expect(watch.identified() == nil)
+        #expect(!watch.close())
+        for (index, item) in [sheet, other].enumerated() {
+            let radios = [AXLocalePolicy.folderStackRadio, AXLocalePolicy.summingStackRadio].enumerated().map { i, label in
+                let radio = b.element(9500 + 10 * index + i)
+                b.setRole(radio, kAXRadioButtonRole as String)
+                b.setAttribute(radio, kAXTitleAttribute as String, label.canonical)
+                return radio
+            }
+            b.setChildren(item, radios)
+        }
+        #expect(watch.identified() != nil)
+        b.setChildren(window, [rail, f.mixer, other])
+        #expect(!watch.close())
         #expect(f.cancelled == 0)
-        #expect(watch.close(sheet: true))
+        b.setChildren(window, [rail, f.mixer, sheet])
+        #expect(watch.close())
         #expect(f.cancelled == 1)
+    }
+
+    @Test(arguments: ["open-panel", "save-panel"])
+    func userFilePanelIsNeverCancelled(identifier: String) throws {
+        let f = Fixture(), b = f.b
+        let window = b.element(9003), panel = b.element(9400)
+        let kinds: [AccessibilityChannel.PanelWatch.Kind] = [.normalize, .bounce, .stack, .midi("/tmp/ours.mid")]
+        for kind in kinds {
+            b.setAttribute(f.app, kAXWindowsAttribute as String, [window])
+            let watch = try #require(AccessibilityChannel.PanelWatch(owner: window, runtime: f.runtime, kind: kind))
+            b.setRole(panel, kAXWindowRole as String)
+            b.setAttribute(panel, kAXTitleAttribute as String, "Open")
+            b.setAttribute(panel, kAXIdentifierAttribute as String, identifier)
+            b.setAttribute(panel, kAXSubroleAttribute as String, kAXDialogSubrole as String)
+            b.setChildren(panel, [])
+            b.setAttribute(f.app, kAXWindowsAttribute as String, [window, panel])
+            #expect(watch.identified() == nil)
+            #expect(!watch.close())
+            #expect(watch.unclosed() == ["Open"])
+            #expect(f.cancelled == 0)
+        }
+    }
+
+    @Test func importNeedsItsOwnPathEvenWithTheRightTitleAndCommitButton() throws {
+        let f = Fixture(), b = f.b
+        let window = b.element(9003), panel = b.element(9400), sheet = b.element(9401)
+        let field = b.element(9402), button = b.element(9403)
+        let watch = try #require(AccessibilityChannel.PanelWatch(owner: window, runtime: f.runtime, kind: .midi("/ours.mid")))
+        b.setRole(panel, kAXWindowRole as String)
+        b.setAttribute(panel, kAXIdentifierAttribute as String, "open-panel")
+        b.setAttribute(panel, kAXTitleAttribute as String, AXLocalePolicy.midiImportPanelTitle.canonical)
+        b.setRole(button, kAXButtonRole as String)
+        b.setAttribute(button, kAXIdentifierAttribute as String, "OKButton")
+        b.setAttribute(button, kAXTitleAttribute as String, AXLocalePolicy.midiImportCommitButton.canonical)
+        b.setRole(sheet, kAXSheetRole as String)
+        b.setRole(field, kAXTextFieldRole as String)
+        b.setAttribute(field, kAXIdentifierAttribute as String, "PathTextField")
+        b.setChildren(sheet, [field])
+        b.setChildren(panel, [button, sheet])
+        b.setAttribute(f.app, kAXWindowsAttribute as String, [window, panel])
+        b.setAttribute(field, kAXValueAttribute as String, "/theirs.mid")
+        #expect(watch.identified() == nil)
+        #expect(!watch.close())
+        b.setAttribute(field, kAXValueAttribute as String, "/ours.mid")
+        #expect(watch.identified() != nil)
+        b.setAttribute(field, kAXValueAttribute as String, "/theirs.mid")
+        #expect(!watch.close())
+        #expect(f.cancelled == 0)
     }
 
     @Test func directMixerMenuIsUsedAndClosed() async {

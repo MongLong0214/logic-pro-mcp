@@ -264,6 +264,24 @@ extension AccessibilityChannel {
             .joined(separator: ", ")
 
         let script = """
+        on currentImportChooser()
+            tell application "System Events"
+                tell \(logicProAppleScript.systemEventsProcessTarget)
+                    try
+                        if not frontmost then return missing value
+                        set chooser to window 1
+                        set standalone to false
+                        try
+                            set standalone to ((value of attribute "AXIdentifier" of chooser) is "open-panel")
+                        end try
+                        if not standalone then set chooser to sheet 1 of window 1
+                        if (value of attribute "AXIdentifier" of chooser) is "open-panel" and (name of chooser) is in {\(importPanelWindowPredicate)} then return chooser
+                    end try
+                end tell
+            end tell
+            return missing value
+        end currentImportChooser
+
         on importMIDI()
             \(logicProAppleScript.activateByBundleID)
             delay 0.3
@@ -289,20 +307,7 @@ extension AccessibilityChannel {
                 set fileOpenDeadline to (current date) + \(Int(ServerConfig.midiImportFileOpenSheetBudget))
                 set fileOpenSeen to false
                 repeat while (current date) < fileOpenDeadline
-                    tell \(logicProAppleScript.systemEventsProcessTarget)
-                        try
-                            if (exists sheet 1 of window 1) then
-                                set fileOpenSeen to true
-                            end if
-                        end try
-                        if fileOpenSeen is false then
-                            try
-                                if (exists (first window whose subrole is "AXDialog")) then
-                                    set fileOpenSeen to true
-                                end if
-                            end try
-                        end if
-                    end tell
+                    if (my currentImportChooser()) is not missing value then set fileOpenSeen to true
                     if fileOpenSeen then exit repeat
                     delay 0.25
                 end repeat
@@ -319,6 +324,9 @@ extension AccessibilityChannel {
                 -- (sheet-on-window-1 vs standalone AXDialog) and assign AXValue.
                 tell \(logicProAppleScript.systemEventsProcessTarget) to set frontmost to true
                 delay 0.15
+                set slashDlg to my currentImportChooser()
+                if slashDlg is missing value then return "IMPORT_PANEL_CHANGED: Import is no longer in front"
+                if (count of sheets of slashDlg) is not 0 then return "IMPORT_PANEL_CHANGED: unexpected sheet on Import"
                 keystroke "/"
                 delay 0.4
                 -- Same reasoning as the sheet above: a wall-clock budget, because the cost of one
@@ -334,10 +342,8 @@ extension AccessibilityChannel {
                         -- so a retry can never type into an already-open path field.
                         if ((current date) - lastSlashAt) >= 1 then
                             try
-                                set slashDlg to first window whose subrole is "AXDialog"
-                                if (count of sheets of slashDlg) is 0 then
-                                    set frontmost to true
-                                    delay 0.1
+                                set slashDlg to my currentImportChooser()
+                                if slashDlg is not missing value and (count of sheets of slashDlg) is 0 then
                                     keystroke "/"
                                     set lastSlashAt to (current date)
                                     delay 0.4
@@ -348,20 +354,13 @@ extension AccessibilityChannel {
                         -- READS BACK our path, so a race that targets the wrong
                         -- early text field cannot exit the loop prematurely.
                         try
-                            set goDlg to first window whose subrole is "AXDialog"
-                            set value of text field 1 of sheet 1 of goDlg to "\(escapedPath)"
-                            if (value of text field 1 of sheet 1 of goDlg) is "\(escapedPath)" then
-                                set goToSet to true
-                            end if
+                            set goDlg to my currentImportChooser()
+                            if goDlg is missing value or (count of sheets of goDlg) is not 1 then error "NO_IMPORT_PANEL"
+                            set pathBox to text field 1 of sheet 1 of goDlg
+                            if (value of attribute "AXIdentifier" of pathBox) is not "PathTextField" then error "NO_PATH_FIELD"
+                            set value of pathBox to "\(escapedPath)"
+                            if (value of pathBox) is "\(escapedPath)" then set goToSet to true
                         end try
-                        if goToSet is false then
-                            try
-                                set value of text field 1 of sheet 1 of window 1 to "\(escapedPath)"
-                                if (value of text field 1 of sheet 1 of window 1) is "\(escapedPath)" then
-                                    set goToSet to true
-                                end if
-                            end try
-                        end if
                     end tell
                     if goToSet then exit repeat
                     delay 0.15
@@ -372,6 +371,10 @@ extension AccessibilityChannel {
                 delay 0.3
                 tell \(logicProAppleScript.systemEventsProcessTarget) to set frontmost to true
                 delay 0.15
+                set goDlg to my currentImportChooser()
+                if goDlg is missing value then return "IMPORT_PANEL_CHANGED: Import is no longer in front"
+                set pathBox to text field 1 of sheet 1 of goDlg
+                if (value of attribute "AXIdentifier" of pathBox) is not "PathTextField" or (value of pathBox) is not "\(escapedPath)" then return "IMPORT_PANEL_CHANGED: import path changed"
                 keystroke return
                 -- Navigating to + selecting the file can take >1s, so poll the
                 -- Import button into an ENABLED state before clicking rather than
@@ -405,17 +408,7 @@ extension AccessibilityChannel {
                 repeat while (current date) < importButtonDeadline
                     tell \(logicProAppleScript.systemEventsProcessTarget)
                         try
-                            -- Walk the window list by hand rather than filtering with `whose`. The
-                            -- filter forms were both tried on a German Logic within one run and each
-                            -- missed the panel at a different moment; an explicit loop reads the same
-                            -- titles without depending on how `whose` brackets them.
-                            set importDlg to missing value
-                            repeat with candidateWindow in windows
-                                if (name of candidateWindow) is in {\(importPanelWindowPredicate)} then
-                                    set importDlg to candidateWindow
-                                    exit repeat
-                                end if
-                            end repeat
+                            set importDlg to my currentImportChooser()
                             if importDlg is missing value then error "NO_IMPORT_PANEL"
                             set sawPanel to true
                             -- Same treatment as the window above: walk the buttons and compare the
@@ -432,7 +425,7 @@ extension AccessibilityChannel {
                             end repeat
                             if ib is missing value then error "NO_IMPORT_BUTTON"
                             set sawButton to true
-                            if (enabled of ib) then
+                            if (count of sheets of importDlg) is 0 and (value of attribute "AXIdentifier" of ib) is "OKButton" and (enabled of ib) then
                                 click ib
                                 set importClicked to true
                             end if
@@ -441,13 +434,7 @@ extension AccessibilityChannel {
                             try
                                 -- The compatibility traversal must use the same localized
                                 -- names as the primary walk, not an English-only second path.
-                                set importDlg to missing value
-                                repeat with fallbackWindow in windows
-                                    if (name of fallbackWindow) is in {\(importPanelWindowPredicate)} then
-                                        set importDlg to fallbackWindow
-                                        exit repeat
-                                    end if
-                                end repeat
+                                set importDlg to my currentImportChooser()
                                 if importDlg is missing value then error "NO_IMPORT_PANEL"
                                 set sawPanel to true
                                 set ib to missing value
@@ -462,7 +449,7 @@ extension AccessibilityChannel {
                                 end repeat
                                 if ib is missing value then error "NO_IMPORT_BUTTON"
                                 set sawButton to true
-                                if (enabled of ib) then
+                                if (count of sheets of importDlg) is 0 and (value of attribute "AXIdentifier" of ib) is "OKButton" and (enabled of ib) then
                                     click ib
                                     set importClicked to true
                                 end if
@@ -587,6 +574,14 @@ extension AccessibilityChannel {
                         "file_open_dialog_seen": false,
                         "tempo_dialog_seen": false,
                     ]
+                ))
+            }
+            if scriptOutput.hasPrefix("IMPORT_PANEL_CHANGED") {
+                return .error(HonestContract.encodeStateC(
+                    error: .dialogNotFound,
+                    hint: "midi.import_file stopped before confirming the path. \(scriptOutput)",
+                    extras: ["requested": path, "track_count_before": beforeCount,
+                             "file_open_dialog_seen": true, "tempo_dialog_seen": false]
                 ))
             }
             if scriptOutput.hasPrefix("DIALOG_NOT_FOUND") {

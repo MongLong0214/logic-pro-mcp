@@ -1074,6 +1074,23 @@ struct Issue967AuxBusTests {
         #expect(other.openMenus == 0)
     }
 
+    @Test(arguments: [true, false])
+    func removalChecksActualTransportWithTheRestorationMenuOpen(playing: Bool) async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        let made = try await ensure(f, journal, ["via": "send"])
+        #expect(made["state"] as? String == "A")
+        f.menuChromeDecoy = true
+        f.playOnMenuOpen = playing
+        let result = try await remove(f, journal, made)
+        #expect(result["state"] as? String == (playing ? "C" : "A"))
+        do {
+            let held = result["write_attempted"] as? Bool == !playing
+            #expect(held)
+        }
+        if playing { #expect(result["restoration_check"] as? String == "transport") }
+        #expect(f.openMenus == 0)
+    }
+
     @Test func nothingHappensWhileLogicPlays() async throws {
         let f = FakeMixer(), kept = SagaJournal()
         f.b.setAttribute(f.play, kAXValueAttribute as String, 1)

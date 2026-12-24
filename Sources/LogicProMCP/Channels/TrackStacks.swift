@@ -407,10 +407,11 @@ enum TrackStackEngine {
         }
         guard surface.chooseInSheet(kind), surface.pressSheetCreate() else {
             _ = surface.pressSheetCancel()
-            _ = surface.wait(2) { !surface.sheetIsOpen() }
-            if let original, !original.isEmpty { _ = surface.select(rows: original) }
+            let closed = surface.wait(2) { !surface.sheetIsOpen() }
+            if closed, let original, !original.isEmpty { _ = surface.select(rows: original) }
             return stateC(.axWriteFailed, reason: "create_sheet_choice_failed",
-                          hint: "The \(kind.rawValue) choice or Create could not be pressed in the sheet; it was cancelled and nothing was created.",
+                          hint: "The \(kind.rawValue) choice or Create could not be pressed."
+                              + (closed ? " The sheet closed." : " The remaining panel was left open."),
                           action: action, written: true, residual: residualRows(surface))
         }
         guard surface.wait(3, until: { !surface.sheetIsOpen() }) else {
@@ -625,6 +626,7 @@ enum TrackStackEngine {
 /// and the Track menu, labels only from `AXLocalePolicy`.
 struct AXTrackStackSurface: TrackStackSurface {
     let runtime: AXLogicProElements.Runtime
+    var watch: AccessibilityChannel.PanelWatch? = nil
 
     private var ax: AXHelpers.Runtime { runtime.ax }
 
@@ -755,16 +757,19 @@ struct AXTrackStackSurface: TrackStackSurface {
         return Self.actuate { Press.once(element, runtime: ax); return true }
     }
 
-    func pressCreateTrackStack() -> Bool { pressMenu(AXLocalePolicy.createTrackStackMenuItem) }
+    func pressCreateTrackStack() -> Bool {
+        guard let watch, let current = window(), CFEqual(current, watch.owner),
+              watch.additions()?.isEmpty == true else { return false }
+        return pressMenu(AXLocalePolicy.createTrackStackMenuItem)
+    }
     func pressFlattenStack() -> Bool { pressMenu(AXLocalePolicy.flattenStackMenuItem) }
 
-    private func sheet() -> AXUIElement? {
-        guard let window = window(), case .success(let children) = AXHelpers.childrenResult(window, runtime: ax) else { return nil }
-        let sheets = children.filter { AXHelpers.getRole($0, runtime: ax) == (kAXSheetRole as String) }
-        return sheets.count == 1 ? sheets[0] : nil
-    }
+    private func sheet() -> AXUIElement? { watch?.identified() }
 
-    func sheetIsOpen() -> Bool { sheet() != nil }
+    func sheetIsOpen() -> Bool {
+        guard let watch else { return false }
+        return watch.additions()?.isEmpty != true
+    }
 
     private func sheetChild(role: String, _ label: AXLocalePolicy.LabelSet) -> AXUIElement? {
         guard let sheet = sheet(), case .success(let children) = AXHelpers.childrenResult(sheet, runtime: ax) else { return nil }
@@ -792,15 +797,7 @@ struct AXTrackStackSurface: TrackStackSurface {
         return Self.actuate { Press.once(button, runtime: ax); return true }
     }
 
-    func pressSheetCancel() -> Bool {
-        guard let held = sheet() else { return false }
-        if let button = sheetChild(role: kAXButtonRole as String, AXLocalePolicy.cancelButton),
-           let current = sheet(), CFEqual(held, current) {
-            return AXHelpers.performAction(button, kAXPressAction, runtime: ax)
-        }
-        guard let current = sheet(), CFEqual(held, current) else { return false }
-        return AXHelpers.performAction(held, kAXCancelAction, runtime: ax)
-    }
+    func pressSheetCancel() -> Bool { watch?.close() == true }
 
     /// True when the press went out; what it did is read by the caller, never taken from the answer (#1991).
     /// The actuation seam: after every lookup, immediately before the AX write. A cancelled task or
@@ -834,14 +831,15 @@ extension AccessibilityChannel {
                                                action: action, written: false)
             }
             let indices = (params["indices"] ?? "").split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-            guard let owner = AXLogicProElements.mainWindow(runtime: runtime),
-                  let watch = PanelWatch(owner: owner, runtime: runtime) else {
+            guard case .found(let owner) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
+                  let watch = PanelWatch(owner: owner, runtime: runtime, kind: .stack) else {
                 return TrackStackEngine.stateC(.readbackUnavailable, reason: "sheet_baseline",
                     hint: "The project window must be readable and free of sheets.", action: action, written: false)
             }
-            let result = TrackStackEngine.create(surface, kind: kind, indices: indices)
-            guard decodedJSONObject(result.message)?["reason"] as? String == "create_sheet_not_shown" else { return result }
-            return result.with(message: HonestContract.addExtras(["sheet_closed": watch.close(sheet: true)], into: result.message))
+            let creating = AXTrackStackSurface(runtime: runtime, watch: watch)
+            let result = TrackStackEngine.create(creating, kind: kind, indices: indices)
+            guard watch.additions()?.isEmpty != true else { return result }
+            return watch.reporting(result, key: "sheet_closed", closed: watch.close())
         case "flatten":
             guard let index = int("stack_index") else {
                 return TrackStackEngine.stateC(.invalidParams, reason: "index_invalid", hint: "flatten requires stack_index.", action: action, written: false)

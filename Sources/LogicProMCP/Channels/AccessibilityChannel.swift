@@ -2155,7 +2155,11 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
 
     // These reads are optional evidence only. A mock channel without an AX
     // runtime must never consult the live process.
-    func observedRegions() -> ObservedRegions? {
+    nonisolated func observedRegions() async -> ObservedRegions? {
+        await admitted { $0.observedRegionsAdmitted() }
+    }
+
+    private func observedRegionsAdmitted() -> ObservedRegions? {
         guard runtime.observesWriteEffects, runtime.isLogicProRunning(),
               Self.textEditorFocusedRefusal(runtime: runtime.logicRuntime) == nil else { return nil }
         return ObservedRegions(runtime: runtime.logicRuntime)
@@ -2218,7 +2222,11 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     // before submission, including when the project has unsaved recordings.
     private var gotoWindow: AXUIElement?
 
-    func gotoPlaybackEvidence() -> GotoPlaybackEvidence {
+    nonisolated func gotoPlaybackEvidence() async -> GotoPlaybackEvidence {
+        await admitted { $0.gotoPlaybackEvidenceAdmitted() }
+    }
+
+    private func gotoPlaybackEvidenceAdmitted() -> GotoPlaybackEvidence {
         guard let window = gotoWindow else { return .unavailable("project_unavailable") }
         return Self.gotoPlaybackEvidence(in: window, runtime: runtime.logicRuntime)
     }
@@ -2260,7 +2268,11 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         return .observed(maxima: maxima)
     }
 
-    func observedArm() -> ArmRead {
+    nonisolated func observedArm() async -> ArmRead {
+        await admitted { $0.observedArmAdmitted() }
+    }
+
+    private func observedArmAdmitted() -> ArmRead {
         let logic = runtime.logicRuntime
         guard runtime.observesWriteEffects, runtime.isLogicProRunning() else { return .unavailable("observer") }
         guard let window = AXLogicProElements.mainWindow(runtime: logic) else { return .unavailable("window") }
@@ -2666,20 +2678,16 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             }
             let logic = runtime.logicRuntime
             let watch = runtime.observesWriteEffects ? AXLogicProElements.mainWindow(runtime: logic)
-                .flatMap { PanelWatch(owner: $0, runtime: logic) } : nil
+                .flatMap { PanelWatch(owner: $0, runtime: logic, kind: .midi(safePath)) } : nil
             if runtime.observesWriteEffects && watch == nil {
                 return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
                     hint: "MIDI import needs a readable project window without a dialog.",
                     extras: ["operation": operation, "write_attempted": false]))
             }
             let result = await runtime.importMIDIFile(safePath)
-            guard let watch, let additions = watch.additions(), additions.count == 1,
-                  let target = additions.first, AXHelpers.getIdentifier(target, runtime: logic.ax) == "open-panel"
-                    || AXLocalePolicy.midiImportPanelTitle.matches(AXHelpers.getTitle(target, runtime: logic.ax))
-            else { return result }
-            let closed = watch.close(sheet: AXHelpers.getRole(target, runtime: logic.ax) == kAXSheetRole as String,
-                                     matching: target)
-            return result.with(message: HonestContract.addExtras(["import_panel_closed": closed], into: result.message))
+            guard let watch, watch.additions()?.isEmpty != true else { return result }
+            _ = watch.identified()
+            return watch.reporting(result, key: "import_panel_closed", closed: watch.close())
 
         // MARK: - Navigation
         case "nav.get_markers":

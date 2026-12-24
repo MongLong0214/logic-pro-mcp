@@ -24,7 +24,21 @@ import Testing
 private func pollingBudgetSeconds(of script: String) -> Double {
     let lines = script.components(separatedBy: "\n")
     var total = 0.0
-    for (index, line) in lines.enumerated() {
+    // The four real stages use wall-clock deadlines. Count each loop by
+    // the deadline it actually tests, alongside any fixed-count loops.
+    var deadlines: [String: Double] = [:]
+    for (index, raw) in lines.enumerated() {
+        let line = raw.trimmingCharacters(in: .whitespaces)
+        if line.hasPrefix("--") { continue }
+        let assignment = line.components(separatedBy: " to (current date) + ")
+        if assignment.count == 2, line.hasPrefix("set "), let budget = Double(assignment[1]) {
+            deadlines[String(assignment[0].dropFirst(4))] = budget
+        }
+        let condition = "repeat while (current date) < "
+        if line.hasPrefix(condition) {
+            guard let seconds = deadlines[String(line.dropFirst(condition.count))] else { return .infinity }
+            total += seconds
+        }
         guard let iterations = firstInteger(in: line, after: "repeat ", before: " times") else { continue }
         // First delay inside this loop body, before its `end repeat`.
         for probe in lines.dropFirst(index + 1) {
@@ -78,6 +92,8 @@ struct Issue449ImportTimeoutBudgetTests {
 
         // Guard the guard: if the parser stops seeing loops the test would pass
         // vacuously, so require the script to actually contain polling.
+        #expect(floor >= ServerConfig.midiImportFileOpenSheetBudget + ServerConfig.midiImportPathAcceptBudget
+            + ServerConfig.midiImportButtonEnableBudget + ServerConfig.midiImportTempoProbeBudget)
         #expect(floor > 0, "derived polling floor must be non-zero or this test proves nothing")
         #expect(
             ServerConfig.midiImportAppleScriptTimeout > floor,
@@ -94,6 +110,8 @@ struct Issue449ImportTimeoutBudgetTests {
         end repeat
         """
         #expect(pollingBudgetSeconds(of: sample) == 5.0)
+        let timed = "set due to (current date) + 7\nrepeat while (current date) < due\nend repeat"
+        #expect(pollingBudgetSeconds(of: timed) == 7)
         #expect(pollingBudgetSeconds(of: "no loops here") == 0.0)
     }
 }

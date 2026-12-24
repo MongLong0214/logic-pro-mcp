@@ -648,14 +648,16 @@ extension AccessibilityChannel {
             var returned = original == nil
             // Dismissal and position restoration are independent. Only a
             // positive stopped reading authorizes a seek, never a lost read.
-            if let original, sameWindow(), drive.frontmost(),
-               closed {
+            func canRestorePosition() -> Bool {
+                sameWindow() && drive.frontmost() && (closed || (editor != nil && uniqueEditor() != nil))
+            }
+            if let original, canRestorePosition() {
                 // Cancellation ends forward work. Await each owned recovery
                 // operation outside that cancellation so transport reads can run.
                 let position = drive.position
                 let move = drive.move
                 let current = await Task { position() }.value
-                if let current, sameWindow(), drive.frontmost() {
+                if let current, canRestorePosition() {
                     var delivered = true
                     if current != original {
                         delivered = await Task { await move(original) }.value

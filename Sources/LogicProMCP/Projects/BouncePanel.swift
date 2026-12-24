@@ -118,7 +118,7 @@ struct BouncePanel {
             // The panel for folder and name has the title of the Bounce window; the user's own Save panel has not.
             let title = panel.title(window)
             let save = try panel.press(
-                confirm, opens: { panel.isFilePanel($0) && !title.isEmpty && panel.title($0) == title },
+                confirm, opens: { panel.identifier($0) == "save-panel" && !title.isEmpty && panel.title($0) == title },
                 stage: "save_panel_missing", hint: "Logic did not open the panel for folder and name."
             )
             let name = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
