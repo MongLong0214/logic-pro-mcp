@@ -834,23 +834,56 @@ def newest_pr_run(head):
 
 
 def run_detail(run_id):
-    return gh_json(["run", "view", str(run_id), "-R", REPO, "--json", "status,conclusion,jobs"])
+    return gh_json(["run", "view", str(run_id), "-R", REPO, "--json", "headSha,status,conclusion,jobs"])
 
 
-def native_state(detail):
-    """Only a source-smoke verdict, or a post-publish metadata run (release-build skipped), excuses a skipped native job."""
-    jobs = [job for job in detail["jobs"] if job["name"] == "native-logic-e2e"]
-    if not jobs or jobs[0].get("conclusion") == "skipped":
-        verdicts = {job["name"]: job.get("conclusion") for job in detail["jobs"]}
-        if detail["status"] == "completed" and detail.get("conclusion") == "success" and (
-                verdicts.get("source-smoke") == "success"
-                or (verdicts.get("build") == "success" and verdicts.get("release-build") == "skipped")):
-            return "exempt"
-        return "unknown"
-    if jobs[0].get("status") not in ("in_progress", "completed"):
-        return "unknown"
-    steps = [step for step in jobs[0].get("steps", []) if step["name"].startswith("Require successful exact-artifact")]
-    return "exempt" if steps and steps[0].get("conclusion") == "skipped" else "required"
+def native_exemption(ctx, base, head):
+    """Return the file class and the jobs CI may skip for it. Unknown inputs require native."""
+    diff = git(["diff", "--no-renames", "--name-only", "-z", base, head], ctx.root)
+    paths = set(diff.stdout.split("\0")) - {""}
+    smoke = {"native-logic-e2e", "release-build", "product-validation"}
+    light = smoke | {"linux-listing", "test-build"}
+    release_docs = set(DOCS_FILES) | {"CHANGELOG.md"}
+    if paths and paths <= release_docs:
+        return "release documentation only", light
+    if paths and all(path in release_docs or (path.startswith("docs/") and path.endswith(".md")
+                                              and path != "docs/SETUP.md") for path in paths):
+        return "documentation only", smoke
+    if not paths or not paths <= set(METADATA_FILES) | release_docs:
+        return None, set()
+
+    # The Formula also contains installer code. Compare both files with only the pins removed.
+    pins = {
+        "Formula/logic-pro-mcp.rb": r'^\s*version "[0-9]+\.[0-9]+\.[0-9]+"$|^\s*sha256 "[0-9a-f]{64}"$',
+        VERSION_TEST: r'^\s*#expect\(publishedVersion == "[0-9]+\.[0-9]+\.[0-9]+"(?=\)$)',
+    }
+
+    def strip_value(match):
+        return match[0].split('"')[0] + '""'
+
+    for path in paths & pins.keys():
+        before, after = (git(["show", f"{ref}:{path}"], ctx.root).stdout for ref in (base, head))
+        pin = re.compile(pins[path], re.M)
+        if pin.sub(strip_value, before) != pin.sub(strip_value, after):
+            return None, set()
+    return "post-publish release metadata", light
+
+
+def native_state(detail, head, exemption):
+    if detail.get("headSha") != head:
+        raise Stop("failed", f"native for {head}: run belongs to {detail.get('headSha')}")
+    job = next((j for j in detail["jobs"] if j["name"] == "native-logic-e2e"), {})
+    result = job.get("conclusion") or None
+    if not result and detail["status"] != "completed":
+        return "required" if job.get("status") == "in_progress" else None
+    if exemption and result in (None, "skipped"):
+        return "exempt" if detail["status"] == "completed" else None
+    if result != "success":
+        raise Stop("failed", f"native for {head}: native-logic-e2e {result or 'missing'}")
+    if any(step["name"].startswith("Require successful exact-artifact") and step.get("conclusion") == "skipped"
+           for step in job.get("steps", [])):
+        raise Stop("failed", f"native for {head}: qualification step skipped")
+    return "verify"
 
 
 def run_bound(found, pr):
@@ -858,14 +891,17 @@ def run_bound(found, pr):
     return any(p.get("number") == pr for p in found.get("pull_requests") or [])
 
 
-def checks_state(view):
+def checks_state(view, optional=()):
     pending, bad = [], []
     for check in view.get("statusCheckRollup") or []:
         value = check.get("conclusion") or check.get("state") or check.get("status") or ""
         name = check.get("name") or check.get("context")
         if value in ("", "IN_PROGRESS", "QUEUED", "PENDING", "EXPECTED"):
             pending.append(name)
-        elif value not in ("SUCCESS", "SKIPPED", "NEUTRAL"):
+        elif value == "SKIPPED":
+            if name not in optional:
+                bad.append(f"{name} skipped")
+        elif value not in ("SUCCESS", "NEUTRAL"):
             bad.append(name)
     return pending, bad
 
@@ -886,6 +922,9 @@ def land(ctx, pr):
     for restart in range(3):
         fetch(ctx)
         head = pr_view(pr)["headRefOid"]
+        # fetch() updates main only. The PR head may have been pushed from another clone.
+        if git(["cat-file", "-e", f"{head}^{{commit}}"], ctx.root, check=False).returncode:
+            git(["fetch", "--quiet", "origin", head], ctx.root)
         if not branch_has_main(ctx, head):
             if gh(["pr", "update-branch", str(pr), "-R", REPO], check=False).returncode != 0:
                 raise Stop("failed", f"update-branch-failed for #{pr}; bring it onto main by hand")
@@ -893,50 +932,65 @@ def land(ctx, pr):
             head = poll("new head after update-branch",
                         lambda: (lambda h: h if h != old else None)(pr_view(pr)["headRefOid"]), interval=10, limit=600)
             fetch(ctx)
-        ci = poll(f"a CI run for {head[:8]}", lambda: newest_pr_run(head), interval=20, limit=1800)
+            git(["fetch", "--quiet", "origin", head], ctx.root)
+        base = main_head(ctx)
+        exemption, optional = native_exemption(ctx, base, head)
+        ci = poll(f"a CI run for {head}", lambda: newest_pr_run(head), interval=20, limit=1800)
         if not run_bound(ci, pr):
-            raise Stop("failed", f"run-not-bound-to-pr: run {ci['id']} was not started for #{pr}")
+            raise Stop("failed", f"run-not-bound-to-pr: run {ci['id']} for {head} was not started for #{pr}")
         if ci["status"] == "completed" and ci["conclusion"] in ("failure", "cancelled", "timed_out"):
+            # Preserve failed-only retries for unrelated jobs, never retry a failed native verdict here.
+            previous = run_detail(ci["id"])
+            if previous["status"] == "completed":
+                native_state(previous, head, exemption)
             if gh(["run", "rerun", str(ci["id"]), "-R", REPO, "--failed"], check=False).returncode != 0:
-                raise Stop("failed", f"run {ci['id']} ended {ci['conclusion']} and its failed jobs cannot be rerun")
+                raise Stop("failed", f"run {ci['id']} for {head} ended {ci['conclusion']} and its failed jobs cannot be rerun")
             sleep(30)
             ci = gh_json(["api", f"repos/{REPO}/actions/runs/{ci['id']}"])
-        def ready():  # re-read the run each time: it may finish while we wait
-            detail = run_detail(ci["id"])
-            built = [job for job in detail["jobs"] if job["name"] == "release-build" and job.get("conclusion") == "success"]
-            if detail["status"] == "completed" or built:
-                return detail
-            return None
-        detail = poll("release-build or the end of the run", ready)
-        if detail["status"] == "completed" and detail.get("conclusion") != "success":
-            raise Stop("failed", f"run {ci['id']} ended {detail.get('conclusion')} before native")
-        merged = None
 
         def decision():
-            now = run_detail(ci["id"])
-            if now["status"] == "completed":
-                if now.get("conclusion") != "success":
-                    raise Stop("failed", f"run {ci['id']} ended {now.get('conclusion')} before native")
-                return "exempt" if native_state(now) == "exempt" else "verify"
-            state = native_state(now)
-            return None if state == "unknown" else state
-        need = poll("whether the run needs native", decision)
+            detail = run_detail(ci["id"])
+            state = native_state(detail, head, exemption)
+            if detail["status"] == "completed" and detail.get("conclusion") != "success":
+                raise Stop("failed", f"run {ci['id']} for {head} ended {detail.get('conclusion')}")
+            if state == "required" and not any(job["name"] == "release-build" and job.get("conclusion") == "success"
+                                               for job in detail["jobs"]):
+                return None
+            return state
+
+        need = poll(f"native decision for {head}", decision)
+        merged = None
         if need == "exempt":
-            base = main_head(ctx)  # nothing for the wrapper to qualify
+            print(f"native exempt: {exemption} ({head})")
         else:
             merged = merge_ref_for(ctx, pr, head)
-            base = git(["rev-parse", f"{merged}^1"], str(ctx.root)).stdout.strip()
+            if git(["rev-parse", f"{merged}^1"], str(ctx.root)).stdout.strip() != base:
+                continue
             if need == "verify":
                 with worktree(ctx, "trusted-main", "origin/main") as trusted, worktree(ctx, "candidate", merged) as candidate:
                     code, _ = run_native(ctx, merged, ci["id"], trusted, candidate,
                                          verify_attempt=ci.get("run_attempt", 1))
                     if code:
-                        raise Stop("failed", f"completed run {ci['id']} failed native receipt verification ({code})")
+                        raise Stop("failed", f"completed run {ci['id']} for {head} failed native receipt verification ({code})")
             else:
-                native(ctx, ci["id"], merged, ci.get("run_attempt", 1))
-        pending, bad = poll("all checks of the head", lambda: (lambda p, b: (p, b) if not p else None)(*checks_state(pr_view(pr))))
-        if bad:
-            raise Stop("failed", f"checks not green: {','.join(bad)}"[:160])
+                try:
+                    native(ctx, ci["id"], merged, ci.get("run_attempt", 1))
+                except Stop as error:
+                    raise Stop(error.status, f"{head}: {error.detail}") from error
+
+        def settled_checks():
+            current = pr_view(pr)
+            if current["headRefOid"] != head:
+                return "moved"
+            pending, bad = checks_state(current, optional)
+            if bad:
+                raise Stop("failed", f"checks not green for {head}: {','.join(bad)}"[:200])
+            if pending or (need == "required" and decision() != "verify"):
+                return None
+            return "ready"
+
+        if poll(f"all checks for {head}", settled_checks) == "moved":
+            continue
         fetch(ctx)
         if pr_view(pr)["headRefOid"] != head or main_head(ctx) != base:
             continue  # what native qualified is no longer what would merge
@@ -1621,32 +1675,18 @@ def land_pr(pr):
     if view["state"] == "OPEN":
         gh(["pr", "edit", str(pr), "-R", REPO, "--add-label", "merge-ready"])
         ci = newest_pr_run(view["headRefOid"])
-        if ci is not None:
-            # Wait only until the run shows which kind it is. A full run never completes on its own:
-            # its native job waits for the native status that `land` posts, so waiting for the whole
-            # run would deadlock. source-smoke resolves first: skipped in a full run, run in a smoke run.
-            # A rerun attempt may list only the jobs it reran, without source-smoke; a native job that has
-            # started is itself proof of a full run (a smoke run skips it). Someone else may rerun the same
-            # run id at any moment, so every wait re-reads and reclassifies.
-            def native_started(detail):  # running, or finished without being skipped: a full attempt
-                return any(job["name"] == "native-logic-e2e" and (job.get("status") == "in_progress" or (
-                    job.get("status") == "completed" and job.get("conclusion") not in (None, "skipped")))
-                    for job in detail["jobs"])
+        if ci is not None and not view["headRefName"].startswith(("release/", "batch/")):
+            # Full CI waits for land to post native. A smoke run can omit its verdict
+            # job, so wait for native to start or the attempt to finish, even across reruns.
+            def settled():
+                detail = run_detail(ci["id"])
+                if any(job["name"] == "native-logic-e2e" and (job.get("status") == "in_progress" or
+                       job.get("conclusion") not in (None, "", "skipped")) for job in detail["jobs"]):
+                    return "full"
+                if detail["status"] == "completed":
+                    return "no native"
 
-            def settled(detail):
-                smoke = next((job for job in detail["jobs"] if job["name"] == "source-smoke"), None)
-                if detail["status"] == "completed" or native_started(detail) \
-                        or (smoke is not None and smoke.get("status") == "completed"):
-                    return detail
-                return None
-            done = poll(f"run {ci['id']} to show smoke or full", lambda: settled(run_detail(ci["id"])))
-            smoke = not native_started(done) and any(
-                job["name"] == "source-smoke" and job.get("conclusion") not in (None, "skipped") for job in done["jobs"])
-            if smoke and done["status"] != "completed":
-                done = poll(f"smoke run {ci['id']} to finish", lambda: (
-                    lambda d: d if d["status"] == "completed" or native_started(d) else None)(run_detail(ci["id"])))
-                smoke = not native_started(done)
-            if smoke:
+            if poll(f"run {ci['id']} to show smoke or full", settled) == "no native":
                 gh(["run", "rerun", str(ci["id"]), "-R", REPO])
                 sleep(30)
     return land(ctx, pr)
