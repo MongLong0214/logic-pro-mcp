@@ -89,7 +89,9 @@ extension TrackDispatcher {
         router: ChannelRouter,
         cache: StateCache,
         traceID: TraceID? = nil,
-        trackHeaderCount: @escaping @Sendable () -> Int = { AXLogicProElements.allTrackHeaders().count },
+        trackHeaderCount: @escaping @Sendable () -> Int = {
+            AXHelpers.deadlineSearch { AXLogicProElements.allTrackHeaders().count }
+        },
         trackNameAt: @escaping @Sendable (Int) -> String? = { AXLogicProElements.trackName(at: $0) },
         relocationTrackInventory: @escaping @Sendable () -> [RecordSequenceRelocationTrackObservation]? = {
             AccessibilityChannel.defaultGetTrackStates()?.map(RecordSequenceRelocationTrackObservation.init(track:))
@@ -98,14 +100,9 @@ extension TrackDispatcher {
             AXLogicProElements.inspectorStripReading(expectedName: $0)
         },
         readRegions: @escaping @Sendable () -> RecordSequenceRegionReadback = {
-            switch AccessibilityChannel.enumerateRegionItems() {
-            case .success(let result):
-                return .success(
-                    result.regions.map { $0.info },
-                    complete: result.coversWholeArrangement
-                )
-            case .failure(let error):
-                return .failure(error.message)
+            switch AccessibilityChannel.defaultMIDIImportRegionInfos(runtime: .production) {
+            case .success(let regions, let complete): return .success(regions, complete: complete)
+            case .failure(let error): return .failure(error)
             }
         },
         settleReadback: @escaping @Sendable () async -> Void = { try? await Task.sleep(nanoseconds: 150_000_000) },
@@ -505,7 +502,7 @@ extension TrackDispatcher {
             preImportRegions = nil
         }
         // The take starts at bar 1, whatever `bar` is, and Logic deletes or cuts what lies under a moved region.
-        // This looks at the regions in view; the move itself looks at all of them.
+        // The move independently checks the full population before writing.
         if let relocationTarget, let occupied = preImportRegions?.first(where: {
             $0.trackIndex == relocationTarget.index && $0.startBar <= recordSequenceExpectedEndBar(for: events, requestedBar: bar)
         }) {
@@ -658,13 +655,11 @@ extension TrackDispatcher {
         // Re-read live AX to confirm the new track index. Import handler has
         // already verified the delta, so we expect tracksAfter > tracksBefore
         // immediately; the small retry loop is purely defensive against AX
-        // tree settle latency on slow machines (≤500ms total).
-        var tracksAfter = trackHeaderCount()
-        for _ in 0..<5 {
-            if tracksAfter > tracksBefore { break }
-            try? await Task.sleep(nanoseconds: 100_000_000)
-            tracksAfter = trackHeaderCount()
-        }
+        // tree settle latency on slow machines.
+        let tracksAfter = await AccessibilityChannel.pollImportedTrackCount(
+            before: tracksBefore, read: trackHeaderCount,
+            settle: { try? await Task.sleep(nanoseconds: 100_000_000) }
+        ) ?? tracksBefore
         guard tracksAfter > tracksBefore else {
             var failure: [String: Any] = [
                 "success": false,
@@ -1074,13 +1069,14 @@ extension TrackDispatcher {
         settleReadback: @Sendable () async -> Void,
         match: ([RegionInfo]) -> RegionInfo?
     ) async -> RegionInfo? {
+        let budget = AccessibilityChannel.ImportPollBudget(.seconds(3))
         for attempt in 0..<attempts {
+            guard budget.allows() else { break }
             if case .success(let regions, _) = readRegions(), let found = match(regions) {
                 return found
             }
-            if attempt < attempts - 1 {
-                await settleReadback()
-            }
+            guard attempt < attempts - 1, budget.allows(.milliseconds(150)) else { break }
+            await settleReadback()
         }
         return nil
     }
@@ -1148,15 +1144,23 @@ extension TrackDispatcher {
         var lastRegionCount = 0
         var lastNewRegionCount = 0
 
+        var sawComplete = false
+        let budget = AccessibilityChannel.ImportPollBudget(.seconds(3))
         for attempt in 0..<10 {
+            guard budget.allows() else { break }
             switch readRegions() {
             case .failure(let error):
                 lastReadbackError = error
-            case .success(let regions, _):
-                lastRegionCount = regions.count
-                lastNewRegionCount = hasPreImportSnapshot
-                    ? regions.filter { !preRegionKeys.contains(recordSequenceRegionKey($0)) }.count
-                    : 0
+            case .success(let regions, let complete):
+                if complete && !sawComplete { bestFailure = nil }
+                if complete || !sawComplete {
+                    sawComplete = complete
+                    lastReadbackError = nil
+                    lastRegionCount = regions.count
+                    lastNewRegionCount = hasPreImportSnapshot
+                        ? regions.filter { !preRegionKeys.contains(recordSequenceRegionKey($0)) }.count
+                        : 0
+                }
 
                 switch diagnoseRecordSequenceReadback(
                     postImportRegions: regions,
@@ -1171,7 +1175,7 @@ extension TrackDispatcher {
                 case .verified(let payload):
                     return jsonToolTextResult(payload)
                 case .failed(let payload):
-                    if shouldPreferRecordSequenceFailure(candidate: payload, over: bestFailure) {
+                    if (complete || !sawComplete), shouldPreferRecordSequenceFailure(candidate: payload, over: bestFailure) {
                         bestFailure = payload
                     }
                 case .pending:
@@ -1179,9 +1183,8 @@ extension TrackDispatcher {
                 }
             }
 
-            if attempt < 9 {
-                await settleReadback()
-            }
+            guard attempt < 9, budget.allows(.milliseconds(150)) else { break }
+            await settleReadback()
         }
 
         if var bestFailure {
@@ -1330,7 +1333,7 @@ extension TrackDispatcher {
     }
 
     private static func preferredRecordSequenceRegion(from regions: [RegionInfo]) -> RegionInfo? {
-        regions.max { lhs, rhs in
+        regions.filter { $0.kind.lowercased() == "midi" }.max { lhs, rhs in
             if lhs.trackIndex != rhs.trackIndex { return lhs.trackIndex < rhs.trackIndex }
             if lhs.endBar != rhs.endBar { return lhs.endBar < rhs.endBar }
             if lhs.startBar != rhs.startBar { return lhs.startBar < rhs.startBar }

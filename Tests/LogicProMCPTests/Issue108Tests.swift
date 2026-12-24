@@ -157,6 +157,77 @@ struct Issue108Tests {
         #expect(o?["imported_region_count"] as? Int == 1)
     }
 
+    @Test func staggeredImportStopsBeforeTheNextPartialRead() async throws {
+        let counter = CallCounter([4, 6])
+        let old = importedRegion(trackIndex: 3)
+        let first = importedRegion(trackIndex: 4)
+        let other = importedRegion(trackIndex: 5)
+        let regions = RegionSnapshotBox([
+            .success([old], complete: true),
+            .success([old], complete: false),
+            .success([old, first], complete: false),
+            .success([old, first, other], complete: true),
+            .success([old], complete: false),
+            .failure("polled past success")
+        ])
+        let result = await AccessibilityChannel.defaultImportMIDIFile(
+            systemEventsAuthorized: { true }, path: #filePath, executeScript: { _ in .success("OK") },
+            trackCount: { counter.next() }, trackNames: { ["A", "B", "C", "D", "First", "Other"] },
+            regionInfos: { regions.next() }, deltaPoll: {}
+        )
+        let payload = try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+        #expect(payload["state"] as? String == "A")
+        #expect(payload["imported_region_count"] as? Int == 2)
+        #expect(regions.next().regions?.count == 1)
+    }
+
+    @Test func completeMissSurvivesPartialReadAndReaderError() async throws {
+        let counter = CallCounter([4, 6])
+        let old = importedRegion(trackIndex: 3)
+        let regions = RegionSnapshotBox([
+            .success([old], complete: true), .success([old], complete: true),
+            .success([], complete: false), .failure("unavailable")
+        ])
+        let result = await AccessibilityChannel.defaultImportMIDIFile(
+            systemEventsAuthorized: { true }, path: #filePath, executeScript: { _ in .success("OK") },
+            trackCount: { counter.next() }, trackNames: { ["A", "B", "C", "D", "First", "Other"] },
+            regionInfos: { regions.next() }, deltaPoll: {}
+        )
+        let payload = try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+        #expect(payload["error"] as? String == "readback_mismatch")
+        #expect(payload["region_count_after"] as? Int == 1)
+        do {
+            let held = payload["region_readback_complete"] as? Bool == true
+            #expect(held)
+        }
+    }
+
+    @Test func matchingHeadersAndOneOldRegionCannotVerifyTwoNewTracks() async throws {
+        let counter = CallCounter([4, 6])
+        let old = importedRegion(trackIndex: 3)
+        let regions = RegionSnapshotBox([.success([old], complete: true), .success([old], complete: false)])
+        let result = await AccessibilityChannel.defaultImportMIDIFile(
+            systemEventsAuthorized: { true }, path: #filePath, executeScript: { _ in .success("OK TEMPO_SEEN") },
+            trackCount: { counter.next() }, trackNames: { ["A", "B", "C", "D", "First", "Other"] },
+            regionInfos: { regions.next() }, deltaPoll: {}
+        )
+        let payload = try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+        #expect(payload["state"] as? String == "B")
+        #expect(payload["region_count_after"] as? Int == 1)
+        #expect(payload["new_midi_region_count"] as? Int == 0)
+    }
+
+    @Test func expiredImportBudgetDoesNotReadOrSleep() async {
+        let context = OperationTraceContext(deadline: ContinuousClock.now)
+        let count = await OperationTraceContext.$current.withValue(context) {
+            await AccessibilityChannel.pollImportedTrackCount(
+                before: 4, read: { Issue.record("read after deadline"); return 6 },
+                settle: { Issue.record("sleep after deadline") }
+            )
+        }
+        #expect(count == nil)
+    }
+
     /// #576 changed this outcome's CLASSIFICATION, not its strictness.
     ///
     /// It used to be State C `readback_mismatch` — "the import did not create a verifiable MIDI

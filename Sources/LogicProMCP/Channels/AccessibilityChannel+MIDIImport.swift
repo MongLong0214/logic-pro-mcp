@@ -54,12 +54,50 @@ extension AccessibilityChannel {
         }
     }
 
-    private static func defaultMIDIImportRegionInfos(
+    // Count limits also bound injected, zero-delay polls. Charge AX work to the same clock.
+    struct ImportPollBudget {
+        let end: ContinuousClock.Instant
+
+        init(_ duration: Duration) {
+            let limit = ContinuousClock.now + duration
+            end = min(limit, OperationTraceContext.current?.deadline ?? limit)
+        }
+
+        func allows(_ delay: Duration = .zero) -> Bool {
+            !Task.isCancelled && OperationTraceContext.current?.cancellationRequested() != true
+                && ContinuousClock.now + delay < end
+        }
+    }
+
+    static func pollImportedTrackCount(
+        before: Int, read: @Sendable () -> Int, settle: @Sendable () async -> Void
+    ) async -> Int? {
+        let budget = ImportPollBudget(.seconds(2))
+        var last: Int?
+        for attempt in 0...5 {
+            guard budget.allows() else { break }
+            let count = read()
+            guard !AXHelpers.requestDeadlineReached else { return nil }
+            last = count
+            if count > before || attempt == 5 || !budget.allows(.milliseconds(100)) { break }
+            await settle()
+        }
+        return last
+    }
+
+    static func defaultMIDIImportRegionInfos(
         runtime: AXLogicProElements.Runtime
     ) -> MIDIImportRegionReadback {
-        switch enumerateRegionItems(runtime: runtime) {
+        // Logic can expose the imported layout items beyond the window bounds. Keep them
+        // on both sides of the delta without claiming that an incomplete inventory is complete.
+        let inventory = AXHelpers.deadlineSearch {
+            enumerateRegionItems(runtime: runtime.stopping(when: { AXHelpers.walkStopped }),
+                                 keepingOutOfView: true)
+        }
+        switch inventory {
         case .success(let result):
-            return .success(result.regions.map { $0.info }, complete: result.coversWholeArrangement)
+            let complete = result.coversWholeArrangement && result.layoutItemsWithUnreadableHelp == 0
+            return .success(result.regions.map { $0.info }, complete: complete)
         case .failure(let error):
             return .failure(error.message)
         }
@@ -176,7 +214,9 @@ extension AccessibilityChannel {
                 ])
             ))
         }
-        let readTrackCount = trackCount ?? { AXLogicProElements.allTrackHeaders(runtime: runtime).count }
+        let readTrackCount: @Sendable () -> Int = trackCount ?? {
+            AXHelpers.deadlineSearch { AXLogicProElements.allTrackHeaders(runtime: runtime).count }
+        }
         let readTrackNames = trackNames ?? {
             AXLogicProElements.allTrackHeaders(runtime: runtime).enumerated().map { index, header in
                 AXValueExtractors.extractTrackState(from: header, index: index, runtime: runtime.ax).name
@@ -602,11 +642,14 @@ extension AccessibilityChannel {
             // Read-back via track-count delta. Logic always creates a new track
             // for MIDI import (OQ-3 confirmed). Bounded poll (5 x 100ms) for the
             // AX tree to reflect the new header, rather than a single settle.
-            var afterCount = readTrackCount()
-            for _ in 0..<5 {
-                if afterCount > beforeCount { break }
-                await deltaPoll()
-                afterCount = readTrackCount()
+            guard let afterCount = await pollImportedTrackCount(
+                before: beforeCount, read: readTrackCount, settle: deltaPoll
+            ) else {
+                return .error(HonestContract.encodeStateC(
+                    error: .readbackUnavailable,
+                    hint: "The request ended after the import script but before track verification.",
+                    extras: ["write_attempted": true, "safe_to_retry": false, "track_count_before": beforeCount]
+                ))
             }
             var extras: [String: Any] = [
                 "requested": path,
@@ -625,37 +668,38 @@ extension AccessibilityChannel {
             }
             var afterRegions: [RegionInfo]?
             var afterRegionError: String?
-            var addedRegions: [RegionInfo] = []
             var importedRegions: [RegionInfo] = []
-            // Whether the LAST successful post-write read covered the whole arrangement. Only that
-            // reading decides the verdict below, so a stale completeness from an earlier attempt
-            // must not survive into it.
             var afterReadbackComplete = false
-            for attempt in 0..<10 {
+            var witnessedAllLanes = false
+            let inventory = ImportPollBudget(.seconds(3))
+            regionPoll: for attempt in 0..<10 {
+                guard inventory.allows() else { break }
                 switch readRegionInfos() {
                 case .success(let regions, let complete):
-                    afterRegions = regions
-                    afterRegionError = nil
-                    afterReadbackComplete = complete
-                    addedRegions = addedMIDIRegionsForImport(
-                        afterRegions: regions,
-                        beforeRegionKeys: beforeRegionKeys
+                    let candidates = newMIDIRegionsForImport(
+                        afterRegions: regions, beforeRegionKeys: beforeRegionKeys,
+                        beforeCount: beforeCount, afterCount: afterCount
                     )
-                    importedRegions = newMIDIRegionsForImport(
-                        afterRegions: regions,
-                        beforeRegionKeys: beforeRegionKeys,
-                        beforeCount: beforeCount,
-                        afterCount: afterCount
-                    )
-                    if !importedRegions.isEmpty { break }
+                    // Wait for both lanes of a staggered import. Never combine unrelated snapshots.
+                    witnessedAllLanes = !candidates.isEmpty
+                        && Set(candidates.map(\.trackIndex)).count == afterCount - beforeCount
+                    if witnessedAllLanes || complete || (!afterReadbackComplete && candidates.count >= importedRegions.count) {
+                        afterRegions = regions
+                        afterRegionError = nil
+                        afterReadbackComplete = complete
+                        importedRegions = candidates
+                    }
+                    if witnessedAllLanes || afterCount <= beforeCount { break regionPoll }
                 case .failure(let error):
-                    afterRegionError = error
+                    if afterRegions == nil { afterRegionError = error }
                 }
-                if attempt < 9 {
-                    await deltaPoll()
-                }
+                guard attempt < 9, inventory.allows(.milliseconds(100)) else { break }
+                await deltaPoll()
             }
             if let afterRegions {
+                let addedRegions = addedMIDIRegionsForImport(
+                    afterRegions: afterRegions, beforeRegionKeys: beforeRegionKeys
+                )
                 extras["region_count_after"] = afterRegions.count
                 extras["new_midi_region_count"] = addedRegions.count
                 extras["new_midi_regions"] = addedRegions.map(midiImportRegionFields)
@@ -676,6 +720,11 @@ extension AccessibilityChannel {
             // created, NOT that it is audible. If any NEW lane is a GM Device /
             // external-MIDI synth lane, downgrade State A → State B so a caller
             // never treats it as a verified audible arrangement.
+            guard !AXHelpers.requestDeadlineReached, !Task.isCancelled,
+                  OperationTraceContext.current?.cancellationRequested() != true else {
+                extras["safe_to_retry"] = false
+                return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+            }
             let names = readTrackNames()
             let gmLanes = gmDeviceLanesAmongNewTracks(names: names, beforeCount: beforeCount)
             if !gmLanes.isEmpty {
@@ -695,33 +744,14 @@ extension AccessibilityChannel {
                     extras: extras
                 ))
             }
+            // A complete reading may show a new track without a region: the file can hold a track without notes.
+            if !importedRegions.isEmpty && !witnessedAllLanes && !afterReadbackComplete {
+                extras["region_readback_complete"] = afterReadbackComplete
+                extras["hint"] = "Only some new tracks have confirmed MIDI regions. Do not retry the import blindly."
+                return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+            }
             guard !importedRegions.isEmpty else {
-                // An empty region result is NOT evidence that no region was imported. The reader is
-                // `enumerateRegionItems`, and `defaultGetRegions` publishes what it can see on every
-                // successful read: `complete: false`, `scope: "visible_arrange_area"`,
-                // `reason: "logic_ax_viewport_only"`. Logic only exposes regions for the part of the
-                // arrangement in view, so once a project outgrows the viewport the freshly imported
-                // track is off-screen and its region is unreadable.
-                //
-                // Measured on Logic 12.3, 2026-08-17, same binary and project, repeated calls:
-                //
-                //     track 13   verified: true, region read back
-                //     track 14   track_count 14 -> 15, region_count 13 -> 13, no region found
-                //     track 15   the same
-                //
-                // The import worked — Logic created the track — and the reading did not. Reporting
-                // that as a definite failure sends the caller to retry, which creates a SECOND track
-                // and a second region and fails again, compounding the mess it says did not happen.
-                //
-                // So this is State B: the write was attempted, the track-count delta confirms
-                // something was created, and the region could not be confirmed by an instrument that
-                // cannot see the whole arrangement. It is deliberately not conditional on a project
-                // size — the reader never claims completeness, so an empty answer is never proof.
-                // #576 made this branch State B unconditionally, because completeness was a hardcoded
-                // `false` and an absent region could never be told from an unseen one. It is measured
-                // now, so the sharper verdict comes back for the case where it is knowable: a readback
-                // that covered the WHOLE arrangement and still found no imported region is evidence
-                // that none was created.
+                // A missing region proves absence only when the inventory covered the arrangement.
                 guard !afterReadbackComplete else {
                     extras["region_readback_complete"] = true
                     extras["region_readback_scope"] = "whole_arrangement"
@@ -743,8 +773,7 @@ extension AccessibilityChannel {
                 // on the toolchain: it compiled here and timed out for a contributor pulling main
                 // cold, which blocked their build entirely (#749).
                 let readbackHint = "midi.import_file created a new track, but no imported MIDI "
-                    + "region was visible to the region readback. That readback only covers the "
-                    + "\(AccessibilityChannel.regionReadbackScope), so this is not evidence "
+                    + "region could be confirmed. Logic exposed only a partial inventory, so this is not evidence "
                     + "the import produced nothing — a track outside the visible arrangement "
                     + "reads the same way. Do NOT retry blindly: the track-count delta shows "
                     + "a track was already created, and a second call would create another."
