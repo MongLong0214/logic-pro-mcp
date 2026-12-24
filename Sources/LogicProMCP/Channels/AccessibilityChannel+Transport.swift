@@ -10,7 +10,7 @@ extension AccessibilityChannel {
     /// A cancelled read must neither start another lookup nor publish a partial native reading.
     /// Scope this to reads: mutation recovery may still need to finish its owned cleanup.
     static func transportReadCancellation(operation: String) -> ChannelResult? {
-        guard Task.isCancelled,
+        guard AXHelpers.walkStopped,
               operation == "transport.get_state" || operation == "transport.get_tempo" else { return nil }
         return .error(HonestContract.encodeStateC(
             error: .cancelled,
@@ -275,7 +275,7 @@ extension AccessibilityChannel {
             of: root,
             role: role,
             maxDepth: 4,
-            runtime: runtime.ax
+            outsideContentTables: true, runtime: runtime.ax
         )
         var seen = Set<String>()
         var labels: [String] = []
@@ -616,7 +616,7 @@ extension AccessibilityChannel {
             of: root,
             role: role,
             maxDepth: 6,
-            runtime: runtime
+            outsideContentTables: true, runtime: runtime
         )
         var values: [String] = []
         for element in descendants {

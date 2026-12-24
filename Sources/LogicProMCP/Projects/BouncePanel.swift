@@ -241,8 +241,10 @@ struct BouncePanel {
 
     /// Only in the project it was changed in; false when Cycle was left as it is.
     func restoreCycle(to before: Bool, of project: String) -> Bool {
-        guard panel.wait(3, { panel.isInFront(project) && panel.isExporting() == false }), let box = cycleButton() else { return false }
-        return set(box, to: before)
+        AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
+            guard panel.wait(3, { panel.isInFront(project) && panel.isExporting() == false }), let box = cycleButton() else { return false }
+            return set(box, to: before)
+        }
     }
 
     private func cycleButton() -> AXUIElement? {

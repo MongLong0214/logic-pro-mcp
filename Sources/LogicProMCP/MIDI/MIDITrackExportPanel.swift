@@ -38,6 +38,7 @@ final class MIDITrackExportPanel {
             }
             guard keys.isLogicFrontmost(), keys.focusedApplicationPID() == pid else { return false }
             return InputGuard.production.postingKey {
+                guard keys.focusedApplicationPID() == pid, keys.isLogicFrontmost() else { return false }
                 for event in events { event.post(tap: .cghidEventTap) }
                 return true
             }
@@ -125,6 +126,9 @@ final class MIDITrackExportPanel {
             guard let currentGo = try unique(identifier: "GoToWindow", role: kAXSheetRole as String, in: panel),
                   CFEqual(currentGo, go) else { throw Failure.unavailable("owned_go_to_folder_lost") }
             try assertKeyboardFocus(panel, app: app, sheet: go)
+            guard PanelKey.hasFocus(path, runtime: runtime) else {
+                throw Failure.unavailable("go_to_folder_field_not_focused")
+            }
             guard keyboard.post(36, []) else { throw Failure.unavailable("go_to_folder_return_refused") }
             stage = "directory_navigation"
             _ = try await wait("directory_navigation", allowingRetiringElement: true) { () throws -> AXUIElement? in

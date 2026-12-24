@@ -379,8 +379,12 @@ extension AXLogicProElements {
     static func mixerPopulationAreaLookup(
         in window: AXUIElement, runtime: Runtime, requiresCompleteAbsence: Bool = false,
         observingExposure: AXTrackBinding.Exposure? = nil,
-        checking check: () throws -> Void = {}
+        checking callerCheck: () throws -> Void = {}
     ) throws -> (lookup: MixerAreaLookup, binding: MixerAreaBinding?) {
+        func check() throws {
+            guard !AXHelpers.walkStopped else { throw AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue) }
+            try callerCheck()
+        }
         try check()
 
         // #234: Logic Pro 12.2 exposes the visible bottom Mixer as:
@@ -392,6 +396,7 @@ extension AXLogicProElements {
         // output strips.
         let scan = try mixerAreaCandidates(in: window, runtime: runtime.ax,
             requiresCompleteAbsence: requiresCompleteAbsence, observingExposure: observingExposure, checking: check)
+        try check()
         // Existing fake/older AXIdentifier contracts remain supported, including an empty
         // ID-bound container. They no longer require separate unchecked recursive walks.
         let legacy = scan.candidates.first { $0.legacyRole == (kAXGroupRole as String) }

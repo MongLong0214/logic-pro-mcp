@@ -114,6 +114,7 @@ private struct MIDIExportPanelFixture {
         })
         keyboard = .init(post: { key, _ in
             let extras = fault == "unreadable_identifier" ? [b.element(18)] : []
+            if key == 5 { b.setAttribute(app, kAXFocusedUIElementAttribute as String, fault == "lost_field" ? name : path) }
             if key == 5 { b.setChildren(panel, [name, save, cancel, browser, go] + extras) }
             if key == 36 {
                 b.setAttribute(app, "returns", (b.attributeValue(app, "returns") as? Int ?? 0) + 1)
@@ -160,7 +161,7 @@ private struct MIDIExportPanelFixture {
     #expect(f.savePresses == 1)
 }
 
-@MainActor @Test(arguments: ["preexisting", "wrong_folder", "changed_document", "replaced_panel", "keyboard_refused", "unreadable_identifier", "unreadable_role", "persistent_retiring_go", "deeper_selected", "other_focused_window", "replaced_go", "late_panel_replaced", "late_folder", "late_name"])
+@MainActor @Test(arguments: ["lost_field", "preexisting", "wrong_folder", "changed_document", "replaced_panel", "keyboard_refused", "unreadable_identifier", "unreadable_role", "persistent_retiring_go", "deeper_selected", "other_focused_window", "replaced_go", "late_panel_replaced", "late_folder", "late_name"])
 func midiExportPanelRefusesWrongOwnershipAndDestination(fault: String) async throws {
     let temporary = try ExportTemporaryFiles.temporaryExportFile()
     defer { ExportTemporaryFiles.cleanupTemporaryExportFile(temporary) }
@@ -178,7 +179,7 @@ func midiExportPanelRefusesWrongOwnershipAndDestination(fault: String) async thr
         let changed = try #require(f.builder.attributeValue(f.app, "late_destination_changed") as? Bool)
         #expect(changed)
     }
-    if fault == "replaced_go" { #expect(f.builder.attributeValue(f.app, "returns") == nil) }
+    if fault == "replaced_go" || fault == "lost_field" { #expect(f.builder.attributeValue(f.app, "returns") == nil) }
     if fault == "persistent_retiring_go" { #expect(f.builder.attributeValue(f.app, "returns") as? Int == 1) }
     if fault == "preexisting" || fault == "replaced_panel" { #expect(f.cancelPresses == 0) }
 }

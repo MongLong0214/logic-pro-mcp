@@ -669,8 +669,10 @@ enum EventListReadbackCollector {
         }
         var activatedTab = false
         defer {
-            if activatedTab && stillCurrent() {
-                restoreEventTab(eventTab, wasSelected: eventTabWasSelected, runtime: runtime.ax)
+            AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
+                if activatedTab && stillCurrent() {
+                    restoreEventTab(eventTab, wasSelected: eventTabWasSelected, runtime: runtime.ax)
+                }
             }
         }
         let result = Result<EventListReadbackEvidence, Error> {
@@ -879,6 +881,7 @@ enum EventListReadbackCollector {
             guard descriptionKnown else { throw EventListReadbackCollectorError.eventTabStateUnavailable }
             return true
         }
+        guard !AXHelpers.walkStopped else { throw EventListReadbackCollectorError.contextChanged }
         guard tabs.count == 1, let tab = tabs.first else {
             if tabs.isEmpty {
                 throw EventListReadbackCollectorError.eventTabNotFound
@@ -1018,6 +1021,7 @@ enum EventListReadbackCollector {
         let tables = AXHelpers.findAllDescendants(
             of: pane, role: kAXTableRole as String, maxDepth: 12, runtime: runtime
         )
+        guard !AXHelpers.walkStopped else { throw EventListReadbackCollectorError.contextChanged }
         guard !tables.isEmpty else { throw EventListReadbackCollectorError.eventTableNotFound }
         let matching: [AXUIElement]
         do {
@@ -1090,24 +1094,26 @@ enum EventListReadbackCollector {
         runtime: AXHelpers.Runtime,
         telemetry: inout RowSelectionTelemetry
     ) -> Bool {
-        guard telemetry.contextHolds(), telemetry.ownsSelection(in: table, runtime: runtime) else { return false }
-        guard let last = telemetry.lastConfirmed else { return !telemetry.writeAttempted }
-        if rowSelectionsMatch([last], originalRows) { return true }
-        guard restorationActionPermitted() else { return false }
-        guard AXHelpers.setAttribute(
-            table,
-            kAXSelectedRowsAttribute,
-            originalRows as CFArray,
-            runtime: runtime
-        ) else { return false }
-        guard let restoredRows: [AXUIElement] = AXHelpers.getAttribute(
-            table,
-            kAXSelectedRowsAttribute,
-            runtime: runtime
-        ) else { return false }
-        guard rowSelectionsMatch(restoredRows, originalRows) else { return false }
-        telemetry.lastConfirmed = nil
-        return true
+        AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
+            guard telemetry.contextHolds(), telemetry.ownsSelection(in: table, runtime: runtime) else { return false }
+            guard let last = telemetry.lastConfirmed else { return !telemetry.writeAttempted }
+            if rowSelectionsMatch([last], originalRows) { return true }
+            guard restorationActionPermitted() else { return false }
+            guard AXHelpers.setAttribute(
+                table,
+                kAXSelectedRowsAttribute,
+                originalRows as CFArray,
+                runtime: runtime
+            ) else { return false }
+            guard let restoredRows: [AXUIElement] = AXHelpers.getAttribute(
+                table,
+                kAXSelectedRowsAttribute,
+                runtime: runtime
+            ) else { return false }
+            guard rowSelectionsMatch(restoredRows, originalRows) else { return false }
+            telemetry.lastConfirmed = nil
+            return true
+        }
     }
 
     private static func rowSelectionsMatch(
@@ -1205,6 +1211,7 @@ enum EventListReadbackCollector {
             maxDepth: 16,
             runtime: runtime
         )
+        guard !AXHelpers.walkStopped else { throw EventListReadbackCollectorError.contextChanged }
         // Resolve all roles from one title sample per control. Re-reading a
         // changing title per role can make one checkbox stand in for two.
         let labeled = controls.map { (element: $0, title: AXHelpers.getTitle($0, runtime: runtime)) }
@@ -1252,6 +1259,7 @@ enum EventListReadbackCollector {
             default: throw missing
             }
         }
+        guard !AXHelpers.walkStopped else { throw EventListReadbackCollectorError.contextChanged }
         // A title can remain readable after a failed value read. Only use
         // it when the static text has no value attribute or reports no value.
         func metadataValue(_ text: AXUIElement) -> String? {
@@ -1598,7 +1606,7 @@ enum EventListReadbackCollector {
         ).filter {
             AXLocalePolicy.elementMatches($0, AXLocalePolicy.viewMenuBar, runtime: runtime)
         }
-        guard buttons.count == 1, let button = buttons.first,
+        guard !AXHelpers.walkStopped, buttons.count == 1, let button = buttons.first,
               let baseline = paneViewMenus(under: button, runtime: runtime),
               baseline.count <= 1 else { return .unavailable }
         if let existing = baseline.first {
@@ -1653,32 +1661,34 @@ enum EventListReadbackCollector {
         _ acquisition: PaneViewMenuAcquisition,
         runtime: AXHelpers.Runtime
     ) -> Bool {
-        guard acquisition.openedByCollector,
-              case .success(let actions) = AXHelpers.getActionNamesResult(
-                  acquisition.menu,
-                  runtime: runtime
-              ),
-              actions.contains(kAXCancelAction as String),
-              restorationActionPermitted(),
-              AXHelpers.performAction(
-                  acquisition.menu,
-                  kAXCancelAction as String,
-                  runtime: runtime
-              ) else {
-            return !acquisition.openedByCollector
-        }
-
-        let deadline = Date().addingTimeInterval(viewMenuClosureTimeout)
-        repeat {
-            if let menus = paneViewMenus(under: acquisition.opener, runtime: runtime),
-               menus.isEmpty {
-                return true
+        AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
+            guard acquisition.openedByCollector,
+                  case .success(let actions) = AXHelpers.getActionNamesResult(
+                      acquisition.menu,
+                      runtime: runtime
+                  ),
+                  actions.contains(kAXCancelAction as String),
+                  restorationActionPermitted(),
+                  AXHelpers.performAction(
+                      acquisition.menu,
+                      kAXCancelAction as String,
+                      runtime: runtime
+                  ) else {
+                return !acquisition.openedByCollector
             }
-            let remaining = deadline.timeIntervalSinceNow
-            guard remaining > 0 else { break }
-            Thread.sleep(forTimeInterval: min(viewMenuPollInterval, remaining))
-        } while Date() < deadline
-        return paneViewMenus(under: acquisition.opener, runtime: runtime)?.isEmpty == true
+
+            let deadline = Date().addingTimeInterval(viewMenuClosureTimeout)
+            repeat {
+                if let menus = paneViewMenus(under: acquisition.opener, runtime: runtime),
+                   menus.isEmpty {
+                    return true
+                }
+                let remaining = deadline.timeIntervalSinceNow
+                guard remaining > 0 else { break }
+                Thread.sleep(forTimeInterval: min(viewMenuPollInterval, remaining))
+            } while Date() < deadline
+            return paneViewMenus(under: acquisition.opener, runtime: runtime)?.isEmpty == true
+        }
     }
 
     /// Only an observed absence means unchecked. A missing subtree or

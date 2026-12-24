@@ -1123,6 +1123,7 @@ extension AXLogicProElements {
         runtime: Runtime = .production,
         observingExposure: AXTrackBinding.Exposure? = nil
     ) -> TrackHeaderRead {
+        guard !AXHelpers.walkStopped else { return .unreadable }
         guard !projectPickerPreventsTrackRead(window, runtime: runtime) else {
             return .unavailable
         }
@@ -1141,6 +1142,7 @@ extension AXLogicProElements {
         in window: AXUIElement,
         runtime: Runtime = .production
     ) -> (read: TrackHeaderRead, rail: AXUIElement?) {
+        guard !AXHelpers.walkStopped else { return (.unreadable, nil) }
         guard !projectPickerPreventsTrackRead(window, runtime: runtime) else {
             return (.unavailable, nil)
         }
@@ -1161,6 +1163,7 @@ extension AXLogicProElements {
         eventRows: EventListReadbackCollector.CensusRows? = nil,
         insideTables: Bool = false
     ) -> VerifiedTrackHeaderRead {
+        guard !AXHelpers.walkStopped else { return .unreadable(stage: "track_header_search", status: "interrupted") }
         guard !projectPickerPreventsTrackRead(window, runtime: runtime) else {
             return .unavailable
         }
@@ -1168,6 +1171,7 @@ extension AXLogicProElements {
                                              observingExposure: observingExposure,
                                              eventRows: eventRows, insideTables: insideTables) {
         case .complete(let candidates):
+            guard !AXHelpers.walkStopped else { return .unreadable(stage: "track_header_search", status: "interrupted") }
             if requiringUniqueRail,
                candidates.lists.count + candidates.scrollAreas.count + candidates.groups.count != 1 {
                 return .unavailable
@@ -1196,6 +1200,7 @@ extension AXLogicProElements {
         _ candidates: TrackHeaderCandidates,
         runtime: AXHelpers.Runtime
     ) -> (read: TrackHeaderRead, rail: AXUIElement?) {
+        guard !AXHelpers.walkStopped else { return (.unreadable, nil) }
         for candidate in candidates.lists {
             return (enumerateTrackHeaderRows(in: candidate, runtime: runtime), candidate)
         }
@@ -1257,13 +1262,12 @@ extension AXLogicProElements {
     ) -> TrackHeaderCandidates {
         var candidates = TrackHeaderCandidates()
 
-        let deadline = OperationTraceContext.current?.deadline
         func visit(_ element: AXUIElement, remainingDepth: Int) {
             // Measured on a fresh project (Logic 13.0, ~4 s after project.new, Logic near 100 % CPU):
             // each AX message waited on Logic and this ~590-node walk outlasted set_volume's 25 s
             // deadline (LB-48). Past the request's deadline the walk stops instead of holding the
             // AX actor for a response that has already been sent.
-            if let deadline, ContinuousClock.now >= deadline { return }
+            if AXHelpers.walkStopped { return }
             // #1606: the only reader of this walk takes the FIRST "Track Headers" list in tree
             // order when there is one and ignores every other candidate, so the nodes after it
             // cannot change the answer. Stop there unless an exposure observer needs the whole tree.
@@ -1332,7 +1336,7 @@ extension AXLogicProElements {
         }
 
         visit(root, remainingDepth: maxDepth)
-        return candidates
+        return AXHelpers.walkStopped ? TrackHeaderCandidates() : candidates
     }
 
     /// Discover potential Track Headers rails while preserving failure status.
@@ -1364,7 +1368,7 @@ extension AXLogicProElements {
         ].map { $0 as String })
 
         func visit(_ element: AXUIElement, remainingDepth: Int, path: [Int], permitsCellFailure: Bool = false) {
-            guard !encounteredUnreadableAX else { return }
+            guard !encounteredUnreadableAX, !AXHelpers.walkStopped else { return }
             // One fresh native tuple for this visited node. Keep the full
             // discovery and every status; this is neither a cached rail nor
             // permission to reuse an earlier population observation.
@@ -1460,6 +1464,7 @@ extension AXLogicProElements {
         }
 
         visit(root, remainingDepth: maxDepth, path: [])
+        if AXHelpers.walkStopped { return .unreadable(stage: "track_header_candidate", status: "interrupted") }
         return encounteredUnreadableAX
             ? .unreadable(stage: unreadableStage, status: unreadableStatus)
             : .complete(candidates)

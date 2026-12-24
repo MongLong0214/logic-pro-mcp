@@ -615,6 +615,7 @@ enum ControlSurfaceSetup {
         // A failed read must not turn an ambiguous command into a unique one.
         guard case .success(let menus) = AXHelpers.censusDescendantResult(
             of: app, role: kAXMenuRole as String, maxDepth: 10, runtime: runtime.ax,
+            leafRoles: AXHelpers.contentTableRoles,
             permittingRead: { !stopped(runtime) }
         ) else { return nil }
         var candidate: AXUIElement?

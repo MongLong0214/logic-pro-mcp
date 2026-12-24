@@ -650,7 +650,7 @@ enum TempoMapAX {
             of: window,
             role: kAXTableRole as String,
             maxDepth: 12,
-            runtime: runtime
+            runtime: runtime, leafRoles: AXHelpers.contentTableRoles
         ) {
         case let .success(observed):
             census = observed
@@ -819,7 +819,7 @@ enum TempoMapAX {
             matching: labels,
             mode: .exactStrict,
             maxDepth: 12,
-            runtime: runtime
+            outsideContentTables: true, runtime: runtime
         ) {
         case let .success(observed):
             policyCensus = observed
@@ -832,7 +832,7 @@ enum TempoMapAX {
             of: element,
             role: kAXStaticTextRole as String,
             maxDepth: 12,
-            runtime: runtime
+            runtime: runtime, leafRoles: AXHelpers.contentTableRoles
         ) {
         case let .success(observed):
             staticTexts = observed
@@ -1434,7 +1434,7 @@ enum TempoMapAX {
                 of: window,
                 role: kAXTableRole as String,
                 maxDepth: 12,
-                runtime: runtime.ax
+                runtime: runtime.ax, leafRoles: AXHelpers.contentTableRoles
             ) {
             case let .success(observed):
                 tables = observed

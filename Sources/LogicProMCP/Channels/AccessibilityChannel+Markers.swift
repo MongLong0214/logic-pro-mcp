@@ -31,7 +31,7 @@ extension AccessibilityChannel {
         var observation = "initial_state"
         let originalPID = runtime.logicProPID()
         func blocked() -> Bool {
-            Task.isCancelled || OperationTraceContext.current?.ownsGate() == false
+            AXHelpers.walkStopped || OperationTraceContext.current?.ownsGate() == false
         }
         func writeBlocked() -> Bool {
             blocked() || originalPID == nil || runtime.logicProPID() != originalPID
@@ -116,6 +116,8 @@ extension AccessibilityChannel {
             let census = try AXHelpers.censusDescendantResult(
                 of: window, role: kAXScrollBarRole as String, maxDepth: 32,
                 runtime: viewportAX, requiresCompleteTraversal: true,
+                // Only a focused Marker List needs its retained Lock cells revalidated.
+                leafRoles: boundaries.isEmpty ? AXHelpers.contentTableRoles : [],
                 permittingRead: { !blocked() },
                 observingRole: { node, role in
                     if boundaries.contains(where: { CFEqual($0.cell, node) }), role != kAXCellRole as String {
@@ -169,8 +171,10 @@ extension AccessibilityChannel {
                 guard AXLocalePolicy.markerListWindowSuffixes.contains(where: { title.hasSuffix($0) }) else {
                     return false
                 }
-                return try text(window, kAXDocumentAttribute as String) == document
+                let matches = try text(window, kAXDocumentAttribute as String) == document
                     && !AXLogicProElements.isMarkerTextWindow(window, runtime: runtime)
+                guard !AXHelpers.walkStopped else { throw AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue) }
+                return matches
             }
         }
         func failure(_ error: HonestContract.FailureError = .readbackUnavailable, hint: String) -> ChannelResult {
@@ -282,12 +286,13 @@ extension AccessibilityChannel {
             }
             // Even a failed opener may have opened its window. Bind and clean up
             // that exact new window before returning the opener's failure.
-            guard !writeBlocked() else { return failure(hint: "Capture abandoned; UI restoration is not promised.") }
+            let recoveryLimit = AXHelpers.cleanupLimit()
+            guard AXHelpers.$cleanupDeadline.withValue(recoveryLimit, operation: { !writeBlocked() }) else { return failure(hint: "Capture abandoned; UI restoration is not promised.") }
             let after = try windows(app)
             let openedMain = try element(app, kAXMainWindowAttribute as String)
             let openedFocusWindow = try element(app, kAXFocusedWindowAttribute as String)
             let openedFocusElement = try element(app, kAXFocusedUIElementAttribute as String)
-            let matches = try lists(after, document: document)
+            let matches = try AXHelpers.$cleanupDeadline.withValue(recoveryLimit) { try lists(after, document: document) }
             let newWindows = after.filter { !contains(before, $0) }
             guard contains(after, main), contains(after, focusedWindow),
                   try text(main, kAXDocumentAttribute as String) == document,
@@ -303,108 +308,115 @@ extension AccessibilityChannel {
             }
             // The cells of a list that was opened this moment may not answer yet (one of two captures in a row,
             // 2026-12-23): the reading, which changes nothing, is repeated for up to a second.
-            var markers = opened.isSuccess ? capture(owned) : nil
+            var markers = opened.isSuccess && !blocked() ? capture(owned) : nil
             for _ in 0..<10 where opened.isSuccess && markers == nil && !writeBlocked() {
                 do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
                 markers = capture(owned)
             }
-            // Revalidate ownership after the potentially failing inventory read.
-            func closeOwned() throws -> Bool {
-                guard !writeBlocked() else { return false }
-                let atClose = try windows(app)
-                let closeMatches = try lists(atClose, document: document)
-                guard atClose.count == before.count + 1,
-                      before.allSatisfy({ contains(atClose, $0) }),
-                      closeMatches.count == 1, CFEqual(closeMatches[0], owned),
-                      CFEqual(try element(app, kAXMainWindowAttribute as String), openedMain),
-                      CFEqual(try element(app, kAXFocusedWindowAttribute as String), openedFocusWindow),
-                      CFEqual(try element(app, kAXFocusedUIElementAttribute as String), openedFocusElement),
+            func restoreCapturedUI() throws -> ChannelResult? {
+                // Revalidate ownership after the potentially failing inventory read.
+                func closeOwned() throws -> Bool {
+                    guard !writeBlocked() else { return false }
+                    let atClose = try windows(app)
+                    let closeMatches = try lists(atClose, document: document)
+                    guard atClose.count == before.count + 1,
+                          before.allSatisfy({ contains(atClose, $0) }),
+                          closeMatches.count == 1, CFEqual(closeMatches[0], owned),
+                          CFEqual(try element(app, kAXMainWindowAttribute as String), openedMain),
+                          CFEqual(try element(app, kAXFocusedWindowAttribute as String), openedFocusWindow),
+                          CFEqual(try element(app, kAXFocusedUIElementAttribute as String), openedFocusElement),
+                          try text(main, kAXDocumentAttribute as String) == document,
+                          try text(focusedWindow, kAXDocumentAttribute as String) == document,
+                          try text(owned, kAXDocumentAttribute as String) == document else { return false }
+                    return !writeBlocked()
+                }
+                guard try closeOwned() else {
+                    return failure(hint: "Capture lost window ownership; no cleanup write was attempted.")
+                }
+                let close = try element(owned, kAXCloseButtonAttribute as String)
+                guard CFEqual(try element(close, kAXWindowAttribute as String), owned),
+                      try text(close, kAXRoleAttribute as String) == kAXButtonRole as String,
+                      let enabled = try raw(close, kAXEnabledAttribute as String) as? Bool, enabled,
+                      try closeOwned() else {
+                    return failure(.axWriteFailed, hint: "The owned Marker List close button could not be pressed.")
+                }
+                extras["write_attempted"] = true
+                _ = AXHelpers.performAction(close, kAXPressAction as String, runtime: runtime.ax)
+                let closed = try windows(app)
+                let closedMain = try element(app, kAXMainWindowAttribute as String)
+                let closedFocusWindow = try element(app, kAXFocusedWindowAttribute as String)
+                let closedFocusElement = try element(app, kAXFocusedUIElementAttribute as String)
+                guard !contains(closed, owned), closed.count == before.count,
+                      before.allSatisfy({ contains(closed, $0) }),
+                      (CFEqual(closedMain, main) || CFEqual(closedMain, openedMain)),
+                      (CFEqual(closedFocusWindow, focusedWindow) || CFEqual(closedFocusWindow, openedFocusWindow)),
+                      (CFEqual(closedFocusElement, focusedElement) || CFEqual(closedFocusElement, openedFocusElement)),
                       try text(main, kAXDocumentAttribute as String) == document,
                       try text(focusedWindow, kAXDocumentAttribute as String) == document,
-                      try text(owned, kAXDocumentAttribute as String) == document else { return false }
-                return !writeBlocked()
-            }
-            guard try closeOwned() else {
-                return failure(hint: "Capture lost window ownership; no cleanup write was attempted.")
-            }
-            let close = try element(owned, kAXCloseButtonAttribute as String)
-            guard CFEqual(try element(close, kAXWindowAttribute as String), owned),
-                  try text(close, kAXRoleAttribute as String) == kAXButtonRole as String,
-                  let enabled = try raw(close, kAXEnabledAttribute as String) as? Bool, enabled,
-                  try closeOwned() else {
-                return failure(.axWriteFailed, hint: "The owned Marker List close button could not be pressed.")
-            }
-            extras["write_attempted"] = true
-            _ = AXHelpers.performAction(close, kAXPressAction as String, runtime: runtime.ax)
-            let closed = try windows(app)
-            let closedMain = try element(app, kAXMainWindowAttribute as String)
-            let closedFocusWindow = try element(app, kAXFocusedWindowAttribute as String)
-            let closedFocusElement = try element(app, kAXFocusedUIElementAttribute as String)
-            guard !contains(closed, owned), closed.count == before.count,
-                  before.allSatisfy({ contains(closed, $0) }),
-                  (CFEqual(closedMain, main) || CFEqual(closedMain, openedMain)),
-                  (CFEqual(closedFocusWindow, focusedWindow) || CFEqual(closedFocusWindow, openedFocusWindow)),
-                  (CFEqual(closedFocusElement, focusedElement) || CFEqual(closedFocusElement, openedFocusElement)),
-                  try text(main, kAXDocumentAttribute as String) == document,
-                  try text(focusedWindow, kAXDocumentAttribute as String) == document,
-                  CFEqual(try element(focusedElement, kAXWindowAttribute as String), focusedWindow) else {
-                return failure(hint: "Marker List closure or original UI ownership could not be verified.")
-            }
-            func restorationOwned() throws -> Bool {
-                guard !writeBlocked() else { return false }
-                let currentWindows = try windows(app)
-                let currentMain = try element(app, kAXMainWindowAttribute as String)
-                let currentWindow = try element(app, kAXFocusedWindowAttribute as String)
-                let currentElement = try element(app, kAXFocusedUIElementAttribute as String)
-                let currentDocument = try text(main, kAXDocumentAttribute as String)
-                let currentFocusedDocument = try text(focusedWindow, kAXDocumentAttribute as String)
-                let originalElementWindow = try element(focusedElement, kAXWindowAttribute as String)
-                return currentWindows.count == before.count
-                    && before.allSatisfy({ contains(currentWindows, $0) })
-                    && (CFEqual(currentMain, main) || CFEqual(currentMain, closedMain))
-                    && (CFEqual(currentWindow, focusedWindow) || CFEqual(currentWindow, closedFocusWindow))
-                    && (CFEqual(currentElement, focusedElement) || CFEqual(currentElement, closedFocusElement))
-                    && currentDocument == document && currentFocusedDocument == document
-                    && CFEqual(originalElementWindow, focusedWindow) && !writeBlocked()
-            }
-            guard try restorationOwned() else { return failure(hint: "Capture lost ownership before restoration.") }
-            _ = AXHelpers.setAttribute(main, kAXMainAttribute, kCFBooleanTrue, runtime: runtime.ax)
-            guard try restorationOwned() else { return failure(hint: "Capture lost ownership during restoration.") }
-            _ = AXHelpers.setAttribute(focusedWindow, kAXFocusedAttribute, kCFBooleanTrue, runtime: runtime.ax)
-            guard try restorationOwned() else { return failure(hint: "Capture lost ownership during restoration.") }
-            _ = AXHelpers.setAttribute(focusedElement, kAXFocusedAttribute, kCFBooleanTrue, runtime: runtime.ax)
-            guard try restorationOwned(), CFEqual(try element(app, kAXMainWindowAttribute as String), main),
-                  CFEqual(try element(app, kAXFocusedWindowAttribute as String), focusedWindow),
-                  CFEqual(try element(app, kAXFocusedUIElementAttribute as String), focusedElement) else {
-                return failure(hint: "Original main window and focus were not observed restored.")
-            }
-            for original in originalScroll {
-                let current = try scrollValues(main)
-                guard sameScrollControls(current, originalScroll), try restorationOwned() else {
-                    return failure(hint: "Original scroll controls are no longer owned; no replacement was changed.")
+                      CFEqual(try element(focusedElement, kAXWindowAttribute as String), focusedWindow) else {
+                    return failure(hint: "Marker List closure or original UI ownership could not be verified.")
                 }
-                guard let observed = current.first(where: { CFEqual($0.control, original.control) }) else {
-                    return failure(hint: "Original scroll control could not be read.")
+                func restorationOwned() throws -> Bool {
+                    guard !writeBlocked() else { return false }
+                    let currentWindows = try windows(app)
+                    let currentMain = try element(app, kAXMainWindowAttribute as String)
+                    let currentWindow = try element(app, kAXFocusedWindowAttribute as String)
+                    let currentElement = try element(app, kAXFocusedUIElementAttribute as String)
+                    let currentDocument = try text(main, kAXDocumentAttribute as String)
+                    let currentFocusedDocument = try text(focusedWindow, kAXDocumentAttribute as String)
+                    let originalElementWindow = try element(focusedElement, kAXWindowAttribute as String)
+                    return currentWindows.count == before.count
+                        && before.allSatisfy({ contains(currentWindows, $0) })
+                        && (CFEqual(currentMain, main) || CFEqual(currentMain, closedMain))
+                        && (CFEqual(currentWindow, focusedWindow) || CFEqual(currentWindow, closedFocusWindow))
+                        && (CFEqual(currentElement, focusedElement) || CFEqual(currentElement, closedFocusElement))
+                        && currentDocument == document && currentFocusedDocument == document
+                        && CFEqual(originalElementWindow, focusedWindow) && !writeBlocked()
                 }
-                if observed.value == original.value { continue }
-                guard AXHelpers.isAttributeSettable(original.control, kAXValueAttribute as String,
-                                                    runtime: runtime.ax) == true,
-                      sameScrollControls(try scrollValues(main), originalScroll), try restorationOwned() else {
-                    return failure(hint: "Original scroll value cannot be safely restored.")
+                guard try restorationOwned() else { return failure(hint: "Capture lost ownership before restoration.") }
+                _ = AXHelpers.setAttribute(main, kAXMainAttribute, kCFBooleanTrue, runtime: runtime.ax)
+                guard try restorationOwned() else { return failure(hint: "Capture lost ownership during restoration.") }
+                _ = AXHelpers.setAttribute(focusedWindow, kAXFocusedAttribute, kCFBooleanTrue, runtime: runtime.ax)
+                guard try restorationOwned() else { return failure(hint: "Capture lost ownership during restoration.") }
+                _ = AXHelpers.setAttribute(focusedElement, kAXFocusedAttribute, kCFBooleanTrue, runtime: runtime.ax)
+                guard try restorationOwned(), CFEqual(try element(app, kAXMainWindowAttribute as String), main),
+                      CFEqual(try element(app, kAXFocusedWindowAttribute as String), focusedWindow),
+                      CFEqual(try element(app, kAXFocusedUIElementAttribute as String), focusedElement) else {
+                    return failure(hint: "Original main window and focus were not observed restored.")
                 }
-                _ = AXHelpers.setAttribute(original.control, kAXValueAttribute as String,
-                                           NSNumber(value: original.value), runtime: runtime.ax)
-                guard try restorationOwned() else {
-                    return failure(hint: "Capture lost ownership during scroll restoration.")
+                for original in originalScroll {
+                    let current = try scrollValues(main)
+                    guard sameScrollControls(current, originalScroll), try restorationOwned() else {
+                        return failure(hint: "Original scroll controls are no longer owned; no replacement was changed.")
+                    }
+                    guard let observed = current.first(where: { CFEqual($0.control, original.control) }) else {
+                        return failure(hint: "Original scroll control could not be read.")
+                    }
+                    if observed.value == original.value { continue }
+                    guard AXHelpers.isAttributeSettable(original.control, kAXValueAttribute as String,
+                                                        runtime: runtime.ax) == true,
+                          sameScrollControls(try scrollValues(main), originalScroll), try restorationOwned() else {
+                        return failure(hint: "Original scroll value cannot be safely restored.")
+                    }
+                    _ = AXHelpers.setAttribute(original.control, kAXValueAttribute as String,
+                                               NSNumber(value: original.value), runtime: runtime.ax)
+                    guard try restorationOwned() else {
+                        return failure(hint: "Capture lost ownership during scroll restoration.")
+                    }
                 }
+                guard sameScrollValues(try scrollValues(main), originalScroll), try restorationOwned(),
+                      CFEqual(try element(app, kAXMainWindowAttribute as String), main),
+                      CFEqual(try element(app, kAXFocusedWindowAttribute as String), focusedWindow),
+                      CFEqual(try element(app, kAXFocusedUIElementAttribute as String), focusedElement) else {
+                    return failure(hint: "Original scroll positions and focus were not observed restored.")
+                }
+                extras["ui_restored"] = true
+                return nil
             }
-            guard sameScrollValues(try scrollValues(main), originalScroll), try restorationOwned(),
-                  CFEqual(try element(app, kAXMainWindowAttribute as String), main),
-                  CFEqual(try element(app, kAXFocusedWindowAttribute as String), focusedWindow),
-                  CFEqual(try element(app, kAXFocusedUIElementAttribute as String), focusedElement) else {
-                return failure(hint: "Original scroll positions and focus were not observed restored.")
+            if let refusal = try AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit(), operation: restoreCapturedUI) {
+                return refusal
             }
-            extras["ui_restored"] = true
+            guard !AXHelpers.walkStopped else { return failure(hint: "Marker inventory interrupted after opening.") }
             guard opened.isSuccess else {
                 extras["opener_error"] = opened.message
                 return failure(.axWriteFailed, hint: "Opening failed; the owned window was cleaned up.")

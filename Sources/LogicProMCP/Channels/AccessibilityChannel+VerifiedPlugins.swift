@@ -1713,6 +1713,12 @@ extension AccessibilityChannel {
         }
 
         func restore(stoppingWhen stop: @Sendable () -> Bool) async -> SessionPopulationObservation.UIEffects {
+            await AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
+                await restoreCleanup(stoppingWhen: stop)
+            }
+        }
+
+        func restoreCleanup(stoppingWhen stop: @Sendable () -> Bool) async -> SessionPopulationObservation.UIEffects {
             guard effects.navigationPerformed else { return effects }
             if mixerSelectionRestorationPending {
                 _ = await dismissOwnedMenu(stoppingWhen: stop)
@@ -6196,6 +6202,14 @@ extension AccessibilityChannel {
     private static func dismissLogicPopupMenuAfterPluginWindowAcquisition(
         runtime: AXLogicProElements.Runtime
     ) -> PluginPopupMenuCleanupOutcome {
+        AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
+            dismissLogicPopupMenuAfterPluginWindowAcquisitionCleanup(runtime: runtime)
+        }
+    }
+
+    private static func dismissLogicPopupMenuAfterPluginWindowAcquisitionCleanup(
+        runtime: AXLogicProElements.Runtime
+    ) -> PluginPopupMenuCleanupOutcome {
         let firstPopupCount = logicOwnedPopupMenuWindowCount(runtime: runtime)
         guard firstPopupCount != 0 else {
             return .noPopupObserved
@@ -6208,7 +6222,7 @@ extension AccessibilityChannel {
             Thread.sleep(forTimeInterval: 0.05)
             remainingPopupCount = logicOwnedPopupMenuWindowCount(runtime: runtime)
         }
-        guard let remainingPopupCount else { return .popupCountUnavailable }
+        guard !AXHelpers.walkStopped, let remainingPopupCount else { return .popupCountUnavailable }
         if remainingPopupCount == 0 {
             return firstPopupCount != nil || cancelledMenus > 0 ? .dismissed : .noPopupObserved
         }
@@ -6246,7 +6260,7 @@ extension AccessibilityChannel {
                 menus.append(root)
             }
             for menu in AXHelpers.findAllDescendants(
-                of: root, role: kAXMenuRole, maxDepth: 8, runtime: runtime.ax
+                of: root, role: kAXMenuRole, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax
             ) where !menus.contains(where: { CFEqual($0, menu) }) {
                 menus.append(menu)
             }
@@ -6708,7 +6722,7 @@ extension AccessibilityChannel {
         ) ?? []
         let summaries = windows.prefix(12).map { window -> [String: Any] in
             let sliders = AXHelpers.findAllDescendants(
-                of: window, role: kAXSliderRole, maxDepth: 4, runtime: runtime.ax
+                of: window, role: kAXSliderRole, maxDepth: 4, outsideContentTables: true, runtime: runtime.ax
             )
             let sliderDescriptions = sliders.compactMap {
                 AXHelpers.getDescription($0, runtime: runtime.ax)?
@@ -7351,12 +7365,14 @@ extension AccessibilityChannel {
         trace["slot_popup_menu_found"] = true
         // Closes only the menu this attempt opened. AX's answer is recorded, it proves nothing.
         func cancelOwnMenu() {
-            let canCancel = pluginOperationIsCurrent()
-            trace["slot_popup_cancel_attempted"] = canCancel
-            if canCancel {
-                trace["slot_popup_cancel_returned"] = AXHelpers.performAction(
-                    rootMenu, kAXCancelAction as String, runtime: runtime.ax
-                )
+            AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
+                let canCancel = !AXHelpers.walkStopped && OperationTraceContext.current?.ownsGate() != false
+                trace["slot_popup_cancel_attempted"] = canCancel
+                if canCancel {
+                    trace["slot_popup_cancel_returned"] = AXHelpers.performAction(
+                        rootMenu, kAXCancelAction as String, runtime: runtime.ax
+                    )
+                }
             }
         }
         if let position = AXHelpers.getPosition(rootMenu, runtime: runtime.ax),
@@ -7803,9 +7819,9 @@ extension AccessibilityChannel {
     ) -> [AXUIElement]? {
         guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return nil }
         let menus = AXHelpers.findAllDescendants(
-            of: app, role: kAXMenuRole as String, maxDepth: 9, runtime: runtime.ax
+            of: app, role: kAXMenuRole as String, maxDepth: 9, outsideContentTables: true, runtime: runtime.ax
         )
-        return menus.filter { menu in
+        let visible = menus.filter { menu in
             isVisibleMenu(menu, runtime: runtime.ax)
                 && AXHelpers.findDescendant(
                     of: menu, role: kAXTextFieldRole as String, maxDepth: 3, runtime: runtime.ax
@@ -7814,12 +7830,13 @@ extension AccessibilityChannel {
                     (AXHelpers.getRole($0, runtime: runtime.ax) ?? "") == (kAXMenuItemRole as String)
                 })
         }
+        return AXHelpers.walkStopped ? nil : visible
     }
 
     private static func slotPopupMenu(runtime: AXLogicProElements.Runtime) -> AXUIElement? {
         guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return nil }
         let menus = AXHelpers.findAllDescendants(
-            of: app, role: kAXMenuRole as String, maxDepth: 9, runtime: runtime.ax
+            of: app, role: kAXMenuRole as String, maxDepth: 9, outsideContentTables: true, runtime: runtime.ax
         )
         return menus.first(where: { menu in
             isVisibleMenu(menu, runtime: runtime.ax)
@@ -8337,7 +8354,7 @@ extension AccessibilityChannel {
                 role: kAXButtonRole as String,
                 matching: AXLocalePolicy.cancelButton,
                 maxDepth: 4,
-                runtime: runtime.ax
+                outsideContentTables: true, runtime: runtime.ax
             )
             if let cancel = cancelCensus.element {
                 // ADR-001 coordinate ban: dismiss via AXPress only.
@@ -8346,7 +8363,7 @@ extension AccessibilityChannel {
                 }
             }
             if let close = AXHelpers.findAllDescendants(
-                of: window, role: kAXButtonRole as String, maxDepth: 4, runtime: runtime.ax
+                of: window, role: kAXButtonRole as String, maxDepth: 4, outsideContentTables: true, runtime: runtime.ax
             ).first(where: {
                 let subrole: String? = AXHelpers.getAttribute(
                     $0, kAXSubroleAttribute as String, runtime: runtime.ax
