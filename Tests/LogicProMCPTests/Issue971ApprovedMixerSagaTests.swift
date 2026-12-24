@@ -2788,7 +2788,10 @@ struct Issue971ApprovedMixerSagaTests {
                 let outcome = try await f.call("apply_session_repair",
                     params: f.applyParameters(plan, key: "task-cancel-at-mixer-press"))
                 #expect(outcome["saga_state"] as? String == "fullyCompensated")
-                #expect(f.view.showing == initial)
+                do {
+                    let held = f.view.showing == initial
+                    #expect(held)
+                }
                 #expect(f.view.events == ["open_view", initial ? "hide_mixer" : "show_mixer",
                                           "open_view", initial ? "show_mixer" : "hide_mixer"])
             }

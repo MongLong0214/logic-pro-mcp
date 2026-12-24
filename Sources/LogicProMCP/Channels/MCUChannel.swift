@@ -758,10 +758,10 @@ actor MCUChannel: Channel {
                 )
             }
             guard let mismatch else { return result }
+            self.bankPositionUntrusted = true
             let restored = await self.restoreStripProbeSelection(
                 originalTrack: before, operation: operation, bankWasBound: false
             )
-            self.bankPositionUntrusted = true
             return await self.stripBindingRefusal(
                 operation: operation, track: track, strip: mismatch.strip,
                 selectionProbeAttempted: true, observedSelectedTrack: mismatch.observed,
@@ -820,12 +820,12 @@ actor MCUChannel: Channel {
                 probeObserved = track
                 return await write(strip)
             }
+            if mismatch != nil || lcdMismatch != nil { self.bankPositionUntrusted = true }
             let restored = await self.restoreStripProbeSelection(
                 originalTrack: original, operation: operation,
                 bankWasBound: mismatch == nil && lcdMismatch == nil && (result.isSuccess || probeObserved != nil)
             )
             if let lcdMismatch {
-                self.bankPositionUntrusted = true
                 return await self.stripBindingRefusal(
                     operation: operation, track: track, strip: lcdMismatch.strip,
                     selectionProbeAttempted: false, observedSelectedTrack: original,
@@ -835,7 +835,6 @@ actor MCUChannel: Channel {
                 )
             }
             if let mismatch {
-                self.bankPositionUntrusted = true
                 return await self.stripBindingRefusal(
                     operation: operation, track: track, strip: mismatch.strip,
                     selectionProbeAttempted: true, observedSelectedTrack: mismatch.observed,
@@ -1049,6 +1048,7 @@ actor MCUChannel: Channel {
             }
 
             var selectionRestored: Bool?
+            if bindingRefusal != nil { self.bankPositionUntrusted = true }
             if selectionProbeAttempted, let originalSelectedTrack {
                 selectionRestored = await self.restoreStripProbeSelection(
                     originalTrack: originalSelectedTrack,
@@ -1170,6 +1170,19 @@ actor MCUChannel: Channel {
         bankPositionUntrusted = true
         guard await selectTrack(originalTrack) else { return false }
         return await pollSelectedTrack(originalTrack)
+    }
+
+    /// The AX fallback already did the selection. Reuse that witnessed anchor,
+    /// without an extra Select probe or another bank walk on a small project.
+    func observeAXBankZero() async {
+        guard bankPositionUntrusted else { return }
+        _ = await withBankExclusion {
+            guard bankPositionUntrusted, await axReadback?.readSelectedTrack() == 0 else { return .notSent("") }
+            currentBank = Self.bankIndexRange.lowerBound
+            windowOffsetUnaligned = false
+            bankPositionUntrusted = false
+            return .success("")
+        }
     }
 
     private func restoreSelectionWithMCU(track: Int, operation: String) async -> Bool {
@@ -1963,9 +1976,8 @@ actor MCUChannel: Channel {
             return await bankWalkRefusal(
                 operation: operation, track: targetTrack, strip: strip,
                 requested: abs(targetBank - currentBank), out: BankWalkLeg(), back: BankWalkLeg(),
-                reason: "AX selection recovery could not re-anchor bank zero and restore the prior "
-                    + "selection through witnessed MCU walks, so currentBank no longer names the "
-                    + "visible window; nothing was sent"
+                reason: "the strip bank is untrusted after a binding mismatch and track zero has not "
+                    + "been verified as an AX anchor; nothing was sent"
             )
         }
         if windowOffsetUnaligned, currentBank != Self.bankIndexRange.lowerBound {

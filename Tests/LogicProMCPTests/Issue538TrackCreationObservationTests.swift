@@ -233,7 +233,8 @@ struct Issue538TrackCreationObservationTests {
         #expect(verified)
         #expect(state == "A")
         let note = envelope["region_note"] as? String
-        #expect(note == (requested == .drummer ? "Logic can create and select a Session Player region on the new track." : nil))
+        #expect(note == nil)
+        #expect(envelope["observed_region_selection"] == nil)
         #expect(observedType == "audio")
         #expect(typeSource == "observed_header")
         #expect(createPresses.current() == 1, "the count-increase seam must be caused by the requested menu press")

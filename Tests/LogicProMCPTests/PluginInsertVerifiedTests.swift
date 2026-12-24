@@ -221,7 +221,7 @@ private func insertParams(
     #expect(obj["verify_source"] as? String == "ax_plugin_inventory")
     let trace = obj["select_trace"] as? [String: Any]
     #expect(trace?["winning_strategy"] as? String == "row_double_click")
-    #expect(trace?["selection_note"] as? String == "Selecting the insert track can clear the previous region selection.")
+    #expect(trace?["selection_note"] == nil)
     let identity = obj["target_identity"] as? [String: Any]
     #expect(identity?["track_index"] as? Int == 0)
     #expect(identity?["insert"] as? Int == 0)

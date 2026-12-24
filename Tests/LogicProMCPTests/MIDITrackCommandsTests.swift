@@ -92,6 +92,21 @@ func midiTrackCommandsRejectMalformedRequestsBeforeTheProvider(fault: String) as
     #expect(await recorder.calls.isEmpty)
 }
 
+@Test func incompleteSelectedRegionScopeExplainsTheSavedPageRequirement() async throws {
+    let result = await MIDIDispatcher.handle(command: "read_selected_region_events", params: [:],
+        router: ChannelRouter(), cache: StateCache(), selectedRegionEventRead: {
+            throw SelectedRegionEventListReader.Refusal.selectionScopeIncomplete
+        })
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    let step = try #require(body["next_step"] as? String)
+    #expect(step.contains("Save the project") && step.contains("all tracks"))
+    #expect(body["reason"] as? String == "selection_scope_incomplete")
+    do {
+        let held = result.isError == true
+        #expect(held)
+    }
+}
+
 @Test func midiTrackCommandsPreserveProviderRefusalWithoutPublishingSuccess() async throws {
     let result = await MIDIDispatcher.handle(command: "read_track_notes",
         params: ["project_ref": .string(midiCommandProject), "target_ref": .string(midiCommandTrack)],
@@ -102,6 +117,8 @@ func midiTrackCommandsRejectMalformedRequestsBeforeTheProvider(fault: String) as
     #expect(failed)
     let body = try #require(sharedJSONObject(sharedToolText(result)))
     #expect(body["error"] as? String == "incomplete_track_population")
+    let step = try #require(body["next_step"] as? String)
+    #expect(step.contains("Save the project") && step.contains("all tracks"))
     #expect(body["state"] as? String == "C")
     let verified = try #require(body["verified"] as? Bool)
     #expect(!verified)

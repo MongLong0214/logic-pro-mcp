@@ -407,7 +407,7 @@ extension AccessibilityChannel {
             let cleanup = await closeOutputPopup(runtime: runtime, timing: timing, waitForSelfClose: false,
                                                  cleaner: acquiredPopupCleaner(), permittingCleanup: popupSourceStillCurrent)
             return refusal(.elementNotFound, opened.isEmpty
-                ? "The output slot press opened no popup menu under the Mixer; nothing was selected."
+                ? "No output popup could be read under the Mixer after the press; nothing was selected."
                 : "The output slot press opened \(opened.count) menus under the Mixer, so which one is "
                     + "this strip's cannot be told; nothing was selected.",
                 cleanup.merging(["menu_failure": opened.isEmpty ? "popup_not_opened" : "popup_ambiguous",

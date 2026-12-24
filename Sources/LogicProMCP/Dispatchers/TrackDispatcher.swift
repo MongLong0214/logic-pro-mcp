@@ -334,10 +334,13 @@ struct TrackDispatcher: OperationTraceDispatching {
                 ), traceID: traceID)
             }
             // The channel reads name and selection again right before the press and proves the result by them.
-            let result = await router.route(
+            var result = await router.route(
                 operation: "track.delete",
                 params: ["index": String(index), "name": (boundName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)]
             )
+            if result.isSuccess, let selection = decodedJSONObject(selectResult.message)?["observed_region_selection"] {
+                result = result.with(message: HonestContract.addExtras(["observed_region_selection": selection], into: result.message))
+            }
             if FeatureFlags.adr002TargetRef, result.isSuccess {
                 await targetRegistry?.bumpTopologyGeneration()
             }
@@ -425,10 +428,13 @@ struct TrackDispatcher: OperationTraceDispatching {
                 ), traceID: traceID)
             }
             // The channel reads name and selection again right before the press and proves the result by them.
-            let result = await router.route(
+            var result = await router.route(
                 operation: "track.duplicate",
                 params: ["index": String(index), "name": (boundName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)]
             )
+            if result.isSuccess, let selection = decodedJSONObject(selectResult.message)?["observed_region_selection"] {
+                result = result.with(message: HonestContract.addExtras(["observed_region_selection": selection], into: result.message))
+            }
             if FeatureFlags.adr002TargetRef, result.isSuccess {
                 await targetRegistry?.bumpTopologyGeneration()
             }
@@ -846,10 +852,8 @@ struct TrackDispatcher: OperationTraceDispatching {
                 var unverifiedDisarm: [Int] = []
                 var failedDisarm: [Int] = []
                 func setArm(_ target: Int, enabled: Bool) async -> ChannelResult {
-                    await AccessibilityChannel.$armingOnly.withValue(true) {
-                        await router.route(operation: "track.set_arm",
-                            params: ["index": String(target), "enabled": String(enabled)])
-                    }
+                    await router.route(operation: "track.set_arm",
+                        params: ["index": String(target), "enabled": String(enabled)])
                 }
                 for t in tracks where t.id != index && t.isArmed != false {
                     // #1040: an arm the header read could not read may be on. It is not sent a

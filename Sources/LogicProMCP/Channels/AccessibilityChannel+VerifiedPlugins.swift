@@ -6243,6 +6243,82 @@ extension AccessibilityChannel {
         return LogicOnScreenWindows.popupMenuCount(windows, logicPID: logicPID)
     }
 
+    /// Last check after the opener's own AX cleanup. Only an initially clear
+    /// popup layer grants custody, and only for this process and presentation.
+    struct PopupWatch {
+        let pid: pid_t
+        let owners: Set<Int>
+
+        static func covers(_ operation: String) -> Bool {
+            (operation.hasPrefix("mixer.") && operation.hasSuffix("_verified"))
+                || (operation.hasPrefix("plugin.") && operation != "plugin.get_inventory")
+                || operation == "edit.quantize"
+        }
+
+        init?(_ runtime: AXLogicProElements.Runtime) {
+            guard let pid = runtime.logicProPID(), let windows = runtime.onScreenWindowList(),
+                  LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0 else { return nil }
+            self.pid = pid
+            owners = Set(LogicOnScreenWindows.logicOwned(windows, logicPID: pid).map(\.number))
+        }
+
+        static func escape(_ pid: pid_t) {
+            guard let down = LayoutKeyResolver.keyEvent(source: nil, usKeyCode: 53, keyDown: true),
+                  let up = LayoutKeyResolver.keyEvent(source: nil, usKeyCode: 53, keyDown: false) else { return }
+            _ = InputGuard.production.postingKey {
+                guard ProcessUtils.logicProPID() == pid, ProcessUtils.focusedApplicationPID() == pid,
+                      let windows = AXLogicProElements.Runtime.production.onScreenWindowList(),
+                      LogicOnScreenWindows.keyboardOwnerIsLogic(windows, logicPID: pid, focusedApplicationPID: pid) == true,
+                      LogicOnScreenWindows.keyboardWindow(windows)?[kCGWindowLayer as String] as? Int == 0,
+                      LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 1 else { return false }
+                down.postToPid(pid)
+                up.postToPid(pid)
+                return true
+            }
+        }
+
+        func finishing(_ result: ChannelResult, runtime: AXLogicProElements.Runtime,
+                       escape: (pid_t) -> Void = PopupWatch.escape) -> ChannelResult {
+            func count() -> Int? {
+                guard runtime.logicProPID() == pid, let windows = runtime.onScreenWindowList() else { return nil }
+                return LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid)
+            }
+            guard let initial = count(), initial > 0 else { return result }
+            func held() -> Bool {
+                guard runtime.logicProPID() == pid, let windows = runtime.onScreenWindowList(),
+                      runtime.focusedApplicationPID() == pid,
+                      LogicOnScreenWindows.keyboardWindow(windows)?[kCGWindowLayer as String] as? Int == 0,
+                      LogicOnScreenWindows.keyboardOwnerIsLogic(windows, logicPID: pid, focusedApplicationPID: pid) == true,
+                      LogicOnScreenWindows.appearedSince(baseline: owners, in: windows, logicPID: pid).isEmpty,
+                      LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) > 0 else { return false }
+                return true
+            }
+            var action = "none"
+            if held(), AccessibilityChannel.cancelVisibleLogicPopupMenusViaAX(runtime: runtime) > 0 {
+                action = "ax_cancel"
+                for _ in 0..<6 where count() != 0 { Thread.sleep(forTimeInterval: 0.05) }
+            }
+            if count() == 1, held() {
+                action = "pid_escape"
+                escape(pid)
+                for _ in 0..<20 where count() != 0 { Thread.sleep(forTimeInterval: 0.05) }
+            }
+            let remaining = count()
+            var fields: [String: Any] = decodedJSONObject(result.message) ?? ["detail": result.message]
+            fields["popup_cleanup_action"] = action
+            fields["popup_menu_initial_window_count"] = initial
+            fields["popup_menu_state"] = remaining == 0 ? "dismissed" : remaining == nil ? "window_count_unavailable" : "could_not_be_dismissed"
+            fields["popup_menu_remaining_window_count"] = remaining.map { $0 as Any } ?? NSNull()
+            if fields["menu_failure"] as? String == "popup_not_opened" { fields["menu_failure"] = "popup_ax_unreadable" }
+            if remaining != 0, result.isSuccess {
+                fields["state"] = "B"
+                fields["verified"] = false
+                fields["reason"] = "popup_cleanup_unconfirmed"
+            }
+            return result.with(message: HonestContract.jsonString(fields))
+        }
+    }
+
     /// The number of menus the cancel action was performed on.
     private static func cancelVisibleLogicPopupMenusViaAX(
         runtime: AXLogicProElements.Runtime
@@ -7046,10 +7122,7 @@ extension AccessibilityChannel {
             }
             return await insertDriver(track, insert, pluginID, searchQuery, runtime)
         }
-        var trace = result.selectTrace
-        if trace["track_select_verified"] as? Bool == true {
-            trace["selection_note"] = "Selecting the insert track can clear the previous region selection."
-        }
+        let trace = result.selectTrace
 
         switch result.outcome {
         case let .mounted(observedSlot, observedID, observedName):

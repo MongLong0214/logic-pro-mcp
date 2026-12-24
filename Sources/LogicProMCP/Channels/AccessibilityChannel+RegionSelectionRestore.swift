@@ -97,6 +97,44 @@ extension AccessibilityChannel {
         return verdict(after, wrote: true)
     }
 
+    /// Value evidence only. Never carry a live region handle across a routed
+    /// command, which may rebuild the rail or replace the document.
+    struct ObservedRegions: Sendable {
+        static func watches(_ operation: String) -> Bool {
+            ["track.select", "track.create_audio", "track.create_instrument", "track.create_external_midi",
+             "track.create_drummer", "plugin.insert_verified", "mixer.get_input_bus_verified",
+             "mixer.set_send_output_verified", "mixer.set_output_verified", "nav.rename_marker"].contains(operation)
+        }
+
+        let document: String
+        let count: Int
+        let names: [String]
+        let tracks: [Int]
+
+        init?(runtime: AXLogicProElements.Runtime) {
+            guard let window = AXLogicProElements.mainWindow(runtime: runtime),
+                  case .success(.some(let path)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
+                  !path.isEmpty, let reading = AccessibilityChannel.regionSelectionReading(runtime: runtime, requireSelectionFlags: true),
+                  reading.scopeComplete else { return nil }
+            document = path
+            count = reading.regions.count
+            let selected = reading.regions.filter { $0.selected }
+            names = selected.map { $0.info.name }
+            tracks = selected.map { $0.info.trackIndex }
+        }
+
+        func reportingChange(to after: Self, in message: String) -> String {
+            guard document.utf8.elementsEqual(after.document.utf8),
+                  names != after.names || tracks != after.tracks || count != after.count else { return message }
+            let evidence: [String: Any] = [
+                "regions_before": count, "regions_after": after.count,
+                "selected_names_before": names, "selected_names_after": after.names,
+                "selected_tracks_before": tracks, "selected_tracks_after": after.tracks
+            ]
+            return HonestContract.addExtras(["observed_region_selection": evidence], into: message)
+        }
+    }
+
     /// Session inspection probes Mixer selections. Those presses can also
     /// deselect the Arrange region, even after the original track is back.
     struct InspectionRegionSelection {
@@ -140,7 +178,7 @@ extension AccessibilityChannel {
     /// AXSelected read that fails for any reason other than a definitive absence makes the whole
     /// read unreadable; an unread flag is not "not selected".
     static func regionSelectionReading(
-        runtime: AXLogicProElements.Runtime
+        runtime: AXLogicProElements.Runtime, requireSelectionFlags: Bool = false
     ) -> RegionSelectionReading<AXUIElement>? {
         // Go To Position can scroll every selected region offscreen. Create Marker
         // still clears that selection, so retain those elements on both reads.
@@ -154,8 +192,10 @@ extension AccessibilityChannel {
             )
             switch read {
             case .success(let flag):
+                if requireSelectionFlags && flag == nil { return nil }
                 regions.append((entry.item, entry.info, flag?.boolValue == true))
             case .failure(let error) where error.isDefinitiveAbsence:
+                if requireSelectionFlags { return nil }
                 regions.append((entry.item, entry.info, false))
             case .failure:
                 return nil

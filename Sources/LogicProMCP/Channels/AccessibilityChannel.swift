@@ -147,6 +147,7 @@ actor AccessibilityChannel: Channel {
         // markers / tempo) don't exist in Logic 12.x; the project-file
         // fallback now lives in `ResourceHandlers.read*`.
         let logicRuntime: AXLogicProElements.Runtime
+        let observesWriteEffects: Bool
         let observationMouseRuntime: AXMouseHelper.Runtime?
 
         init(
@@ -196,6 +197,7 @@ actor AccessibilityChannel: Channel {
                 try LibraryDiskScanner.scan()
             },
             logicRuntime: AXLogicProElements.Runtime = .production,
+            observesWriteEffects: Bool = false,
             observationMouseRuntime: AXMouseHelper.Runtime? = nil
         ) {
             self.isTrusted = isTrusted
@@ -237,6 +239,7 @@ actor AccessibilityChannel: Channel {
             self.frontDocumentPath = frontDocumentPath
             self.scanLibraryDisk = scanLibraryDisk
             self.logicRuntime = logicRuntime
+            self.observesWriteEffects = observesWriteEffects
             self.observationMouseRuntime = observationMouseRuntime
         }
 
@@ -363,6 +366,7 @@ actor AccessibilityChannel: Channel {
                 frontDocumentPath: frontDocumentPath,
                 scanLibraryDisk: scanLibraryDisk,
                 logicRuntime: logicRuntime,
+                observesWriteEffects: true,
                 observationMouseRuntime: observationMouseRuntime
             )
         }
@@ -2130,24 +2134,56 @@ actor AccessibilityChannel: Channel {
         defer { occupancy.exit(token) }
         // Cancellation can arrive while this read is waiting for the serial AX actor.
         if let cancelled = Self.transportReadCancellation(operation: operation) { return cancelled }
-        let result = await executeIsolated(operation: operation, params: params)
+        let watch = runtime.observesWriteEffects && PopupWatch.covers(operation) ? PopupWatch(runtime.logicRuntime) : nil
+        var result = await executeIsolated(operation: operation, params: params)
+        if let watch { result = watch.finishing(result, runtime: runtime.logicRuntime) }
         ReadTimeline.mark("ax_operation_done:\(operation)")
         if let cancelled = Self.transportReadCancellation(operation: operation) { return cancelled }
         return result
     }
 
-    @TaskLocal static var armingOnly = false
+    // These reads are optional evidence only. A mock channel without an AX
+    // runtime must never consult the live process.
+    func observedRegions() -> ObservedRegions? {
+        guard runtime.observesWriteEffects, runtime.isLogicProRunning(),
+              Self.textEditorFocusedRefusal(runtime: runtime.logicRuntime) == nil else { return nil }
+        return ObservedRegions(runtime: runtime.logicRuntime)
+    }
+
+    struct ObservedArm: Sendable {
+        let document: String
+        let index: Int
+        let armed: Bool
+    }
+
+    func observedArm() -> ObservedArm? {
+        let logic = runtime.logicRuntime
+        guard runtime.observesWriteEffects, runtime.isLogicProRunning(),
+              Self.textEditorFocusedRefusal(runtime: logic) == nil,
+              let window = AXLogicProElements.mainWindow(runtime: logic),
+              case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: logic),
+              !document.isEmpty, let rows = ToggleSelection(runtime: logic),
+              rows.selected.filter({ $0 }).count == 1, let index = rows.selected.firstIndex(of: true),
+              let button = AXLogicProElements.findTrackArmButton(trackIndex: index, runtime: logic),
+              AXLogicProElements.isElement(button, within: rows.headers[index], runtime: logic),
+              let armed = AXValueExtractors.extractButtonState(button, runtime: logic.ax) else { return nil }
+        return ObservedArm(document: document, index: index, armed: armed)
+    }
 
     static func performTrackWrite(operation: String, params: [String: String], runtime: Runtime) async -> ChannelResult {
         func write() async -> ChannelResult {
             switch operation {
+            case "track.set_mute": return runtime.setTrackToggle(params, AXLocalePolicy.trackMuteButton.canonical)
+            case "track.set_solo": return runtime.setTrackToggle(params, AXLocalePolicy.trackSoloButton.canonical)
             case "track.set_arm": return runtime.setTrackToggle(params, AXLocalePolicy.trackRecordButton.canonical)
             case "track.set_automation": return await setAutomationMode(params: params, runtime: runtime.logicRuntime)
             default: return await trackStack(params: params, runtime: runtime.logicRuntime)
             }
         }
-        if operation == "track.set_arm" && (!armingOnly || textEditorFocusedRefusal(runtime: runtime.logicRuntime) != nil) {
-            return await write()
+        if ["track.set_arm", "track.set_mute", "track.set_solo"].contains(operation) {
+            guard let index = params["index"].flatMap(Int.init),
+                  textEditorFocusedRefusal(runtime: runtime.logicRuntime) == nil,
+                  !selectionIsExclusive(index: index, runtime: runtime.logicRuntime) else { return await write() }
         }
         if operation == "track.stack" && params["action"] != "create" {
             return await write()
@@ -2303,11 +2339,7 @@ actor AccessibilityChannel: Channel {
         // MARK: - Track mutations
         case "track.select":
             return await runtime.selectTrack(params)
-        case "track.set_mute":
-            return runtime.setTrackToggle(params, AXLocalePolicy.trackMuteButton.canonical)
-        case "track.set_solo":
-            return runtime.setTrackToggle(params, AXLocalePolicy.trackSoloButton.canonical)
-        case "track.set_arm", "track.set_automation", "track.stack":
+        case "track.set_mute", "track.set_solo", "track.set_arm", "track.set_automation", "track.stack":
             let runtime = self.runtime
             return await Self.performTrackWrite(operation: operation, params: params, runtime: runtime)
 

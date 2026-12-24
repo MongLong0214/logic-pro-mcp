@@ -304,8 +304,7 @@ struct TransportDispatcher: OperationTraceDispatching {
 
     /// Measured on Logic 13.0 (2026-12-23), Record and Stop with nothing played: an audio track kept a new
     /// region and its audio file, an instrument track neither, and Undo named the recording on both.
-    static let recordingLeftBehind = "Logic may arm the selected track during recording. "
-        + "Stop keeps what was recorded: on an audio track a new region and an audio file "
+    static let recordingLeftBehind = "Stop keeps what was recorded: on an audio track a new region and an audio file "
         + "even when nothing was played, on an instrument track no region when no note was played. This answer does not "
         + "name them; Logic's Undo takes a recording back."
 
@@ -1304,6 +1303,8 @@ struct TransportDispatcher: OperationTraceDispatching {
         sleep: @escaping (UInt64) async -> Void,
         traceID: TraceID?
     ) async -> CallTool.Result {
+        let observer = action == .record ? await router.channel(.accessibility) as? AccessibilityChannel : nil
+        let armBefore = await observer?.observedArm()
         let writeResult = await withWriteBoundaryArmed(traceID) {
             await router.route(operation: action.operation)
         }
@@ -1326,7 +1327,12 @@ struct TransportDispatcher: OperationTraceDispatching {
                     if let beforeState {
                         extras["observed_before"] = transportStateSummary(beforeState)
                     }
-                    if action == .record { extras["recording_note"] = recordingLeftBehind }
+                    if let armBefore, let armAfter = await observer?.observedArm(),
+                       armBefore.document.utf8.elementsEqual(armAfter.document.utf8),
+                       armBefore.index == armAfter.index, armBefore.armed != armAfter.armed {
+                        extras["observed_record_arm"] = ["track": armBefore.index, "before": armBefore.armed,
+                                                         "after": armAfter.armed] as [String: Any]
+                    }
                     if !writeResult.isSuccess {
                         extras["write_result_error"] = writeResult.message
                     }

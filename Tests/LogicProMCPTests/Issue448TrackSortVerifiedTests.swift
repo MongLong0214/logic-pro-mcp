@@ -1355,6 +1355,11 @@ struct Issue448TrackSortVerifiedTests {
             let held = result.isSuccess == (mode == "clean")
             #expect(held)
         }
+        if mode == "dirty" {
+            let body = try #require(sharedJSONObject(result.message))
+            let step = try #require(body["next_step"] as? String)
+            #expect(step.contains("Save the project") && step.contains("all tracks in view"))
+        }
         #expect(fixture.actionProbe.pressCount == (mode == "dirty" ? 0 : 1))
     }
 

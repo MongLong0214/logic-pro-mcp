@@ -52,19 +52,47 @@ class Recipes(unittest.TestCase):
         self.assertEqual([c.args[0] for c in live.call.call_args_list], ["project.inspect_session"] * 2)
 
     def test_insert_requires_selection_disclosure_and_preserves_every_other_field(self):
-        before = dict(tracks_selected=[3], regions_selected=[0], regions=["MIDI"], mixer=True)
+        before = dict(tracks_selected=[3], regions_selected=[0], regions=[["MIDI", "help"]], mixer=True)
         after = dict(before, tracks_selected=[0], regions_selected=[])
         trace = dict(track_select_verified=True, requested_track=0)
         reply = dict(select_trace=trace)
+        unselected = dict(before, regions_selected=[])
+        self.assertEqual(R.effect_view(unselected, after, "insert_selects_audio_1", reply), after)
+        self.assertEqual(R.effect_view(unselected, after, "insert_selects_audio_1", {}), unselected)
         self.assertEqual(R.effect_view(before, after, "insert_selects_audio_1", reply), before)
-        trace["selection_note"] = "Selecting the insert track can clear the previous region selection."
+        reply["observed_region_selection"] = dict(regions_before=1, regions_after=1, selected_names_before=["MIDI"],
+                                                  selected_names_after=[], selected_tracks_before=[3], selected_tracks_after=[])
         self.assertEqual(R.effect_view(before, dict(after, mixer=False), "insert_selects_audio_1", reply), after)
+
+    def test_region_deselection_requires_two_matching_observations(self):
+        start = dict(regions=[["MIDI", "help"]], regions_selected=[0])
+        after = dict(start, regions_selected=[])
+        evidence = dict(regions_before=1, regions_after=1, selected_names_before=["MIDI"],
+                        selected_names_after=[], selected_tracks_before=[3], selected_tracks_after=[])
+        def expected(fields):
+            return R.effect_view(start, after, "clear_only_region", dict(observed_region_selection=fields))
+        self.assertEqual(expected(evidence), after)
+        for key in evidence:
+            self.assertEqual(expected({k: v for k, v in evidence.items() if k != key}), start)
 
     def test_send_mode_requires_one_checked_mode_and_preserves_other_marks(self):
         self.assertEqual(R.checked_send_mode(["포스트 페이더", "Bus 5"]), {"mode": "post_fader", "other": ["Bus 5"]})
         for marks in ([], ["Post Pan", "Pre Fader"], ["Bus 5"]):
             with self.assertRaises(RuntimeError):
                 R.checked_send_mode(marks)
+
+    def test_import_requires_a_fresh_save_even_before_edited_mark(self):
+        it = Mock(copy=Path("/tmp/Recipes.logicx"), sequence_needs_save=True)
+        it.get.return_value = False
+        it.call.return_value = (dict(verified=True, document_path=str(it.copy), unsaved_changes=False,
+                                     verify_source="file_mtime"), False)
+        R.Live.save_rail(it)
+        R.Live.save_rail(it)
+        it.call.assert_called_once_with("project.save", {"path": str(it.copy)})
+        it.sequence_needs_save = True
+        it.call.return_value = (dict(verified=True, document_path="/tmp/Other.logicx"), False)
+        with self.assertRaises(RuntimeError):
+            R.Live.save_rail(it)
 
     def test_compact_read_uses_original_slider_scale_even_on_failure(self):
         live = Mock(original_zoom=0.8)
@@ -155,6 +183,16 @@ class Recipes(unittest.TestCase):
         self.assertEqual([c.args for c in it.ax.perform.call_args_list],
                          [("menu", "AXCancel"), ("sheet-cancel", "AXPress"), ("dialog-cancel", "AXPress")])
 
+    def test_popup_without_ax_menu_is_closed_only_for_its_owner(self):
+        it, quartz = Mock(), Mock()
+        owned, old = ("popup", 123, 5), ("popup", 123, 3)
+        it.overlays.side_effect = [[owned, old], [old]]
+        it.popup_windows.return_value = [owned, old]
+        it.front.return_value = "com.apple.logic10"
+        with patch.dict(R.sys.modules, {"Quartz": quartz}), patch.object(R.time, "sleep"):
+            R.Live.cleanup(it, [old])
+        self.assertEqual([c.args[0] for c in quartz.CGEventPostToPid.call_args_list], [123, 123])
+
     def test_cleanup_exception_cannot_pass_or_stop_the_next_row(self):
         it, results = Mock(), {}
         it.row.side_effect = [([], [], None, None), ([], [], None, None)]
@@ -177,10 +215,10 @@ class Recipes(unittest.TestCase):
         self.assertNotEqual(R.effect_view(prior, now, "deselect_only_region", reply), dict(now, tracks_selected=[1]))
 
     def test_drummer_cannot_hide_an_edit_to_an_existing_region(self):
-        start = dict(regions=["old"], regions_selected=[0])
-        after = dict(regions=["new", "old"], regions_selected=[0], tracks_selected=[3])
-        reply = dict(region_note="Logic can create and select a Session Player region on the new track.",
-                     observed_track_index=3)
+        start = dict(regions=[["old"]], regions_selected=[0])
+        after = dict(regions=[["new"], ["old"]], regions_selected=[0], tracks_selected=[3])
+        reply = dict(observed_region_selection=dict(regions_before=1, regions_after=2, selected_names_before=["old"],
+                                                   selected_names_after=["new"], selected_tracks_after=[3]), observed_track_index=3)
         effect = "selected_session_player_region"
         self.assertEqual(R.effect_view(start, after, effect, reply)["regions"], after["regions"])
         for bad in (dict(after, regions=["new", "edited"]), dict(after, regions_selected=[1]),
@@ -191,7 +229,7 @@ class Recipes(unittest.TestCase):
     def test_record_accounts_for_only_the_selected_tracks_arm_bit(self):
         before = dict(tracks=[dict(armed=0, mute=0) for _ in range(4)], tracks_selected=[3])
         after = dict(before, tracks=before["tracks"][:3] + [dict(armed=1, mute=0)])
-        reply = {"recording_note": "Logic may arm the selected track during recording."}
+        reply = {"observed_record_arm": {"track": 3, "before": False, "after": True}}
         expected = R.effect_view(before, after, "arm_selected_track_3", reply)
         self.assertEqual(expected, after)
         self.assertNotEqual(R.effect_view(before, after, "arm_selected_track_3", {}), after)
@@ -214,12 +252,42 @@ class Recipes(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             R.Live.locale(it)
 
+    def test_threshold_uses_named_insert_in_reverse_ax_order_and_closes_on_error(self):
+        for value in (40, "bad"):
+            live = Mock(names={"track0": "Audio 1"})
+            live.strip.return_value = {"name": "Audio 1"}
+            live.mixer_area.return_value = "area"
+            live.app.return_value = "app"
+            children = {"area": ["strip"], "strip": ["comp", "eq"], "comp": ["open"], "eq": ["other"]}
+            live.ax.children.side_effect = children.get
+            live.ax.walk.return_value = [("threshold", 1)]
+            windows = ["original"]
+            def press(button, action):
+                self.assertEqual(action, "AXPress")
+                if button == "open":
+                    windows.append("editor")
+                else:
+                    self.assertEqual(button, "close")
+                    windows.remove("editor")
+            live.ax.perform.side_effect = press
+            roles = dict(strip="AXLayoutItem", comp="AXGroup", eq="AXGroup", open="AXButton",
+                         other="AXButton", threshold="AXSlider")
+            descriptions = dict(comp="Compressor", eq="Channel EQ", threshold="Threshold")
+            live.get.side_effect = lambda e, k: {"AXRole": roles.get(e), "AXDescription": descriptions.get(e),
+                "AXWindows": windows, "AXCloseButton": "close", "AXValue": value}.get(k)
+            if value == "bad":
+                with self.assertRaises(ValueError):
+                    R.Live.read_threshold(live)
+            else:
+                self.assertEqual(R.Live.read_threshold(live), value)
+            self.assertEqual(windows, ["original"])
+
     def test_missing_readers_never_prepare_the_plugin(self):
-        rows = [r for r in R.read_table()["recipes"] if R.missing_reader(r)]
+        self.assertFalse([r for r in R.read_table()["recipes"] if R.missing_reader(r)])
+        rows = [dict(op="plugins.get_param_verified", read="missing_reader")]
         it, results = Mock(), {}
         R.run_rows(it, rows, {}, results)
-        self.assertEqual(results, {"plugins.get_param_verified": "no reader",
-                                   "plugins.set_param_verified": "no reader"})
+        self.assertEqual(results, {"plugins.get_param_verified": "no reader"})
         it.row.assert_not_called()
 
     def test_preservation_is_scoped_to_the_effect(self):

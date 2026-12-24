@@ -576,7 +576,8 @@ actor LogicProServer {
         // Legacy channels
         let midiEngine = MIDIEngine()
         self.coreMIDIChannel = CoreMIDIChannel(engine: midiEngine, portManager: portManager)
-        self.axChannel = AccessibilityChannel()
+        let axChannel = AccessibilityChannel()
+        self.axChannel = axChannel
         self.cgEventChannel = CGEventChannel()
         self.appleScriptChannel = AppleScriptChannel()
 
@@ -600,8 +601,11 @@ actor LogicProServer {
                 }
                 return selected.count == 1 ? selected[0] : nil
             },
-            selectTrack: { track in
-                AXLogicProElements.selectTrackViaAX(at: track)
+            selectTrack: { [axChannel] track in
+                // An MCU probe can need restoration while the Mixer is hidden.
+                // Use the AX channel directly, without routing back through MCU.
+                let result = await axChannel.execute(operation: "track.select", params: ["index": String(track)])
+                return channelResultIsVerified(result)
             },
             // #1020: the same track-header button the Accessibility channel reads for its own
             // mute / solo / arm. `extractButtonState` answers nil for a failed read and for a mixed

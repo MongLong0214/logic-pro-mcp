@@ -9,7 +9,8 @@ import Testing
 struct Issue1906AutomationModeTests {
     private final class Fixture: @unchecked Sendable {
         let b = FakeAXRuntimeBuilder(), app: AXUIElement, mixer: AXUIElement, popUp: AXUIElement, strips: [AXUIElement]
-        var acts = true, cancelled = 0
+        var acts = true, cancelled = 0, directMenu = false
+        var windowOnly = false, systemAlert = false, escapes = 0, focusedPID: pid_t = 4242
 
         init(names: [String] = ["Bass", "Drums"], items: [String] = ["Read", "Touch", "Latch", "Write"]) {
             let b = self.b
@@ -56,7 +57,7 @@ struct Issue1906AutomationModeTests {
                 if action == kAXCancelAction as String { cancelled += 1; b.setChildren(mixer, strips); return true }
                 for strip in 0..<2 where CFEqual(element, b.element(9204 + strip * 10)) {
                     opened = strip
-                    b.setChildren(mixer, strips + [popUp])
+                    if !windowOnly { b.setChildren(mixer, strips + [directMenu ? b.element(9300) : popUp]) }
                     return false   // Logic answers -25204 although its menu is open
                 }
                 if let title = b.attributeValue(element, kAXTitleAttribute as String) as? String, let opened {
@@ -64,13 +65,29 @@ struct Issue1906AutomationModeTests {
                     b.setChildren(mixer, strips)
                 }
                 return true
-            }))
+            }), onScreenWindowList: { [self] in
+                var windows: [[String: Any]] = [[kCGWindowOwnerPID as String: 4242,
+                    kCGWindowNumber as String: 1, kCGWindowLayer as String: 0]]
+                if systemAlert {
+                    windows.insert([kCGWindowOwnerPID as String: 999, kCGWindowNumber as String: 3,
+                                    kCGWindowLayer as String: LogicOnScreenWindows.modalPanelLevel], at: 0)
+                }
+                if windowOnly && opened != nil {
+                    windows.append([kCGWindowOwnerPID as String: 4242, kCGWindowNumber as String: 2,
+                                    kCGWindowLayer as String: LogicOnScreenWindows.popupMenuLevel])
+                }
+                return windows
+            }, focusedApplicationPID: { [self] in focusedPID })
         }
         private var opened: Int?
 
         func set(_ index: Int, _ mode: String) async -> [String: Any] {
             sharedJSONObject(await AccessibilityChannel.setAutomationMode(params: ["index": String(index), "mode": mode], runtime: runtime,
-                                                                   wait: { _, check in check() }).message) ?? [:]
+                escape: { [self] pid in
+                    #expect(pid == 4242)
+                    escapes += 1
+                    opened = nil
+                }, wait: { _, check in check() }).message) ?? [:]
         }
     }
 
@@ -79,6 +96,45 @@ struct Issue1906AutomationModeTests {
         let f = Fixture(), reply = await f.set(1, "touch")
         #expect(reply["state"] as? String == "A" && reply["observed_mode"] as? String == "touch", "\(reply)")
         #expect(f.mode(1) == "터치, 오토메이션이 활성화됨" && f.mode(0) == "읽기, 오토메이션이 활성화됨")
+    }
+
+    @Test(arguments: [true, false])
+    func inaccessiblePopupRequiresKeyboardOwnership(owned: Bool) async {
+        let f = Fixture()
+        f.windowOnly = true
+        if !owned { f.focusedPID = 999 }
+        let reply = await f.set(1, "touch")
+        #expect(reply["state"] as? String == "C")
+        #expect(f.escapes == (owned ? 1 : 0))
+        #expect(reply["popup_menu_state"] as? String == (owned ? "dismissed" : "could_not_be_dismissed"))
+        #expect(reply["popup_menu_remaining_window_count"] as? Int == (owned ? 0 : 1))
+    }
+
+    @Test func aSystemAlertAboveLogicBlocksEvenTargetedEscape() async {
+        let f = Fixture()
+        f.windowOnly = true
+        f.systemAlert = true
+        let reply = await f.set(1, "touch")
+        #expect(f.escapes == 0)
+        #expect(reply["popup_menu_state"] as? String == "could_not_be_dismissed")
+    }
+
+    @Test(arguments: ["mixer.set_send_mode_verified", "mixer.set_output_verified", "mixer.set_input_bus_verified",
+                      "mixer.get_input_bus_verified", "mixer.set_send_output_verified", "plugin.insert_verified"])
+    func popupGuardCoversOtherMixerOpeners(operation: String) {
+        #expect(AccessibilityChannel.PopupWatch.covers(operation))
+    }
+
+    @Test func directMixerMenuIsUsedAndClosed() async {
+        let f = Fixture()
+        f.directMenu = true
+        let reply = await f.set(1, "touch")
+        #expect(reply["state"] as? String == "A")
+        #expect(f.mode(1) == "터치, 오토메이션이 활성화됨")
+        let absent = Fixture(items: ["Read"])
+        absent.directMenu = true
+        _ = await absent.set(1, "touch")
+        #expect(absent.cancelled == 1)
     }
 
     @Test("a mode that is on already opens nothing")
@@ -101,6 +157,11 @@ struct Issue1906AutomationModeTests {
         let f = Fixture(items: ["Read", "Touch"]), reply = await f.set(0, "latch")
         let wrote = try #require(reply["write_attempted"] as? Bool)
         #expect(!wrote, "\(reply)")
+        let closed = reply["popup_ax_absence_observed"] as? Bool
+        do {
+            let held = closed == true
+            #expect(held)
+        }
         #expect(reply["state"] as? String == "C" && f.cancelled == 1, "\(reply)")
     }
 

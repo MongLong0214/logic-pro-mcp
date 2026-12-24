@@ -2288,6 +2288,9 @@ extension AccessibilityChannel {
     ) -> ChannelResult {
         var details = extras
         details["operation"] = "track.sort_verified"
+        if reason == "before_order_unreadable" {
+            details["next_step"] = "Save the project, show hidden tracks and expand stacks. Fit all tracks in view before sorting."
+        }
         details["criterion"] = criterion ?? NSNull()
         details["reason"] = reason
         details["write_attempted"] = false
@@ -2442,18 +2445,46 @@ extension AccessibilityChannel {
     private static func mixerIsReadable(runtime: AXLogicProElements.Runtime) -> Bool {
         guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
               case .found(let mixer) = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime) else { return false }
-        return AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax) != nil
+        guard let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax)?.strips else { return false }
+        guard let rows = ToggleSelection(runtime: runtime) else { return false }
+        // The strip census loads before its selected children. Wait for the same
+        // reciprocal membership selectViaMixerStrip requires, without pressing.
+        let selected = rows.selected.indices.filter { rows.selected[$0] }
+        guard !selected.isEmpty, selected.allSatisfy({ strips.indices.contains($0) }) else { return false }
+        if selected.count == 1 {
+            guard case .observed(let child) = AXMixerStripBinding.selectedChildRead(
+                of: mixer, census: strips, runtime: runtime.ax) else { return false }
+            return CFEqual(child, strips[selected[0]])
+        }
+        guard let children: [AXUIElement] = AXHelpers.getAttribute(
+            mixer, kAXSelectedChildrenAttribute as String, runtime: runtime.ax),
+              children.count == selected.count else { return false }
+        return selected.allSatisfy { index in children.contains { CFEqual($0, strips[index]) } }
     }
 
     /// Borrow the Mixer only for the operation that needs its strips. A button
     /// press we issued owns the inverse even if the strips never finish loading.
     private static func borrowingTrackMixer<Value>(
-        runtime: AXLogicProElements.Runtime, write: () async -> Value
+        runtime: AXLogicProElements.Runtime, matchingSelection: Bool = true, write: () async -> Value
     ) async -> (value: Value?, hidden: Bool?, reason: Any?) {
+        var prior: (mixer: AXUIElement, strips: [AXUIElement])?
+        func ready() -> Bool {
+            if matchingSelection { return mixerIsReadable(runtime: runtime) }
+            // Automation needs the redrawn strip controls. Match the same
+            // live Mixer and ordered strip handles on two successive polls.
+            let surface = AXTrackStackSurface(runtime: runtime)
+            guard let rows = surface.rows(), let fresh = surface.mixerStrips(matching: rows) else {
+                prior = nil
+                return false
+            }
+            defer { prior = fresh }
+            guard let previous = prior, CFEqual(previous.mixer, fresh.mixer) else { return false }
+            return previous.strips.elementsEqual(fresh.strips, by: { CFEqual($0, $1) })
+        }
         if let shown = pressMixerButton(to: true, runtime: runtime) {
             guard shown.pressed else { return (nil, nil, nil) }
             var result: Value?
-            if shown.reached, await waitForEffect(2, { mixerIsReadable(runtime: runtime) }) {
+            if shown.reached, await waitForEffect(2, ready) {
                 result = await write()
             }
             return (result, pressMixerButton(to: false, runtime: runtime)?.reached ?? false, nil)
@@ -2462,7 +2493,8 @@ extension AccessibilityChannel {
         guard shown?["before_visible"] as? Bool == false, shown?["after_visible"] as? Bool == true else {
             return (nil, nil, shown?["navigation_reason"])
         }
-        let result = await write()
+        var result: Value?
+        if await waitForEffect(2, ready) { result = await write() }
         let hidden = channelResultIsVerified(await defaultSetMixerVisibility(params: ["visible": "false"], runtime: runtime))
         return (result, hidden, nil)
     }
@@ -2473,7 +2505,8 @@ extension AccessibilityChannel {
         guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
               case .notFound = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime),
               !AXLogicProElements.dialogPresent(runtime: runtime) else { return await write() }
-        let loan = await borrowingTrackMixer(runtime: runtime, write: write)
+        let loan = await borrowingTrackMixer(runtime: runtime, matchingSelection: operation != "track.set_automation",
+                                             write: write)
         var facts: [String: Any] = [:]
         if let hidden = loan.hidden { facts["mixer_shown_and_hidden_again"] = hidden }
         if let reason = loan.reason { facts["mixer_show_error"] = reason }
@@ -2558,6 +2591,10 @@ extension AccessibilityChannel {
         // Logic 13 moves the selection only through the Mixer. A hidden one is shown for the write and hidden again.
         var mixerHidden: Bool?
         var mixerShowError: Any?
+        if outcome == .mixerRefused("mixer_selected_child_not_at_selected_row"),
+           await waitForEffect(2, { mixerIsReadable(runtime: runtime) }) {
+            outcome = select()
+        }
         if outcome == .mixerRefused("mixer_unavailable") {
             let loan = await borrowingTrackMixer(runtime: runtime) { select() }
             if let selected = loan.value { outcome = selected }
@@ -5716,9 +5753,6 @@ extension AccessibilityChannel {
             "dialog_confirmation_attempted": dialogConfirmationAttempted,
             "verification_source": "track_count_delta"
         ]
-        if expectedTrackType == .drummer {
-            extras["region_note"] = "Logic can create and select a Session Player region on the new track."
-        }
         if let pressRefusal { extras["ax_status"] = pressRefusal }
         // #348: note any pre-create reconciliation (alert acknowledged / stray
         // menu escaped). No-op when nothing was blocking, so the clean create

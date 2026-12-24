@@ -411,7 +411,7 @@ struct Issue1600TrackSelectLogic13Tests {
 
     // The fixture has selection controls, but no arm button, automation group or
     // stack sheet. Even those inner refusals must return the Mixer to its owner.
-    @Test(arguments: ["track.set_arm", "track.stack", "track.set_automation"])
+    @Test(arguments: ["track.set_arm", "track.set_mute", "track.set_solo", "track.stack", "track.set_automation"])
     func hiddenMixerIsBorrowedAndReturnedForTrackWrites(operation: String) async throws {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Stereo Out", nil)], selected: 2)
         f.hideMixerWithRegionInFocus()
@@ -420,19 +420,34 @@ struct Issue1600TrackSelectLogic13Tests {
             logicRuntime: f.runtime, processRuntime: f.processRuntime, canPostEvents: { false })
         let params: [String: String] = switch operation {
         case "track.stack": ["action": "create", "kind": "folder", "indices": "0,1"]
-        case "track.set_arm": ["index": "3", "enabled": "true"]
+        case "track.set_arm", "track.set_mute", "track.set_solo": ["index": "3", "enabled": "true"]
         default: ["index": "2", "mode": "touch"]
         }
         let channel = AccessibilityChannel(runtime: runtime)
-        let result = await AccessibilityChannel.$armingOnly.withValue(operation == "track.set_arm") {
-            await channel.execute(operation: operation, params: params)
-        }
+        let result = await channel.execute(operation: operation, params: params)
         let body = try #require(decodedJSONObject(result.message))
         do {
             let held = body["mixer_shown_and_hidden_again"] as? Bool == true
             #expect(held)
         }
         #expect(f.events.filter { $0 == "mixer_shown" || $0 == "mixer_hidden" } == ["mixer_shown", "mixer_hidden"])
+        #expect(!f.mixerIsShown)
+    }
+
+    @Test func freshlyShownMixerWaitsForItsSelectedChildBeforeTheOnlyWrite() async throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.hideMixerWithRegionInFocus()
+        let mixer = try #require(f.mixer)
+        f.b.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [f.strips[0]])
+        var reads = 0
+        f.onAttributeRead = { [weak f] element, key in
+            guard let f, CFEqual(element, mixer), key == kAXSelectedChildrenAttribute as String else { return }
+            reads += 1
+            if reads == 3 { f.b.setAttribute(mixer, key, [f.strips[2]]) }
+        }
+        let result = await f.publicSelect(1)
+        #expect(channelResultIsVerified(result))
+        #expect(f.events.filter { $0.hasPrefix("mixer_write:") } == ["mixer_write:1"])
         #expect(!f.mixerIsShown)
     }
 

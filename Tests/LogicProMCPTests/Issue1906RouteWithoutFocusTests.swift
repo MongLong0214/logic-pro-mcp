@@ -81,11 +81,13 @@ private func bindingChannel(
     #expect(obj["observed_selected_track"] as? Int == 3)
     #expect(try #require(obj["selection_restored"] as? Bool))
 
-    // Bank untrusted: a further strip write sends nothing.
+    // AX anchored zero and the MCU restore landed on the original track.
+    // Preserve that anchor, but still verify the next press independently.
     let before = await transport.sentBytes.count
     let again = await channel.execute(operation: "track.select", params: ["index": "2"])
     #expect(!again.isSuccess)
-    #expect(await transport.sentBytes.count == before)
+    #expect(decode(again.message)["observed_selected_track"] as? Int == 3)
+    #expect(await transport.sentBytes.count > before)
 }
 
 @Test(arguments: [true, false])
@@ -104,6 +106,27 @@ func onlyRestoredMCUSelectMayContinueToAX(restored: Bool) async {
     }
     let calls = await ax.executedOps
     #expect(calls.count == (restored ? 1 : 0))
+}
+
+@Test func verifiedZeroAnchorResumesStripAddressingWithoutAnExtraPress() async throws {
+    let reader = WriteFollowingAXReadback(originalSelection: 2, stripOffset: 1)
+    let (channel, transport) = bindingChannel(reader)
+    // Strip 1 left the original selection at 2, so there was nothing to restore.
+    let mismatch = await channel.execute(operation: "track.select", params: ["index": "1"])
+    do {
+        let held = decode(mismatch.message)["selection_restored"] as? Bool == true
+        #expect(held)
+    }
+    let before = await transport.sentBytes.count
+    await channel.observeAXBankZero()
+    _ = await channel.execute(operation: "track.select", params: ["index": "1"])
+    #expect(await transport.sentBytes.count == before)
+    let select = try #require(reader.readback.selectTrack)
+    #expect(await select(0))
+    await channel.observeAXBankZero()
+    #expect(await transport.sentBytes.count == before)
+    _ = await channel.execute(operation: "track.select", params: ["index": "1"])
+    #expect(await transport.sentBytes.count > before)
 }
 
 @Test func issue1906MCUSelectConfirmedIsStateA() async throws {

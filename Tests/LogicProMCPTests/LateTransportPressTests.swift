@@ -64,12 +64,12 @@ struct LateTransportPressTests {
         #expect(await channel.presses == 1)
     }
 
-    @Test func recordDisclosesTemporaryArming() async throws {
+    @Test func recordDoesNotInferArmingFromTransportAlone() async throws {
         let channel = LateChannel(before: TransportState(), after: Self.recording, landsAfterReads: 0)
         let (body, isError) = try await Self.send("record", to: channel)
         #expect(!isError)
-        let note = try #require(body["recording_note"] as? String)
-        #expect(note.contains("arm the selected track during recording"))
+        #expect(body["recording_note"] == nil)
+        #expect(body["observed_record_arm"] == nil)
     }
 
     @Test func aStopThatNeverLandsKeepsTheChannelsError() async throws {

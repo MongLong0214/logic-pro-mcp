@@ -124,6 +124,32 @@ struct Issue965RegionStackCoverageTests {
         #expect(enumeration.trackHeadersWithinViewport == 2)
     }
 
+    @Test(arguments: ["track.select", "track.create_audio", "track.create_instrument", "track.create_external_midi",
+                      "track.create_drummer", "plugin.insert_verified", "mixer.get_input_bus_verified",
+                      "mixer.set_send_output_verified", "mixer.set_output_verified", "nav.rename_marker"])
+    func aRegionChangeNeedsTwoObservationsOfTheSameDocument(operation: String) throws {
+        #expect(AccessibilityChannel.ObservedRegions.watches(operation))
+        let f = Fixture(), document = kAXDocumentAttribute as String
+        f.builder.setAttribute(f.window, document, "file:///tmp/Recipes.logicx")
+        f.builder.setAttribute(f.region, kAXSelectedAttribute as String, NSNumber(value: true))
+        let runtime = f.runtime()
+        let before = try #require(AccessibilityChannel.ObservedRegions(runtime: runtime))
+        let message = HonestContract.encodeStateA(extras: ["selected": 2])
+        #expect(before.reportingChange(to: before, in: message) == message)
+        f.builder.setAttribute(f.region, kAXSelectedAttribute as String, NSNumber(value: false))
+        let after = try #require(AccessibilityChannel.ObservedRegions(runtime: runtime))
+        let reply = try #require(sharedJSONObject(before.reportingChange(to: after, in: message)))
+        let change = try #require(reply["observed_region_selection"] as? [String: Any])
+        #expect((change["selected_names_before"] as? [String])?.count == 1)
+        do {
+            let held = (change["selected_names_after"] as? [String])?.isEmpty == true
+            #expect(held)
+        }
+        f.builder.setAttribute(f.window, document, "file:///tmp/Other.logicx")
+        let foreign = try #require(AccessibilityChannel.ObservedRegions(runtime: runtime))
+        #expect(before.reportingChange(to: foreign, in: message) == message)
+    }
+
     @Test func inspectionPutsBackTheSelectedRegionAfterMixerNavigation() throws {
         let f = Fixture()
         f.allowSelectionRestore = true

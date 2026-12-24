@@ -345,26 +345,40 @@ def report_errors(expected, reply, refused):
 
 def effect_view(before, after, effect, reply):
     """Account only for the documented transition. Compare everything else as usual."""
-    if effect == "insert_selects_audio_1":
-        trace = reply.get("select_trace", {})
-        if (trace.get("track_select_verified") is True and trace.get("requested_track") == 0
-                and trace.get("selection_note") == "Selecting the insert track can clear the previous region selection."
-                and len(before["tracks_selected"]) == 1 and before["regions_selected"] == [0]
-                and len(before["regions"]) == 1):
+    evidence = reply.get("observed_region_selection", {})
+    if effect in ("clear_only_region", "insert_selects_audio_1", "selected_session_player_region"):
+        if effect == "insert_selects_audio_1":
+            trace = reply.get("select_trace", {})
+            if (trace.get("track_select_verified") is not True or trace.get("requested_track") != 0
+                    or len(before["tracks_selected"]) != 1):
+                return before
+            if before["regions_selected"] == after["regions_selected"] and not evidence:
+                return dict(before, tracks_selected=[0])
+        def selected_names(view):
+            return [view["regions"][i][0] for i in view["regions_selected"]]
+        if (evidence.get("regions_before") != len(before["regions"])
+                or evidence.get("regions_after") != len(after["regions"])
+                or evidence.get("selected_names_before") != selected_names(before)
+                or evidence.get("selected_names_after") != selected_names(after)):
+            return before
+        if effect == "selected_session_player_region":
+            selected = after["regions_selected"]
+            if len(selected) == 1:
+                i = selected[0]
+                regions = after["regions"]
+                if (after["tracks_selected"] == evidence.get("selected_tracks_after") == [reply.get("observed_track_index")]
+                        and regions[:i] + regions[i + 1:] == before["regions"]
+                        and len(regions) == len(before["regions"]) + 1):
+                    return dict(before, regions=regions, regions_selected=selected)
+        elif (before["regions_selected"] == [0] and len(before["regions"]) == 1
+              and after["regions"] == before["regions"] and after["regions_selected"] == []
+              and evidence.get("selected_tracks_before") == [3] and evidence.get("selected_tracks_after") == []):
+            if effect == "clear_only_region":
+                return dict(before, regions_selected=[])
             return dict(before, tracks_selected=[0], regions_selected=[])
-    if effect == "selected_session_player_region" and reply.get("region_note") == (
-            "Logic can create and select a Session Player region on the new track."):
-        selected = after["regions_selected"]
-        if len(selected) == 1:
-            i = selected[0]
-            regions = after["regions"]
-            if (after["tracks_selected"] == [reply.get("observed_track_index")]
-                    and regions[:i] + regions[i + 1:] == before["regions"]
-                    and len(regions) == len(before["regions"]) + 1):
-                return dict(before, regions=regions, regions_selected=selected)
     if (effect == "arm_selected_track_3" and before["tracks_selected"] == [3]
             and before["tracks"][3].get("armed") == 0 and after["tracks"][3].get("armed") == 1
-            and "arm the selected track during recording" in reply.get("recording_note", "")):
+            and not report_errors({"track": 3, "before": False, "after": True}, reply.get("observed_record_arm"), False)):
         return dict(before, tracks=[dict(t, armed=1) if i == 3 else t for i, t in enumerate(before["tracks"])])
     if (effect == "deselect_only_region" and before["regions_selected"] == [0]
             and len(before["regions"]) == 1 and reply.get("state") == "B"
@@ -395,6 +409,7 @@ class Live:
         self.listener = self.copy = self.typist = None
         self.typing, self.typed = typing, ""
         self.last = {}
+        self.page_hid_mixer = False
         self.owned_mixer = False
         self.created_document = None
         self.pinned_document = None
@@ -437,6 +452,8 @@ class Live:
         if op == "system.refresh_cache" and isinstance(result.get("structuredContent"), dict):
             reply.update(result["structuredContent"])
         refused = bool(result.get("isError")) or reply.get("success") is False
+        if op in ("tracks.record_sequence", "edit.quantize") and not refused:
+            self.sequence_needs_save = True
         self.last[op] = reply
         if reply.get("trace_id") and op not in ("system.get_trace",):
             self.trace = reply["trace_id"], op
@@ -685,6 +702,15 @@ class Live:
         return next((e for e, _ in self.ax.walk(self.window(), 4) if self.get(e, "AXIdentifier") == f"controlBar/{name}Button"), None)
 
     def read_mixer_visible(self):
+        if self.pinned_document:
+            # The inactive project's control-bar toggle follows the front
+            # document. Inspect the pinned window's actual Mixer on both reads.
+            panes = [e for e, _ in self.ax.walk(self.window(), 9)
+                     if self.get(e, "AXRole") == "AXLayoutArea"
+                     and self.L.matches(self.get(e, "AXDescription"), "mixerNamedElement")]
+            if len(panes) > 1:
+                raise RuntimeError("ambiguous Mixer in original project")
+            return bool(panes)
         return bool(self.get(self.pane("mixer"), "AXValue"))
 
     def read_library_visible(self):
@@ -780,7 +806,12 @@ Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
     MIDIObjectGetStringProperty(source, kMIDIPropertyName, &name)
     if let text = name?.takeRetainedValue() as String?, text == "LogicProMCP-MIDI-Internal" || text == "LogicProMCP-MCU-Internal", joined.insert(source).inserted {
       let tag = UnsafeMutablePointer<Int>.allocate(capacity: 1); tag.pointee = text.contains("MCU") ? 1 : 0
-      MIDIPortConnectSource(port, source, tag)
+      if MIDIPortConnectSource(port, source, tag) == noErr {
+        FileHandle.standardError.write(("connected " + text + "\\n").data(using: .utf8)!)
+      } else {
+        joined.remove(source)
+        tag.deallocate()
+      }
     }
   }
 }
@@ -858,6 +889,53 @@ RunLoop.main.run()
             if borrow:
                 self.restore_mixer()
 
+    def read_threshold(self):
+        """Read the native Compressor slider without using either parameter command."""
+        strip, = [e for e in self.ax.children(self.mixer_area()) if self.get(e, "AXRole") == "AXLayoutItem"
+                  and self.strip(e)["name"] == self.names["track0"]]
+        slots = [(g, b) for g in self.ax.children(strip) if self.get(g, "AXRole") == "AXGroup"
+                 for b in self.ax.children(g) if self.get(b, "AXRole") == "AXButton"
+                 and self.L.matches(self.get(b, "AXDescription"), "pluginSlotOpenControl")]
+        # Logic lists insert groups in reverse order in the Korean capture.
+        if sorted(self.get(g, "AXDescription") or "" for g, _ in slots) != ["Channel EQ", "Compressor"]:
+            raise RuntimeError("expected exactly Channel EQ and Compressor on the first audio track")
+        button, = [b for g, b in slots if self.get(g, "AXDescription") == "Compressor"]
+
+        def windows():
+            current = self.get(self.app(), "AXWindows")
+            if not current:
+                raise RuntimeError("cannot read the editor window list")
+            return list(current)
+
+        baseline = windows()
+        editor = None
+        try:
+            self.ax.perform(button, "AXPress")
+            end = time.monotonic() + 5
+            while time.monotonic() < end:
+                opened = [w for w in windows() if w not in baseline]
+                if len(opened) == 1 and not self.get(opened[0], "AXModal") and not self.get(opened[0], "AXDocument"):
+                    editor = opened[0]
+                    sliders = [e for e, _ in self.ax.walk(editor, 12) if self.get(e, "AXRole") == "AXSlider"
+                               and self.get(e, "AXDescription") == "Threshold"]
+                    if len(sliders) == 1:
+                        value = self.get(sliders[0], "AXValue")
+                        if value is not None and 0 <= float(value) <= 100:
+                            return float(value)
+                time.sleep(0.1)
+            raise RuntimeError("no unique native Compressor Threshold slider")
+        finally:
+            if editor is not None and editor in windows():
+                close = self.get(editor, "AXCloseButton")
+                if close is None:
+                    raise RuntimeError("no close button for the opened Compressor")
+                self.ax.perform(close, "AXPress")
+                end = time.monotonic() + 3
+                while editor in windows():
+                    if time.monotonic() >= end:
+                        raise RuntimeError("Compressor editor did not close")
+                    time.sleep(0.1)
+
     def read_strip_names(self):
         return [s["name"] for s in self.strips()]
 
@@ -882,16 +960,26 @@ RunLoop.main.run()
         return bool(match and all(self.route(label.strip()) == {"kind": "bus", "number": number}
                                   for label in match.groups() if label))
 
-    def prepare_bus_input(self):
+    def prepare_bus_input(self, *, send=False):
         # A Mixer-only return has no Arrange header. Use the fixture's first audio track.
         area = self.mixer_area()
         strip, = [e for e in self.ax.children(area) if self.get(e, "AXRole") == "AXLayoutItem"
                   and self.strip(e)["name"] == self.names["track0"]]
-        button, = [k for k in self.ax.children(strip) if self.get(k, "AXRole") == "AXButton"
-                   and self.L.matches(self.get(k, "AXHelp") or "", "inputSlotHelpKeyword")]
+        key = "sendSlotHelpKeyword" if send else "inputSlotHelpKeyword"
+        buttons = [k for k in self.ax.children(strip) if self.get(k, "AXRole") == "AXButton"
+                   and self.L.matches(self.get(k, "AXHelp") or "", key)]
         bus = {"kind": "bus", "number": 5}
-        if self.read_strip(0, "input") == bus:
-            raise RuntimeError("fixture already uses Bus 5")
+        if send:
+            # Build the return with the first empty send, independently of
+            # the server's assignment and track-selection mechanisms.
+            if self.read_strip(0, "sends") or not buttons:
+                raise RuntimeError("expected an unused send on track 0")
+            names = self.read_strip_names()
+            button = buttons[0]
+        else:
+            button, = buttons
+            if self.read_strip(0, "input") == bus:
+                raise RuntimeError("fixture already uses Bus 5")
         self.ax.perform(button, "AXPress")
         menu = None
         try:
@@ -911,7 +999,13 @@ RunLoop.main.run()
         finally:
             if menu is not None and menu in self.ax.children(area):
                 self.ax.perform(menu, "AXCancel")
-        if self.settle("strip0.input", lambda value: value == bus) != bus:
+        if send:
+            expected = [[bus, False]]
+            sends = self.settle("strip0.sends", lambda value: value == expected)
+            after = self.settle("strip_names", lambda value: len(value) == len(names) + 1)
+            if sends != expected or len(added(names, after)) != 1 or added(after, names):
+                raise RuntimeError("Bus 5 send and its new return did not settle")
+        elif self.settle("strip0.input", lambda value: value == bus) != bus:
             raise RuntimeError("Bus 5 input did not settle")
 
     def read_master(self):
@@ -1029,6 +1123,30 @@ RunLoop.main.run()
             node = items[step] if isinstance(step, int) else next(k for k in items if self.L.matches(self.get(k, "AXTitle"), step))
         self.ax.perform(node, "AXPress")
 
+    def popup_windows(self):
+        # Some transient Mixer menus have no reachable AXMenu. They still
+        # block Apple events, so check the window server before any recovery.
+        import Quartz
+        pid = self.L.logic_pid()
+        if not pid:
+            return []
+        level = Quartz.CGWindowLevelForKey(Quartz.kCGPopUpMenuWindowLevelKey)
+        windows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0)
+        if windows is None:
+            raise RuntimeError("cannot read Logic popup windows")
+        return [("popup", pid, int(w[Quartz.kCGWindowNumber])) for w in windows
+                if w.get(Quartz.kCGWindowOwnerPID) == pid and w.get(Quartz.kCGWindowLayer) == level]
+
+    def popup_escape_allowed(self, pid):
+        import Quartz
+        if self.front() != "com.apple.logic10" or self.L.logic_pid() != pid:
+            return False
+        modal = Quartz.CGWindowLevelForKey(Quartz.kCGModalPanelWindowLevelKey)
+        windows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, 0)
+        owner = next((w for w in windows or [] if w.get(Quartz.kCGWindowLayer) in (0, modal)), None)
+        return (owner is not None and owner.get(Quartz.kCGWindowOwnerPID) == pid
+                and owner.get(Quartz.kCGWindowLayer) == 0)
+
     def overlays(self):
         if not self.read_logic_running():
             return []
@@ -1055,10 +1173,10 @@ RunLoop.main.run()
             for item in self.ax.children(bar):
                 if self.get(item, "AXSelected"):
                     menus.extend(e for e in self.ax.children(item) if self.get(e, "AXRole") == "AXMenu")
-        return menus + sheets + dialogs
+        return menus + self.popup_windows() + sheets + dialogs
 
     def dialog_window(self):
-        return next((e for e in self.overlays() if self.get(e, "AXRole") != "AXMenu"), None)
+        return next((e for e in self.overlays() if not isinstance(e, tuple) and self.get(e, "AXRole") != "AXMenu"), None)
 
     def dismiss(self, window):
         if window is None:
@@ -1084,13 +1202,18 @@ RunLoop.main.run()
             if time.monotonic() > end:
                 raise RuntimeError("Logic menu, sheet or dialog still open")
             target = pending[0]
-            if target == previous:
+            if isinstance(target, tuple) and target[0] == "popup":
+                import Quartz
+                if self.popup_escape_allowed(target[1]) and self.popup_windows()[:1] == [target]:
+                    for down in (True, False):
+                        Quartz.CGEventPostToPid(target[1], Quartz.CGEventCreateKeyboardEvent(None, 53, down))
+            elif target == previous:
                 # AXPress/AXCancel can report success while leaving the UI up.
                 self.ax.perform(target, "AXCancel")
                 if target in self.overlays() and self.front() == "com.apple.logic10":
                     import Quartz
                     pid = self.L.logic_pid()
-                    if pid and self.overlays()[:1] == [target]:
+                    if pid and self.popup_escape_allowed(pid) and self.overlays()[:1] == [target]:
                         for down in (True, False):
                             Quartz.CGEventPostToPid(pid, Quartz.CGEventCreateKeyboardEvent(None, 53, down))
             else:
@@ -1098,6 +1221,7 @@ RunLoop.main.run()
             previous = target
             time.sleep(0.2)
         self.restore_mixer()
+        self.restore_rail()
         if getattr(self, "original_zoom", None) is not None:
             self.vertical_zoom(self.original_zoom)
             self.original_zoom = None
@@ -1229,10 +1353,54 @@ RunLoop.main.run()
         if self.snapshot()["regions_selected"] != selected["regions_selected"]:
             raise RuntimeError("selection lost fitting the timeline")
 
+    def save_rail(self, *, force=False):
+        # The clean, saved track order is the independent end witness when
+        # Logic omits the Hide control. Only the disposable project may be saved.
+        close = self.get(self.window(), "AXCloseButton")
+        if close is None:
+            raise RuntimeError("missing project edit indicator")
+        # A newly imported sequence can precede the window's edited mark.
+        # Require an actual save receipt for the write even on a clean-looking window.
+        if not force and not getattr(self, "sequence_needs_save", False) and self.get(close, "AXEdited") == False:
+            return
+        reply, refused = self.call("project.save", {"path": str(self.copy)})
+        if (refused or reply.get("verified") is not True or reply.get("document_path") != str(self.copy)
+                or reply.get("unsaved_changes") is not False or reply.get("verify_source") != "file_mtime"
+                or self.get(self.get(self.window(), "AXCloseButton"), "AXEdited") != False):
+            raise RuntimeError("could not establish a clean saved track order")
+        self.sequence_needs_save = False
+
+    def fit_rail(self):
+        # In the saved layout the Mixer leaves room for only part of the rail.
+        if self.read_mixer_visible():
+            self.page_hid_mixer = True
+            self.ax.perform(self.pane("mixer"), "AXPress")
+            if self.settle("mixer_visible", lambda x: not x):
+                raise RuntimeError("cannot make room for the whole track list")
+        self.vertical_zoom(0.0)
+
+    def restore_rail(self):
+        if self.page_hid_mixer:
+            if not self.read_mixer_visible():
+                self.ax.perform(self.pane("mixer"), "AXPress")
+                if not self.settle("mixer_visible", bool):
+                    raise RuntimeError("Mixer did not return after reading the track list")
+            self.page_hid_mixer = False
+
     def notes(self, index):
-        """The notes of a track in the MIDI file Logic itself writes, read here byte for byte."""
+        """An independent export may need space even when the row itself does not."""
+        borrowed = not self.page_hid_mixer
+        try:
+            self.fit_rail()
+            return self.export_notes(index)
+        finally:
+            if borrowed:
+                self.restore_rail()
+
+    def export_notes(self, index):
         self.exports = getattr(self, "exports", 0) + 1
         self.fit_notes()
+        self.save_rail()
         inventory, refused = self.call("project.get_regions")
         if not refused and inventory.get("complete") is True and all(
                 r["trackIndex"] >= 0 and r["trackIndex"] != index for r in inventory["regions"]):
@@ -1309,6 +1477,8 @@ RunLoop.main.run()
                 self.by_menu(step["menu"])
             elif "close" in step:
                 self.close_own()
+            elif step.get("send_bus") == 5:
+                self.prepare_bus_input(send=True)
             elif step.get("input_bus") == 5:
                 self.prepare_bus_input()
             elif "mute" in step:
@@ -1406,6 +1576,7 @@ RunLoop.main.run()
             self.close_own()
         self.copy.rename(self.out / f"failed-{time.monotonic_ns()}.logicx")
         shutil.copytree(self.fixture, self.copy)
+        self.page_hid_mixer = self.sequence_needs_save = False
         self.held, self.owned_mixer = None, False
         subprocess.run(["open", "-b", "com.apple.logic10", str(self.copy)], check=True, timeout=30)
         self.bring("com.apple.logic10")
@@ -1425,8 +1596,23 @@ RunLoop.main.run()
                 raise RuntimeError("unreadable initial vertical zoom")
             self.vertical_zoom(0.0)
         start_view, what = self.whole(), r["read"]
+        # Any packet row can be first after a restart. The virtual source is lazy.
+        if what == "midi_in":
+            connected = "connected LogicProMCP-MIDI-Internal"
+            log = self.out / "listen.log"
+            if connected not in log.read_text().splitlines():
+                self.steps(states["midi_port"], states)
+                deadline = time.monotonic() + 5
+                while connected not in log.read_text().splitlines():
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError("MIDI listener did not connect to the server source")
+                    time.sleep(0.05)
         clean = self.read(r["clean"]) if "clean" in r else None
         self.steps([{"use": r["state"]}] if "state" in r else [], states)
+        if r["op"] in ("midi.export_track_midi", "midi.read_track_notes", "midi.read_selected_region_events", "tracks.sort_verified"):
+            self.fit_rail()
+            self.fit_notes()
+            self.save_rail(force=r["op"] == "tracks.sort_verified")
         if "$marker_new" in json.dumps(r):
             self.names["marker_new"] = self.last["navigate.create_marker"]["observed_marker_id"]
         if r["op"] == "project.export_resume":
@@ -1469,10 +1655,19 @@ RunLoop.main.run()
         else:
             self.steps(r["undo"], states)
             back = not r["undo"] or r.get("inverse") is False or self.settle(what, lambda x: x == before) == before
-        if back and r.get("effect") == "insert_selects_audio_1" and expected_view != view and observed == expected_view:
-            if self.read_tracks_selected() != view["tracks_selected"]:
-                self.steps([{"call": "tracks.select", "params": {"index": view["tracks_selected"][0]}}], states)
-            self.restore_selection(view)
+        if back and not wrong:
+            # Logic's Undo of an inline rename can select its track. The
+            # operation itself already had to preserve selection above.
+            if ((r["op"] == "edit.rename_region" and (self.read_tracks_selected() != view["tracks_selected"]
+                                                      or self.whole()["regions_selected"] != view["regions_selected"]))
+                    or (r.get("effect") == "insert_selects_audio_1" and expected_view != view)):
+                if self.read_tracks() != [t["name"] for t in view["tracks"]] or len(view["tracks_selected"]) != 1:
+                    raise RuntimeError("cannot restore the original track safely")
+                if self.read_tracks_selected() != view["tracks_selected"]:
+                    self.steps([{"call": "tracks.select", "params": {"index": view["tracks_selected"][0]}}], states)
+                self.restore_selection(view)
+            elif r.get("effect") == "clear_only_region" and expected_view != view:
+                self.restore_selection(view)
         lost = [] if back else ["not undone"]
         restored = self.whole()
         for key in ("tracks_selected", "regions_selected"):
@@ -1502,7 +1697,7 @@ RunLoop.main.run()
             self.restore_selection(prior)
             if self.whole() != prior:
                 return wrong, ["refusal selection not restored"], before, after
-        if "clean" in r and not self.edit_undo(r["clean"], clean):
+        if "clean" in r and not self.edit_undo(r["clean"], clean, limit=8 if r.get("state") == "sequence" else 4):
             lost.append("preparation not undone")
         end_view = self.whole()
         # Setup itself can select a different track or region. Compare selection around

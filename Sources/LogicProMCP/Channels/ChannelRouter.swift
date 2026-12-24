@@ -492,6 +492,10 @@ actor ChannelRouter {
             "chain": chain.map(\.rawValue).joined(separator: ","),
         ])
 
+        // Bracket the entire Select chain, including any compensated MCU probe.
+        let observesSelection = AccessibilityChannel.ObservedRegions.watches(operation)
+        let observer = observesSelection ? channels[.accessibility] as? AccessibilityChannel : nil
+        let initialRegions = await observer?.observedRegions()
         var lastError: String = "No channels available"
         // The FIRST typed refusal the router walked past, kept so a later channel's answer can
         // carry it. A preferred channel often knows exactly why it declined — `track.set_arm`'s
@@ -649,14 +653,21 @@ actor ChannelRouter {
             completedAttributes.merge(Self.frontmostTraceAttributes(from: result.message)) { _, new in new }
             await OperationTraceContext.record(.channelCompleted, attributes: completedAttributes)
             switch result {
-            case .success(let message):
+            case .success(var message):
+                if let initialRegions, let after = await observer?.observedRegions() {
+                    message = initialRegions.reportingChange(to: after, in: message)
+                }
                 Log.debug("\(operation) succeeded via \(channelID.rawValue)", subsystem: "router")
                 // ADDITIVE ONLY. The state, the verified flag and every field the answering channel
                 // wrote stay exactly as they were; this appends what the SKIPPED channel said so the
                 // caller can see the precondition it named. `addExtras` leaves State C envelopes
                 // untouched of its own accord, so a refusal is never decorated with another
                 // channel's story.
-                guard let walkedPastRefusal else { return result }
+                if channelID == .accessibility, operation == "track.select", params["index"] == "0",
+                   channelResultIsVerified(result), let mcu = channels[.mcu] as? MCUChannel {
+                    await mcu.observeAXBankZero()
+                }
+                guard let walkedPastRefusal else { return .success(message) }
                 return .success(HonestContract.addExtras([
                     "fallback_from_channel": walkedPastRefusal.channel,
                     "fallback_from_error": walkedPastRefusal.error,
