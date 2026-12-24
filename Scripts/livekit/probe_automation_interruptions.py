@@ -88,11 +88,13 @@ def interrupt(host, pid, case):
         seen = popup_ids(pid)
         ever_seen |= bool(seen)
         elapsed = time.monotonic() - start
-        trigger = elapsed >= delay if delay is not None else bool(seen)
+        # The menu goes when its item is pressed: a cancel sent then comes after the change.
+        trigger = (elapsed >= delay if delay is not None
+                   else ever_seen and not seen if case == "cancel_after" else bool(seen))
         if trigger or elapsed >= 6 or server.poll() is not None:
             break
         time.sleep(0.004)
-    witnessed = len(seen) == 1
+    witnessed = ever_seen and not seen if case == "cancel_after" else len(seen) == 1
     fired = False
     if case.startswith("cancel") and (delay is not None or witnessed):
         host.notify("notifications/cancelled", {"requestId": request, "reason": "automation popup probe"})
@@ -250,12 +252,14 @@ def run_case(binary, folder, case):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path)
+    parser.add_argument("--case", action="append", help="only these cases, in this order")
     args = parser.parse_args()
     binary = args.binary.resolve(strict=True)
     out = Path(tempfile.mkdtemp(prefix="automation-interruptions-")).resolve()
     emit(records=str(out))
     results = {}
-    cases = ["cancel_before"] + ["cancel_open"] * 10 + ["cancel_300ms", "disconnect", "deadline"]
+    cases = args.case or (["cancel_before"] + ["cancel_open"] * 10
+                          + ["cancel_after"] * 3 + ["cancel_300ms", "disconnect", "deadline"])
     for n, case in enumerate(cases):
         key = f"{n:02d}-{case}"
         try:
@@ -265,9 +269,12 @@ def main():
             results[key] = None
     wins = [k for k, order in results.items() if "-cancel_" in k and order == "before_change"]
     open_wins = sum(k.endswith("-cancel_open") for k in wins)
+    late = sum(order == "after_change" for order in results.values())
     emit(results=results, cancels_before_change=len(wins), open_cancels_before_change=open_wins,
-         cancel_open="proved" if open_wins else "not proved")
-    return 0 if all(results.values()) and open_wins else 1
+         cancel_open="proved" if open_wins else "not proved", cancels_after_change=late,
+         cancel_after="proved" if late else "not proved")
+    wanted = (open_wins or "cancel_open" not in cases) and (late or "cancel_after" not in cases)
+    return 0 if all(results.values()) and wanted else 1
 
 
 if __name__ == "__main__":
