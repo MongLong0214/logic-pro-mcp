@@ -75,10 +75,17 @@ enum SelectedRegionEventListReader {
         }
     }
 
+    enum SelectionEvidence: String, Sendable {
+        case headers = "The Arrange track headers could not be read."
+        case stackState = "Check the track stack disclosures. Their expanded state could not be read."
+        case regionDetails = "Logic did not expose the details needed to identify every Arrange region."
+    }
+
     enum Refusal: Error, Equatable, Sendable {
         case selectionUnreadable
         case selectionScopeIncomplete
         case selectionGap(SavedTrackRail.Gap)
+        case selectionEvidence(SelectionEvidence)
         /// The whole arrangement was read, and no region in it reads as selected. Only a COMPLETE,
         /// readable scope with zero selected regions says this; an unreadable or partial read
         /// never does.
@@ -307,7 +314,7 @@ enum SelectedRegionEventListReader {
         switch reportedError {
         case Refusal.selectionUnreadable:
             reason = "selection_unreadable"
-        case Refusal.selectionScopeIncomplete, Refusal.selectionGap:
+        case Refusal.selectionScopeIncomplete, Refusal.selectionGap, Refusal.selectionEvidence:
             reason = "selection_scope_incomplete"
         case Refusal.noRegionSelected:
             reason = "no_region_selected"
@@ -353,9 +360,25 @@ enum SelectedRegionEventListReader {
             "visible_rows_after_read": (attemptFailure?.visibleRowsAfterRead ?? .unknown).rawValue,
         ]
         switch reportedError {
+        case Refusal.selectionEvidence(let evidence): response["next_step"] = evidence.rawValue
+        case Refusal.selectionGap(.timeline):
+            response["selection_gap"] = "no_selected_item_on_scrollable_timeline"
+            response["next_step"] = "No selected Arrange region was observed. Select the MIDI region itself, or fit the timeline horizontally to verify an empty selection."
         case Refusal.selectionGap(let gap): response["next_step"] = gap.rawValue
         case Refusal.selectionScopeIncomplete: response["next_step"] = "Check that all track lanes and region selections are readable."
-        case Refusal.noRegionSelected, Refusal.selectedRegionCount: response["next_step"] = "Select one MIDI region."
+        case Refusal.noRegionSelected:
+            response["next_step"] = "No region is selected. Select one MIDI region in Arrange."
+        case Refusal.selectedRegionCount(let count):
+            response["selected_count"] = count
+            response["next_step"] = "\(count) regions are selected. Keep only one MIDI region selected."
+        case Refusal.regionBindingUnavailable:
+            response["next_step"] = "Check the selected MIDI region and its owning track in Arrange."
+        case Refusal.selectionUnreadable:
+            response["next_step"] = "Check that the Arrange lane selections and region flags agree."
+        case Refusal.eventListTabNotSelected:
+            response["next_step"] = "Open the Event List tab for the selected MIDI region."
+        case Refusal.eventListAtRegionLevel:
+            response["next_step"] = "Enter the selected MIDI region in the Event List to show its events."
         default: break
         }
         return HonestContract.jsonString(response)

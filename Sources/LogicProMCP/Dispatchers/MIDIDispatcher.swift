@@ -274,14 +274,12 @@ struct MIDIDispatcher: OperationTraceDispatching {
                 return toolTextResult(SelectedRegionEventListReader.responseJSON(read))
             } catch {
                 let refusal = SelectedRegionEventListReader.refusalJSON(error)
-                guard var body = decodedJSONObject(refusal) else { return toolTextResult(refusal, isError: true) }
-                switch body["reason"] as? String {
-                case "selection_scope_incomplete":
-                    body["next_step"] = "Save the project, show hidden tracks and expand stacks. Fit all tracks and the whole timeline in view, then select exactly one MIDI region."
-                case "selected_region_binding_unavailable":
-                    body["next_step"] = "Select one MIDI region with a unique name in the project. Open the Event tab in List Editors for that region. The Event List path alone cannot distinguish two regions with the same name."
-                default: return toolTextResult(refusal, isError: true)
+                // Every other refusal already names what is missing.
+                guard var body = decodedJSONObject(refusal), body["next_step"] == nil,
+                      body["reason"] as? String == "selected_region_binding_unavailable" else {
+                    return toolTextResult(refusal, isError: true)
                 }
+                body["next_step"] = "Select one MIDI region with a unique name in the project. Open the Event tab in List Editors for that region. The Event List path alone cannot distinguish two regions with the same name."
                 return toolTextResult(HonestContract.jsonString(body), isError: true)
             }
 

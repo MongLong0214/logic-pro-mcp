@@ -110,14 +110,14 @@ func midiTrackCommandsRejectMalformedRequestsBeforeTheProvider(fault: String) as
     }
 }
 
-@Test func incompleteSelectedRegionScopeExplainsTheSavedPageRequirement() async throws {
+@Test func incompleteSelectedRegionScopePreservesTheSpecificGap() async throws {
     let result = await MIDIDispatcher.handle(command: "read_selected_region_events", params: [:],
         router: ChannelRouter(), cache: StateCache(), selectedRegionEventRead: {
-            throw SelectedRegionEventListReader.Refusal.selectionScopeIncomplete
+            throw SelectedRegionEventListReader.Refusal.selectionGap(.closedStack)
         })
     let body = try #require(sharedJSONObject(sharedToolText(result)))
     let step = try #require(body["next_step"] as? String)
-    #expect(step.contains("Save the project") && step.contains("all tracks"))
+    #expect(step == SavedTrackRail.Gap.closedStack.rawValue)
     #expect(body["reason"] as? String == "selection_scope_incomplete")
     do {
         let held = result.isError == true

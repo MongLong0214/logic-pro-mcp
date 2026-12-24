@@ -839,8 +839,8 @@ import Testing
         #expect(b.setCalls.isEmpty)
     }
 
-    @Test func offscreenUnselectedRegionPreservesIncompleteScope() throws {
-        let f = try Self.arrangeFixture(hollow: true)
+    @Test func offscreenUnselectedRegionDoesNotBlockSelectedItem() throws {
+        let f = try Self.arrangeFixture()
         let b = f.builder
         let item = b.element(5020)
         b.setNamedContainer(item, role: kAXLayoutItemRole, description: "Other",
@@ -849,9 +849,9 @@ import Testing
         b.setAttribute(item, kAXSelectedAttribute as String, false)
         b.setChildren(b.element(5003), [b.element(5004), item])
         let runtime = b.makeLogicRuntime(appElement: f.app)
-        #expect(throws: SelectedRegionEventListReader.Refusal.selectionScopeIncomplete) {
-            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
-        }
+        let read = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        #expect(read.selectedRegionObservation.name == "Region 1")
+        #expect(read.rawRows.count == 2)
         #expect(b.setCalls.isEmpty)
     }
 
@@ -1835,6 +1835,19 @@ import Testing
         }
     }
 
+    @Test func sameNameInAnotherLaneDoesNotHideTheSelectedItemOrProveEventOwnership() throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        let other = Self.addSecondLane(f)
+        b.setAttribute(other.region, "AXDescription", "Region 1")
+        let result = try SelectedRegionEventListReader.readProduction(runtime: b.makeLogicRuntime(appElement: f.app))
+        #expect(result.selectedRegionObservation.trackIndex == 0)
+        #expect(result.rawRows.count == 2)
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+        #expect(body["region_ref"] == nil)
+        #expect(b.setCalls.isEmpty)
+    }
+
     @Test func savedRailStillRequiresCompleteSelectionAndTimeline() throws {
         let f = try Self.arrangeFixture()
         let b = f.builder, runtime = b.makeLogicRuntime(appElement: f.app)
@@ -1862,8 +1875,10 @@ import Testing
         b.setAttribute(path, kAXValueAttribute as String, "Region 2")
         b.setAttribute(b.element(5042), kAXSelectedAttribute as String, true)
         b.setAttribute(b.element(5041), kAXSelectedChildrenAttribute as String, [b.element(5042)])
+        b.setAttribute(b.element(5014), kAXEnabledAttribute as String, true)
         let selected = try SelectedRegionEventListReader.readProduction(runtime: runtime)
         #expect(selected.selectedRegionObservation.trackIndex == 1)
+        b.setAttribute(b.element(5014), kAXEnabledAttribute as String, false)
         let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(selected)))
         do {
             let held = body["event_list_owner_proven"] as? Bool == true
