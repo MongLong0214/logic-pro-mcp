@@ -135,6 +135,44 @@ struct PatchBrowserTests {
         #expect(logic.shown == !hasButton)
     }
 
+    /// Logic does not give the focus back to the track contents. Then it goes to the Tracks area around them, never
+    /// stays in the Browser, and the answer says that this is not the place where it was.
+    @Test("Listing with the focus in the track contents returns it to the Tracks area and says so")
+    func listLibraryFromTheTrackContents() async throws {
+        let logic = Logic(), b = logic.b
+        let bar = b.element(40), group = b.element(41), box = b.element(42), area = b.element(60), content = b.element(61)
+        b.setRole(bar, kAXToolbarRole); b.setAttribute(bar, kAXDescriptionAttribute, "컨트롤 막대"); b.setChildren(bar, [group])
+        b.setRole(group, kAXGroupRole); b.setChildren(group, [box])
+        b.setRole(box, kAXCheckBoxRole); b.setAttribute(box, kAXIdentifierAttribute, "controlBar/libraryButton")
+        b.setAttribute(box, kAXDescriptionAttribute, "라이브러리"); b.setAttribute(box, kAXValueAttribute, 0)
+        b.setRole(area, kAXGroupRole); b.setAttribute(area, kAXDescriptionAttribute, "트랙"); b.setChildren(area, [content])
+        b.setRole(content, kAXGroupRole); b.setAttribute(content, kAXDescriptionAttribute, "트랙 콘텐츠")
+        b.setAttribute(content, kAXParentAttribute, area); b.setAttribute(area, kAXParentAttribute, logic.window); b.setChildren(content, [])
+        b.setChildren(logic.window, [bar, logic.rail, area])
+        b.setAttribute(logic.app, kAXFocusedWindowAttribute, logic.window)
+        b.setAttribute(logic.app, kAXFocusedUIElementAttribute, content)
+        let runtime = b.makeLogicRuntime(appElement: logic.app, setAttributeHandler: { element, attribute, _ in
+            if attribute == kAXFocusedAttribute as String, element == area { b.setAttribute(logic.app, kAXFocusedUIElementAttribute, area) }
+            return true // Logic accepts the write to the contents and ignores it.
+        }, performActionHandler: { element, action in
+            if action == kAXPressAction as String, element == box {
+                logic.shown.toggle()
+                b.setAttribute(box, kAXValueAttribute, logic.shown ? 1 : 0)
+                b.setChildren(logic.window, logic.shown ? [bar, logic.rail, area, logic.panel] : [bar, logic.rail, area])
+                if logic.shown { b.setAttribute(logic.app, kAXFocusedUIElementAttribute, logic.table) }
+            }
+            return true
+        })
+        let result = await AccessibilityChannel.listLibrary(runtime: runtime)
+        try #require(result.isSuccess)
+        let object = try #require(sharedJSONObject(result.message))
+        let restored = try #require(object["focus_restored"] as? Bool)
+        #expect(!restored)
+        #expect(object["focus_returned_to"] as? String == "tracks_area")
+        #expect(AXHelpers.getAttribute(logic.app, kAXFocusedUIElementAttribute, runtime: runtime.ax) == area)
+        #expect(!logic.shown)
+    }
+
     @Test("A long patch table gives its first rows and says how many there are")
     func listLibraryOfThousands() async throws {
         let logic = Logic()

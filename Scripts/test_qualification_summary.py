@@ -51,7 +51,8 @@ class QualificationSummaryTests(unittest.TestCase):
 
     def test_only_observed_operations_and_separate_test_lanes(self):
         summary = self.build()
-        self.assertIn("tracks.mute", summary["exercised"])
+        for op in ("tracks.mute", "tracks.select", "edit.redo", "tracks.list_library"):
+            self.assertIn(op, summary["exercised"])
         self.assertEqual(set(summary["not_qualified"]), self.gate.keys() - set(summary["exercised"]))
         self.assertEqual(set(summary["tests_passed"]), {"release", "debug", "host-tests"})
         self.assertNotIn("operator", json.dumps(summary["tests_passed"]))

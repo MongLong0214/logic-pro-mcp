@@ -1135,6 +1135,7 @@ enum AXHelpers {
             permittingRead: permittingRead,
             observingRole: observingRole,
             observingChildren: observingChildren,
+            leafRoles: leafRoles,
             visited: &visited,
             into: &hits
         ) {
@@ -1182,6 +1183,7 @@ enum AXHelpers {
         permittingRead: () -> Bool,
         observingRole: (AXUIElement, String?) -> Void,
         observingChildren: (AXUIElement, [AXUIElement]) -> Void,
+        leafRoles: Set<String>,
         visited: inout ElementIdentitySet?,
         into results: inout [AXUIElement]
     ) -> Result<Void, AXStatusError> {
@@ -1209,6 +1211,7 @@ enum AXHelpers {
         for child in children {
             guard permittingRead() else { return .failure(AXStatusError(raw: AXError.cannotComplete.rawValue)) }
             if visited?.insert(child) == false { continue }
+            var childRole: String?
             switch descendantMatchesResult(
                 child,
                 role: role,
@@ -1217,7 +1220,11 @@ enum AXHelpers {
                 runtime: runtime,
                 requiresCompleteTraversal: requiresCompleteTraversal,
                 permittingRead: permittingRead,
-                observingRole: observingRole
+                readRoleForPruning: !leafRoles.isEmpty,
+                observingRole: { element, value in
+                    childRole = value
+                    observingRole(element, value)
+                }
             ) {
             case .success(true):
                 results.append(child)
@@ -1226,6 +1233,7 @@ enum AXHelpers {
             case let .failure(error):
                 return .failure(error)
             }
+            if let childRole, leafRoles.contains(childRole) { continue }
             switch collectMatchingResult(
                 of: child,
                 role: role,
@@ -1237,6 +1245,7 @@ enum AXHelpers {
                 permittingRead: permittingRead,
                 observingRole: observingRole,
                 observingChildren: observingChildren,
+                leafRoles: leafRoles,
                 visited: &visited,
                 into: &results
             ) {
@@ -1257,6 +1266,7 @@ enum AXHelpers {
         runtime: Runtime,
         requiresCompleteTraversal: Bool,
         permittingRead: () -> Bool,
+        readRoleForPruning: Bool,
         observingRole: (AXUIElement, String?) -> Void
     ) -> Result<Bool, AXStatusError> {
         for (attribute, expected) in [
@@ -1264,7 +1274,8 @@ enum AXHelpers {
             (kAXTitleAttribute as String, title),
             (kAXIdentifierAttribute as String, identifier),
         ] {
-            guard let expected else { continue }
+            // An identifier-only census may still need the role before entering a subtree.
+            guard expected != nil || (readRoleForPruning && attribute == kAXRoleAttribute as String) else { continue }
             guard permittingRead() else { return .failure(AXStatusError(raw: AXError.cannotComplete.rawValue)) }
             let value: String?
             switch stringAttributeResult(element, attribute, runtime: runtime) {
@@ -1276,7 +1287,7 @@ enum AXHelpers {
                 return .failure(error)
             }
             if requiresCompleteTraversal && value == nil { return .failure(.malformedAttribute) }
-            guard value == expected else { return .success(false) }
+            if let expected, value != expected { return .success(false) }
         }
         return .success(true)
     }

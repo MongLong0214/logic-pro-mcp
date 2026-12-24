@@ -2006,11 +2006,9 @@ enum SemanticOracleTable {
     static let tracksListLibrary = OperationOracle(
         custom: .tracksListLibrary,
         reason: """
-            LibraryAccessor.Inventory has no constant-valued field — all four \
-            keys are environment-dependent — so no declarative VALUE constraint \
-            exists. The load-bearing check is exact semantic equality with the \
-            separately acquired visible Library-panel snapshot, including the \
-            selected category and deepest selected preset when those columns exist.
+            Compare the independently observed inventory exactly, including the \
+            ordered Browser page and its truncation counts on Logic 13, or the \
+            selected category and deepest selected preset in the column view.
             """,
         independentReadbackDeferral: QualificationDeferral(
             code: .semanticValidatorUnavailable,
@@ -2024,6 +2022,18 @@ enum SemanticOracleTable {
                   snapshot.presetsByCategory.keys.allSatisfy({ !$0.isEmpty }),
                   snapshot.presetsByCategory.values.flatMap({ $0 }).allSatisfy({ !$0.isEmpty })
             else { return false }
+            if snapshot.categories == ["Browser"], snapshot.currentCategory == nil {
+                guard let names = snapshot.presetsByCategory["Browser"],
+                      snapshot.currentPreset == nil, snapshot.presetsByCategory.count == 1,
+                      !names.isEmpty, names.count <= 200,
+                      names.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
+                      snapshot.names_read == nil || snapshot.names_read == names.count else { return false }
+                if snapshot.complete == false {
+                    return (snapshot.rows_shown ?? 0) > names.count
+                }
+                return snapshot.rows_shown == nil || snapshot.rows_shown == names.count
+            }
+            guard snapshot.complete == nil, snapshot.rows_shown == nil, snapshot.names_read == nil else { return false }
             guard let currentCategory = snapshot.currentCategory else {
                 return snapshot.presetsByCategory.isEmpty && snapshot.currentPreset == nil
             }

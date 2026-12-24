@@ -7,7 +7,7 @@ struct NavigateDispatcher: OperationTraceDispatching {
 
     static let tool = Tool(
         name: "logic_navigate",
-        description: "Navigation and markers in Logic Pro. Commands: goto_bar, goto_marker, capture_markers, create_marker, delete_marker, rename_marker, zoom_to_fit, set_zoom, toggle_view. BREAKING since v3.3.0: delete_marker / rename_marker require explicit `index` (Int ≥ 0) — pre-v3.3.0 missing `index` defaulted to 0 and silently mutated marker 0; rename_marker also rejects empty `name`. Params: goto_bar -> { bar: Int }; goto_marker -> { index: Int } or { name: String } (both use Logic's Go To Position dialog, which brings Logic to the front; an automatic name such as \"Marker 3\" is Logic's number for the third marker in order, not a fixed marker); capture_markers -> {} (explicit opt-in capture that may temporarily open Marker List; State A requires capture and UI-restoration readback); create_marker -> { name?: String } (at the bar nearest to the playhead; refused with marker_already_exists when that bar has one); rename_marker -> { index: Int (required, ≥ 0), name: String (required, non-empty) } (independent readback required for State A). Naming a marker needs stopped transport, no open Marker Text window, and a marker no other can be mistaken for: two markers of one name, or two that still have Logic's automatic names, cannot be told apart, and the request is refused with nothing written (create_marker then makes no marker; without a name it does). It may move the playhead to the marker and back; delete_marker -> { index: Int (required, ≥ 0) }; set_zoom -> { level: String, axis?: String } (in|out|fit|1..10; axis defaults to horizontal; vertical changes track height and does not support fit); toggle_view -> { view: String, visible?: Bool } (mixer|piano_roll|score|step_editor|library|inspector|automation). visible is Mixer-only and requests its observed final visibility; omitted visible preserves the legacy blind toggle.",
+        description: "Navigation and markers in Logic Pro. Commands: goto_bar, goto_marker, capture_markers, create_marker, delete_marker, rename_marker, zoom_to_fit, set_zoom, toggle_view. BREAKING since v3.3.0: delete_marker / rename_marker require explicit `index` (Int ≥ 0) — pre-v3.3.0 missing `index` defaulted to 0 and silently mutated marker 0; rename_marker also rejects empty `name`. Params: goto_bar -> { bar: Int }; goto_marker -> { index: Int } or { name: String } (both use Logic's Go To Position dialog, which brings Logic to the front; an automatic name such as \"Marker 3\" is Logic's number for the third marker in order, not a fixed marker); capture_markers -> {} (explicit opt-in capture that may temporarily open Marker List; State A requires capture and UI-restoration readback); create_marker -> { name?: String } (at the bar nearest to the playhead; refused with marker_already_exists when that bar has one); rename_marker -> { index: Int (required, ≥ 0), name: String (required, non-empty) } (independent readback required for State A). Naming a marker needs stopped transport, no open Marker Text window, and a marker no other can be mistaken for: two markers of one name, or two that still have Logic's automatic names, cannot be told apart, and the request is refused with nothing written (create_marker then makes no marker; without a name it does). It may move the playhead to the marker and back; delete_marker -> { index: Int (required, ≥ 0) }; set_zoom -> { level: String, axis?: String } (in|out|fit|1..10; axis defaults to horizontal; vertical changes track height and does not support fit); toggle_view -> { view: String, visible?: Bool } (mixer|piano_roll|score|step_editor|library|inspector|automation). For Mixer and Library, visible requests the final visibility. Omit it to toggle.",
         inputSchema: commandParamsToolSchema(commandDescription: "Navigation command to execute")
     )
 
@@ -360,15 +360,17 @@ struct NavigateDispatcher: OperationTraceDispatching {
             }
             let view = stringParam(params, "view", default: "mixer")
             if params["visible"] != nil {
-                guard view == "mixer" else {
-                    return toolInvalidParamsResult("visible is supported only for the Mixer view")
+                guard view == "mixer" || view == "library" else {
+                    return toolInvalidParamsResult("visible requires the Mixer or Library view")
                 }
                 guard case .value(let visible) = strictBoolParam(params, "visible") else {
                     return toolInvalidParamsResult("visible must be a JSON boolean")
                 }
                 let traceID = await startTraceIfEnabled(command: command)
                 let result = await withWriteBoundaryArmed(traceID) {
-                    await router.route(operation: "view.set_mixer_visibility", params: ["visible": String(visible)])
+                    await router.route(
+                        operation: view == "library" ? "view.toggle_library" : "view.set_mixer_visibility",
+                        params: ["visible": String(visible)])
                 }
                 return await finalizeTrace(toolTextResultTreatingUnverifiedAsError(result), traceID: traceID)
             }

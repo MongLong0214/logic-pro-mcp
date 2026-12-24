@@ -134,6 +134,15 @@ struct Issue1516ViewTests {
         #expect(w.pressed.count == 2)
     }
 
+    @Test func explicitLibraryVisibilityIsIdempotent() async {
+        let w = Window()
+        for visible in [true, true, false, false] {
+            let result = await AccessibilityChannel.toggleView("view.toggle_library", runtime: w.runtime, visible: visible)
+            do { let held = sharedJSONObject(result.message)?["visible"] as? Bool == visible; #expect(held) }
+        }
+        #expect(w.pressed.count == 2)
+    }
+
     @Test("a pane whose button is not in the control bar is refused and nothing is pressed")
     func customizedBar() async throws {
         let w = Window(); w.b.setChildren(w.bar, [])
@@ -302,6 +311,9 @@ struct Issue1697RecipeTableTests {
 
     @Test("the gate runs the rows whose readings the server gives, and only those")
     func gateRows() throws {
+        #expect(!QualificationRecipes.provedByRunner(.tracksSelect))
+        #expect(QualificationTransport.mutationRestorePolicy(for: .tracksSelect) == .trackSelection)
+        #expect(!QualificationRecipes.provedByRunner(.editRedo))
         for id in [OperationID.editSplit, .editDuplicate, .editBounceInPlace, .tracksDuplicate, .tracksCreateAudio] {
             let policy = try #require(QualificationTransport.mutationRestorePolicy(for: id), "\(id.rawValue)")
             #expect(policy.isValid, "\(id.rawValue)")

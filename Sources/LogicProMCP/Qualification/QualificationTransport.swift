@@ -1,3 +1,4 @@
+import ApplicationServices
 import Foundation
 import Darwin
 import CoreMIDI
@@ -1614,6 +1615,7 @@ struct QualificationTransport: Sendable {
     let requestTimeout: TimeInterval
     let shutdownGrace: TimeInterval
     let midiPortReadback: @Sendable () throws -> Data
+    let browserOpen: @Sendable (_ waitForRows: Bool) -> Bool?
     let libraryPanelReadback: @Sendable () throws -> Data
     let cleanupSleep: @Sendable (TimeInterval) -> Void
     let supportBundleRoot: @Sendable () -> URL
@@ -1644,6 +1646,8 @@ struct QualificationTransport: Sendable {
     /// the track group the run started from). Answers nil once it is there, else why not. The
     /// live drive always sets it; without it a reopening recipe cannot restore focus and fails.
     let trackGroupFocuser: (@Sendable () -> String?)?
+    /// Gives the keyboard focus back to exactly this element; the observation after it decides.
+    let elementFocuser: @Sendable (AXUIElement) -> Void
     /// Selects regions of the fixture for a recipe row ("all", "none", "first"): no command of the server selects
     /// one region. Answers nil once they read as wanted, else why not. Without it such a row refuses.
     let regionSelector: (@Sendable (String) -> String?)?
@@ -1653,12 +1657,18 @@ struct QualificationTransport: Sendable {
         startingWindowFacts: (@Sendable () -> QualificationStartingWindowFacts)? = nil,
         positionDisplay: QualificationPositionDisplay? = nil,
         trackGroupFocuser: (@Sendable () -> String?)? = nil,
+        elementFocuser: @escaping @Sendable (AXUIElement) -> Void = {
+            AXUIElementSetAttributeValue($0, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        },
         regionSelector: (@Sendable (String) -> String?)? = nil,
         handshakeTimeout: TimeInterval = 45,
         requestTimeout: TimeInterval = 10,
         shutdownGrace: TimeInterval = 1,
         midiPortReadback: @escaping @Sendable () throws -> Data = {
             try QualificationTransport.coreMIDIPortReadback()
+        },
+        browserOpen: @escaping @Sendable (Bool) -> Bool? = {
+            QualificationLibraryPanelReader.browserOpen(waitForRows: $0)
         },
         libraryPanelReadback: @escaping @Sendable () throws -> Data = {
             try QualificationLibraryPanelReader.read()
@@ -1685,6 +1695,7 @@ struct QualificationTransport: Sendable {
         self.requestTimeout = requestTimeout
         self.shutdownGrace = shutdownGrace
         self.midiPortReadback = midiPortReadback
+        self.browserOpen = browserOpen
         self.libraryPanelReadback = libraryPanelReadback
         self.cleanupSleep = cleanupSleep
         self.supportBundleRoot = supportBundleRoot
@@ -1695,6 +1706,7 @@ struct QualificationTransport: Sendable {
         self.startingWindowFacts = startingWindowFacts
         self.positionDisplay = positionDisplay
         self.trackGroupFocuser = trackGroupFocuser
+        self.elementFocuser = elementFocuser
         self.regionSelector = regionSelector
     }
 
@@ -1903,6 +1915,9 @@ struct QualificationTransport: Sendable {
             for spec in request.operations {
                 // The UI as this operation found it. Read before anything is sent.
                 let uiBefore = QualificationUIInvariants.settledBaseline(observe: uiObserver, sleep: uiSettleSleep)
+                let browserCycle = spec.id == .tracksListLibrary
+                    && healthBefore.value.logicProVersion.hasPrefix("13.")
+                var browserEvidence: Data?
                 var response: (text: String, isError: Bool)?
                 var responseRequestID: String?
                 var responseFailure: String? = readProbePreparationFailures[spec.id]
@@ -1927,7 +1942,28 @@ struct QualificationTransport: Sendable {
                     }
                 }
                 do {
-                    if spec.id == .systemSagaExecute {
+                    if browserCycle {
+                        responseRequestID = String(nextID)
+                        let cycle = try qualifyBrowser(
+                            before: uiBefore,
+                            list: {
+                                let id = nextID
+                                nextID += 1
+                                return try operation(session, id: id, spec: spec, traceID: seededTraceID)
+                            },
+                            setVisible: { visible in
+                                let id = nextID
+                                nextID += 1
+                                let reply = try invoke(
+                                    session, id: id, tool: "logic_navigate", command: "toggle_view",
+                                    params: ["view": "library", "visible": visible],
+                                    phase: visible ? "library.open" : "library.cleanup")
+                                return !reply.isError
+                            })
+                        response = cycle.response
+                        browserEvidence = cycle.readback
+                        responseFailure = cycle.failure ?? responseFailure
+                    } else if spec.id == .systemSagaExecute {
                         responseRequestID = "5"
                         response = (traceSeedBody.text, traceSeedBody.toolIsError)
                     } else if spec.id == .tracksRename {
@@ -2319,7 +2355,11 @@ struct QualificationTransport: Sendable {
                         // Read the exact Library browser from this qualification process instead.
                         readbackRequestID = "operation-readback-\(nextID)"
                         nextID += 1
-                        readbackData = try libraryPanelReadback()
+                        if browserCycle {
+                            readbackData = browserEvidence
+                        } else {
+                            readbackData = try libraryPanelReadback()
+                        }
                     } else {
                         readbackData = try Self.independentResourceReadback(
                             source: readbackSource,
@@ -2366,6 +2406,7 @@ struct QualificationTransport: Sendable {
                 // existing one rather than replacing it, so a UI violation cannot hide behind an
                 // earlier reason and an earlier reason cannot hide it.
                 let uiViolation: String? = {
+                    if browserCycle { return nil } // Both calls and restoration were judged in qualifyBrowser.
                     guard let uiBefore else {
                         return "ui_invariant: \(spec.id.rawValue): baseline observation unavailable"
                     }
@@ -2719,6 +2760,80 @@ struct QualificationTransport: Sendable {
                 "read_probe_refresh: operation spec unavailable")
         }
         return operationRequestTimeout(for: spec)
+    }
+
+    typealias LibraryReply = (text: String, isError: Bool)
+
+    /// Preserve each verdict before setup or cleanup can repair the state it judges.
+    func qualifyBrowser(
+        before: QualificationUIObservation?,
+        list: () throws -> LibraryReply,
+        setVisible: (Bool) throws -> Bool
+    ) throws -> (response: LibraryReply?, readback: Data?, failure: String?) {
+        guard let before, browserOpen(false) == false else {
+            return (nil, nil, "closed: could not establish a closed Browser and UI baseline")
+        }
+        var failures: [String] = []
+        var closed: LibraryReply?
+        var opened: LibraryReply?
+        var evidence: Data?
+        var abort: QualificationTransportError?
+        func report(_ phase: String, _ error: Error) {
+            if let transport = error as? QualificationTransportError, transport.requiresDriveAbort {
+                abort = transport
+            }
+            failures.append("\(phase): \(error)")
+        }
+        func check(_ phase: String, _ baseline: QualificationUIObservation, visible: Bool) {
+            let violations = QualificationUIInvariants.settledViolations(
+                before: baseline, observe: uiObserver, sleep: uiSettleSleep)
+            failures += violations.map { "\(phase): \($0)" }
+            if browserOpen(false) != visible { failures.append("\(phase): Browser visibility changed or unreadable") }
+        }
+        func reach(_ visible: Bool, phase: String) -> Bool {
+            do {
+                if try setVisible(visible) == false { failures.append("\(phase): toggle_view refused") }
+            } catch { report(phase, error) }
+            for _ in 0..<20 {
+                guard let observed = browserOpen(visible) else { break }
+                if observed == visible { return true }
+                uiSettleSleep(0.1)
+            }
+            failures.append("\(phase): Browser visibility not confirmed")
+            return false
+        }
+
+        do { closed = try list() } catch { report("closed", error) }
+        check("closed", before, visible: false)
+        if abort == nil, reach(true, phase: "open") {
+            if let baseline = QualificationUIInvariants.settledBaseline(observe: uiObserver, sleep: uiSettleSleep) {
+                do { opened = try list() } catch { report("open", error) }
+                check("open", baseline, visible: true)
+                do {
+                    let data = try libraryPanelReadback()
+                    evidence = data
+                    for (phase, reply) in [("closed", closed), ("open", opened)] {
+                        guard let reply, !reply.isError,
+                              SemanticOracleTable.tracksListLibrary.evaluate(
+                                responseData: Data(reply.text.utf8), readbackData: data) == true else {
+                            failures.append("\(phase): list_library did not match independent Browser readback")
+                            continue
+                        }
+                    }
+                } catch { report("open readback", error) }
+            } else {
+                failures.append("open: UI baseline unavailable")
+            }
+        }
+
+        // Even a refused request may have moved the pane. Restore the known closed start.
+        _ = reach(false, phase: "open cleanup")
+        // Nested groups in the arrange window are both called "Tracks" (local native, 13.0): only the element
+        // the focus was on counts, not one with its name.
+        if let origin = before.focus?.element { elementFocuser(origin) }
+        check("open cleanup", before, visible: false)
+        if let abort { throw abort }
+        return (closed, evidence, failures.isEmpty ? nil : failures.joined(separator: " | "))
     }
 
     private func operation(

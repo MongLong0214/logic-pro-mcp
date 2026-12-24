@@ -64,7 +64,10 @@ enum QualificationRecipes {
 
     /// The operations whose proof is the script's run in the same qualification. Such an operation needs no place on
     /// the NOT_QUALIFIED list; while it has one, the script does not demand its row.
-    static func provedByRunner(_ operation: OperationID) -> Bool { runnerOperations.contains(operation) && gateRow(for: operation) == nil }
+    static func provedByRunner(_ operation: OperationID) -> Bool {
+        // The gate has a dedicated selection and restore cycle outside gateRows.
+        operation != .tracksSelect && runnerOperations.contains(operation) && gateRow(for: operation) == nil
+    }
 
     private static let runnerOperations = Set(table.recipes.compactMap { OperationID(rawValue: $0.op) })
 

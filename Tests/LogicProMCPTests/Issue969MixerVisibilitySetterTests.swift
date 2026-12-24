@@ -897,12 +897,27 @@ struct Issue969MixerVisibilitySetterTests {
         #expect(fixture.events == ["open_view", effect ? "show_mixer" : "hide_mixer"])
     }
 
-    @Test(arguments: ["piano_roll", "score", "step_editor", "library", "inspector", "automation"])
+    @Test(arguments: ["piano_roll", "score", "step_editor", "inspector", "automation"])
     func explicitVisibilityForOtherViewsIsRejectedWithoutRouting(view: String) async throws {
         let fixture = Fixture(showing: false)
         let body = try await set(fixture, visible: true, view: view)
         #expect(body["state"] as? String == "C")
         #expect(fixture.events.isEmpty)
+    }
+
+    @Test func explicitLibraryVisibilityReachesThePaneControl() async {
+        let router = ChannelRouter()
+        let channel = MockChannel(id: .accessibility)
+        await router.register(channel)
+        for visible in [true, false] {
+            let reply = await NavigateDispatcher.handle(
+                command: "toggle_view", params: ["view": .string("library"), "visible": .bool(visible)],
+                router: router, cache: StateCache())
+            let ops = await channel.executedOps
+            do { let held = reply.isError != true; #expect(held) }
+            #expect(ops.last?.0 == "view.toggle_library")
+            #expect(ops.last?.1["visible"] == String(visible))
+        }
     }
 
     @Test func aStringBooleanIsNotAnExplicitFinalState() async throws {
