@@ -728,24 +728,29 @@ struct ProductionSagaStepExecutor: SagaStepExecutor {
         // and child traces would be uncorrelated orphans.
         let parent = OperationTraceContext.current
         let parentTraceID = parent?.traceID ?? parent?.parentTraceID
-        let forwardCancellation = MutationSaga.forwardCancellation
-        let cancelled: @Sendable () -> Bool = {
-            Task.isCancelled || parent?.cancellationRequested() == true || forwardCancellation?.value == true
-        }
-        // The saga owns the timer and gate. Never acquire a second claim or
-        // let a step take ownership of the whole saga response.
-        var admission: (@Sendable () -> Bool)?
-        if LogicProServer.singleStepMutations.contains(step.operationID) {
-            admission = {
-                guard let parent, parent.mutationGateAcquired, parent.ownsGate(), !cancelled(),
-                      let deadline = parent.deadline, ContinuousClock.now < deadline else { return false }
-                return parent.physicalEffectAdmission?() ?? true
+        let acknowledged = LogicProServer.singleStepMutations.contains(step.operationID)
+        let child: OperationTraceContext
+        if approvedSessionRepair == nil && sendRemoval == nil && sendMode == nil && sendLevel == nil && inputBus == nil && step.operationID != .pluginsSetParamVerified && step.operationID != .pluginsSetEQBandVerified {
+            // Once started, the step finishes and verifies before the saga
+            // observes cancellation. The live gate and deadline still apply.
+            if let parent, parent.mutationGateAcquired {
+                child = OperationTraceContext(parentTraceID: parentTraceID,
+                    mutationGateAcquired: true, ownsGate: parent.ownsGate, deadline: parent.deadline,
+                    admitPhysicalEffect: {
+                        parent.ownsGate() && (parent.deadline.map { ContinuousClock.now < $0 } ?? true)
+                    })
+            } else {
+                child = OperationTraceContext(parentTraceID: parentTraceID,
+                    requiresAcknowledgedDelivery: acknowledged)
             }
         }
-        let child = OperationTraceContext(parentTraceID: parentTraceID,
-            mutationGateAcquired: parent?.mutationGateAcquired ?? false,
-            ownsGate: { parent?.ownsGate() ?? false }, deadline: parent?.deadline,
-            cancellationRequested: cancelled, admitPhysicalEffect: admission)
+        else {
+            child = OperationTraceContext(parentTraceID: parentTraceID,
+                mutationGateAcquired: parent?.mutationGateAcquired ?? false,
+                ownsGate: { parent?.ownsGate() ?? false }, deadline: parent?.deadline,
+                cancellationRequested: { parent?.cancellationRequested() ?? true },
+                requiresAcknowledgedDelivery: acknowledged)
+        }
         return await OperationTraceContext.$current.withValue(child) {
             await runInChildTraceScope(step)
         }

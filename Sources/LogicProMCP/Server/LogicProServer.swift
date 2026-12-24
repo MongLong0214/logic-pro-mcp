@@ -1309,11 +1309,9 @@ actor LogicProServer {
         // has just read, so it may extend its own deadline once, up to this cap.
         let deadlineCap = freshPopulationRead && outerAbsoluteDeadline == nil
             ? requestStart.advanced(by: .seconds(freshInspectionDeadlineCapSeconds)) : nil
-        // MCP notifications/cancelled cancels the caller task. The detached worker
-        // must remember that signal even when it arrives before registration.
-        let sagaRequest = sagaExecutionOwnsLifecycle(tool: tool, command: command)
-        let upstreamCancellation = sagaRequest ? OperationTraceContext.current?.cancellationRequested : nil
-        let forwardsCallerCancellation = ownedObservationRead || sagaRequest
+        // MCP cancels the handler. The saga dispatcher records that cancellation
+        // at its checkpoints while the independent step worker finishes.
+        let forwardsCallerCancellation = ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
             || (tool == "logic_midi" && ["send_note", "send_chord"].contains(command))
         if ownedObservationRead && Task.isCancelled {
             return toolStateCResult(.cancelled,
@@ -1376,10 +1374,7 @@ actor LogicProServer {
                     },
                     deadline: operationDeadline,
                     deadlineCap: deadlineCap,
-                    cancellationRequested: {
-                        ((ownedObservationRead || sagaRequest) && callerCancellation.isCancelled)
-                            || upstreamCancellation?() == true
-                    },
+                    cancellationRequested: { ownedObservationRead && callerCancellation.isCancelled },
                     claimDeadlineEffect: deadlineEffectClaim,
                     allowRouteAfterDeadlineEffect: deadlineRoutePermission,
                     admitPhysicalEffect: physicalEffectAdmission

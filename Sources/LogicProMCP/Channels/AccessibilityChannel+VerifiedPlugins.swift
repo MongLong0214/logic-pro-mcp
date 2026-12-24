@@ -2018,53 +2018,41 @@ extension AccessibilityChannel {
                       await restoreCapturedFocusAfterReveal(afterHide: !desired, stoppingWhen: stop), await owned() else { return false }
                 return true
             }
-            // Opening View alone grants no exception. The toggle has returned,
-            // so no forward visibility press is reachable from this scope.
-            let provingPress = expectedBefore != nil && effects.attempted.contains("mixer_visibility")
-            return await SessionPopulationObservation.$provingApprovedMixerPress.withValue(provingPress) {
-                let end = min(OperationTraceContext.current?.deadline ?? ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs)),
-                              ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs)))
-                repeat {
-                    guard await ownedAfterReveal() else {
-                        after = nil // The earlier sample no longer has current read custody.
-                        menuRestored = !effects.navigationPerformed
-                        return result(verified: false, reason: "navigation_ownership_lost")
-                    }
-                    let lookup = afterAction()
-                    guard await ownedAfterReveal() else {
-                        after = nil
-                        menuRestored = !effects.navigationPerformed
-                        return result(verified: false, reason: "navigation_ownership_lost")
-                    }
-                    observe(lookup)
-                    if after == desired || !acknowledged || !effects.attempted.contains("mixer_visibility") { break }
-                    let next = min(end, ContinuousClock.now.advanced(by: .milliseconds(100)))
-                    do { try await ContinuousClock().sleep(until: next) }
-                    catch {
-                        guard provingPress else { break }
-                        // A cancelled worker still owes the same bounded readback.
-                        // Only the wait needs a fresh task. Keep AX custody here.
-                        await Task { try? await ContinuousClock().sleep(until: next) }.value
-                    }
-                } while ContinuousClock.now < end
-                menuRestored = await dismissOwnedMenu(permittingActuation: { await owned() }, stoppingWhen: stop)
-                guard menuRestored, await owned(), sameFocus(),
-                      !stop(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else {
-                    after = nil
-                    return result(verified: false, reason: "menu_restoration_failed")
-                }
-                let finalLookup = afterAction()
-                guard await owned(), sameFocus(),
-                      !stop(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else {
-                    after = nil
+            let end = min(OperationTraceContext.current?.deadline ?? ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs)),
+                          ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs)))
+            repeat {
+                guard await ownedAfterReveal() else {
+                    after = nil // The earlier sample no longer has current read custody.
+                    menuRestored = !effects.navigationPerformed
                     return result(verified: false, reason: "navigation_ownership_lost")
                 }
-                observe(finalLookup)
-                // An external appearance during menu acquisition is not an owned successful action.
-                let actedOrUnchanged = before == desired || effects.attempted.contains("mixer_visibility")
-                return result(verified: after == desired && actedOrUnchanged,
-                              reason: after == desired && actedOrUnchanged ? nil : "mixer_visibility_unverified")
+                let lookup = afterAction()
+                guard await ownedAfterReveal() else {
+                    after = nil
+                    menuRestored = !effects.navigationPerformed
+                    return result(verified: false, reason: "navigation_ownership_lost")
+                }
+                observe(lookup)
+                if after == desired || !acknowledged || !effects.attempted.contains("mixer_visibility") { break }
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
+            } while ContinuousClock.now < end
+            menuRestored = await dismissOwnedMenu(permittingActuation: { await owned() }, stoppingWhen: stop)
+            guard menuRestored, await owned(), sameFocus(),
+                  !stop(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else {
+                after = nil
+                return result(verified: false, reason: "menu_restoration_failed")
             }
+            let finalLookup = afterAction()
+            guard await owned(), sameFocus(),
+                  !stop(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else {
+                after = nil
+                return result(verified: false, reason: "navigation_ownership_lost")
+            }
+            observe(finalLookup)
+            // An external appearance during menu acquisition is not an owned successful action.
+            let actedOrUnchanged = before == desired || effects.attempted.contains("mixer_visibility")
+            return result(verified: after == desired && actedOrUnchanged,
+                          reason: after == desired && actedOrUnchanged ? nil : "mixer_visibility_unverified")
         }
     }
 

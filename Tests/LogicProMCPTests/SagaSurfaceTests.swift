@@ -16,11 +16,10 @@ private actor SagaSurfaceWriteProbeChannel: Channel {
     private var injectForeignTrace = false
     private(set) var starts = 0
     private var muteHook: (@Sendable () async -> Void)?
-    private var interruptMute = false
+    private(set) var gatedMutes: [Bool] = []
 
-    func onFirstMute(interrupt: Bool = false, _ hook: @escaping @Sendable () async -> Void) {
+    func onFirstMute(_ hook: @escaping @Sendable () async -> Void) {
         muteHook = hook
-        interruptMute = interrupt
     }
 
     init(
@@ -66,33 +65,26 @@ private actor SagaSurfaceWriteProbeChannel: Channel {
         switch operation {
         case "track.set_mute":
             let context = OperationTraceContext.current
-            do {
-                let held = context?.mutationGateAcquired == true
-                #expect(held)
+            let gated = context?.mutationGateAcquired == true
+            gatedMutes.append(gated)
+            if gated {
+                let owned = context?.ownsGate() == true
+                #expect(owned)
+                #expect(context?.deadline != nil)
             }
-            do {
-                let held = context?.ownsGate() == true
-                #expect(held)
-            }
-            #expect(context?.deadline != nil)
-            #expect(OperationTraceContext.isSingleStepMutation)
+            #expect(OperationTraceContext.isSingleStepMutation == gated)
             #expect(OperationTraceContext.admitPhysicalEffect())
-            let enabled = params["enabled"] == "true"
             let hook = muteHook
             muteHook = nil
-            // The write has been admitted. Even if its reply is interrupted,
-            // the physical effect can still land and must be read back.
-            if interruptMute { await hook?() }
+            await hook?()
+            // Cancellation during the channel call must leave its write and proof intact.
+            #expect(!Task.isCancelled)
+            let cancelled = context?.cancellationRequested() == true
+            #expect(!cancelled)
+            #expect(OperationTraceContext.admitPhysicalEffect())
+            let enabled = params["enabled"] == "true"
             surface?.update(index) { $0.isMuted = enabled }
             await cache.updateTrack(at: index) { $0.isMuted = enabled }
-            if let hook {
-                if !interruptMute { await hook() }
-                #expect(!OperationTraceContext.admitPhysicalEffect())
-                if interruptMute {
-                    return .error(HonestContract.encodeStateC(error: .cancelled,
-                        extras: ["write_attempted": true]))
-                }
-            }
         case "track.rename":
             guard let name = params["name"] else {
                 return .error(HonestContract.encodeStateC(error: .invalidParams))
@@ -511,13 +503,12 @@ struct SagaSurfaceTests {
         }
     }
 
-    @Test("Server saga mute and its inverse admit only acknowledged writes", arguments: [false, true])
-    func serverSagaMute(cancelDuringWrite: Bool) async throws {
+    @Test("Server saga mute and direct mute use the same acknowledged channel")
+    func serverSagaMute() async throws {
         let fixture = await makeFixture()
         fixture.surface.update(0) { $0.isMuted = false }
         let mcu = SagaSurfaceWriteProbeChannel(id: .mcu)
         await fixture.router.register(mcu)
-        if cancelDuringWrite { _ = await fixture.router.startAll() }
         let server = LogicProServer(pollerRuntime: .fastTest, router: fixture.router,
             cache: fixture.cache, targetRegistry: fixture.targetRegistry)
         let handlers = await server.makeHandlers(liveTrackNames: { [0: "Bass", 1: "Keys"] },
@@ -526,60 +517,57 @@ struct SagaSurfaceTests {
             step(operationID: .tracksMute, target: fixture.targets[0],
                  valueParameter: "enabled", value: .bool(true))
         ])
-        if cancelDuringWrite {
-            await fixture.channel.onFirstMute {
-                let pending = await handlers.callTool(.init(name: "logic_system", arguments: [
-                    "command": .string("saga_cancel"),
-                    "params": .object(["idempotency_key": .string("server-mute")])
-                ]))
-                do {
-                    let held = pending.isError != true
-                    #expect(held)
-                }
-            }
-        }
         let response = await withSagaFeatures {
             await handlers.callTool(.init(name: "logic_system", arguments: [
                 "command": .string("saga_execute"), "params": .object(params)
             ]))
         }
         let body = try resultObject(response)
-        let expected = cancelDuringWrite ? "fullyCompensated" : "completed"
-        #expect(body["saga_state"] as? String == expected, "\(body)")
-        #expect(fixture.surface.snapshot(0)?.isMuted == !cancelDuringWrite)
-        if !cancelDuringWrite {
-            do {
-                let held = response.isError != true
-                #expect(held)
-            }
-            #expect(await fixture.channel.recordedOperations() == ["track.set_mute"])
-            let direct = await handlers.callTool(.init(name: "logic_tracks", arguments: [
-                "command": .string("mute"),
-                "params": .object(["index": .int(0), "enabled": .bool(false)])
-            ]))
-            do {
-                let held = direct.isError != true
-                #expect(held)
-            }
-        }
-        do {
-            let held = fixture.surface.snapshot(0)?.isMuted == false
-            #expect(held)
-        }
-        #expect(await fixture.channel.recordedOperations() == ["track.set_mute", "track.set_mute"])
-        #expect(await mcu.starts == 0)
+        #expect(body["saga_state"] as? String == "completed", "\(body)")
+        let muted = fixture.surface.snapshot(0)?.isMuted == true
+        #expect(muted)
+        #expect(await fixture.channel.recordedOperations() == ["track.set_mute"])
+        let direct = await handlers.callTool(.init(name: "logic_tracks", arguments: [
+            "command": .string("mute"),
+            "params": .object(["index": .int(0), "enabled": .bool(false)])
+        ]))
+        let succeeded = response.isError != true && direct.isError != true
+        #expect(succeeded)
+        let restored = fixture.surface.snapshot(0)?.isMuted == false
+        #expect(restored)
+        #expect(await fixture.channel.gatedMutes == [true, true])
         #expect(await mcu.writeCount() == 0)
     }
 
-    enum CancellationSource: CaseIterable, Sendable { case client, server, worker }
+    @Test("A direct executor without a gate requires acknowledgement without installing admission")
+    func ungatedSagaMute() async throws {
+        try await withSagaFeatures {
+            let fixture = await makeFixture()
+            fixture.surface.update(0) { $0.isMuted = false }
+            let mcu = SagaSurfaceWriteProbeChannel(id: .mcu)
+            await fixture.router.register(mcu)
+            let params = plan(idempotencyKey: "ungated", steps: [
+                step(operationID: .tracksMute, target: fixture.targets[0],
+                     valueParameter: "enabled", value: .bool(true))
+            ])
+            let result = await dispatch(command: "saga_execute", params: params, fixture: fixture)
+            let body = try resultObject(result)
+            #expect(body["saga_state"] as? String == "completed")
+            #expect(await fixture.channel.gatedMutes == [false])
+            #expect(await mcu.writeCount() == 0)
+        }
+    }
 
-    @Test("Request cancellation stops step two and restores the first write",
-          arguments: CancellationSource.allCases, [false, true])
-    func serverSagaCancellation(source: CancellationSource, interrupt: Bool) async throws {
+    enum CancellationSource: CaseIterable, Sendable { case client, sagaCancel }
+
+    @Test("Cancellation during step one lets it verify, restores it and prevents step two",
+          arguments: CancellationSource.allCases)
+    func serverSagaCancellation(source: CancellationSource) async throws {
         let fixture = await makeFixture()
         fixture.surface.update(0) { $0.isMuted = false }
         let mcu = SagaSurfaceWriteProbeChannel(id: .mcu)
         await fixture.router.register(mcu)
+        _ = await fixture.router.startAll()
         let server = LogicProServer(pollerRuntime: .fastTest, router: fixture.router,
             cache: fixture.cache, targetRegistry: fixture.targetRegistry)
         let live = fixture.surface.readback
@@ -599,25 +587,26 @@ struct SagaSurfaceTests {
             step(operationID: .tracksRename, target: fixture.targets[1],
                  valueParameter: "name", value: .string("Never written"))
         ])
-        let stop = SagaAbandonFlag()
         let start = AsyncStream<Void>.makeStream()
         let request = Task {
             for await _ in start.stream { break }
             return await FeatureFlags.withAdr004MutationSagaForTests(true) {
-                await OperationTraceContext.$current.withValue(
-                    OperationTraceContext(cancellationRequested: { stop.value })
-                ) {
-                    await handlers.callTool(.init(name: "logic_system", arguments: [
-                        "command": .string("saga_execute"), "params": .object(params)
-                    ]))
-                }
+                await handlers.callTool(.init(name: "logic_system", arguments: [
+                    "command": .string("saga_execute"), "params": .object(params)
+                ]))
             }
         }
-        await fixture.channel.onFirstMute(interrupt: interrupt) {
+        await fixture.channel.onFirstMute {
             switch source {
-            case .client: request.cancel() // MCP notifications/cancelled cancels the handler task.
-            case .server: stop.set(true)
-            case .worker: withUnsafeCurrentTask { $0?.cancel() }
+            case .client:
+                request.cancel() // MCP notifications/cancelled cancels the handler task.
+            case .sagaCancel:
+                let pending = await handlers.callTool(.init(name: "logic_system", arguments: [
+                    "command": .string("saga_cancel"),
+                    "params": .object(["idempotency_key": .string("cancel-two")])
+                ]))
+                let accepted = pending.isError != true
+                #expect(accepted)
             }
         }
         start.continuation.yield(())
@@ -627,10 +616,21 @@ struct SagaSurfaceTests {
         let steps = try #require(body["steps"] as? [[String: Any]])
         #expect(steps.count == 1)
         let first = try #require(steps.first)
+        let result = try #require(first["result"] as? [String: Any])
+        #expect(result["state"] as? String == "A")
+        #expect(await fixture.channel.gatedMutes == [true, true])
+        #expect(await mcu.starts == 0)
         let evidence = try #require(first["evidence"] as? [String: Any])
         let verification = try #require(evidence["verification"] as? [String: Any])
         #expect(verification["disposition"] as? String == "applied")
-        #expect((first["compensation"] as? [String: Any])?["disposition"] as? String == "verified")
+        let observed = try #require(verification["readback"] as? [String: Any])
+        let applied = try #require(observed["value"] as? Bool)
+        #expect(applied)
+        let compensation = try #require(first["compensation"] as? [String: Any])
+        #expect(compensation["disposition"] as? String == "verified")
+        let restored = try #require(compensation["readback"] as? [String: Any])
+        let muted = try #require(restored["value"] as? Bool)
+        #expect(!muted)
         #expect(await fixture.channel.recordedOperations() == ["track.set_mute", "track.set_mute"])
         #expect(await mcu.writeCount() == 0)
         do {

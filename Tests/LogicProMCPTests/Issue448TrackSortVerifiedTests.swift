@@ -1352,8 +1352,9 @@ struct Issue448TrackSortVerifiedTests {
             "criterion": "track_name", "expected_order_json": fixture.expectedOrderJSON
         ], runtime: fixture.runtime)
         do {
-            let held = result.isSuccess == (mode == "clean")
-            #expect(held)
+            // A renamed row after the press is uncertain (B), never verified (A). Before a press it is a refusal (C).
+            let state = try #require(sharedJSONObject(result.message))["state"] as? String
+            #expect(state == ["clean": "A", "renamed": "B", "dirty": "C"][mode])
         }
         if mode == "dirty" {
             let body = try #require(sharedJSONObject(result.message))
