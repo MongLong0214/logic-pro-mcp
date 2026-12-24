@@ -1348,8 +1348,10 @@ enum OwnedAuxLifecycle {
             let result = await AXMixerStripBinding.$current.withValue(currentPair.strip) {
                 await AXMixerStripBinding.$outputAssociation.withValue(currentPair) {
                     await AccessibilityChannel.$inputChangeObserver.withValue({ effect in capture.record(effect); upstream?(effect) }) {
-                        await AccessibilityChannel.setInputBusVerified(params: ["destination": "bus:\(destination)", "replace_existing": "true"],
-                            runtime: runtime, ownedCreation: authorization)
+                        await ControlSelection.protect(.input, params: [:], runtime: runtime) {
+                            await AccessibilityChannel.setInputBusVerified(params: ["destination": "bus:\(destination)", "replace_existing": "true"],
+                                runtime: runtime, ownedCreation: authorization)
+                        }
                     }
                 }
             }

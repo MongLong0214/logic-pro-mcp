@@ -8,6 +8,7 @@ import Foundation
 actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     let id: ChannelID = .accessibility
     private let runtime: Runtime
+    nonisolated var guardsControlWrites: Bool { runtime.observesWriteEffects }
     /// Accessibility reads block their thread until Logic answers. On a queue of its own this actor never holds a
     /// Swift concurrency thread that the protocol handlers need (#1906).
     private let executorQueue = DispatchSerialQueue(label: "logic-pro-mcp.AccessibilityChannel")
@@ -2138,6 +2139,11 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         return await admitted { await $0.executeIsolatedTimed(operation: operation, params: params, waitID: waitID) }
     }
 
+    func protectSurfaceChain(_ field: ControlSelection.Field, operation: String, params: [String: String],
+                             write: @Sendable () async -> ChannelResult) async -> ChannelResult {
+        await ControlSelection.protect(field, params: params, runtime: runtime.logicRuntime, surface: true, operation: operation, write: write)
+    }
+
     /// The actor entry every routed operation takes: records the holding (#1565) around the work.
     private func executeIsolatedTimed(operation: String, params: [String: String], waitID: Int?) async -> ChannelResult {
         ReadTimeline.current?.acquired(waitID)
@@ -2146,7 +2152,14 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         // Cancellation can arrive while this read is waiting for the serial AX actor.
         if let cancelled = Self.transportReadCancellation(operation: operation) { return cancelled }
         let watch = runtime.observesWriteEffects && PopupWatch.covers(operation) ? PopupWatch(runtime.logicRuntime) : nil
-        var result = await executeIsolated(operation: operation, params: params)
+        var result: ChannelResult
+        if guardsControlWrites, let field = ControlSelection.fields[operation], ControlSelection.covered != field, field != .automation {
+            result = await ControlSelection.protect(field, params: params, runtime: runtime.logicRuntime, operation: operation) {
+                await self.executeIsolated(operation: operation, params: params)
+            }
+        } else {
+            result = await executeIsolated(operation: operation, params: params)
+        }
         if let watch { result = watch.finishing(result, runtime: runtime.logicRuntime) }
         ReadTimeline.mark("ax_operation_done:\(operation)")
         if let cancelled = Self.transportReadCancellation(operation: operation) { return cancelled }
@@ -2291,15 +2304,23 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             case "track.set_mute": return runtime.setTrackToggle(params, AXLocalePolicy.trackMuteButton.canonical)
             case "track.set_solo": return runtime.setTrackToggle(params, AXLocalePolicy.trackSoloButton.canonical)
             case "track.set_arm": return runtime.setTrackToggle(params, AXLocalePolicy.trackRecordButton.canonical)
-            case "track.set_automation": return await setAutomationMode(params: params, runtime: runtime.logicRuntime)
+            case "track.set_automation":
+                if ControlSelection.covered == .automation {
+                    return await setAutomationMode(params: params, runtime: runtime.logicRuntime)
+                }
+                // Observe the selection inside the Mixer loan, before opening the mode menu.
+                return await ControlSelection.protect(.automation, params: params, runtime: runtime.logicRuntime) {
+                    await setAutomationMode(params: params, runtime: runtime.logicRuntime)
+                }
             default: return await trackStack(params: params, runtime: runtime.logicRuntime)
             }
         }
+        if ControlSelection.covered == .automation && operation == "track.set_automation" { return await write() }
         if ["track.set_arm", "track.set_mute", "track.set_solo"].contains(operation) {
             // Most toggles need no Mixer. Borrow it only when the track could not be selected alone,
             // a refusal that always comes before the key.
             let first = await write()
-            guard !first.isSuccess,
+            guard !ControlSelection.directedToggle, !first.isSuccess,
                   decodedJSONObject(first.message)?["selection_error"] as? String == "selection_not_exclusive",
                   textEditorFocusedRefusal(runtime: runtime.logicRuntime) == nil,
                   case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime.logicRuntime),

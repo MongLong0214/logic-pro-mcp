@@ -413,9 +413,15 @@ final class SendRemovalSagaAdapter: @unchecked Sendable {
                     return .init(state: .stateC, writeBoundaryCrossed: false, detail: "The owned created Send is no longer current")
                 }
                 self.inverseConsumed = true
-                let result = await AccessibilityChannel.removeCreatedSendObservation(created, runtime: held.track.runtime)
-                self.creationRemoval = result.removedSend
-                response = toolTextResult(result.result)
+                var result: AccessibilityChannel.CheckedOutputReading?
+                let receipt = await ControlSelection.protect(.sends, params: [:], runtime: held.track.runtime,
+                    binding: created.source.pair.strip) {
+                    let reading = await AccessibilityChannel.removeCreatedSendObservation(created, runtime: held.track.runtime)
+                    result = reading
+                    return reading.result
+                }
+                self.creationRemoval = result?.removedSend
+                response = toolTextResult(receipt)
             } else if var changed = self.change {
                 guard !self.inverseConsumed else {
                     return .init(state: .stateC, writeBoundaryCrossed: false, detail: "Owned changed send is no longer current")
@@ -438,17 +444,29 @@ final class SendRemovalSagaAdapter: @unchecked Sendable {
                 // again before any inverse popup or action; repeating that same
                 // scan here adds no intervening observation or action boundary.
                 self.inverseConsumed = true
-                let restored = await AccessibilityChannel.restoreChangedSendObservation(changed, runtime: held.track.runtime)
+                var restored: AccessibilityChannel.CheckedOutputReading?
+                let receipt = await ControlSelection.protect(.sends, params: [:], runtime: held.track.runtime,
+                    binding: changed.source.pair.strip) {
+                    let reading = await AccessibilityChannel.restoreChangedSendObservation(changed, runtime: held.track.runtime)
+                    restored = reading
+                    return reading.result
+                }
                 self.restored = restored
-                response = toolTextResult(restored.result)
+                response = toolTextResult(receipt)
             } else if let removed = self.removal {
                 guard !self.inverseConsumed, removed.permits(runtime: held.track.runtime) else {
                     return .init(state: .stateC, writeBoundaryCrossed: false, detail: "Owned empty send is no longer current")
                 }
                 self.inverseConsumed = true
-                let restored = await AccessibilityChannel.restoreRemovedSendObservation(removed, runtime: held.track.runtime)
+                var restored: AccessibilityChannel.CheckedOutputReading?
+                let receipt = await ControlSelection.protect(.sends, params: [:], runtime: held.track.runtime,
+                    binding: removed.source.pair.strip) {
+                    let reading = await AccessibilityChannel.restoreRemovedSendObservation(removed, runtime: held.track.runtime)
+                    restored = reading
+                    return reading.result
+                }
                 self.restored = restored
-                response = toolTextResult(restored.result)
+                response = toolTextResult(receipt)
             } else {
                 guard !self.attempted else {
                     return .init(state: .stateC, writeBoundaryCrossed: false, detail: "Send was already attempted")

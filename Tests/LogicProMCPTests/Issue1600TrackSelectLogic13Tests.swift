@@ -43,6 +43,8 @@ final class Logic13SelectFixture: @unchecked Sendable {
     var recycleRowOnSelect: Int?
     /// Refuse every Mixer write after this many, without moving anything.
     var mixerWritesAccepted: Int?
+    var restoresMultiple = false
+    var sharedChannelPeer: Int?
     private var mixerWrites = 0
     /// Called for every attribute read of every element, before the value is answered.
     var onAttributeRead: ((AXUIElement, String) -> Void)?
@@ -102,6 +104,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
                 b.setAttribute(strip, kAXDescriptionAttribute as String, spec.description)
                 b.setAttribute(strip, kAXParentAttribute as String, mixer)
                 b.setAttribute(name, kAXRoleAttribute as String, kAXTextFieldRole as String)
+                b.setAttribute(name, kAXDescriptionAttribute as String, AXLocalePolicy.mixerStripNameField.canonical)
                 b.setAttribute(name, kAXValueAttribute as String, spec.owner.map { headers[$0] } ?? spec.description)
                 b.setChildren(name, [])
                 b.setChildren(strip, [name])
@@ -235,7 +238,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
         events.append(shows ? "mixer_shown" : "mixer_hidden")
     }
 
-    func toggleRuntime(plainSucceeds: Bool = false) -> AccessibilityChannel.Runtime {
+    func toggleRuntime(plainSucceeds: Bool = false, guarded: Bool = false) -> AccessibilityChannel.Runtime {
         AccessibilityChannel.Runtime(
             isTrusted: { true }, isLogicProRunning: { true }, appRoot: { [self] in app },
             transportState: { .error("unused") }, toggleTransportButton: { _ in .error("unused") },
@@ -247,7 +250,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
                 return .error(Self.firstRefusal)
             }, renameTrack: { _ in .error("unused") }, mixerState: { .error("unused") },
             channelStrip: { _ in .error("unused") }, setMixerValue: { _, _ in .error("unused") },
-            projectInfo: { .error("unused") }, canPostEvents: { false }, logicRuntime: runtime)
+            projectInfo: { .error("unused") }, canPostEvents: { false }, logicRuntime: runtime, observesWriteEffects: guarded)
     }
 
     static let firstRefusal = HonestContract.encodeStateC(error: .unsupportedState, hint: "first toggle",
@@ -309,6 +312,10 @@ final class Logic13SelectFixture: @unchecked Sendable {
                     events.append("mixer_write:\(i)")
                     mixerWrites += 1
                     if let accepted = mixerWritesAccepted, mixerWrites > accepted { return false }
+                    if restoresMultiple, let targets = value as? [AXUIElement], targets.count > 1 {
+                        selectTogether(targets.compactMap { item in strips.firstIndex { CFEqual($0, item) } })
+                        return true
+                    }
                     if let wander = wanderRowOnMixerWrite {
                         wanderReturnRow = selectedRow
                         wanderCountdown = wanderReadsBeforeReturn
@@ -317,6 +324,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
                     }
                     if let owner = owners[i] {
                         selectRow(owner)
+                        if let sharedChannelPeer { alsoSelect(sharedChannelPeer) }
                     }
                     b.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [strips[i]])
                     return true
@@ -375,6 +383,56 @@ func inOrder(_ names: [String]) -> [Logic13SelectFixture.Strip] {
 @Suite("Issue 1600: tracks.select on Logic 13")
 struct Issue1600TrackSelectLogic13Tests {
     private let names = ["Audio 1", "Audio 2", "Deluxe Classic", "Studio Grand"]
+
+    @Test(arguments: [false, true])
+    func afterUndoUniqueRowsSelectDespiteAStaleMixerChild(hidden: Bool) async throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Stereo Out", nil)], selected: 3)
+        if hidden { f.hideMixerWithRegionInFocus() }
+        let mixer = try #require(f.mixer)
+        f.b.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
+        // Even after the write only the track list catches up.
+        f.onAttributeRead = { [weak f] element, key in
+            guard let f, f.events.contains("mixer_write:2"), CFEqual(element, mixer),
+                  key == kAXSelectedChildrenAttribute as String else { return }
+            f.b.setAttribute(mixer, key, [f.strips[1]])
+        }
+        let answer = await f.publicSelect(2)
+        #expect(channelResultIsVerified(answer))
+        #expect(await f.verify(2) == .verified)
+        #expect(f.events.filter { $0.hasPrefix("mixer_write:") } == ["mixer_write:2"])
+        if hidden { #expect(!f.mixerIsShown) }
+    }
+
+    @Test func staleMixerChildCannotBindDuplicateNamesOrIncompleteLists() throws {
+        let repeated = ["Keys", "Keys", "Bass", "Drums"]
+        for f in [
+            Logic13SelectFixture(headers: repeated, strips: inOrder(repeated), selected: 3),
+            Logic13SelectFixture(headers: names, strips: inOrder(Array(names.prefix(3))), selected: 1),
+            Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Extra", nil)], selected: 3)
+        ] {
+            let mixer = try #require(f.mixer)
+            f.b.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [f.strips[0]])
+            guard case .mixerRefused = f.outcome(2) else { Issue.record("expected refusal"); continue }
+            #expect(f.events == ["rail_write"])
+        }
+    }
+
+    @Test func alignedMixerStillUsesTheSelectedChildWithDuplicateNames() {
+        let repeated = ["Keys", "Keys", "Bass", "Drums"]
+        let f = Logic13SelectFixture(headers: repeated, strips: inOrder(repeated), selected: 3)
+        #expect(f.outcome(2) == .selected)
+        #expect(f.events == ["rail_write", "mixer_write:2"])
+    }
+
+    @Test func staleMixerChildWithAnIgnoredSetterNeverProvesSelection() throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 3)
+        let mixer = try #require(f.mixer)
+        f.b.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
+        f.mixerWritesAccepted = 0
+        #expect(f.outcome(2) == .mixerUnsettled)
+        #expect(f.events == ["rail_write", "mixer_write:2"])
+        #expect(f.selectedRow == 3)
+    }
 
     @Test func selectMovesSelectionThroughTheMixerRelationshipWhenRailWriteIsAckedWithoutEffect() async {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Stereo Out", nil)], selected: 2)
@@ -666,12 +724,12 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(f.mixerSelectedStrip == 0)
     }
 
-    /// Two rows selected, but the Mixer names only one of them: nothing binds.
-    @Test func anUnreadRelationshipRefusesBeforeWriting() async {
+    /// Import undo can restore a single Mixer child alongside multiple selected headers.
+    @Test func importUndoUsesTheCompleteMapping() async {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
         f.alsoSelect(1)
-        #expect(f.outcome(0) == .mixerRefused("mixer_selected_child_not_at_selected_row"))
-        #expect(f.events == ["rail_write"])
+        #expect(f.outcome(0) == .selected)
+        #expect(f.events == ["rail_write", "mixer_write:0"])
     }
 
     /// TRACK-1600-CUSTODY: the caller's permission is withdrawn while the fallback reads the strips
@@ -855,12 +913,10 @@ struct TrackSelectRungOrderTests {
         let logic = f.sharedRuntime
         _ = AXLogicProElements.selectTrackOutcome(at: 0, runtime: logic)
         f.alsoSelect(1)
-        // Row 0 and 1 are both selected: row 0 is not "the only selected row", so nothing is skipped
-        // on its account. The Mixer route refuses an unreadable relationship and the rail write is
-        // the rung left.
+        // The Mixer already highlights zero. Writing it still collapses the rail selection.
         let outcome = AXLogicProElements.selectTrackOutcome(at: 0, runtime: logic)
-        #expect(outcome == .mixerRefused("mixer_selected_child_not_at_selected_row"))
-        #expect(f.events.last == "rail_write")
+        #expect(outcome == .selected)
+        #expect(f.events.last == "mixer_write:0")
     }
 
     @Test func anotherDocumentProbesTheRailWriteAgain() {

@@ -114,9 +114,11 @@ final class SendModeSagaAdapter: @unchecked Sendable {
                                 self.restored = proof
                             }
                         }) {
-                            await AccessibilityChannel.setSendModeVerified(params: ["ordinal": String(effect.control.ordinal),
-                                "mode": effect.before.mode.rawValue, "expected_current": effect.after.mode.rawValue],
-                                runtime: effect.current.track.runtime)
+                            await ControlSelection.protect(.sendMode, params: [:], runtime: effect.current.track.runtime) {
+                                await AccessibilityChannel.setSendModeVerified(params: ["ordinal": String(effect.control.ordinal),
+                                    "mode": effect.before.mode.rawValue, "expected_current": effect.after.mode.rawValue],
+                                    runtime: effect.current.track.runtime)
+                            }
                         }
                     }
                 }

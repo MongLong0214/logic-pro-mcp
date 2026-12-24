@@ -1,0 +1,426 @@
+@preconcurrency import ApplicationServices
+import Foundation
+
+/// Logic applies a control to its view's selection only when the target belongs to it.
+/// A rename undo can restore Mixer membership without moving a single track header.
+enum ControlSelection {
+    enum Field: Sendable {
+        case volume, master, stripName, pan, mute, solo, arm, monitoring, automation, input, output
+        case sends, sendLevel, sendBypass, sendMode, inserts, sideChain
+
+        var toggle: Bool { self == .mute || self == .solo || self == .arm }
+        var headerControl: Bool {
+            toggle || self == .monitoring || ((self == .volume || self == .pan) && AXMixerStripBinding.current == nil)
+        }
+    }
+
+    static let fields: [String: Field] = [
+        "mixer.rename_exact": .stripName, "mixer.set_volume": .volume, "mixer.set_master_volume": .master, "mixer.set_pan": .pan,
+        "track.set_mute": .mute, "track.set_solo": .solo, "track.set_arm": .arm,
+        "track.set_input_monitoring": .monitoring, "track.set_automation": .automation,
+        "mixer.set_output_verified": .output, "mixer.set_input_bus_verified": .input,
+        "mixer.set_send_output_verified": .sends, "mixer.set_send_level_verified": .sendLevel,
+        "mixer.set_send_mode_verified": .sendMode, "mixer.set_send_bypass_verified": .sendBypass,
+        "plugin.insert": .inserts, "plugin.remove": .inserts,
+        "plugin.insert_verified": .inserts, "plugin.set_bypass_verified": .inserts,
+        "mixer.set_side_chain_verified": .sideChain
+    ]
+
+    /// Logic reads the keys that are down also when it is driven through Accessibility. Measured on 13.0:
+    /// an automation mode chosen with Shift, Option or Command held goes to every track, and Shift
+    /// turns the selection of one strip into a range.
+    @TaskLocal static var modifiersDown: @Sendable () -> CGEventFlags = {
+        CGEventSource.flagsState(.combinedSessionState).intersection([.maskShift, .maskControl, .maskAlternate, .maskCommand])
+    }
+
+    /// The keyboard rung operates on the selection, never on an arbitrary named button.
+    @TaskLocal static var directedToggle = false
+    @TaskLocal static var covered: Field?
+    @TaskLocal static var checkedSlider: (binding: AXMixerStripBinding.Binding, index: Int)?
+    @TaskLocal static var probe: Probe?
+
+    // The channel's final receipt can lose a probe when another channel answers.
+    final class Probe: @unchecked Sendable {
+        private let lock = NSLock()
+        private var sent = false
+        private let source: Snapshot
+        init(_ source: Snapshot) { self.source = source }
+        func mark() { lock.withLock { sent = true } }
+        var attempted: Bool { lock.withLock { sent } }
+        func landed(_ target: Int) -> Bool {
+            guard source.index == target else { return false }
+            // A rail update can precede the Mixer after Select. Poll only on disagreement.
+            return ReadbackPoll.until(bound: 150_000, step: 10_000, confirm: false) {
+                guard let now = source.live() else { return false }
+                return now.rail == [target] && now.mixer == [target]
+            }
+        }
+    }
+
+    static func keyTargets(_ index: Int, runtime: AXLogicProElements.Runtime) -> Bool {
+        guard let rail = AccessibilityChannel.ToggleSelection(runtime: runtime),
+              rail.headers.indices.contains(index), rail.selected == rail.headers.indices.map({ $0 == index })
+        else { return false }
+        guard let mixer = Mixer.read(runtime), mixer.selected == [index] else { return false }
+        return AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips,
+            runtime: runtime, requireUniqueMapping: true, allowAll: true) == nil ||
+            AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips, runtime: runtime) == nil
+    }
+
+    // A key cannot address a track outside the selection. Use its own native button
+    // when the Mixer proves the complete mapping. The header still supplies readback.
+    static func directedButton(_ index: Int, name: String, runtime: AXLogicProElements.Runtime) -> AXUIElement? {
+        guard directedToggle, let mixer = Mixer.read(runtime), mixer.strips.indices.contains(index),
+              !mixer.selected.contains(index),
+              AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips,
+                  runtime: runtime, requireUniqueMapping: true, allowAll: true) == nil,
+              case .success(let controls) = AXHelpers.childrenResult(mixer.strips[index], runtime: runtime.ax),
+              let label = [AXLocalePolicy.trackMuteButton, AXLocalePolicy.trackSoloButton,
+                           AXLocalePolicy.trackRecordButton].first(where: { $0.canonical == name }) else { return nil }
+        let matches = controls.filter {
+            AXHelpers.getRole($0, runtime: runtime.ax) == kAXButtonRole as String &&
+            label.containsNormalized(AXHelpers.getDescription($0, runtime: runtime.ax)) &&
+            AXHelpers.getValue($0, runtime: runtime.ax) != nil
+        }
+        return matches.count == 1 ? matches[0] : nil
+    }
+
+    struct Mixer {
+        let window: AXUIElement
+        let document: String?
+        let owner: AXUIElement
+        let strips: [AXUIElement]
+        let selected: [Int]
+
+        static func read(_ runtime: AXLogicProElements.Runtime) -> Mixer? {
+            guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
+                  case .found(let owner) = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime),
+                  let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: owner, runtime: runtime.ax)?.strips,
+                  case .success(.elements(let children)) = AXHelpers.getAXUIElementArrayRead(
+                    owner, kAXSelectedChildrenAttribute as String, runtime: runtime.ax) else { return nil }
+            let selected = strips.indices.filter { i in children.contains { CFEqual($0, strips[i]) } }
+            guard selected.count == children.count else { return nil }
+            let document = try? AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime).get()
+            return Mixer(window: window, document: document, owner: owner, strips: strips, selected: selected)
+        }
+    }
+
+    struct Snapshot {
+        typealias Rail = AccessibilityChannel.ToggleSelection
+        let runtime: AXLogicProElements.Runtime
+        let rail: Rail?
+        let mixer: Mixer?
+        let index: Int
+        let field: Field
+
+        var tracks: [Int] { rail.map { r in r.selected.indices.filter { r.selected[$0] } } ?? [] }
+        var members: [Int] { field.headerControl ? tracks : mixer?.selected ?? [] }
+
+        // A toggle can start on a header and finish on the selection through a key.
+        var atRisk: [Int] {
+            let views = field.toggle ? [tracks, mixer?.selected ?? []] : [members]
+            return Set(views.filter { $0.count > 1 && $0.contains(index) }.flatMap { $0 })
+                .subtracting([index]).sorted()
+        }
+
+        func name(_ i: Int) -> String {
+            if field.headerControl, let rail, rail.headers.indices.contains(i),
+               let field = AXLogicProElements.trackNameField(in: rail.headers[i], runtime: runtime),
+               let name = AXHelpers.getDescription(field, runtime: runtime.ax) { return name }
+            if let mixer, mixer.strips.indices.contains(i),
+               case .success(.some(let name)) = AXPluginInstanceIdentity.stripNameResult(mixer.strips[i], runtime: runtime.ax) {
+                return name
+            }
+            return "row \(i)"
+        }
+
+        func refusal(_ why: String) -> ChannelResult {
+            var facts: [String: Any] = ["track": index, "write_attempted": false, "also_selected": atRisk,
+                                        "at_risk_tracks": atRisk.map(name), "terminal": true]
+            if mixer == nil && !field.headerControl {
+                facts["mixer_selection_unreadable"] = true
+                facts["selected_track_names"] = tracks.compactMap { i -> String? in
+                    guard let rail else { return nil }
+                    return try? AXValueExtractors.extractTrackNameResult(from: rail.headers[i], runtime: runtime.ax).get()
+                }
+            }
+            if let end = live() {
+                facts["rail_selected_after"] = end.rail
+                facts["mixer_selected_after"] = end.mixer
+                facts["selection_restored"] = end.rail == tracks && end.mixer == mixer?.selected
+            }
+            return .error(HonestContract.encodeStateC(error: .selectionNotExclusive, hint: why, extras: facts))
+        }
+
+        /// Neither an ordinal nor a successful setter is evidence of membership.
+        func live() -> (rail: [Int], mixer: [Int])? {
+            guard let rail, let mixer, let r = Rail(runtime: runtime), let m = Mixer.read(runtime),
+                  let document = mixer.document, m.document == document, CFEqual(mixer.window, m.window),
+                  CFEqual(rail.rail, r.rail), CFEqual(mixer.owner, m.owner),
+                  rail.headers.elementsEqual(r.headers, by: { CFEqual($0, $1) }),
+                  mixer.strips.elementsEqual(m.strips, by: { CFEqual($0, $1) }) else { return nil }
+            return (r.selected.indices.filter { r.selected[$0] }, m.selected)
+        }
+
+        func sameRows(checkSelection: Bool) -> Bool {
+            if field.headerControl {
+                guard let rail, let current = Rail(runtime: runtime), CFEqual(rail.rail, current.rail),
+                      rail.headers.elementsEqual(current.headers, by: { CFEqual($0, $1) }),
+                      !checkSelection || current.selected == rail.selected else { return false }
+                if !field.toggle { return true }
+            }
+            guard let mixer else { return field.toggle && Mixer.read(runtime) == nil }
+            guard let current = Mixer.read(runtime) else { return false }
+            return CFEqual(mixer.window, current.window) && mixer.document == current.document &&
+                CFEqual(mixer.owner, current.owner) && mixer.strips.elementsEqual(current.strips, by: { CFEqual($0, $1) }) &&
+                (!checkSelection || current.selected == mixer.selected)
+        }
+
+        func set(_ rows: [Int], expectingRail: [Int]? = nil) -> Bool {
+            guard let mixer, !rows.isEmpty, rows.allSatisfy(mixer.strips.indices.contains) else { return false }
+            _ = AXHelpers.setAttribute(mixer.owner, kAXSelectedChildrenAttribute,
+                                       rows.map { mixer.strips[$0] } as CFArray, runtime: runtime.ax)
+            return ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
+                guard let now = live() else { return false }
+                return now.rail == (expectingRail ?? rows) && now.mixer == rows
+            }
+        }
+
+        func isolate() -> Bool {
+            guard field != .master, let mixer, let rail, rail.headers.indices.contains(index), mixer.strips.indices.contains(index),
+                  (AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips,
+                      runtime: runtime, requireUniqueMapping: true, allowAll: true) == nil ||
+                   (tracks == mixer.selected && AXLogicProElements.mixerTrackLayoutRefusal(
+                      mixer: mixer.owner, census: mixer.strips, runtime: runtime) == nil)),
+                  AXHelpers.isAttributeSettable(mixer.owner, kAXSelectedChildrenAttribute, runtime: runtime.ax) == true,
+                  let before = live(), before.rail == tracks, before.mixer == mixer.selected,
+                  !AXHelpers.controlLookupStopped else { return false }
+            return set([index])
+        }
+
+        func restore(probed: Bool) -> Bool {
+            guard let mixer, let now = live() else { return false }
+            if now.rail == tracks && now.mixer == mixer.selected { return true }
+            // MCU may already have put just the original rail row back. Only repair a
+            // known probe state, never an unrelated selection made during the operation.
+            let atTarget = now.rail == [index] && now.mixer == [index]
+            let partial = probed && now.rail == tracks && now.mixer == tracks && tracks.count == 1
+            guard atTarget || partial, !mixer.selected.isEmpty,
+                  mixer.selected.count > 1 || mixer.selected == tracks else { return false }
+            if set(mixer.selected, expectingRail: tracks) { return true }
+            if let after = live(), after.rail != [index] || after.mixer != [index] { _ = set([index]) }
+            return false
+        }
+
+        func value(_ i: Int) -> String? {
+            let ax = runtime.ax
+            func scalar(_ element: AXUIElement?) -> String? {
+                guard let element, let value = AXHelpers.getValue(element, runtime: ax) else { return nil }
+                return String(describing: value)
+            }
+            let source = field.headerControl ? rail?.headers : mixer?.strips
+            guard let source, source.indices.contains(i) else { return nil }
+            let row = source[i]
+            switch field {
+            case .stripName:
+                return AXPluginInstanceIdentity.stripName(row, runtime: ax)
+            case .volume, .master:
+                return scalar(AXLogicProElements.findVolumeFader(in: row, runtime: ax, requireUnique: !field.headerControl))
+            case .pan:
+                return scalar(field.headerControl ? AXLogicProElements.findPanControlInHeader(row, runtime: ax)
+                    : AXLogicProElements.findPanControl(in: row, runtime: ax, requireUnique: true))
+            case .mute: return scalar(AXLogicProElements.findTrackMuteButton(trackIndex: i, runtime: runtime))
+            case .solo: return scalar(AXLogicProElements.findTrackSoloButton(trackIndex: i, runtime: runtime))
+            case .arm: return scalar(AXLogicProElements.trackArmControl(in: row, ax: ax))
+            case .monitoring:
+                guard case .found(let box) = AXLogicProElements.inputMonitoringControl(in: row, ax: ax) else { return nil }
+                return scalar(box)
+            case .automation:
+                let modes = AXHelpers.getChildren(row, runtime: ax).compactMap { child -> String? in
+                    guard AXHelpers.getRole(child, runtime: ax) == kAXGroupRole as String else { return nil }
+                    return AccessibilityChannel.automationMode(named: AXHelpers.getDescription(child, runtime: ax))?.rawValue
+                }
+                return modes.count == 1 ? modes[0] : nil
+            case .output:
+                let read = AXLogicProElements.outputSlotReading(in: row, runtime: ax)
+                if case .unreadable = read { return nil }
+                return String(describing: read)
+            case .input:
+                let read = AXLogicProElements.inputSlotReading(in: row, runtime: ax)
+                if case .unreadable = read { return nil }
+                return String(describing: read)
+            case .sends, .sendLevel, .sendBypass, .sendMode:
+                guard let slots = AXLogicProElements.sendSlotObservations(in: row, runtime: ax),
+                      !slots.contains(where: { $0.state == .unreadable }),
+                      slots.allSatisfy({ slot in
+                          if slot.state == .observedEmpty { return true }
+                          switch field {
+                          case .sendMode: return slot.mode != nil
+                          case .sendBypass: return slot.bypassed != nil
+                          case .sendLevel: return slot.levelRaw?.isFinite == true
+                          default: return slot.destinationDisplay != nil
+                          }
+                      })
+                else { return nil }
+                return String(describing: slots)
+            case .inserts:
+                var complete = false
+                guard let slots = AXLogicProElements.pluginSlots(in: row, runtime: ax, observingSlots: { rows in
+                    complete = rows.allSatisfy { $0.readStatus == .empty || ($0.readStatus == .occupiedReadable && $0.isBypassed != nil) }
+                }), complete else { return nil }
+                return String(describing: slots)
+            case .sideChain: return nil // Only the plug-in's own open menu exposes this reading.
+            }
+        }
+    }
+
+    static func protect(
+        _ field: Field, params: [String: String], runtime: AXLogicProElements.Runtime,
+        binding: AXMixerStripBinding.Binding? = nil, reading: ((Int) -> String?)? = nil, surface: Bool = false,
+        operation: String? = nil,
+        isolation: isolated (any Actor)? = #isolation, write: () async -> ChannelResult
+    ) async -> ChannelResult {
+        let held = binding ?? AXMixerStripBinding.current
+        let ordinal = (params["track"] ?? params["track_index"] ?? params["index"]).flatMap(Int.init)
+        guard !AXHelpers.controlLookupStopped else { return AccessibilityChannel.trackLookupInterrupted(operation ?? "control") }
+        // A person may be typing. Give the key a moment to come up; press nothing under it.
+        if !modifiersDown().isEmpty, !ReadbackPoll.until(bound: 1_000_000, step: 20_000, confirm: false, check: { modifiersDown().isEmpty }) {
+            return .error(HonestContract.encodeStateC(error: .unsupportedState,
+                hint: "Shift, Control, Option or Command is held down, and Logic would apply the change to other tracks as well. "
+                    + "Release the key and try again. If no key is held, press and release each of them once. Nothing was changed.",
+                extras: ["operation": operation ?? "control", "write_attempted": false, "modifier_key_held": true, "safe_to_retry": true]))
+        }
+        // Move the slider writer's existing liveIndex read here. A detached Mixer
+        // can retain a singleton while hidden, so prove the owner before using it.
+        if !surface, !field.headerControl, let held {
+            func soleTarget() -> Bool {
+                guard case .success(.elements(let children)) = AXHelpers.getAXUIElementArrayRead(
+                    held.mixer, kAXSelectedChildrenAttribute as String, runtime: runtime.ax) else { return false }
+                return children.count == 1 && CFEqual(children[0], held.strip)
+            }
+            if field == .volume || field == .pan {
+                let live = runtime.stopping(when: { AXHelpers.walkStopped })
+                if let index = AXHelpers.deadlineSearch({ held.currentIndex(runtime: live) }), soleTarget() {
+                    return await $checkedSlider.withValue((held, index)) { await write() }
+                }
+            } else if case .found(let owner) = AXMixerStripBinding.currentMixerLookup(in: held.window, runtime: runtime),
+                      CFEqual(held.mixer, owner), soleTarget() {
+                return await write()
+            }
+        }
+        guard AccessibilityChannel.textEditorFocusedRefusal(runtime: runtime) == nil else {
+            return .error(HonestContract.encodeStateC(error: .unsafeFocusForSyntheticKey,
+                hint: "Selection could not be checked safely before the control write.", extras: ["write_attempted": false]))
+        }
+        let initial = field.headerControl ? Snapshot.Rail(runtime: runtime) : nil
+        let needsIsolation = initial.map { rail in
+            guard let ordinal, rail.selected.indices.contains(ordinal) else { return false }
+            return rail.selected[ordinal] && rail.selected.filter { $0 }.count > 1
+        } ?? false
+        let needsMixer = !field.headerControl || field.toggle || needsIsolation
+        let visible = needsMixer ? Mixer.read(runtime) : nil
+        if needsMixer, visible == nil,
+           case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
+           case .notFound = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime),
+           !AXLogicProElements.dialogPresent(runtime: runtime) {
+            guard await OperationTraceWriteBoundaryArm.commitIfArmed() else {
+                return .error(HonestContract.encodeStateC(error: .cancelled, extras: ["write_attempted": false]))
+            }
+            return await AccessibilityChannel.trackMixerWrite(operation: operation ?? "control",
+                runtime: runtime, controlLoan: true, isolation: isolation, unavailable: {
+                    Snapshot(runtime: runtime, rail: initial ?? Snapshot.Rail(runtime: runtime), mixer: nil,
+                             index: ordinal ?? -1, field: field).refusal("The Mixer could not be shown with readable strips.")
+                }) {
+                await checked(field, ordinal: ordinal, runtime: runtime, held: held, reading: reading, surface: surface,
+                              rail: Snapshot.Rail(runtime: runtime), mixer: Mixer.read(runtime), isolation: isolation, write: write)
+            }
+        }
+        return await checked(field, ordinal: ordinal, runtime: runtime, held: held, reading: reading, surface: surface,
+                             rail: initial ?? Snapshot.Rail(runtime: runtime), mixer: visible, isolation: isolation, write: write)
+    }
+
+    private static func checked(
+        _ field: Field, ordinal: Int?, runtime: AXLogicProElements.Runtime, held: AXMixerStripBinding.Binding?,
+        reading: ((Int) -> String?)?, surface: Bool, rail: Snapshot.Rail?, mixer: Mixer?,
+        isolation: isolated (any Actor)?, write: () async -> ChannelResult
+    ) async -> ChannelResult {
+        let target: Int?
+        if field == .master, let mixer {
+            let matches = mixer.strips.indices.filter { AXLogicProElements.isMasterStrip(mixer.strips[$0], runtime: runtime.ax) }
+            target = matches.count == 1 ? matches.first : nil
+        } else if let held {
+            target = held.currentIndex(runtime: runtime)
+        } else if let mixer, let ordinal, [.output, .inserts, .sideChain].contains(field) {
+            // The plug-in and routing writers bind a track by name. All view can put
+            // non-track strips between two tracks, so their ordinals can differ.
+            target = AXPluginTrackBinding.requestedStrip(track: ordinal, mixer: mixer.owner, runtime: runtime)?.index
+        } else { target = ordinal }
+        guard let index = target, index >= 0 else {
+            return .error(HonestContract.encodeStateC(error: .staleTargetReference,
+                hint: "The target row could not be bound.", extras: ["write_attempted": false]))
+        }
+        let source = Snapshot(runtime: runtime, rail: rail, mixer: mixer, index: index, field: field)
+        let population = field.headerControl ? rail?.headers : mixer?.strips
+        guard !(surface || field.toggle) || (rail != nil && mixer != nil), let population, population.indices.contains(index),
+              held.map({ CFEqual($0.strip, population[index]) }) ?? true else {
+            return source.refusal("The control's selection or target was unreadable. Nothing was changed.")
+        }
+        let risk = source.atRisk
+        var peers = Set(source.members + risk)
+        if field.toggle, let mixer { peers.formUnion(mixer.selected) }
+        // The measured automation menu can also change strips outside both selections.
+        if field == .automation { peers.formUnion(population.indices) }
+        peers.remove(index)
+        let checks = peers.sorted().filter { i in
+            guard field == .automation, let mixer, !source.members.contains(i) else { return true }
+            return !AXLogicProElements.isMasterStrip(mixer.strips[i], runtime: runtime.ax)
+        }
+        let names = checks.map(source.name)
+        let read = reading ?? source.value
+        let before = checks.map(read)
+        if !risk.isEmpty {
+            guard await OperationTraceWriteBoundaryArm.commitIfArmed(), source.isolate() else {
+                return source.refusal("The target could not be isolated in both views. The control was not written.")
+            }
+        } else if (!checks.isEmpty && !source.sameRows(checkSelection: true)) || AXHelpers.controlLookupStopped {
+            return source.refusal("The selection or rows changed during preflight. The control was not written.")
+        }
+        let witness = surface ? Probe(source) : nil
+        let result = await $probe.withValue(witness) {
+            await $covered.withValue(surface ? field : nil) {
+                await $directedToggle.withValue(field.toggle) { await write() }
+            }
+        }
+        let current = checks.isEmpty || source.sameRows(checkSelection: false)
+        let after = checks.map { current ? read($0) : nil }
+        var facts = decodedJSONObject(result.message) ?? [:]
+        var moved: [String] = [], unread: [String] = []
+        for i in checks.indices {
+            guard let old = before[i], let new = after[i],
+                  field == .stripName || source.name(checks[i]) == names[i] else {
+                unread.append(names[i])
+                continue
+            }
+            if old != new { moved.append(names[i]) }
+        }
+        let probed = witness?.attempted == true
+        if !risk.isEmpty || probed {
+            if facts.isEmpty { facts["control_result"] = result.message }
+            facts["selection_restored"] = source.restore(probed: probed)
+            if let end = source.live() {
+                facts["target_left_selected"] = end.rail == [index] && end.mixer == [index]
+                facts["rail_selected_after"] = end.rail
+                facts["mixer_selected_after"] = end.mixer
+            }
+        }
+        if !moved.isEmpty || (!unread.isEmpty && result.isSuccess && facts["write_attempted"] as? Bool != false) {
+            facts["changed_peers"] = moved
+            facts["unreadable_peers"] = unread
+            facts["safe_to_retry"] = false
+            for key in ["success", "verified", "state", "reason"] { facts.removeValue(forKey: key) }
+            return .success(HonestContract.encodeStateB(
+                reason: moved.isEmpty ? .readbackUnavailable : .readbackMismatch, extras: facts))
+        }
+        return risk.isEmpty && !probed ? result : result.with(message: HonestContract.jsonString(facts))
+    }
+}

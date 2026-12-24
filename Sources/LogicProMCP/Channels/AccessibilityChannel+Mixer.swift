@@ -346,7 +346,9 @@ extension AccessibilityChannel {
         let runtime = runtime.stopping(when: { AXHelpers.walkStopped })
         let physical = AXMixerStripBinding.current
         var physicalIndex: Int?
-        if let physical {
+        if let physical, let checked = ControlSelection.checkedSlider, checked.binding.matches(physical) {
+            physicalIndex = checked.index
+        } else if let physical {
             switch AXHelpers.deadlineSearch({ physical.liveIndex(runtime: runtime) }) {
             case .index(let current): physicalIndex = current
             case .refused(let check, let observed):

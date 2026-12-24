@@ -384,9 +384,11 @@ final class InputBusSagaAdapter: @unchecked Sendable {
                                 self.restored = proof
                             }
                         }) {
-                            await AccessibilityChannel.setInputBusVerified(params: ["destination": "bus:\(originalBus)",
-                                "expected_current": "bus:\(effect.after)", "replace_existing": "true"],
-                                runtime: effect.current.track.runtime, ownedInverse: effect)
+                            await ControlSelection.protect(.input, params: [:], runtime: effect.current.track.runtime) {
+                                await AccessibilityChannel.setInputBusVerified(params: ["destination": "bus:\(originalBus)",
+                                    "expected_current": "bus:\(effect.after)", "replace_existing": "true"],
+                                    runtime: effect.current.track.runtime, ownedInverse: effect)
+                            }
                         }
                     }
                 }
