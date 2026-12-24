@@ -198,7 +198,18 @@ private struct MIDIExportPanelFixture {
                         b.setRole(alert, "AXWindow")
                         b.setAttribute(alert, "AXModal", true)
                         b.setAttribute(alert, "AXTitle", "디스크 공간 부족")
+                        let ok = b.element(43)
+                        b.setRole(ok, "AXButton")
+                        b.setChildren(alert, [ok])
                         b.setAttribute(app, "AXWindows", [window, panel, alert])
+                        return true
+                    }
+                    if fault == "passing_window" {
+                        // The first export after Logic starts: a window without label or button, gone a moment later.
+                        let passing = b.element(44)
+                        b.setRole(passing, "AXWindow")
+                        try? panelSMF.write(to: destination)
+                        b.setAttribute(app, "AXWindows", [window, passing])
                         return true
                     }
                     if fault != "missing" {
@@ -348,7 +359,7 @@ func midiExportCancelsOnlyOwnedSurfaces(fault: String) async throws {
     }
 }
 
-@MainActor @Test(arguments: ["slow", "stays", "stuck", "growing", "missing", "truncated", "disk", "where_delayed"])
+@MainActor @Test(arguments: ["slow", "stays", "stuck", "growing", "missing", "truncated", "disk", "where_delayed", "passing_window"])
 func midiSaveObservesBothArtifactAndPanel(fault: String) async throws {
     let temporary = try ExportTemporaryFiles.temporaryExportFile()
     defer { ExportTemporaryFiles.cleanupTemporaryExportFile(temporary) }
@@ -358,14 +369,14 @@ func midiSaveObservesBothArtifactAndPanel(fault: String) async throws {
         polls = tick
         if tick == 125 {
             if fault == "where_delayed" { f.builder.setAttribute(f.app, "folder_ready", true) }
-            if fault == "slow" { f.builder.setAttribute(f.app, "AXWindows", [f.window]) }
+            if fault == "slow" || fault == "passing_window" { f.builder.setAttribute(f.app, "AXWindows", [f.window]) }
             if fault == "growing" { try? panelSMF.write(to: temporary.fileURL) }
         }
     }
     let ui = MIDIExportUI()
     do {
         try await MIDIExportContext.$ui.withValue(ui) { try await driver.exportAll(to: temporary.fileURL) }
-        #expect(["slow", "stays", "stuck", "growing", "where_delayed"].contains(fault))
+        #expect(["slow", "stays", "stuck", "growing", "where_delayed", "passing_window"].contains(fault))
         #expect(polls >= 125 && polls < 250)
         #expect(ui.panel == (fault == "stuck" ? "still_open" : "closed"))
     } catch {

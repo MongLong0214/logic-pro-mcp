@@ -239,6 +239,7 @@ final class MIDITrackExportPanel {
             })
             stage = "save_panel_closed"
             var artifact = Artifact()
+            var asking: (window: AXUIElement, since: ContinuousClock.Instant)?
             while now() < cutoff {
                 try Task.checkCancellation()
                 _ = try currentApp()
@@ -246,11 +247,20 @@ final class MIDITrackExportPanel {
                 let current = try windows(app)
                 let visible = current.contains { CFEqual($0, panel) }
                 MIDIExportContext.ui?.panel = visible ? "still_open" : "closed"
-                if let alert = current.first(where: { candidate in
+                // The first export after Logic starts shows a window without a label for a moment. Only a window
+                // that keeps standing there with a button asks something.
+                if let other = current.first(where: { candidate in
                     !CFEqual(candidate, panel) && !originalWindows.contains { CFEqual($0, candidate) }
                 }) {
-                    throw Failure.unavailable("new_window:" + message(alert))
+                    if let seen = asking, CFEqual(seen.window, other) {
+                        if seen.since.duration(to: now()) >= .seconds(2), hasButton(other) {
+                            throw Failure.unavailable("new_window:" + message(other))
+                        }
+                    } else { asking = (other, now()) }
+                    try await pause()
+                    continue
                 }
+                asking = nil
                 // The subsequent physical track binding needs the original
                 // main window. It can lag behind removal of the panel.
                 if !visible, ready, let main = try? mainWindow(in: app), CFEqual(main, window) { return }
@@ -267,6 +277,9 @@ final class MIDITrackExportPanel {
                     }
                 }
                 try await pause()
+            }
+            if let asking, try windows(app).contains(where: { CFEqual($0, asking.window) }) {
+                throw Failure.unavailable("new_window:" + message(asking.window))
             }
             // A completed SMF can outlive the UI transition. Only cancel the
             // original panel, then retain the file for the normal binding checks.
@@ -372,6 +385,10 @@ final class MIDITrackExportPanel {
             }
             return complete
         }
+    }
+
+    private func hasButton(_ surface: AXUIElement) -> Bool {
+        AXHelpers.findDescendant(of: surface, role: kAXButtonRole, maxDepth: 5, runtime: runtime.ax) != nil
     }
 
     private func message(_ surface: AXUIElement) -> String {
