@@ -81,6 +81,7 @@ private func makeCapture(
     registryEpoch: UInt64 = 3,
     topologyGeneration: UInt64 = 0,
     issued: IssuedTrackReferences? = nil,
+    fresh: Observation.FreshPopulation? = nil,
     projectIssuance: ProjectIssuance? = nil
 ) -> Observation.Capture {
     Observation.Capture(
@@ -112,7 +113,7 @@ private func makeCapture(
         beganAt: fixedNow.addingTimeInterval(-0.01),
         endedAt: fixedNow,
         // Constructed fixture identity shared with its matching graph fixtures.
-        captureID: "fixture_population_capture"
+        captureID: "fixture_population_capture", freshPopulation: fresh
     )
 }
 
@@ -301,6 +302,22 @@ struct Issue965TracksCoverageTests {
         let matched = try #require(witnesses["expected_count_matches_rail"] as? Bool)
         #expect(!matched)
         #expect(try section(report, "sources")["expected_count"] as? String == "project_file")
+    }
+
+    @Test func savedRailProofIsIndependentOfTheHideControl() throws {
+        let rows = liveTracks(4)
+        var fresh = Observation.FreshPopulation(project: nil, tracks: rows, strips: nil, fileTrackCount: 4,
+            beganAt: freshRead, endedAt: fixedNow, stable: true, populationEndSource: "saved_arrange_order")
+        func report() throws -> [String: Any] {
+            try section(encodedReport(makeCapture(tracks: rows, fileTrackCount: 4, fresh: fresh)), "tracks")
+        }
+        #expect(try coverage(report()) == "complete")
+        #expect(try section(report(), "witnesses")["hidden_tracks_shown"] == nil)
+        fresh.hiddenTracksShown = false
+        #expect(try coverage(report()) != "complete")
+        fresh.hiddenTracksShown = nil
+        fresh.stable = false
+        #expect(try coverage(report()) != "complete")
     }
 
     // Counts alone do not establish completion (#965): a clean rail whose count matches the file

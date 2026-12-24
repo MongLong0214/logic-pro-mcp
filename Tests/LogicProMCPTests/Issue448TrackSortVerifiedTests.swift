@@ -1336,6 +1336,25 @@ struct Issue448TrackSortVerifiedTests {
         #expect(refusedWithoutAXPress)
     }
 
+    @Test(arguments: ["clean", "dirty", "renamed"])
+    func savedOrderSortRequiresTheOriginalHeadersAfterPress(mode: String) throws {
+        let fixture = TrackSortAXFixture(orderAfterPress: [1, 0], names: ["Track 1", "Track 2"],
+            namesAfterPress: mode == "renamed" ? ["Track 2", "Track 1"] : nil)
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).logicx")
+        defer { try? FileManager.default.removeItem(at: bundle) }
+        try SavedTrackRailTests.writeBundle(at: bundle)
+        let builder = fixture.builder, close = builder.element(969_099)
+        builder.setChildren(builder.element(969_024), [])
+        builder.setAttribute(fixture.arrangeWindow, kAXDocumentAttribute as String, bundle.absoluteString)
+        builder.setAttribute(fixture.arrangeWindow, kAXCloseButtonAttribute as String, close)
+        builder.setAttribute(close, kAXEditedAttribute as String, NSNumber(value: mode == "dirty"))
+        let result = AccessibilityChannel.defaultSortTracks(params: [
+            "criterion": "track_name", "expected_order_json": fixture.expectedOrderJSON
+        ], runtime: fixture.runtime)
+        #expect(result.isSuccess == (mode == "clean"))
+        #expect(fixture.actionProbe.pressCount == (mode == "dirty" ? 0 : 1))
+    }
+
     @Test("State A carries the exact pressed leaf and its measured criterion")
     func verifiedSortCarriesActuatedCriterionEvidence() throws {
         let fixture = TrackSortAXFixture(orderAfterPress: [2, 1, 0])

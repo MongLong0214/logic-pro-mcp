@@ -1835,6 +1835,32 @@ import Testing
         }
     }
 
+    @Test func savedRailStillRequiresCompleteSelectionAndTimeline() throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder, runtime = b.makeLogicRuntime(appElement: f.app)
+        let window = try #require(AXLogicProElements.mainWindow(runtime: runtime))
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).logicx")
+        defer { try? FileManager.default.removeItem(at: bundle) }
+        try SavedTrackRailTests.writeBundle(at: bundle)
+        _ = Self.addSecondLane(f)
+        b.setChildren(b.element(5009), [])
+        b.setAttribute(window, kAXDocumentAttribute as String, bundle.absoluteString)
+        b.setAttribute(window, kAXCloseButtonAttribute as String, b.element(5050))
+        b.setAttribute(b.element(5050), kAXEditedAttribute as String, false)
+        b.setAttribute(b.element(5001), kAXTitleAttribute as String, "Track 1")
+        b.setAttribute(b.element(5040), kAXTitleAttribute as String, "Track 2")
+        b.setAttribute(b.element(5004), kAXSelectedAttribute as String, false)
+        b.setAttribute(b.element(5003), kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        #expect(throws: SelectedRegionEventListReader.Refusal.noRegionSelected) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        b.setAttribute(b.element(5014), kAXEnabledAttribute as String, true)
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionScopeIncomplete) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(b.setCalls.isEmpty)
+    }
+
     /// MIDI-302-03: "no region selected" is a claim about the whole population, so it needs the
     /// same hidden-track and single-page proof as an owner.
     @Test(arguments: ["hiddenTracks", "scrollable", "numericEnabled", "booleanPosition"])

@@ -1609,7 +1609,7 @@ actor AccessibilityChannel: Channel {
         }
         func readSinglePageEnd(_ headers: [AXUIElement]?, tracks: [TrackState]?,
                                hiddenView: HiddenView?, in window: AXUIElement) throws -> SinglePageEnd? {
-            guard request.scope == .wholeProject, hiddenView?.shown == true,
+            guard request.scope == .wholeProject, hiddenView?.shown != false,
                   let headers, !headers.isEmpty, let tracks, tracks.count == headers.count,
                   tracks.allSatisfy({ $0.isStackHeader == false || ($0.isStackHeader == true && $0.stackCollapsed == false) }) else { return nil }
             return try Self.singlePageEnd(headers, in: window, runtime: logic, checking: checkAXRead,
@@ -1850,6 +1850,14 @@ actor AccessibilityChannel: Channel {
             if let path { metadata = await LogicProjectFileReader.readPath(path, runtime: fileReader) }
             else { metadata = nil }
             try check()
+            let saved: SavedTrackRail?
+            if before.hiddenView == nil, before.singlePageEnd != nil,
+               let document = before.document, let count = metadata?.trackCount,
+               let tracks = before.tracks, count == tracks.count,
+               tracks.allSatisfy({ $0.isStackHeader == false && $0.hideButtonReadback != true }) {
+                saved = SavedTrackRail.read(document: document, window: window, ax: logic.ax, reader: fileReader)
+            } else { saved = nil }
+            try check()
             let first = SessionPopulationObservation.FreshPopulation(
                 project: before.title.map { .init(name: Self.projectName(fromWindowTitle: $0), filePath: path, source: "ax_request_read") },
                 tracks: before.tracks, strips: before.strips, fileTrackCount: metadata?.trackCount,
@@ -1906,6 +1914,22 @@ actor AccessibilityChannel: Channel {
                 let finalSelectedTracks = wantsTracks ? try readSelectedTracks(currentHeaders, states: after.tracks, in: window) : nil
                 let finalPresentation = sharedRead && after.mixerBinding != nil
                     ? try AXLogicProElements.mixerPresentationRead(binding: after.mixerBinding!, runtime: logic.ax, checking: checkAXRead) : nil
+                let savedOrderMatches: Bool
+                if let saved, let states = after.tracks, let headers = currentHeaders,
+                   let page = finalSinglePageEnd, let metadata,
+                   let unique = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: logic),
+                   CFEqual(unique, page.rail), headers.count == states.count,
+                   fileReader.mtime(metadata.bundlePath.appendingPathComponent("Alternatives/000/MetaData.plist")) == metadata.metadataMTime {
+                    var exact = true
+                    for (header, state) in zip(headers, states) {
+                        try checkAXRead()
+                        guard state.isStackHeader == false, state.hideButtonReadback != true,
+                              case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(from: header, runtime: logic.ax),
+                              name.utf8.elementsEqual(state.name.utf8) else { exact = false; break }
+                    }
+                    savedOrderMatches = exact && saved.confirms(states.map(\.name), window: window, ax: logic.ax, reader: fileReader)
+                } else { savedOrderMatches = false }
+                try check()
                 let finalDocument: String?
                 let finalDocumentReadable: Bool
                 switch AXLogicProElements.projectPickerDocumentRead(window, runtime: logic) {
@@ -1990,6 +2014,10 @@ actor AccessibilityChannel: Channel {
                     after.transport.map { [$0.controlBar, $0.play, $0.record] })
                     && before.transport?.isPlaying == after.transport?.isPlaying
                     && before.transport?.isRecording == after.transport?.isRecording
+                let pageHeld = stable && before.singlePageEnd?.matches(after.singlePageEnd) == true
+                    && after.singlePageEnd?.matches(finalSinglePageEnd) == true
+                let endSource = before.hiddenView?.shown == true ? "ax_all_shown_single_page"
+                    : (savedOrderMatches ? SavedTrackRail.source : nil)
                 let candidate = SessionPopulationObservation.FreshPopulation(
                     project: project, tracks: sharedRead ? afterTracks : beforeTracks, strips: sharedRead ? afterStrips : beforeStrips,
                     fileTrackCount: metadata?.trackCount, beganAt: beganAt, endedAt: Date(), stable: stable,
@@ -2005,8 +2033,7 @@ actor AccessibilityChannel: Channel {
                             uiLocale: sameBytes(before.uiLocale, after.uiLocale) ? before.uiLocale : nil,
                             mixerOwners: before.mixerOwners) : nil,
                     hiddenTracksShown: stable ? before.hiddenView?.shown : nil,
-                    populationEndSource: stable && before.singlePageEnd?.matches(after.singlePageEnd) == true
-                        && after.singlePageEnd?.matches(finalSinglePageEnd) == true ? "ax_all_shown_single_page" : nil,
+                    populationEndSource: pageHeld ? endSource : nil,
                     selectedTrackMembershipObserved: stable && before.selectedTracks != nil
                 )
                 return candidate

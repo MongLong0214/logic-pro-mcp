@@ -418,7 +418,8 @@ struct Issue965FreshPopulationAcquisitionTests {
     }
 
     @Test("Whole population needs a real all-shown single-page end, not merely saved count agreement",
-          arguments: ["complete", "complete_bottom", "flat_hierarchy", "flat_hierarchy_no_navigation", "flat_hierarchy_bottom",
+          arguments: ["saved", "saved_dirty", "saved_unknown", "saved_late_edit", "saved_reordered",
+                      "complete", "complete_bottom", "flat_hierarchy", "flat_hierarchy_no_navigation", "flat_hierarchy_bottom",
                       "flat_hierarchy_hidden", "flat_hierarchy_count_gap", "flat_hierarchy_open_stack",
                       "hidden", "scrollable", "scrolled", "negative_scroll", "out_of_range_scroll", "nonfinite_scroll", "infinite_scroll", "offscreen", "missing_row",
                       "unreadable_enabled", "foreign_scrollbar", "duplicate_scrollbar",
@@ -492,14 +493,34 @@ struct Issue965FreshPopulationAcquisitionTests {
         defer { try? FileManager.default.removeItem(at: bundle) }
         f.builder.setAttribute(f.window, kAXDocumentAttribute as String, bundle.absoluteString)
         let metadata = try PropertyListSerialization.data(fromPropertyList: ["NumberOfTracks": fault == "flat_hierarchy_count_gap" ? 3 : 2], format: .xml, options: 0)
-        let reader = LogicProjectFileReader.Runtime(currentDocumentPath: { nil }, now: Date.init,
+        var reader = LogicProjectFileReader.Runtime(currentDocumentPath: { nil }, now: Date.init,
             readPlistData: { _ in metadata }, mtime: { _ in Date(timeIntervalSince1970: 0) }, sleep: { _ in })
+        let close = f.builder.element(965_997)
+        if fault.hasPrefix("saved") {
+            try SavedTrackRailTests.writeBundle(at: bundle)
+            reader = .production
+            f.builder.setChildren(f.builder.element(965_972), [])
+            f.builder.setAttribute(f.window, kAXCloseButtonAttribute as String, close)
+            if fault != "saved_unknown" {
+                f.builder.setAttribute(close, kAXEditedAttribute as String, NSNumber(value: fault == "saved_dirty"))
+            }
+            if fault == "saved_reordered" {
+                for (index, header) in [second, f.header].enumerated() {
+                    f.builder.setAttribute(header, kAXTitleAttribute as String, "Track \(index + 1)")
+                    f.builder.setAttribute(header, kAXDescriptionAttribute as String, "Track \(index + 1) “Track \(index + 1)”")
+                }
+            }
+        }
         let endBoundaryReads = Reads()
         let flatHierarchy = fault.hasPrefix("flat_hierarchy")
         let result = try await inspect(fixture: f, domains: flatHierarchy ? ["tracks", "hierarchy"] : ["tracks"],
             navigation: fault == "flat_hierarchy", fileReader: reader,
             frameReads: frameReads, frameFault: frameMode,
             readingAttribute: { element, attribute in
+                if fault == "saved_late_edit", CFEqual(element, close), attribute == kAXEditedAttribute as String {
+                    endBoundaryReads.record("edited")
+                    return .success(NSNumber(value: endBoundaryReads.count > 1))
+                }
                 if fault == "unreadable_enabled", CFEqual(element, vertical), attribute == kAXEnabledAttribute as String {
                     return .failure(.init(raw: AXError.cannotComplete.rawValue))
                 }
@@ -536,7 +557,11 @@ struct Issue965FreshPopulationAcquisitionTests {
         let tracks = try #require(body["tracks"] as? [String: Any])
         let witnesses = try #require(tracks["witnesses"] as? [String: Any])
         let completeFlat = fault == "flat_hierarchy" || fault == "flat_hierarchy_no_navigation" || fault == "flat_hierarchy_bottom"
-        if fault == "complete" || fault == "complete_bottom" || completeFlat || fault == "flat_hierarchy_open_stack" {
+        if fault == "saved" {
+            #expect(tracks["coverage"] as? String == "complete")
+            #expect(witnesses["population_end_source"] as? String == "saved_arrange_order")
+            #expect(witnesses["hidden_tracks_shown"] == nil)
+        } else if fault == "complete" || fault == "complete_bottom" || completeFlat || fault == "flat_hierarchy_open_stack" {
             #expect(tracks["coverage"] as? String == "complete", "A real one-page end must be usable, not unconditional count-only partial coverage")
             #expect(witnesses["population_end_source"] as? String == "ax_all_shown_single_page")
         } else {

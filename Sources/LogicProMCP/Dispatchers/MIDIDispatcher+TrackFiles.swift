@@ -92,7 +92,7 @@ extension MIDIDispatcher {
             case MIDITrackFileExport.Failure.destinationExists: code = "destination_exists"
             case MIDITrackFileExport.Failure.unboundProject: code = "unbound_project"
             case MIDITrackFileExport.Failure.incompleteTrackPopulation: code = "incomplete_track_population"
-                fields["next_step"] = "Show hidden tracks, open every stack and let all tracks and the whole timeline fit in view: "
+                fields["next_step"] = "Save the project, show hidden tracks, open every stack and let all tracks and the whole timeline fit in view: "
                     + "navigate.zoom_to_fit with no region selected does the last. Then ask again."
             case MIDITrackFileExport.Failure.ambiguousTarget(let indices):
                 code = "ambiguous_target"
