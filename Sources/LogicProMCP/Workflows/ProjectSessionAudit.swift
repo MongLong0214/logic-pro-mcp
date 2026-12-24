@@ -307,7 +307,9 @@ enum ProjectSessionAudit {
             project: s.project,
             projectFetchedAt: s.projectFetchedAt,
             transport: s.transport,
-            tracks: s.tracks,
+            // MCU feedback extends the array to the hardware bank width even
+            // before the first AX poll. These slots have no track identity.
+            tracks: s.tracks.filter(TrackReferenceIssuance.isEligible),
             tracksFetchedAt: s.tracksFetchedAt,
             regions: s.regions,
             regionsFetchedAt: s.regionsFetchedAt,

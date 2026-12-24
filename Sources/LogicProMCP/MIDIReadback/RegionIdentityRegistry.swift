@@ -104,13 +104,13 @@ struct SelectedMIDIRegion {
                    lanes: lanes, window: window, content: content, runtime: runtime)
             : nil
         let hidden = AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)
-        var shown = false
+        var allTracksAccountedFor = false
         if let hidden,
            let legend: AXUIElement = AXHelpers.getAttribute(hidden.control, kAXParentAttribute, runtime: ax),
            case .success(let controls) = AXHelpers.childrenResult(legend, runtime: ax),
            controls.contains(where: { CFEqual($0, hidden.control) }) {
             sampled.append(SampledList(legend, kAXChildrenAttribute, controls))
-            shown = hidden.shown
+            allTracksAccountedFor = hidden.shown
         }
         let onePage = singlePage(content: content, headers: headers, window: window, runtime: runtime,
                                  eventRows: eventRows, sampled: &sampled)
@@ -119,11 +119,17 @@ struct SelectedMIDIRegion {
                                        sampled: &sampled, ax: ax)
         // A detached legend can still report its old children. Check the path
         // from the window and the visibility value again after sampling the lanes.
-        if shown {
+        if allTracksAccountedFor {
             guard let hidden,
                   let current = AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime),
                   CFEqual(current.control, hidden.control), current.shown
             else { throw Reader.Refusal.selectionUnreadable }
+        }
+        if hidden == nil, onePage, aligned, headers.count == inventory.trackHeaderCount,
+           case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
+           SavedTrackRail.matchesPage(headers, in: window, document: document, runtime: runtime),
+           AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime) == nil {
+            allTracksAccountedFor = true
         }
         // Nothing is sampled after this point. A detached element can keep answering for its old
         // parent, so a list that changed since it was read voids the whole observation. Lists were
@@ -134,7 +140,7 @@ struct SelectedMIDIRegion {
             if selected.isEmpty { throw Reader.Refusal.selectionScopeIncomplete }
             throw Reader.Refusal.regionBindingUnavailable
         }
-        let populationProven = shown && onePage
+        let populationProven = allTracksAccountedFor && onePage
         if selected.isEmpty {
             guard populationProven else { throw Reader.Refusal.selectionScopeIncomplete }
             return (selection, nil)

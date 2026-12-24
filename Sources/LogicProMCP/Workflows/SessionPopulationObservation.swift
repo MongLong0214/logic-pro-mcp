@@ -33,7 +33,7 @@ enum SessionPopulationObservation {
         var restoredTracks: [TrackState]? = nil
         /// The live held view control, not a claim about saved/live population equivalence.
         var hiddenTracksShown: Bool? = nil
-        /// Read-only end witness from three exact native page/scrollbar bookends.
+        /// The held page corroborated by the live Hide control or the clean saved order.
         /// Requires an independent bound count for complete whole-population coverage.
         var populationEndSource: String? = nil
         /// Strict selected-child membership corroborated against physical headers
@@ -1325,11 +1325,11 @@ enum SessionPopulationObservation {
                 // The independently observed selected set is this request's
                 // population. It says nothing about hidden or virtualized peers.
             } else if let expected = capture.fileTrackCount {
-                // Count agreement alone is not an end. Only the fresh all-shown
-                // single-page witness can corroborate it; cached rows retain
-                // the original count-only limitation (#965).
+                // The clean saved order is independent of the Hide control.
+                // Neither a cached count nor an unread control supplies it.
                 if expected != live.count { tracksReasons.append(.trackReadbackGap) }
-                else if capture.freshPopulation?.populationEndSource != "ax_all_shown_single_page" {
+                else if capture.freshPopulation?.populationEndSource != "ax_all_shown_single_page"
+                    && capture.freshPopulation?.populationEndSource != SavedTrackRail.source {
                     tracksReasons.append(.countIsTheOnlyEndWitness)
                 }
             } else {

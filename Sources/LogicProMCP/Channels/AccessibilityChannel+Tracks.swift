@@ -1736,7 +1736,7 @@ extension AccessibilityChannel {
                     // Each census read already spans real time; wait only between
                     // reads that have not yet seen the order land.
                     if attempt > 1 { usleep(trackSortSettlePollMicroseconds) }
-                    guard case .read(let read) = strictTrackSortStateRead(runtime: runtime),
+                    guard case .read(let read) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead),
                           CFEqual(read.window, beforeRead.window),
                           read.document.utf8.elementsEqual(beforeRead.document.utf8),
                           let order = trackSortAfterOrder(
@@ -1749,7 +1749,7 @@ extension AccessibilityChannel {
                         || (attempt == trackSortSettleAttempts && alwaysUnchanged) {
                         // The deciding read checked each shape before its last
                         // header. Confirm it with a read that starts after it.
-                        guard case .read(let confirmation) = strictTrackSortStateRead(runtime: runtime),
+                        guard case .read(let confirmation) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead),
                               trackSortReadsAgree(confirmation, read) else { return .unavailable }
                         settled = (order, read.tracks)
                         return .read(order)
@@ -1788,6 +1788,7 @@ extension AccessibilityChannel {
         let window: AXUIElement
         let document: String
         let tracks: [TrackState]
+        let savedHeaders: [AXUIElement]?
     }
 
     private enum StrictTrackSortStateRead {
@@ -1805,7 +1806,7 @@ extension AccessibilityChannel {
         case ambiguous([String])
     }
 
-    private static func strictTrackSortStateRead(runtime: AXLogicProElements.Runtime) -> StrictTrackSortStateRead {
+    private static func strictTrackSortStateRead(runtime: AXLogicProElements.Runtime, afterPress original: TrackSortStateRead? = nil) -> StrictTrackSortStateRead {
         let window: AXUIElement
         switch AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime) {
         case .found(let resolved):
@@ -1823,12 +1824,40 @@ extension AccessibilityChannel {
         case .failure(let failure): return failure.read
         }
         let names: [String]
-        if singlePageEnd(headers, in: window, runtime: runtime, checking: {}, permittingRead: { !Task.isCancelled }) != nil {
-            switch trackSortPage(headers, visible: headers, window: window, document: document, runtime: runtime) {
-            case .success(let page): names = page
+        var savedHeaders: [AXUIElement]?
+        if let page = singlePageEnd(headers, in: window, runtime: runtime, checking: {}, permittingRead: { !Task.isCancelled }) {
+            let result = trackSortPage(headers, visible: headers, window: window, document: document, runtime: runtime,
+                missingControl: { observed in
+                    if let original {
+                        // A sort can dirty the document. Verify a permutation of
+                        // the held targets only, without consulting the old save.
+                        guard let held = original.savedHeaders, held.count == headers.count,
+                              CFEqual(original.window, window), original.document.utf8.elementsEqual(document.utf8)
+                        else { return false }
+                        for (i, header) in held.enumerated() {
+                            guard let j = headers.firstIndex(where: { CFEqual($0, header) }),
+                                  observed[j].utf8.elementsEqual(original.tracks[i].name.utf8),
+                                  readTrackHideButton(header, in: window, runtime: runtime) != true else { return false }
+                        }
+                    } else {
+                        guard SavedTrackRail.matchesPage(headers, in: window, document: document, runtime: runtime,
+                                                         expectedNames: observed) else { return false }
+                    }
+                    savedHeaders = headers
+                    return true
+                })
+            switch result {
+            case .success(let values): names = values
             case .failure(let failure): return failure.read
             }
+            if savedHeaders != nil {
+                guard page.matches(singlePageEnd(headers, in: window, runtime: runtime, checking: {}, permittingRead: { !Task.isCancelled })),
+                      AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime) == nil,
+                      original != nil || SavedTrackRail.edited(window, runtime.ax) == false
+                else { return .unavailable }
+            } else if original?.savedHeaders != nil { return .unavailable }
         } else {
+            guard original?.savedHeaders == nil else { return .unavailable }
             switch scrolledTrackSortCensus(headers, window: window, document: document, runtime: runtime) {
             case .success(let census): names = census
             case .failure(let failure): return failure.read
@@ -1838,7 +1867,7 @@ extension AccessibilityChannel {
               current.utf8.elementsEqual(document.utf8) else { return .unavailable }
         // Type help can move focus in Logic. The receipt only needs identity and shape.
         let tracks = names.enumerated().map { TrackState(id: $0.offset, name: $0.element, type: .unknown, isStackHeader: false) }
-        return .read(.init(window: window, document: document, tracks: tracks))
+        return .read(.init(window: window, document: document, tracks: tracks, savedHeaders: savedHeaders))
     }
 
     /// Census steps stay on the calling thread; the failure carries AX handles
@@ -1861,10 +1890,11 @@ extension AccessibilityChannel {
     }
 
     /// Names and flat shapes of the `visible` rows of one fully read rail page,
-    /// with hidden tracks shown.
+    /// with hidden tracks shown or independent single-page membership proof.
     private static func trackSortPage(_ headers: [AXUIElement], visible: [AXUIElement], window: AXUIElement,
                                       document: String,
-                                      runtime: AXLogicProElements.Runtime) -> TrackSortStep<[String]> {
+                                      runtime: AXLogicProElements.Runtime,
+                                      missingControl: ([String]) -> Bool = { _ in false }) -> TrackSortStep<[String]> {
         // Read each name once. The page witness compares the raw children to
         // these handles, so filtered or virtualized rows cannot form a census.
         var names: [String] = []
@@ -1877,7 +1907,8 @@ extension AccessibilityChannel {
             names.append(name)
         }
         names.reverse()
-        guard AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)?.shown == true else {
+        let view = AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)
+        guard view?.shown ?? missingControl(names) else {
             return .failure(.init(read: .unavailable))
         }
         var page: [String] = []
@@ -2095,6 +2126,8 @@ extension AccessibilityChannel {
     private static func trackSortReadsAgree(_ lhs: TrackSortStateRead, _ rhs: TrackSortStateRead) -> Bool {
         CFEqual(lhs.window, rhs.window) && lhs.document.utf8.elementsEqual(rhs.document.utf8)
             && lhs.tracks.count == rhs.tracks.count
+            && (lhs.savedHeaders == nil) == (rhs.savedHeaders == nil)
+            && zip(lhs.savedHeaders ?? [], rhs.savedHeaders ?? []).allSatisfy { CFEqual($0, $1) }
             && zip(lhs.tracks, rhs.tracks).allSatisfy { $0.name.utf8.elementsEqual($1.name.utf8) }
     }
 
