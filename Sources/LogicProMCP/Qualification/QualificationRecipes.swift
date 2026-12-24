@@ -262,7 +262,7 @@ enum QualificationRecipes {
   {"op": "system.saga_cancel", "params": {"idempotency_key": "$saga_key"}, "read": "mutes", "expect": {"removes": [1], "is": [], "reply_says": {"verified": true, "state": "A", "status": "cancelled", "idempotency_key": "$saga_last"}}, "undo": [], "refuse": {"params": {"idempotency_key": "never started"}}, "moves": ["mute:1"]},
 
   {"op": "project.audit", "state": "tracks", "read": "project_facts", "expect": {"agrees": "project"}, "undo": [], "refuse": {"unknown": true}},
-  {"op": "project.cleanup_plan", "state": "tracks", "read": "tracks", "expect": {"reply_says": {"read_only": true, "status": "ok"}, "is": ["$track0", "$track1", "$track2", "$track3"]}, "undo": [], "refuse": {"unknown": true}},
+  {"op": "project.cleanup_plan", "state": "tracks", "read": "tracks", "expect": {"reply_says": {"read_only": true, "requires_plan_confirmation": true}, "is": ["$track0", "$track1", "$track2", "$track3"]}, "undo": [], "refuse": {"unknown": true}},
   {"op": "project.inspect_session", "params": {"allow_ui_navigation": true}, "state": "tracks", "read": "tracks", "expect": {"reply_has_all": true}, "undo": [], "refuse": {"params": {"snapshot_id": "unknown", "scope": "selection"}}},
   {"op": "project.export_plan", "params": {"project": "$copy", "output_root": "$bounces"}, "read": "bounced", "expect": {"is": [], "reply_says": {"projects.0.project_path": "$copy", "status": "planned"}}, "undo": [], "refuse": {"params": {"project": "/no/such/project.logicx", "output_root": "$bounces"}, "report": {"status": "degraded", "execution_mode": "dry_run_only", "project_count": 1, "projects.0.project_path": "/no/such/project.logicx", "projects.0.validation_status": "invalid", "projects.0.validation_issues": ["project_path_not_found"]}}},
 
