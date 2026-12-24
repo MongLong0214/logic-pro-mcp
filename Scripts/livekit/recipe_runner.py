@@ -1925,6 +1925,12 @@ RunLoop.main.run()
                                 view["mixer"] != observed.get("mixer") or view["mixer"] != restored.get("mixer")):
             self.note(mixer_probe=r["op"], before=view["mixer"], after=observed.get("mixer"),
                       restored=restored.get("mixer"))
+        if "mixer" in r.get("moves", []) and view.get("mixer") and restored.get("mixer") is False:
+            # Logic puts its own editor where the Mixer was. The rows after this one start with the Mixer shown.
+            self.ax.perform(self.pane("mixer"), "AXPress")
+            if not self.settle("mixer_visible", bool):
+                raise RuntimeError("cannot show the Mixer again")
+            restored = self.whole()
         if "mixer" not in r.get("moves", []) and restored.get("mixer") != view.get("mixer"):
             lost.append("original Mixer not restored")
         for key in ("tracks_selected", "regions_selected"):
