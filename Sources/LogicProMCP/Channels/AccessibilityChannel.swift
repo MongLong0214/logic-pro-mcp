@@ -2192,9 +2192,18 @@ actor AccessibilityChannel: Channel {
             }
         }
         if ["track.set_arm", "track.set_mute", "track.set_solo"].contains(operation) {
-            guard let index = params["index"].flatMap(Int.init),
+            // Most toggles need no Mixer. Borrow it only when the track could not be selected alone,
+            // a refusal that always comes before the key.
+            let first = await write()
+            guard !first.isSuccess,
+                  decodedJSONObject(first.message)?["selection_error"] as? String == "selection_not_exclusive",
                   textEditorFocusedRefusal(runtime: runtime.logicRuntime) == nil,
-                  !selectionIsExclusive(index: index, runtime: runtime.logicRuntime) else { return await write() }
+                  case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime.logicRuntime),
+                  case .notFound = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime.logicRuntime)
+            else { return first }
+            let second = await trackMixerWrite(operation: operation, runtime: runtime.logicRuntime, write: write)
+            // The Mixer could not be shown: the first refusal names the real obstacle.
+            return HonestContract.stateCErrorCode(second.message) == "element_not_found" ? first : second
         }
         if operation == "track.stack" && params["action"] != "create" {
             return await write()
