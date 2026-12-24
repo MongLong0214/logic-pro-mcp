@@ -147,6 +147,10 @@ final class OperationTraceContext: @unchecked Sendable {
         current?.physicalEffectAdmission?() ?? true
     }
 
+    // A saga step can require acknowledged delivery even without a server
+    // gate (e.g. a direct executor). Routing must not invent an effect veto.
+    let requiresAcknowledgedDelivery: Bool
+
     /// Whether the current operation is a deadline-owned single-step mutation.
     static var isSingleStepMutation: Bool { current?.physicalEffectAdmission != nil }
 
@@ -159,6 +163,7 @@ final class OperationTraceContext: @unchecked Sendable {
         cancellationRequested: @escaping @Sendable () -> Bool = { false },
         claimDeadlineEffect: (@Sendable (String) -> Bool)? = nil,
         allowRouteAfterDeadlineEffect: (@Sendable () -> Bool)? = nil,
+        requiresAcknowledgedDelivery: Bool = false,
         admitPhysicalEffect: (@Sendable () -> Bool)? = nil
     ) {
         let inherited = OperationTraceContext.current
@@ -172,6 +177,8 @@ final class OperationTraceContext: @unchecked Sendable {
         self.allowRouteAfterDeadlineEffect = allowRouteAfterDeadlineEffect
             ?? inherited?.allowRouteAfterDeadlineEffect
         self.physicalEffectAdmission = admitPhysicalEffect ?? inherited?.physicalEffectAdmission
+        self.requiresAcknowledgedDelivery = requiresAcknowledgedDelivery || self.physicalEffectAdmission != nil
+            || inherited?.requiresAcknowledgedDelivery == true
     }
 
     var traceID: TraceID? {

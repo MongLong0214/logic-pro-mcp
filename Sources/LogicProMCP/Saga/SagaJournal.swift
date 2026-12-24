@@ -133,7 +133,6 @@ actor SagaJournal {
     private struct Entry: Sendable {
         let plan: SagaPlan
         let claim: Claim
-        let cancellation = SagaAbandonFlag()
         var record: LiveRecord
         var auxReceipt: AuxBus.Receipt? = nil
     }
@@ -476,17 +475,10 @@ actor SagaJournal {
         return body.record.record
     }
 
-    // Physical effects cannot await the journal actor. Share only this claim's signal.
-    func cancellationSignal(for claim: Claim) -> SagaAbandonFlag? {
-        guard let entry = entries[claim.idempotencyKey], entry.claim == claim else { return nil }
-        return entry.cancellation
-    }
-
     func cancel(idempotencyKey: String) -> CancelResult {
         if var entry = entries[idempotencyKey] {
             switch entry.record {
             case .inProgress:
-                entry.cancellation.set(true)
                 entry.record = .cancellationRequested
                 entries[idempotencyKey] = entry
                 return .requested
