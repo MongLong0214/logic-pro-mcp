@@ -60,8 +60,12 @@ struct ControlSelectionTests {
         }
         let headerOnly = ["mixer.set_volume", "mixer.set_pan", "track.set_input_monitoring"].contains(operation)
         let isolate = shape == .both || (shape == .undo && !headerOnly)
+        let peerReads = MutableBox(0)
         let answer = await AXMixerStripBinding.$current.withValue(binding) {
-            await ControlSelection.protect(field, params: ["index": "0"], runtime: f.runtime, reading: { _ in "same" }) {
+            await ControlSelection.protect(field, params: ["index": "0"], runtime: f.runtime, reading: { _ in
+                peerReads.value += 1
+                return "same"
+            }) {
                 if isolate {
                     #expect(f.mixerSelectedStrip == 0)
                     #expect(await f.verify(0) == .verified)
@@ -87,7 +91,11 @@ struct ControlSelectionTests {
                 #expect(ControlSelection.Mixer.read(f.runtime)?.selected == [0, 1, 2, 3])
                 #expect(AccessibilityChannel.ToggleSelection(runtime: f.runtime)?.selected == [true, true, true, true, false])
             }
-        } else { #expect(f.events.isEmpty) }
+        } else {
+            #expect(peerReads.value == 0)
+            #expect(body["selection_restored"] == nil)
+            #expect(f.events.isEmpty)
+        }
     }
 
     @Test(arguments: ["track.set_mute", "track.set_solo", "track.set_arm"], Shape.allCases)
@@ -102,9 +110,8 @@ struct ControlSelectionTests {
         } else {
             #expect(f.events == ["toggle_hidden"])
         }
-        // This fixture has names but no peer checkboxes. An unverifiable peer
-        // must keep a writer's claimed success out of State A.
-        let expected = shape == .single ? "A" : "B"
+        // Missing checkboxes matter only on peers exposed to this toggle.
+        let expected = shape == .both || shape == .undo ? "B" : "A"
         #expect(body["state"] as? String == expected)
     }
 
@@ -123,8 +130,8 @@ struct ControlSelectionTests {
         #expect(f.events.isEmpty)
     }
 
-    @Test(arguments: [Shape.outside, .single])
-    func surfaceProbeRestoresMembershipEvenAfterFallback(shape: Shape) async throws {
+    @Test(arguments: [Shape.outside, .single, .both])
+    func surfaceFallbackRestoresOnlyAnIsolatedGroup(shape: Shape) async throws {
         let f = fixture(shape)
         if shape == .single { f.selectTogether([2]) }
         let original = try #require(ControlSelection.Mixer.read(f.runtime)?.selected)
@@ -136,15 +143,22 @@ struct ControlSelectionTests {
                 let held = ControlSelection.probe?.landed(0) == true
                 #expect(held)
             }
-            // The fallback's receipt contains no evidence of the preceding probe.
+            // The fallback receipt has no evidence of the preceding probe.
+            // Only a group isolated by protect() belongs to its restoration.
             return .success(HonestContract.encodeStateA())
         }
         let body = try #require(decodedJSONObject(answer.message))
-        do {
-            let held = body["selection_restored"] as? Bool == true
-            #expect(held)
+        if shape == .both {
+            do {
+                let held = body["selection_restored"] as? Bool == true
+                #expect(held)
+            }
+        } else {
+            #expect(body["selection_restored"] == nil)
+            #expect(f.events.isEmpty)
         }
-        #expect(ControlSelection.Mixer.read(f.runtime)?.selected == original)
+        let expected = shape == .both ? original : [0]
+        #expect(ControlSelection.Mixer.read(f.runtime)?.selected == expected)
     }
 
     @Test(arguments: ["plugin.insert", "plugin.insert_verified", "plugin.remove", "plugin.set_bypass_verified",
@@ -426,6 +440,129 @@ struct ControlSelectionTests {
         }
     }
 
+    @Test(arguments: ["mixer.set_output_verified", "mixer.set_send_output_verified",
+                      "mixer.set_send_mode_verified", "mixer.set_input_bus_verified",
+                      "mixer.set_send_bypass_verified", "plugin.set_bypass_verified",
+                      "plugin.insert_verified", "mixer.set_side_chain_verified"], [false, true])
+    func redrawAfterRoutingWrite(operation: String, shared: Bool) async throws {
+        let f = fixture(.single)
+        let selected = shared ? [0, 2] : [2]
+        f.selectTogether(selected)
+        let field = try #require(ControlSelection.fields[operation])
+        let binding = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer!, strip: f.strips[0],
+                                                 document: "file:///tmp/Fix1600.logicx")
+        // Replace the peer controls as well as all strips. The level's display
+        // precision changes, but its raw value and every routing fact stay put.
+        func draw(_ base: Int) {
+            let button = f.b.element(base)
+            f.b.setRole(button, kAXButtonRole as String)
+            f.b.setChildren(button, [])
+            var controls = [f.b.element(1_600_402)]
+            switch field {
+            case .input, .output:
+                let help = field == .input ? AXLocalePolicy.inputSlotHelpKeyword : AXLocalePolicy.outputSlotHelpKeyword
+                f.b.setAttribute(button, kAXHelpAttribute, help.canonical)
+                f.b.setAttribute(button, kAXDescriptionAttribute, "Bus 7")
+                controls.append(button)
+            case .insertState, .inserts:
+                let group = f.b.element(base + 1), bypass = f.b.element(base + 2)
+                f.b.setRole(group, kAXGroupRole as String)
+                f.b.setAttribute(group, kAXDescriptionAttribute, "Compressor")
+                f.b.setRole(bypass, kAXCheckBoxRole as String)
+                f.b.setAttribute(bypass, kAXDescriptionAttribute, AXLocalePolicy.pluginBypassControl.canonical)
+                f.b.setAttribute(bypass, kAXValueAttribute, 0)
+                f.b.setAttribute(button, kAXDescriptionAttribute, AXLocalePolicy.pluginSlotOpenControl.canonical)
+                f.b.setChildren(group, [bypass, button])
+                controls.append(group)
+            default:
+                f.b.setAttribute(button, kAXHelpAttribute, AXLocalePolicy.sendSlotHelpKeyword.canonical)
+                controls.append(button)
+                if field == .sends || field == .sendBypass {
+                    let group = f.b.element(base + 1), bypass = f.b.element(base + 2)
+                    let list = f.b.element(base + 3), knob = f.b.element(base + 4)
+                    f.b.setRole(group, kAXGroupRole as String)
+                    f.b.setAttribute(group, kAXDescriptionAttribute, "Bus 7")
+                    f.b.setRole(bypass, kAXCheckBoxRole as String)
+                    f.b.setAttribute(bypass, kAXValueAttribute, 0)
+                    f.b.setRole(list, kAXButtonRole as String)
+                    f.b.setChildren(group, [bypass, list])
+                    f.b.setRole(knob, kAXSliderRole as String)
+                    f.b.setAttribute(knob, kAXHelpAttribute, AXLocalePolicy.sendLevelKnobHelpKeyword.canonical)
+                    f.b.setAttribute(knob, kAXValueAttribute, 0.5)
+                    f.b.setAttribute(knob, kAXValueDescriptionAttribute, base == 1_620_000 ? "-6 dB" : "-6.0 dB")
+                    controls += [group, knob]
+                }
+            }
+            f.b.setChildren(f.strips[2], controls)
+        }
+        draw(1_620_000)
+        let old = f.b.element(1_620_000), fresh = f.b.element(1_621_000)
+        var reads = [0, 0]
+        f.onAttributeRead = { element, _ in
+            if CFEqual(element, old) { reads[0] += 1 }
+            if CFEqual(element, fresh) { reads[1] += 1 }
+        }
+        let result = await ControlSelection.protect(field, params: ["slot": "0"], runtime: f.runtime,
+                                                    binding: binding, operation: operation) {
+            #expect(f.mixerSelectedStrip == (shared ? 0 : 2))
+            f.redrawStrips()
+            draw(1_621_000)
+            return .success(HonestContract.encodeStateA(extras: ["write_attempted": true]))
+        }
+        let body = try #require(decodedJSONObject(result.message))
+        #expect(body["state"] as? String == "A")
+        if shared {
+            do {
+                let held = body["selection_restored"] as? Bool == true
+                #expect(held)
+            }
+            #expect(reads.allSatisfy { $0 > 0 })
+        } else {
+            #expect(reads == [0, 0])
+            #expect(body["selection_restored"] == nil)
+            #expect(f.events.isEmpty)
+        }
+        #expect(ControlSelection.Mixer.read(f.runtime)?.selected == selected)
+        #expect(AccessibilityChannel.ToggleSelection(runtime: f.runtime)?.selected == names.indices.map(selected.contains))
+    }
+
+    @Test func changedOutputAfterRedrawNamesThePeerAndRestoresTheGroup() async throws {
+        let f = fixture(.single)
+        f.selectTogether([0, 2])
+        let button = f.b.element(1_622_000)
+        f.b.setRole(button, kAXButtonRole as String)
+        f.b.setAttribute(button, kAXHelpAttribute, AXLocalePolicy.outputSlotHelpKeyword.canonical)
+        f.b.setAttribute(button, kAXDescriptionAttribute, "Bus 7")
+        f.b.setChildren(f.strips[2], [f.b.element(1_600_402), button])
+        let binding = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer!, strip: f.strips[0],
+                                                 document: "file:///tmp/Fix1600.logicx")
+        let result = await ControlSelection.protect(.output, params: [:], runtime: f.runtime, binding: binding) {
+            f.redrawStrips()
+            f.b.setAttribute(button, kAXDescriptionAttribute, "Bus 8")
+            return .success(HonestContract.encodeStateA(extras: ["write_attempted": true]))
+        }
+        let body = try #require(decodedJSONObject(result.message))
+        #expect(body["state"] as? String == "B")
+        #expect(body["changed_peers"] as? [String] == ["Keys"])
+        do {
+            let held = body["selection_restored"] as? Bool == true
+            #expect(held)
+        }
+        #expect(ControlSelection.Mixer.read(f.runtime)?.selected == [0, 2])
+    }
+
+    @Test func sendFactsIgnorePresentationAndDetectModeChanges() {
+        var slot = SendSlotObservation(ordinal: 1, state: .occupiedUnknownDestination, levelRaw: 0.5,
+                                       levelDescription: "-6 dB", bypassed: false, destinationDisplay: "Bus 7")
+        slot.mode = "post_fader"
+        let before = ControlSelection.Snapshot.SendFact(slot)
+        slot.levelDescription = "-6.0 dB"
+        slot.modeSource = "new popup"
+        #expect(ControlSelection.Snapshot.SendFact(slot) == before)
+        slot.mode = "pre_fader"
+        #expect(ControlSelection.Snapshot.SendFact(slot) != before)
+    }
+
     @Test(arguments: ["plugin.insert", "plugin.insert_verified"], [false, true])
     func insertRebindsOnlyUnambiguousRedrawnStrips(operation: String, ambiguous: Bool) async throws {
         let labels = ambiguous ? ["Kick", "Bass", "Keys", "Pad", "Pad"] : names
@@ -541,7 +678,7 @@ struct ControlSelectionTests {
     }
 
     @Test(arguments: [Shape.both, .outside])
-    func peerChangeOverridesVerifiedTarget(shape: Shape) async throws {
+    func automationAuditsOnlyExposedPeers(shape: Shape) async throws {
         let f = fixture(shape)
         let groups = f.strips.indices.map { i -> AXUIElement in
             let group = f.b.element(1_602_100 + i)
@@ -555,6 +692,12 @@ struct ControlSelectionTests {
             return .success(HonestContract.encodeStateA(extras: ["verified": true]))
         }
         let body = try #require(decodedJSONObject(answer.message))
+        if shape == .outside {
+            #expect(channelResultIsVerified(answer))
+            #expect(body["changed_peers"] == nil)
+            #expect(f.events.isEmpty)
+            return
+        }
         #expect(body["state"] as? String == "B")
         do {
             let held = body["verified"] as? Bool == false

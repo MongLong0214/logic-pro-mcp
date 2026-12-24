@@ -2143,9 +2143,12 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         guardsControlWrites ? runtime.logicRuntime : nil
     }
 
-    func protectSurfaceChain(_ field: ControlSelection.Field, operation: String, params: [String: String],
-                             write: @Sendable () async -> ChannelResult) async -> ChannelResult {
-        await ControlSelection.protect(field, params: params, runtime: runtime.logicRuntime, surface: true, operation: operation, write: write)
+    nonisolated func protectSurfaceChain(_ field: ControlSelection.Field, operation: String, params: [String: String],
+                                         write: @escaping @Sendable () async -> ChannelResult) async -> ChannelResult {
+        await admitted { actor in
+            await ControlSelection.protect(field, params: params, runtime: actor.runtime.logicRuntime, surface: true,
+                                           operation: operation, isolation: actor, write: write)
+        }
     }
 
     /// The actor entry every routed operation takes: records the holding (#1565) around the work.

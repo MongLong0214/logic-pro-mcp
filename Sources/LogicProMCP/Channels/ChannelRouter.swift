@@ -500,10 +500,8 @@ actor ChannelRouter {
             let selector = field.toggle && channels[.mcu] != nil ? self : nil
             return await ControlSelection.$toggleRouter.withValue(selector) {
                 await ControlSelection.withSelectionLoan(enabled: selector != nil) {
-                    await ax.admitted { actor in
-                        await actor.protectSurfaceChain(field, operation: operation, params: params) {
-                            await self.executeChain(chain, operation: operation, params: params, operationReadyChannels: ready)
-                        }
+                    await ax.protectSurfaceChain(field, operation: operation, params: params) {
+                        await self.executeChain(chain, operation: operation, params: params, operationReadyChannels: ready)
                     }
                 }
             }
