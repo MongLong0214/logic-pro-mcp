@@ -539,7 +539,10 @@ actor LogicProServer {
         pollerRuntime: StatePoller.Runtime = .production,
         sagaJournal: SagaJournal = SagaJournal(),
         mutationGate: LogicMutationGate? = nil,
-        startupReadinessTimeout: Double = 15
+        startupReadinessTimeout: Double = 15,
+        router: ChannelRouter = ChannelRouter(),
+        cache: StateCache = StateCache(),
+        targetRegistry: TargetRegistry = TargetRegistry()
     ) {
         let server = Server(
             name: ServerConfig.serverName,
@@ -550,9 +553,6 @@ actor LogicProServer {
                 tools: .init(listChanged: false)
             )
         )
-        let router = ChannelRouter()
-        let cache = StateCache()
-        let targetRegistry = TargetRegistry()
         let resourceSubscriptions = ResourceSubscriptionRegistry()
         let resourceNotifier = ResourceUpdateNotifier(registry: resourceSubscriptions)
 
@@ -727,7 +727,9 @@ actor LogicProServer {
 
     func makeHandlers(
         dialogPresent: @escaping @Sendable () -> Bool = { false },
-        supportBundleExporter: SystemDispatcher.SupportBundleExporter? = nil
+        supportBundleExporter: SystemDispatcher.SupportBundleExporter? = nil,
+        liveTrackNames: (@Sendable () -> [Int: String]?)? = nil,
+        sagaLiveReadback: SagaLiveReadback = .production
     ) -> LogicProServerHandlers {
         let router = self.router
         let cache = self.cache
@@ -745,6 +747,8 @@ actor LogicProServer {
             supportBundleExporter: supportBundleExporter,
             sagaJournal: sagaJournal,
             mutationGate: mutationGate,
+            liveTrackNames: liveTrackNames,
+            sagaLiveReadback: sagaLiveReadback,
             projectFileReader: projectFileReader
         )
 
@@ -1028,9 +1032,9 @@ actor LogicProServer {
 
     /// Mutations that make one bounded change and read it back. Their deadline admits effects
     /// rather than abandoning them: recording and saga lifecycles keep their own semantics.
-    static let singleStepMutations: Set<String> = [
-        "logic_transport.set_tempo", "logic_mixer.set_volume", "logic_mixer.set_pan",
-        "logic_tracks.mute", "logic_tracks.solo", "logic_tracks.arm", "logic_tracks.rename",
+    static let singleStepMutations: Set<OperationID> = [
+        .transportSetTempo, .mixerSetVolume, .mixerSetPan,
+        .tracksMute, .tracksSolo, .tracksArm, .tracksRename,
     ]
 
     /// The deadline's clock and timer. `.system` is the monotonic clock and a dispatch timer; tests
@@ -1050,7 +1054,8 @@ actor LogicProServer {
     }
 
     static func isSingleStepMutation(tool: String, command: String) -> Bool {
-        singleStepMutations.contains("\(tool).\(command)")
+        guard let spec = OperationRegistry.spec(tool: tool, command: command) else { return false }
+        return singleStepMutations.contains(spec.id)
     }
 
     static func sagaControlBypassesGlobalMutationGate(tool: String, command: String) -> Bool {
@@ -1300,7 +1305,11 @@ actor LogicProServer {
         // has just read, so it may extend its own deadline once, up to this cap.
         let deadlineCap = freshPopulationRead && outerAbsoluteDeadline == nil
             ? requestStart.advanced(by: .seconds(freshInspectionDeadlineCapSeconds)) : nil
-        let forwardsCallerCancellation = ownedObservationRead
+        // MCP notifications/cancelled cancels the caller task. The detached worker
+        // must remember that signal even when it arrives before registration.
+        let sagaRequest = sagaExecutionOwnsLifecycle(tool: tool, command: command)
+        let upstreamCancellation = sagaRequest ? OperationTraceContext.current?.cancellationRequested : nil
+        let forwardsCallerCancellation = ownedObservationRead || sagaRequest
             || (tool == "logic_midi" && ["send_note", "send_chord"].contains(command))
         if ownedObservationRead && Task.isCancelled {
             return toolStateCResult(.cancelled,
@@ -1363,7 +1372,10 @@ actor LogicProServer {
                     },
                     deadline: operationDeadline,
                     deadlineCap: deadlineCap,
-                    cancellationRequested: { ownedObservationRead && callerCancellation.isCancelled },
+                    cancellationRequested: {
+                        ((ownedObservationRead || sagaRequest) && callerCancellation.isCancelled)
+                            || upstreamCancellation?() == true
+                    },
                     claimDeadlineEffect: deadlineEffectClaim,
                     allowRouteAfterDeadlineEffect: deadlineRoutePermission,
                     admitPhysicalEffect: physicalEffectAdmission
@@ -1371,6 +1383,10 @@ actor LogicProServer {
                 // #1565: observed before the work touches Logic, completed when the work returns,
                 // which may be after the deadline: abandoned work still loads Logic.
                 let cpuArrival = cpuObserver?.arrive()
+                #if DEBUG
+                // Detached workers lose the per-test saga opt-in.
+                let sagaOverride = FeatureFlags.adr004MutationSagaOverride
+                #endif
                 let workTask = Task.detached(priority: .userInitiated) {
                     defer { if cpuArrival != nil { cpuObserver?.complete() } }
                     if forwardsCallerCancellation && callerCancellation.isCancelled {
@@ -1379,7 +1395,11 @@ actor LogicProServer {
                     let input = InputCutOff()
                     var result = await InputCutOff.$current.withValue(input) {
                         await OperationTraceContext.$current.withValue(traceContext) {
+                            #if DEBUG
+                            await FeatureFlags.$adr004MutationSagaOverride.withValue(sagaOverride) { await work() }
+                            #else
                             await work()
+                            #endif
                         }
                     }
                     if case .text(let text, _, _)? = result.content.first,

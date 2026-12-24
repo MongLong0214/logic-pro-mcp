@@ -474,6 +474,23 @@ struct MutationSagaTests {
         #expect(!outcome.complete)
     }
 
+    @Test("A deadline crossing during serialization preserves a verified completion")
+    func completedBeforeDeadline() async throws {
+        let registry = TargetRegistry()
+        let target = await bind(registry, index: 0, name: "Before")
+        let executor = MockSagaExecutor(states: [target: .string("Before")], behaviors: [.applyStateA])
+        let plan = SagaPlan(steps: [step(.tracksRename, target: target, value: .string("After"))],
+                            idempotencyKey: "verified-before-deadline")
+        let outcome = await MutationSaga(targetRegistry: registry, enabled: true,
+            routeAvailable: { _ in true }).execute(plan, executor: executor)
+        #expect(outcome.state == .completed)
+        let stored = SagaWire.storedOutcome(plan: plan, outcome: outcome, deadlineExpired: true)
+        let response = try #require(decodedJSONObject(stored.body))
+        #expect(!stored.isError)
+        #expect(response["state"] as? String == "A")
+        #expect(response["saga_state"] as? String == "completed")
+    }
+
     @Test("deadline expiry during current-state read prevents the inverse dispatch")
     func compensationDeadlineExpiresDuringCurrentRead() async throws {
         let registry = TargetRegistry()
@@ -486,10 +503,11 @@ struct MutationSagaTests {
             if ordinal == 3 { _ = deadline.reached() }
         })
         let cancellation = StepBoundaryCancellationProbe()
+        let plan = SagaPlan(steps: [step(.mixerSetVolume, target: target, value: .string("-3.0"))],
+                            idempotencyKey: "compensation-deadline-during-current-read")
         let outcome = await MutationSaga(targetRegistry: registry, enabled: true,
                                          routeAvailable: { _ in true }).execute(
-            SagaPlan(steps: [step(.mixerSetVolume, target: target, value: .string("-3.0"))],
-                     idempotencyKey: "compensation-deadline-during-current-read"),
+            plan,
             executor: executor,
             cancellationRequested: { await cancellation.shouldCancel() },
             deadlineReached: { deadline.reached() })
@@ -507,6 +525,13 @@ struct MutationSagaTests {
         #expect(compensation.disposition == .uncertain)
         #expect(compensation.executionResult == nil)
         #expect(outcome.state == .rollbackUncertain)
+        let stored = SagaWire.storedOutcome(plan: plan, outcome: outcome, deadlineExpired: deadline.reached())
+        let response = try #require(decodedJSONObject(stored.body))
+        #expect(stored.isError)
+        #expect(response["error"] as? String == "operation_timeout")
+        #expect(response["saga_state"] as? String == "rollbackUncertain")
+        let rollback = try #require(response["compensation"] as? [String: Any])
+        #expect(rollback["status"] as? String == "unknown")
         #expect(!outcome.complete)
     }
 

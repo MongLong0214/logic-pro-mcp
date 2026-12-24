@@ -113,6 +113,23 @@ class Recipes(unittest.TestCase):
         self.assertFalse(R.changed(view, dict(view, tracks=[a, {}, b]), create))
         self.assertTrue(R.changed(view, moved, dict(row, read="tracks")))
 
+    def test_empty_saga_requires_a_non_error_validation_report(self):
+        rows = {r["op"]: r for r in R.read_table()["recipes"]}
+        it = Mock(behind=False, typing=False, names={"saga_steps": [], "saga_key": "test"})
+        it.read.return_value = it.settle.return_value = []
+        it.whole.return_value = {}
+        it.recipe_call.return_value = (dict(ok=True, writes_performed=0), False)
+        report = dict(ok=False, issues=[dict(code="empty_plan")], writes_performed=0)
+        row = rows["system.saga_preflight"]
+        it.call.return_value = (report, False)
+        self.assertEqual(R.Live.row(it, row, {})[:2], ([], []))
+        for reply, refused in [(report, True), ({}, False), (dict(report, ok=True), False),
+                               (dict(report, ok=0), False), (dict(report, writes_performed=1), False),
+                               (dict(report, issues=[dict(code="other")]), False)]:
+            it.call.return_value = (reply, refused)
+            self.assertIn("wrong validation report", R.Live.row(it, row, {})[0])
+        self.assertNotIn("reply_says", rows["system.saga_execute"]["refuse"])
+
     def test_refusal_cannot_move_selection(self):
         it = Mock(behind=False, typing=False, names={})
         it.read.return_value = it.settle.return_value = True

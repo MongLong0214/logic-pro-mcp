@@ -133,6 +133,7 @@ actor SagaJournal {
     private struct Entry: Sendable {
         let plan: SagaPlan
         let claim: Claim
+        let cancellation = SagaAbandonFlag()
         var record: LiveRecord
         var auxReceipt: AuxBus.Receipt? = nil
     }
@@ -475,10 +476,17 @@ actor SagaJournal {
         return body.record.record
     }
 
+    // Physical effects cannot await the journal actor. Share only this claim's signal.
+    func cancellationSignal(for claim: Claim) -> SagaAbandonFlag? {
+        guard let entry = entries[claim.idempotencyKey], entry.claim == claim else { return nil }
+        return entry.cancellation
+    }
+
     func cancel(idempotencyKey: String) -> CancelResult {
         if var entry = entries[idempotencyKey] {
             switch entry.record {
             case .inProgress:
+                entry.cancellation.set(true)
                 entry.record = .cancellationRequested
                 entries[idempotencyKey] = entry
                 return .requested
@@ -805,7 +813,8 @@ enum SagaWire {
 
     static func storedOutcome(
         plan: SagaPlan,
-        outcome: SagaOutcome
+        outcome: SagaOutcome,
+        deadlineExpired: Bool = false
     ) -> SagaJournal.StoredOutcome {
         var extras = sessionFields.merging([
             "idempotency_key": plan.idempotencyKey,
@@ -845,6 +854,17 @@ enum SagaWire {
                 }
                 return row
             }
+        }
+
+        // The worker may unwind before the timer runs. Keep its actual evidence
+        // without claiming it was abandoned or that a user requested cancellation.
+        if deadlineExpired && outcome.state != .completed {
+            extras["compensation"] = compensationObject(outcome)
+            extras["safe_to_retry"] = false
+            extras["underlying_operation_stopped"] = true
+            return .init(body: HonestContract.encodeStateC(error: .operationTimeout,
+                hint: "The saga lifecycle deadline expired. Check the recorded steps before retrying.",
+                extras: extras), isError: true)
         }
 
         let body: String
