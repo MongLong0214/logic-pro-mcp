@@ -188,7 +188,10 @@ extension Issue965HeldSelectionAssociationTests {
         let id = try #require(body["snapshot_id"] as? String)
         let retained = try #require(await cache.retainedInspection(id: id))
         let c = retained.capture
-        do { let held = c.tracks[2].stackCollapsed == closed; #expect(held) }
+        do {
+            let held = c.tracks[2].stackCollapsed == closed
+            #expect(held)
+        }
         #expect(Set(c.tracks.map(\.name)).count == 1)
         var refs = try #require(c.mixerReferences)
         let missing = try #require(refs[0])

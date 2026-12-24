@@ -294,9 +294,18 @@ struct PatchBrowserTests {
         let before = logic.strip
         let answer = await logic.load()
         #expect(answer["state"] as? String == "C")
-        do { let held = answer["row_already_selected"] as? Bool == true; #expect(held) }
-        do { let held = answer["write_attempted"] as? Bool == false; #expect(held) }
-        do { let held = answer["safe_to_retry"] as? Bool == false; #expect(held) }
+        do {
+            let held = answer["row_already_selected"] as? Bool == true
+            #expect(held)
+        }
+        do {
+            let held = answer["write_attempted"] as? Bool == false
+            #expect(held)
+        }
+        do {
+            let held = answer["safe_to_retry"] as? Bool == false
+            #expect(held)
+        }
         #expect(logic.selections == 0 && logic.strip == before && !logic.shown && !logic.filtered)
     }
 
@@ -310,7 +319,10 @@ struct PatchBrowserTests {
             await logic.load()
         }
         #expect(answer["error"] as? String == "readback_unavailable")
-        do { let held = answer["browser_restored"] as? Bool == true; #expect(held) }
+        do {
+            let held = answer["browser_restored"] as? Bool == true
+            #expect(held)
+        }
         #expect(logic.menuPresses == 2 && !logic.shown && !logic.filtered && logic.selections == 0)
     }
 

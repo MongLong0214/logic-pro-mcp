@@ -532,7 +532,10 @@ struct Issue967AuxBusTests {
             let remove = try await request(f, journal, ["receipt": .string(id), "confirmed": .bool(true)],
                                            removing: true, epoch: epoch)
             #expect(remove["error"] as? String == "stale_snapshot")
-            do { let held = remove["write_attempted"] as? Bool == false; #expect(held) }
+            do {
+                let held = remove["write_attempted"] as? Bool == false
+                #expect(held)
+            }
             #expect(f.pressed == pressed)
         }
     }

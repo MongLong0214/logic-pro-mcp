@@ -613,7 +613,10 @@ struct Issue291PhysicalStripReferenceTests {
             }
             let refused = try #require(sharedJSONObject(sharedToolText(result)))
             #expect(refused["error"] as? String == "stale_target_reference")
-            do { let held = refused["write_attempted"] as? Bool == false; #expect(held) }
+            do {
+                let held = refused["write_attempted"] as? Bool == false
+                #expect(held)
+            }
             #expect(f.mutations.isEmpty)
         }
     }
@@ -740,7 +743,10 @@ struct Issue291PhysicalStripReferenceTests {
                     targetRegistry: registry, fileReader: .unavailable)
                 let body = try #require(sharedJSONObject(sharedResourceText(read)))
                 #expect(body["error"] as? String == "stale_snapshot")
-                do { let held = body["retryable"] as? Bool == true; #expect(held) }
+                do {
+                    let held = body["retryable"] as? Bool == true
+                    #expect(held)
+                }
             }
             #expect(await registry.currentProjectEpoch == epoch)
             f.b.setAttribute(f.window, kAXDocumentAttribute as String, f.bundle.absoluteString)

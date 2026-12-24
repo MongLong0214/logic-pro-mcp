@@ -265,9 +265,18 @@ struct Issue969MixerVisibilitySetterTests {
             let before = f.showing
             let body = try await set(f, visible: desired)
             #expect(body["state"] as? String == "A")
-            do { let held = body["after_visible"] as? Bool == desired; #expect(held) }
-            do { let held = body["write_attempted"] as? Bool == (before != desired); #expect(held) }
-            do { let held = body["focus_restore_attempted"] as? Bool == false; #expect(held) }
+            do {
+                let held = body["after_visible"] as? Bool == desired
+                #expect(held)
+            }
+            do {
+                let held = body["write_attempted"] as? Bool == (before != desired)
+                #expect(held)
+            }
+            do {
+                let held = body["focus_restore_attempted"] as? Bool == false
+                #expect(held)
+            }
         }
         #expect(f.events == ["mixer_button", "mixer_button"])
     }
@@ -301,9 +310,15 @@ struct Issue969MixerVisibilitySetterTests {
         let body = try await set(f, visible: true)
         let attempted = fault == "lost_after" || fault == "button_only"
         #expect(body["state"] as? String == (attempted ? "B" : "C"))
-        do { let held = body["write_attempted"] as? Bool == attempted; #expect(held) }
+        do {
+            let held = body["write_attempted"] as? Bool == attempted
+            #expect(held)
+        }
         #expect(f.events == (attempted ? ["mixer_button"] : []))
-        if attempted { do { let held = body["safe_to_retry"] as? Bool == false; #expect(held) } }
+        if attempted { do {
+            let held = body["safe_to_retry"] as? Bool == false
+            #expect(held)
+        } }
     }
 
     @Test(arguments: ["AXLayoutArea", kAXLayoutItemRole as String, kAXButtonRole as String],

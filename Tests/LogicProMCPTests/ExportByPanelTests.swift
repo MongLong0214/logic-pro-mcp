@@ -167,7 +167,10 @@ struct ExportByPanelTests {
         #expect(outcome.state == .refused)
         #expect(outcome.stage == (moment == .insteadOfTheFolderPanel ? "save_panel_missing" : "dialog_beside"))
         let envelope = sharedJSONObject(ProjectBounce.envelope(outcome, place.request()).message)
-        do { let held = envelope?["safe_to_retry"] as? Bool == false; #expect(held) }
+        do {
+            let held = envelope?["safe_to_retry"] as? Bool == false
+            #expect(held)
+        }
         #expect(model.userPanelPresses == 0)
         #expect(model.userPanel != nil)
         #expect(model.presses == 0)

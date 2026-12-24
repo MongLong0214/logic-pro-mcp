@@ -84,6 +84,9 @@ struct ProjectBounceContractTests {
         let retry = try #require(try object()["safe_to_retry"] as? Bool)
         #expect(!retry)
         outcome = ProjectBounce.Outcome(state: .refused, stage: "folder_sheet_stays", fired: false, path: request.finalPath)
-        do { let held = try object()["safe_to_retry"] as? Bool == false; #expect(held) }
+        do {
+            let held = try object()["safe_to_retry"] as? Bool == false
+            #expect(held)
+        }
     }
 }

@@ -297,7 +297,10 @@ struct ProjectLifecycleBindingTests {
         let hint = try #require(refused["hint"] as? String)
         #expect(hint.contains(window == .panel ? "‘Same’ Bounce" : "Bouncing (Realtime)"))
         #expect(hint.contains("cancel it in Logic"))
-        do { let held = refused["safe_to_retry"] as? Bool == false; #expect(held) }
+        do {
+            let held = refused["safe_to_retry"] as? Bool == false
+            #expect(held)
+        }
 
         logic.window = nil
         let done = await logic.run(operation, path: songA, saving: "no")
@@ -328,7 +331,10 @@ struct ProjectLifecycleBindingTests {
         #expect(running.commands == 0 && running.quits == 0)
         #expect(refused["state"] as? String == "C")
         #expect(try #require(refused["hint"] as? String).contains("bounce"))
-        do { let held = refused["safe_to_retry"] as? Bool == false; #expect(held) }
+        do {
+            let held = refused["safe_to_retry"] as? Bool == false
+            #expect(held)
+        }
 
         let ending = ProjectLogicModel([.init(path: songA, unsaved: false)])
         ending.openOffReads = 3
