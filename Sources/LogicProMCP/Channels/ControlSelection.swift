@@ -93,11 +93,19 @@ enum ControlSelection {
     @TaskLocal static var checkedSlider: (binding: AXMixerStripBinding.Binding, index: Int)?
     @TaskLocal static var probe: Probe?
 
+    // The first rail read is the keyboard ladder's original selection. Taking
+    // another snapshot would silently adopt a user change before the write guard.
+    static var toggleOrigin: Snapshot? {
+        guard !directedToggle, pressedTrack == nil, let source = probe?.source,
+              source.field.toggle else { return nil }
+        return source
+    }
+
     // The channel's final receipt can lose a probe when another channel answers.
     final class Probe: @unchecked Sendable {
         private let lock = NSLock()
         private var sent = false
-        private let source: Snapshot
+        fileprivate let source: Snapshot
         init(_ source: Snapshot) { self.source = source }
         func mark() { lock.withLock { sent = true } }
         var attempted: Bool { lock.withLock { sent } }
@@ -392,7 +400,7 @@ enum ControlSelection {
         guard !AXHelpers.controlLookupStopped else { return AccessibilityChannel.trackLookupInterrupted(operation ?? "control") }
         if field.toggle, let ordinal, ordinal >= 0 {
             // Reading a header can commit a pending edit. Preserve the toggle's focus gate.
-            if let refusal = AccessibilityChannel.textEditorFocusedRefusal(runtime: runtime) {
+            if let refusal = AccessibilityChannel.toggleFocusRefusal(runtime: runtime) {
                 return .error(HonestContract.encodeStateC(error: refusal.error, hint: refusal.hint, extras: refusal.extras))
             }
             let (button, label): (AXUIElement?, String) = switch field {
@@ -458,7 +466,10 @@ enum ControlSelection {
                                   rail: initial, mixer: nil, isolation: isolation, write: write)
                 }
             }
-            return await $covered.withValue(field) { await write() }
+            let source = Snapshot(runtime: runtime, rail: initial, mixer: nil, index: ordinal, field: field)
+            return await $probe.withValue(Probe(source)) {
+                await $covered.withValue(field) { await write() }
+            }
         }
         if field.headerControl, initial == nil, field.toggle || field == .volume || field == .pan {
             // Let the native writer diagnose bad parameters and missing controls.
@@ -540,7 +551,7 @@ enum ControlSelection {
         }
         let ordinaryToggle = field.toggle && !headerOnly && source.tracks.count <= 1 &&
             mixer.map { $0.selected.count <= 1 } == true
-        if ordinaryToggle && !surface { return await write() }
+        if ordinaryToggle && !surface { return await $probe.withValue(Probe(source)) { await write() } }
         let risk = source.atRisk
         var peers = Set(source.members + risk)
         if field.toggle, let mixer { peers.formUnion(mixer.selected) }

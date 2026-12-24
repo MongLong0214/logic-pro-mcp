@@ -2327,11 +2327,13 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             guard !ControlSelection.directedToggle, !first.isSuccess,
                   decodedJSONObject(first.message)?["selection_error"] as? String == "selection_not_exclusive",
                   textEditorFocusedRefusal(runtime: runtime.logicRuntime) == nil,
+                  ControlSelection.toggleOrigin?.sameRows(checkSelection: true) != false,
                   case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime.logicRuntime),
                   case .notFound = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime.logicRuntime)
             else { return first }
             if let router = ControlSelection.toggleRouter, let index = params["index"].flatMap(Int.init),
-               let prior = ToggleSelection(runtime: runtime.logicRuntime), prior.headers.indices.contains(index),
+               let prior = ControlSelection.toggleOrigin?.rail ?? ToggleSelection(runtime: runtime.logicRuntime),
+               prior.headers.indices.contains(index),
                let original = prior.selected.firstIndex(of: true), prior.selected.lastIndex(of: true) == original {
                 func select(_ row: Int) async -> ChannelResult {
                     await router.route(operation: "track.select", params: ["index": String(row)])

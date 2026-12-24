@@ -2929,9 +2929,7 @@ extension AccessibilityChannel {
         // with the track rename field focused, the field was already gone when the press rung
         // started. Looking up the header's toggle ended the edit and COMMITTED its pending text,
         // and the key rung's focus guard then saw a checkbox and let the key through.
-        if let refusal = textEditorFocusedRefusal(runtime: runtime),
-           !(refusal.extras["focus_guard"] as? String == kAXTextFieldRole as String
-             && leaveUnchangedNameField(runtime: runtime)) {
+        if let refusal = toggleFocusRefusal(runtime: runtime) {
             guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted(operation) }
             return .error(HonestContract.encodeStateC(
                 error: refusal.error,
@@ -3292,7 +3290,13 @@ extension AccessibilityChannel {
                     at: index, runtime: runtime,
                     validateSelection: guardWrite(at: index, expecting: temporary, runtime: runtime,
                                                   processRuntime: processRuntime))
-                return outcome.permitsReadback && settled()
+                guard outcome.permitsReadback else { return false }
+                // Targeting needs the rail. Restoration also owes the original
+                // visible Mixer membership, which can follow the rail later.
+                guard let origin = ControlSelection.toggleOrigin, origin.mixer != nil else { return settled() }
+                return ReadbackPoll.until(bound: 240_000, step: 8_000, confirm: false) {
+                    origin.sameRows(checkSelection: true)
+                }
             }
             let rows = original.map { headers[$0] }
             _ = AXHelpers.setAttribute(rail, kAXSelectedChildrenAttribute, rows as CFArray, runtime: runtime.ax)
@@ -4210,7 +4214,8 @@ extension AccessibilityChannel {
             // Activation can put a text editor in front. Refuse before even looking
             // up the rail, since touching a header can end the edit.
             if let refusal = syntheticKeyFocusRefusal(runtime: runtime) { return refusal }
-            guard let snapshot = ToggleSelection(runtime: runtime), snapshot.headers.indices.contains(index)
+            guard let snapshot = ControlSelection.toggleOrigin?.rail ?? ToggleSelection(runtime: runtime),
+                  snapshot.headers.indices.contains(index)
             else {
                 return unreadableSelectionRefusal()
             }
@@ -4595,6 +4600,13 @@ extension AccessibilityChannel {
         "arm could not be confirmed for track \(index): the transport Record state was UNREADABLE, so "
             + "the server cannot prove the arm key did not instead start transport recording. Fail-closed "
             + "(no State A); the invocation terminated without posting another key."
+    }
+
+    static func toggleFocusRefusal(runtime: AXLogicProElements.Runtime) -> RungRefusal? {
+        guard let refusal = textEditorFocusedRefusal(runtime: runtime) else { return nil }
+        if refusal.extras["focus_guard"] as? String == kAXTextFieldRole as String,
+           leaveUnchangedNameField(runtime: runtime) { return nil }
+        return refusal
     }
 
     private static func unreadableSelectionRefusal() -> RungRefusal {
