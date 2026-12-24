@@ -370,8 +370,6 @@ private func setAutomation(
         transport: surface,
         cache: StateCache(),
         axReadback: MCUChannel.AXReadback(
-            readVolume: { _ in nil },
-            readPan: { _ in nil },
             readAutomationMode: { track in await surface.mode(at: track) },
             readSelectedTrack: { await surface.selectedTrackIndex() },
             reconcileModal: watchesModal
@@ -561,7 +559,7 @@ struct Issue1077WriteWarningTests {
     /// The server's own MCU channel reads the modal set after a press; the tests above build their
     /// own channel, so without this nothing pins the production wiring.
     @Test func theServerWiresTheModalWatch() async throws {
-        let server = LogicProServer()
+        let server = LogicProServer(pollerRuntime: .fastTest)
         #expect(await server.mcuObservesModalAfterAutomationPressForTesting)
     }
 

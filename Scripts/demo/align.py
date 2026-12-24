@@ -99,9 +99,12 @@ def build_events(path, epoch0, tracks):
                 e["track"], e["track_name"] = idx, tracks[idx]
                 ctl = d.get("control") or ("volume" if cmd == "set_volume" else "pan")
                 e["what"] = f"{tracks[idx]} {'fader' if ctl == 'volume' else 'pan'}"
-                e["requested"] = args.get("value")
-                e["before"], e["after"] = fnum(d.get("observed_before")), fnum(d.get("observed"))
-                e["noop"] = e["before"] is not None and e["after"] is not None and abs(e["after"] - e["before"]) < 0.015
+                e["requested"] = args.get("level_db", args.get("value"))
+                if ctl == "volume":
+                    e["before"], e["after"] = level(d.get("level_db_before")), level(d.get("level_db"))
+                else:
+                    e["before"], e["after"] = fnum(d.get("observed_before")), fnum(d.get("observed"))
+                e["noop"] = e["before"] is not None and e["after"] == e["before"]
                 e["summary"] = f"{ctl} {e['before']} → {e['after']}"
             elif cmd == "set_tempo":
                 e["what"] = "Tempo"
@@ -122,7 +125,7 @@ def build_events(path, epoch0, tracks):
             data = d.get("data")
             if uri == "logic://tracks" and isinstance(data, list):
                 e["summary"] = f"{len(data)} tracks: " + ", ".join(t.get("name", "?") for t in data)
-                e["tracks"] = [{"name": t.get("name"), "volume": fnum(t.get("volume")), "pan": fnum(t.get("pan")), "armed": t.get("isArmed")} for t in data]
+                e["tracks"] = [{"name": t.get("name"), "volume": level(t.get("level_db")), "pan": fnum(t.get("pan")), "armed": t.get("isArmed")} for t in data]
                 e["cache_age_sec"] = d.get("cache_age_sec")
                 e["readable"] = d.get("readable")
             elif uri == "logic://transport/state" and isinstance(data, dict):
@@ -135,6 +138,11 @@ def build_events(path, epoch0, tracks):
             e["result"] = e["summary"]
         evs.append(e)
     return evs, markers
+
+
+def level(v):
+    """A level as the server answers it: dB as a number, "-∞" as itself."""
+    return v if v in (None, "-∞") else float(v)
 
 
 def main():
@@ -171,7 +179,7 @@ def main():
         for ctl, key in (("volume", "volume"), ("pan", "pan")):
             ws = [e for e in writes if e["track"] == ti and e["call"].endswith("set_volume" if ctl == "volume" else "set_pan")]
             if ws:
-                check.append({"track": name, "control": ctl, "written": ws[-1]["after"], "read": row[key], "match": abs(ws[-1]["after"] - row[key]) < 0.015})
+                check.append({"track": name, "control": ctl, "written": ws[-1]["after"], "read": row[key], "match": ws[-1]["after"] is not None and ws[-1]["after"] == row[key]})
     out = {"film": {"seq": a.seq, "fps": 60, "width": w, "height": h, "durationSeconds": dur, "frames": a.frames,
                     "events": evs, "markers": markers, "musicStart": music_start, "playAt": play["t"], "stopAt": stop["t_end"]},
            "readback": {"at": final_read["t"], "tracks": final_read["tracks"], "ageSec": final_read.get("cache_age_sec"), "checks": check},

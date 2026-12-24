@@ -12,8 +12,6 @@ extension AccessibilityChannel {
         let before: String
         let after: String
         let observation: HeldSelectionAssociation
-        let mouse: AXMouseHelper.Runtime
-        let canPostEvents: @Sendable () -> Bool
 
         func permits() -> Bool {
             let runtime = pair.track.runtime

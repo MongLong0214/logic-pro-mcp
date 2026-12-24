@@ -492,7 +492,7 @@ struct Issue1906OSCRaceTests {
         await fake.setDelays(delays)
         let result = await channel.execute(operation: "plugin.set_bypass_verified", params: ["slot": "0", "bypassed": "true"])
         #expect(!result.isSuccess)
-        #expect(HonestContract.isTerminalStateC(result.message) || HonestContract.isFallbackUnsafeStateC(result.message),
+        #expect(!result.isNotSent,
                 "\(result.message)")
     }
 
@@ -516,6 +516,44 @@ struct Issue1906OSCRaceTests {
         let result = await channel.execute(operation: "plugin.set_bypass_verified", params: ["slot": "0", "bypassed": "true"])
         #expect(!result.isSuccess, "\(result.message)")
         #expect((json(result)["error"] as? String) == "unexpected_side_effect")
+    }
+
+    @Test("After osc_off re-enable returns immediately without claiming fresh feedback")
+    func reconnectAtFirstBank() async {
+        actor Bound: OSCSurfaceLink {
+            var seq: UInt64 = 0
+            var time = 0
+            var stops = 0
+            func start() async throws {}
+            func stop() async { stops += 1 }
+            func isConnected() async -> Bool { true }
+            func send(_ address: String, _ arguments: [OSCArgument]) async -> Bool {
+                if seq == 0 || address == "/3" { seq += 1 }
+                return true
+            }
+            func sequence() async -> UInt64 { seq }
+            func latest(_ address: String) async -> OSCEcho? { nil }
+            func milliseconds() async -> Int { time }
+            func pause(milliseconds: Int) async { time += milliseconds }
+        }
+        let host = OSCChannel.Host(enabled: { true }, trackNames: { nil }, boundStrip: { nil },
+                                   frontDocumentPath: { nil }, enable: {}, pageSettleMs: 0, echoTimeoutMs: 10,
+                                   latencyBoundMs: 1, closeSetupWindow: { true })
+        let link = Bound()
+        let channel = OSCChannel(link: link, host: host)
+        #expect(await channel.setUp(timeoutMs: 500) == .connected(messages: 1, setupWindowClosed: true))
+        await channel.disable()
+        #expect(await link.stops == 0)
+        #expect(!(await channel.healthCheck()).available)
+        #expect(await channel.echoSnapshot() == nil)
+        let before = await link.milliseconds()
+        #expect(await channel.setUp(timeoutMs: 4000) == .enabledPendingFeedback)
+        #expect(await link.milliseconds() == before)
+        #expect(await link.sequence() == 1)
+        #expect(await channel.echoSnapshot() == nil)
+        #expect((await channel.healthCheck()).available)
+        await channel.stop()
+        #expect(await link.stops == 1)
     }
 
     @Test("setup closes the Control Surface Setup window Logic opens for a new surface, every time")

@@ -577,6 +577,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               task.desired != task.before,
               var before = assignmentValue(task.before).objectValue else { return nil }
         before["mode"] = .string("post_fader")
+        if let level = task.footprint.first(where: { $0.ordinal == task.ordinal })?.levelDB {
+            before["level_db"] = .string(level)
+        }
         before["level_raw"] = .int(0)
         before["bypassed"] = .bool(false)
         let dependencies: [Value]

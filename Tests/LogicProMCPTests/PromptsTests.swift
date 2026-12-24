@@ -7,7 +7,7 @@ import Testing
 struct PromptsTests {
     @Test("prompts_list_and_get_roundtrip")
     func promptsListAndGetRoundtrip() async throws {
-        let server = LogicProServer()
+        let server = LogicProServer(pollerRuntime: .fastTest)
         let transport = MCPProtocolProbeTransport()
         try await server.startProtocolProbe(transport: transport)
         defer { Task { await server.stopProtocolProbe() } }
@@ -46,7 +46,7 @@ struct PromptsTests {
 
     @Test("capabilities_advertise_subscribe_and_prompts")
     func capabilitiesAdvertiseSubscribeAndPrompts() async throws {
-        let server = LogicProServer()
+        let server = LogicProServer(pollerRuntime: .fastTest)
         let transport = MCPProtocolProbeTransport()
         try await server.startProtocolProbe(transport: transport)
         defer { Task { await server.stopProtocolProbe() } }

@@ -160,6 +160,41 @@ enum QualificationStartingState {
             && AXLocalePolicy.arrangeWindowTitleSuffix.containsNormalized(focus.description)
     }
 
+    /// Gives the keyboard back to the element that had it. False when it did not land there.
+    static func refocus(_ element: AXUIElement) -> Bool {
+        guard let app = AXLogicProElements.appRoot() else { return false }
+        AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        for _ in 0..<8 {
+            if let focused: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String), CFEqual(focused, element) { return true }
+            usleep(100_000)
+        }
+        return false
+    }
+
+    /// Selects "all", "none" or the "first" region of the arrangement, for the recipe rows. AXSelected toggles a
+    /// region whatever is written (measured), so only a region that reads the wrong way is written.
+    @Sendable static func selectRegions(_ which: String) -> String? {
+        let runtime = AXLogicProElements.Runtime.production
+        func regions() -> [AXUIElement]? {
+            guard case .success(let read) = AccessibilityChannel.enumerateRegionItems(
+                runtime: runtime, requiringCompleteTraversal: true, keepingOutOfView: true), read.readsWholeTree else { return nil }
+            return read.regions.map(\.item)
+        }
+        func wrong(_ items: [AXUIElement]) -> [AXUIElement] {
+            items.enumerated().filter { index, item in
+                AccessibilityChannel.regionSelectionFlag(item, runtime: runtime.ax) != (which == "all" || (which == "first" && index == 0))
+            }.map(\.element)
+        }
+        guard ["all", "none", "first"].contains(which) else { return "unknown selection" }
+        guard let items = regions() else { return "the regions could not be read" }
+        for item in wrong(items) { _ = AXHelpers.setAttribute(item, kAXSelectedAttribute as String, kCFBooleanTrue, runtime: runtime.ax) }
+        for _ in 0..<20 {
+            if let now = regions(), wrong(now).isEmpty { return nil }
+            usleep(50_000)
+        }
+        return "the selection did not take"
+    }
+
     /// Puts the keyboard on the main window's track group (`isTrackGroup`) and reads it back.
     /// Nil once the focused element reads as that group; otherwise the reason. Used only to give
     /// back the canonical starting focus after a recipe reopened the fixture document.

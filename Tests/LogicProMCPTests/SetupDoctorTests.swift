@@ -630,7 +630,7 @@ private func issue26RepositoryRootURL() -> URL {
             }
         )
         runtime.shareDirProbe = {
-            .missing(path: "/tmp/logic-pro-mcp-share", source: "registered_env", files: ["logic_bounce.py"])
+            .missing(path: "/tmp/logic-pro-mcp-share", source: "registered_env", files: ["install-keycmds.sh"])
         }
         let report = SetupDoctor.generate(
             arguments: ["LogicProMCP", "doctor", "--json", "--check-updates", "--client", "claude-code"],

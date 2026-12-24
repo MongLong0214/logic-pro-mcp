@@ -4,6 +4,7 @@ from itertools import groupby
 import re
 import time
 
+from Scripts import ui_flows
 from .storage import require
 
 
@@ -151,6 +152,52 @@ def markers(s):
     s.mapping()
 
 
+# Edit > Cut/Insert Time > "Cut Section Between Locators", read from Logic 13's menu.
+CUT_SECTION = ("편집", "시간 오려두기/삽입", "로케이터 사이의 섹션 오려두기")
+
+
+def cut_lead(s):
+    """Take the bar that midi.host_import put in front of a pickup out again, with its tempo and time signature."""
+    from .logic import wait
+    from .midi import LEAD
+
+    w = draft(s)
+
+    def regions():
+        # Logic puts the bar on the track of a part that starts after it, so a row can hold two regions here (mapping() refuses that).
+        return [((s.v(e, "Description") or "").split(",")[0].strip(), e) for area in s.rows()[1]
+                for e in s.find(area, "LayoutItem", depth=1)]
+
+    require(sorted(name for name, _ in regions()) == sorted(s.meta["lanes"]), "incomplete_import")
+    # Without a focused track the Edit menu holds only the commands every window has. Focus comes first: it selects the regions of the track.
+    first = next(row for row in s.rows()[0] if s.v(row, "Description") == next(
+        s.v(area, "Description") for area in s.rows()[1] if any(
+            (s.v(e, "Description") or "").split(",")[0].strip() == LEAD for e in s.find(area, "LayoutItem", depth=1))))
+    radio = s.get(first, "RadioButton", "포커스 있음")
+    s.press(radio, w)
+    time.sleep(0.4)
+    if s.v(radio, "Value") != 1:
+        s.click(w, radio)
+    require(s.v(radio, "Value") == 1, "track_not_focused")
+    for name, region in regions():
+        if bool(s.v(region, "Selected")) != (name == LEAD):
+            s.set(region, name == LEAD, w, "Selected")
+    require([name for name, region in regions() if s.v(region, "Selected")] == [LEAD], "region_selection_changed")
+    s.menu("탐색", "선택 범위로 로케이터 설정 및 사이클 활성화")
+    time.sleep(0.6)
+    edit = s.get(s.get(s.el(s.ax.app, "MenuBar"), "MenuBarItem", CUT_SECTION[0], depth=1), "Menu", depth=1)
+    for _ in range(8):
+        titles = [s.v(item, "Title") for item in s.kids(edit)]
+        if CUT_SECTION[1] in titles:
+            break
+        time.sleep(0.5)
+    s.log("edit menu", titles)
+    s.menu(*CUT_SECTION)
+    del s.meta["lanes"][LEAD]
+    wait(lambda: sorted(name for name, _ in regions()) == sorted(s.meta["lanes"]), "bar before the pickup removed")
+    s.select_all()          # also turns the cycle off that setting the locators turned on
+
+
 def remove_empty(s):
     from .logic import wait
 
@@ -256,7 +303,7 @@ def create_submix(s, name, members):
     after = read_headers(s)
     require(after[first][1] and after[:first] + after[first + 1 :] == before, "stack_children_changed")
     main = s.rows()[0][first]
-    require(s.v(s.get(main, "RadioButton", "포커스 있음"), "Value") == 1, "stack_focus_changed")
+    require(s.v(s.get(main, "RadioButton", ui_flows.find("track_focus")["title"]), "Value") == 1, "stack_focus_changed")
     s.menu("트랙", "트랙 이름 변경")
 
     def rename_field():

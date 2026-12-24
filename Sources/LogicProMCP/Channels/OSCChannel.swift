@@ -50,8 +50,6 @@ actor OSCChannel: Channel {
         var boundStrip: @Sendable () async -> (name: String, inserts: [Int: String])?
         /// Bypass of each occupied insert of that strip as its Mixer shows it (AX read); nil: unreadable.
         var boundBypass: @Sendable () async -> [Int: Bool]? = { nil }
-        /// The send slots of that strip as its Mixer shows them (AX read); nil: unreadable.
-        var boundSends: @Sendable () async -> [SendSlotObservation]? = { nil }
         var frontDocumentPath: @Sendable () async -> String?
         /// The document the Arrange window shows, as the Accessibility inventory names it (AX read).
         var project: @Sendable () async -> AXPluginTrackBinding.ProjectObservation? = { nil }
@@ -129,9 +127,6 @@ actor OSCChannel: Channel {
                 }) != nil else { return nil }
                 return states
             },
-            boundSends: {
-                AXMixerStripBinding.current.flatMap { AXLogicProElements.sendSlotObservations(in: $0.strip) }
-            },
             frontDocumentPath: { await AppleScriptChannel.currentDocumentPath() },
             project: {
                 let runtime = AXLogicProElements.Runtime.production
@@ -143,10 +138,12 @@ actor OSCChannel: Channel {
                     at: enableMarker.deletingLastPathComponent(), withIntermediateDirectories: true)
                 FileManager.default.createFile(atPath: enableMarker.path, contents: Data())
             },
-            pageSettleMs: 450,
+            // From 1500 recorded presses on Logic 13.0: a page answers within 37 ms, a value within 36, a track
+            // step in two datagrams within 88, an insert press within 619 (waited for by its own echo).
+            pageSettleMs: 120,
             echoTimeoutMs: 800,
-            quietMs: 150,
-            latencyBoundMs: 300,
+            quietMs: 60,
+            latencyBoundMs: 120,
             disable: { try? FileManager.default.removeItem(at: enableMarker) },
             closeSetupWindow: {
                 var runtime = ControlSurfaceSetup.Runtime.production()
@@ -199,13 +196,15 @@ actor OSCChannel: Channel {
 
     static let insertSlotCount = 12
     static let parameterSlotCount = 16
-    private static let parameterPageLimit = 8
+    static let parameterPageLimit = 8
     /// A sent 0…1 control value and Logic's echo of it agree to this much.
     static let controlEchoTolerance = 0.005
 
     let link: any OSCSurfaceLink
     let host: Host
     private var started = false
+    private var suspended = false
+    private(set) var feedbackPending = false
     private var startFailure: String?
     /// Bringing the link up spawns ps, ipconfig and dns-sd; it runs beside the server's startup
     /// so `initialize` is never held behind it. Everything that needs the link awaits it.
@@ -213,7 +212,7 @@ actor OSCChannel: Channel {
     private var page: Int?
     /// Inverse presses of every selection / focus / parameter-page move this operation made,
     /// in order, so a refusal can walk Logic back to where it was.
-    private var undo: [(page: Int, address: String, echo: String)] = []
+    var undo: [(page: Int, address: String, echo: String)] = []
     /// The surface's track number before this operation's first track move, read fresh. `walkBack`
     /// returns to it by position, so a step whose echo came late (and so was never recorded, or
     /// whose inverse was dropped) cannot leave another track selected.
@@ -236,7 +235,9 @@ actor OSCChannel: Channel {
     /// reports it so a slot that could not be proved says which names Logic sent for which page.
     private var slotSearch: [[String: Any]] = []
     private var slotSearchStop: String?
-    private var lastWriteAt: Int?
+    var lastWriteAt: Int?
+    /// Lists `apply_parameters_verified` wrote, by idempotency key.
+    var applied: [String: AppliedParameters] = [:]
     /// Parameter index maps read from Logic's pages, by normalized surface plug-in name.
     private var maps: [String: PluginParamIndexMap] = [:]
     /// Sequence mark of the last parameter page move (or focus move) in this operation.
@@ -263,6 +264,8 @@ actor OSCChannel: Channel {
     private var editorWatchFailed = false
     /// An insert focus press moved focus in this operation: Logic may be opening an editor.
     private var focusPressed = false
+    /// When the last insert press went out: its editor window comes within `editorOpenMs` of that.
+    private var focusPressedAt = 0
 
     init(link: any OSCSurfaceLink = UDPOSCSurface(), host: Host = .production) {
         self.link = link
@@ -281,21 +284,24 @@ actor OSCChannel: Channel {
         guard started else { return }
         await link.stop()
         started = false
+        feedbackPending = false
     }
 
     func healthCheck() async -> ChannelHealth {
         await linkStart?.value
-        guard started else {
+        guard started, !suspended else {
             return .unavailable(startFailure ?? "OSC surface not set up (logic_system setup_control_surface surface=osc)")
         }
         guard await link.isConnected() else {
             return .unavailable("OSC surface advertised but Logic has not connected to it")
         }
-        return .healthy(detail: "OSC surface connected")
+        return .healthy(detail: feedbackPending ? "OSC enabled, awaiting fresh feedback" : "OSC surface connected")
     }
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
+        guard !suspended else { return refuse(operation, "OSC is disabled") }
         undo = []
+        listStopped = false
         originTrackNumber = nil
         unansweredTrackStep = nil
         operationStart = await link.sequence()
@@ -326,8 +332,13 @@ actor OSCChannel: Channel {
         case "plugin.get_param_verified": readOnly = true; result = await getParameter(params)
         case "plugin.get_channel_eq_state_verified": readOnly = true; result = await getChannelEQState(params)
         case "plugin.plan_parameter_changes": readOnly = true; result = await planParameterChanges(params)
+        case "plugin.get_parameters_verified": readOnly = true; result = await getParameters(params)
+        // A cancelled task no longer waits, and a wait cut short reads too early: the list runs in its own
+        // task, stops at its next row, and puts back what it wrote.
+        case "plugin.apply_parameters_verified", "plugin.undo_parameters_verified":
+            let work = Task { operation.hasSuffix("undo_parameters_verified") ? await undoParameters(params) : await applyParameters(params) }
+            result = await withTaskCancellationHandler { await work.value } onCancel: { Task { await self.stopList() } }
         case "plugin.get_inventory": readOnly = true; result = await getInventory(params)
-        case "mixer.set_send_level_verified": result = await setSendLevel(params)
         default: return refuse(operation, "OSC does not carry \(operation)")
         }
         let editorClosed = await closeOpenedEditors()
@@ -364,6 +375,12 @@ actor OSCChannel: Channel {
         if restored { restored = await arrangeSelectionRestored() }
         guard restored else {
             let inner = (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any]
+            if operation.hasSuffix("_parameters_verified"), !readOnly {
+                // A list answers row by row: that stays readable, with what is wrong about the surface beside it.
+                return .error(Self.merging(arrangeUnverified().merging([
+                    "navigation_restored": false, "editor_window_restored": editorClosed, "fallback_unsafe": true, "safe_to_retry": false,
+                ]) { _, new in new }, into: result.message))
+            }
             // Logic may be left on another track, plug-in or page: nothing else may act on it.
             return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
                 hint: "The surface's selection, plug-in focus or page could not be proved restored after: \(result.message)",
@@ -372,8 +389,12 @@ actor OSCChannel: Channel {
                          "fallback_unsafe": true,
                          "write_attempted": inner?["write_attempted"] as? Bool ?? !readOnly]) { _, new in new }))
         }
-        return .error(Self.merging(["navigation_restored": true, "editor_window_restored": true], into: result.message))
+        return result.with(message: Self.merging(["navigation_restored": true, "editor_window_restored": true], into: result.message))
     }
+
+    /// The caller is gone: the running list stops before its next row.
+    var listStopped = false
+    func stopList() { listStopped = true }
 
     // MARK: - Setup
 
@@ -400,6 +421,7 @@ actor OSCChannel: Channel {
         /// `setupWindowClosed`: nil when Logic opened no Control Surface Setup window.
         case connected(messages: UInt64, setupWindowClosed: Bool?, connectAlertPressed: Bool = false,
                        frontmost: FrontmostRestore? = nil)
+        case enabledPendingFeedback
         case waitingForConnect
         case failed(String)
     }
@@ -408,18 +430,35 @@ actor OSCChannel: Channel {
     /// answers. The first time, Logic asks once to connect the surface and someone must confirm
     /// it; after that Logic re-binds by itself.
     func setUp(timeoutMs: Int = 20_000) async -> SetupOutcome {
+        // A retained surface can suppress every unchanged bank and page message.
+        // A parameter read proves the connection by eliciting fresh values.
+        if started, suspended || feedbackPending, await link.sequence() > 0 {
+            host.enable()
+            suspended = false
+            feedbackPending = true
+            page = nil
+            return .enabledPendingFeedback
+        }
         // Read before anything is advertised: the connect alert brings Logic to the front.
         let frontBefore = host.frontmostApp()
+        let before = await link.sequence()
         host.enable()
         await startLink()
         guard started else { return .failed(startFailure ?? "OSC surface did not start") }
-        let before = await link.sequence()
         let setupWindowWasOpen = host.setupWindowOpen()
         let deadline = await link.milliseconds() + timeoutMs
         var alertPressed = false
+        var probe = 0
         while await link.milliseconds() < deadline {
-            // bank- is view-only, and a no-op at the first bank; a press is what raises the alert.
-            _ = await link.send("/1/bank-", [.float(1)])
+            // A press raises the initial consent alert. A retained binding at bank one
+            // can suppress every identical bank- message. Alternate view pages to
+            // elicit fresh feedback without stepping the bank again.
+            if probe == 0 || (probe == 1 && alertPressed) {
+                _ = await link.send("/1/bank-", [.float(1)])
+            } else {
+                await showPage(probe.isMultiple(of: 2) ? 1 : 3, force: true)
+            }
+            probe += 1
             for _ in 0..<15 {
                 let now = await link.sequence()
                 if now > before {
@@ -428,6 +467,8 @@ actor OSCChannel: Channel {
                     await link.pause(milliseconds: host.latencyBoundMs)
                     // Only a window this setup caused is closed; one the user had open stays.
                     let closed = setupWindowWasOpen ? nil : host.closeSetupWindow()
+                    suspended = false
+                    feedbackPending = false
                     return .connected(messages: now - before, setupWindowClosed: closed,
                                       connectAlertPressed: alertPressed,
                                       frontmost: await restoreFrontmost(frontBefore))
@@ -467,10 +508,11 @@ actor OSCChannel: Channel {
         return FrontmostRestore(before: before, after: now, restoreAttempted: true, restored: now?.pid == before.pid)
     }
 
-    /// Turns the surface off: removes the persisted enable and closes the socket.
+    /// Logic keeps its binding while it runs. Keep the UDP listener until server
+    /// shutdown, but withdraw this channel from routing and refuse direct use.
     func disable() async {
+        suspended = true
         host.disable()
-        await stop()
     }
 
     private func startLink() async {
@@ -578,6 +620,11 @@ actor OSCChannel: Channel {
         steppedControls[control].map { (value * $0).rounded() / $0 } ?? value
     }
 
+    /// The slot N of `/3/parN`; nil for any other control.
+    static func parameterSlot(_ control: String) -> Int? {
+        control.hasPrefix("/3/par") ? Int(control.dropFirst(6)) : nil
+    }
+
     static let channelEQTarget = OSCPluginTarget(requested: "Channel EQ")!
 
     private enum ParameterMode {
@@ -585,6 +632,8 @@ actor OSCChannel: Channel {
         case display(ParameterSpec)
         /// Any parameter on the plug-in's pages: the surface control value, confirmed by echo.
         case control
+        /// A parameter whose every value was read from Logic: written in one step, proved by its text.
+        case measured(SurfaceParameter)
     }
 
     private struct ParameterTarget {
@@ -597,8 +646,11 @@ actor OSCChannel: Channel {
         let names: [String]
 
         var rawUnit: String {
-            if case .display(let spec) = mode { return spec.unit }
-            return OSCChannel.controlUnit
+            switch mode {
+            case .display(let spec): return spec.unit
+            case .measured(let entry): return entry.unit
+            case .control: return OSCChannel.controlUnit
+            }
         }
     }
 
@@ -623,6 +675,10 @@ actor OSCChannel: Channel {
                 return (nil, "an \(Self.controlUnit) value is 0…1")
             }
             mode = .control
+        } else if let entry = OSCParameterTable.entry(plugin: plugin.identity, param: param),
+                  unit == entry.unit || (unit == nil && !Self.hasOwnRawUnit(plugin, paramKey)) {
+            return (ParameterTarget(track: track, insert: insert, plugin: plugin, param: entry.key, paramKey: entry.key,
+                                    mode: .measured(entry), names: [entry.surfaceName]), "")
         } else if let spec, (unit ?? spec.unit) == spec.unit {
             mode = .display(spec)
         } else if unit == nil, spec == nil, paramKey == nil {
@@ -641,6 +697,13 @@ actor OSCChannel: Channel {
         }
         return (ParameterTarget(track: track, insert: insert, plugin: plugin, param: paramKey ?? param,
                                 paramKey: paramKey, mode: mode, names: names), "")
+    }
+
+    /// The catalog states a number for this parameter that is not Logic's text (Compressor threshold in
+    /// percent): without a unit the caller gets that one, from Accessibility, as before.
+    private static func hasOwnRawUnit(_ plugin: OSCPluginTarget, _ paramKey: String?) -> Bool {
+        guard let id = plugin.pluginID, let paramKey else { return false }
+        return VerifiedPluginCatalog.productionEntryLookup(id)?.parameters.first { $0.id == paramKey }?.unit == "normalized"
     }
 
     /// Selects the track, proves the insert, focuses the plug-in and finds the parameter's slot.
@@ -678,7 +741,7 @@ actor OSCChannel: Channel {
         var extras: [String: Any] = ["operation": operation, "channel": ChannelID.osc.rawValue, "write_attempted": false,
                                      "osc_locate_step": failure.step]
         extras.merge(failure.observed) { _, new in new }
-        return .error(HonestContract.encodeStateC(error: .surfaceNotApplicable,
+        return .notSent(HonestContract.encodeStateC(error: .surfaceNotApplicable,
                                                   hint: "\(failure.step): \(failure.hint)", extras: extras))
     }
 
@@ -696,11 +759,19 @@ actor OSCChannel: Channel {
 
     private func setParameter(_ params: [String: String]) async -> ChannelResult {
         let operation = "logic_plugins.set_param_verified"
-        guard let value = params["value"].flatMap(Double.init), value.isFinite else {
-            return refuse(operation, "a finite value is required")
-        }
-        let (resolved, reason) = parameterTarget(params, requireValue: value)
+        let number = params["value"].flatMap(Double.init)
+        let (resolved, reason) = parameterTarget(params, requireValue: number)
         guard let target = resolved else { return refuse(operation, reason) }
+        var wanted: WantedValue?
+        if case .measured(let entry) = target.mode {
+            switch entry.wanted(number.map { $0 as Any } ?? params["value"] as Any) {
+            case .success(let found): wanted = found
+            case .failure(let refusal):
+                return .error(HonestContract.encodeStateC(error: .invalidParams, hint: refusal.detail, extras: [
+                    "operation": operation, "channel": ChannelID.osc.rawValue, "write_attempted": false, "param": entry.key, "unit": entry.unit]))
+            }
+        }
+        guard let value = number ?? wanted?.control, value.isFinite else { return refuse(operation, "a finite value is required") }
         if let refusal = await preflight(operation, params, write: true) { return refusal }
         guard let selected = await selectTrack(index: target.track, expectedName: params["expected_track_name"]) else {
             return refuse(operation, selectionRefusal ?? "the selected track could not be proved to be track \(target.track)")
@@ -724,6 +795,10 @@ actor OSCChannel: Channel {
         ]
         let control = "/3/par\(location.slot)", display = "/3/value\(location.slot)"
         switch target.mode {
+        case .measured(let entry):
+            guard let wanted else { return refuse(operation, "the value could not be placed") }
+            return await writeMeasured(operation, entry, wanted, location, name: await latestText("/3/parname\(location.slot)") ?? entry.surfaceName,
+                                       requested: params["value"] ?? "", identity: identity)
         case .display(let spec):
             return await drive(operation: operation, control: control, display: display,
                                target: value, tolerance: spec.tolerance, unit: spec.unit, identity: identity)
@@ -752,7 +827,10 @@ actor OSCChannel: Channel {
             let before = await link.sequence()
             _ = await link.send(control, [.float(Float(value))])
             lastWriteAt = await link.milliseconds()
-            guard await link.echo(control, after: before, timeoutMs: host.echoTimeoutMs) != nil else { return nil }
+            guard await link.echo(control, after: before, timeoutMs: writeAnswerMs) != nil else {
+                guard let slot = Self.parameterSlot(control) else { return nil }
+                return await valueAfterSilentWrite(slot)?.control
+            }
             await quiet(after: before)
             return await latestNumber(control)
         }
@@ -816,15 +894,19 @@ actor OSCChannel: Channel {
     /// That holds only while a slot's number and text share a datagram, or the number could be lost
     /// alone. Measured on Logic 13.0: 751 datagrams with `/3/par` or `/3/value` never had the two
     /// apart, and a refreshed page of 14 to 16 values took at most 1716 of the about 3040 bytes.
-    private func arrivedParameter(_ slot: Int) async -> ArrivedValue? {
+    func arrivedParameter(_ slot: Int) async -> ArrivedValue? {
         guard let value = await arrivedValue("/3/par\(slot)", "/3/value\(slot)", since: pageMark) else { return nil }
-        if value.control != nil { return value }
-        guard pageMark == blankedMark, await latestNumber("/3/par\(slot)") == 0 else { return nil }
-        return ArrivedValue(control: 0, display: value.display, controlReceivedAt: nil)
+        if value.control == nil {
+            guard pageMark == blankedMark, await latestNumber("/3/par\(slot)") == 0 else { return nil }
+        }
+        // Only a parameter value sent for this operation proves a resumed link.
+        // A cached snapshot, a replay or an unrelated transport packet cannot.
+        if feedbackPending, pageMark >= operationStart { feedbackPending = false }
+        return value.control != nil ? value : ArrivedValue(control: 0, display: value.display, controlReceivedAt: nil)
     }
 
     private func readRefusal(_ operation: String, status: String, detail: String) -> ChannelResult {
-        .error(HonestContract.encodeStateC(
+        .notSent(HonestContract.encodeStateC(
             error: .surfaceNotApplicable, hint: detail,
             extras: ["operation": operation, "channel": ChannelID.osc.rawValue, "write_attempted": false,
                      "osc_read_status": status]))
@@ -843,8 +925,13 @@ actor OSCChannel: Channel {
         guard let reading = await arrivedParameter(slot), let controlValue = reading.control else {
             return readRefusal(operation, status: "no_echo", detail: "Logic did not send \(display) during this read")
         }
-        let observed: Double
+        let observed: Any
         switch target.mode {
+        case .measured(let entry):
+            guard let value = entry.value(ofDisplay: reading.display) else {
+                return readRefusal(operation, status: "no_echo", detail: "Logic shows '\(reading.display)' for \(entry.surfaceName), which is not one of its measured values")
+            }
+            observed = value
         case .control:
             observed = controlValue
         case .display:
@@ -1018,6 +1105,7 @@ actor OSCChannel: Channel {
                 let before: Double?
                 switch target.mode {
                 case .control: before = reading.control
+                case .measured: before = OSCDisplayValue.number(reading.display)
                 case .display: before = OSCDisplayValue.number(reading.display)
                 }
                 guard let before else { row["status"] = "not_observed"; break }
@@ -1051,7 +1139,7 @@ actor OSCChannel: Channel {
 
     /// Reads every parameter page of the focused plug-in from page 1 on, recording the index map
     /// and each slot's value as Logic sent it for its page. Nil when a page could not be proved.
-    private func walkAllPages(pluginName: String) async
+    func walkAllPages(pluginName: String) async
         -> (map: PluginParamIndexMap, readings: [PluginParamIndexMap.Location: ArrivedValue])? {
         var mark = focusMark
         for _ in 0..<Self.parameterPageLimit {
@@ -1075,6 +1163,8 @@ actor OSCChannel: Channel {
             guard page.namesArrived else { return nil }
             map.record(page: pageNumber, names: page.names)
             for (slot, value) in page.values { readings[.init(page: pageNumber, slot: slot)] = value }
+            // Logic does not answer a step past the last page; that would only be waited for.
+            if map.isLast(pageNumber) { break }
             guard let moved = await press("/3/page+", onPage: 3, waitingFor: "/3/page#", readOnPage: 3) else { break }
             undo.append((3, "/3/page-", "/3/page#"))
             mark = moved
@@ -1100,7 +1190,7 @@ actor OSCChannel: Channel {
     /// Makes Logic send the shown parameter page again, whole: focusing an empty insert slot blanks
     /// every name and value, and the plug-in comes back on the page it was left on (LB-57). False
     /// when the strip has no empty slot or Logic did not answer.
-    private func refreshPage() async -> Bool {
+    func refreshPage() async -> Bool {
         guard let insert = focusedInsert, let name = await latestText("/3/pluginname") else { return false }
         let page = await latestNumber("/3/page#")
         var empty: Int?
@@ -1121,6 +1211,7 @@ actor OSCChannel: Channel {
         guard let mark = await press(Self.insertEditAddress(insert), onPage: 3, waitingFor: "/3/pluginname", readOnPage: 3, mustMove: true)
         else { return false }
         undo.removeLast()
+        focusPressedAt = await link.milliseconds()
         guard blank, await latestText("/3/pluginname") == name, await latestNumber("/3/page#") == page else { return false }
         focusMark = mark
         pageMark = mark
@@ -1132,7 +1223,7 @@ actor OSCChannel: Channel {
     /// name Logic reports after the move. Logic 13's TouchOSC plug-in ignores `/2/slot±` (LB-39);
     /// page 3 selects the edited insert with the `mInsertEdit` grid, column 1, row 13-N for insert
     /// N in 1…12 — the same reversed rows as `insertbypass`.
-    private func focusPlugin(_ target: OSCPluginTarget, insert: Int) async -> Bool {
+    func focusPlugin(_ target: OSCPluginTarget, insert: Int) async -> Bool {
         await showPage(3)
         focusedInsert = insert
         if let name = await latestText("/3/pluginname"), target.matches(surfaceName: name),
@@ -1144,6 +1235,7 @@ actor OSCChannel: Channel {
         if let mark = await press(Self.insertEditAddress(insert), onPage: 3, waitingFor: "/3/pluginname", readOnPage: 3) {
             focusMark = mark
             focusPressed = true
+            focusPressedAt = await link.milliseconds()
             guard let name = await latestText("/3/pluginname"), await isFresh("/3/pluginname", since: mark) else { return false }
             return target.matches(surfaceName: name)
         }
@@ -1316,7 +1408,7 @@ actor OSCChannel: Channel {
         }
         guard (now < 0.5) == desired else {
             if (now < 0.5) == (active < 0.5) {
-                // Logic reports the state it had before: nothing changed, Accessibility may try.
+                // Logic reports the state it had before.
                 return mismatch(operation, identity: identity, detail: "slot \(slot) stayed \(now)", restored: true)
             }
             return unconfirmed(operation, identity: identity, detail: "slot \(slot) reported \(now)")
@@ -1413,7 +1505,7 @@ actor OSCChannel: Channel {
     /// The surface's insert at `insert` (0-based physical slot = surface insert `insert + 1`)
     /// shows `target`, and no other insert does. Returns the name as shown (a bypassed insert
     /// carries a `*` prefix), or nil.
-    private func insertName(_ target: OSCPluginTarget, at insert: Int) async -> String? {
+    func insertName(_ target: OSCPluginTarget, at insert: Int) async -> String? {
         guard insert < Self.insertSlotCount else { return nil }
         await showPage(3)
         var matches: [Int] = []
@@ -1521,7 +1613,7 @@ actor OSCChannel: Channel {
             _ = await link.send(control, [.float(Float(sent))])
             lastWriteAt = await link.milliseconds()
             // This write's own echo: the control value it sent, received after it.
-            let deadline = await link.milliseconds() + host.echoTimeoutMs
+            let deadline = await link.milliseconds() + (Self.parameterSlot(control) == nil ? host.echoTimeoutMs : writeAnswerMs)
             var echoed = false
             while await link.milliseconds() < deadline {
                 if let echo = await link.latest(control), echo.sequence > before, let value = echo.arguments.first?.number {
@@ -1529,7 +1621,13 @@ actor OSCChannel: Channel {
                 }
                 await link.pause(milliseconds: 5)
             }
-            guard echoed else { return .unconfirmed }
+            if !echoed {
+                guard let slot = Self.parameterSlot(control), let read = await valueAfterSilentWrite(slot),
+                      let value = OSCDisplayValue.number(read.display) else { return .unconfirmed }
+                guard abs(read.control - sent) <= Self.controlEchoTolerance else { return .conflict(read.control) }
+                closestReading = read.display
+                return .reading(text: read.display, value: value, echoed: true)
+            }
             await quiet(after: before)
             guard let now = await latestNumber(control) else { return .unconfirmed }
             guard abs(now - sent) <= Self.controlEchoTolerance else { return .conflict(now) }
@@ -1658,12 +1756,14 @@ actor OSCChannel: Channel {
     /// Logic drops its surface page when it comes to the front and ignores presses until a page is
     /// sent again; an ignored press never lands later (LB-50). A press that had to move, or any
     /// press after such a switch, is therefore repeated once after sending the page.
-    private func press(_ address: String, onPage: Int, waitingFor: String, readOnPage: Int,
-                       mustMove: Bool = false) async -> UInt64? {
+    func press(_ address: String, onPage: Int, waitingFor: String, readOnPage: Int,
+               mustMove: Bool = false) async -> UInt64? {
         await showPage(onPage)
         if address.hasSuffix("/track+") || address.hasSuffix("/track-") { await noteTrackStep() }
         let mark = await link.sequence()
-        let echoWait = mustMove ? host.echoTimeoutMs * 4 + host.latencyBoundMs : host.echoTimeoutMs
+        // A parameter page answers within 37 ms; past the last one there is no answer to wait for.
+        let echoWait = mustMove ? host.echoTimeoutMs * 4 + host.latencyBoundMs
+            : waitingFor == "/3/page#" ? writeAnswerMs : host.echoTimeoutMs
         var (answered, pressedAt) = await pressOnce(address, onPage: onPage, waitingFor: waitingFor, readOnPage: readOnPage,
                                                     after: mark, timeoutMs: echoWait)
         if !answered, mustMove || (!logicWasFrontAtPage && logicIsFront()) {
@@ -1737,7 +1837,7 @@ actor OSCChannel: Channel {
         guard host.watchEditorWindows != nil else { return true }
         guard let watch = editorWatch, !editorWatchFailed else { return false }
         if focusPressed {
-            let deadline = await link.milliseconds() + host.editorOpenMs
+            let deadline = focusPressedAt + host.editorOpenMs
             while (await watch.opened() ?? 0) == 0, await link.milliseconds() < deadline { await link.pause(milliseconds: 50) }
         }
         guard let opened = await watch.opened() else { return false }
@@ -1866,14 +1966,13 @@ actor OSCChannel: Channel {
     }
 
     func refuse(_ operation: String, _ detail: String) -> ChannelResult {
-        .error(HonestContract.encodeStateC(
+        .notSent(HonestContract.encodeStateC(
             error: .surfaceNotApplicable, hint: detail,
             extras: ["operation": operation, "channel": ChannelID.osc.rawValue, "write_attempted": false]
         ))
     }
 
-    /// The write was proved not to have changed anything it was not undone from: Accessibility
-    /// may run next.
+    /// The write went out and Logic's own reading is not the requested value.
     func mismatch(_ operation: String, identity: [String: Any], detail: String, restored: Bool,
                           extras: [String: Any] = [:]) -> ChannelResult {
         var fields = extras

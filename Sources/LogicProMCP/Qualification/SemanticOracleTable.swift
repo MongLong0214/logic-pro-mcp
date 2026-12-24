@@ -348,6 +348,18 @@ enum SemanticOracleTable {
         .mixerSetSendModeVerified:
             "semantic oracle pending — occupied-send mode requires its own audited write-and-restore "
             + "recipe and independent readback oracle; a same-host checked-menu receipt is not independent qualification evidence",
+        .mixerEnsureAuxBusVerified:
+            "semantic oracle pending — a bounded native run exists (#967), but no audited qualification "
+            + "write-and-restore recipe reads the made Aux independently",
+        .mixerRemoveAuxBusVerified:
+            "semantic oracle pending — it takes the receipt of ensure_aux_bus_verified in the same server (#967); "
+            + "no audited qualification recipe exists",
+        .mixerGetSideChainVerified:
+            "semantic oracle pending — it opens and closes the plug-in's window to read the pop-up (#291 R4); no "
+            + "logic:// resource publishes a side chain source independently",
+        .mixerSetSideChainVerified:
+            "semantic oracle pending — a bounded native run exists (#291 R4), but no logic:// resource publishes "
+            + "a side chain source independently",
         .mixerRemovePlugin:
             "semantic oracle pending — a bounded native insert-then-remove round trip exists "
             + "(#1618), but no audited qualification write-and-restore recipe or independent "
@@ -359,10 +371,19 @@ enum SemanticOracleTable {
             "semantic oracle pending — a bounded native write-and-readback on fixture copies exists "
             + "(#1588), but no audited qualification write-and-restore recipe or independent "
             + "readback oracle exists",
+        .editCreateRegion:
+            "semantic oracle pending — the new region is read back from the Tracks area (#1588), but no audited "
+            + "qualification create-and-remove recipe or independent readback oracle exists",
         .editRenameRegion:
             "semantic oracle pending — a bounded native rename-and-restore round trip exists "
             + "(#1588), but no audited qualification write-and-restore recipe or independent "
             + "readback oracle exists",
+        .pluginsApplyParametersVerified:
+            "semantic oracle pending — the list is proved by Logic's own text on the OSC surface, which is "
+            + "also what wrote it; no independent readback shows every parameter (#955)",
+        .pluginsUndoParametersVerified:
+            "semantic oracle pending — undoes a list of the same session; read back on the surface "
+            + "that wrote it, with no independent readback of every parameter (#955)",
         .pluginsSetBypassVerified:
             "semantic oracle pending — a bounded native insert-slot bypass round trip exists, "
             + "but no audited qualification write-and-restore recipe or independent readback "
@@ -375,12 +396,10 @@ enum SemanticOracleTable {
         // channels and their handlers can never reach State A. Kept explicit so
         // their absence from the B2 increment is a reviewed decision, not a gap.
         .transportRewind:
-            "send-only — routes to [.cgEvent] alone (#1092); Apple's Rewind key is posted "
-            + "and the channel emits only State B readback_unavailable, so a rewind press "
-            + "has no read-back and no State A to verify",
+            "AX route [.accessibility] (one write on the bar slider of the position display, #1516); it can answer "
+            + "State A from that display, but no independent semantic oracle checks that readback yet",
         .transportFastForward:
-            "send-only — routes to [.cgEvent] alone exactly like rewind (#1092); the "
-            + "Forward keystroke is echo-less, so no State A exists",
+            "AX route [.accessibility], like rewind; no independent semantic oracle checks its readback yet",
         .transportRewindContinuous:
             "send-only — the MCU Rewind button (#1692); Logic keeps winding until a stop, so "
             + "the press has no end position to read back and no State A to verify",
@@ -388,9 +407,8 @@ enum SemanticOracleTable {
             "send-only — the MCU Forward button (#1692); winding continues until a stop, "
             + "so like rewind_continuous no State A exists",
         .navigateZoomToFit:
-            "send-only — routes to [.midiKeyCommands, .cgEvent]; both fire a blind key "
-            + "command (CC 46 / key Z) with no arrange-zoom read-back, so the op is honestly "
-            + "State B and never reaches a verified State A",
+            "AX route [.accessibility] (the Tracks area's zoom sliders); it can answer State A from the regions' "
+            + "frames, but no independent semantic oracle checks that readback yet",
         // B3 audit: project-lifecycle / tracks-topology / midi-send ops that
         // structurally cannot reach State A. Kept explicit so their absence from
         // the B3 increment is a reviewed decision, not a gap.
@@ -487,13 +505,11 @@ enum SemanticOracleTable {
             + "keystroke); the dispatcher maps its unverified State B to isError, and neither "
             + "channel reads the quantized grid back, so no State A exists",
         .editBounceInPlace:
-            "send-only — routes [.midiKeyCommands, .cgEvent] (blind CC key command / CGEvent "
-            + "keystroke); bounce-in-place has no region read-back and emits State B "
-            + "send_only_no_readback, so no State A exists",
+            "AX route [.accessibility] (File > Bounce > Regions in Place); it can answer State A from its own "
+            + "region readback, but no independent semantic oracle checks that readback yet",
         .editNormalize:
-            "send-only VerificationPolicy.none — routes [.midiKeyCommands, .cgEvent] (blind CC "
-            + "key command / keystroke; availability .requiresKeyBinding is a SETUP axis, not the "
-            + "reason it lacks State A); the normalize is echo-less (State B), so no State A exists",
+            "AX route [.accessibility] (Functions > Normalize Region Gain); it can answer State A from the name of "
+            + "the Undo step, but no independent semantic oracle checks that readback yet",
         .editDuplicate:
             "AX route [.accessibility] (#1692: Edit > Repeat > Once, selection or all_regions); "
             + "it can answer State A from its own region readback, but no independent semantic "
@@ -527,6 +543,7 @@ enum SemanticOracleTable {
         pluginsGetHostParameterManifest,
         pluginsGetParamVerified,
         pluginsPlanParameterChanges,
+        pluginsGetParametersVerified,
         pluginsGetChannelEQStateVerified,
         projectIsRunning,
         projectGetRegions,
@@ -540,6 +557,7 @@ enum SemanticOracleTable {
         audioAnalyzeFile,
         audioAnalyzeSpectrum,
         audioRecommendEQ,
+        audioRecommendCompressor,
         audioCompareSpectra,
         mixerGetOutputVerified,
         mixerGetSendDestinationVerified,
@@ -684,6 +702,10 @@ enum SemanticOracleTable {
         .pluginsGetChannelEQStateVerified,
         // Conditional Boolean/numeric before-values and deltas need per-entry checks.
         .pluginsPlanParameterChanges,
+        // Every row and its place, and a count that has to match them.
+        .pluginsGetParametersVerified,
+        // Advice or a named refusal, as audioRecommendEQ.
+        .audioRecommendCompressor,
     ]
 
     static var customOracles: [OperationOracle] { all.filter { $0.strength == .custom } }
@@ -1261,6 +1283,27 @@ enum SemanticOracleTable {
         return true
     }
 
+    static let pluginsGetParametersVerified = OperationOracle(
+        custom: .pluginsGetParametersVerified,
+        reason: "A list of any length whose rows each carry a name, a place, a control value and Logic's text, with places that run up without a gap in the order; flat constraints cannot check that.",
+        independentReadbackDeferral: QualificationDeferral(code: .semanticValidatorUnavailable,
+            detail: "The rows are Logic's own reports to the OSC surface; no second reader shows every parameter")
+    ) { responseData, _ in
+        guard let object = JSONInspector.parse(responseData) as? [String: Any], object["state"] as? String == "A",
+              object["operation"] as? String == "logic_plugins.get_parameters_verified",
+              object["verify_source"] as? String == "osc_echo", object["complete"] as? Bool == true,
+              let write = object["write_attempted"], JSONInspector.isBoolean(write), (write as? Bool) == false,
+              let rows = object["parameters"] as? [[String: Any]], !rows.isEmpty else { return false }
+        var last = 0.0
+        return rows.allSatisfy { row in
+            guard let name = row["param"] as? String, !name.isEmpty, let position = JSONInspector.number(of: row["position"] ?? NSNull()),
+                  position > last, let control = JSONInspector.number(of: row["control"] ?? NSNull()), (0...1).contains(control),
+                  let display = row["display"] as? String, !display.isEmpty else { return false }
+            last = position
+            return true
+        }
+    }
+
     // Protocol validation only. Independent native/UI qualification is separate;
     // matching response fields alone cannot prove the physical hosted instance.
     static let pluginsGetChannelEQStateVerified = OperationOracle(
@@ -1679,6 +1722,28 @@ enum SemanticOracleTable {
         return response["reason"] == nil || response["reason"] is NSNull
     }
 
+    // CompressorRecommendation: advice with a reason per setting, or why there is none; never both.
+    static let audioRecommendCompressor = OperationOracle(
+        custom: .audioRecommendCompressor,
+        reason: "Two success branches, advice or a named refusal, and advice whose every row carries its unit and reason."
+    ) { responseData, _ in
+        guard let object = JSONInspector.parse(responseData) as? [String: Any], let changes = object["changes"] as? [[String: Any]],
+              let analysis = object["analysis"] as? [String: Any],
+              (analysis["artifactFingerprint"] as? String)?.hasPrefix("sha256:") == true else { return false }
+        let refusal = object["noSafeRecommendation"] as? String
+        guard !changes.isEmpty else { return refusal?.isEmpty == false }
+        var expected: Set<String> = ["ratio", "threshold", "attack", "release", "makeup"]
+        if object["autoGainNote"] == nil { expected.insert("auto_gain") }
+        else if (object["autoGainNote"] as? String)?.isEmpty != false { return false }
+        if object["autoReleaseNote"] == nil { expected.insert("auto_release") }
+        else if (object["autoReleaseNote"] as? String)?.isEmpty != false { return false }
+        return refusal == nil && Set(changes.compactMap { $0["param"] as? String }) == expected
+            && changes.allSatisfy {
+                $0["value"] != nil && !($0["value"] is NSNull) && ($0["unit"] as? String)?.isEmpty == false
+                    && ($0["reason"] as? String)?.isEmpty == false
+            }
+    }
+
     // This pins getOutputVerified's response receipt only. The two menu marks are
     // same-host samples; Mixer resource labels are not independent typed-route evidence.
     static let mixerGetOutputVerified = OperationOracle(
@@ -1941,11 +2006,9 @@ enum SemanticOracleTable {
     static let tracksListLibrary = OperationOracle(
         custom: .tracksListLibrary,
         reason: """
-            LibraryAccessor.Inventory has no constant-valued field — all four \
-            keys are environment-dependent — so no declarative VALUE constraint \
-            exists. The load-bearing check is exact semantic equality with the \
-            separately acquired visible Library-panel snapshot, including the \
-            selected category and deepest selected preset when those columns exist.
+            Compare the independently observed inventory exactly, including the \
+            ordered Browser page and its truncation counts on Logic 13, or the \
+            selected category and deepest selected preset in the column view.
             """,
         independentReadbackDeferral: QualificationDeferral(
             code: .semanticValidatorUnavailable,
@@ -1959,6 +2022,18 @@ enum SemanticOracleTable {
                   snapshot.presetsByCategory.keys.allSatisfy({ !$0.isEmpty }),
                   snapshot.presetsByCategory.values.flatMap({ $0 }).allSatisfy({ !$0.isEmpty })
             else { return false }
+            if snapshot.categories == [AXLocalePolicy.browserMenuItem.canonical], snapshot.currentCategory == nil {
+                guard let names = snapshot.presetsByCategory[AXLocalePolicy.browserMenuItem.canonical],
+                      snapshot.currentPreset == nil, snapshot.presetsByCategory.count == 1,
+                      !names.isEmpty, names.count <= 200,
+                      names.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
+                      snapshot.names_read == nil || snapshot.names_read == names.count else { return false }
+                if snapshot.complete == false {
+                    return (snapshot.rows_shown ?? 0) > names.count
+                }
+                return snapshot.rows_shown == nil || snapshot.rows_shown == names.count
+            }
+            guard snapshot.complete == nil, snapshot.rows_shown == nil, snapshot.names_read == nil else { return false }
             guard let currentCategory = snapshot.currentCategory else {
                 return snapshot.presetsByCategory.isEmpty && snapshot.currentPreset == nil
             }
@@ -2073,57 +2148,39 @@ enum SemanticOracleTable {
 
     // mixer
 
-    // AccessibilityChannel+Mixer `defaultSetMixerValue` (target .volume) →
-    // encodeStateA(baseExtras). WHY NOT fieldsEqual(requested, observed): this
-    // fader is driven by AXIncrement/AXDecrement in ~10-raw-unit DETENTS, so the
-    // handler converges to the NEAREST representable detent — `observed` is
-    // deliberately ≠ `requested` in general. The write-LANDED proof is the
-    // handler's OWN State-A gate, `abs(observedRaw − targetRaw) <= 6.0`
-    // (AccessibilityChannel+Mixer.swift line 174), pinned as `.numericNear` on the
-    // raw AX values it emits: `observed_raw` is the achieved slider position and
-    // `target_raw` the REQUESTED value mapped to raw — DIFFERENT sources, so this
-    // is a genuine request↔readback bound, not a same-source echo. (The prior
-    // `fieldsEqual(observed, observed_after)` was a tautology — both keys are the
-    // same post-write read-back.) Plus the hardcoded write/verify method echoes;
-    // requested is domain-pinned; observed is shape-typed only.
+    // AccessibilityChannel+Mixer `moveSlider` → encodeStateA(extras). `requested` is the request in the one
+    // spelling of levels, `level_db` what Logic writes on that fader afterwards: different sources, and
+    // State A only when they are the same.
     static let mixerSetVolume = SafeMutationOracle.oracle(
         .mixerSetVolume,
         semantics: [
             .valueEquals(key: "operation", expected: .string("mixer.set_volume")),
             .valueEquals(key: "control", expected: .string("volume")),
             .valueEquals(key: "verify_source", expected: .string("ax_slider")),
-            .valueEquals(key: "write_method", expected: .string("ax_increment_decrement")),
-            .numericNear(keyA: "observed_raw", keyB: "target_raw", within: .absolute(6.0)),
-            .numericRange(key: "requested", min: 0, max: 1),
-            .typedField(key: "observed", type: .number),
+            .fieldsEqual(keyA: "requested", keyB: "level_db"),
         ]
     )
 
-    // AccessibilityChannel+Mixer `defaultSetMixerValue` (target .pan) — same
-    // detent-quantized AX-slider path as set_volume (the `<= 6.0` raw convergence
-    // gate is shared code); `control` is "pan" and requested is the centered −1..1.
+    // The same function for a pan knob: `observed_raw` is where it stands, `target_raw` the step nearest
+    // to the request, and `observed` is at most half a step (1/126) from `requested`.
     static let mixerSetPan = SafeMutationOracle.oracle(
         .mixerSetPan,
         semantics: [
             .valueEquals(key: "operation", expected: .string("mixer.set_pan")),
             .valueEquals(key: "control", expected: .string("pan")),
             .valueEquals(key: "verify_source", expected: .string("ax_slider")),
-            .valueEquals(key: "write_method", expected: .string("ax_increment_decrement")),
-            .numericNear(keyA: "observed_raw", keyB: "target_raw", within: .absolute(6.0)),
+            .fieldsEqual(keyA: "observed_raw", keyB: "target_raw"),
+            .numericNear(keyA: "observed", keyB: "requested", within: .absolute(0.008)),
             .numericRange(key: "requested", min: -1, max: 1),
-            .typedField(key: "observed", type: .number),
         ]
     )
 
-    // MCUChannel `executeSetMasterVolume` → encodeStateA(extras): the Master strip's own fader stands on
-    // the requested step of Logic's 0...233 grid, whose widest step is 0.008 of the contract (0.2 over 25 steps).
     static let mixerSetMasterVolume = SafeMutationOracle.oracle(
         .mixerSetMasterVolume,
         semantics: [
             .valueEquals(key: "operation", expected: .string("mixer.set_master_volume")),
-            .valueEquals(key: "readback_source", expected: .string("ax_strip_fader")),
-            .numericNear(keyA: "observed", keyB: "requested", within: .absolute(0.008)),
-            .numericRange(key: "requested", min: 0, max: 1),
+            .valueEquals(key: "verify_source", expected: .string("ax_slider")),
+            .fieldsEqual(keyA: "requested", keyB: "level_db"),
         ]
     )
 
@@ -2300,20 +2357,13 @@ enum SemanticOracleTable {
         ]
     )
 
-    // AccessibilityChannel+Library `setTrackInstrument` → encodeStateA(base +
-    // observed/observed_patch_name + verify_source + readback_state:"verified").
-    // State A is reached ONLY when the Library panel's selected-preset read-back
-    // equals the requested preset (`observed == preset`), so requested==observed
-    // is the load-bearing invariant (base sets requested==preset and
-    // observed_patch_name==observed). verify_source/readback_state are the
-    // hardcoded honest-read markers.
+    // AccessibilityChannel+PatchBrowser `setTrackInstrument`: State A only when the track itself shows the
+    // requested patch, by its new name or by the Setting button of its channel strip.
     static let tracksSetInstrument = SafeMutationOracle.oracle(
         .tracksSetInstrument,
         semantics: [
-            .valueEquals(key: "verify_source", expected: .string("library_selected_children")),
-            .valueEquals(key: "readback_state", expected: .string("verified")),
-            .fieldsEqual(keyA: "requested", keyB: "observed"),
-            .fieldsEqual(keyA: "preset", keyB: "observed_patch_name"),
+            .enumMember(key: "verify_source", allowed: ["track_name", "channel_strip_setting"]),
+            .fieldsEqual(keyA: "requested_patch_name", keyB: "observed_patch_name"),
         ]
     )
 

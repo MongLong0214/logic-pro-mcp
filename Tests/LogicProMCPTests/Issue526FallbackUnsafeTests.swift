@@ -218,88 +218,39 @@ private func issue526MarkerDeleteReadbackRuntime(
         ]
     )
     let accessibility = Issue526ErrorChannel(id: .accessibility, envelope: envelope)
-    let keyCommands = Issue526SuccessProbeChannel(id: .midiKeyCommands)
+    let keys = Issue526SuccessProbeChannel(id: .cgEvent)
     await router.register(accessibility)
-    await router.register(keyCommands)
+    await router.register(keys)
 
-    let result = await router.route(operation: "nav.set_zoom_level", params: ["level": "50"])
+    let result = await router.route(operation: "edit.undo")
 
     // Mutation applied once: restore the removed keyboard-focus fallback wording. The receipt must
     // describe the menu-only delete contract instead.
     #expect(!result.isSuccess)
     #expect(!envelope.contains("keyboard"))
     #expect(result.message == envelope)
-    #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+    #expect(!result.isSuccess && !result.isNotSent)
     #expect(await accessibility.executions() == 1)
-    #expect(await keyCommands.executions() == 0)
+    #expect(await keys.executions() == 0)
 }
 
-@Test func testIssue526StateCWithoutFallbackUnsafeStillFallsThrough() async {
+@Test func testIssue526NothingSentGoesOnToTheNextChannel() async {
     let router = ChannelRouter()
     let envelope = HonestContract.encodeStateC(
         error: .axWriteFailed,
         hint: "AX write failed for a channel-local reason",
         extras: ["write_attempted": false]
     )
-    let accessibility = Issue526ErrorChannel(id: .accessibility, envelope: envelope)
-    let keyCommands = Issue526SuccessProbeChannel(id: .midiKeyCommands)
+    let accessibility = MockChannel(id: .accessibility, notSent: envelope)
+    let keys = Issue526SuccessProbeChannel(id: .cgEvent)
     await router.register(accessibility)
-    await router.register(keyCommands)
+    await router.register(keys)
 
-    let result = await router.route(operation: "nav.set_zoom_level", params: ["level": "50"])
+    let result = await router.route(operation: "track.create_audio")
 
     #expect(result.isSuccess)
-    #expect(!HonestContract.isFallbackUnsafeStateC(envelope))
-    #expect(await accessibility.executions() == 1)
-    #expect(await keyCommands.executions() == 1)
-}
-
-@Test func testIssue526FallbackUnsafeNonTerminalStateCStopsMultiChannelFallback() async {
-    let router = ChannelRouter()
-    let envelope = HonestContract.encodeStateC(
-        error: .axWriteFailed,
-        hint: "Marker List selection is unsafe to fall back from",
-        extras: ["fallback_unsafe": true]
-    )
-    let accessibility = Issue526ErrorChannel(id: .accessibility, envelope: envelope)
-    let keyCommands = Issue526SuccessProbeChannel(id: .midiKeyCommands)
-    await router.register(accessibility)
-    await router.register(keyCommands)
-
-    let result = await router.route(operation: "nav.set_zoom_level", params: ["level": "50"])
-
-    #expect(!result.isSuccess)
-    #expect(result.message == envelope)
-    #expect(HonestContract.isFallbackUnsafeStateC(result.message))
-    #expect(await accessibility.executions() == 1)
-    #expect(await keyCommands.executions() == 0)
-}
-
-@Test func testIssue526StateAExtrasCannotMasqueradeAsFallbackUnsafeStateC() {
-    let envelope = HonestContract.encodeStateA(extras: [
-        "success": false,
-        "fallback_unsafe": true,
-    ])
-
-    #expect(!HonestContract.isFallbackUnsafeStateC(envelope))
-}
-
-@Test func testIssue526StateBEnvelopeWithMarkerIsNotFallbackUnsafeStateC() {
-    let envelope = HonestContract.encodeStateB(
-        reason: .readbackUnavailable,
-        extras: [
-            "success": false,
-            "fallback_unsafe": true,
-        ]
-    )
-
-    #expect(!HonestContract.isFallbackUnsafeStateC(envelope))
-}
-
-@Test func testIssue526FallbackUnsafeMarkerWithoutErrorStringIsNotFallbackUnsafeStateC() {
-    let envelope = #"{"success":false,"state":"C","fallback_unsafe":true}"#
-
-    #expect(!HonestContract.isFallbackUnsafeStateC(envelope))
+    #expect(await accessibility.executedOps.count == 1)
+    #expect(await keys.executions() == 1)
 }
 
 @Test func testIssue526SelectionFailureRefusalIsFallbackUnsafeAndStopsChain() async throws {
@@ -327,18 +278,18 @@ private func issue526MarkerDeleteReadbackRuntime(
     #expect(receipt["human_dependent_transitions"] as? Int == 0)
     let router = ChannelRouter()
     let accessibility = Issue526ErrorChannel(id: .accessibility, envelope: refusal.message)
-    let keyCommands = Issue526SuccessProbeChannel(id: .midiKeyCommands)
+    let keys = Issue526SuccessProbeChannel(id: .cgEvent)
     await router.register(accessibility)
-    await router.register(keyCommands)
+    await router.register(keys)
 
-    let result = await router.route(operation: "nav.set_zoom_level", params: ["level": "50"])
+    let result = await router.route(operation: "edit.undo")
 
-    #expect(HonestContract.isFallbackUnsafeStateC(refusal.message))
+    #expect(!refusal.isSuccess && !refusal.isNotSent)
     #expect(refusal.message.contains("could not be selected"))
     #expect(!result.isSuccess)
     #expect(result.message == refusal.message)
     #expect(await accessibility.executions() == 1)
-    #expect(await keyCommands.executions() == 0)
+    #expect(await keys.executions() == 0)
 }
 
 @Test func testIssue526DuplicateTargetPositionReturnsStateBWhenWrongRowWasDeleted() async throws {

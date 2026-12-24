@@ -38,13 +38,24 @@ def note_spans(t):
     return sorted(set(spans))
 
 
+def bar_ticks(meter, bars):
+    """First tick of every bar, and the end. meter: quarters in every bar, or [numerator, denominator] of each bar."""
+    if isinstance(meter, int):
+        return [i*meter*960 for i in range(bars+1)]
+    ticks = [0]
+    for over, under in meter:
+        ticks.append(ticks[-1]+3840*over//under)
+    return ticks
+
+
 def portion(line, score, i):
     c = score['clock']
-    bar = c['meter']*960
+    ticks = bar_ticks(c['meter'], len(c['tempi']))
+    first, bar = ticks[i], ticks[i+1]-ticks[i]
     unit = c['tempi'][i]*1.e-6/960
     events = []
     for a, b, k, v in line['rows']:
-        start, end = max(a-i*bar, 0), min(b-i*bar, bar)
+        start, end = max(a-first, 0), min(b-first, bar)
         if start < end:
             events.extend([[round(start*unit*RATE), k, v], [round(end*unit*RATE), k, 0]])
     return dict(role=line['role'], bar=i+1, start=c['starts'][i], frames=round(bar*unit*RATE),

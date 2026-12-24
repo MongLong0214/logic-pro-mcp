@@ -17,9 +17,21 @@ struct Issue1917SaveAsPanelCleanupTests {
         var saved = false
         /// What the panel does with each input. Off = the panel ignores it (the stuck panel).
         var cancelCloses = false
-        var escapeCloses = true
+        /// File > Open reads off without any dialog: an export has just started.
+        var exporting = false
+        /// Set when any menu item is pressed or any text is written.
+        var acted = false
         var goToFolderOpens = false
+        /// A bounce command given at the same moment: its dialog comes up beside the panel.
+        var bounceOpensToo = false
+        /// A button of the panel was pressed with the bounce dialog beside it, which confirms the bounce.
+        var bounceConfirmed = false
         var focusPanel = true
+        /// The Go to Folder sheet opens without the keyboard focus.
+        var focusStaysAway = false
+        /// Files in a column of the panel's browser, and how many of them were read.
+        var filesInView = 0
+        private(set) var fileReads = 0
         /// How long each AX read takes, on the virtual clock (no real sleep, so load cannot change it).
         var axDelayMicros: UInt32 = 0
         /// Virtual time since the fake was made; AX reads and save_as's pauses advance it.
@@ -43,17 +55,20 @@ struct Issue1917SaveAsPanelCleanupTests {
         var keystrokesDelivered: [String] = []
         /// Off = Save closes the panel but writes nothing.
         var saveWrites = true
+        var savePressAnswered = true
         let savedPath: String
         var panelKids: [AXUIElement] = []
 
         func setSheet(_ open: Bool) {
             b.setChildren(panel, open ? panelKids + [sheet] : panelKids)
+            b.setAttribute(app, kAXFocusedUIElementAttribute as String, b.element(open && !focusStaysAway ? 31 : 21))
         }
 
         var app: AXUIElement { b.element(0) }
         var main: AXUIElement { b.element(10) }
         var panel: AXUIElement { b.element(20) }
         var sheet: AXUIElement { b.element(30) }
+        var bounce: AXUIElement { b.element(40) }
 
         init(savedPath: String) {
             self.savedPath = savedPath
@@ -62,7 +77,11 @@ struct Issue1917SaveAsPanelCleanupTests {
             b.setChildren(bar, [fileItem])
             b.setAttribute(fileItem, kAXTitleAttribute as String, "File")
             b.setChildren(fileItem, [menu])
-            b.setChildren(menu, [saveAs])
+            let open = b.element(5)
+            b.setChildren(menu, [saveAs, open])
+            b.setAttribute(open, kAXRoleAttribute as String, kAXMenuItemRole as String)
+            b.setAttribute(open, kAXTitleAttribute as String, "Open…")
+            b.setAttribute(open, kAXIdentifierAttribute as String, "openDocument:")
             b.setAttribute(saveAs, kAXTitleAttribute as String, "Save As…")
             b.setAttribute(saveAs, kAXEnabledAttribute as String, true)
 
@@ -92,11 +111,21 @@ struct Issue1917SaveAsPanelCleanupTests {
             }
             for leaf in [field, save, cancel, package, folder] { b.setChildren(leaf, []) }
 
+            b.setAttribute(bounce, kAXRoleAttribute as String, kAXWindowRole as String)
+            b.setAttribute(bounce, kAXSubroleAttribute as String, kAXDialogSubrole as String)
+            b.setAttribute(bounce, kAXTitleAttribute as String, "Bounce “Fixture”")
+            b.setChildren(bounce, [])
+
             let sheetField = b.element(31)
             b.setAttribute(sheet, kAXRoleAttribute as String, kAXSheetRole as String)
-            b.setChildren(sheet, [sheetField])
+            let close = b.element(32)
+            b.setChildren(sheet, [sheetField, close])
+            b.setAttribute(close, kAXRoleAttribute as String, kAXButtonRole as String)
+            b.setAttribute(close, kAXIdentifierAttribute as String, "CloseButton")
+            b.setChildren(close, [])
             b.setAttribute(sheetField, kAXRoleAttribute as String, kAXTextFieldRole as String)
             b.setAttribute(sheetField, kAXFocusedAttribute as String, false)
+            b.setAttribute(sheetField, kAXIdentifierAttribute as String, "PathTextField")
             b.setChildren(sheetField, [])
 
             setPanelOpen(false)
@@ -104,23 +133,37 @@ struct Issue1917SaveAsPanelCleanupTests {
 
         var panelOpen: Bool {
             let windows = b.attributeValue(app, kAXWindowsAttribute as String) as? NSArray
-            return (windows?.count ?? 0) > 1
+            return windows?.contains(panel) ?? false
         }
 
         func setPanelOpen(_ open: Bool) {
-            b.setAttribute(app, kAXWindowsAttribute as String, (open ? [main, panel] : [main]) as NSArray)
+            b.setAttribute(app, kAXWindowsAttribute as String, ((open ? [main, panel] : [main]) + (bounceOpensToo ? [bounce] : [])) as NSArray)
             b.setAttribute(app, kAXFocusedWindowAttribute as String, open && focusPanel ? panel : main)
             if !open { setSheet(false) }
         }
 
         func runtime() -> AXLogicProElements.Runtime {
-            b.makeLogicRuntime(
+            if filesInView > 0 {
+                let split = b.element(60), browser = b.element(61), list = b.element(62), files = (0..<filesInView).map { b.element(50_000 + $0) }
+                for (element, role, kids) in [(split, kAXSplitGroupRole, [browser]), (browser, kAXBrowserRole, [list]), (list, kAXListRole, files)] {
+                    b.setAttribute(element, kAXRoleAttribute as String, role as String)
+                    b.setChildren(element, kids)
+                }
+                panelKids.append(split)
+            }
+            // By identity: an element's ID is its address, which has no order.
+            let fileIDs = Set((0..<filesInView).map { b.elementID(b.element(50_000 + $0)) })
+            return b.makeLogicRuntime(
                 appElement: app,
-                attributeValueHandler: { [self] _, _ in
+                attributeValueHandler: { [self] element, _ in
+                    if fileIDs.contains(b.elementID(element)) { lock.withLock { fileReads += 1 } }
                     if axDelayMicros > 0 { advance(UInt64(axDelayMicros) * 1_000) }
                     return nil
                 },
                 attributeValueResultHandler: { [self] element, attribute in
+                    if attribute == kAXEnabledAttribute as String, CFEqual(element, b.element(5)) {
+                        return .success((!exporting && !panelOpen) as NSNumber)
+                    }
                     guard attribute == kAXWindowsAttribute as String, CFEqual(element, app) else { return nil }
                     let fail: Bool = lock.withLock {
                         guard saved, windowsUnreadableAfterSave > 0 else { return false }
@@ -129,12 +172,26 @@ struct Issue1917SaveAsPanelCleanupTests {
                     }
                     return fail ? .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue)) : nil
                 },
-                setAttributeHandler: { _, _, _ in true },
+                setAttributeHandler: { [self] element, attribute, value in
+                    lock.withLock { acted = true }
+                    if attribute == kAXSelectedTextAttribute as String, CFEqual(element, b.element(21)),
+                       value as? String == "/", goToFolderOpens, panelOpen { setSheet(true) }
+                    return true
+                },
                 performActionHandler: { [self] element, action in
                     guard action == kAXPressAction as String else { return true }
+                    lock.withLock { acted = true }
                     let id = b.elementID(element)
-                    if id == b.elementID(b.element(4)) { setPanelOpen(true) }
-                    if id == b.elementID(b.element(22)) { lock.withLock { if saveWrites { saved = true } }; setPanelOpen(false) }
+                    if bounceOpensToo, panelOpen, [22, 23].contains(where: { id == b.elementID(b.element($0)) }) {
+                        lock.withLock { bounceConfirmed = true }
+                    }
+                    if id == b.elementID(b.element(4)) { setPanelOpen(true); return savePressAnswered }
+                    if id == b.elementID(b.element(22)) {
+                        lock.withLock { if saveWrites { saved = true } }
+                        setPanelOpen(false)
+                        return savePressAnswered
+                    }
+                    if id == b.elementID(b.element(32)) { setSheet(false) }
                     if id == b.elementID(b.element(23)), cancelCloses {
                         let ignore: Bool = lock.withLock {
                             guard cancelIgnoredPresses > 0 else { return false }
@@ -147,14 +204,10 @@ struct Issue1917SaveAsPanelCleanupTests {
                 },
                 executeAppleScript: { [self] script in
                     lock.withLock { scripts.append(script) }
-                    if script.contains("panelTitles") {
+                    if script.contains("key code 36") {
                         // The script's own front-window check, as Logic would answer it.
                         guard panelOpen, focusPanel, !frontStolenBeforeKeystroke else { return .success("withheld") }
                         lock.withLock { keystrokesDelivered.append(script) }
-                    }
-                    if script.contains("key code 53"), escapeCloses { setPanelOpen(false) }
-                    if script.contains("keystroke \"/\""), goToFolderOpens, panelOpen {
-                        setSheet(true)
                     }
                     if script.contains("key code 36") {
                         setSheet(false)
@@ -166,9 +219,6 @@ struct Issue1917SaveAsPanelCleanupTests {
                 }
             )
         }
-
-        /// Escapes that actually reached a key press, not ones the in-script check withheld.
-        var escapesSent: Int { lock.withLock { keystrokesDelivered.filter { $0.contains("key code 53") }.count } }
     }
 
     private func run(
@@ -199,11 +249,13 @@ struct Issue1917SaveAsPanelCleanupTests {
         return (envelope, result.isSuccess, seconds)
     }
 
-    @Test("a stuck panel (Go to Folder never opens, Cancel unreachable) is closed by Escape within budget")
+    @Test("a stuck panel (Go to Folder never opens, Cancel answered late) is closed by its own Cancel within budget")
     func stuckPanelIsClosedWithinBudget() async throws {
         let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
         fake.goToFolderOpens = false
-        fake.cancelCloses = false
+        fake.savePressAnswered = false
+        fake.cancelCloses = true
+        fake.cancelIgnoredPresses = 1
         let (envelope, success, seconds) = try await run(
             fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(2), cleanup: .seconds(3)
         )
@@ -214,7 +266,7 @@ struct Issue1917SaveAsPanelCleanupTests {
         #expect(try #require(envelope["panel_closed_confirmed"] as? Bool))
         #expect(envelope["panels_after_dismissal"] as? Int == 0)
         #expect(!fake.panelOpen)
-        #expect(fake.escapesSent >= 1)
+        #expect(fake.keystrokesDelivered.isEmpty)
         #expect(seconds < 2 + 3 + 1)
         let steps = try #require(envelope["step_timings"] as? [[String: Any]])
         #expect(steps.contains { $0["step"] as? String == "menu_pressed" })
@@ -225,6 +277,7 @@ struct Issue1917SaveAsPanelCleanupTests {
     func slowAXHoldsTheBudget() async throws {
         let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
         fake.axDelayMicros = 30_000
+        fake.cancelCloses = true
         let (envelope, success, seconds) = try await run(
             fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(3), cleanup: .seconds(3)
         )
@@ -237,41 +290,22 @@ struct Issue1917SaveAsPanelCleanupTests {
         #expect(seconds < 3 + 3 + 0.3)
     }
 
-    @Test("Escape is never sent while a document window, not the panel, has focus")
-    func escapeIsWithheldFromDocumentWindows() async throws {
-        let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
-        fake.focusPanel = false
-        fake.cancelCloses = false
-        let (envelope, success, _) = try await run(
-            fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(1), cleanup: .seconds(2)
-        )
-
-        #expect(!success)
-        #expect(fake.escapesSent == 0)
-        #expect(try #require(envelope["escape_withheld"] as? Bool))
-        // Reported as still up, never claimed closed.
-        #expect(envelope["panels_after_dismissal"] as? Int == 1)
-        #expect(!(try #require(envelope["panel_closed_confirmed"] as? Bool)))
-    }
-
-    @Test("the panel's own Cancel closes it when Escape is withheld")
+    @Test("the panel's own Cancel closes it without focus")
     func cancelAloneClosesThePanel() async throws {
         let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
         fake.cancelCloses = true
-        fake.escapeCloses = false
-        // With focus elsewhere Escape is withheld, so only the panel's own Cancel can close it.
         fake.focusPanel = false
         let (envelope, _, _) = try await run(
             fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(1), cleanup: .seconds(3)
         )
         #expect(try #require(envelope["panel_closed_confirmed"] as? Bool))
-        #expect(fake.escapesSent == 0)
         #expect(!fake.panelOpen)
     }
 
-    @Test("a completed save reads the path back from Logic and returns State A")
-    func completedSaveReadsBackThePath() async throws {
+    @Test("a completed save reads the path back from Logic and returns State A", arguments: [true, false])
+    func completedSaveReadsBackThePath(answered: Bool) async throws {
         let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
+        fake.savePressAnswered = answered
         fake.goToFolderOpens = true
         let (envelope, success, _) = try await run(
             fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(20), cleanup: .seconds(3)
@@ -281,7 +315,71 @@ struct Issue1917SaveAsPanelCleanupTests {
         #expect(envelope["state"] as? String == "A")
         #expect(envelope["document_path_readback"] as? String == "/tmp/lpm-1917/out.logicx")
         #expect(try #require(envelope["panel_closed_confirmed"] as? Bool))
-        #expect(fake.escapesSent == 0)
+    }
+
+    @Test("a completed save sends one key, Return")
+    func onlyReturnIsSent() async throws {
+        let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
+        fake.goToFolderOpens = true
+        _ = try await run(fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(20), cleanup: .seconds(3))
+        #expect(fake.keystrokesDelivered.count == 1)
+        #expect(fake.keystrokesDelivered.allSatisfy { $0.contains("key code 36") && $0.contains("\"Save\"") })
+        // System Events needs 11 s for the focus beside 2000 files; the server reads it itself.
+        #expect(fake.keystrokesDelivered.allSatisfy { !$0.contains("AXFocusedUIElement") })
+        #expect(!fake.scripts.contains { $0.contains("keystroke") || $0.contains("key code 53") })
+    }
+
+    @Test("no Return goes out while the folder sheet's field has not the focus")
+    func returnNeedsTheFocus() async throws {
+        let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
+        (fake.goToFolderOpens, fake.focusStaysAway, fake.cancelCloses) = (true, true, true)
+        let (envelope, success, _) = try await run(
+            fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(20), cleanup: .seconds(3))
+        #expect(!success)
+        #expect(fake.keystrokesDelivered.isEmpty)
+        let hint = try #require(envelope["hint"] as? String)
+        #expect(hint.contains("did not have the focus"))
+        #expect(!fake.saved)
+    }
+
+    @Test("a large folder in the panel is not read file by file")
+    func largeFolderInView() async throws {
+        let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
+        (fake.goToFolderOpens, fake.filesInView) = (true, 2_000)
+        let (envelope, _, _) = try await run(
+            fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(20), cleanup: .seconds(3))
+        #expect(envelope["state"] as? String == "A")
+        #expect(fake.fileReads == 0)
+    }
+
+    @Test("an export that started after the request is refused with nothing pressed or typed")
+    func bounceBeforeTheMenuPress() async throws {
+        let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
+        fake.exporting = true
+        let (envelope, success, _) = try await run(
+            fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(20), cleanup: .seconds(3)
+        )
+        #expect(!success)
+        #expect(envelope["state"] as? String == "C")
+        #expect(!(try #require(envelope["write_attempted"] as? Bool)))
+        #expect(try #require(envelope["hint"] as? String).contains("bounce"))
+        #expect(!fake.acted && fake.scripts.isEmpty && !fake.panelOpen)
+    }
+
+    @Test("project.open asks for a running bounce right before it opens anything")
+    func projectOpenDuringABounce() async throws {
+        let channel = AppleScriptChannel(runtime: .init(
+            isLogicProRunning: { true },
+            openFile: { _ in Issue.record("must not open during a bounce"); return true },
+            runScript: { _ in Issue.record("must not run a script during a bounce"); return .success("") },
+            executeTransportAction: { _ in .success("") },
+            busy: { .init(error: .unsupportedState, hint: "Logic is working (\"Bouncing\").") }
+        ))
+        let result = await channel.execute(operation: "project.open", params: ["path": "/tmp/lpm-1917/a.logicx"])
+        #expect(!result.isSuccess)
+        let envelope = try #require(sharedJSONObject(result.message))
+        #expect(!(try #require(envelope["open_request_attempted"] as? Bool)))
+        #expect(try #require(envelope["hint"] as? String).contains("Bouncing"))
     }
 
     @Test("a window list that is unreadable right after Save is read again, not reported as a stuck panel")
@@ -308,23 +406,8 @@ struct Issue1917SaveAsPanelCleanupTests {
         #expect(seconds < 2 + 4 + 0.3)
     }
 
-    @Test("Escape is not typed when the front window changed after the AX focus check")
-    func escapeIsRecheckedInsideTheScript() async throws {
-        let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
-        fake.frontStolenBeforeKeystroke = true
-        fake.cancelCloses = false
-        let (envelope, success, _) = try await run(
-            fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(1), cleanup: .seconds(3)
-        )
-        #expect(!success)
-        #expect(fake.escapesSent == 0)
-        #expect(fake.keystrokesDelivered.isEmpty)
-        #expect(try #require(envelope["escape_withheld"] as? Bool))
-        #expect(envelope["panels_after_dismissal"] as? Int == 1)
-    }
-
-    @Test("Go to Folder keystrokes are withheld when the panel is not in front")
-    func goToFolderKeystrokesAreGuarded() async throws {
+    @Test("Return is withheld when the panel is not in front, and the panel is closed")
+    func returnIsGuarded() async throws {
         let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
         fake.goToFolderOpens = true
         fake.frontStolenBeforeKeystroke = true
@@ -333,9 +416,35 @@ struct Issue1917SaveAsPanelCleanupTests {
             fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(5), cleanup: .seconds(3)
         )
         #expect(!success)
-        #expect(envelope["error"] as? String == "element_not_found")
+        #expect(envelope["error"] as? String == "ax_write_failed")
+        #expect(!fake.saved)
         #expect(fake.keystrokesDelivered.isEmpty)
         #expect(!fake.panelOpen)
+    }
+
+    @Test("a bounce dialog that comes up beside the panel: nothing is pressed, both stay open and are named")
+    func bounceBesideThePanel() async throws {
+        let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
+        fake.goToFolderOpens = true
+        fake.cancelCloses = true
+        fake.bounceOpensToo = true
+        let (envelope, success, _) = try await run(
+            fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(5), cleanup: .seconds(3)
+        )
+        #expect(!success)
+        #expect(envelope["error"] as? String == "unsupported_state")
+        let attempted = try #require(envelope["write_attempted"] as? Bool)
+        #expect(!attempted)
+        #expect(!fake.saved)
+        #expect(fake.keystrokesDelivered.isEmpty)
+        #expect(!fake.bounceConfirmed)
+        #expect(fake.panelOpen)
+        #expect(envelope["cancel_presses"] as? Int == 0)
+        let closed = try #require(envelope["panel_closed_confirmed"] as? Bool)
+        #expect(!closed)
+        let hint = try #require(envelope["hint"] as? String)
+        #expect(hint.contains("\"Save\"") && hint.contains("Bounce “Fixture”"))
+        #expect(hint.contains("cancel the other dialog first"))
     }
 
     @Test("without focus on the panel, its Cancel is pressed every round until it closes")
@@ -364,6 +473,8 @@ struct Issue1917SaveAsPanelCleanupTests {
             stale, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(20), cleanup: .seconds(3)
         )
         #expect(!staleSuccess)
+        let safeToRetry = try #require(staleEnvelope["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
         #expect(staleEnvelope["error"] as? String == "ax_write_failed")
 
         let fresh = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")

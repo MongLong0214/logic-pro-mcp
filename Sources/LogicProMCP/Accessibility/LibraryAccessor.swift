@@ -84,43 +84,6 @@ extension LibraryNode {
     }
 }
 
-/// Injectable probe abstraction for `enumerateTree`.
-///
-/// Real production: wraps live AX reads + AX-native selection (AXSelectedChildren
-/// + AXPress), fall-through CGEvent only if parent AXList lookup fails.
-/// Tests: inject scripted tree responses for deterministic coverage.
-public struct TreeProbe: Sendable {
-    /// Return the ordered child names at the given tree path, OR nil on probe timeout.
-    /// Empty array = leaf node with no children (this path is a leaf).
-    public let childrenAt: @Sendable ([String]) async -> [String]?
-
-    /// Return true if Logic Pro is still the focused app. False aborts scan with error.
-    public let focusOK: @Sendable () async -> Bool
-
-    /// Return true if external (non-scanner) mutation happened since last call.
-    public let mutationSinceLastCheck: @Sendable () async -> Bool
-
-    /// Sleep for the given milliseconds (mocked to no-op in tests).
-    public let sleep: @Sendable (Int) async -> Void
-
-    /// Return a stable identity for an element at path (for cycle-detection visited set).
-    public let visitedHash: @Sendable ([String]) -> Int
-
-    public init(
-        childrenAt: @Sendable @escaping ([String]) async -> [String]?,
-        focusOK: @Sendable @escaping () async -> Bool,
-        mutationSinceLastCheck: @Sendable @escaping () async -> Bool,
-        sleep: @Sendable @escaping (Int) async -> Void,
-        visitedHash: @Sendable @escaping ([String]) -> Int
-    ) {
-        self.childrenAt = childrenAt
-        self.focusOK = focusOK
-        self.mutationSinceLastCheck = mutationSinceLastCheck
-        self.sleep = sleep
-        self.visitedHash = visitedHash
-    }
-}
-
 public struct LibraryRoot: Codable, Sendable, Equatable {
     public let generatedAt: String
     public let scanDurationMs: Int
@@ -263,66 +226,6 @@ enum LibraryAccessor {
 
     // MARK: - T4 scan orchestration (testable pure-function layer)
 
-    public struct ScanResult: Sendable {
-        public let root: LibraryRoot
-        public let cachePath: String?
-        public let selectionRestored: Bool
-    }
-
-    public enum ScanOrchestration {
-        /// Pure orchestration around `enumerateTree`. Injectable for tests.
-        /// Returns nil on panel closed / mutation abort / focus loss.
-        /// If scan succeeds: writes JSON (tolerating failure → cachePath=nil),
-        /// caches via onComplete, restores selection if cachedSelection present.
-        public static func run(
-            probe: TreeProbe,
-            cachedSelection: (category: String, preset: String)?,
-            restoreSelection: @Sendable @escaping (String, String) async -> Bool,
-            writeJSON: @Sendable @escaping (LibraryRoot) async -> Bool,
-            onComplete: @Sendable @escaping (LibraryRoot) async -> Void,
-            settleDelayMs: Int
-        ) async -> ScanResult? {
-            guard var result = await LibraryAccessor.enumerateTree(
-                maxDepth: 12, settleDelayMs: settleDelayMs, probe: probe
-            ) else { return nil }
-
-            // Tier-A: restore selection if we had a cached one
-            var restored = false
-            if let sel = cachedSelection {
-                let ok = await restoreSelection(sel.category, sel.preset)
-                restored = ok
-            }
-
-            // Stamp selectionRestored into a new LibraryRoot (since it's let)
-            result = LibraryRoot(
-                generatedAt: result.generatedAt,
-                scanDurationMs: result.scanDurationMs,
-                measuredSettleDelayMs: result.measuredSettleDelayMs,
-                selectionRestored: restored,
-                truncatedBranches: result.truncatedBranches,
-                probeTimeouts: result.probeTimeouts,
-                cycleCount: result.cycleCount,
-                nodeCount: result.nodeCount,
-                leafCount: result.leafCount,
-                folderCount: result.folderCount,
-                root: result.root,
-                categories: result.categories,
-                presetsByCategory: result.presetsByCategory,
-                skippedDirectoryCount: result.skippedDirectoryCount,
-                scanWarnings: result.scanWarnings
-            )
-
-            // Write JSON (tolerate failure)
-            let wrote = await writeJSON(result)
-            let cachePath = wrote ? "Resources/library-inventory.json" : nil
-
-            // Cache in-memory
-            await onComplete(result)
-
-            return ScanResult(root: result, cachePath: cachePath, selectionRestored: restored)
-        }
-    }
-
     // MARK: - T3 path parsing + cache-backed resolution + click navigation
 
     public struct PathResolution: Sendable, Equatable {
@@ -336,18 +239,6 @@ enum LibraryAccessor {
         public let matchedPath: String?
         public let children: [String]?
         public let miss: Miss?
-    }
-
-    public struct PathRuntime: Sendable {
-        public let clickByName: @Sendable (String) async -> Bool
-        public let sleep: @Sendable (Int) async -> Void
-        public init(
-            clickByName: @Sendable @escaping (String) async -> Bool,
-            sleep: @Sendable @escaping (Int) async -> Void
-        ) {
-            self.clickByName = clickByName
-            self.sleep = sleep
-        }
     }
 
     /// Parse a path string into its logical segments. Handles `\/` escape for
@@ -406,193 +297,6 @@ enum LibraryAccessor {
             children: children,
             miss: nil
         )
-    }
-
-    /// Click through a path in the live Library (category → subfolder → preset).
-    /// Each segment triggers a click and a settle delay. Returns false if any
-    /// intermediate node is missing.
-    @discardableResult
-    public static func selectByPath(
-        _ path: String, settleDelayMs: Int, runtime: PathRuntime
-    ) async -> Bool {
-        guard let segments = parsePath(path), !segments.isEmpty else { return false }
-        for seg in segments {
-            guard await runtime.clickByName(seg) else { return false }
-            await runtime.sleep(settleDelayMs)
-        }
-        return true
-    }
-
-    // MARK: - T2 enumerateTree (recursive, probe-injectable)
-
-    /// Recursive deep walker. Probes the AX tree (or injected mock) one path at
-    /// a time, clicking folders to reveal children. Handles cycle detection,
-    /// depth cap, probe timeout, duplicate-sibling disambiguation, and abort
-    /// on external mutation / focus loss.
-    ///
-    /// Returns nil if the panel is closed (probe returns nil at root), focus
-    /// is lost, or external mutation is detected mid-scan.
-    public static func enumerateTree(
-        maxDepth: Int = 12,
-        settleDelayMs: Int = 500,
-        probe: TreeProbe
-    ) async -> LibraryRoot? {
-        let start = Date()
-        var visited = Set<Int>()
-        var truncated = 0
-        var probeTimeouts = 0
-        var cycles = 0
-
-        guard await probe.focusOK() else { return nil }
-
-        // Read top-level
-        let rootPath: [String] = []
-        guard let topNames = await probe.childrenAt(rootPath) else {
-            return nil   // panel closed / probe timeout at root
-        }
-        await probe.sleep(settleDelayMs)
-        if await probe.mutationSinceLastCheck() { return nil }
-
-        var topChildren: [LibraryNode] = []
-        let filtered = topNames.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        let disambiguated = disambiguate(filtered)
-        for (name, displayPath) in disambiguated {
-            guard await probe.focusOK() else { return nil }
-            let path = [displayPath]
-            let hash = probe.visitedHash(path)
-            if visited.contains(hash) {
-                cycles += 1
-                topChildren.append(LibraryNode(name: name, path: displayPath, kind: .cycle, children: []))
-                continue
-            }
-            visited.insert(hash)
-
-            let node = await enumerateNode(
-                name: name,
-                pathComponents: path,
-                currentDepth: 1,
-                maxDepth: maxDepth,
-                settleDelayMs: settleDelayMs,
-                probe: probe,
-                visited: &visited,
-                truncated: &truncated,
-                probeTimeouts: &probeTimeouts,
-                cycles: &cycles
-            )
-            if node == nil { return nil } // mutation/focus abort propagated
-            topChildren.append(node!)
-        }
-
-        let rootNode = LibraryNode(
-            name: "(library-root)", path: "", kind: .folder, children: topChildren
-        )
-        let flat = rootNode.flattenPresetsByCategory()
-        let counts = rootNode.countNodes()
-        let durationMs = Int(Date().timeIntervalSince(start) * 1000)
-
-        return LibraryRoot(
-            generatedAt: ISO8601DateFormatter().string(from: start),
-            scanDurationMs: durationMs,
-            measuredSettleDelayMs: settleDelayMs,
-            selectionRestored: false,
-            truncatedBranches: truncated,
-            probeTimeouts: probeTimeouts,
-            cycleCount: cycles,
-            nodeCount: counts.total,
-            leafCount: counts.leaves,
-            folderCount: counts.folders,
-            root: rootNode,
-            categories: filtered,
-            presetsByCategory: flat
-        )
-    }
-
-    private static func enumerateNode(
-        name: String,
-        pathComponents: [String],
-        currentDepth: Int,
-        maxDepth: Int,
-        settleDelayMs: Int,
-        probe: TreeProbe,
-        visited: inout Set<Int>,
-        truncated: inout Int,
-        probeTimeouts: inout Int,
-        cycles: inout Int
-    ) async -> LibraryNode? {
-        let pathStr = pathComponents.joined(separator: "/")
-
-        if currentDepth > maxDepth {
-            truncated += 1
-            return LibraryNode(name: name, path: pathStr, kind: .truncated, children: [])
-        }
-
-        guard await probe.focusOK() else { return nil }
-
-        // Click and read children
-        guard let raw = await probe.childrenAt(pathComponents) else {
-            probeTimeouts += 1
-            return LibraryNode(name: name, path: pathStr, kind: .probeTimeout, children: [])
-        }
-        await probe.sleep(settleDelayMs)
-        if await probe.mutationSinceLastCheck() { return nil }
-
-        // Leaf: empty children array means this path has no descendants.
-        if raw.isEmpty {
-            return LibraryNode(name: name, path: pathStr, kind: .leaf, children: [])
-        }
-
-        let filtered = raw.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        let siblings = disambiguate(filtered)
-        var childNodes: [LibraryNode] = []
-        for (childName, displayName) in siblings {
-            let childPath = pathComponents + [displayName]
-            let hash = probe.visitedHash(childPath)
-            if visited.contains(hash) {
-                cycles += 1
-                childNodes.append(LibraryNode(
-                    name: childName, path: childPath.joined(separator: "/"),
-                    kind: .cycle, children: []
-                ))
-                continue
-            }
-            visited.insert(hash)
-
-            let child = await enumerateNode(
-                name: childName,
-                pathComponents: childPath,
-                currentDepth: currentDepth + 1,
-                maxDepth: maxDepth,
-                settleDelayMs: settleDelayMs,
-                probe: probe,
-                visited: &visited,
-                truncated: &truncated,
-                probeTimeouts: &probeTimeouts,
-                cycles: &cycles
-            )
-            if child == nil { return nil }
-            childNodes.append(child!)
-        }
-
-        return LibraryNode(name: name, path: pathStr, kind: .folder, children: childNodes)
-    }
-
-    /// Disambiguate duplicate siblings with `[i]` suffix. Returns (raw name, display path-segment).
-    /// Unique names keep their raw form; colliding names get `[0]`, `[1]`, etc. in order.
-    private static func disambiguate(_ names: [String]) -> [(name: String, pathSeg: String)] {
-        var counts: [String: Int] = [:]
-        for n in names { counts[n, default: 0] += 1 }
-        var seen: [String: Int] = [:]
-        var result: [(String, String)] = []
-        for n in names {
-            if (counts[n] ?? 0) > 1 {
-                let i = seen[n, default: 0]
-                seen[n] = i + 1
-                result.append((n, "\(n)[\(i)]"))
-            } else {
-                result.append((n, n))
-            }
-        }
-        return result
     }
 
     /// Enumerate the currently-visible Library: categories + presets of the
@@ -1211,7 +915,7 @@ enum LibraryAccessor {
     ) -> Bool {
         guard let window = AXLogicProElements.mainWindow(runtime: runtime) else { return false }
         let browsers = AXHelpers.findAllDescendants(
-            of: window, role: kAXBrowserRole, maxDepth: 10, runtime: runtime.ax
+            of: window, role: kAXBrowserRole, maxDepth: 10, outsideContentTables: true, runtime: runtime.ax
         )
         for b in browsers {
             let desc = AXHelpers.getDescription(b, runtime: runtime.ax) ?? ""
@@ -1228,7 +932,7 @@ enum LibraryAccessor {
     ) -> AXUIElement? {
         guard let window = AXLogicProElements.mainWindow(runtime: runtime) else { return nil }
         let browsers = AXHelpers.findAllDescendants(
-            of: window, role: kAXBrowserRole, maxDepth: 10, runtime: runtime.ax
+            of: window, role: kAXBrowserRole, maxDepth: 10, outsideContentTables: true, runtime: runtime.ax
         )
         for b in browsers {
             let desc = AXHelpers.getDescription(b, runtime: runtime.ax) ?? ""

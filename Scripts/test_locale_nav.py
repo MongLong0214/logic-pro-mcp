@@ -1103,11 +1103,10 @@ def bounce_leaf(bar, parent, title):
                 enabled=True, identifier="globalMenuItemCall:")
 
 
-tables = load(HERE / "logic_ui_labels.py", "bounce_projections")
 for loc, titles in bounce_paths.items():
-    case(f"{loc} menu paths are reachable from the bounce helper",
-         all(title.lower() in choices for title, choices in zip(titles, (
-             tables.FILE_MENU_BAR_ITEM, tables.BOUNCE_DIALOG_KEYWORDS, tables.BOUNCE_PROJECT_OR_SECTION))))
+    case(f"{loc} menu paths are the ones the bounce presses",
+         all(title in [policy["labels"][name]["canonical"], *policy["labels"][name]["variants"]]
+             for title, name in zip(titles, ("fileMenuBar", "bounceMenuItem", "projectOrSectionMenuItem"))))
     leaf = bounce_leaf(*titles)
     captured = dict(host={"locale": loc}, census=[leaf])
     target, reason = evidence.open_spec(bounce, captured, policy)

@@ -117,7 +117,7 @@ struct MixerStripOfTrackTests {
         try object(await AccessibilityChannel.defaultInsertPlugin(
             params: params.merging(["plugin_name": "Gain"]) { $1 }, runtime: f.runtime,
             selectPlugin: { _, _, _, _ in
-                f.set(strip, name: strip == 1 ? "Aux 1" : "Audio 2", output: "Bus 3", plugin: "Compressor", second: "Gain")
+                f.set(strip, name: strip == 1 ? "Aux 1" : "Audio 2", output: strip == 1 ? "Stereo Output" : "Bus 3", plugin: "Compressor", second: "Gain")
                 return .selected(.pressed(leaf: "Mono"))
             }, readbackTimeoutMs: 50))
     }

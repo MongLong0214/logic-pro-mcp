@@ -78,7 +78,7 @@ enum LogicProVariantPolicy {
         for bundleID in knownBundleIDs where isInstalled(bundleID) {
             return bundleID
         }
-        return knownBundleIDs.first ?? emergencyFallback()[0].bundleID
+        return knownBundleIDs.first ?? builtIn[0].bundleID
     }
 
     private static func loadRecords() -> [LogicProVariantRecord] {
@@ -117,7 +117,7 @@ enum LogicProVariantPolicy {
         } else if isConfigured {
             warn(unusableConfiguredManifestWarning)
         }
-        return emergencyFallback()
+        return builtIn
     }
 
     private static func manifestRecords(at url: URL) -> [LogicProVariantRecord]? {
@@ -195,22 +195,21 @@ enum LogicProVariantPolicy {
         return nil
     }
 
-    static func emergencyFallback() -> [LogicProVariantRecord] {
-        [
-            LogicProVariantRecord(
-                name: "desktop",
-                bundleID: "com.apple.logic10",
-                processName: AXLocalePolicy.applicationMenuBarItem.canonical,
-                defaultInstallPath: "/Applications/Logic Pro.app"
-            ),
-            LogicProVariantRecord(
-                name: "creator_studio",
-                bundleID: "com.apple.mobilelogic",
-                processName: "Logic Pro Creator Studio",
-                defaultInstallPath: "/Applications/Logic Pro Creator Studio.app"
-            ),
-        ]
-    }
+    /// Logic's two editions. The only place in Sources that spells their bundle identifiers.
+    static let builtIn: [LogicProVariantRecord] = [
+        LogicProVariantRecord(
+            name: "desktop",
+            bundleID: "com.apple.logic10",
+            processName: AXLocalePolicy.applicationMenuBarItem.canonical,
+            defaultInstallPath: "/Applications/Logic Pro.app"
+        ),
+        LogicProVariantRecord(
+            name: "creator_studio",
+            bundleID: "com.apple.mobilelogic",
+            processName: "Logic Pro Creator Studio",
+            defaultInstallPath: "/Applications/Logic Pro Creator Studio.app"
+        ),
+    ]
 }
 
 /// Supported Logic Pro product variants (desktop purchase vs Creator Studio subscription).

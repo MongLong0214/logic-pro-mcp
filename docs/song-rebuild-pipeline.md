@@ -82,7 +82,7 @@ passes, the final bounce has no mix failures, and every part's level is within �
 
 **D-v1.1** (`report.result.D.passes`), on the reopened bounce, per part and bar against the part's stem:
 
-- Each bar is cut on the score's bar lines, the render is aligned (lag and gain fitted on search bars only) and
+- Each bar is cut on the score's bar lines, the render is compared from the same start (only its level is matched, on search bars) and
   measured in 40 bands per frame (`dv11.py`).
 - Masking floor: per part, band and frame, floor = max(original mix band level − 40 dB, −80 dBFS). Stem and render
   cells are both raised to the floor, then the dB residual is taken. A cell the mix buries by more than 40 dB cannot
@@ -98,6 +98,8 @@ accompaniment. It is an upper bound and not part of PASS.
 
 ## Checks that run by themselves
 
+- `golden.py` decides whether a bar is quiet on the level-matched render; the live scorer (`common.rows`) on the render as
+  bounced. The golden values hold for the first.
 - `golden.py` re-scores the committed fixture in `fixtures/golden` and must reproduce `expected.json` exactly; run.py
   runs it before every score, so a changed scorer stops the run. Last-bit float results depend on the numpy/scipy
   build, so values are stored per stack; a scorer interpreter with an unrecorded stack fails until `golden.py --write`.
@@ -106,6 +108,28 @@ accompaniment. It is an upper bound and not part of PASS.
 - `precheck.py` runs before each live operation, before the lock is taken: the selfcheck stamp matches the code,
   plan values are inside Logic's ranges, the build's settings match the code revision, no competing server or test
   run, Logic is running with no other documents open.
+
+## Compare, edit and improve a finished build
+
+These run offline on a build folder and write new folders only. The exact
+Sampler (`docs/logic-sampler-laws.md`) plays the notes, before any effect.
+
+- `renders.py BUILD OUT` writes the mix, each part, the mix without each part, silence and the score without notes,
+  with `record.json`: frames, format, bar bounds, digests of score and instruments.
+- `edits.py BUILD request.json OUT` makes a revision with changed notes or another instrument for a part. A request
+  names one note by region, bar, beat and pitch and gives the wanted values, so making it twice changes nothing the
+  second time. It then renders both revisions and fails when anything but the named notes sounds different. It also
+  prints the same edits for `offline_edit` on the project file.
+- `project_edits.py SONG.logicx request.json NEW.logicx` makes the same kind of request to an existing Logic project,
+  through `offline_edit` of the server named in `LPM_SERVER`. It writes a copy, checks that every other note,
+  controller, marker, tempo and channel is unchanged, and writes nothing when the project already holds the request.
+- `improve.py BUILD SONG OUT [--visits N]` corrects notes bar by bar, worst bar first: pitch, missing and extra
+  notes, time, length, force. A second start goes on where the first stopped. The report says `matched` or
+  `fidelity_unmet`, with every bar and part that is not right, and never publishes. Its MIDI folder is input for
+  `run.py`. `corrected()` and `live_improved.py` put one version into Logic, `follow()` compares Logic's score with
+  the offline one; the bars were corrected against their own stems, so neither is held-out evidence. Only `accept()`, given two equal Logic runs that passed, makes a version the current one.
+- `live_revisions.py BUILD EDITED OUT` checks a build and its revision in Logic, with a restart of Logic between.
+  `live_project_edits.py` does the same for edits of an existing project.
 
 ## Live lane
 
@@ -121,4 +145,4 @@ lane `lane-1749` and passes it to the front end through `LPM_LOGIC_LANE` (the fr
 - `sync.py --pipeline DIR --scorer DIR --norms DIR` diffs this folder against the working copy it was developed in
   (`--write` updates it). Each file is the source with a fixed list of path substitutions; a substitution that no
   longer matches is reported.
-- Tests: `python -m unittest Scripts.test_song_rebuild_pipeline` (Python 3.10+, `score_rebuild/requirements.txt`).
+- Tests: `python -m unittest Scripts.test_song_rebuild_pipeline Scripts.test_song_rebuild_edits Scripts.test_song_rebuild_improve` (Python 3.10+, `score_rebuild/requirements.txt`).

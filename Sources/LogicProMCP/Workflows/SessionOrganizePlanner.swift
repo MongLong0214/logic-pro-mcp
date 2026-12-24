@@ -5,9 +5,9 @@ import MCP
 ///
 /// It reads a retained `inspect_session` capture and returns the exact plan: each rename, color
 /// and move with the `target_ref` it would act on. It writes nothing. Steps carry `executable`:
-/// rename runs through `logic_tracks rename` with that `target_ref`; color and move have no
-/// verified write in this build (`track.set_color` is not exposed, #1686; there is no arbitrary
-/// track move), so they are planned but marked not executable with the reason.
+/// rename runs through `logic_tracks rename` with that `target_ref`; an open Logic offers no
+/// verified write for color and move, so they are planned but marked not executable with the
+/// reason. `OfflineOrganize` writes all of them into a copy of the closed project.
 ///
 /// Classification uses the track type first (locale-independent), then name keywords in the ten
 /// UI languages, then explicit overrides bound by `target_ref`. A default name such as "Audio 14"
@@ -25,7 +25,7 @@ enum SessionOrganizePlanner {
     /// canonical: "Assign Track Color…"
     static let groupColor: [Group: String] = [
         .vocals: "red", .drums: "yellow", .bass: "purple", .guitars: "orange",
-        .keys: "green", .orchestral: "brown", .synths: "blue", .fx: "gray",
+        .keys: "green", .orchestral: "cyan", .synths: "blue", .fx: "pink",
     ]
 
     struct Input: Sendable {
@@ -120,14 +120,97 @@ enum SessionOrganizePlanner {
 
     /// Strips an audio file extension, turns underscores into spaces and collapses whitespace.
     static func cleanName(_ name: String) -> String {
+        withoutExtension(name).replacingOccurrences(of: "_", with: " ")
+            .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
+    private static func withoutExtension(_ name: String) -> String {
         var result = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if let dot = result.lastIndex(of: "."),
            strippedExtensions.contains(result[result.index(after: dot)...].lowercased()),
            dot != result.startIndex {
             result = String(result[..<dot])
         }
-        result = result.replacingOccurrences(of: "_", with: " ")
-        return result.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        return result
+    }
+
+    /// What the Finder puts around the name of a copied file, which a track made from that file keeps:
+    /// "Kick copy", and with a number "Kick copy 2". Read from the Finder on this Mac (key `N4_V1` of
+    /// `LocalizableMerged.strings`, seen in macOS 26.3, 25D125), in the ten languages Logic has.
+    static let finderCopyForms: [(open: String, close: String)] = ["en", "de", "es", "fr", "it", "ja", "ko", "pt_BR", "zh_CN", "zh_TW"].compactMap {
+        let path = "/System/Library/CoreServices/Finder.app/Contents/Resources/\($0).lproj/LocalizableMerged.strings"
+        guard let data = FileManager.default.contents(atPath: path),
+              let table = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let form = table["N4_V1"] as? String else { return nil }
+        return copyForm(form, name: "^=1")
+    }
+
+    /// The text before and after `name` in `template`, as a cleaned track name has it.
+    private static func copyForm(_ template: String, name: String) -> (open: String, close: String)? {
+        let parts = template.replacingOccurrences(of: "_", with: " ").components(separatedBy: name)
+        return parts.count == 2 && parts[0] + parts[1] != "" ? (parts[0], parts[1]) : nil
+    }
+
+    private static let logicCopyForms = AXLocalePolicy.copyTemplates.compactMap { copyForm($0, name: "%@") }
+
+    /// A cleaned name, the rules that changed it, and why a copy suffix was left on it.
+    struct CleanedName: Equatable {
+        var name: String
+        var rules: [String] = []
+        var left: String?
+    }
+
+    /// `cleanName`, then the marks of a copy. `taken` holds the other tracks' names, cleaned.
+    ///
+    /// Logic's own `*copied` and quoted forms cannot mean anything else and always go. A plain
+    /// "copy" can belong to the name ("Hard copy"): of a repeated one only the first stays, and that
+    /// one goes when a track with the bare name shows it is a copy. A bare name in use gets a number.
+    static func clean(_ original: String, taken: Set<String>) -> CleanedName {
+        let tidy = cleanName(original), bare = withoutExtension(original)
+        var result = CleanedName(name: tidy)
+        if bare != original.trimmingCharacters(in: .whitespacesAndNewlines) { result.rules.append("audio_file_extension") }
+        if tidy != bare || (tidy != original && result.rules.isEmpty) { result.rules.append("underscores_and_spaces") }
+        // outermost mark first
+        var marks: [(with: String, without: String, certain: Bool)] = [], rest = tidy
+        while let next = withoutCopyMark(rest) {
+            marks.append((rest, next.name, next.certain))
+            rest = next.name
+        }
+        guard let first = marks.last else { return result }
+        var name = first.without
+        if !first.certain, !taken.contains(name) {
+            result.left = "\"\(first.with)\" may be the track's own name, because no track is called \"\(name)\"; overrides can change it"
+            guard marks.count > 1 else { return result }
+            name = first.with
+        }
+        result.rules.append("copy_suffix")
+        result.name = name
+        var number = 2
+        while taken.contains(result.name) {
+            result.name = "\(name) \(number)"
+            number += 1
+        }
+        return result
+    }
+
+    /// `name` without its outermost copy mark; nil without one, or when no name would be left.
+    private static func withoutCopyMark(_ name: String) -> (name: String, certain: Bool)? {
+        func rest(_ s: Substring, _ certain: Bool) -> (name: String, certain: Bool)? {
+            let text = cleanName(String(s))
+            return text.contains { $0.isLetter || $0.isNumber } ? (text, certain) : nil
+        }
+        for (open, close) in logicCopyForms where !open.isEmpty && !close.isEmpty && name.hasPrefix(open) && name.hasSuffix(close) && name.count > open.count + close.count {
+            return rest(name.dropFirst(open.count).dropLast(close.count), true)
+        }
+        // "copy 2": the number belongs to the mark.
+        let digits = name.reversed().prefix { ("0"..."9").contains($0) }.count
+        let unnumbered = digits == 0 ? name : name.dropLast(digits).trimmingCharacters(in: .whitespaces)
+        for mark in AXLocalePolicy.copyMarks where unnumbered.hasSuffix(mark) { return rest(unnumbered.dropLast(mark.count), true) }
+        for (open, close) in logicCopyForms + finderCopyForms where open.isEmpty != close.isEmpty {
+            if open.isEmpty, unnumbered.hasSuffix(close) { return rest(unnumbered.dropLast(close.count), false) }
+            if close.isEmpty, name.hasPrefix(open) { return rest(name.dropFirst(open.count), false) }
+        }
+        return nil
     }
 
     /// Tracks the organize never touches: Master/Output, Aux, Bus and stack headers (existing
@@ -154,6 +237,7 @@ enum SessionOrganizePlanner {
         var steps: [[String: Any]] = []
         var organizable: [(input: Input, group: Group)] = []
         var classifiedCount = 0
+        var assigned = Set(overrides.compactMap(\.name)), kept: [[String: Any]] = []
         for input in inputs.sorted(by: { $0.trackIndex < $1.trackIndex }) {
             if let reason = excludedReason(input) {
                 trackRows.append([
@@ -173,12 +257,16 @@ enum SessionOrganizePlanner {
                 "type": input.type.rawValue, "group": classification.group.rawValue,
                 "signal": classification.signal.rawValue,
             ])
-            let newName = override?.name ?? cleanName(input.name)
+            let cleaned = clean(input.name, taken: assigned.union(inputs.filter { $0.trackIndex != input.trackIndex }.map { cleanName($0.name) }))
+            let newName = override?.name ?? cleaned.name
+            assigned.insert(newName)
+            if override?.name == nil, let reason = cleaned.left { kept.append(["target_ref": ref, "name": input.name, "reason": reason]) }
             if !newName.isEmpty, !newName.utf8.elementsEqual(input.name.utf8) {
                 var step: [String: Any] = [
                     "kind": "rename", "target_ref": ref, "from": input.name, "to": newName,
                     "via": "logic_tracks rename {target_ref, name}",
                     "signal": override?.name != nil ? "override" : "name_cleanup",
+                    "rules": override?.name != nil ? ["override"] : cleaned.rules,
                 ]
                 // The same check the rename writer applies, so an executable step is one it accepts.
                 if TrackDispatcher.renameNameFailure(newName) == nil {
@@ -193,7 +281,7 @@ enum SessionOrganizePlanner {
                 steps.append([
                     "kind": "color", "target_ref": ref, "group": classification.group.rawValue,
                     "color": color, "executable": false,
-                    "reason": "track.set_color is not exposed: Logic 13 offers no verifiable color write or readback (#1686)",
+                    "reason": "an open Logic 13 offers no verifiable color write or readback (#1686); on the saved, closed project use organize_plan with path",
                 ])
             }
         }
@@ -235,7 +323,7 @@ enum SessionOrganizePlanner {
                     "kind": "move", "target_ref": organizable[wanted].input.targetRef!,
                     "from_position": from, "to_position": to,
                     "group": organizable[wanted].group.rawValue, "executable": false,
-                    "reason": "no verified arbitrary track move exists; positions count organizable tracks only and apply in step order",
+                    "reason": "an open Logic offers no verified track move; positions count organizable tracks only and apply in step order; on the saved, closed project use organize_plan with path",
                 ])
             }
         }
@@ -256,6 +344,7 @@ enum SessionOrganizePlanner {
             "unclassified_ratio": total == 0 ? 0.0 : Double(total - classifiedCount) / Double(total),
             "tracks": trackRows,
             "steps": steps,
+            "copy_suffix_kept": kept,
             "executable_step_count": steps.filter { $0["executable"] as? Bool == true }.count,
             "unmatched_overrides": overrides.map(\.targetRef)
                 .filter { ref in !organizable.contains { $0.input.targetRef == ref } },

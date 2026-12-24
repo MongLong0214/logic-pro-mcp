@@ -245,13 +245,6 @@ enum SessionPlanGenerator {
         let intent = parseIntent(prompt: prompt)
         var unsupported = baseUnsupportedSteps()
         unsupported.append(contentsOf: thirdPartyUnsupportedSteps(lower))
-        if lower.contains("chord track") {
-            unsupported.append(SessionUnsupportedStep(
-                operation: "direct_chord_track_edit",
-                reason: "This MCP build does not expose direct Chord Track mutation.",
-                safeAlternative: "Use the chord_plan as planning metadata and write MIDI only after explicit confirmation."
-            ))
-        }
 
         let status = catalog.status == "available" && unsupported.count == baseUnsupportedSteps().count ? "planned" : "degraded"
         return buildPlan(

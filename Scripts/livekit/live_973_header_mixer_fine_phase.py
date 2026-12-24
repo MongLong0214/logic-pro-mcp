@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live measurement for #973: set_volume and set_pan land on the whole raw position nearest the request.
+"""Live measurement for #973: set_volume and set_pan land on the step of the header slider that was asked for.
 
 Usage:  LPM_EVIDENCE_ROOT=/abs/path/outside/repo \
         python3 live_973_header_mixer_fine_phase.py <worktree> <full-40-char-head-sha>
@@ -12,7 +12,6 @@ list (see live_543), so observed_raw is the product reading its own write, not a
 """
 
 import json
-import math
 import os
 import sys
 import time
@@ -31,41 +30,42 @@ missing = E.have_tools()
 if missing:
     sys.exit(f"cannot run: missing {missing}")
 
-VOLUME_POINTS = [
-    (0.0, 0.0), (0.1072961373390558, 0.2), (70.0 / 233.0, 0.4), (0.4206008583690987, 0.5),
-    (0.48497854077253216, 0.6), (0.8111587982832618, 0.8), (1.0, 1.0),
-]
+#: Logic 13's fader steps in tenths of a dB above -∞: position n (0...233) shows entry n (LB-107).
+BANDS = [(-950, 50), (-600, 20), (-420, 10), (-300, 5), (-180, 2), (-60, 1), (61, 0)]
+LEVELS = ["-∞"] + [f"{t / 10:.1f}" for (start, step), (end, _) in zip(BANDS, BANDS[1:]) for t in range(start, end, step)]
 
-COVERS = ["Sources/LogicProMCP/Channels/AccessibilityChannel+Mixer.swift"]
+COVERS = ["Sources/LogicProMCP/Channels/AccessibilityChannel+Mixer.swift",
+          "Sources/LogicProMCP/Channels/AccessibilityChannel+SliderSteps.swift"]
 VOL, PAN = "set_volume", "set_pan"
 
-WHOLE = [
+# Steps from the slider's low end: the level itself for volume, for pan the centre is step 64 of 0...127.
+STEPS = [
     (VOL, 147), (VOL, 151), (VOL, 98), (VOL, 40), (VOL, 20),
     (VOL, 5), (VOL, 200), (VOL, 229), (VOL, 120), (VOL, 173),
     (PAN, 71), (PAN, 57), (PAN, 0), (PAN, 127), (PAN, 33),
     (PAN, 99), (PAN, 65), (PAN, 63), (PAN, 90), (PAN, 64),
 ]
-FRACTIONAL = [(VOL, 105.5), (VOL, 54.25), (VOL, 82.55), (PAN, 63.5)]
-RAIL = [(VOL, 2, 1.25), (VOL, 231, 231.75), (PAN, 125, 125.75)]
+# Beside a rail: ten steps do not fit there, single ones do.
+RAIL = [(VOL, 2, 3), (VOL, 231, 233), (PAN, 125, 127)]
 
-MUTATION = ("AccessibilityChannel+Mixer.swift `maxFineSteps = 0`: the fine phase never runs, a target "
-            "between detents stops on a detent and reached_exact is false")
-
-
-def volume_contract(raw):
-    position = min(max(raw / 233.0, 0.0), 1.0)
-    for (p0, c0), (p1, c1) in zip(VOLUME_POINTS, VOLUME_POINTS[1:]):
-        if position <= p1:
-            return c0 + (position - p0) / (p1 - p0) * (c1 - c0)
-    return 1.0
+MUTATION = ("AccessibilityChannel+SliderSteps.swift: return `.nearest` where `coarse` turns false, so no single "
+            "step runs and a target between two tens is not reached")
 
 
-def contract(control, raw):
-    return volume_contract(raw) if control == VOL else (raw - 63.5) / 63.5
+def request(control, step):
+    if control == VOL:
+        return {"level_db": LEVELS[step]}
+    return {"value": (step - 64) / (64 if step < 64 else 63)}
 
 
-def whole(raw):
-    return math.floor(raw + 0.5)
+def landed(control, step, body):
+    """State A on exactly that step."""
+    if body.get("state") != "A":
+        return False
+    if control == VOL:
+        return body.get("level_db") == LEVELS[step] and body.get("observed_raw") == step
+    return (body.get("observed_raw") is not None and body.get("observed_raw") == body.get("target_raw")
+            and abs(body.get("observed", 9) - request(PAN, step)["value"]) < 1e-6)
 
 
 ev = E.Evidence(HEAD, os.environ["LPM_EVIDENCE_ROOT"])
@@ -128,59 +128,51 @@ before = ev.shot("header-before", settle_region=BAND)
 readings = []
 
 
-def write(control, raw, case):
-    value = contract(control, raw)
-    body = d.tool("logic_mixer", control, {"target_ref": ref, "value": repr(value)})
+def write(control, step, case):
+    asked = request(control, step)
+    body = d.tool("logic_mixer", control, {"target_ref": ref, **asked})
     body = body if isinstance(body, dict) else {"raw": str(body)}
-    readings.append({"case": case, "control": control, "requested_raw": raw, "value": value,
-                     "receipt": body})
+    readings.append({"case": case, "control": control, "requested_step": step, **asked, "receipt": body})
     return body
 
 
 original = {}
-for control in (VOL, PAN):
+for control, field in ((VOL, "level_db_before"), (PAN, "observed_before")):
     probe = write(control, 173 if control == VOL else 64, "baseline")
-    original[control] = probe.get("observed_before")
-ev.note("973/original-contract-values", original)
+    original[control] = probe.get(field)
+ev.note("973/original-values", original)
 
 try:
-    for control, raw in WHOLE + FRACTIONAL:
-        case = "whole" if float(raw).is_integer() else "fractional"
-        body = write(control, raw, case)
-        ok = (body.get("state") == "A" and body.get("reached_exact") is True
-              and body.get("observed_raw") == whole(raw))
-        ev.check(f"973/{control}-{raw}-lands-on-the-nearest-whole-raw", ok,
-                 f"State A, reached_exact true, observed_raw {whole(raw)}",
-                 f"state={body.get('state')!r} reached_exact={body.get('reached_exact')!r} "
-                 f"observed_raw={body.get('observed_raw')!r} nudge={body.get('nudge_steps')!r} "
-                 f"fine={body.get('fine_steps')!r}", MUTATION)
+    for control, step in STEPS:
+        body = write(control, step, "step")
+        ev.check(f"973/{control}-lands-on-step-{step}", landed(control, step, body),
+                 f"State A on step {step}, {request(control, step)}",
+                 f"state={body.get('state')!r} level_db={body.get('level_db')!r} observed={body.get('observed')!r} "
+                 f"observed_raw={body.get('observed_raw')!r}", MUTATION)
 
-    for control, start, raw in RAIL:
+    for control, start, step in RAIL:
         first = write(control, start, "rail-start")
-        body = write(control, raw, "rail")
-        ok = (first.get("observed_raw") == start and body.get("state") == "A"
-              and body.get("reached_exact") is True and body.get("observed_raw") == whole(raw))
-        ev.check(f"973/{control}-{start}-to-{raw}-covers-a-detent-reversed-off-a-rail", ok,
-                 f"from raw {start}, State A, reached_exact true, observed_raw {whole(raw)}",
+        body = write(control, step, "rail")
+        ev.check(f"973/{control}-{start}-to-{step}-beside-a-rail",
+                 landed(control, start, first) and landed(control, step, body),
+                 f"from step {start}, State A on step {step}",
                  f"start_raw={first.get('observed_raw')!r} state={body.get('state')!r} "
-                 f"reached_exact={body.get('reached_exact')!r} observed_raw={body.get('observed_raw')!r} "
-                 f"nudge={body.get('nudge_steps')!r} fine={body.get('fine_steps')!r}",
-                 "AccessibilityChannel+Mixer.swift `maxFineSteps = 8`: the rail case stops one write short")
+                 f"observed_raw={body.get('observed_raw')!r}", MUTATION)
 
     moved = ev.shot("header-after-writes", settle_region=BAND)
     ev.visual("973/the-header-sliders-moved", before["file"], moved["file"], BAND, subject=BAND_SUBJECT,
               expect_change=True,
-              why="the run leaves volume at raw 232 and pan at 126 from about 173 and 64, so the header's own "
+              why="the run leaves volume at step 233 and pan at 127 from about 173 and 64, so the header's own "
                   "pixels must differ; this is the witness that does not go through the product's readback")
 finally:
     restored = {}
     for control in (VOL, PAN):
-        if isinstance(original.get(control), (int, float)):
-            body = d.tool("logic_mixer", control, {"target_ref": ref, "value": repr(original[control])})
-            restored[control] = body.get("observed_after") if isinstance(body, dict) else None
+        if original.get(control) is not None:
+            body = d.tool("logic_mixer", control, {
+                "target_ref": ref, ("level_db" if control == VOL else "value"): original[control]})
+            restored[control] = body.get("level_db" if control == VOL else "observed") if isinstance(body, dict) else None
 ev.restored("973/volume-and-pan-put-back",
-            all(isinstance(restored.get(c), (int, float)) and abs(restored[c] - original[c]) < 0.01
-                for c in (VOL, PAN)),
+            all(restored.get(c) is not None and restored[c] == original[c] for c in (VOL, PAN)),
             f"original={original!r} restored={restored!r}")
 
 ev.visual("973/the-header-is-back", before["file"], ev.shot("header-restored", settle_region=BAND)["file"],

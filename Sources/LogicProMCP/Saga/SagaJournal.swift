@@ -32,6 +32,8 @@ actor SagaJournal {
     struct StoredOutcome: Equatable, Sendable {
         let body: String
         let isError: Bool
+        // Native inverse authority follows body eviction and session clear. Never decoded from wire data.
+        var auxReceipt: AuxBus.Receipt? = nil
     }
 
     /// WHICH terminal path a key finished on — NOT a claim that the caller's
@@ -132,6 +134,7 @@ actor SagaJournal {
         let plan: SagaPlan
         let claim: Claim
         var record: LiveRecord
+        var auxReceipt: AuxBus.Receipt? = nil
     }
 
     /// The append-only identity row. `planHash` replaces holding the whole plan
@@ -165,6 +168,34 @@ actor SagaJournal {
     ) {
         self.maxRecords = max(1, maxRecords)
         self.compactCapacity = max(max(1, maxRecords), compactCapacity)
+    }
+
+    private(set) var auxSession = UUID()
+
+    // Returning from All can retire the very mix_ element used for preview.
+    // Bound these read-only witnesses independently of write claims and replay.
+    private var auxPreviews: [(key: String, proof: AuxBus.ReferencePreview)] = []
+
+    func rememberAuxPreview(_ proof: AuxBus.ReferencePreview, key: String, session: UUID) {
+        guard session == auxSession else { return }
+        if auxPreviews.count >= min(maxRecords, 16) { auxPreviews.removeFirst() }
+        auxPreviews.append((key, proof))
+    }
+
+    func auxPreview(for claim: Claim) -> AuxBus.ReferencePreview? {
+        guard owns(claim), let i = auxPreviews.firstIndex(where: { $0.key == claim.idempotencyKey }) else { return nil }
+        return auxPreviews.remove(at: i).proof
+    }
+
+    func owns(_ claim: Claim) -> Bool {
+        guard let entry = entries[claim.idempotencyKey] else { return false }
+        return entry.claim == claim && entry.record == .inProgress
+    }
+
+    func attachAux(_ receipt: AuxBus.Receipt, to claim: Claim) -> Bool {
+        guard owns(claim) else { return false }
+        entries[claim.idempotencyKey]?.auxReceipt = receipt
+        return true
     }
 
     func metrics() -> Metrics {
@@ -378,6 +409,8 @@ actor SagaJournal {
             // nothing.
             return (storedTerminalOutcome(for: claim.idempotencyKey) ?? proposed, false)
         }
+        var proposed = proposed
+        proposed.auxReceipt = entry.auxReceipt
         switch entry.record {
         case .inProgress:
             finalize(claim.idempotencyKey, record: .completed(proposed), sequence: claim.sequence)
@@ -453,6 +486,8 @@ actor SagaJournal {
     }
 
     func clear() {
+        auxSession = UUID()
+        auxPreviews.removeAll()
         generation &+= 1
         entries.removeAll(keepingCapacity: true)
         idempotencySet.removeAll(keepingCapacity: true)
@@ -1136,7 +1171,7 @@ enum SagaWire {
 
     /// LPMCP-PRD-004: saga observations carry structured provenance so an
     /// operator can audit WHERE a rollback value came from — not just a prose
-    /// string. `evidence` stays the human summary (`ax_live tracks[3].volume
+    /// string. `evidence` stays the human summary (`ax_live tracks[3].level_db
     /// (header_fader)`).
     private static func observedState(_ state: ObservedState) -> [String: Any] {
         var object: [String: Any] = [
@@ -1219,7 +1254,15 @@ enum SagaWire {
             }
             return ["name": .string(name)]
 
-        case .mixerSetVolume, .mixerSetPan:
+        case .mixerSetVolume:
+            try requireExactKeys(params, allowed: ["level_db"], context: context)
+            // In the one spelling the read-back uses, so that exact comparison compares levels.
+            guard let level = params["level_db"]?.stringValue.flatMap(AccessibilityChannel.level) else {
+                throw SagaWireError.invalid("\(context).level_db must be a level in dB as Logic writes it, such as \"-6.0\" or \"-∞\"")
+            }
+            return ["level_db": .string(AccessibilityChannel.levelText(level))]
+
+        case .mixerSetPan:
             try requireExactKeys(params, allowed: ["value"], context: context)
             guard let rawValue = params["value"] else {
                 throw SagaWireError.invalid("\(context).value must be a finite number")
@@ -1234,8 +1277,7 @@ enum SagaWire {
             guard value.isFinite else {
                 throw SagaWireError.invalid("\(context).value must be a finite number")
             }
-            let range = operationID == .mixerSetVolume ? 0.0...1.0 : -1.0...1.0
-            guard range.contains(value) else {
+            guard (-1.0...1.0).contains(value) else {
                 throw SagaWireError.invalid("\(context).value is outside the supported range")
             }
             return ["value": .double(value)]

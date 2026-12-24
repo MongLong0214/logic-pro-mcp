@@ -52,10 +52,6 @@ import Testing
     let keycmdReference = try scriptContents("Scripts/keycmd-preset.plist")
 
     #expect(script.contains("SETUP.md"))
-    #expect(script.contains("logic_bounce.py"))
-    #expect(script.contains("logic_bounce_ui.py"))
-    #expect(script.contains("logic_ui_jxa.py"))
-    #expect(script.contains("logic_input_source.py"))
     #expect(script.contains("LOGIC_PRO_MCP_REGISTER_CLAUDE"))
     #expect(script.contains("Registering with Claude Code"))
     #expect(script.contains("LOGIC_PRO_MCP_INSTALL_KEYCMDS"))
@@ -101,12 +97,8 @@ import Testing
     #expect(workflow.contains("LOGIC_PRO_MCP_INSTALL_DIR"))
     #expect(workflow.contains("LOGIC_PRO_MCP_SHARE_DIR"))
     #expect(workflow.contains("LogicProMCP-macOS-universal.tar.gz"))
-    #expect(workflow.contains("test -f \"$LOGIC_PRO_MCP_SHARE_DIR/logic_ui_jxa.py\""))
+    #expect(workflow.contains("test -f \"$LOGIC_PRO_MCP_SHARE_DIR/install-keycmds.sh\""))
     #expect(packageScript.contains("RELEASE-METADATA.json"))
-    #expect(packageScript.contains("Scripts/logic_bounce.py"))
-    #expect(packageScript.contains("Scripts/logic_bounce_ui.py"))
-    #expect(packageScript.contains("Scripts/logic_ui_jxa.py"))
-    #expect(packageScript.contains("Scripts/logic_input_source.py"))
     #expect(packageScript.contains("rm -f LogicProMCP-macOS-universal.tar.gz LogicProMCP-macOS-arm64.tar.gz LogicProMCP.mcpb SHA256SUMS.txt RELEASE-METADATA.json"))
     #expect(packageScript.contains("binary_file=\"$binary_dir/$binary_name\""))
     // The signing mode is read from the binary's own signature (2026-12-08: project certificate,
@@ -160,7 +152,7 @@ import Testing
         #expect(!block.contains("continue-on-error"))
         #expect(block.contains("LogicProMCP\" --version"))
         #expect(block.contains("LogicProMCP\" --help >/dev/null"))
-        #expect(block.contains("test -f \"$LOGIC_PRO_MCP_SHARE_DIR/logic_ui_jxa.py\""))
+        #expect(block.contains("test -f \"$LOGIC_PRO_MCP_SHARE_DIR/install-keycmds.sh\""))
     }
 }
 

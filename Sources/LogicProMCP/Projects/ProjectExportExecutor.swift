@@ -12,58 +12,39 @@ import MCP
 ///   1. `confirmed == true` is mandatory — otherwise NOTHING is opened, bounced,
 ///      or written, and the run reports `confirmation_required` (State-C-shaped:
 ///      `success:false`).
-///   2. Artifacts the plan reported as already present + verifiable on disk are
-///      SKIPPED (idempotent — this is what makes `export_resume` resumable).
-///   3. For every artifact that still needs producing: open the project,
-///      read back the OBSERVED front-document identity and require it to match
-///      the planned project path (fail closed on mismatch — never bounce the
-///      wrong project), trigger the bounce, poll (bounded) for the artifact file
-///      to appear, then verify it with `AudioAnalyzer` (exists + non-zero +
-///      non-silent + sane duration).
-///   4. Honest Contract per artifact:
-///        State A — bounce fired AND on-disk verification PASSED.
-///        State B — bounce fired but the artifact could not be verified
-///                  (never appeared / analyzer warn/fail) — success uncertain.
-///        State C — a hard failure (open/identity/bounce route error, or the
-///                  plan itself was degraded for this artifact).
-///   5. The collision policy from the plan is honoured: under `fail_if_exists`
-///      an artifact the plan flagged `would_overwrite` is NEVER overwritten —
-///      it fails closed (State C) instead of bouncing over an existing file.
+///   2. While Logic exports, nothing is opened or started (State B).
+///   3. Artifacts already at their path and verifiable are SKIPPED, unless the
+///      project was saved after them.
+///   4. For every other artifact: open the project, find it among Logic's open
+///      projects by its path, and make the file through `ProjectBounce` or
+///      `StemExport`. Both look at what an earlier call left first and send an
+///      export at most once.
+///   5. Honest Contract per artifact:
+///        State A: the file is complete, has the settings Logic showed, and
+///                 `AudioAnalyzer` passes it.
+///        State B: sent, or left by an earlier call, and not proved done. Never sent again.
+///        State C: nothing was sent.
+///   6. An existing file is never overwritten.
 ///
 /// Every live side effect (open / bounce / close) and every readback
-/// (front-document identity, audio analysis, file polling) goes through an
+/// (open projects, audio analysis) goes through an
 /// injectable seam, so the state machine, the resume/idempotency logic, and the
 /// fail-closed gates are fully unit-testable with fake channels, an injected
 /// `FileManager`, fixture WAV files, and a stub identity provider — no live
 /// Logic required to test the logic.
 enum ProjectExportExecutor {
     static let schema = "logic_pro_mcp_export_run.v1"
-    static let bounceHelperTimeout: TimeInterval = 300
-
-    /// Bounded poll budget for an artifact file to appear after a bounce fires.
-    /// Injectable via `Options` so tests don't actually sleep.
-    static let defaultPollAttempts = 60
-    static let defaultPollIntervalNanos: UInt64 = 500_000_000
-
     // MARK: - Injectable seams
 
-    /// Reads the OBSERVED front-document project path from live Logic. Mirrors
-    /// the verified-plugin identity gate seam (`FrontDocumentPathProvider`) so
-    /// the readback authority is the same one the open/save lifecycle relies on.
-    /// Returns nil when no front document can be read.
-    typealias IdentityReadback = @Sendable () async -> String?
+    /// The planned project's path as one of Logic's open projects publishes it, or nil.
+    typealias IdentityReadback = @Sendable (_ plannedPath: String) async -> String?
 
     /// Analyze an on-disk artifact. Defaults to `AudioAnalyzer.analyzeFile`; the
     /// `policy` carries the output-root containment + non-silence/duration gates.
     typealias ArtifactAnalyzer = @Sendable (_ path: String, _ policy: AudioAnalyzer.AnalysisPolicy) -> AudioAnalyzer.Result
 
-    typealias BounceHelperResult = ProjectExportBounceHelperResult
-    typealias BounceToPath = @Sendable (_ artifactPath: String) async -> BounceHelperResult
-    /// Late-bound, panel-driven stem export. The drive reports its observed UI
-    /// terminal state; on-disk enumeration and audio analysis remain here in
-    /// the executor, alongside every other artifact verification.
-    typealias StemExportDrive = @Sendable (_ destination: String) async -> ProjectStemExportPanelDriver.Outcome
-    typealias BounceHelperProcessRunner = @Sendable (_ executable: String, _ arguments: [String], _ timeout: TimeInterval) -> BoundedProcessRunner.Result
+    typealias Bounce = @Sendable (ProjectBounce.Request) async -> ProjectBounce.Outcome
+    typealias Stems = @Sendable (_ project: String, _ destination: String, _ tracks: Int) async -> StemExport.Outcome
     typealias RunResult = ProjectExportRunResult
     typealias RunProject = ProjectExportRunProject
     typealias RunArtifact = ProjectExportRunArtifact
@@ -76,49 +57,41 @@ enum ProjectExportExecutor {
         var identityReadback: IdentityReadback
         var analyze: ArtifactAnalyzer
         var fileManager: FileManager
-        var pollAttempts: Int
-        var pollIntervalNanos: UInt64
-        var sleep: @Sendable (UInt64) async -> Void
         var onFirstWrite: @Sendable () async -> Bool = { true }
         /// Minimum sane duration (seconds) for a produced artifact. A bounce that
         /// yields a sub-tick file is treated as not-verified (State B).
         var minimumDurationSeconds: Double
-        /// Live path-directed bounce. nil keeps the legacy router-bounce seam so
-        /// the deterministic unit tests never shell out to the UI helper.
-        var bounceToPath: BounceToPath?
+        var bounce: Bounce
+        var stems: Stems
+        /// Whether Logic shows an export's progress; nil when its windows did not read.
+        var isExporting: @Sendable () -> Bool? = { false }
         /// Blocking-dialog preflight for the per-project batch open (audit P2 #18).
         /// Defaults to `{ false }` so hermetic unit tests never trip the preflight;
         /// `.live()` wires it to the real AX dialog probe.
         var dialogPresent: @Sendable () -> Bool = { false }
-        /// nil means the stem panel route is unavailable. The ordinary bounce
-        /// seam is intentionally never reused for stems: it would produce the
-        /// old project-level artifact behind the word "stem".
-        var driveStemExport: StemExportDrive? = nil
 
         static func live() -> Options {
             Options(
-                identityReadback: { await AppleScriptChannel.currentDocumentPath() },
+                identityReadback: { AccessibilityChannel.readOpenProjects(runtime: .production)?.project($0)?.path },
                 analyze: { path, policy in AudioAnalyzer.analyzeFile(path: path, policy: policy) },
                 fileManager: .default,
-                pollAttempts: defaultPollAttempts,
-                pollIntervalNanos: defaultPollIntervalNanos,
-                sleep: { try? await Task.sleep(nanoseconds: $0) },
                 minimumDurationSeconds: 0.05,
-                bounceToPath: { artifactPath in await ProjectExportExecutor.runBounceHelper(artifactPath: artifactPath) },
-                dialogPresent: { AXLogicProElements.dialogPresent() },
-                driveStemExport: { destination in
-                    await ProjectStemExportPanelDriver.live(destination: destination)
-                }
+                bounce: { request in await BlockingWork.run { ProjectBounce.perform(request, logic: .live()) } },
+                stems: { project, destination, tracks in
+                    await BlockingWork.run {
+                        StemExport.perform(project: project, destination: destination, tracks: tracks, logic: .live())
+                    }
+                },
+                isExporting: { ExportPanel(runtime: .production).isExporting() },
+                dialogPresent: { AXLogicProElements.dialogPresent() }
             )
         }
     }
 
     // MARK: - Entry point
 
-    /// Execute (or resume) the guarded export. Ordinary known-path artifacts
-    /// share the idempotent skip/produce state machine. A late-bound stem is
-    /// deliberately excluded from `export_resume`: before Logic exports it,
-    /// there is no filename identity to compare or skip safely.
+    /// Execute (or resume) the guarded export. Both do the same: what an earlier
+    /// call left is looked at before anything is sent.
     static func run(
         params: [String: Value],
         router: ChannelRouter,
@@ -160,13 +133,8 @@ enum ProjectExportExecutor {
             return confirmationRequiredRun(plan: plan, resume: resume)
         }
 
-        // The per-file idempotency contract has no truthful implementation for
-        // late-bound stems. Refuse before opening a project or pressing Export.
-        guard !(resume && plan.projects.contains { project in
-            project.expectedArtifacts.contains { $0.filenamesLateBound == true }
-        }) else {
-            return unsupportedStemResumeRun(plan: plan)
-        }
+        // Before any project is opened: Logic is modal while it exports.
+        let exporting = options.isExporting()
 
         let firstWriteNotifier = FirstWriteNotifier(action: options.onFirstWrite)
         var runProjects: [RunProject] = []
@@ -176,6 +144,7 @@ enum ProjectExportExecutor {
                 plan: plan,
                 router: router,
                 options: options,
+                exporting: exporting,
                 firstWriteNotifier: firstWriteNotifier
             )
             runProjects.append(runProject)
@@ -191,6 +160,7 @@ enum ProjectExportExecutor {
         plan: ProjectExportPlan,
         router: ChannelRouter,
         options: Options,
+        exporting: Bool?,
         firstWriteNotifier: FirstWriteNotifier
     ) async -> RunProject {
         // A degraded/invalid project (bad path, intra-plan collision, would-
@@ -215,7 +185,7 @@ enum ProjectExportExecutor {
         }
 
         let preflightArtifacts = project.expectedArtifacts.map {
-            preflightArtifactOutcome($0, plan: plan, options: options)
+            preflightArtifactOutcome($0, project: project, plan: plan, options: options)
         }
         let needsOpen = preflightArtifacts.contains { $0 == nil }
 
@@ -233,6 +203,23 @@ enum ProjectExportExecutor {
                 identityVerified: false,
                 opened: false,
                 artifacts: preflightResults
+            )
+        }
+
+        if exporting != false {
+            let arts = zip(project.expectedArtifacts, preflightArtifacts).flatMap { artifact, preflight in
+                subjectScopedArtifacts(preflight ?? RunArtifact(
+                    kind: artifact.kind, path: artifact.path, state: "B", verified: false, bounceFired: false,
+                    writeAttempted: false, error: nil,
+                    reason: exporting == nil
+                        ? "logic_unreadable: whether Logic still exports could not be read. Nothing was started."
+                        : "still_exporting: Logic is still exporting. Nothing was started; call again when it is done.",
+                    evidence: nil
+                ), for: artifact)
+            }
+            return RunProject(
+                index: project.index, projectPath: project.projectPath, displayName: project.displayName,
+                observedProjectPath: nil, identityVerified: false, opened: false, artifacts: arts
             )
         }
 
@@ -265,7 +252,7 @@ enum ProjectExportExecutor {
             )
         }
 
-        // (3a) Open the project (existing open path through the router).
+        // (3a) Open the project, unless it is open already: it need not be in front.
         // #389 known residual (accepted, not fixed): this notify fires BEFORE the
         // open route, so an export boundary is still intent — not observation —
         // if that route dispatches no channel. The arm/commit seam covers routed
@@ -289,11 +276,13 @@ enum ProjectExportExecutor {
                 artifacts: arts
             )
         }
-        let openResult = await router.route(
-            operation: "project.open",
-            params: ["path": project.projectPath]
-        )
-        guard openResult.isSuccess else {
+        func planned(_ observed: String?) -> Bool {
+            observed.map { AppleScriptChannel.projectPathsMatch(project.projectPath, $0) } ?? false
+        }
+        var observedPath = await options.identityReadback(project.projectPath)
+        let openResult = planned(observedPath)
+            ? nil : await router.route(operation: "project.open", params: ["path": project.projectPath])
+        if let openResult, !openResult.isSuccess {
             let arts = zip(project.expectedArtifacts, preflightArtifacts).flatMap { pair -> [RunArtifact] in
                 let (artifact, preflight) = pair
                 if let preflight { return subjectScopedArtifacts(preflight, for: artifact) }
@@ -313,14 +302,10 @@ enum ProjectExportExecutor {
             )
         }
 
-        // (3b) Identity readback — the OBSERVED front document MUST match the
-        // planned project path or we fail closed for every pending artifact
-        // (never bounce the wrong project).
-        let observedPath = await options.identityReadback()
-        let identityVerified = observedPath.map {
-            AppleScriptChannel.projectPathsMatch(project.projectPath, $0)
-        } ?? false
-        guard identityVerified else {
+        // (3b) The planned project must be among Logic's open projects, by its
+        // path; which one is in front does not matter here.
+        if openResult != nil { observedPath = await options.identityReadback(project.projectPath) }
+        guard planned(observedPath) else {
             let arts = zip(project.expectedArtifacts, preflightArtifacts).flatMap { pair -> [RunArtifact] in
                 let (artifact, preflight) = pair
                 if let preflight { return subjectScopedArtifacts(preflight, for: artifact) }
@@ -328,7 +313,7 @@ enum ProjectExportExecutor {
                     failedArtifact(
                         artifact,
                         error: observedPath == nil
-                            ? "project_identity_mismatch: no front document path could be read"
+                            ? "project_identity_mismatch: Logic does not show the planned project as open"
                             : "project_identity_mismatch: observed=\(observedPath ?? "")"
                     ),
                     for: artifact
@@ -354,8 +339,8 @@ enum ProjectExportExecutor {
             }
             let produced = await produceArtifacts(
                 artifact: artifact,
+                project: project,
                 plan: plan,
-                router: router,
                 options: options
             )
             arts.append(contentsOf: produced)

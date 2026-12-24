@@ -16,14 +16,13 @@ struct ProjectExportExecutionGuardrailTests {
 
         let openFired = BoolFlag()
         let bounceFired = BoolFlag()
-        let router = await makeExportRouter(
-            openSideEffect: { openFired.set() },
-            bounceSideEffect: {
-                bounceFired.set()
+        let router = await makeExportRouter(openSideEffect: { openFired.set() })
+        var options = fastOptions(identity: { project.path })
+        options.bounce = { request in
+            bounceFired.set()
                 _ = try? writeToneWav(at: URL(fileURLWithPath: bouncePath), durationSeconds: 1.0)
-            }
-        )
-        let options = fastOptions(identity: { project.path })
+            return bounceOutcome(request)
+        }
 
         let run = await ProjectExportExecutor.run(
             params: [
@@ -63,11 +62,13 @@ struct ProjectExportExecutionGuardrailTests {
         let bouncePath = plannedArtifactPath(outputRoot: outputRoot, displayName: "Unconfirmed Song", kind: "bounce")
 
         let anyChannelOp = BoolFlag()
-        let router = await makeExportRouter(bounceSideEffect: {
+        let router = await makeExportRouter()
+        var options = fastOptions(identity: { project.path })
+        options.bounce = { request in
             anyChannelOp.set()
             _ = try? writeToneWav(at: URL(fileURLWithPath: bouncePath))
-        })
-        let options = fastOptions(identity: { project.path })
+            return bounceOutcome(request)
+        }
 
         let run = await ProjectExportExecutor.run(
             params: [
@@ -99,8 +100,12 @@ struct ProjectExportExecutionGuardrailTests {
         let project = try makeLogicxProject(in: projDir, named: "Unopenable Song")
 
         let bounceFired = BoolFlag()
-        let router = await makeExportRouter(openSucceeds: false, bounceSideEffect: { bounceFired.set() })
-        let options = fastOptions(identity: { project.path })
+        let router = await makeExportRouter(openSucceeds: false)
+        var options = fastOptions(identity: { nil })
+        options.bounce = { request in
+            bounceFired.set()
+            return bounceOutcome(request)
+        }
 
         let run = await ProjectExportExecutor.run(
             params: [
@@ -133,15 +138,15 @@ struct ProjectExportExecutionGuardrailTests {
         let escapedRoot = try makeExecTempDir()
         let project = try makeLogicxProject(in: projDir, named: "Escaped Song")
         let plannedPath = plannedArtifactPath(outputRoot: outputRoot, displayName: "Escaped Song", kind: "bounce")
-        let producedPath = (plannedPath as NSString).deletingPathExtension + ".aif"
+        let producedPath = plannedPath
 
         let router = await makeExportRouter()
         var options = fastOptions(identity: { project.path })
-        options.bounceToPath = { _ in
+        options.bounce = { request in
             try? FileManager.default.removeItem(at: outputRoot)
             try? FileManager.default.createSymbolicLink(at: outputRoot, withDestinationURL: escapedRoot)
             try? writeToneWav(at: URL(fileURLWithPath: producedPath))
-            return .success(producedPath)
+            return bounceOutcome(request)
         }
 
         let run = await ProjectExportExecutor.run(
@@ -255,14 +260,6 @@ struct ProjectExportExecutionGuardrailTests {
         let confirmationRequired = ProjectExportExecutor.confirmationRequiredRun(plan: plan, resume: false)
         #expect(confirmationRequired.nextSafeAction == "none_terminal")
         try requireOutcomeContract(confirmationRequired, success: false, terminal: true)
-
-        let unsupportedStem = ProjectExportExecutor.unsupportedStemResumeRun(plan: plan)
-        #expect(unsupportedStem.nextSafeAction == "none_terminal")
-        try requireOutcomeContract(unsupportedStem, success: false, terminal: true)
-        let unsupportedError = try #require(unsupportedStem.projects.first?.artifacts.first?.error)
-        #expect(unsupportedError.hasPrefix("export_resume_unsupported_for_stem:"))
-        #expect(!unsupportedError.localizedCaseInsensitiveContains("re-run"))
-        #expect(!unsupportedError.localizedCaseInsensitiveContains("retry"))
 
         let failed = ProjectExportExecutor.failedRun(
             runID: plan.runID,

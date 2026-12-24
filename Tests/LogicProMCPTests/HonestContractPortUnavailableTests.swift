@@ -2,27 +2,11 @@ import Foundation
 import Testing
 @testable import LogicProMCP
 
-// T1 — HonestContract `.portUnavailable` FailureError + terminalErrorCodes.
-// PRD-issue1-keycmd-port-routing §4.1 step 7, §10.1 R7, OQ-7. The router uses
-// State C `port_unavailable` to short-circuit the fallback chain when the
-// requested channel/port itself is not configured (e.g. CoreMIDI VirtualPort
-// missing). It must be a terminal error so a downstream channel does not
-// silently regress into a vacuous success.
+// T1 — HonestContract `.portUnavailable` FailureError: the requested channel/port itself is
+// not configured (e.g. CoreMIDI VirtualPort missing).
 
 @Test func testPortUnavailableErrorRawValue() {
     #expect(HonestContract.FailureError.portUnavailable.rawValue == "port_unavailable")
-}
-
-@Test func testPortUnavailableInTerminalErrorCodes() {
-    #expect(HonestContract.terminalErrorCodes.contains("port_unavailable"))
-}
-
-@Test func testIsTerminalStateCWithPortUnavailableEnvelope() {
-    let envelope = HonestContract.encodeStateC(
-        error: .portUnavailable,
-        hint: "CoreMIDI virtual port not configured"
-    )
-    #expect(HonestContract.isTerminalStateC(envelope))
 }
 
 @Test func testEncodeStateCPortUnavailableEnvelopeShape() {
@@ -53,9 +37,4 @@ import Testing
     #expect(HonestContract.FailureError.logicNotRunning.rawValue == "logic_not_running")
     #expect(HonestContract.FailureError.readbackUnavailable.rawValue == "readback_unavailable")
     #expect(HonestContract.FailureError.readbackMismatch.rawValue == "readback_mismatch")
-
-    // Existing terminal codes still present.
-    #expect(HonestContract.terminalErrorCodes.contains("element_not_found"))
-    #expect(HonestContract.terminalErrorCodes.contains("invalid_params"))
-    #expect(HonestContract.terminalErrorCodes.contains("not_implemented"))
 }

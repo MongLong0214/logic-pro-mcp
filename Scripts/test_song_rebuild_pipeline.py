@@ -1,5 +1,5 @@
 """Offline tests for the song rebuild pipeline (Scripts/song_rebuild). No Logic: the live stages (live_fx.py,
-templates_live.py, the logic-run lease in front.py/live_op.py) are only compiled and their offline refusals exercised.
+the logic-run lease in front.py/live_op.py) are only compiled and their offline refusals exercised.
 Fixtures are the small synthetic files in Scripts/song_rebuild/fixtures/golden."""
 import importlib, json, os, py_compile, runpy, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
@@ -36,6 +36,13 @@ def script(name, *argv, cwd=PIPE, **extra):
                           capture_output=True, text=True)
 
 
+def write_build(folder, sj, method='refine'):
+    """The score record of a build and how its notes were made ('refine' = by the front end, 'as_is' = supplied, e.g. fitted)."""
+    (folder / 'Score').mkdir(parents=True, exist_ok=True)
+    (folder / 'Score/performance.json').write_text(json.dumps(dict(score=sj, measurements=dict(
+        instruments=[dict(name=l['name'], selection=dict(method=method)) for l in sj['lines']]))))
+
+
 class Song:
     """A song folder + fake build from the golden fixture: Mix.wav, stems/<Role>.wav, a native render folder."""
 
@@ -56,9 +63,9 @@ class Song:
                                  stemRms=float(np.sqrt(np.mean(stem ** 2))))
         edits = [dict(name=v['name'], failures=[]) for v in self.parts.values()]
         (self.folder / 'audit.json').write_text(json.dumps(dict(failures=[], edits=edits, host=dict(arrangement='Host/arrangement/native'))))
-        (self.folder / 'Score').mkdir(); (self.folder / 'Score/performance.json').write_text(json.dumps(dict(score=self.sj)))
+        (self.folder / 'Score').mkdir(); write_build(self.folder, self.sj)
 
-    def load(self, folder, song_dir):
+    def load(self, folder, song_dir, source=None):
         return None, None, self.sj, self.nb, self.parts
 
 
@@ -129,38 +136,54 @@ class Common(unittest.TestCase):
         self.assertTrue(q['passes']); self.assertAlmostEqual(q['gain'], .5)
         worse = {'a': [dict(d0=12., mean=4.) for _ in range(nb)]}
         self.assertIn('a', common.aggregate(base, worse, held, quiet, nb)['veto'])
+        # An unchanged part does not veto by calculation error; a changed one keeps its veto, however small; so does a larger loss.
+        from dv11 import CALC_ERROR
+        for loss, unchanged, vetoed in ((.5, ['a'], False), (.5, [], True), (2., ['a'], True)):
+            tiny = {'a': [dict(d0=10. + loss * CALC_ERROR, mean=4.) for _ in range(nb)]}
+            q = common.aggregate(base, tiny, held, quiet, nb, unchanged)
+            self.assertEqual((q['veto'], q['vetoBefore']), (['a'] if vetoed else [], ['a']))
         loud = {'a': [dict(d0=5., mean=11.) for _ in range(nb)]}
         self.assertFalse(common.aggregate(base, loud, held, quiet, nb)['passes'])
 
-    def test_lag_is_fitted_on_the_baseline_and_fixed_for_candidates(self):
-        rng = np.random.default_rng(3); n = 4000
-        sig = rng.standard_normal(n * 6 + 2000); ref = [sig[1000 + j * n:1000 + (j + 1) * n] for j in range(6)]
-        bars = [dict(start=j * n, end=(j + 1) * n) for j in range(6)]
-        later = np.concatenate([np.zeros(1000 + 200), sig[1000:]])  # candidate 200 samples late
-        with mock.patch.object(common, 'cuts', lambda x, b: [x[1000 + j * n:1000 + (j + 1) * n] for j in range(6)]), \
-             mock.patch.object(common, 'bar', lambda x, y, b, m: dict(d0=float(np.mean((x - y) ** 2)), mean=0.)):
-            free, lag_free, _ = common.rows(ref, later, bars, [0, 2, 4], ref)
-            fixed, lag_fixed, gain = common.rows(ref, later, bars, [0, 2, 4], ref, lag=0)
-        self.assertNotEqual(lag_free, 0)  # refitting would hide the candidate's timing error
-        self.assertEqual(lag_fixed, 0); self.assertAlmostEqual(gain, 0., delta=.1)
-        self.assertGreater(fixed[1]['d0'], free[1]['d0'])
+    def score(self, stem, render):
+        """d0 of every bar of one render, all bars used for the level match. stem/render: six half-second bars at 22.05 kHz."""
+        n = 11025; bars = [dict(j=j) for j in range(6)]; clip = lambda x, b: [x[c['j'] * n:(c['j'] + 1) * n].astype('f') for c in b]
+        with mock.patch.object(common, 'cuts', clip), mock.patch.object(common, 'note_spans', lambda b: [(500, 9000)]):
+            return [r['d0'] for r in common.rows(clip(stem, bars), render, bars, list(range(6)), clip(stem, bars))[0]]
 
-    def test_template_sustain_continues_a_looped_zone_past_the_template_hold(self):
-        from notefit import templates as TT
-        HR = TT.HR; hn = HR; t = np.arange(int(1.5 * HR)) / HR
-        w = (np.sin(2 * np.pi * 220 * t) * np.where(t < 1, 1., np.exp(-(t - 1) * 20))).astype('f')
-        def bank(loop):
-            b = object.__new__(TT.Bank); z = type('Z', (), dict(loop=(0, 10) if loop else None, soft=0, hard=0))()
-            b.zones = [z]; b.map = np.zeros((1, 128, 128), int); b.hold = {(60, 0): 1.}; b.T = {(60, 0): (w, 100)}
-            b.coef = np.zeros(3); b.miss = 0; return b
-        frames = 3 * HR; tail = int(TT.tail_s(0.) * HR) + 1
-        y = bank(True).note(60, 100, frames, 0.)
-        self.assertEqual(len(y), frames + tail)
-        np.testing.assert_array_equal(y[:hn - int(TT.XFADE_S * HR)], w[:hn - int(TT.XFADE_S * HR)])
-        rms = lambda a: float(np.sqrt(np.mean(a ** 2)))
-        self.assertAlmostEqual(rms(y[2 * HR:3 * HR]), rms(w[hn - HR // 2:hn]), delta=.05)  # sustain held, not decayed
-        u = bank(False).note(60, 100, frames, 0.)
-        np.testing.assert_array_equal(u, w[:frames + tail])  # unlooped zone: the rendered sample as is (it ends on its own)
+    def tone(self, phase, late=0):
+        """A plucked 82 Hz part. phase: the partials start at another phase, as another sampler voice does; late: samples of delay."""
+        n = 11025; t = np.arange(n) / 22050; y = np.zeros(6 * n + 4000)
+        for b in range(6):
+            f = 82.4 * 2 ** ((0, 3, 5, 7, 0, 10)[b] / 12)
+            y[b * n:(b + 1) * n] += sum(.2 / k * np.exp(-t * (2 + k)) * np.sin(2 * np.pi * k * f * t + phase * k * 1.3) for k in range(1, 7))
+        return np.concatenate([np.zeros(late), y])[:6 * n]
+
+    def test_a_tonal_part_that_is_not_late_is_compared_as_it_is(self):
+        import dv11
+        stem, render = self.tone(0.), self.tone(1.); n = 11025; cut = lambda x: [x[j * n:(j + 1) * n].astype('f') for j in range(6)]
+        g = common.lufs(np.concatenate(cut(stem))) - common.lufs(np.concatenate(cut(render)))
+        as_is = [dv11.measure(a, b * 10 ** (g / 20), [(500, 9000)], a)['d0'] for a, b in zip(cut(stem), cut(render))]
+        np.testing.assert_allclose(self.score(stem, render), as_is, atol=1e-6)
+
+    def test_a_render_that_is_late_scores_worse_than_one_in_time(self):
+        for late in (221, 441, 882):  # 10, 20, 40 ms
+            for phase, by in ((0., .5), (1., .2)):
+                self.assertGreater(np.mean(self.score(self.tone(0.), self.tone(phase, late))), np.mean(self.score(self.tone(0.), self.tone(phase))) + by, (late, phase))
+
+    def test_a_quiet_bar_is_judged_on_the_render_as_bounced(self):
+        # 20 dB too loud, the render is above -70 LUFS as bounced and below it once matched to its stem
+        stem = self.tone(0.) * 10 ** (-64 / 20); n = 11025; bars = [dict(j=j) for j in range(6)]; clip = lambda x, b: [x[c['j'] * n:(c['j'] + 1) * n].astype('f') for c in b]
+        with mock.patch.object(common, 'cuts', clip), mock.patch.object(common, 'note_spans', lambda b: [(500, 9000)]):
+            loud = common.rows(clip(stem, bars), stem * 10, bars, list(range(6)), clip(stem, bars))[0]
+            same = common.rows(clip(stem, bars), stem, bars, list(range(6)), clip(stem, bars))[0]
+        self.assertTrue(all(r['quiet'] for r in same)); self.assertFalse(any(r['quiet'] for r in loud))
+
+    def test_nothing_in_scoring_or_fitting_moves_audio_in_time(self):
+        import ast
+        for f in ('common.py', 'dv11.py', 'golden.py', 'stage_fit.py', 'stage_notefit.py', 'stage_score.py'):
+            names = {n.id for n in ast.walk(ast.parse((PIPE / f).read_text())) if isinstance(n, ast.Name)}
+            self.assertFalse(names & {'shift', 'calibration', 'align', 'fit', 'lag', 'roll'}, f)
 
     def test_scorer_id_is_the_dv11_file_hash(self):
         import hashlib
@@ -199,6 +222,8 @@ class Stages(unittest.TestCase):
         run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out, self.out / 'plan-0.json'], self.s)
         res = read(run / 'score.json')
         self.assertEqual(read(run / 'parts.json'), {'bass': 'Bass', 'keys': 'Keys'})
+        self.assertIn('Mix.wav', res['evidence']['files'])
+        self.assertEqual(res['evidence']['source'], common.inventory.collect(self.s.song / 'Mix.wav', self.s.song / 'stems').digest)
         ac, d = res['AC'], res['D']
         self.assertAlmostEqual(ac['levels']['bass'], -6.0, delta=.3)  # the native render is the stem at half level
         self.assertEqual(ac['levelFailures'], ['bass', 'keys']); self.assertFalse(ac['passes'])
@@ -207,9 +232,9 @@ class Stages(unittest.TestCase):
 
     def test_bars_use_the_reference_builds_note_spans(self):
         # A rebuilt build plays fitted notes; its bars are still cut on the reference (original) build's spans.
-        refb = self.t / 'reference'; (refb / 'Score').mkdir(parents=True)
+        refb = self.t / 'reference'
         rsj = json.loads(json.dumps(self.s.sj)); [l.update(tag='reference') for l in rsj['lines']]
-        (refb / 'Score/performance.json').write_text(json.dumps(dict(score=rsj)))
+        write_build(refb, rsj)
         seen = []; orig = common.bars_of
         def spy(sj, lj, nb):
             seen.append(lj.get('tag')); return orig(sj, lj, nb)
@@ -219,15 +244,54 @@ class Stages(unittest.TestCase):
         self.assertEqual(seen, ['reference'] * 4)  # 2 parts x (stage_fit, stage_score)
         self.assertEqual(read(run / 'score.json')['D']['referenceBuild'], 'reference')
 
-    def test_stage_score_reuses_the_baseline_lag(self):
-        _, base = self.fit(); run = self.attempt()
-        base['bass']['lag'] = 7; (self.out / 'baseline.json').write_text(json.dumps(base))
-        got = {}; orig = common.rows
-        def spy(ref, full, bars, search, mix, lag=None):
-            out = orig(ref, full, bars, search, mix, lag=lag); got[len(got)] = (lag, out[1]); return out
-        with mock.patch.object(common, 'rows', spy):
-            run_stage('stage_score.py', [self.s.folder, self.s.song, run, self.out, self.out / 'plan-0.json'], self.s)
-        self.assertEqual(got[0], (7, 7))  # bass: the stored baseline lag, not a lag refitted on the attempt
+    def test_fitted_notes_never_change_the_bars_of_the_same_bounce(self):
+        def judged(out, **extra):
+            with mock.patch.dict(os.environ, **extra):
+                run_stage('stage_fit.py', [self.s.folder, self.s.song, self.s.render, out], self.s)
+                run = self.s.folder / 'Host/arrangement/1'
+                if not run.exists(): self.attempt()
+                run_stage('stage_score.py', [self.s.folder, self.s.song, run, out, out / 'plan-0.json'], self.s)
+            d = read(run / 'score.json')['D']; d.pop('referenceBuild')
+            return read(out / 'plan-0.json'), read(out / 'baseline.json'), d
+        original = json.loads(json.dumps(self.s.sj)); want = judged(self.t / 'o')
+        bars = lambda sj: [repr(common.bars_of(sj, l, self.s.nb)) for l in sj['lines']]
+        refb = self.t / 'original'; write_build(refb, original)
+        moved = lambda rows: [[a + 240, b + 240, *r] for a, b, *r in rows]
+        merged = lambda rows: [[min(r[0] for r in rows), max(r[1] for r in rows), *rows[0][2:]]]
+        longer = lambda rows: [[a, b + 1920, *r] for a, b, *r in rows]
+        for name, change in dict(moved=moved, merged=merged, longer=longer).items():
+            with self.subTest(name):
+                for l, o in zip(self.s.sj['lines'], original['lines']): l['rows'] = change(o['rows'])
+                write_build(self.s.folder, self.s.sj, 'as_is')
+                self.assertNotEqual(bars(self.s.sj), bars(original))  # its own notes would have cut other bars
+                self.assertEqual(judged(self.t / name, LPM_MIDI_BANKS=str(refb)), want)
+
+    def test_as_is_notes_without_a_known_original_are_refused(self):
+        self.fit(); run = self.attempt(); write_build(self.s.folder, self.s.sj, 'as_is')
+        fitted = self.t / 'fitted'; write_build(fitted, self.s.sj, 'as_is')
+        other = self.t / 'other'; sj = json.loads(json.dumps(self.s.sj)); sj['clock']['tempi'][0] += 1; write_build(other, sj)
+        unknown = self.t / 'unknown'; (unknown / 'Score').mkdir(parents=True)
+        (unknown / 'Score/performance.json').write_text(json.dumps(dict(score=self.s.sj)))
+        for banks, why in ((None, 'original notes unknown'), (self.s.folder, 'original notes unknown'), (fitted, 'original notes unknown'),
+                           (other, 'different bar clock'), (unknown, 'no record')):
+            env_ = {} if banks is None else dict(LPM_MIDI_BANKS=str(banks))
+            for stage, argv in (('stage_fit.py', [self.s.render, self.t / 'x']), ('stage_score.py', [run, self.out, self.out / 'plan-0.json'])):
+                with self.subTest(stage=stage, why=why, banks=str(banks)), mock.patch.dict(os.environ, env_), self.assertRaisesRegex(ValueError, why):
+                    run_stage(stage, [self.s.folder, self.s.song, *argv], self.s)
+        self.assertFalse((run / 'score.json').exists())
+        r = script('stage_notefit.py', self.s.folder, self.s.song, self.s.render, self.t / 'nf')
+        self.assertNotEqual(r.returncode, 0); self.assertIn('original notes unknown', r.stderr)
+
+    def test_run_stops_before_logic_when_the_original_is_unknown(self):
+        midi = self.t / 'asis'; midi.mkdir()
+        def go(out):
+            r = subprocess.run([sys.executable, '-B', str(PIPE / 'run.py'), str(self.s.song), str(self.t / out), str(midi)], cwd=self.t,
+                               env=env(LPM_COORD_DIR=str(self.t), LPM_PYTHON='/usr/bin/false'), capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0); self.assertNotIn('$ ', r.stdout)  # no stage started
+            return r.stderr
+        self.assertIn('without a known original', go('a'))
+        fitted = self.t / 'fitted'; write_build(fitted, self.s.sj, 'as_is'); (midi / 'banks-from').write_text(str(fitted))
+        self.assertIn('original notes unknown', go('b'))
 
     def level(self, failures):
         self.fit(); run = self.attempt(failures)
@@ -278,11 +342,12 @@ class Stages(unittest.TestCase):
         AC = dict(levels={'bass': .1}, mixFailures=[], mixPeak=.9, passes=True)
         (self.out / 'score-0.json').write_text(json.dumps(dict(run='native', AC=AC, D=dict(passes=True))))
         asis = self.t / 'asis'; asis.mkdir(); (asis / 'release.json').write_text('{"bass": 0.144}')
+        (asis / 'banks-from').write_text(str(self.s.folder))
         r = subprocess.run([sys.executable, '-B', str(PIPE / 'run.py'), self.s.song, self.out, asis], capture_output=True, text=True,
                            env=env(LPM_COORD_DIR=str(self.t), LPM_SCORER_PYTHON=sys.executable, LPM_HEAVY=''))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         rep = read(self.out / 'report.json')
-        self.assertTrue(rep['PASS']); self.assertEqual(rep['iterations'], 1)
+        self.assertTrue(rep['improved']); self.assertFalse(rep['publish']); self.assertNotIn('PASS', rep); self.assertEqual(rep['iterations'], 1)
         self.assertEqual(rep['plan']['bass']['release'], .144)  # supplied Sampler release reaches the plan
         self.assertTrue((self.out / 'MIDI/release.json').exists())
 
@@ -294,7 +359,7 @@ class LiveGuards(unittest.TestCase):
         self.t = tmpdir(self)
 
     def test_live_scripts_compile(self):
-        for f in ('live_fx.py', 'templates_live.py', 'front.py', 'run.py', 'precheck.py'):
+        for f in ('live_fx.py', 'front.py', 'run.py', 'precheck.py'):
             py_compile.compile(str(PIPE / f), doraise=True, cfile=os.path.join(str(self.t), f + 'c'))
 
     def test_owner_away_overrides_only_the_idle_reading(self):
@@ -479,14 +544,92 @@ class RunAlone(unittest.TestCase):
             ac = dict(passes=False, mixFailures=['mix_headroom'], levels=dict(bass=0.0), mixPeak=1.2)
             (out / 'score-0.json').write_text(json.dumps(dict(run='7', AC=ac, D=dict(passes=True))))
             e = {k: x for k, x in os.environ.items() if k != 'PYTHONPATH'}
-            for path in ({}, dict(PYTHONPATH='')):
+            other = dict(LPM_MIDI_ASIS='1', LPM_MIDI_BANKS=str(t / 'another-build'), LPM_MIDI_UNFITTED='bass')  # left in the caller's shell
+            for path in ({}, dict(PYTHONPATH=''), other):
                 (out / 'report.json').unlink(missing_ok=True)
                 r = subprocess.run([sys.executable, '-B', str(PIPE / 'run.py'), str(t / 'song'), str(out)], cwd=t,
                                    env=dict(e, LPM_COORD_DIR=str(t), LPM_HEAVY='', **path), capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr[-800:])
                 self.assertIn('resume 0 7', r.stdout)
                 self.assertIn('stopped: the next plan is identical', r.stdout)
-                self.assertFalse(json.loads((out / 'report.json').read_text())['PASS'])
+                self.assertFalse(json.loads((out / 'report.json').read_text())['improved'])
+
+
+class UnfittedParts(unittest.TestCase):
+    """A part the note fit skipped leaves the pipeline exactly as the original."""
+
+    def build(self, root, rows, wave=b'w', mapping=b'{}'):
+        (root / 'Score').mkdir(parents=True); (root / 'Mappings').mkdir()
+        lines = []
+        for r, x in rows.items():
+            (root / 'Instruments' / r).mkdir(parents=True); (root / 'Instruments' / r / 'a.wav').write_bytes(wave if r == 'flute' else b'b')
+            (root / 'Mappings' / (r + '.json')).write_bytes(mapping); lines.append(dict(role=r, name=r, rows=x, cc=[], muted=False))
+        write_build(root, dict(lines=lines))
+        return root
+
+    def test_a_skipped_part_is_untouched_only_while_notes_and_program_are_the_original(self):
+        notes = dict(flute=[[0, 960, 60, 80]], bass=[[0, 960, 40, 80]])
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t); ref = self.build(t / 'ref', notes)
+            same = self.build(t / 'same', notes)
+            self.assertEqual(common.untouched_parts(same, ref, ['flute']), ['flute'])  # bass was not skipped by the fit
+            plan = dict(flute=dict(common.UNTOUCHED), bass=dict(common.UNTOUCHED, post=.5))      # the veto's proof of the same input
+            self.assertEqual(list(common.same_input(same, ref, plan, ['flute', 'bass', 'none'])), ['flute'])
+            for name, x, k in (('onset', [2, 960, 60, 80], {}), ('length', [0, 958, 60, 80], {}), ('velocity', [0, 960, 60, 81], {}),
+                               ('sample', [0, 960, 60, 80], dict(wave=b'v')), ('mapping', [0, 960, 60, 80], dict(mapping=b'{"a":1}'))):
+                other = self.build(t / name, dict(notes, flute=[x]), **k)
+                self.assertEqual(common.untouched_parts(other, ref, ['flute']), [], name)
+                self.assertEqual(common.same_input(other, ref, plan, ['flute']), {}, name)
+
+    def test_the_plan_has_no_action_for_it_and_the_level_step_adds_none(self):
+        import stage_level
+        self.assertEqual({k: v for k, v in common.UNTOUCHED.items() if v}, dict(untouched=True))
+        self.assertNotIn('release', common.UNTOUCHED)
+        x = np.zeros((4410, 2)); x[100] = .3; X = dict(bass=x, flute=x * .1); lv = dict(bass=-1., flute=-.02)
+        fitted = dict(shelf=6, rt=0, wet=0, eq=0., ceil=-1., gain=0., post=0., release=.144)
+        old, _ = stage_level.step(dict(bass=fitted, flute=dict(fitted, shelf=0, ceil=None, gain=None, release=0.)), lv, X)
+        new, info = stage_level.step(dict(bass=fitted, flute=dict(common.UNTOUCHED)), lv, X)
+        self.assertEqual(new['flute'], common.UNTOUCHED)
+        self.assertEqual(json.dumps(new['bass']), json.dumps(old['bass']))
+        self.assertEqual(info['predictedLevels']['flute'], -.02)
+
+    def test_run_takes_the_action_out_of_the_plan(self):
+        notes = dict(flute=[[0, 960, 60, 80]], bass=[[0, 960, 40, 80]])
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t).resolve(); out = t / 'out'; ref = self.build(t / 'ref', notes); folder = self.build(out / 'Build/rev/id', notes)
+            (out / 'MIDI').mkdir(); (t / 'song/stems').mkdir(parents=True); (out / 'MIDI/banks-from').write_text(str(ref))
+            (out / 'MIDI/unfitted.json').write_text('["flute"]'); (out / 'MIDI/release.json').write_text('{"bass": 0.144, "flute": 0.0}')
+            (folder / 'audit.json').write_text(json.dumps(dict(failures=[], edits=[], host=dict(arrangement='Host/arrangement/1'))))
+            strip = dict(shelf=0, rt=0, wet=0, eq=0.0, ceil=-1.0, gain=0.0, post=0.0, searchError=None)
+            (out / 'plan-0.json').write_text(json.dumps(dict(bass=strip, flute=strip)))
+            after = dict(bass=dict(strip, release=.144), flute=common.UNTOUCHED); (out / 'plan-1.json').write_text(json.dumps(after))
+            (out / 'score-0.json').write_text(json.dumps(dict(run='1', AC=dict(passes=False, mixFailures=['mix_headroom'], levels={}, mixPeak=1.), D=dict(passes=True))))
+            r = subprocess.run([sys.executable, '-B', str(PIPE / 'run.py'), str(t / 'song'), str(out), str(out / 'MIDI')], cwd=t,
+                               env=dict(os.environ, LPM_COORD_DIR=str(t), LPM_HEAVY=''), capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr[-600:])
+            self.assertEqual(json.loads((out / 'plan-0.json').read_text()), after)
+
+
+class NativeFormat(unittest.TestCase):
+    def test_an_untouched_part_is_handed_over_in_the_format_of_its_take(self):
+        import ast
+        from Scripts.score_rebuild.logic import ensure
+        src = (PIPE / 'live_fx.py').read_text()
+        ns = dict(ensure=ensure)
+        exec(ast.unparse(next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == 'native_format')), ns)
+        x = np.random.default_rng(0).uniform(-.5, .5, (4410, 2)); cut = np.floor(x * 2 ** 23) / 2 ** 23
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            sf.write(t / 'Flute.wav', x.astype('f'), 44100, subtype='FLOAT'); sf.write(t / 'Flute 24-bit.wav', cut, 44100, subtype='PCM_24')
+            sf.write(t / 'take.wav', cut, 44100, subtype='PCM_24')
+            ns['native_format'](t, 'Flute')
+            self.assertTrue(np.array_equal(sf.read(t / 'Flute.wav')[0], sf.read(t / 'take.wav')[0]))
+            self.assertEqual(sf.info(t / 'Flute float.wav').subtype, 'FLOAT')
+            sf.write(t / 'Oboe.wav', x.astype('f'), 44100, subtype='FLOAT'); sf.write(t / 'Oboe 24-bit.wav', cut * .999, 44100, subtype='PCM_24')
+            with self.assertRaisesRegex(RuntimeError, '24-bit bounce differs Oboe'):
+                ns['native_format'](t, 'Oboe')
+        order = [src.index(k) for k in ("s.bounce('Silence',depth=F)", "s.bounce(l.name+' 24-bit')", 'schedule.audit_mix(', 'native_format(root,l.name)', "r['tracks']=", "s.bounce('Mix Master')")]
+        self.assertEqual(order, sorted(order))
 
 
 class LaneEnv(unittest.TestCase):
@@ -547,41 +690,127 @@ class Sync(unittest.TestCase):
             self.assertNotIn('worktrees', body, dst); self.assertNotIn('.hermes', body, dst)
 
 
-class TemplatesLiveDry(unittest.TestCase):
-    """templates_live.py DRY=1 on a synthetic build: a part the request drops still gets its pad, and a template clock
-    shorter than the song clock still exports (song cc dropped, no off_midi_grid). Bank loading is stubbed (one RR slot)."""
-    SONG_BARS = 40
-    STUB = ("import sys,runpy,numpy as np;from Scripts.score_rebuild import instruments,dynamics;"
-            "instruments.load=lambda *a:([None],None);dynamics.layout=lambda z:np.zeros((1,128,128));"
-            "sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name='__main__')")
+class LogicSampler(unittest.TestCase):
+    """notefit/sampler.py against Logic's own bounce: subtracting the two leaves the rounding of the 24-bit file."""
+    F = PIPE / 'fixtures/sampler'
 
-    def dry(self):
-        from dataclasses import asdict
-        from Scripts.score_rebuild.beat import Clock
-        from Scripts.score_rebuild.storage import key
-        t = tmpdir(self); end = self.SONG_BARS * 3840
-        line = lambda part, role, name, ch, rows, cc: dict(part=part, role=role, voice='', name=name, region=name + ' Part', stack='',
-                                                          channel=ch, rows=rows, cc=cc, muted=False, compressed=False)
-        score = dict(clock=asdict(Clock.make([500000] * self.SONG_BARS, 4)), markers=[],
-                     lines=[line(0, 'bass', 'Bass', 0, [[160, 2640, 38, 80], [end - 3840, end - 1920, 40, 90]], [[0, 11, 127], [end - 960, 11, 127]]),
-                            line(9, 'woodwinds', 'Woodwinds', 6, [[3840, 7680, 72, 70]], [[0, 11, 127], [end - 960, 11, 100]])])
-        f = t / 'build'; (f / 'Score').mkdir(parents=True)
-        (f / 'Score/performance.json').write_text(json.dumps(dict(score=score, measurements=dict(performance=key(score)), source={})))
-        (f / 'Arrangement.mid').write_bytes(b'MThd')  # DRY prints its size only
-        bass = dict(track='Bass', templates=dict(count=1, hold_s=1.0, tail_s=1.0, notes=[dict(pitch=36, velocity=127)]))  # no velocity_ladder
-        req = t / 'live-request.json'; req.write_text(json.dumps(dict(templates=dict(parts=dict(bass=bass), validation=dict(notes=[])))))
-        r = subprocess.run([sys.executable, '-B', '-c', self.STUB, str(PIPE / 'templates_live.py'), str(f), str(req)],
-                           capture_output=True, text=True, env=env(DRY='1'))
-        self.assertEqual(r.returncode, 0, r.stderr[-800:])
-        return r.stdout
+    def setUp(self):
+        from types import SimpleNamespace
+        from notefit import sampler
+        self.S = sampler; self.d = read(self.F / 'part.json'); self.take, _ = sf.read(self.F / 'logic.flac', always_2d=True)
+        self.zones = [SimpleNamespace(root=z['root'], loop=z['loop'], wave=sf.read(self.F / z['file'], always_2d=True)[0]) for z in self.d['zones']]
+        self.map = np.full((1, 128, 128), -1)
+        for i, z in enumerate(self.d['zones']): self.map[0, z['low']:z['high'] + 1, z['soft']:z['hard'] + 1] = i
+        self.clock = sampler.Clock(self.d['tempi'], self.d['meter'])
 
-    def test_subset_dropped_part_keeps_pad(self):
-        self.assertIn("'woodwinds': 1", self.dry())
+    def left(self, **change):
+        a = self.d['first']; y = self.S.render(self.clock, self.d['rows'], self.zones, self.map, a + len(self.take), **change)[a:]
+        return 10 * np.log10(np.mean((self.take - y) ** 2)), np.abs(self.take - y).max()
 
-    def test_short_template_clock_drops_song_cc(self):
-        out = self.dry()
-        self.assertLess(int(out.split(' bars ', 1)[1].split()[0]), self.SONG_BARS, out); self.assertIn('import bytes', out)
+    def test_logic_bounce_is_reproduced_to_the_file_rounding(self):
+        rms, worst = self.left()
+        self.assertLess(rms, -140); self.assertLess(worst, 2e-6)   # 24-bit rounding is -143 dBFS rms; loud note ends keep up to -115 dBFS peak (cause not measured)
 
+    def test_every_law_is_needed(self):
+        S = self.S
+        self.assertGreater(self.left(phase=-12)[0], -110)                              # grid of the release table
+        for name, value in (('ORIGIN', 0), ('GRID', 1), ('beat_us', lambda us: us), ('gain', lambda v: (v / 127) ** 2)):
+            with self.subTest(name), mock.patch.object(S, name, value):
+                clock = self.clock; self.clock = S.Clock(self.d['tempi'], self.d['meter'])
+                self.assertGreater(self.left()[0], -120); self.clock = clock
+
+    def test_clock(self):
+        S = self.S
+        self.assertAlmostEqual(6e7 / S.beat_us(344828), 173.9998); self.assertAlmostEqual(6e7 / S.beat_us(850944), 70.51)
+        same = S.Clock([344828] * 100, 4); self.assertEqual(same.sample(99 * 3840), int(.5612 + 99 * 4 * 60 / 173.9998 * 44100))  # one tempo: no rounding per bar
+        up = S.Clock([500000, 400000], 4); self.assertEqual(up.start[1] % 1, 0)
+
+    def test_release_lengths_and_table(self):
+        S = self.S
+        self.assertEqual([S.release_samples(x) for x in (0, .004, .144, 1.351)], [580, 580, 20955, 196610])
+        self.assertAlmostEqual(20 * np.log10(S.level(np.array([580 / 66 * 10.]), 580)[0]), -10, places=6); self.assertEqual(S.level(np.array([580]), 580)[0], 0)
+
+    def test_what_was_not_measured_is_refused(self):
+        S = self.S; z = self.zones[0]
+        with self.assertRaisesRegex(ValueError, 'transposed'): S.sample(z, z.wave, z.root + 1, 10)
+        k, v = self.d['rows'][0][2:]
+        with self.assertRaisesRegex(ValueError, '16 voices'):
+            S.render(self.clock, [(960 + 2 * i, 9600, k, v) for i in range(17)], self.zones, self.map, 1000000)
+
+
+class MetreChange(unittest.TestCase):
+    """A one-beat pickup, two bars of 4/4 at 120, two of 6/8 at 100, one of 3/4."""
+    METER = [[1, 4], [4, 4], [4, 4], [6, 8], [6, 8], [3, 4]]; TEMPI = [500000] * 3 + [600000] * 3
+    BARS = [0, 960, 4800, 8640, 11520, 14400, 17280]
+
+    def test_bars_start_where_their_own_metre_puts_them(self):
+        from notefit.sampler import Clock
+        c = Clock(self.TEMPI, self.METER)
+        self.assertEqual(c.bars, self.BARS)
+        self.assertEqual([round(c.seconds(t), 3) for t in self.BARS], [0, .5, 2.5, 4.5, 6.3, 8.1, 9.9])
+        self.assertEqual([c.tick_at(c.seconds(t)) for t in range(0, 17280, 777)], list(range(0, 17280, 777)))
+        same, four = Clock([500000] * 6, self.METER), Clock([500000] * 6, 4)   # at one tempo the metre moves no note
+        self.assertEqual([same.sample(t) for t in range(0, 17280, 101)], [four.sample(t) for t in range(0, 17280, 101)])
+
+    def test_a_note_is_cut_on_the_real_bar_line_and_the_file_keeps_the_tempo_there(self):
+        import mido, stage_notefit as N
+        from stock_trials import portion
+        rows = [(8640 - 480, 8640 + 480, 60, 90)]
+        starts = [0, .5, 2.5, 4.5, 6.3, 8.1, 9.9]
+        sj = dict(clock=dict(tempi=self.TEMPI, meter=self.METER, starts=starts)); lj = dict(role='bass', name='Bass', channel=0, rows=rows)
+        cut = [portion(lj, sj, i) for i in range(6)]
+        self.assertEqual([len(b['events']) for b in cut], [0, 0, 2, 2, 0, 0])
+        self.assertEqual([round(b['frames'] / 22050, 3) for b in cut], [.5, 2, 2, 1.8, 1.8, 1.8])
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / 'x.mid'; N.write_mid(p, rows, lj, sj); t = 0; tempo = []
+            for e in mido.MidiFile(p).tracks[0]:
+                t += e.time
+                if e.type == 'set_tempo':tempo.append((t, e.tempo))
+            self.assertEqual(tempo, [(0, 500000), (8640, 600000)]); self.assertEqual(N.cand_rows(p, sj, None), rows)
+
+
+class NoteEnds(unittest.TestCase):
+    """notefit/ends.py: hold and release put into a part with the exact Sampler are read back from its sound."""
+    F = PIPE / "fixtures/sampler"; setUp = LogicSampler.setUp
+
+    def part(self):
+        P = object.__new__(self.S.Part); P.clock, P.zones, P.map = self.clock, self.zones, self.map; P.bar = self.clock.bar; return P
+
+    def read(self, hold, release, noise=0.):
+        import stage_notefit as F
+        from notefit import ends
+        P = self.part(); keys = sorted({(r[2], r[3]) for r in self.d['rows']}); rng = np.random.default_rng(5); rows = []; t = 960
+        while t < 4 * P.bar - 1900:
+            k, v = keys[rng.integers(len(keys))]; n = int(rng.integers(200, 700)); rows.append((t, t + n, k, v)); t += n + int(rng.integers(100, 1500))
+        size = self.clock.sample(4 * P.bar - 1) + 1
+        y = self.S.render(self.clock, F.lengthen(rows, hold, self.clock), self.zones, self.map, size, release, mono=True)
+        x = self.S.resample_poly(y, 1, 2); x = x + noise * np.sqrt(np.mean(x ** 2)) * rng.standard_normal(len(x))
+        return ends.read(P.held, x, self.clock, rows, [(0., len(x) / 22050)], draws=40)
+
+    def test_known_hold_and_release_are_read_back_and_told_apart(self):
+        for hold, release in ((0., .144), (.25, .046), (.25, .5)):
+            with self.subTest(hold=hold, release=release):
+                r = self.read(hold, release, noise=.01)
+                self.assertAlmostEqual(r['hold'], hold, delta=.03); self.assertLess(abs(np.log(r['release'] / release)), np.log(1.25))
+
+    def test_nothing_is_guessed(self):
+        from notefit import ends
+        P = self.part(); k, v = self.d['rows'][0][2:]
+        r = ends.read(P.held, np.zeros(22050 * 4), self.clock, [(960, 1920, k, v)] * 1, [(0., 4.)])
+        self.assertIsNone(r['hold']); self.assertIsNone(r['release']); self.assertIn('fewer than 5 notes', r['why'])
+
+    def test_a_longer_note_yields_where_the_front_end_cuts_it(self):
+        import stage_notefit as F
+        rows = [(0, 480, 40, 80), (960, 1440, 40, 80), (1920, 2400, 43, 80)]
+        out = F.lengthen(rows, 10., self.clock)
+        self.assertEqual(out[0], (0, 960, 40, 80)); self.assertGreater(out[1][1], 1920)          # next strike of the same key
+        self.assertEqual(F.lengthen(rows, 10., self.clock, cap=1)[1], (960, 1920, 40, 80))      # one voice
+        self.assertEqual(F.lengthen(rows, 0., self.clock), rows)
+
+    def test_onsets_keys_and_velocities_never_change(self):
+        import stage_notefit as F
+        out = F.lengthen(self.d['rows'], .3, self.clock)
+        self.assertEqual([(a, k, v) for a, b, k, v in out], [(a, k, v) for a, b, k, v in sorted(map(tuple, self.d['rows']))])
 
 
 class PackageFiles(unittest.TestCase):

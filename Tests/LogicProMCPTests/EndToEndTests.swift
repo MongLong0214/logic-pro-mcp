@@ -11,7 +11,7 @@ private let e2eJSON = sharedJSONObject
 private let e2eJSONArray = sharedJSONArray
 
 private func makeE2EHandlers(
-    pollerRuntime: StatePoller.Runtime = .production
+    pollerRuntime: StatePoller.Runtime = .fastTest
 ) async -> LogicProServerHandlers {
     let server = LogicProServer(pollerRuntime: pollerRuntime)
     return await server.makeHandlers()
@@ -235,7 +235,7 @@ typealias ServerStartRecorder = SharedServerStartRecorder
 
 @Test func testE2EMixerSetVolumeDispatches() async {
     let h = await makeE2EHandlers()
-    let r = await e2eCall(h, tool: "logic_mixer", command: "set_volume", params: ["index": .string("0"), "volume": .string("0.5")])
+    let r = await e2eCall(h, tool: "logic_mixer", command: "set_volume", params: ["index": .string("0"), "level_db": .string("-20.0")])
     #expect(!e2eText(r).isEmpty)
 }
 
@@ -262,7 +262,7 @@ typealias ServerStartRecorder = SharedServerStartRecorder
     let h = await makeE2EHandlers()
     let r = await e2eCall(
         h, tool: "logic_mixer", command: "set_volume",
-        params: ["track": .string("0"), "volume": .string("0.5")]
+        params: ["track": .string("0"), "level_db": .string("-20.0")]
     )
     let text = e2eText(r)
     #expect(!text.isEmpty)
@@ -313,7 +313,7 @@ typealias ServerStartRecorder = SharedServerStartRecorder
     let h = await makeE2EHandlers()
     let r = await e2eCall(
         h, tool: "logic_mixer", command: "set_master_volume",
-        params: ["volume": .string("0.4")]
+        params: ["level_db": .string("-24.0")]
     )
     let text = e2eText(r)
     guard let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8))
@@ -336,7 +336,7 @@ typealias ServerStartRecorder = SharedServerStartRecorder
     let h = await makeE2EHandlers()
     let r = await e2eCall(
         h, tool: "logic_mixer", command: "set_volume",
-        params: ["track": .string("0"), "volume": .string("0.5")]
+        params: ["track": .string("0"), "level_db": .string("-20.0")]
     )
     let text = e2eText(r)
     #expect(
@@ -978,7 +978,7 @@ func testE2EResourceHealthMatchesToolHealth() async throws {
 // ═══════════════════════════════════════════════════════════════════════
 
 @Test func testE2EServerCatalogHas10Tools() async {
-    let snapshot = await LogicProServer().compositionSnapshot()
+    let snapshot = await LogicProServer(pollerRuntime: .fastTest).compositionSnapshot()
     #expect(snapshot.toolNames.count == 10)
     let expected = Set(["logic_transport", "logic_tracks", "logic_mixer", "logic_midi",
                         "logic_edit", "logic_navigate", "logic_project", "logic_audio", "logic_system",
@@ -987,7 +987,7 @@ func testE2EResourceHealthMatchesToolHealth() async throws {
 }
 
 @Test func testE2EServerCatalogAdvertisesAllResources() async {
-    let snapshot = await LogicProServer().compositionSnapshot()
+    let snapshot = await LogicProServer(pollerRuntime: .fastTest).compositionSnapshot()
     #expect(snapshot.resourceURIs.count >= 16)
     let uris = Set(snapshot.resourceURIs)
     let expectedResources: Set<String> = [
@@ -1014,7 +1014,7 @@ func testE2EResourceHealthMatchesToolHealth() async throws {
 }
 
 @Test func testE2EServerCatalogAdvertisesAllTemplates() async {
-    let snapshot = await LogicProServer().compositionSnapshot()
+    let snapshot = await LogicProServer(pollerRuntime: .fastTest).compositionSnapshot()
     let expectedTemplates: Set<String> = [
         "logic://tracks/{index}",
         "logic://tracks/{index}/regions",
@@ -1034,7 +1034,7 @@ func testE2EResourceHealthMatchesToolHealth() async throws {
 
 @Test func testE2EServerCatalogHas8Channels() async {
     // #1906 Phase 2 registers the OSC surface channel as the eighth.
-    let snapshot = await LogicProServer().compositionSnapshot()
+    let snapshot = await LogicProServer(pollerRuntime: .fastTest).compositionSnapshot()
     #expect(snapshot.channelIDs.count == 8)
     let expected: Set<ChannelID> = [.mcu, .midiKeyCommands, .scripter, .osc, .coreMIDI, .accessibility, .cgEvent, .appleScript]
     #expect(Set(snapshot.channelIDs) == expected)

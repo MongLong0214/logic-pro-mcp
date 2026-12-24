@@ -79,7 +79,7 @@ private final class RenameFake: @unchecked Sendable {
         builder.setAttributeSettable(editor, kAXValueAttribute as String, true)
     }
 
-    func runtime() -> AXLogicProElements.Runtime {
+    func runtime(pressAnswered: Bool = true) -> AXLogicProElements.Runtime {
         builder.makeLogicRuntime(
             appElement: app,
             setAttributeHandler: { [self] element, attribute, value in
@@ -95,6 +95,7 @@ private final class RenameFake: @unchecked Sendable {
                     builder.setAttribute(editor, kAXValueAttribute as String, editorValue ?? current)
                     builder.setAttribute(app, kAXFocusedUIElementAttribute as String, editor)
                     editing = regions[idx]
+                    return pressAnswered
                 } else if action == kAXConfirmAction as String, CFEqual(element, editor), swapOnConfirm, let editing {
                     let value = builder.attributeValue(editor, kAXValueAttribute as String) as? String ?? ""
                     let other = builder.element(5_000)
@@ -116,21 +117,54 @@ private final class RenameFake: @unchecked Sendable {
 }
 
 private func params(track: Int = 0, bar: Int = 1, expected: String = measuredName, name: String = newName) -> [String: String] {
-    ["track": String(track), "start_bar": String(bar), "current_name": expected, "name": name]
+    ["track": String(track), "start_bar": String(bar), "current_name": expected, "name": name, "replace_existing": "true"]
 }
 
 @Suite("Issue1588 region rename")
 struct Issue1588RegionRenameTests {
-    @Test("renames the named region and reads the new name back from a fresh enumeration")
-    func renamesAndReadsBack() async throws {
+    @Test("renames the named region and reads the new name back from a fresh enumeration", arguments: [true, false])
+    func renamesAndReadsBack(answered: Bool) async throws {
         let fake = RenameFake(regions: [(measuredName, measuredHelp, 108)])
-        let result = await AccessibilityChannel.defaultRenameRegion(params: params(), runtime: fake.runtime(), settle: {})
+        let result = await AccessibilityChannel.defaultRenameRegion(params: params(), runtime: fake.runtime(pressAnswered: answered), settle: {})
         let body = decode(result.message)
         #expect(result.isSuccess)
         #expect(body["state"] as? String == "A")
         #expect(body["observed"] as? String == newName)
         #expect(try #require(body["write_attempted"] as? Bool))
         #expect(fake.actions == [kAXPressAction as String, kAXConfirmAction as String])
+    }
+
+    @Test("the current name alone never authorizes an overwrite")
+    func overwriteRequiresConfirmation() async throws {
+        let flags: [String?] = [nil, "false", "yes", "1", "TRUE"]
+        for flag in flags {
+            let fake = RenameFake(regions: [(measuredName, measuredHelp, 108)])
+            var request = params()
+            request["replace_existing"] = flag
+            let result = await AccessibilityChannel.defaultRenameRegion(
+                params: request, runtime: fake.runtime(), settle: {})
+            let body = decode(result.message)
+            #expect(!result.isSuccess)
+            #expect(body["error"] as? String == "slot_occupied")
+            #expect(!(try #require(body["write_attempted"] as? Bool)))
+            #expect(fake.actions.isEmpty)
+            #expect(fake.sets.isEmpty)
+        }
+    }
+
+    @Test("an unchanged name is verified without confirmation or opening the editor")
+    func unchangedName() async throws {
+        let fake = RenameFake(regions: [(measuredName, measuredHelp, 108)])
+        var request = params(name: measuredName)
+        request.removeValue(forKey: "replace_existing")
+        let result = await AccessibilityChannel.defaultRenameRegion(
+            params: request, runtime: fake.runtime(), settle: {})
+        let body = decode(result.message)
+        #expect(body["state"] as? String == "A")
+        #expect(body["observed"] as? String == measuredName)
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(fake.actions.isEmpty)
+        #expect(fake.sets.isEmpty)
     }
 
     @Test("a different current name is refused before any press")
@@ -191,11 +225,13 @@ struct Issue1588RegionRenameTests {
     }
 
     @Test("a different element carrying the new name in the slot is not State A")
-    func differentElementIsNotStateA() async {
+    func differentElementIsNotStateA() async throws {
         let fake = RenameFake(regions: [(measuredName, measuredHelp, 108)])
         fake.swapOnConfirm = true
         let result = await AccessibilityChannel.defaultRenameRegion(params: params(), runtime: fake.runtime(), settle: {})
         let body = decode(result.message)
+        let safeToRetry = try #require(body["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
         #expect(body["state"] as? String == "B")
     }
 
@@ -235,11 +271,32 @@ struct Issue1588RegionRenameTests {
     }
 
     @Test("logic_edit.rename_region is registered and routed to region.rename")
-    func registeredAndRouted() {
+    func registeredAndRouted() throws {
         let spec = OperationRegistry.spec(tool: "logic_edit", command: "rename_region")
         #expect(spec?.verification == .readbackRequired)
         #expect(spec?.mutability == .mutating)
+        let allowsReplacement = try #require(spec?.allowedParams.contains("replace_existing"))
+        #expect(allowsReplacement)
         #expect(ChannelRouter.routingTable["region.rename"] == [.accessibility])
+    }
+
+    @Test("only a literal boolean can authorize the routed rename")
+    func routesConfirmation() async {
+        let router = ChannelRouter()
+        let channel = MockChannel(id: .accessibility)
+        await router.register(channel)
+        let cache = StateCache()
+        var request: [String: Value] = [
+            "track": .int(0), "start_bar": .int(1), "current_name": .string(measuredName), "name": .string(newName),
+        ]
+        let flags: [Value?] = [.string("true"), .int(1), nil, .bool(false), .bool(true)]
+        for flag in flags {
+            request["replace_existing"] = flag
+            _ = await EditDispatcher.handle(command: "rename_region", params: request, router: router, cache: cache)
+        }
+        let calls = await channel.executedOps
+        let forwarded = calls.map { $0.1["replace_existing"] ?? "missing" }
+        #expect(forwarded == ["false", "false", "true"])
     }
 
     @Test("rename_region validates its parameters before routing")

@@ -15,7 +15,7 @@ struct Issue966RetainedPlanTests {
         let result = await ProjectDispatcher.handle(command: "inspect_session", params: [
             "domains": .array([.string("tracks"), .string("strips"), .string("routing")])
         ], router: ChannelRouter(), cache: cache, targetRegistry: registry,
-           cleanupAuditFileReader: .unavailable)
+           projectFileReader: .unavailable)
         let body = try #require(sharedJSONObject(sharedToolText(result)))
         let snapshot = try #require(body["snapshot_id"] as? String)
         let tracks = try #require(body["tracks"] as? [String: Any])
@@ -36,7 +36,7 @@ struct Issue966RetainedPlanTests {
                       registry: TargetRegistry) async -> CallTool.Result {
         await ProjectDispatcher.handle(command: "plan_session_repair", params: params,
             router: ChannelRouter(), cache: cache, targetRegistry: registry,
-            cleanupAuditFileReader: .unavailable)
+            projectFileReader: .unavailable)
     }
 
     @Test func emptyApprovedScopeProducesOneCanonicalNoChangePlan() async throws {
@@ -344,7 +344,7 @@ struct Issue966RetainedPlanTests {
                     for _ in 0..<StateCache.sessionCaptureLimit {
                         _ = await ProjectDispatcher.handle(command: "inspect_session", params: [:],
                             router: ChannelRouter(), cache: cache, targetRegistry: registry,
-                            cleanupAuditFileReader: .unavailable)
+                            projectFileReader: .unavailable)
                     }
                 }
                 let refused = await plan(["plan_id": .string(id)], cache: cache, registry: registry)
@@ -464,7 +464,7 @@ struct Issue966RetainedPlanTests {
         let result = await ProjectDispatcher.handle(command: "inspect_session", params: [
             "domains": .array(domains.map(Value.string))
         ], router: ChannelRouter(), cache: cache, targetRegistry: registry,
-           cleanupAuditFileReader: .unavailable)
+           projectFileReader: .unavailable)
         return try #require(sharedJSONObject(sharedToolText(result)))
     }
 
@@ -636,7 +636,7 @@ struct Issue966PlannerProbeWitnessTests {
     private func seed(_ cache: StateCache, _ registry: TargetRegistry) async throws -> String {
         let result = await ProjectDispatcher.handle(command: "inspect_session", params: [:],
             router: ChannelRouter(), cache: cache, targetRegistry: registry,
-            cleanupAuditFileReader: .unavailable)
+            projectFileReader: .unavailable)
         let isError = try #require(result.isError)
         #expect(!isError)
         let body = try #require(sharedJSONObject(sharedToolText(result)))
@@ -653,7 +653,7 @@ struct Issue966PlannerProbeWitnessTests {
                                               from: JSONSerialization.data(withJSONObject: raw))
         let result = await ProjectDispatcher.handle(command: spec.command, params: params,
             router: ChannelRouter(), cache: cache, targetRegistry: registry,
-            cleanupAuditFileReader: .unavailable)
+            projectFileReader: .unavailable)
         let text = sharedToolText(result)
         let typed = sharedJSONObject(text)
         let source = QualificationTransport.readbackSource(for: spec)

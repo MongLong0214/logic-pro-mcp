@@ -111,10 +111,9 @@ func testMCUHeartbeatPreservesPhysicalMixerCaptureBoundary(kind: String) async t
     #expect(await cache.captureBoundary(watching: [.mixer]) == before)
 }
 
-@Test(arguments: ["fader", "pan", "connection", "registration", "port", "census"])
+@Test(arguments: ["connection", "registration", "port", "census"])
 func testMCUMaterialChangesStillInvalidatePhysicalMixerCapture(kind: String) async throws {
     let cache = StateCache()
-    let parser = MCUFeedbackParser(cache: cache)
     await cache.updateChannelStrips([ChannelStripState(trackIndex: 0)])
     await cache.updateMCUConnection(MCUConnectionState(
         isConnected: true, registeredAsDevice: true,
@@ -122,35 +121,17 @@ func testMCUMaterialChangesStillInvalidatePhysicalMixerCapture(kind: String) asy
     ))
     let before = await cache.captureBoundary(watching: [.mixer])
     let version = await cache.currentVersion(for: .mixer)
-    switch kind {
-    case "fader": await parser.handle(.pitchBend(channel: 0, value: 8192))
-    case "pan": await parser.handle(.controlChange(channel: 0, controller: 0x30, value: 6))
-    default:
-        await cache.updateMCUConnection { connection in
-            switch kind {
-            case "connection": connection.isConnected = false
-            case "registration": connection.registeredAsDevice = false
-            case "port": connection.portName = "Other port"
-            default: connection.portCensus = .unknown(reason: "Catalog unavailable")
-            }
+    await cache.updateMCUConnection { connection in
+        switch kind {
+        case "connection": connection.isConnected = false
+        case "registration": connection.registeredAsDevice = false
+        case "port": connection.portName = "Other port"
+        default: connection.portCensus = .unknown(reason: "Catalog unavailable")
         }
     }
     #expect(await cache.captureBoundary(watching: [.mixer]) != before)
     let accepted = await cache.updateMCUConnection(ifCurrent: version) { $0.isConnected = false }
     #expect(!accepted)
-}
-
-@Test func testFeedbackParserUpdatesFaderState() async {
-    let cache = StateCache()
-    let parser = MCUFeedbackParser(cache: cache)
-    await cache.updateChannelStrips((0..<8).map { ChannelStripState(trackIndex: $0) })
-
-    let value: UInt16 = 8192
-    let event = MIDIFeedback.Event.pitchBend(channel: 2, value: value)
-    await parser.handle(event)
-
-    let strips = await cache.getChannelStrips()
-    #expect(abs(strips[2].volume - 0.5) < 0.01)
 }
 
 /// #1040: the MCU Mute LED is not the track header's Mute checkbox (Logic lights it on a track a
@@ -235,22 +216,6 @@ func testMCUMaterialChangesStillInvalidatePhysicalMixerCapture(kind: String) asy
     #expect(!track0Soloed) // track 0 untouched
     let track8Soloed = try #require(tracks[8].isSoloed)
     #expect(track8Soloed)  // track 8 soloed
-}
-
-@Test func testFeedbackParserFaderBankOffset() async {
-    let cache = StateCache()
-    let parser = MCUFeedbackParser(cache: cache)
-
-    await cache.updateChannelStrips((0..<16).map { ChannelStripState(trackIndex: $0) })
-    await parser.setBankOffsetProvider { 1 } // bank 1 → offset 8
-
-    // PitchBend ch0 at bank 1 → should update strip 8
-    let event = MIDIFeedback.Event.pitchBend(channel: 0, value: 8192)
-    await parser.handle(event)
-
-    let strips = await cache.getChannelStrips()
-    #expect(strips[0].volume == 0.0) // strip 0 untouched
-    #expect(abs(strips[8].volume - 0.5) < 0.01) // strip 8 updated
 }
 
 @Test func testFeedbackParserHandlesNoteOffForSelectAndLeavesTheArmAlone() async throws {

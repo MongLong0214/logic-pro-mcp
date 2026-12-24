@@ -15,6 +15,7 @@ from AppKit import NSWorkspace, NSApplicationActivateIgnoringOtherApps, NSScreen
 from Scripts.verify.live import cfbridge as axb
 from .storage import digest as sha, data
 from . import midi
+from Scripts import ui_flows
 
 base = None
 owner = None
@@ -761,7 +762,7 @@ class UI:
         self.active()
         if global_action:
             ensure(
-                list(path) in [["Logic Pro", "설정", "일반…"], ["파일", "신규"]], "disallowed global action"
+                tuple(path) in [ui_flows.menu("settings_general"), ui_flows.menu("new_project")], "disallowed global action"
             )
         else:
             self.project()
@@ -1026,7 +1027,7 @@ class UI:
             private(path)
 
     def settings(self, mode="set"):
-        self.menu("Logic Pro", "설정", "일반…", global_action=True)
+        self.menu(*ui_flows.menu("settings_general"), global_action=True)
         w = self.dialog(title="설정")
         keep = "현재 프로젝트를 계속 열어두기"
         try:
@@ -1099,7 +1100,7 @@ class UI:
         src = private(src)
         ensure(src.is_file() and sha(src) == self.meta["digest"], "MIDI source changed")
         ensure(not self.own and not self.path and self.policy, "fresh start")
-        self.menu("파일", "신규", global_action=True)
+        self.menu(*ui_flows.menu("new_project"), global_action=True)
 
         def fresh():
             w = self.front()
@@ -1154,7 +1155,7 @@ class UI:
         self.press(self.get(sheet, "Button", "생성"), w, closes=True)
         wait(lambda: not self.find(w, "Sheet", depth=1), "track ready")
         time.sleep(1.3)
-        self.menu("파일", "가져오기", "MIDI 파일…")
+        self.menu(*ui_flows.menu("import_midi"))
         self.panel(src, "가져오기", opening=True)
         time.sleep(0.8)
         if self.front() and not self.same(self.front(), w):
@@ -1335,7 +1336,7 @@ class Session(UI):
         w = self.project()
 
         def radio():
-            return self.get(self.mapping()[lane][0], "RadioButton", "포커스 있음")
+            return self.get(self.mapping()[lane][0], "RadioButton", ui_flows.find("track_focus")["title"])
 
         # AXPress first; Logic's focus radio can ignore it (2026-12-18, Value stayed 0), so fall back to the
         # coordinate click. Both go through reveal(), so the radio is on screen whatever the window size.
@@ -1358,7 +1359,7 @@ class Session(UI):
     def mute_state(self):
         values = {}
         for k, (row, e) in self.mapping().items():
-            val = self.v(self.get(row, "CheckBox", "음소거"), "Value")
+            val = self.v(self.get(row, "CheckBox", ui_flows.find("track_mute")["title"]), "Value")
             ensure(
                 val in (0, 1) and ("음소거" in self.v(e, "Description")) == bool(val),
                 "header / MIDI disagree " + k,
@@ -1373,7 +1374,7 @@ class Session(UI):
             if bool(m) == current[k]:
                 continue
             def button(k=k):
-                return self.get(self.mapping()[k][0], "CheckBox", "음소거")
+                return self.get(self.mapping()[k][0], "CheckBox", ui_flows.find("track_mute")["title"])
 
             ensure(bool(self.v(button(), "Value")) == current[k], "concurrent mute")
             self.click(self.project(), button)
@@ -1398,7 +1399,7 @@ class Session(UI):
 
     def render_dialog(self):
         self.select_all()
-        self.menu("파일", "바운스", "프로젝트 또는 섹션…")
+        self.menu(*ui_flows.menu("bounce_project"))
         d = self.dialog(ident="_NS:1217")
         time.sleep(0.38)
         return d
@@ -1522,7 +1523,7 @@ class Session(UI):
         path = private(self.root / (name + ".wav"))
         expected = round(self.meta["clock"]["end"] * 44100)
         wait(
-            lambda: path.stat().st_size >= max(30, (expected - 100) * DEPTHS[depth][1]),
+            lambda: path.stat().st_size >= max(30, (expected - 100) * FRAME_BYTES[depth]),
             "writing PCM",
             max(150, self.meta["clock"]["end"] * 3),
             0.45,
@@ -1605,6 +1606,8 @@ class Session(UI):
 
 # Bounce bit-depth popup value (Logic 13 Bounce.strings 23 / 300763) -> (soundfile subtype, bytes per stereo frame).
 DEPTHS = {"24비트": ("PCM_24", 6), "32비트 부동소수": ("FLOAT", 8)}
+# What a file may have when a bounce puts the user's own setting back.
+FRAME_BYTES = {"8비트": 2, "16비트": 4, **{name: size for name, (_, size) in DEPTHS.items()}}
 
 
 def front(pid, attempts=10):

@@ -8,7 +8,7 @@ private let serverResourceText = sharedResourceText
 // ServerStartRecorder lives in SharedTestHelpers (SharedServerStartRecorder, aliased via EndToEndTests)
 
 @Test func testLogicProServerHandlersListCatalogAndTemplates() async {
-    let server = LogicProServer()
+    let server = LogicProServer(pollerRuntime: .fastTest)
     let handlers = await server.makeHandlers()
 
     let tools = await handlers.listTools(ListTools.Parameters())
@@ -91,7 +91,7 @@ private let serverResourceText = sharedResourceText
 }
 
 @Test func testLogicProServerHandlersDispatchToolNamesWithoutStartingServer() async {
-    let server = LogicProServer()
+    let server = LogicProServer(pollerRuntime: .fastTest)
     let handlers = await server.makeHandlers()
     let toolNames = [
         "logic_transport",
@@ -121,7 +121,7 @@ private let serverResourceText = sharedResourceText
 
 @Test(processInspectionUnavailableInSandbox)
 func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async throws {
-    let server = LogicProServer()
+    let server = LogicProServer(pollerRuntime: .fastTest)
     let handlers = await server.makeHandlers()
 
     let transport = try await handlers.readResource(.init(uri: "logic://transport/state"))
@@ -159,7 +159,7 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
         stopChannels: { await recorder.record("stopChannels") },
         stopPorts: { await recorder.record("stopPorts") }
     )
-    let server = LogicProServer(runtimeOverrides: overrides)
+    let server = LogicProServer(runtimeOverrides: overrides, pollerRuntime: .fastTest)
 
     try await server.start()
 
@@ -230,7 +230,7 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
         stopChannels: {},
         stopPorts: {}
     )
-    let server = LogicProServer(runtimeOverrides: overrides)
+    let server = LogicProServer(runtimeOverrides: overrides, pollerRuntime: .fastTest)
 
     try await server.start()
 
@@ -251,7 +251,7 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
         stopChannels: { await recorder.record("stopChannels") },
         stopPorts: { await recorder.record("stopPorts") }
     )
-    let server = LogicProServer(runtimeOverrides: overrides)
+    let server = LogicProServer(runtimeOverrides: overrides, pollerRuntime: .fastTest)
 
     // #1911: a failed bring-up no longer ends the process; tool calls get the failure instead.
     try await server.start()
@@ -287,7 +287,7 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
         stopChannels: { await recorder.record("stopChannels") },
         stopPorts: { await recorder.record("stopPorts") }
     )
-    let server = LogicProServer(runtimeOverrides: overrides)
+    let server = LogicProServer(runtimeOverrides: overrides, pollerRuntime: .fastTest)
 
     try await server.start()
 
@@ -318,7 +318,7 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
         serve: { await recorder.record("serve") },
         stopPoller: { await recorder.record("stopPoller") }
     )
-    let server = LogicProServer(runtimeOverrides: overrides)
+    let server = LogicProServer(runtimeOverrides: overrides, pollerRuntime: .fastTest)
 
     try await server.start()
 
@@ -352,7 +352,7 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
         serve: { await recorder.record("serve") },
         stopPoller: { await recorder.record("stopPoller") }
     )
-    let server = LogicProServer(runtimeOverrides: overrides)
+    let server = LogicProServer(runtimeOverrides: overrides, pollerRuntime: .fastTest)
 
     try await server.start()
 
@@ -407,7 +407,7 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
         stopChannels: { await recorder.record("stopChannels") },
         stopPorts: { await recorder.record("stopPorts") }
     )
-    let server = LogicProServer(runtimeOverrides: overrides)
+    let server = LogicProServer(runtimeOverrides: overrides, pollerRuntime: .fastTest)
 
     await server.stop()
 
@@ -434,7 +434,7 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
         stopChannels: { await recorder.record("stopChannels") },
         stopPorts: { await recorder.record("stopPorts") }
     )
-    let server = LogicProServer(runtimeOverrides: overrides)
+    let server = LogicProServer(runtimeOverrides: overrides, pollerRuntime: .fastTest)
 
     await server.stop()
     await server.stop()

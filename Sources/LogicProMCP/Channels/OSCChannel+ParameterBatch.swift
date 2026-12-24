@@ -1,0 +1,671 @@
+import CryptoKit
+import Foundation
+
+/// #955, #299, #862: every parameter of one plug-in at once over Logic's OSC surface. Read them all, write a
+/// checked list, put back what a call wrote. One selection, one plug-in focus, one page walk per call; each
+/// write is read right before and proved from the text Logic shows after it.
+extension OSCChannel {
+    /// One parameter as Logic's pages show it.
+    struct SurfaceValue: Sendable, Equatable {
+        /// 1-based place among the plug-in's surface parameters: tells two of one name apart.
+        let position: Int
+        let name: String
+        let location: PluginParamIndexMap.Location
+        let control: Double?
+        let display: String?
+    }
+
+    /// What a requested row must end as.
+    struct WantedValue: Sendable, Equatable {
+        let control: Double
+        /// The text Logic must show; nil with no `number`: the control value alone is proved.
+        let display: String?
+        /// The number that text must read as, in the parameter's unit.
+        var number: Double?
+
+        func holds(_ control: Double, _ display: String) -> Bool {
+            if let number { return OSCDisplayValue.number(display).map { abs($0 - number) < 1e-6 } ?? false }
+            return abs(control - self.control) <= OSCChannel.controlEchoTolerance && (self.display ?? display) == display
+        }
+
+        var text: String? { display ?? number.map { String($0) } }
+    }
+
+    struct WrittenParameter: Sendable, Equatable {
+        let param: String
+        let position: Int
+        let name: String
+        let before: WantedValue
+        let after: WantedValue
+    }
+
+    /// One confirmed list, by its idempotency key. Lives as long as the server.
+    struct AppliedParameters: Sendable {
+        let digest: String
+        let target: [String]
+        var written: [WrittenParameter]
+        var response: String
+        var succeeded: Bool
+    }
+
+    struct FocusedPlugin {
+        let selected: (name: String, number: Int)
+        let surfaceName: String
+        let target: OSCPluginTarget
+        let track: Int
+        let insert: Int
+
+        var identity: [String: Any] {
+            ["track_index": track, "track_name": selected.name, "insert": insert, "insert_index": insert,
+             "plugin_id": target.identity, "plugin_name": OSCChannel.unbypassedName(surfaceName),
+             "insert_bypassed": surfaceName.hasPrefix("*")]
+        }
+    }
+
+    enum FocusOutcome {
+        case focused(FocusedPlugin)
+        case refused(ChannelResult)
+    }
+
+    /// Proves project, track, insert and plug-in, and puts the surface on it.
+    func focus(_ operation: String, _ params: [String: String], write: Bool) async -> FocusOutcome {
+        guard let track = params["track"].flatMap(Int.init), track >= 0,
+              let insert = params["insert"].flatMap(Int.init), (0..<Self.insertSlotCount).contains(insert),
+              let plugin = params["plugin"].flatMap(OSCPluginTarget.init(requested:)) else {
+            return .refused(refuse(operation, "track, insert 0…11 and plugin are required"))
+        }
+        if PluginParamIndexMaps.pageAccessUnverified(plugin) {
+            return .refused(refuse(operation, "\(plugin.name) has no measured OSC parameter pages (page access unverified)"))
+        }
+        if let refusal = await preflight(operation, params, write: write) { return .refused(refusal) }
+        guard let selected = await selectTrack(index: track, expectedName: params["expected_track_name"]) else {
+            return .refused(refuse(operation, selectionRefusal ?? "the selected track could not be proved to be track \(track)"))
+        }
+        guard let surfaceName = await insertName(plugin, at: insert) else {
+            return .refused(refuse(operation, "insert \(insert) is not the only \(plugin.identity) on '\(selected.name)'"))
+        }
+        guard await focusPlugin(plugin, insert: insert) else {
+            return .refused(refuse(operation, "the surface's plug-in focus could not be moved to insert \(insert)"))
+        }
+        return .focused(.init(selected: selected, surfaceName: surfaceName, target: plugin, track: track, insert: insert))
+    }
+
+    /// Every parameter once, in Logic's order. Nil when a page could not be proved.
+    func surfaceValues(_ plugin: FocusedPlugin) async -> [SurfaceValue]? {
+        guard let walk = await walkAllPages(pluginName: plugin.surfaceName) else { return nil }
+        var seen = Set<Int>()
+        var values: [SurfaceValue] = []
+        for page in walk.map.pages.keys.sorted() {
+            for slot in (walk.map.pages[page] ?? [:]).keys.sorted() {
+                let location = PluginParamIndexMap.Location(page: page, slot: slot)
+                let position = walk.map.parameterIndex(of: location)
+                guard let name = walk.map.pages[page]?[slot], seen.insert(position).inserted else { continue }
+                let reading = walk.readings[location]
+                values.append(.init(position: position, name: name, location: location,
+                                    control: reading?.control, display: reading?.display))
+            }
+        }
+        return values
+    }
+
+    private func stillFocused(_ plugin: FocusedPlugin) async -> Bool {
+        guard await latestText("/3/trackname") == plugin.selected.name,
+              await latestNumber("/3/track#") == Double(plugin.selected.number),
+              let focusedName = await latestText("/3/pluginname"), plugin.target.matches(surfaceName: focusedName),
+              await insertName(plugin.target, at: plugin.insert) == plugin.surfaceName else { return false }
+        return true
+    }
+
+    // A walk starting on page one can reuse the write echo (focusMark predates it).
+    // Force a blank and return before certifying either application or restoration.
+    private func verifiedSurfaceAfterWrites(_ plugin: FocusedPlugin) async -> [SurfaceValue]? {
+        guard await stillFocused(plugin), await refreshPage(), await stillFocused(plugin) else { return nil }
+        return await surfaceValues(plugin)
+    }
+
+    static func row(_ value: SurfaceValue, plugin: String) -> [String: Any] {
+        var row: [String: Any] = [
+            "param": value.name, "position": value.position, "control": value.control.map { $0 as Any } ?? NSNull(),
+            "display": value.display.map { $0 as Any } ?? NSNull(),
+        ]
+        if let entry = OSCParameterTable.entry(plugin: plugin, surfaceName: value.name) {
+            row["param_key"] = entry.key
+            row["unit"] = entry.unit
+            if let display = value.display, let shown = entry.value(ofDisplay: display) { row["value"] = shown }
+        }
+        return row
+    }
+
+    // MARK: - Read all, compare
+
+    func getParameters(_ params: [String: String]) async -> ChannelResult {
+        let operation = "logic_plugins.get_parameters_verified"
+        let earlier: [[String: Any]]?
+        if let raw = params["compare_to"] {
+            guard let rows = Self.rows(raw) else { return refuse(operation, "compare_to must be a non-empty list of parameters") }
+            earlier = rows
+        } else { earlier = nil }
+        let plugin: FocusedPlugin
+        switch await focus(operation, params, write: false) {
+        case .refused(let result): return result
+        case .focused(let focused): plugin = focused
+        }
+        guard let values = await surfaceValues(plugin) else {
+            return refuse(operation, "the plug-in's parameter pages could not be read in full")
+        }
+        guard !values.isEmpty else { return refuse(operation, "Logic shows no parameter of this plug-in on its surface") }
+        let unread = values.filter { $0.control == nil || $0.display == nil }.map(\.name)
+        var extras: [String: Any] = [
+            "operation": operation, "verify_source": "osc_echo", "observation_scope": "all_surface_parameters",
+            "target_identity": plugin.identity, "parameters": values.map { Self.row($0, plugin: plugin.target.identity) },
+            "complete": unread.isEmpty, "unread": unread, "atomic_snapshot": false, "write_attempted": false,
+            "not_on_surface": OSCParameterTable.notOnSurface[plugin.target.identity] ?? [],
+        ]
+        if let earlier { extras["comparison"] = Self.compare(earlier, values, plugin: plugin.target.identity) }
+        return .success(unread.isEmpty ? HonestContract.encodeV2StateA(extras: extras)
+            : HonestContract.encodeV2StateB(reason: .readbackUnavailable, extras: extras))
+    }
+
+    /// `earlier` (rows of an earlier read) against now: what changed, what is gone, what is new.
+    static func compare(_ earlier: [[String: Any]], _ now: [SurfaceValue], plugin: String) -> [String: Any] {
+        var left = now
+        var changed: [[String: Any]] = [], missing: [String] = [], same = 0, unknown: [String] = []
+        for row in earlier {
+            let name = row["param"] as? String ?? ""
+            guard let index = left.firstIndex(where: { matches($0, row, plugin: plugin) }) else { missing.append(name); continue }
+            let value = left.remove(at: index)
+            guard let was = row["display"] as? String, let shown = value.display else { unknown.append(name); continue }
+            let moved = (JSONInspector.number(of: row["control"] ?? NSNull())).flatMap { before in
+                value.control.map { abs($0 - before) > controlEchoTolerance }
+            } ?? false
+            if was == shown, !moved { same += 1; continue }
+            changed.append(["param": value.name, "position": value.position, "before": was, "after": shown,
+                            "control_before": row["control"] ?? NSNull(), "control_after": value.control.map { $0 as Any } ?? NSNull()])
+        }
+        return ["changed": changed, "same": same, "missing": missing, "extra": left.map(\.name), "unknown": unknown,
+                "equal": changed.isEmpty && missing.isEmpty && left.isEmpty && unknown.isEmpty]
+    }
+
+    private static func matches(_ value: SurfaceValue, _ row: [String: Any], plugin: String) -> Bool {
+        guard let name = (row["param"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return false }
+        if let position = JSONInspector.number(of: row["position"] ?? NSNull()), Int(position) != value.position { return false }
+        if PluginParamIndexMap.normalized(name) == PluginParamIndexMap.normalized(value.name) { return true }
+        guard let entry = OSCParameterTable.entry(plugin: plugin, param: name) else { return false }
+        return PluginParamIndexMap.normalized(entry.surfaceName) == PluginParamIndexMap.normalized(value.name)
+    }
+
+    static func rows(_ raw: String) -> [[String: Any]]? {
+        guard let rows = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [[String: Any]], !rows.isEmpty else { return nil }
+        return rows
+    }
+
+    // MARK: - Check a list
+
+    struct CheckedRow {
+        let index: Int
+        let param: String
+        var status: String
+        var detail: String?
+        var value: SurfaceValue?
+        var wanted: WantedValue?
+        var isType = false
+    }
+
+    /// Every requested row against what Logic shows now; nothing is written. `status` is `change`,
+    /// `unchanged`, or the reason the row cannot be written.
+    static func check(_ requests: [[String: Any]], against values: [SurfaceValue], plugin: String) -> [CheckedRow] {
+        // The type the list asks for decides what the other rows may name.
+        var rows = requests.enumerated().map { index, request -> CheckedRow in
+            let param = (request["param"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            var row = CheckedRow(index: index, param: param, status: "invalid_request")
+            guard !param.isEmpty else { row.detail = "param is required"; return row }
+            let hits = values.filter { matches($0, request, plugin: plugin) }
+            guard let value = hits.first else {
+                row.status = "unknown_parameter"
+                row.detail = OSCParameterTable.absence(plugin: plugin, param: param) ?? "Logic shows no parameter of this name on its surface"
+                return row
+            }
+            guard hits.count == 1 else {
+                row.status = "ambiguous_parameter"
+                row.detail = "positions \(hits.map(\.position)) carry this name; give position"
+                return row
+            }
+            row.value = value
+            let entry = OSCParameterTable.entry(plugin: plugin, surfaceName: value.name)
+            row.isType = entry?.key == OSCParameterTable.typeKey
+            guard let control = value.control, let display = value.display else { row.status = "not_observed"; return row }
+            switch wanted(request, entry: entry) {
+            case .failure(let refusal): row.status = refusal.status; row.detail = refusal.detail; return row
+            case .success(let wanted): row.wanted = wanted
+            }
+            if let expected = request["expected_before"], !shows(expected, control: control, display: display, entry: entry) {
+                row.status = "changed_since_read"
+                row.detail = "Logic shows \(display)"
+                return row
+            }
+            let same = row.wanted?.holds(control, display) ?? false
+            row.status = same ? "unchanged" : "change"
+            return row
+        }
+        let counts = Dictionary(grouping: rows.compactMap { $0.value?.position }, by: { $0 }).mapValues(\.count)
+        for index in rows.indices where (rows[index].value.map { counts[$0.position] ?? 0 } ?? 0) > 1 { rows[index].status = "duplicate_parameter" }
+        // Apply writes the requested circuit first. Resolve raw type controls only
+        // at a measured choice, without guessing how Logic rounds between steps.
+        if plugin == OSCParameterTable.compressor,
+           let type = OSCParameterTable.entry(plugin: plugin, param: OSCParameterTable.typeKey),
+           case .choices(let choices) = type.scale {
+            let circuit: String?
+            if let requested = rows.first(where: { $0.isType })?.wanted {
+                circuit = choices.indices.first { index in
+                    abs(Double(index) / Double(choices.count - 1) - requested.control) <= controlEchoTolerance
+                }.map { choices[$0].text }
+            } else {
+                let observed = values.filter { OSCParameterTable.entry(plugin: plugin, surfaceName: $0.name)?.key == type.key }
+                circuit = observed.count == 1 ? observed.first?.display : nil
+            }
+            let model = OSCParameterTable.CompressorCircuit(circuit)
+            for index in rows.indices {
+                let row = rows[index]
+                guard row.status == "change" || row.status == "unchanged",
+                      let value = row.value, row.wanted?.control == 0,
+                      let key = OSCParameterTable.entry(plugin: plugin, surfaceName: value.name)?.key,
+                      let reason = model.refusalForOff(key) else { continue }
+                rows[index].status = "unsupported_circuit"
+                rows[index].detail = reason
+            }
+        }
+        return rows
+    }
+
+    struct RowRefusal: Error { let status: String; let detail: String }
+
+    /// `expected_before` in any form a value may take: Logic's text, a number or a name.
+    private static func shows(_ expected: Any, control: Double, display: String, entry: SurfaceParameter?) -> Bool {
+        if let text = expected as? String, text == display { return true }
+        if let entry, case .success(let wanted) = entry.wanted(expected) { return wanted.holds(control, display) }
+        if let number = JSONInspector.number(of: expected) { return abs(number - control) <= controlEchoTolerance }
+        return false
+    }
+
+    /// A row of an earlier read (`control` with `display`), a value in the parameter's own unit, or a bare
+    /// control value (`unit: osc_control`).
+    static func wanted(_ request: [String: Any], entry: SurfaceParameter?) -> Result<WantedValue, RowRefusal> {
+        if let control = JSONInspector.number(of: request["control"] ?? NSNull()), request["value"] == nil || request["display"] != nil {
+            guard (0...1).contains(control) else { return .failure(.init(status: "out_of_range", detail: "control is 0…1")) }
+            return .success(.init(control: control, display: request["display"] as? String))
+        }
+        guard let value = request["value"] else { return .failure(.init(status: "invalid_request", detail: "value or control is required")) }
+        let unit = request["unit"] as? String
+        if unit == controlUnit || (unit == nil && entry == nil) {
+            guard let control = JSONInspector.number(of: value), !JSONInspector.isBoolean(value), (0...1).contains(control) else {
+                return .failure(.init(status: "out_of_range", detail: "an \(controlUnit) value is a number 0…1"))
+            }
+            return .success(.init(control: control, display: nil))
+        }
+        guard let entry else {
+            return .failure(.init(status: "invalid_request", detail: "this parameter has no measured unit; use unit \(controlUnit) (0…1)"))
+        }
+        guard unit == nil || unit == entry.unit else {
+            return .failure(.init(status: "invalid_request", detail: "\(entry.key) takes unit \(entry.unit) or \(controlUnit)"))
+        }
+        // Asked for in so many words: the closest step within the range, which the answer names.
+        if let nearest = request["nearest"], JSONInspector.isBoolean(nearest), nearest as? Bool == true,
+           let number = JSONInspector.number(of: value), case .failure(let refusal) = entry.wanted(value), refusal.status == "between_steps",
+           let step = entry.nearest(number) {
+            return entry.wanted(step)
+        }
+        return entry.wanted(value)
+    }
+
+    static func report(_ row: CheckedRow, request: [String: Any]) -> [String: Any] {
+        var out: [String: Any] = ["request_index": row.index, "param": row.param, "requested": request, "status": row.status]
+        if let detail = row.detail { out["detail"] = detail }
+        if request["nearest"] != nil, let used = row.wanted?.number { out["value_used"] = used }
+        if let value = row.value {
+            out["surface_name"] = value.name
+            out["position"] = value.position
+            out["observed_before"] = value.display.map { $0 as Any } ?? NSNull()
+            out["control_before"] = value.control.map { $0 as Any } ?? NSNull()
+        }
+        return out
+    }
+
+    // MARK: - Write one slot
+
+    enum SlotWrite: Equatable {
+        case shown(control: Double, display: String)
+        /// Logic did not answer, or something else moved the control: what it holds is not known.
+        case unknown(String)
+    }
+
+    /// Shows the page of `location` and returns what Logic shows there now, when the name still matches.
+    func slotNow(_ location: PluginParamIndexMap.Location, name: String) async -> (control: Double, display: String)? {
+        for _ in 0..<Self.parameterPageLimit {
+            guard let page = await latestNumber("/3/page#").map({ Int($0) }) else { return nil }
+            if page == location.page { break }
+            let (step, back) = page < location.page ? ("/3/page+", "/3/page-") : ("/3/page-", "/3/page+")
+            guard await press(step, onPage: 3, waitingFor: "/3/page#", readOnPage: 3) != nil else { return nil }
+            undo.append((3, back, "/3/page#"))
+        }
+        guard await latestNumber("/3/page#").map({ Int($0) }) == location.page,
+              await latestText("/3/parname\(location.slot)") == name,
+              let control = await latestNumber("/3/par\(location.slot)"),
+              let display = await latestText("/3/value\(location.slot)") else { return nil }
+        return (control, display)
+    }
+
+    /// Logic answers a write within 93 ms or not at all.
+    var writeAnswerMs: Int { min(host.echoTimeoutMs, 300) }
+
+    /// In front with the plug-in window closed, Logic takes a value and sends no answer (LB-158). The round trip
+    /// over an empty insert slot makes it send the page, with what it holds now. Nil: it did not send it.
+    func valueAfterSilentWrite(_ slot: Int) async -> (control: Double, display: String)? {
+        guard await refreshPage(), let value = await arrivedParameter(slot), let control = value.control else { return nil }
+        return (control, value.display)
+    }
+
+    /// Sends one control value and waits until Logic's own answer to it has held.
+    func writeSlot(_ slot: Int, _ control: Double,
+                   retryIfUnchanged previous: (plugin: FocusedPlugin, value: SurfaceValue)? = nil) async -> SlotWrite {
+        let address = "/3/par\(slot)", mark = await link.sequence()
+        _ = await link.send(address, [.float(Float(control))])
+        let sentAt = await link.milliseconds()
+        lastWriteAt = sentAt
+        guard await link.echo(address, after: mark, timeoutMs: writeAnswerMs) != nil else {
+            guard let read = await valueAfterSilentWrite(slot) else {
+                return .unknown("Logic did not answer the value written to \(address), and its page could not be read again")
+            }
+            // A silent datagram can also be lost. Only repeat an absolute batch write when
+            // the refocused page still proves the exact starting value and the same target.
+            if let (plugin, value) = previous, read.display == value.display, read.control == value.control,
+               await stillFocused(plugin),
+               await latestNumber("/3/page#") == Double(value.location.page),
+               await latestText("/3/parname\(slot)") == value.name,
+               await latestNumber(address) == read.control, await latestText("/3/value\(slot)") == read.display,
+               !listStopped, !Task.isCancelled {
+                return await writeSlot(slot, control)
+            }
+            return .shown(control: read.control, display: read.display)
+        }
+        let remaining = host.latencyBoundMs - (await link.milliseconds() - sentAt)
+        if remaining > 0 { await link.pause(milliseconds: remaining) }
+        await quiet(after: mark)
+        guard let held = await latestNumber(address), let display = await latestText("/3/value\(slot)") else {
+            return .unknown("Logic did not report \(address) after the write")
+        }
+        return .shown(control: held, display: display)
+    }
+
+    /// One parameter with a measured scale: one write, proved by Logic's text; any other text puts the value
+    /// from before back.
+    func writeMeasured(_ operation: String, _ entry: SurfaceParameter, _ wanted: WantedValue, _ location: PluginParamIndexMap.Location,
+                       name: String, requested: String, identity: [String: Any]) async -> ChannelResult {
+        guard let before = await slotNow(location, name: name) else {
+            return refuse(operation, "Logic has not reported the current value of \(entry.surfaceName)")
+        }
+        var base: [String: Any] = ["requested": requested, "unit": entry.unit, "observed_before": before.display]
+        func done(_ control: Double, _ display: String, wrote: Bool) -> ChannelResult {
+            base["observed_display"] = display
+            base["observed_value"] = entry.value(ofDisplay: display) ?? NSNull()
+            base["observed_control"] = control
+            base["write_attempted"] = wrote
+            if !wrote { base["no_op"] = true }
+            return .success(HonestContract.encodeV2StateA(extras: stateAExtras(operation, identity: identity, extras: base)))
+        }
+        if wanted.holds(before.control, before.display) { return done(before.control, before.display, wrote: false) }
+        switch await writeSlot(location.slot, wanted.control) {
+        case .unknown(let why): return unconfirmed(operation, identity: identity, detail: why, extras: base)
+        case .shown(let control, let display):
+            if wanted.holds(control, display) {
+                guard let held = await valueAfterSilentWrite(location.slot),
+                      await latestText("/3/parname\(location.slot)") == name,
+                      await latestText("/3/trackname") == (identity["track_name"] as? String),
+                      wanted.holds(held.control, held.display) else {
+                    return unconfirmed(operation, identity: identity,
+                                       detail: "The refreshed page did not confirm \(entry.surfaceName)", extras: base)
+                }
+                return done(held.control, held.display, wrote: true)
+            }
+            base["observed_display"] = display
+            let detail = "Logic shows \(display) for \(entry.surfaceName) after \(requested) \(entry.unit) was written"
+            let back = WantedValue(control: before.control, display: before.display)
+            if case .shown(let held, let text) = await writeSlot(location.slot, before.control), back.holds(held, text) {
+                return mismatch(operation, identity: identity, detail: detail, restored: true, extras: base)
+            }
+            return unconfirmed(operation, identity: identity, detail: detail + "; the value from before could not be restored", extras: base)
+        }
+    }
+
+    // MARK: - Apply
+
+    func applyParameters(_ params: [String: String]) async -> ChannelResult {
+        let operation = "logic_plugins.apply_parameters_verified"
+        guard let key = params["idempotency_key"], !key.isEmpty, let raw = params["changes"], var requests = Self.rows(raw) else {
+            return refuse(operation, "idempotency_key and a non-empty list of changes are required")
+        }
+        // The type comes first: the other rows are read again under it.
+        requests = requests.filter { Self.namesType($0, plugin: params["plugin"]) } + requests.filter { !Self.namesType($0, plugin: params["plugin"]) }
+        let target = Self.appliedTarget(params)
+        let digest = SHA256.hash(data: Data((target.joined(separator: "\u{1}") + "\u{2}" + raw).utf8)).map { String(format: "%02x", $0) }.joined()
+        if let earlier = applied[key] {
+            guard earlier.digest == digest else {
+                return batchFailure(operation, .invalidParams, "idempotency_key \(key) was used for another list or target", written: false,
+                                    extras: ["idempotency_conflict": true])
+            }
+            let message = Self.merging(["replayed": true], into: earlier.response)
+            return earlier.succeeded ? .success(message) : .error(message)
+        }
+        let plugin: FocusedPlugin
+        switch await focus(operation, params, write: true) {
+        case .refused(let result): return result
+        case .focused(let focused): plugin = focused
+        }
+        guard let before = await surfaceValues(plugin) else {
+            return refuse(operation, "the plug-in's parameter pages could not be read in full")
+        }
+        let identity = plugin.target.identity
+        let checked = Self.check(requests, against: before, plugin: identity)
+        var rows = checked.map { Self.report($0, request: requests[$0.index]) }
+        var base: [String: Any] = ["idempotency_key": key, "plan_digest": digest, "target_identity": plugin.identity]
+        if let recommendation = params["recommendation"], let object = try? JSONSerialization.jsonObject(with: Data(recommendation.utf8)) {
+            base["recommendation"] = object
+        }
+        guard checked.allSatisfy({ ["change", "unchanged"].contains($0.status) }) else {
+            base["entries"] = rows
+            return batchFailure(operation, .invalidParams, "nothing was written: " + checked.filter { !["change", "unchanged"].contains($0.status) }
+                .map { "\($0.param): \($0.detail ?? $0.status)" }.joined(separator: "; "), written: false, extras: base)
+        }
+
+        var record = AppliedParameters(digest: digest, target: target, written: [], response: "{}", succeeded: false)
+        applied[key] = record
+        var now = before
+        var failure: String?
+        var unknownOutcome = false
+        for (index, row) in checked.enumerated() {
+            guard let was = row.value, let wanted = row.wanted, let control = was.control, let display = was.display else { continue }
+            if failure != nil { rows[index]["status"] = "not_attempted"; continue }
+            if row.status == "unchanged", !now.contains(where: { $0.position == was.position && $0 != was }) { continue }
+            if listStopped { failure = "the call was cancelled"; rows[index]["status"] = "not_attempted"; continue }
+            // What a new type shows for this parameter is where this write starts from.
+            guard let current = now.first(where: { $0.name == was.name && $0.position == was.position }) else {
+                failure = "\(was.name) is not shown after the type changed"; rows[index]["status"] = "rejected"; continue
+            }
+            guard let shown = await slotNow(current.location, name: current.name) else {
+                failure = "\(was.name) could not be read right before the write"; rows[index]["status"] = "rejected"; continue
+            }
+            guard shown.display == current.display, abs(shown.control - (current.control ?? -1)) <= Self.controlEchoTolerance else {
+                failure = "\(was.name) was changed by something else: \(current.display ?? "?") became \(shown.display)"
+                rows[index]["status"] = "rejected"; rows[index]["observed_after"] = shown.display; continue
+            }
+            if wanted.holds(shown.control, shown.display) { rows[index]["status"] = "unchanged"; continue }
+            record.written.append(.init(param: row.param, position: was.position, name: was.name,
+                                        before: .init(control: control, display: display), after: wanted))
+            applied[key] = record
+            switch await writeSlot(current.location.slot, wanted.control, retryIfUnchanged: (plugin, current)) {
+            case .unknown(let why):
+                failure = why; unknownOutcome = true; rows[index]["status"] = "unknown"
+            case .shown(let held, let text):
+                rows[index]["observed_after"] = text
+                rows[index]["control_after"] = held
+                record.written[record.written.count - 1] = .init(param: row.param, position: was.position, name: was.name,
+                    before: .init(control: control, display: display), after: .init(control: held, display: text))
+                applied[key] = record
+                if wanted.holds(held, text) { rows[index]["status"] = "applied" } else {
+                    rows[index]["status"] = "rejected"
+                    failure = "\(was.name) shows \(text)" + (wanted.text.map { " instead of \($0)" } ?? " (control \(held))")
+                }
+            }
+            // A new type can show other names and values: read them before anything is written under it.
+            if row.isType, failure == nil {
+                guard let after = await surfaceValues(plugin) else { failure = "the pages could not be read after the type changed"; continue }
+                now = after
+            }
+        }
+        // The whole plug-in once more: what was asked for holds, and nothing else moved.
+        let after = record.written.isEmpty ? now : await verifiedSurfaceAfterWrites(plugin)
+        if failure == nil, let after {
+            for (index, row) in checked.enumerated() {
+                guard let was = row.value, let wanted = row.wanted,
+                      let value = after.first(where: { $0.position == was.position && $0.name == was.name }),
+                      let held = value.control, let text = value.display, wanted.holds(held, text) else {
+                    failure = "\(row.param) does not hold the requested value at the end"; rows[index]["status"] = "unknown"; continue
+                }
+            }
+        } else if failure == nil { failure = "the pages could not be read after the writes" }
+        base["entries"] = rows
+        let requested = Set(checked.compactMap { $0.value?.position })
+        if let after { base["also_changed"] = Self.alsoChanged(before, after, except: requested) }
+        base["written_count"] = record.written.count
+
+        guard let failure else {
+            var extras = stateAExtras(operation, identity: plugin.identity, extras: base)
+            extras["write_attempted"] = !record.written.isEmpty
+            extras["undo"] = record.written.isEmpty ? NSNull() : ["command": "undo_parameters_verified", "idempotency_key": key] as Any
+            let message = HonestContract.encodeV2StateA(extras: extras)
+            record.response = message; record.succeeded = true; applied[key] = record
+            return .success(message)
+        }
+        // Only what this call wrote goes back, and only where it is still there.
+        let restoration = record.written.isEmpty ? (outcome: "nothing_written", rows: [[String: Any]]()) : await restore(record.written, plugin)
+        base["restoration"] = ["outcome": restoration.outcome, "entries": restoration.rows]
+        let settled = ["nothing_written", "fully_restored"].contains(restoration.outcome)
+        if settled { record.written = [] }
+        let result = batchFailure(operation, unknownOutcome || !settled ? .readbackUnavailable : .readbackMismatch, failure,
+                                  written: !record.written.isEmpty || restoration.outcome != "nothing_written", extras: base, settled: settled)
+        record.response = result.message; applied[key] = record
+        return result
+    }
+
+    private static func namesType(_ request: [String: Any], plugin: String?) -> Bool {
+        guard let param = request["param"] as? String, let id = plugin.flatMap(OSCPluginTarget.init(requested:))?.identity else { return false }
+        return (OSCParameterTable.entry(plugin: id, param: param) ?? OSCParameterTable.entry(plugin: id, surfaceName: param))?.key
+            == OSCParameterTable.typeKey
+    }
+
+    static func alsoChanged(_ before: [SurfaceValue], _ after: [SurfaceValue], except requested: Set<Int>) -> [[String: Any]] {
+        before.compactMap { was in
+            guard !requested.contains(was.position) else { return nil }
+            guard let now = after.first(where: { $0.position == was.position && $0.name == was.name }) else {
+                return ["param": was.name, "before": was.display ?? NSNull(), "after": NSNull()]
+            }
+            return now.display == was.display ? nil : ["param": was.name, "before": was.display ?? NSNull(), "after": now.display ?? NSNull()]
+        }
+    }
+
+    private static func appliedTarget(_ params: [String: String]) -> [String] {
+        [params["project_expected_path"] ?? "", params["expected_track_name"] ?? params["track"] ?? "", params["insert"] ?? "", params["plugin"] ?? ""]
+    }
+
+    // MARK: - Put back
+
+    /// Puts written parameters back to their values before, the type first. A value that is neither what was
+    /// written nor what was there before belongs to somebody else and stays.
+    func restore(_ written: [WrittenParameter], _ plugin: FocusedPlugin) async -> (outcome: String, rows: [[String: Any]]) {
+        var rows: [[String: Any]] = [], undone = 0, unknown = 0
+        let isType: (WrittenParameter) -> Bool = {
+            OSCParameterTable.entry(plugin: plugin.target.identity, surfaceName: $0.name)?.key == OSCParameterTable.typeKey
+        }
+        guard await stillFocused(plugin), var values = await surfaceValues(plugin) else {
+            return ("outcome_unknown", written.map { ["param": $0.param, "status": "unknown"] })
+        }
+        for item in written.filter(isType) + written.filter({ !isType($0) }) {
+            var row: [String: Any] = ["param": item.param, "before": item.before.display ?? NSNull(), "written": item.after.display ?? NSNull()]
+            defer { rows.append(row) }
+            guard let value = values.first(where: { $0.position == item.position && $0.name == item.name }),
+                  let shown = await slotNow(value.location, name: value.name) else {
+                row["status"] = "unknown"; unknown += 1; continue
+            }
+            row["observed"] = shown.display
+            if item.before.holds(shown.control, shown.display) { row["status"] = "restored"; undone += 1; continue }
+            guard item.after.holds(shown.control, shown.display) else { row["status"] = "changed_by_others"; continue }
+            switch await writeSlot(value.location.slot, item.before.control) {
+            case .shown(let held, let text):
+                row["observed"] = text
+                if item.before.holds(held, text) { row["status"] = "restored"; undone += 1 } else { row["status"] = "failed" }
+            case .unknown(let why):
+                row["status"] = "unknown"; row["detail"] = why; unknown += 1
+            }
+            if isType(item) {
+                guard let again = await surfaceValues(plugin) else { continue }
+                values = again
+            }
+        }
+        // Read once more: each one restored still shows its value from before.
+        if let last = await verifiedSurfaceAfterWrites(plugin) {
+            for (index, item) in (written.filter(isType) + written.filter({ !isType($0) })).enumerated() where rows[index]["status"] as? String == "restored" {
+                guard let value = last.first(where: { $0.position == item.position && $0.name == item.name }),
+                      let control = value.control, let display = value.display, item.before.holds(control, display) else {
+                    rows[index]["status"] = "unknown"; undone -= 1; unknown += 1; continue
+                }
+            }
+        } else if undone > 0 { return ("outcome_unknown", rows) }
+        if undone == written.count { return ("fully_restored", rows) }
+        if unknown > 0 { return ("outcome_unknown", rows) }
+        return (undone > 0 ? "partially_restored" : "restoration_failed", rows)
+    }
+
+    func undoParameters(_ params: [String: String]) async -> ChannelResult {
+        let operation = "logic_plugins.undo_parameters_verified"
+        guard let key = params["idempotency_key"], var record = applied[key] else {
+            return batchFailure(operation, .invalidParams, "this server has applied no list under that idempotency_key; the record ends with the server",
+                                written: false, extras: [:])
+        }
+        guard record.target == Self.appliedTarget(params) else {
+            return batchFailure(operation, .staleTargetReference, "that list was applied to another insert or project", written: false, extras: [:])
+        }
+        let plugin: FocusedPlugin
+        switch await focus(operation, params, write: true) {
+        case .refused(let result): return result
+        case .focused(let focused): plugin = focused
+        }
+        guard !record.written.isEmpty else {
+            return .success(HonestContract.encodeV2StateA(extras: stateAExtras(operation, identity: plugin.identity, extras: [
+                "idempotency_key": key, "restoration": ["outcome": "nothing_to_undo", "entries": []] as [String: Any],
+                "no_op": true, "write_attempted": false])))
+        }
+        let restoration = await restore(record.written, plugin)
+        let extras: [String: Any] = ["idempotency_key": key, "restoration": ["outcome": restoration.outcome, "entries": restoration.rows]]
+        guard restoration.outcome == "fully_restored" else {
+            return batchFailure(operation, restoration.outcome == "outcome_unknown" ? .readbackUnavailable : .readbackMismatch,
+                                "not every parameter shows its value from before; see restoration", written: true,
+                                extras: extras.merging(["target_identity": plugin.identity]) { a, _ in a })
+        }
+        record.written = []
+        applied[key] = record
+        var done = stateAExtras(operation, identity: plugin.identity, extras: extras)
+        done["write_attempted"] = true
+        return .success(HonestContract.encodeV2StateA(extras: done))
+    }
+
+    /// `settled`: Logic is proved to be as it was before the call.
+    private func batchFailure(_ operation: String, _ error: HonestContract.FailureError, _ detail: String, written: Bool,
+                              extras: [String: Any], settled: Bool? = nil) -> ChannelResult {
+        var fields = extras
+        fields["operation"] = operation
+        fields["channel"] = ChannelID.osc.rawValue
+        fields["write_attempted"] = written
+        fields["hint"] = detail
+        if written, settled != true { fields["fallback_unsafe"] = true; fields["safe_to_retry"] = false }
+        return .error(HonestContract.encodeV2StateC(error: error, extras: fields))
+    }
+}

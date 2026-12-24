@@ -514,7 +514,7 @@ private func issue529SliderRuntime(
 private func issue529Envelope(_ result: ChannelResult) -> [String: Any]? {
     let payload: String
     switch result {
-    case let .success(text), let .error(text):
+    case let .success(text), let .error(text), let .notSent(text):
         payload = text
     }
     guard let data = payload.data(using: .utf8),
@@ -1248,7 +1248,7 @@ struct Issue529MenuValidationTests {
         #expect(hint.contains("not observed closed"))
         #expect(!(try #require(envelope["write_attempted"] as? Bool)))
         #expect(!(try #require(envelope["menu_actuation_attempted"] as? Bool)))
-        #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+        #expect(!result.isSuccess && !result.isNotSent)
         #expect(sliderWrites.value == 0)
     }
 
@@ -1530,7 +1530,7 @@ struct Issue529MenuValidationTests {
             == "menu_could_not_be_closed_menu_actuation_attempted_true")
         #expect(try #require(envelope["menu_actuation_attempted"] as? Bool))
         #expect(!(try #require(envelope["write_attempted"] as? Bool)))
-        #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+        #expect(!result.isSuccess && !result.isNotSent)
         #expect(reconciliationCalls.value == 1,
                 "a normal post-actuation cleanup failure must enter the parent-owned reconciler")
         let script = try #require(reconciliationScript.value)
@@ -1725,7 +1725,7 @@ struct Issue529MenuValidationTests {
             == "dialog_unidentified_new_window")
         #expect(try #require(envelope["fallback_unsafe"] as? Bool))
         #expect(!(try #require(envelope["safe_to_retry"] as? Bool)))
-        #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+        #expect(!result.isSuccess && !result.isNotSent)
         #expect(scriptExecutions.value == 1, "fixture seam must deliver the unrecognised-title reply")
         #expect(sliderWrites.value == 0)
         #expect(cgEventRecorder.snapshot().isEmpty, "CGEvent must not receive the localized-dialog fallback")

@@ -22,7 +22,7 @@ struct Issue971ApplyInputContractTests {
         await ProjectDispatcher.handle(command: "apply_session_repair", params: params,
             router: ChannelRouter(), cache: StateCache(), isLogicProRunning: { false },
             executeLifecycleScript: { _ in Issue.record("lifecycle execution forbidden"); return .init(executionError: "forbidden", timedOut: false, terminationStatus: 1, stderrOutput: "") },
-            blockingDialogInfo: { nil }, cleanupAuditFileReader: .unavailable, applySessionRepair: provider)
+            blockingDialogInfo: { nil }, projectFileReader: .unavailable, applySessionRepair: provider)
     }
 
     @Test(arguments: ["missing_plan_id", "missing_digest", "missing_confirmed", "missing_idempotency_key",

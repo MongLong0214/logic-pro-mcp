@@ -238,7 +238,7 @@ struct Issue965MixerNamePropagationTests {
                 command: "inspect_session",
                 params: ["domains": .array([.string("strips"), .string("associations")])],
                 router: ChannelRouter(), cache: cache, targetRegistry: nil,
-                cleanupAuditFileReader: .unavailable
+                projectFileReader: .unavailable
             )
             let isError = result.isError ?? false
             #expect(!isError)
@@ -265,7 +265,7 @@ struct Issue965MixerNamePropagationTests {
     }
 
     @Test func legacyMixerPayloadKeepsNameNotRead() async throws {
-        let legacy = #"{"trackIndex":0,"volume":0,"pan":0,"eqEnabled":false,"plugins":[]}"#
+        let legacy = #"{"trackIndex":0,"level_db":"0.0","pan":0,"eqEnabled":false,"plugins":[]}"#
         let decoded = try JSONDecoder().decode(ChannelStripState.self, from: Data(legacy.utf8))
         let encoded = try #require(sharedJSONObject(try encodeJSONStrict(decoded, compact: true)))
         #expect(encoded["name"] == nil)

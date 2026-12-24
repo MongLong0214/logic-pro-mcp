@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "about": "How the Python song-rebuild pipeline and live harness drive nine Logic controls. Seed only: labels are the Korean Logic 13.0 (7801) ones they use today; no other locale or version is measured here. 'preferred' lists no-click paths, 'unmeasured' when nobody tried them.",
+  "controls": {
+    "settings_general": {
+      "find": {"menu": ["Logic Pro", "설정", "일반…"], "window_title": "설정"},
+      "preferred": [{"path": "menu_item", "state": "measured"}],
+      "fallback": null,
+      "readback": "the window titled 설정 is the new frontmost dialog"
+    },
+    "new_project": {
+      "find": {"menu": ["파일", "신규"]},
+      "preferred": [{"path": "menu_item", "state": "measured"}],
+      "fallback": null,
+      "readback": "a new document window exists"
+    },
+    "import_midi": {
+      "find": {"menu": ["파일", "가져오기", "MIDI 파일…"], "panel_caption": "가져오기"},
+      "preferred": [{"path": "menu_item", "state": "measured"}],
+      "fallback": null,
+      "readback": "the open panel with the caption 가져오기 appears; the region exists after it closes"
+    },
+    "bounce_project": {
+      "find": {"menu": ["파일", "바운스", "프로젝트 또는 섹션…"], "panel_caption": "바운스"},
+      "preferred": [{"path": "menu_item", "state": "measured"}],
+      "fallback": null,
+      "readback": "the file exists after the save panel closes"
+    },
+    "track_focus": {
+      "find": {"role": "RadioButton", "title": "포커스 있음", "scope": "track header row"},
+      "preferred": [{"path": "ax_press", "state": "measured"}],
+      "fallback": {"path": "coordinate_click", "after": "reveal the row inside the window", "note": "2026-12-18: AXPress sometimes left Value at 0"},
+      "readback": "Value == 1 on this row"
+    },
+    "track_mute": {
+      "find": {"role": "CheckBox", "title": "음소거", "scope": "track header row"},
+      "preferred": [{"path": "ax_press", "state": "unmeasured"}],
+      "fallback": {"path": "coordinate_click"},
+      "readback": "Value in (0, 1) and the region description agrees"
+    },
+    "eq_bypass": {
+      "find": {"role": "CheckBox", "title": "바이패스", "scope": "Channel EQ plug-in window"},
+      "preferred": [{"path": "ax_press", "state": "unmeasured"}],
+      "fallback": null,
+      "readback": "Value == 1 when bypassed"
+    },
+    "mixer_mute": {
+      "find": {"role": "AXButton", "description": "음소거", "scope": "mixer strip"},
+      "preferred": [{"path": "ax_press", "state": "unmeasured"}],
+      "fallback": null,
+      "readback": "Value is the string 끔 when not muted"
+    },
+    "mixer_fader": {
+      "find": {"role": "AXSlider", "description": "볼륨 페이더", "scope": "mixer strip"},
+      "preferred": [{"path": "ax_value_set", "state": "unmeasured"}],
+      "fallback": null,
+      "readback": "Value read back after the write"
+    }
+  }
+}

@@ -63,12 +63,12 @@ private actor SagaSurfaceWriteProbeChannel: Channel {
                 await cache.updateTrack(at: index) { $0.name = name }
             }
         case "mixer.set_volume":
-            guard let rawValue = params["volume"], let value = Double(rawValue) else {
+            guard let value = params["level_db"] else {
                 return .error(HonestContract.encodeStateC(error: .invalidParams))
             }
             if updatesState {
-                surface?.update(index) { $0.volume = value }
-                await cache.updateTrack(at: index) { $0.volume = value }
+                surface?.update(index) { $0.levelDB = value }
+                await cache.updateTrack(at: index) { $0.levelDB = value }
             }
         default:
             return .error(HonestContract.encodeStateC(error: .commandNotExposed))
@@ -227,8 +227,8 @@ struct SagaSurfaceTests {
     ) async -> Fixture {
         let cache = StateCache()
         let tracks = [
-            TrackState(id: 0, name: "Bass", type: .audio, volume: 0.25),
-            TrackState(id: 1, name: "Keys", type: .softwareInstrument, volume: 0.2),
+            TrackState(id: 0, name: "Bass", type: .audio, levelDB: "-30.0"),
+            TrackState(id: 1, name: "Keys", type: .softwareInstrument, levelDB: "-32.0"),
         ]
         if populateState { await cache.updateTracks(tracks) }
         let surface = SagaLiveTrackSurface(populateState ? tracks : [])
@@ -299,8 +299,8 @@ struct SagaSurfaceTests {
             step(
                 operationID: .mixerSetVolume,
                 target: fixture.targets[1],
-                valueParameter: "value",
-                value: .double(0.8)
+                valueParameter: "level_db",
+                value: .string("-8.0")
             ),
         ])
     }
@@ -372,10 +372,10 @@ struct SagaSurfaceTests {
             plan(idempotencyKey: "volume-type", steps: [
                 .object([
                     "operation_id": .string(OperationID.mixerSetVolume.rawValue),
-                    "params": .object(["value": .string("0.8")]),
+                    "params": .object(["level_db": .double(0.8)]),
                     "expected_inverse": .object([
                         "operation_id": .string(OperationID.mixerSetVolume.rawValue),
-                        "value_parameter": .string("value"),
+                        "value_parameter": .string("level_db"),
                     ]),
                 ]),
             ]),
@@ -737,8 +737,7 @@ struct SagaSurfaceTests {
             let volumeReadback = try #require(
                 volumeVerification["readback"] as? [String: Any]
             )
-            #expect(volumeReadback["value"] is NSNumber)
-            #expect(!(volumeReadback["value"] is String))
+            #expect(volumeReadback["value"] as? String == "-8.0")
             #expect(await fixture.channel.recordedOperations() == [
                 "track.rename", "mixer.set_volume",
             ])
@@ -766,26 +765,26 @@ struct SagaSurfaceTests {
                     step(
                         operationID: .mixerSetVolume,
                         target: fixture.targets[1],
-                        valueParameter: "value",
-                        value: .double(0.75)
+                        valueParameter: "level_db",
+                        value: .string("-10.0")
                     ),
                 ]),
                 fixture: fixture,
                 sagaRefreshAfterWrite: {
                     await refreshed.note()
-                    await fixture.cache.updateTrack(at: 1) { $0.volume = 0.75 }
+                    await fixture.cache.updateTrack(at: 1) { $0.levelDB = "-10.0" }
                 }
             ))
 
             // refreshAfterWrite still runs on the write path (it stays as the
             // resource-cache mitigation it was always meant to be)...
             #expect(await refreshed.count() == 1)
-            #expect(await fixture.cache.getTracks()[1].volume == 0.75)
+            #expect(await fixture.cache.getTracks()[1].levelDB == "-10.0")
             #expect(await fixture.channel.writeCount() == 1)
 
             // ...but it did NOT buy a State A. The live fader never moved.
             #expect(result["state"] as? String != "A")
-            #expect(fixture.surface.snapshot(1)?.volume == 0.2)
+            #expect(fixture.surface.snapshot(1)?.levelDB == "-32.0")
 
             let steps = try #require(result["steps"] as? [[String: Any]])
             let evidence = try #require(steps.first?["evidence"] as? [String: Any])
@@ -793,7 +792,7 @@ struct SagaSurfaceTests {
             #expect(verification["disposition"] as? String == "unknown")
             let readback = try #require(verification["readback"] as? [String: Any])
             #expect(readback["provenance"] as? String == "live_independent")
-            #expect(readback["value"] as? Double == 0.2)
+            #expect(readback["value"] as? String == "-32.0")
         }
     }
 
@@ -1016,8 +1015,8 @@ struct SagaSurfaceTests {
                     step(
                         operationID: .mixerSetVolume,
                         target: fixture.targets[1],
-                        valueParameter: "value",
-                        value: .double(0.6)
+                        valueParameter: "level_db",
+                        value: .string("-16.0")
                     ),
                 ]),
                 fixture: fixture
@@ -1203,8 +1202,8 @@ struct SagaSurfaceTests {
                 step(
                     operationID: .mixerSetVolume,
                     target: fixture.targets[0],
-                    valueParameter: "value",
-                    value: .double(0.75)
+                    valueParameter: "level_db",
+                    value: .string("-10.0")
                 ),
             ])
 
@@ -1282,8 +1281,8 @@ struct SagaSurfaceTests {
                 step(
                     operationID: .mixerSetVolume,
                     target: fixture.targets[0],
-                    valueParameter: "value",
-                    value: .double(0.75)
+                    valueParameter: "level_db",
+                    value: .string("-10.0")
                 ),
             ])
             let result = await dispatch(
@@ -1320,8 +1319,8 @@ struct SagaSurfaceTests {
                 step(
                     operationID: .mixerSetVolume,
                     target: fixture.targets[0],
-                    valueParameter: "value",
-                    value: .double(0.75)
+                    valueParameter: "level_db",
+                    value: .string("-10.0")
                 ),
             ])
             // Default lifecycle deadline (registry 300s budget): the timeout never
@@ -1811,7 +1810,7 @@ struct SagaSurfaceTests {
     func protocolSurfaceReturnsTypedSagaOutcomes() async throws {
         let journal = SagaJournal()
         let mutationGate = LogicMutationGate()
-        let server = LogicProServer(sagaJournal: journal, mutationGate: mutationGate)
+        let server = LogicProServer(pollerRuntime: .fastTest, sagaJournal: journal, mutationGate: mutationGate)
         let transport = MCPProtocolProbeTransport()
         try await server.startProtocolProbe(transport: transport)
         defer { Task { await server.stopProtocolProbe() } }

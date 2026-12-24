@@ -195,8 +195,8 @@ func creatorStudioDelayedProjectWindowNamesAnUnreadWindowList() throws {
     #expect(unread)
 }
 
-@Test("Creator Studio chooser transition observes one exact created Project window")
-func creatorStudioChooserToCreatedProjectTransition() async throws {
+@Test("Creator Studio chooser transition observes one exact created Project window", arguments: [true, false])
+func creatorStudioChooserToCreatedProjectTransition(answered: Bool) async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(40)
     let chooser = builder.element(41)
@@ -226,6 +226,7 @@ func creatorStudioChooserToCreatedProjectTransition() async throws {
             if builder.elementID(element) == builder.elementID(choose),
                action == (kAXPressAction as String) {
                 builder.setAttribute(app, kAXWindowsAttribute as String, [arrange])
+                return answered
             }
             return true
         }
@@ -432,7 +433,8 @@ private final class DeleteTrackSession: @unchecked Sendable {
 
 private func makeDeleteTrackFixture(
     menuTitle: String,
-    itemTitles: [String]
+    itemTitles: [String],
+    answered: Bool = true
 ) -> (runtime: AXLogicProElements.Runtime, session: DeleteTrackSession) {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(380)
@@ -482,6 +484,7 @@ private func makeDeleteTrackFixture(
             session.pressedTitles.append(title)
             if title == "Delete Track" || title == "트랙 삭제" {
                 builder.setChildren(trackList, [])
+                return answered
             }
             return true
         }
@@ -625,12 +628,6 @@ private func makeAXBackedAccessibilityChannel(
     logicRuntime: AXLogicProElements.Runtime? = nil,
     isTrusted: Bool = true,
     isRunning: Bool = true,
-    controlBarMouseRuntime: AXMouseHelper.Runtime = AXMouseHelper.Runtime(
-        postMouseEvent: { _, _, _ in false },
-        postKeyEvent: { _ in false },
-        postUnicodeScalar: { _ in false },
-        sleepMicros: { _ in }
-    ),
     trackRenameMouseRuntime: AXMouseHelper.Runtime = AXMouseHelper.Runtime(
         postMouseEvent: { _, _, _ in false },
         postKeyEvent: { _ in false },
@@ -651,7 +648,6 @@ private func makeAXBackedAccessibilityChannel(
         isTrusted: { isTrusted },
         isLogicProRunning: { isRunning },
         logicRuntime: logicRuntime ?? builder.makeLogicRuntime(appElement: app),
-        controlBarMouseRuntime: controlBarMouseRuntime,
         trackRenameMouseRuntime: trackRenameMouseRuntime,
         trackToggleKeyRuntime: trackToggleKeyRuntime,
         processRuntime: processRuntime,
@@ -798,136 +794,6 @@ private func nudgeResponsiveLogicRuntime(
     )
 }
 
-/// #107: build a Logic-12-style track-header rail (AXList id="Track Headers")
-/// with one header carrying a "Volume" fader (range/value) and a pan slider
-/// (empty desc, "0 Pan" value-indicator child). Returns the fader + pan.
-@discardableResult
-private func attachTrackHeaderRail(
-    _ builder: FakeAXRuntimeBuilder,
-    window: AXUIElement,
-    siblings: [AXUIElement],
-    baseID: Int,
-    volume: (value: Double, min: Double, max: Double),
-    pan: (value: Double, min: Double, max: Double)
-) -> (volume: AXUIElement, pan: AXUIElement) {
-    let rail = builder.element(baseID)
-    builder.setAttribute(rail, kAXRoleAttribute as String, kAXListRole as String)
-    builder.setAttribute(rail, kAXIdentifierAttribute as String, "Track Headers")
-    let header = builder.element(baseID + 1)
-    builder.setAttribute(header, kAXRoleAttribute as String, kAXLayoutItemRole as String)
-    let volumeSlider = builder.element(baseID + 2)
-    builder.setAttribute(volumeSlider, kAXRoleAttribute as String, kAXSliderRole as String)
-    builder.setAttribute(volumeSlider, kAXDescriptionAttribute as String, "Volume")
-    builder.setAttribute(volumeSlider, kAXValueAttribute as String, volume.value)
-    builder.setAttribute(volumeSlider, kAXMinValueAttribute as String, volume.min)
-    builder.setAttribute(volumeSlider, kAXMaxValueAttribute as String, volume.max)
-    let panSlider = builder.element(baseID + 3)
-    builder.setAttribute(panSlider, kAXRoleAttribute as String, kAXSliderRole as String)
-    builder.setAttribute(panSlider, kAXDescriptionAttribute as String, "")
-    builder.setAttribute(panSlider, kAXValueAttribute as String, pan.value)
-    builder.setAttribute(panSlider, kAXMinValueAttribute as String, pan.min)
-    builder.setAttribute(panSlider, kAXMaxValueAttribute as String, pan.max)
-    let panIndicator = builder.element(baseID + 4)
-    builder.setAttribute(panIndicator, kAXRoleAttribute as String, "AXValueIndicator")
-    builder.setAttribute(panIndicator, kAXDescriptionAttribute as String, "0 Pan")
-    builder.setChildren(panSlider, [panIndicator])
-    builder.setChildren(header, [volumeSlider, panSlider])
-    builder.setChildren(rail, [header])
-    builder.setChildren(window, siblings + [rail])
-    return (volumeSlider, panSlider)
-}
-
-private func makeSetInstrumentFixture() -> (
-    builder: FakeAXRuntimeBuilder,
-    app: AXUIElement,
-    firstHeader: AXUIElement,
-    secondHeader: AXUIElement,
-    category: AXUIElement,
-    preset: AXUIElement
-) {
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(20_000)
-    let window = builder.element(20_001)
-    let trackList = builder.element(20_002)
-    let firstHeader = builder.element(20_003)
-    let firstName = builder.element(20_004)
-    let secondHeader = builder.element(20_005)
-    let secondName = builder.element(20_006)
-    let browser = builder.element(20_007)
-    let categoryList = builder.element(20_008)
-    let presetList = builder.element(20_009)
-    let category = builder.element(20_010)
-    let preset = builder.element(20_011)
-
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    builder.setChildren(window, [trackList, browser])
-
-    builder.setAttribute(trackList, kAXRoleAttribute as String, kAXListRole as String)
-    builder.setAttribute(trackList, kAXIdentifierAttribute as String, "Track Headers")
-    builder.setChildren(trackList, [firstHeader, secondHeader])
-
-    builder.setAttribute(firstHeader, kAXRoleAttribute as String, kAXLayoutItemRole as String)
-    builder.setAttribute(firstHeader, kAXTitleAttribute as String, "Kick")
-    builder.setAttribute(firstHeader, kAXSelectedAttribute as String, true)
-    builder.setChildren(firstHeader, [firstName])
-    builder.setAttribute(firstName, kAXRoleAttribute as String, kAXStaticTextRole as String)
-    builder.setAttribute(firstName, kAXValueAttribute as String, "Kick")
-
-    builder.setAttribute(secondHeader, kAXRoleAttribute as String, kAXLayoutItemRole as String)
-    builder.setAttribute(secondHeader, kAXTitleAttribute as String, "Bass Track")
-    builder.setAttribute(secondHeader, kAXSelectedAttribute as String, false)
-    builder.setChildren(secondHeader, [secondName])
-    builder.setAttribute(secondName, kAXRoleAttribute as String, kAXStaticTextRole as String)
-    builder.setAttribute(secondName, kAXValueAttribute as String, "Bass Track")
-
-    builder.setAttribute(browser, kAXRoleAttribute as String, kAXBrowserRole as String)
-    builder.setAttribute(browser, kAXDescriptionAttribute as String, "Library")
-    builder.setChildren(browser, [categoryList, presetList])
-
-    builder.setAttribute(categoryList, kAXRoleAttribute as String, kAXListRole as String)
-    builder.setChildren(categoryList, [category])
-    builder.setAttribute(presetList, kAXRoleAttribute as String, kAXListRole as String)
-    builder.setChildren(presetList, [preset])
-
-    builder.setAttribute(category, kAXRoleAttribute as String, kAXStaticTextRole as String)
-    builder.setAttribute(category, kAXValueAttribute as String, "Bass")
-    builder.setAttribute(category, kAXPositionAttribute as String, axPoint(120, 120))
-    builder.setAttribute(category, kAXSizeAttribute as String, axSize(90, 22))
-    builder.setAttribute(category, kAXParentAttribute as String, categoryList)
-
-    builder.setAttribute(preset, kAXRoleAttribute as String, kAXStaticTextRole as String)
-    builder.setAttribute(preset, kAXValueAttribute as String, "Sub Bass")
-    builder.setAttribute(preset, kAXPositionAttribute as String, axPoint(300, 120))
-    builder.setAttribute(preset, kAXSizeAttribute as String, axSize(120, 22))
-    builder.setAttribute(preset, kAXParentAttribute as String, presetList)
-
-    builder.setAttribute(categoryList, kAXSelectedChildrenAttribute as String, [category])
-    builder.setAttribute(presetList, kAXSelectedChildrenAttribute as String, [preset])
-
-    return (builder, app, firstHeader, secondHeader, category, preset)
-}
-
-private func makeInstrumentCacheRoot(preset: String) -> LibraryRoot {
-    let leaf = LibraryNode(name: preset, path: "Bass/\(preset)", kind: .leaf, children: [])
-    let bass = LibraryNode(name: "Bass", path: "Bass", kind: .folder, children: [leaf])
-    let root = LibraryNode(name: "(library-root)", path: "", kind: .folder, children: [bass])
-    return LibraryRoot(
-        generatedAt: "2026-09-02T00:00:00Z",
-        scanDurationMs: 0,
-        measuredSettleDelayMs: 0,
-        selectionRestored: false,
-        truncatedBranches: 0,
-        probeTimeouts: 0,
-        cycleCount: 0,
-        nodeCount: 3,
-        leafCount: 1,
-        folderCount: 2,
-        root: root,
-        categories: ["Bass"],
-        presetsByCategory: ["Bass": [preset]]
-    )
-}
-
 @Test func testAccessibilityChannelStartRequiresTrustAndAllowsMissingLogic() async throws {
     let untrusted = AccessibilityChannel(runtime: makeAccessibilityRuntime(isTrusted: false))
     await #expect(throws: AccessibilityError.notTrusted) {
@@ -1041,7 +907,7 @@ private func makeInstrumentCacheRoot(preset: String) -> LibraryRoot {
         ("track.rename", ["index": "5", "name": "Bass"]),
         ("mixer.get_state", [:]),
         ("mixer.get_channel_strip", ["index": "2"]),
-        ("mixer.set_volume", ["index": "2", "value": "0.75"]),
+        ("mixer.set_volume", ["index": "2", "level_db": "-6.0"]),
         ("mixer.set_pan", ["index": "2", "value": "-0.2"]),
         ("nav.get_markers", [:]),
         ("nav.open_marker_list", [:]),
@@ -1816,10 +1682,6 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     #expect(transportState.tempo == 120.0)
     #expect(transportState.position == "9.1.1.1")
 
-    let toggleResult = await channel.execute(operation: "transport.toggle_cycle", params: [:])
-    #expect(toggleResult.isSuccess)
-    #expect(builder.actionCalls.contains { $0.elementID == builder.elementID(cycle) && $0.action == kAXPressAction as String })
-
     let cycleMissing = await channel.execute(operation: "transport.set_cycle_range", params: [:])
     #expect(!cycleMissing.isSuccess)
     #expect(cycleMissing.message.contains("\"error\":\"invalid_params\""))
@@ -2007,9 +1869,7 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     let channel = makeAXBackedAccessibilityChannel(
         builder: builder,
         app: app,
-        logicRuntime: logicRuntime,
-        controlBarMouseRuntime: mouse.runtime()
-    )
+        logicRuntime: logicRuntime)
 
     let result = await channel.execute(operation: "transport.toggle_cycle", params: [:])
     let object = decodeAccessibilityJSON(result.message)
@@ -2064,9 +1924,7 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     let channel = makeAXBackedAccessibilityChannel(
         builder: builder,
         app: app,
-        logicRuntime: logicRuntime,
-        controlBarMouseRuntime: mouse.runtime()
-    )
+        logicRuntime: logicRuntime)
 
     let result = await channel.execute(operation: "transport.toggle_count_in", params: [:])
     let object = decodeAccessibilityJSON(result.message)
@@ -2076,95 +1934,6 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     #expect(try #require(object["action"] as? String) == "axpress")
     #expect(try #require(builder.attributeValue(countIn, kAXValueAttribute as String) as? NSNumber).boolValue)
     // Load-bearing (ADR-001): no coordinate rung remains for Count-In.
-    #expect(mouse.mouseEvents.isEmpty)
-}
-
-@Test func testAccessibilityChannelControlBarToggleReturnsHonestStateBWhenValueUnreadable() async throws {
-    // ADR-001 + honesty edge case: a control-bar checkbox that exposes NO readable
-    // value but accepts AXPress is reported as State B readback_unavailable (never
-    // a fabricated State A), and still posts ZERO mouse events.
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(160)
-    let window = builder.element(161)
-    let controlBar = builder.element(162)
-    let cycle = builder.element(163)
-
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    builder.setChildren(window, [controlBar])
-    builder.setAttribute(controlBar, kAXRoleAttribute as String, kAXGroupRole as String)
-    builder.setAttribute(controlBar, kAXDescriptionAttribute as String, "Control Bar")
-    builder.setChildren(controlBar, [cycle])
-
-    builder.setAttribute(cycle, kAXRoleAttribute as String, kAXCheckBoxRole as String)
-    builder.setAttribute(cycle, kAXTitleAttribute as String, "Cycle")
-    // Deliberately NO kAXValueAttribute → controlBarCheckboxValue == nil.
-    builder.setAttribute(cycle, kAXPositionAttribute as String, axPoint(100, 200))
-    builder.setAttribute(cycle, kAXSizeAttribute as String, axSize(24, 18))
-
-    let logicRuntime = builder.makeLogicRuntime(
-        appElement: app,
-        setAttributeHandler: nil,
-        performActionHandler: { element, action in
-            element == cycle && action == kAXPressAction as String
-        }
-    )
-    let mouse = ControlBarMouseRecorder()
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder, app: app, logicRuntime: logicRuntime, controlBarMouseRuntime: mouse.runtime()
-    )
-
-    let result = await channel.execute(operation: "transport.toggle_cycle", params: [:])
-    let object = decodeAccessibilityJSON(result.message)
-
-    #expect(result.isSuccess)   // State B is success:true, verified:false
-    #expect(try #require(object["state"] as? String) == "B")
-    #expect(try #require(object["reason"] as? String) == "readback_unavailable")
-    #expect(try #require(object["action"] as? String) == "axpress")
-    // Load-bearing (ADR-001): no coordinate rung even on the unverifiable path.
-    #expect(mouse.mouseEvents.isEmpty)
-}
-
-@Test func testAccessibilityChannelControlBarToggleFailsClosedWhenAllAXActionsRejected() async throws {
-    // ADR-001 CORE guarantee: with the coordinate rung gone, a checkbox whose
-    // value is unreadable AND which rejects EVERY AX action fails CLOSED (State C
-    // ax_write_failed). It must never silently "succeed" via a mouse click, and
-    // must post ZERO mouse events even though a clickable frame + mouse runtime
-    // are both present.
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(170)
-    let window = builder.element(171)
-    let controlBar = builder.element(172)
-    let cycle = builder.element(173)
-
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    builder.setChildren(window, [controlBar])
-    builder.setAttribute(controlBar, kAXRoleAttribute as String, kAXGroupRole as String)
-    builder.setAttribute(controlBar, kAXDescriptionAttribute as String, "Control Bar")
-    builder.setChildren(controlBar, [cycle])
-
-    builder.setAttribute(cycle, kAXRoleAttribute as String, kAXCheckBoxRole as String)
-    builder.setAttribute(cycle, kAXTitleAttribute as String, "Cycle")
-    // Clickable frame present (a re-introduced mouse rung would fire); no value.
-    builder.setAttribute(cycle, kAXPositionAttribute as String, axPoint(100, 200))
-    builder.setAttribute(cycle, kAXSizeAttribute as String, axSize(24, 18))
-
-    let logicRuntime = builder.makeLogicRuntime(
-        appElement: app,
-        setAttributeHandler: nil,
-        performActionHandler: { _, _ in false }   // every AX action rejected
-    )
-    let mouse = ControlBarMouseRecorder()
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder, app: app, logicRuntime: logicRuntime, controlBarMouseRuntime: mouse.runtime()
-    )
-
-    let result = await channel.execute(operation: "transport.toggle_cycle", params: [:])
-    let object = decodeAccessibilityJSON(result.message)
-
-    #expect(!result.isSuccess)
-    #expect(try #require(object["state"] as? String) == "C")
-    #expect(try #require(object["error"] as? String) == "ax_write_failed")
-    // Load-bearing (ADR-001): fail-closed, never a silent coordinate "success".
     #expect(mouse.mouseEvents.isEmpty)
 }
 
@@ -2227,7 +1996,7 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     #expect(!(try #require(object["human_intervention_required"] as? Bool)))
     #expect(try #require(object["human_intervention_requests"] as? Int) == 0)
     #expect(try #require(object["human_dependent_transitions"] as? Int) == 0)
-    #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+    #expect(!result.isSuccess && !result.isNotSent)
 }
 
 @Test func testAccessibilityChannelTrackSelectPreservesPrewriteFailureSemantics() async throws {
@@ -2403,7 +2172,7 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     #expect(try #require(object["action"] as? String) == "axpress")
 }
 
-@Test func toggle_autopunch_returns_stateB_when_state_readback_unavailable() async throws {
+@Test func toggle_autopunch_that_cannot_be_read_after_the_press_is_not_verified() async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(1_020)
     let window = builder.element(1_021)
@@ -2428,12 +2197,12 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     let result = await channel.execute(operation: "transport.toggle_autopunch", params: [:])
     let object = decodeAccessibilityJSON(result.message)
 
-    #expect(result.isSuccess)
-    #expect(try #require(object["success"] as? Bool))
-    let v1 = try #require(object["verified"] as? Bool)
-    #expect(!v1)
-    #expect(try #require(object["state"] as? String) == "B")
-    #expect(try #require(object["reason"] as? String) == "readback_unavailable")
+    #expect(!result.isSuccess && !result.isNotSent)
+    #expect(object["error"] as? String == "readback_mismatch")
+    #expect(object["observed"] is NSNull)
+    #expect(try #require(object["write_attempted"] as? Bool))
+    let retry = try #require(object["safe_to_retry"] as? Bool)
+    #expect(!retry)
     #expect(try #require(object["button"] as? String) == "Autopunch")
 }
 
@@ -2474,9 +2243,8 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     #expect(!(try #require(object["safe_to_retry"] as? Bool)))
     #expect(!writeAttempted)
     let hint = try #require(object["hint"] as? String)
-    #expect(hint.contains("Control Bar"))
-    #expect(hint.contains("Autopunch"))
-    #expect(hint.localizedCaseInsensitiveContains("terminated"))
+    #expect(hint.contains("could not be proved"))
+    #expect(hint.contains("Nothing was pressed"))
     #expect(!hint.localizedCaseInsensitiveContains("customize"))
     #expect(!hint.localizedCaseInsensitiveContains("retry"))
     #expect(object["recovery_hint"] == nil)
@@ -2504,7 +2272,7 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     let missingButton = await missingTransportChannel.execute(operation: "transport.toggle_metronome", params: [:])
     #expect(!missingButton.isSuccess)
     #expect(missingButton.message.contains("\"error\":\"element_not_found\""))
-    #expect(missingButton.message.contains("transport button 'Metronome' not located"))
+    #expect(missingButton.message.contains("The control bar control 'Metronome' could not be proved"))
     let missingButtonObject = try #require(sharedJSONObject(missingButton.message))
     #expect(try #require(missingButtonObject["terminal"] as? Bool))
     #expect(missingButtonObject["terminal_scope"] as? String == "mcp_request_only")
@@ -2513,10 +2281,9 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     #expect(!(try #require(missingButtonObject["safe_to_retry"] as? Bool)))
     #expect(missingButtonObject["human_intervention_requests"] as? Int == 0)
     #expect(missingButtonObject["human_dependent_transitions"] as? Int == 0)
-    #expect(try #require(missingButtonObject["automatic_transport_lookup_exhausted"] as? Bool))
     #expect(missingButtonObject["recovery_hint"] == nil)
     let missingButtonHint = try #require(missingButtonObject["hint"] as? String)
-    #expect(missingButtonHint.localizedCaseInsensitiveContains("terminated"))
+    #expect(missingButtonHint.contains("Nothing was pressed"))
     #expect(!missingButtonHint.localizedCaseInsensitiveContains("bring"))
     #expect(!missingButtonHint.localizedCaseInsensitiveContains("dismiss"))
 
@@ -2536,8 +2303,10 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
 
     let metronome = builder.element(153)
     builder.setChildren(transport, [metronome])
-    builder.setAttribute(metronome, kAXRoleAttribute as String, kAXButtonRole as String)
+    builder.setAttribute(transport, kAXDescriptionAttribute as String, "Control Bar")
+    builder.setAttribute(metronome, kAXRoleAttribute as String, kAXCheckBoxRole as String)
     builder.setAttribute(metronome, kAXDescriptionAttribute as String, "Metronome")
+    builder.setAttribute(metronome, kAXValueAttribute as String, NSNumber(value: 0))
 
     let failingRuntime = builder.makeLogicRuntime(
         appElement: app,
@@ -2549,13 +2318,12 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     let failingChannel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: failingRuntime)
     let pressFailure = await failingChannel.execute(operation: "transport.toggle_metronome", params: [:])
     #expect(!pressFailure.isSuccess)
-    #expect(pressFailure.message.contains("\"error\":\"ax_write_failed\""))
-    #expect(pressFailure.message.contains("AXPress was attempted on transport button 'Metronome'"))
-    #expect(HonestContract.isFallbackUnsafeStateC(pressFailure.message))
+    #expect(pressFailure.message.contains("\"error\":\"readback_mismatch\""))
+    #expect(!pressFailure.isSuccess && !pressFailure.isNotSent)
     let pressFailureObject = try #require(sharedJSONObject(pressFailure.message))
     #expect(try #require(pressFailureObject["terminal"] as? Bool))
     #expect(try #require(pressFailureObject["write_attempted"] as? Bool))
-    #expect(try #require(pressFailureObject["fallback_unsafe"] as? Bool))
+    #expect(pressFailureObject["ax_status"] != nil)
     #expect(!(try #require(pressFailureObject["safe_to_retry"] as? Bool)))
     #expect(pressFailureObject["action"] as? String == "axpress")
     #expect(pressFailureObject["terminal_scope"] as? String == "mcp_request_only")
@@ -2698,7 +2466,7 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
 
 // MARK: - #189 set_tempo slider-increment fail-closed
 
-/// What a test's own press handler was asked to press; the builder records only presses it handles itself.
+/// The elements a test's own press handler was asked to press.
 private final class Presses: @unchecked Sendable {
     private let lock = NSLock()
     private var all: [AXUIElement] = []
@@ -2793,7 +2561,7 @@ private func makeTempoSliderFixture(
     #expect(obj["reason"] == nil)
 }
 
-@Test func testSetTempoSliderIncrementExactLandingIsStateA() async {
+@Test(arguments: [true, false]) func testSetTempoSliderIncrementExactLandingIsStateA(answered: Bool) async {
     // The slider-increment fallback reports success ONLY when the observed value
     // matches the request within tolerance. A nudge-responsive runtime moves the
     // slider +10 per increment, so requesting 130 from 120 lands exactly → State A.
@@ -2806,12 +2574,13 @@ private func makeTempoSliderFixture(
             guard element == fixture.slider else { return true }
             builder.setAttribute(element, kAXValueAttribute as String, NSNumber(value: 130.0))
             builder.setAttribute(builder.element(7_290), kAXDescriptionAttribute as String, "130.0000")
-            return true
+            return answered
         })
     )
 
     let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "130"])
 
+    #expect(builder.allActionCalls.filter { $0.elementID == builder.elementID(fixture.slider) }.count == 1)
     #expect(result.isSuccess)
     let obj = decodeAccessibilityJSON(result.message)
     #expect((obj["success"] as? Bool)!)
@@ -3062,9 +2831,7 @@ private func makeTempoSliderFixture(
     #expect(obj["missing_element"] as? String == "file_open_sheet")
     let fileOpenSeen = try #require(obj["file_open_dialog_seen"] as? Bool)
     #expect(!fileOpenSeen)
-    // dialog_not_found is terminal — the router must not fall through to a
-    // vacuous next-channel success.
-    #expect(HonestContract.terminalErrorCodes.contains("dialog_not_found"))
+    #expect(!result.isNotSent)
     // No track-count delta should be read once we know the dialog never opened:
     // the path keystroke was never issued so there is no import to verify.
     #expect(spy.reads == 1, "only the before-count read should occur on the dialog_not_found path")
@@ -3183,7 +2950,8 @@ private func makeTempoSliderFixture(
     #expect((object["control_bar_checkbox_labels"] as? [String]) == [])
 }
 
-@Test func testAccessibilityChannelCreateInstrumentVerifiesTrackCountIncrease() async {
+/// #1991: Logic answers some presses as failed although they took; the track list decides.
+@Test(arguments: [true, false]) func testAccessibilityChannelCreateInstrumentVerifiesTrackCountIncrease(answered: Bool) async {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(180)
     let window = builder.element(181)
@@ -3225,7 +2993,7 @@ private func makeTempoSliderFixture(
             if builder.elementID(element) == builder.elementID(createItem), action == kAXPressAction as String {
                 builder.setChildren(trackList, [trackHeader, createdTrackHeader])
             }
-            return true
+            return answered
         }
     )
     let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
@@ -3241,12 +3009,15 @@ private func makeTempoSliderFixture(
     #expect(result.message.contains("\"observed_track_type\":\"software_instrument\""))
     #expect(result.message.contains("\"track_type_verification_source\":\"observed_header\""))
     #expect(result.message.contains("\"verification_source\":\"track_count_delta\""))
+    #expect(builder.allActionCalls.filter { $0.elementID == builder.elementID(createItem) }.count == 1)
+    let status = decodeAccessibilityJSON(result.message)["ax_status"]
+    if answered { #expect(status == nil) } else { #expect(status != nil) }
 }
 
-@Test func testDeleteTrackUsesExactEnglishMenuItemAndReportsClickedTitle() async throws {
+@Test(arguments: [true, false]) func testDeleteTrackUsesExactEnglishMenuItemAndReportsClickedTitle(answered: Bool) async throws {
     let fixture = makeDeleteTrackFixture(
         menuTitle: "Track",
-        itemTitles: ["Delete Unused Tracks", "Delete Track"]
+        itemTitles: ["Delete Unused Tracks", "Delete Track"], answered: answered
     )
 
     let result = await AccessibilityChannel.defaultDeleteTrack(index: 0, name: "Audio 1", runtime: fixture.runtime)
@@ -3255,6 +3026,8 @@ private func makeTempoSliderFixture(
     let object = decodeAccessibilityJSON(result.message)
     #expect((object["verified"] as? Bool)!)
     #expect(object["track_name"] as? String == "Audio 1")
+    let pressReturned = try #require(object["press_returned"] as? Bool)
+    if answered { #expect(pressReturned) } else { #expect(!pressReturned) }
     #expect(fixture.session.pressedTitles == ["Delete Track"])
 }
 
@@ -3294,7 +3067,9 @@ private func makeTempoSliderFixture(
     #expect(fixture.session.pressedTitles.isEmpty)
 }
 
-@Test func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease() async throws {
+/// #1991: Logic answers some presses as failed although they took; the track list decides.
+@Test(arguments: [true, false], [true, false])
+func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(answered: Bool, readable: Bool) async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(190)
     let window = builder.element(191)
@@ -3323,7 +3098,13 @@ private func makeTempoSliderFixture(
     let runtime = builder.makeLogicRuntime(
         appElement: app,
         setAttributeHandler: nil,
-        performActionHandler: { _, _ in true }
+        performActionHandler: { element, action in
+            if element == createItem, action == kAXPressAction as String {
+                if !readable { builder.setChildren(window, []) }
+                return answered
+            }
+            return true
+        }
     )
     let confirmation = LockedFlag()
     let channel = makeAXBackedAccessibilityChannel(
@@ -3342,10 +3123,26 @@ private func makeTempoSliderFixture(
     // untouched when no AX-bound confirmation target was read.
     #expect(!confirmation.value)
     #expect(!(try #require(receipt["dialog_confirmation_attempted"] as? Bool)))
-    #expect(!result.isSuccess)
-    #expect(result.message.contains("\"error\":\"ax_write_failed\""))
-    #expect(result.message.contains("track count did not increase"))
-    #expect(result.message.contains("\"observed_delta\":0"))
+    let safeToRetry = try #require(receipt["safe_to_retry"] as? Bool)
+    #expect(!safeToRetry)
+    let writeAttempted = try #require(receipt["write_attempted"] as? Bool)
+    #expect(writeAttempted)
+    if readable {
+        #expect(!result.isSuccess)
+        #expect(receipt["error"] as? String == "ax_write_failed")
+        #expect(result.message.contains("track count did not increase"))
+        #expect(receipt["observed_delta"] as? Int == 0)
+    } else {
+        #expect(result.isSuccess)
+        #expect(receipt["state"] as? String == "B")
+        #expect(receipt["track_count_after"] is NSNull)
+        #expect(receipt["observed_delta"] is NSNull)
+    }
+    #expect(builder.allActionCalls.filter { $0.elementID == builder.elementID(createItem) }.count == 1)
+    let status = decodeAccessibilityJSON(result.message)["ax_status"]
+    if answered { #expect(status == nil) } else { #expect(status != nil) }
+    // Once the item was pressed no other channel may create a second track.
+    #expect(!result.isNotSent)
 }
 
 @Test func testAccessibilityChannelCreateInstrumentTerminatesWithoutHumanWaitWhenModalPersists() async throws {
@@ -3895,448 +3692,10 @@ private func makeTempoSliderFixture(
     #expect(obj["observed"] as? Int == 0)
 }
 
-@Test func testAccessibilityChannelSetInstrumentReturnsTargetAndPatchVerificationMetadata() async {
-    let fixture = makeSetInstrumentFixture()
-    let logicRuntime = fixture.builder.makeLogicRuntime(
-        appElement: fixture.app,
-        // The AXPress handler below owns the selected-header transition.
-        setAttributeHandler: { element, attribute, value in
-            guard attribute != kAXSelectedChildrenAttribute as String,
-                  attribute != kAXSelectedAttribute as String else { return false }
-            fixture.builder.setAttribute(element, attribute, value)
-            return true
-        },
-        performActionHandler: { element, action in
-            guard action == kAXPressAction as String else { return true }
-            if element == fixture.secondHeader {
-                fixture.builder.setAttribute(fixture.firstHeader, kAXSelectedAttribute as String, false)
-                fixture.builder.setAttribute(fixture.secondHeader, kAXSelectedAttribute as String, true)
-            }
-            return true
-        }
-    )
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: fixture.builder,
-        app: fixture.app,
-        logicRuntime: logicRuntime
-    )
-
-    let result = await channel.execute(
-        operation: "track.set_instrument",
-        params: ["index": "1", "path": "Bass/Sub Bass"]
-    )
-
-    #expect(result.isSuccess)
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect((obj["verified"] as? Bool)!)
-    #expect(obj["requested_patch_name"] as? String == "Sub Bass")
-    #expect(obj["requested_path"] as? String == "Bass/Sub Bass")
-    #expect(obj["observed_patch_name"] as? String == "Sub Bass")
-    #expect(obj["target_track_index"] as? Int == 1)
-    #expect(obj["target_track_name"] as? String == "Bass Track")
-    #expect((obj["target_track_selection_verified"] as? Bool)!)
-    #expect(obj["target_track_selection_reason"] as? String == "verified")
-    #expect(obj["target_track_selection_observed_index"] as? Int == 1)
-    #expect(obj["target_track_selection_verify_source"] as? String == "ax_selected")
-    #expect(obj["verify_source"] as? String == "library_selected_children")
-    #expect(obj["readback_state"] as? String == "verified")
-}
-
-@Test func testAccessibilityChannelSetInstrumentTrimsLibraryReadbackPadding() async {
-    let fixture = makeSetInstrumentFixture()
-    fixture.builder.setAttribute(fixture.preset, kAXValueAttribute as String, "Sub Bass ")
-    let logicRuntime = fixture.builder.makeLogicRuntime(
-        appElement: fixture.app,
-        // AXPress owns selection; other writes retain the default fake behavior.
-        setAttributeHandler: { element, attribute, value in
-            guard attribute != kAXSelectedChildrenAttribute as String,
-                  attribute != kAXSelectedAttribute as String else { return false }
-            fixture.builder.setAttribute(element, attribute, value)
-            return true
-        },
-        performActionHandler: { element, action in
-            guard action == kAXPressAction as String else { return true }
-            if element == fixture.secondHeader {
-                fixture.builder.setAttribute(fixture.firstHeader, kAXSelectedAttribute as String, false)
-                fixture.builder.setAttribute(fixture.secondHeader, kAXSelectedAttribute as String, true)
-            }
-            return true
-        }
-    )
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: fixture.builder,
-        app: fixture.app,
-        logicRuntime: logicRuntime
-    )
-
-    let result = await channel.execute(
-        operation: "track.set_instrument",
-        params: ["index": "1", "path": "Bass/Sub Bass"]
-    )
-
-    #expect(result.isSuccess)
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect((obj["verified"] as? Bool)!)
-    #expect(obj["requested_patch_name"] as? String == "Sub Bass")
-    #expect(obj["observed_patch_name"] as? String == "Sub Bass")
-    #expect(obj["readback_state"] as? String == "verified")
-}
-
-@Test func testAccessibilityChannelSetInstrumentFailsClosedWhenTrackSelectionIsUnverified() async {
-    let fixture = makeSetInstrumentFixture()
-    let channel = makeAXBackedAccessibilityChannel(builder: fixture.builder, app: fixture.app)
-
-    let result = await channel.execute(
-        operation: "track.set_instrument",
-        params: ["index": "1", "path": "Bass/Sub Bass"]
-    )
-
-    #expect(!result.isSuccess)
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(obj["error"] as? String == "track_selection_failed")
-    #expect(obj["requested_patch_name"] as? String == "Sub Bass")
-    #expect(obj["requested_path"] as? String == "Bass/Sub Bass")
-    #expect(obj["target_track_index"] as? Int == 1)
-    #expect(obj["target_track_name"] as? String == "Bass Track")
-    #expect(!((obj["target_track_selection_verified"] as? Bool)!))
-    #expect(obj["target_track_selection_reason"] as? String == "readback_mismatch")
-    #expect(obj["target_track_selection_observed_index"] as? Int == 0)
-    #expect(obj["target_track_selection_verify_source"] as? String == "ax_selected")
-    #expect(!fixture.builder.actionCalls.map(\.elementID).contains(fixture.builder.elementID(fixture.category)))
-    #expect(!fixture.builder.actionCalls.map(\.elementID).contains(fixture.builder.elementID(fixture.preset)))
-}
-
 // MARK: - #131/#135/#141 set_instrument hardening (deterministic guards)
 
-@Test func testSetInstrumentPermissionRefusalIsTerminalBeforeAnyUIAction() async throws {
-    let fixture = makeSetInstrumentFixture()
-    let activationCalls = CallCounter()
-    let openCalls = CallCounter()
-    let resolveCalls = CallCounter()
-
-    let result = await AccessibilityChannel.setTrackInstrument(
-        params: ["index": "1", "path": "Bass/Sub Bass"],
-        runtime: fixture.builder.makeLogicRuntime(appElement: fixture.app),
-        staging: AccessibilityChannel.LibraryPanelStaging(
-            isPanelOpen: { _ in true },
-            openPanel: { _ in openCalls.inc() },
-            resolvePath: { _ in resolveCalls.inc(); return true }
-        ),
-        canPostEvents: { false },
-        activateLogicPro: { activationCalls.inc(); return true }
-    )
-
-    #expect(!result.isSuccess)
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(obj["error"] as? String == "permission_denied")
-    #expect(obj["operation"] as? String == "track.set_instrument")
-    #expect(obj["precondition"] as? String == "event_post_permission_unavailable")
-    #expect(obj["target_track_index"] as? Int == 1)
-    #expect(obj["target_track_name"] as? String == "Bass Track")
-    #expect(obj["events_posted"] as? Int == 0)
-    let writeAttempted = try #require(obj["write_attempted"] as? Bool)
-    #expect(!writeAttempted)
-    let safeToRetry = try #require(obj["safe_to_retry"] as? Bool)
-    #expect(!safeToRetry)
-    let automaticAttemptsExhausted = try #require(obj["automatic_permission_attempts_exhausted"] as? Bool)
-    #expect(automaticAttemptsExhausted)
-    let terminal = try #require(obj["terminal"] as? Bool)
-    #expect(terminal)
-    #expect(obj["terminal_scope"] as? String == "mcp_request_only")
-    let humanInterventionRequired = try #require(obj["human_intervention_required"] as? Bool)
-    #expect(!humanInterventionRequired)
-    #expect(obj["human_intervention_requests"] as? Int == 0)
-    #expect(obj["human_dependent_transitions"] as? Int == 0)
-    let hint = try #require(obj["hint"] as? String)
-    #expect(!hint.localizedCaseInsensitiveContains("grant"))
-    #expect(!hint.localizedCaseInsensitiveContains("retry"))
-    #expect(activationCalls.count == 0)
-    #expect(fixture.builder.actionCalls.isEmpty)
-    #expect(openCalls.count == 0)
-    #expect(resolveCalls.count == 0)
-}
-
-/// Build a set_instrument fixture whose target track (index 1) carries a
-/// GM Device signal so `inferTrackType` classifies it as `.externalMIDI`.
-/// The library browser is present (panel "open") so the type guard — which
-/// runs BEFORE the panel guard — is what fires.
-private func makeGMDeviceTargetFixture() -> (builder: FakeAXRuntimeBuilder, app: AXUIElement) {
-    let fixture = makeSetInstrumentFixture()
-    // Re-label the second header (target index 1) as a GM Device strip. The
-    // live SMF-open path names these "GM Device N"; the AX header value is the
-    // type signal `inferTrackType` reads.
-    fixture.builder.setAttribute(fixture.secondHeader, kAXTitleAttribute as String, "GM Device 5")
-    fixture.builder.setAttribute(fixture.secondHeader, kAXDescriptionAttribute as String, "GM Device 5")
-    // Also retitle its name static-text child so the readback name matches.
-    let secondName = fixture.builder.element(20_006)
-    fixture.builder.setAttribute(secondName, kAXValueAttribute as String, "GM Device 5")
-    return (fixture.builder, fixture.app)
-}
-
-@Test func testSetInstrumentGMDeviceTargetReturnsUnsupportedTrackType() async throws {
-    let fixture = makeGMDeviceTargetFixture()
-    let secondHeader = fixture.builder.element(20_005)
-    let firstHeader = fixture.builder.element(20_003)
-    // Selection ladder must commit so the type guard (which runs after
-    // selection verification) is reached: mark the target selected on AXPress.
-    let runtimeWithSelect = fixture.builder.makeLogicRuntime(
-        appElement: fixture.app,
-        // Selection is modeled by AXPress below, not an inert accepted setter.
-        setAttributeHandler: { _, attribute, _ in
-            attribute != kAXSelectedChildrenAttribute as String
-                && attribute != kAXSelectedAttribute as String
-        },
-        performActionHandler: { element, action in
-            guard action == kAXPressAction as String else { return true }
-            if element == secondHeader {
-                fixture.builder.setAttribute(firstHeader, kAXSelectedAttribute as String, false)
-                fixture.builder.setAttribute(secondHeader, kAXSelectedAttribute as String, true)
-            }
-            return true
-        }
-    )
-    let result = await AccessibilityChannel.setTrackInstrument(
-        params: ["index": "1", "path": "Electric Piano/Deluxe Classic"],
-        runtime: runtimeWithSelect,
-        staging: AccessibilityChannel.LibraryPanelStaging(
-            isPanelOpen: { _ in true },
-            openPanel: { _ in },
-            resolvePath: { _ in nil }
-        ),
-        canPostEvents: { true }
-    )
-
-    #expect(!result.isSuccess)
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(obj["error"] as? String == "unsupported_track_type")
-    #expect(obj["observed_track_type"] as? String == "external_midi")
-    #expect(obj["precondition"] as? String == "wrong_target_type")
-    let hint = try #require(obj["hint"] as? String)
-    #expect(hint.contains("GM Device"))
-    // The misleading legacy error MUST NOT be what we returned.
-    #expect(obj["error"] as? String != "ax_write_failed")
-}
-
-@Test func testSetInstrumentPanelClosedReturnsLibraryPanelUnavailable() async throws {
-    // Standard fixture: target index 1 is a plain track (`.unknown` type), so
-    // the type guard passes and the panel precondition is what fires. Force the
-    // panel closed and make auto-open a no-op so it stays closed.
-    let fixture = makeSetInstrumentFixture()
-    let logicRuntime = fixture.builder.makeLogicRuntime(
-        appElement: fixture.app,
-        // Selection is modeled by AXPress below, not an inert accepted setter.
-        setAttributeHandler: { _, attribute, _ in
-            attribute != kAXSelectedChildrenAttribute as String
-                && attribute != kAXSelectedAttribute as String
-        },
-        performActionHandler: { element, action in
-            guard action == kAXPressAction as String else { return true }
-            if element == fixture.secondHeader {
-                fixture.builder.setAttribute(fixture.firstHeader, kAXSelectedAttribute as String, false)
-                fixture.builder.setAttribute(fixture.secondHeader, kAXSelectedAttribute as String, true)
-            }
-            return true
-        }
-    )
-
-    let openAttempted = LockedFlag()
-    let result = await AccessibilityChannel.setTrackInstrument(
-        params: ["index": "1", "path": "Bass/Sub Bass"],
-        runtime: logicRuntime,
-        staging: AccessibilityChannel.LibraryPanelStaging(
-            isPanelOpen: { _ in false },          // panel never open
-            openPanel: { _ in openAttempted.set() }, // auto-open is a no-op
-            resolvePath: { _ in nil }
-        ),
-        canPostEvents: { true }
-    )
-
-    #expect(!result.isSuccess)
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(obj["error"] as? String == "library_panel_unavailable")
-    #expect(obj["precondition"] as? String == "panel_closed")
-    #expect(obj["recovery_attempted"] as? String == "open_panel")
-    let humanInterventionRequired = try #require(obj["human_intervention_required"] as? Bool)
-    #expect(!humanInterventionRequired)
-    let terminal = try #require(obj["terminal"] as? Bool)
-    #expect(terminal)
-    #expect(obj["terminal_scope"] as? String == "mcp_request_only")
-    #expect(obj["human_intervention_requests"] as? Int == 0)
-    #expect(obj["human_dependent_transitions"] as? Int == 0)
-    let hint = try #require(obj["hint"] as? String)
-    #expect(hint.contains("automatic open"))
-    #expect(hint.contains("terminated"))
-    #expect(!hint.contains("Open Library"))
-    #expect(!hint.contains("retry"))
-    // Auto-open must have been attempted before failing closed.
-    #expect(openAttempted.value)
-    // Must NOT be the misleading legacy error.
-    #expect(obj["error"] as? String != "ax_write_failed")
-}
-
-@Test func testSetInstrumentPathNotInCacheReturnsPathNotInLibrary() async throws {
-    // Panel open, target type OK, but the injected cache resolver reports the
-    // path is ABSENT → terminal precondition `path_not_in_library` (NOT a nav
-    // attempt, NOT ax_write_failed).
-    let fixture = makeSetInstrumentFixture()
-    let logicRuntime = fixture.builder.makeLogicRuntime(
-        appElement: fixture.app,
-        // Selection is modeled by AXPress below, not an inert accepted setter.
-        setAttributeHandler: { _, attribute, _ in
-            attribute != kAXSelectedChildrenAttribute as String
-                && attribute != kAXSelectedAttribute as String
-        },
-        performActionHandler: { element, action in
-            guard action == kAXPressAction as String else { return true }
-            if element == fixture.secondHeader {
-                fixture.builder.setAttribute(fixture.firstHeader, kAXSelectedAttribute as String, false)
-                fixture.builder.setAttribute(fixture.secondHeader, kAXSelectedAttribute as String, true)
-            }
-            return true
-        }
-    )
-
-    let result = await AccessibilityChannel.setTrackInstrument(
-        params: ["index": "1", "path": "Bass/Totally Fake Patch"],
-        runtime: logicRuntime,
-        staging: AccessibilityChannel.LibraryPanelStaging(
-            isPanelOpen: { _ in true },
-            openPanel: { _ in },
-            resolvePath: { _ in false }   // cache says: path does not exist
-        ),
-        canPostEvents: { true }
-    )
-
-    #expect(!result.isSuccess)
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(obj["error"] as? String == "path_not_in_library")
-    #expect(obj["precondition"] as? String == "missing_path")
-    #expect(obj["next_machine_action"] as? String == "logic_tracks.scan_library")
-    let humanInterventionRequired = try #require(obj["human_intervention_required"] as? Bool)
-    #expect(!humanInterventionRequired)
-    let terminal = try #require(obj["terminal"] as? Bool)
-    #expect(terminal)
-    #expect(obj["terminal_scope"] as? String == "mcp_request_only")
-    #expect(obj["human_intervention_requests"] as? Int == 0)
-    #expect(obj["human_dependent_transitions"] as? Int == 0)
-    let hint = obj["hint"] as? String ?? ""
-    #expect(hint.contains("terminated"))
-    #expect(!hint.contains("Run scan_library"))
-    #expect(!hint.contains("pick"))
-    #expect(obj["error"] as? String != "ax_write_failed")
-}
-
-@Test func testSetInstrumentPanelMissRefusesEvenWhenDiskCacheHasPath() async throws {
-    let fixture = makeSetInstrumentFixture()
-    let logicRuntime = fixture.builder.makeLogicRuntime(
-        appElement: fixture.app,
-        // Selection is modeled by AXPress below, not an inert accepted setter.
-        setAttributeHandler: { _, attribute, _ in
-            attribute != kAXSelectedChildrenAttribute as String
-                && attribute != kAXSelectedAttribute as String
-        },
-        performActionHandler: { element, action in
-            guard action == kAXPressAction as String else { return true }
-            if element == fixture.secondHeader {
-                fixture.builder.setAttribute(fixture.firstHeader, kAXSelectedAttribute as String, false)
-                fixture.builder.setAttribute(fixture.secondHeader, kAXSelectedAttribute as String, true)
-            }
-            return true
-        }
-    )
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: fixture.builder,
-        app: fixture.app,
-        logicRuntime: logicRuntime
-    )
-    await channel.seedLastScanForTest(
-        makeInstrumentCacheRoot(preset: "Panel Only"), source: "panel"
-    )
-    await channel.seedLastScanForTest(
-        makeInstrumentCacheRoot(preset: "Disk Only"), source: "disk"
-    )
-
-    let result = await channel.execute(
-        operation: "track.set_instrument",
-        params: ["index": "1", "path": "Bass/Disk Only"]
-    )
-
-    let isFailure = !result.isSuccess
-    #expect(isFailure)
-    let obj = try #require(JSONSerialization.jsonObject(
-        with: Data(result.message.utf8)
-    ) as? [String: Any])
-    let error = try #require(obj["error"] as? String)
-    let isPathNotInLibrary = error == "path_not_in_library"
-    #expect(isPathNotInLibrary)
-    let precondition = try #require(obj["precondition"] as? String)
-    let isMissingPathPrecondition = precondition == "missing_path"
-    #expect(isMissingPathPrecondition)
-    let actionElementIDs = fixture.builder.actionCalls.map(\.elementID)
-    let categoryWasNotNavigated = !actionElementIDs.contains(
-        fixture.builder.elementID(fixture.category)
-    )
-    #expect(categoryWasNotNavigated)
-    let presetWasNotNavigated = !actionElementIDs.contains(
-        fixture.builder.elementID(fixture.preset)
-    )
-    #expect(presetWasNotNavigated)
-}
-
-@Test func testSetInstrumentFolderPathFailsClosedBeforeAXNav() async throws {
-    let fixture = makeSetInstrumentFixture()
-    fixture.builder.setAttribute(fixture.category, kAXValueAttribute as String, "Synthesizer")
-    fixture.builder.setAttribute(fixture.preset, kAXValueAttribute as String, "Bass")
-    let logicRuntime = fixture.builder.makeLogicRuntime(
-        appElement: fixture.app,
-        // Selection is modeled by AXPress below, not an inert accepted setter.
-        setAttributeHandler: { _, attribute, _ in
-            attribute != kAXSelectedChildrenAttribute as String
-                && attribute != kAXSelectedAttribute as String
-        },
-        performActionHandler: { element, action in
-            guard action == kAXPressAction as String else { return true }
-            if element == fixture.secondHeader {
-                fixture.builder.setAttribute(fixture.firstHeader, kAXSelectedAttribute as String, false)
-                fixture.builder.setAttribute(fixture.secondHeader, kAXSelectedAttribute as String, true)
-            }
-            return true
-        }
-    )
-
-    let result = await AccessibilityChannel.setTrackInstrument(
-        params: ["index": "1", "path": "Synthesizer/Bass"],
-        runtime: logicRuntime,
-        staging: AccessibilityChannel.LibraryPanelStaging(
-            isPanelOpen: { _ in true },
-            openPanel: { _ in },
-            resolvePathKind: { _ in .folder },
-            resolvePath: { _ in true }
-        ),
-        canPostEvents: { true }
-    )
-
-    #expect(!result.isSuccess)
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(obj["error"] as? String == "folder_not_preset")
-    #expect(obj["precondition"] as? String == "folder_path")
-    #expect(obj["requested_path"] as? String == "Synthesizer/Bass")
-    #expect(obj["next_machine_action"] as? String == "logic_tracks.scan_library")
-    let humanInterventionRequired = try #require(obj["human_intervention_required"] as? Bool)
-    #expect(!humanInterventionRequired)
-    let terminal = try #require(obj["terminal"] as? Bool)
-    #expect(terminal)
-    #expect(obj["terminal_scope"] as? String == "mcp_request_only")
-    #expect(obj["human_intervention_requests"] as? Int == 0)
-    #expect(obj["human_dependent_transitions"] as? Int == 0)
-    let hint = obj["hint"] as? String ?? ""
-    #expect(hint.contains("terminated"))
-    #expect(!hint.contains("Pick"))
-    #expect(!fixture.builder.actionCalls.map(\.elementID).contains(fixture.builder.elementID(fixture.category)))
-    #expect(!fixture.builder.actionCalls.map(\.elementID).contains(fixture.builder.elementID(fixture.preset)))
-}
-
-@Test func testLibraryPanelOpenUsesAXViewLibraryMenu() async {
+@Test(arguments: [true, false], [true, false])
+func testLibraryPanelOpenUsesAXViewLibraryMenu(answered: Bool, opensPanel: Bool) async {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(30_000)
     let menuBar = builder.element(30_001)
@@ -4346,115 +3705,37 @@ private func makeGMDeviceTargetFixture() -> (builder: FakeAXRuntimeBuilder, app:
     builder.setAttribute(app, kAXMenuBarAttribute as String, menuBar)
     builder.setChildren(menuBar, [viewMenu])
     builder.setAttribute(viewMenu, kAXTitleAttribute as String, "View")
-    builder.setChildren(viewMenu, [libraryItem])
-    builder.setAttribute(libraryItem, kAXRoleAttribute as String, kAXMenuItemRole as String)
+    let menu = builder.element(30_004), window = builder.element(30_005), panel = builder.element(30_006)
+    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+    builder.setRole(panel, kAXBrowserRole as String)
+    builder.setAttribute(panel, kAXDescriptionAttribute as String, "Library")
+    builder.setRole(menu, kAXMenuRole as String)
+    builder.setChildren(viewMenu, [menu])
+    builder.setAttribute(viewMenu, kAXSelectedAttribute as String, false)
+    builder.setRole(libraryItem, kAXMenuItemRole as String)
     builder.setAttribute(libraryItem, kAXTitleAttribute as String, "Show Library")
-
-    final class MenuClickBox: @unchecked Sendable { var clicked = false }
-    let menuClick = MenuClickBox()
     let runtime = builder.makeLogicRuntime(
         appElement: app,
         setAttributeHandler: nil,
         performActionHandler: { element, action in
-            if builder.elementID(element) == builder.elementID(libraryItem),
-               action == kAXPressAction as String {
-                menuClick.clicked = true
+            if element == viewMenu, action == kAXPressAction as String {
+                builder.setAttribute(viewMenu, kAXSelectedAttribute as String, true)
+                builder.setChildren(menu, [libraryItem])
+            } else if element == libraryItem, opensPanel, action == kAXPressAction as String {
+                builder.setChildren(window, [panel])
+                builder.setAttribute(viewMenu, kAXSelectedAttribute as String, false)
+            } else if element == menu, action == kAXCancelAction as String {
+                builder.setAttribute(viewMenu, kAXSelectedAttribute as String, false)
             }
-            return true
+            return answered
         }
     )
-
     await AccessibilityChannel.openLibraryPanelViaKeyCommand(runtime: runtime)
-
-    #expect(menuClick.clicked)
-}
-
-@Test func testSetInstrumentReopensPanelLeftClosedByFailedNav() async {
-    // #222 — a failed finder-column navigation can leave the Library panel
-    // closed, poisoning the NEXT set_instrument with a `library_panel_unavailable`
-    // it did not cause. After a nav failure the panel must be re-staged to a
-    // known-open baseline. Panel is open at the precondition, "closed" by the
-    // failed nav, then re-opened on the failure path.
-    let fixture = makeSetInstrumentFixture()
-    let logicRuntime = fixture.builder.makeLogicRuntime(
-        appElement: fixture.app,
-        // Selection is modeled by AXPress below, not an inert accepted setter.
-        setAttributeHandler: { _, attribute, _ in
-            attribute != kAXSelectedChildrenAttribute as String
-                && attribute != kAXSelectedAttribute as String
-        },
-        performActionHandler: { element, action in
-            guard action == kAXPressAction as String else { return true }
-            if element == fixture.secondHeader {
-                fixture.builder.setAttribute(fixture.firstHeader, kAXSelectedAttribute as String, false)
-                fixture.builder.setAttribute(fixture.secondHeader, kAXSelectedAttribute as String, true)
-            }
-            return true
-        }
-    )
-    let panelOpen = SequencedBool([true, false, true]) // precondition→open, restage-check→closed, post-open→open
-    let openCalls = CallCounter()
-    let result = await AccessibilityChannel.setTrackInstrument(
-        params: ["index": "1", "path": "Bass/Nonexistent Preset"],
-        runtime: logicRuntime,
-        staging: AccessibilityChannel.LibraryPanelStaging(
-            isPanelOpen: { _ in panelOpen.next() },
-            openPanel: { _ in openCalls.inc() },
-            resolvePath: { _ in true }   // cache says the path exists → attempt nav
-        ),
-        canPostEvents: { true }
-    )
-
-    #expect(!result.isSuccess)
-    let obj = decodeAccessibilityJSON(result.message)
-    // The path genuinely didn't resolve → deterministic ax_write_failed.
-    #expect(obj["error"] as? String == "ax_write_failed")
-    #expect(obj["precondition"] as? String == "library_nav_failed")
-    // No-drift guarantee: the panel was re-staged and is left open.
-    #expect((obj["panel_restaged_after_failure"] as? Bool)!)
-    #expect((obj["panel_open_after_failure"] as? Bool)!)
-    #expect(openCalls.count == 1)
-}
-
-@Test func testSetInstrumentNavFailureNeverRetogglesAnAlreadyOpenPanel() async {
-    // #222 safety: the Library shortcut is a TOGGLE. When a failed nav leaves the panel still
-    // open, the re-stage must NOT re-open it (which would toggle it shut). It
-    // must be left open and openPanel must never be called.
-    let fixture = makeSetInstrumentFixture()
-    let logicRuntime = fixture.builder.makeLogicRuntime(
-        appElement: fixture.app,
-        // Selection is modeled by AXPress below, not an inert accepted setter.
-        setAttributeHandler: { _, attribute, _ in
-            attribute != kAXSelectedChildrenAttribute as String
-                && attribute != kAXSelectedAttribute as String
-        },
-        performActionHandler: { element, action in
-            guard action == kAXPressAction as String else { return true }
-            if element == fixture.secondHeader {
-                fixture.builder.setAttribute(fixture.firstHeader, kAXSelectedAttribute as String, false)
-                fixture.builder.setAttribute(fixture.secondHeader, kAXSelectedAttribute as String, true)
-            }
-            return true
-        }
-    )
-    let openCalls = CallCounter()
-    let result = await AccessibilityChannel.setTrackInstrument(
-        params: ["index": "1", "path": "Bass/Nonexistent Preset"],
-        runtime: logicRuntime,
-        staging: AccessibilityChannel.LibraryPanelStaging(
-            isPanelOpen: { _ in true },   // panel stays open throughout
-            openPanel: { _ in openCalls.inc() },
-            resolvePath: { _ in true }
-        ),
-        canPostEvents: { true }
-    )
-
-    #expect(!result.isSuccess)
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(obj["error"] as? String == "ax_write_failed")
-    #expect(!((obj["panel_restaged_after_failure"] as? Bool)!))
-    #expect((obj["panel_open_after_failure"] as? Bool)!)
-    #expect(openCalls.count == 0, "must never re-toggle an already-open panel shut")
+    let panelOpen = LibraryAccessor.isLibraryPanelOpen(runtime: runtime)
+    if opensPanel { #expect(panelOpen) } else { #expect(!panelOpen) }
+    #expect(AccessibilityChannel.menuIsGone(of: viewMenu, runtime: runtime))
+    let expected = opensPanel ? [viewMenu, libraryItem] : [viewMenu, libraryItem, menu]
+    #expect(builder.allActionCalls.map { $0.elementID } == expected.map { builder.elementID($0) })
 }
 
 private final class SequencedBool: @unchecked Sendable {
@@ -4606,20 +3887,15 @@ private final class LockedFlag: @unchecked Sendable {
     // discriminator, so an unnamed pair is not the tree Logic produces.
     builder.setAttribute(fader, kAXRoleAttribute as String, kAXSliderRole as String)
     builder.setAttribute(fader, kAXDescriptionAttribute as String, "Volume")
-    builder.setAttribute(fader, kAXValueAttribute as String, 0.8)
+    builder.setAttribute(fader, kAXValueDescriptionAttribute as String, "-2.5 dB")
     builder.setAttribute(pan, kAXRoleAttribute as String, kAXSliderRole as String)
     builder.setAttribute(pan, kAXDescriptionAttribute as String, "Pan")
-    builder.setAttribute(pan, kAXValueAttribute as String, -0.25)
-    // #107: writes target the per-track header fader/pan, not the mixer strip.
-    let headerControls = attachTrackHeaderRail(
-        builder, window: window, siblings: [mixer], baseID: 3_040,
-        volume: (value: 173, min: 0, max: 233),
-        pan: (value: 64, min: 0, max: 127)
-    )
+    builder.setAttribute(pan, kAXValueAttribute as String, -16)
+    builder.setAttribute(pan, kAXMinValueAttribute as String, -64)
+    builder.setAttribute(pan, kAXMaxValueAttribute as String, 63)
+    builder.setChildren(window, [mixer])
 
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder, app: app, logicRuntime: nudgeResponsiveLogicRuntime(builder, app: app)
-    )
+    let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app)
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .iso8601
 
@@ -4627,35 +3903,13 @@ private final class LockedFlag: @unchecked Sendable {
     #expect(mixerResult.isSuccess)
     let strips = try decoder.decode([ChannelStripState].self, from: Data(mixerResult.message.utf8))
     #expect(strips.count == 1)
-    #expect(strips[0].volume == 0.8)
+    #expect(strips[0].levelDB == "-2.5")
     #expect(strips[0].pan == -0.25)
 
     let stripResult = await channel.execute(operation: "mixer.get_channel_strip", params: ["index": "0"])
     #expect(stripResult.isSuccess)
     let stripState = try decoder.decode(ChannelStripState.self, from: Data(stripResult.message.utf8))
     #expect(stripState.trackIndex == 0)
-
-    let volumeResult = await channel.execute(operation: "mixer.set_volume", params: ["index": "0", "value": "0.5"])
-    #expect(volumeResult.isSuccess)
-    let volumeObj = decodeAccessibilityJSON(volumeResult.message)
-    #expect((volumeObj["success"] as? Bool)!)
-    #expect((volumeObj["verified"] as? Bool)!)
-    #expect(volumeObj["operation"] as? String == "mixer.set_volume")
-    #expect(volumeObj["verify_source"] as? String == "ax_slider")
-    // Nudge converges to the nearest ~10-raw-unit detent → observed within a detent of 0.5.
-    #expect(abs((volumeObj["observed_after"] as? Double ?? -9) - 0.5) < 0.07)
-    #expect((volumeObj["target_identity"] as? [String: Any])?["track_index"] as? Int == 0)
-
-    let panResult = await channel.execute(operation: "mixer.set_pan", params: ["index": "0", "value": "-0.5"])
-    #expect(panResult.isSuccess)
-    let panObj = decodeAccessibilityJSON(panResult.message)
-    #expect((panObj["success"] as? Bool)!)
-    #expect((panObj["verified"] as? Bool)!)
-    #expect(panObj["operation"] as? String == "mixer.set_pan")
-    #expect(panObj["verify_source"] as? String == "ax_slider")
-    #expect(abs((panObj["observed_after"] as? Double ?? -9) - (-0.5)) < 0.07)
-    #expect((panObj["target_identity"] as? [String: Any])?["control"] as? String == "pan")
-    _ = headerControls
 
     let projectResult = await channel.execute(operation: "project.get_info", params: [:])
     #expect(projectResult.isSuccess)
@@ -4683,6 +3937,7 @@ private final class LockedFlag: @unchecked Sendable {
     builder.setAttribute(fader, kAXRoleAttribute as String, kAXSliderRole as String)
     builder.setAttribute(fader, kAXDescriptionAttribute as String, "볼륨 페이더")
     builder.setAttribute(fader, kAXValueAttribute as String, 70)
+    builder.setAttribute(fader, kAXValueDescriptionAttribute as String, "-19.5 dB")
     builder.setAttribute(fader, kAXMinValueAttribute as String, 0)
     builder.setAttribute(fader, kAXMaxValueAttribute as String, 233)
 
@@ -4700,51 +3955,14 @@ private final class LockedFlag: @unchecked Sendable {
     #expect(mixerResult.isSuccess)
     let strips = try decoder.decode([ChannelStripState].self, from: Data(mixerResult.message.utf8))
     #expect(strips.count == 1)
-    #expect(abs(strips[0].volume - 0.4) < 0.002)
+    #expect(strips[0].levelDB == "-19.5")
     #expect(strips[0].pan == 0.0)
 
     let stripResult = await channel.execute(operation: "mixer.get_channel_strip", params: ["index": "0"])
     #expect(stripResult.isSuccess)
     let stripState = try decoder.decode(ChannelStripState.self, from: Data(stripResult.message.utf8))
-    #expect(abs(stripState.volume - 0.4) < 0.002)
+    #expect(stripState.levelDB == "-19.5")
     #expect(stripState.pan == 0.0)
-}
-
-@Test func testAccessibilityChannelMixerWritesUseLogic12RawSliderRanges() async {
-    // #107: writes are driven via the per-track header fader/pan with an
-    // AXIncrement/AXDecrement nudge, then #973's one-raw AXValue fine phase.
-    // The fake rail starts the volume fader at raw 173 (0...233) and
-    // pan at the electrical center (64 of 0...127); the responsive runtime
-    // moves each by ~10-raw-unit detents so the writer converges.
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(396)
-    let window = builder.element(397)
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    let controls = attachTrackHeaderRail(
-        builder, window: window, siblings: [], baseID: 3_960,
-        volume: (value: 173, min: 0, max: 233),
-        pan: (value: 64, min: 0, max: 127)
-    )
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder, app: app, logicRuntime: nudgeResponsiveLogicRuntime(builder, app: app)
-    )
-
-    let volumeResult = await channel.execute(operation: "mixer.set_volume", params: ["index": "0", "value": "0.5"])
-    #expect(volumeResult.isSuccess)
-    let volumeObj = decodeAccessibilityJSON(volumeResult.message)
-    #expect((volumeObj["verified"] as? Bool)!)
-    #expect(volumeObj["write_method"] as? String == "ax_increment_decrement")
-    #expect(abs((volumeObj["observed_after"] as? Double ?? -9) - 0.5) < 0.07)
-    // The raw fader actually moved toward the 0.5 target detent (~raw 98).
-    let faderRaw = (builder.attributeValue(controls.volume, kAXValueAttribute as String) as? NSNumber)?.doubleValue
-        ?? (builder.attributeValue(controls.volume, kAXValueAttribute as String) as? Double) ?? -1
-    #expect(faderRaw >= 90 && faderRaw <= 110, "fader raw should land near 98, got \(faderRaw)")
-
-    let panResult = await channel.execute(operation: "mixer.set_pan", params: ["index": "0", "value": "-0.5"])
-    #expect(panResult.isSuccess)
-    let panObj = decodeAccessibilityJSON(panResult.message)
-    #expect((panObj["verified"] as? Bool)!)
-    #expect(abs((panObj["observed_after"] as? Double ?? -9) - (-0.5)) < 0.07)
 }
 
 @Test func testAccessibilityChannelMixerPopulatesAXPluginSlotsAndSource() async throws {
@@ -5040,7 +4258,7 @@ private final class LockedFlag: @unchecked Sendable {
 
     let invalidMixerValue = await channel.execute(operation: "mixer.set_volume", params: ["index": "0"])
     #expect(!invalidMixerValue.isSuccess)
-    #expect(invalidMixerValue.message.contains("Missing 'value' or 'volume'"))
+    #expect(invalidMixerValue.message.contains("Missing 'level_db'"))
 
     let mixer = builder.element(322)
     let strip = builder.element(323)
@@ -5063,7 +4281,7 @@ private final class LockedFlag: @unchecked Sendable {
     #expect(!stripOutOfRange.isSuccess)
     #expect(stripOutOfRange.message.contains("out of range"))
 
-    let wrongTrackWrite = await channel.execute(operation: "mixer.set_volume", params: ["index": "2", "value": "0.5"])
+    let wrongTrackWrite = await channel.execute(operation: "mixer.set_volume", params: ["index": "2", "level_db": "-6.0"])
     #expect(!wrongTrackWrite.isSuccess)
     #expect(wrongTrackWrite.message.contains("\"error\":\"element_not_found\""))
     #expect(wrongTrackWrite.message.contains("\"track\":2"))
@@ -5220,129 +4438,49 @@ private func makeLibraryPanelLogicRuntime(
     )
 }
 
-@Test("library.scan_all automatically opens a closed Library panel")
-func testLibraryScanAutomaticallyOpensClosedPanel() async {
-    let inventoryURL = URL(
-        fileURLWithPath: FileManager.default.currentDirectoryPath + "/Resources/library-inventory.json"
-    )
-    let originalInventory = try? Data(contentsOf: inventoryURL)
-    defer {
-        if let originalInventory {
-            try? originalInventory.write(to: inventoryURL, options: .atomic)
-        } else {
-            try? FileManager.default.removeItem(at: inventoryURL)
-        }
-    }
-
+/// Before: a failed disk read fell back to a walk through the open Library, and the walk loaded patches.
+@Test("library.scan_all without a readable patch folder touches nothing in Logic")
+func testLibraryDiskScanFailureTouchesNothingInLogic() async throws {
     let openCalls = CallCounter()
     let runtime = AccessibilityChannel.Runtime.axBacked(
-        isTrusted: { true },
-        isLogicProRunning: { true },
-        hasVisibleWindow: { true },
-        logicRuntime: makeLibraryPanelLogicRuntime(
-            panelInitiallyOpen: false,
-            openCalls: openCalls
-        )
+        isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true },
+        logicRuntime: makeLibraryPanelLogicRuntime(panelInitiallyOpen: true, openCalls: openCalls),
+        scanLibraryDisk: { throw NSError(domain: "LibraryDiskScannerTests", code: 1) }
     )
-    let channel = AccessibilityChannel(runtime: runtime)
-
-    let result = await channel.execute(operation: "library.scan_all", params: ["mode": "ax"])
-
-    #expect(result.isSuccess)
-    #expect(openCalls.count == 1)
-    #expect(!result.message.contains("Open Library"))
-}
-
-@Test("library.scan_all terminates without human recovery when automatic panel open is exhausted")
-func testLibraryScanPanelOpenExhaustionIsTerminal() async throws {
-    let openCalls = CallCounter()
-    let runtime = AccessibilityChannel.Runtime.axBacked(
-        isTrusted: { true },
-        isLogicProRunning: { true },
-        hasVisibleWindow: { true },
-        logicRuntime: makeLibraryPanelLogicRuntime(
-            panelInitiallyOpen: false,
-            openCalls: openCalls,
-            openSucceeds: false
-        )
-    )
-    let channel = AccessibilityChannel(runtime: runtime)
-
-    let result = await channel.execute(operation: "library.scan_all", params: ["mode": "ax"])
-    let object = decodeAccessibilityJSON(result.message)
-
-    #expect(!result.isSuccess)
-    #expect(openCalls.count == 1)
-    #expect(object["error"] as? String == "library_panel_unavailable")
-    #expect(object["precondition"] as? String == "panel_closed_after_automatic_open")
-    let terminal = try #require(object["terminal"] as? Bool)
-    let panelOpenAttempted = try #require(object["panel_open_attempted"] as? Bool)
-    let attemptsExhausted = try #require(object["automatic_precondition_attempts_exhausted"] as? Bool)
-    let safeToRetry = try #require(object["safe_to_retry"] as? Bool)
-    let humanInterventionRequired = try #require(object["human_intervention_required"] as? Bool)
-    #expect(terminal)
-    #expect(panelOpenAttempted)
-    #expect(attemptsExhausted)
-    #expect(!safeToRetry)
-    #expect(!humanInterventionRequired)
-    #expect(object["human_intervention_requests"] as? Int == 0)
-    #expect(object["human_dependent_transitions"] as? Int == 0)
-    #expect(!result.message.contains("Open Library"))
-}
-
-@Test("library.scan_all disk fallback never opens the Library panel")
-func testLibraryDiskFallbackDoesNotOpenClosedPanel() async throws {
-    let openCalls = CallCounter()
-    let runtime = AccessibilityChannel.Runtime.axBacked(
-        isTrusted: { true },
-        isLogicProRunning: { true },
-        hasVisibleWindow: { true },
-        logicRuntime: makeLibraryPanelLogicRuntime(
-            panelInitiallyOpen: false,
-            openCalls: openCalls
-        ),
-        scanLibraryDisk: {
-            throw NSError(domain: "LibraryDiskScannerTests", code: 1)
-        }
-    )
-    let channel = AccessibilityChannel(runtime: runtime)
-
-    let result = await channel.execute(operation: "library.scan_all", params: ["mode": "disk"])
-    let object = decodeAccessibilityJSON(result.message)
-
+    let result = await AccessibilityChannel(runtime: runtime).execute(operation: "library.scan_all", params: [:])
     #expect(!result.isSuccess)
     #expect(openCalls.count == 0)
-    #expect(object["error"] as? String == "library_panel_unavailable")
-    #expect(object["precondition"] as? String == "panel_closed_without_automatic_open")
-    let panelOpenAttempted = try #require(object["panel_open_attempted"] as? Bool)
-    #expect(!panelOpenAttempted)
-    #expect(object["human_intervention_requests"] as? Int == 0)
+    #expect(decodeAccessibilityJSON(result.message)["error"] as? String == "readback_unavailable")
 }
 
-@Test("library.scan_all reports an automatic open before unreadable-root termination")
-func testLibraryScanUnreadableRootReportsAutomaticOpenAttempt() async throws {
-    let openCalls = CallCounter()
+@Test("library.list shares exclusive AX inventory ownership with list and scan operations")
+func testLibraryListIsMutuallyExclusiveWithInventoryScans() async {
+    let entered = ScanEnteredSignal()
     let runtime = AccessibilityChannel.Runtime.axBacked(
         isTrusted: { true },
         isLogicProRunning: { true },
         hasVisibleWindow: { true },
         logicRuntime: makeLibraryPanelLogicRuntime(
             panelInitiallyOpen: false,
-            openCalls: openCalls,
-            inventoryReadable: false
+            openSucceeds: false,
+            openStarted: entered
         )
     )
     let channel = AccessibilityChannel(runtime: runtime)
 
-    let result = await channel.execute(operation: "library.scan_all", params: ["mode": "ax"])
-    let object = decodeAccessibilityJSON(result.message)
+    let firstList = Task.detached(priority: .userInitiated) {
+        await channel.execute(operation: "library.list", params: [:])
+    }
+    #expect(entered.waitUntilEntered())
 
-    #expect(!result.isSuccess)
-    #expect(openCalls.count == 1)
-    #expect(object["precondition"] as? String == "inventory_root_unavailable")
-    let panelOpenAttempted = try #require(object["panel_open_attempted"] as? Bool)
-    #expect(panelOpenAttempted)
-    #expect(object["human_intervention_requests"] as? Int == 0)
+    for operation in ["library.list", "library.scan_all", "plugin.scan_presets"] {
+        let result = await channel.execute(operation: operation, params: [:])
+        #expect(!result.isSuccess)
+        #expect(result.message.contains("already in progress"))
+    }
+
+    let firstResult = await firstList.value
+    #expect(!firstResult.message.contains("already in progress"))
 }
 
 @Test("library.list automatically opens a closed Library panel")
@@ -5420,186 +4558,6 @@ func testLibraryListPanelOpenExhaustionIsTerminal() async throws {
     #expect(!result.message.contains("Open Library"))
 }
 
-@Test("library.list shares exclusive AX inventory ownership with list and scan operations")
-func testLibraryListIsMutuallyExclusiveWithInventoryScans() async {
-    let entered = ScanEnteredSignal()
-    let runtime = AccessibilityChannel.Runtime.axBacked(
-        isTrusted: { true },
-        isLogicProRunning: { true },
-        hasVisibleWindow: { true },
-        logicRuntime: makeLibraryPanelLogicRuntime(
-            panelInitiallyOpen: false,
-            openSucceeds: false,
-            openStarted: entered
-        )
-    )
-    let channel = AccessibilityChannel(runtime: runtime)
-
-    let firstList = Task.detached(priority: .userInitiated) {
-        await channel.execute(operation: "library.list", params: [:])
-    }
-    #expect(entered.waitUntilEntered())
-
-    for operation in ["library.list", "library.scan_all", "plugin.scan_presets"] {
-        let params = operation == "library.scan_all" ? ["mode": "ax"] : [:]
-        let result = await channel.execute(operation: operation, params: params)
-        #expect(!result.isSuccess)
-        #expect(result.message.contains("already in progress"))
-    }
-
-    let firstResult = await firstList.value
-    #expect(!firstResult.message.contains("already in progress"))
-}
-
-/// Restores the pre-split cross-exclusion between `library.scan_all` and
-/// `plugin.scan_presets` (both traverse Logic's AX tree; running them at the
-/// same time launches two simultaneous traversals). Splitting the single
-/// `scanInProgress` flag into two independent flags dropped the cross guard;
-/// this pins the original truth table.
-///
-/// Determinism: scan A runs a fake tree probe (no live focus query, clicks or
-/// sleeps) that parks in its first settle wait until the cross and self calls
-/// have returned. A holds the inventory flag from before that suspension until
-/// it returns, so B always observes it. If A ends before parking, the gate
-/// reports that instead of hanging.
-@Test("library.scan_all and plugin.scan_presets are mutually exclusive (restored cross-flag guard)")
-func testLibraryAndPluginScansAreMutuallyExclusive() async {
-    await withInventorySnapshot {
-        let gate = ScanParkGate()
-        let channel = makeParkedLibraryScanChannel(gate: gate, hasVisibleWindow: true)
-        let scanA = startParkedLibraryScan(channel, gate: gate)
-
-        let parked = await gate.waitUntilParked()
-        #expect(parked, "scan A must reach its first settle wait")
-        if parked {
-            // CROSS (the regression): a plugin scan must be refused while a
-            // library scan is suspended in-flight.
-            let crossResult = await channel.execute(operation: "plugin.scan_presets", params: [:])
-            #expect(!crossResult.isSuccess)
-            #expect(crossResult.message.contains("already in progress"))
-
-            // SELF: a second library scan is refused.
-            let selfResult = await channel.execute(operation: "library.scan_all", params: ["mode": "ax"])
-            #expect(!selfResult.isSuccess)
-            #expect(selfResult.message.contains("already in progress"))
-        }
-
-        // Always release A; it finishes and is not itself the rejected scan.
-        await gate.release()
-        let aResult = await scanA.value
-        #expect(!parked || aResult.isSuccess)
-        #expect(!aResult.message.contains("already in progress"))
-    }
-}
-
-/// The handshake cannot hang: a scan that ends before its first settle (here,
-/// no visible window) resolves the waiter with `false` at once.
-@Test("library scan handshake resolves when the scan ends before parking")
-func testParkedLibraryScanHandshakeResolvesOnEarlyCompletion() async {
-    await withInventorySnapshot {
-        let gate = ScanParkGate()
-        let channel = makeParkedLibraryScanChannel(gate: gate, hasVisibleWindow: false)
-        let scanA = startParkedLibraryScan(channel, gate: gate)
-        let parked = await gate.waitUntilParked()
-        #expect(!parked)
-        await gate.release()
-        #expect(!(await scanA.value).isSuccess)
-    }
-}
-
-/// `runLiveScan` writes `Resources/library-inventory.json`, a fixture other
-/// suites read. Leave it byte-identical (or absent).
-private func withInventorySnapshot(_ body: () async -> Void) async {
-    let inventoryURL = URL(
-        fileURLWithPath: FileManager.default.currentDirectoryPath + "/Resources/library-inventory.json"
-    )
-    let originalInventory = try? Data(contentsOf: inventoryURL)
-    await body()
-    if let originalInventory {
-        try? originalInventory.write(to: inventoryURL, options: .atomic)
-    } else {
-        try? FileManager.default.removeItem(at: inventoryURL)
-    }
-}
-
-private func makeParkedLibraryScanChannel(gate: ScanParkGate, hasVisibleWindow: Bool) -> AccessibilityChannel {
-    let probe = TreeProbe(
-        childrenAt: { path in
-            switch path.count {
-            case 0: return ["Bass", "Drums"]
-            case 1: return ["Sub", "Funky"]
-            default: return []
-            }
-        },
-        focusOK: { true },
-        mutationSinceLastCheck: { false },
-        sleep: { _ in await gate.settle() },
-        visitedHash: { $0.joined(separator: "\u{0001}").hashValue }
-    )
-    return AccessibilityChannel(runtime: .axBacked(
-        isTrusted: { true },
-        isLogicProRunning: { true },
-        hasVisibleWindow: { hasVisibleWindow },
-        logicRuntime: makeLibraryPanelLogicRuntime(),
-        libraryTreeProbe: { _ in probe }
-    ))
-}
-
-private func startParkedLibraryScan(_ channel: AccessibilityChannel, gate: ScanParkGate) -> Task<ChannelResult, Never> {
-    Task.detached(priority: .userInitiated) {
-        let result = await channel.execute(operation: "library.scan_all", params: ["mode": "ax"])
-        await gate.scanEnded()
-        return result
-    }
-}
-
-/// Parks the first settle wait until `release()`. Waiters resolve `true` once
-/// the scan parks, `false` if it ends (or the waiting task is cancelled) first.
-private actor ScanParkGate {
-    private var parked = false
-    private var ended = false
-    private var released = false
-    private var held: CheckedContinuation<Void, Never>?
-    private var waiters: [CheckedContinuation<Bool, Never>] = []
-
-    func settle() async {
-        guard !parked else { return }
-        parked = true
-        resolveWaiters(true)
-        if released { return }
-        await withCheckedContinuation { held = $0 }
-    }
-
-    func scanEnded() {
-        ended = true
-        resolveWaiters(parked)
-    }
-
-    func waitUntilParked() async -> Bool {
-        if parked { return true }
-        if ended { return false }
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                if Task.isCancelled { continuation.resume(returning: false) } else { waiters.append(continuation) }
-            }
-        } onCancel: {
-            Task { await self.resolveWaiters(false) }
-        }
-    }
-
-    func release() {
-        released = true
-        held?.resume()
-        held = nil
-    }
-
-    private func resolveWaiters(_ value: Bool) {
-        let pending = waiters
-        waiters.removeAll()
-        pending.forEach { $0.resume(returning: value) }
-    }
-}
-
 private final class AXPressLog: @unchecked Sendable {
     private(set) var ids: [Int] = []
     func add(_ id: Int) { ids.append(id) }
@@ -5666,86 +4624,28 @@ private final class AXPressLog: @unchecked Sendable {
 
 /// #604: the dismissal must report what it observed, never assert an outcome it did not look at.
 ///
-/// The first cut said "The panel, if one opened, has been dismissed." unconditionally — the
-/// keystroke goes out through System Events while the panel was opened through AX, so a denied
-/// Automation permission leaves the panel up and the sentence still claimed it was gone.
+/// The first cut said "The panel, if one opened, has been dismissed." unconditionally, whatever was
+/// still on the screen.
 @Test("issue604_dismissal_summary_reports_the_observation_not_the_hope")
 func issue604DismissalSummaryReportsTheObservation() {
-    let denied = AccessibilityChannel.PanelDismissal(
-        panelsBefore: 1, panelsAfter: 1, escapeDelivered: false
-    )
-    #expect(denied.summary.contains("Escape could not be delivered"))
-    #expect(!denied.summary.contains("cleared"))
+    let unread = AccessibilityChannel.PanelDismissal(panelsBefore: 1, panelsAfter: -1, cancelPresses: 1)
+    #expect(unread.summary.contains("unknown"))
+    #expect(!unread.summary.contains("cleared"))
+    #expect(!unread.confirmedGone)
 
-    let cleared = AccessibilityChannel.PanelDismissal(
-        panelsBefore: 1, panelsAfter: 0, escapeDelivered: true
-    )
-    #expect(cleared.summary.contains("Escape cleared the 1 panel-shaped window(s)"))
+    let cleared = AccessibilityChannel.PanelDismissal(panelsBefore: 1, panelsAfter: 0, cancelPresses: 1)
+    #expect(cleared.summary.contains("Cancel cleared the 1 panel-shaped window(s)"))
 
-    let stubborn = AccessibilityChannel.PanelDismissal(
-        panelsBefore: 2, panelsAfter: 1, escapeDelivered: true
-    )
+    let stubborn = AccessibilityChannel.PanelDismissal(panelsBefore: 2, panelsAfter: 1, cancelPresses: 2)
     #expect(stubborn.summary.contains("still open"))
     #expect(!stubborn.summary.contains("cleared"))
 
     let nothingThere = AccessibilityChannel.PanelDismissal(
-        panelsBefore: 0, panelsAfter: 0, escapeDelivered: true
+        panelsBefore: 0, panelsAfter: 0
     )
     #expect(nothingThere.summary.contains("No panel-shaped window was open"))
     // The one thing it must never say when nothing was there: that it cleared something.
     #expect(!nothingThere.summary.contains("cleared"))
-}
-
-/// #685 — an intermittent AX read must not abandon the write partway.
-///
-/// Measured on the first call of a fresh process, four runs of four: the loop moved 58% to 87% of
-/// the requested travel and returned success, leaving the fader somewhere nobody asked for. Two
-/// exits were silent — `guard let next = read() else { break }` on a single nil, and a two-sample
-/// stagnation counter that reads a slow round trip as a rail.
-///
-/// The fixture drops every third slider read. Before the fix the first drop ends the loop; the
-/// fader stops short and `verified` is false.
-@Test func testMixerWriteSurvivesAnIntermittentSliderRead() async throws {
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(6850)
-    let window = builder.element(6851)
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    let controls = attachTrackHeaderRail(
-        builder, window: window, siblings: [], baseID: 6_860,
-        volume: (value: 173, min: 0, max: 233),
-        pan: (value: 64, min: 0, max: 127)
-    )
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder, app: app,
-        logicRuntime: nudgeResponsiveLogicRuntime(builder, app: app, dropEveryNthSliderRead: 3)
-    )
-
-    // 0.5 is about seven detents away from the fader's starting raw 173, so the loop has to survive
-    // several drops rather than one lucky read.
-    let result = await channel.execute(operation: "mixer.set_volume", params: ["index": "0", "value": "0.5"])
-    #expect(result.isSuccess)
-    let obj = decodeAccessibilityJSON(result.message)
-
-    let raw = (builder.attributeValue(controls.volume, kAXValueAttribute as String) as? NSNumber)?.doubleValue
-        ?? (builder.attributeValue(controls.volume, kAXValueAttribute as String) as? Double) ?? -1
-    #expect(raw >= 90 && raw <= 110,
-            "the fader stopped short of the ~98 target detent at raw \(raw) — a dropped read ended the write")
-    // Bound with `try #require` rather than compared against a boolean literal. That comparison is
-    // always-pass on this toolchain and proves nothing, which is the dead-assertion shape the
-    // repository's guard rejects — it caught this test's first draft doing exactly that.
-    let verified = try #require(obj["verified"] as? Bool)
-    #expect(verified, "a partial move was reported as verified")
-    let reached = try #require(obj["reached_target"] as? Bool)
-    #expect(reached, "the loop stopped short of the target")
-
-    // The envelope has to make a shortfall visible without re-reading the fader. `nudge_steps`
-    // alone cannot: a complete move and a partial one look identical in it.
-    #expect(obj["detents_to_target"] != nil, "the envelope does not say how far it had to go")
-    let required = (obj["detents_to_target"] as? NSNumber)?.doubleValue ?? -1
-    let issued = (obj["nudge_steps"] as? NSNumber)?.doubleValue ?? -1
-    #expect(required > 1, "the fixture did not actually require several detents")
-    #expect(issued >= required - 1,
-            "issued \(issued) of about \(required) detents — the loop gave up early")
 }
 
 /// #973 — the detent loop can only reach every tenth raw position, so a request between two
@@ -5769,156 +4669,6 @@ private func expectVolumeActions(
     #expect(builder.actionCalls.map(\.elementID) == elements)
 }
 
-// A decrement from 3 stops at 0. An increment from there goes to 10,
-// so a reverse action cannot restore 3 if the target was 2.
-@Test(arguments: [
-    (3.0, 2.0), (4.0, 3.0), (5.0, 3.0),
-    (230.0, 231.0), (229.0, 230.0), (228.0, 230.0)
-])
-func testIssue1606ClippedStepCannotReversePastTheStartingPoint(start: Double, end: Double) async throws {
-    for responsive in [false, true] {
-        let builder = FakeAXRuntimeBuilder()
-        let app = builder.element(1_606_430), window = builder.element(1_606_431)
-        builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-        let controls = attachTrackHeaderRail(
-            builder, window: window, siblings: [], baseID: 1_606_440,
-            volume: (value: start, min: 0, max: 233),
-            pan: (value: 64, min: 0, max: 127)
-        )
-        let samples = FirstNudgeReadback([], firstNudgeMoves: true)
-        let runtime = nudgeResponsiveLogicRuntime(builder, app: app,
-            valueWrites: responsive ? .oneRawTowardWritten : .ignored, transient: samples)
-        let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
-        let volume = AXValueExtractors.logicMixerFaderPositionToContract(end / 233.0)
-        let result = await channel.execute(
-            operation: "mixer.set_volume", params: ["index": "0", "value": String(volume)]
-        )
-        let receipt = decodeAccessibilityJSON(result.message)
-        let expected = responsive ? end : start
-        #expect(headerRaw(builder, controls.volume) == expected)
-        #expect(headerRaw(builder, controls.pan) == 64)
-        #expect(receipt["state"] as? String == "A")
-        #expect(receipt["observed_raw"] as? Double == expected)
-        let exact = try #require(receipt["reached_exact"] as? Bool)
-        #expect(exact == responsive)
-        #expect(receipt["nudge_steps"] as? Int == 0)
-        #expect(builder.actionCalls.isEmpty)
-        #expect(receipt["fine_steps"] as? Int == samples.fineWrites.count)
-        #expect(samples.fineWrites.count == (responsive ? Int(abs(start - end)) : 1))
-    }
-}
-
-@Test(arguments: [
-    (start: 173.0, end: 149.0, nudges: 2, fine: 4, reversing: false),
-    (start: 149.0, end: 173.0, nudges: 2, fine: 4, reversing: false),
-    (start: 173.0, end: 147.0, nudges: 3, fine: 4, reversing: false),
-    (start: 149.0, end: 175.0, nudges: 3, fine: 4, reversing: false),
-    // Clipping makes the next detent closer even within a half step.
-    (start: 13.0, end: 0.0, nudges: 2, fine: 0, reversing: false),
-    (start: 220.0, end: 233.0, nudges: 2, fine: 0, reversing: false),
-    (start: 3.0, end: 0.0, nudges: 1, fine: 0, reversing: false),
-    (start: 230.0, end: 233.0, nudges: 1, fine: 0, reversing: false),
-    (start: 5.0, end: 1.0, nudges: 1, fine: 1, reversing: false),
-    (start: 228.0, end: 232.0, nudges: 1, fine: 1, reversing: false),
-    // A first nudge can still cross. Its reversal is a separate action.
-    (start: 101.0, end: 98.0, nudges: 1, fine: 3, reversing: true),
-    (start: 95.0, end: 98.0, nudges: 1, fine: 3, reversing: true),
-])
-func testMixerVolumeCrossesToTheNearestDetent(
-    start: Double, end: Double, nudges: Int, fine: Int, reversing: Bool
-) async throws {
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(1_606_410)
-    let window = builder.element(1_606_411)
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    let controls = attachTrackHeaderRail(
-        builder, window: window, siblings: [], baseID: 1_606_420,
-        volume: (value: start, min: 0, max: 233),
-        pan: (value: 64, min: 0, max: 127)
-    )
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder, app: app, logicRuntime: nudgeResponsiveLogicRuntime(builder, app: app)
-    )
-    let volume = AXValueExtractors.logicMixerFaderPositionToContract(end / 233.0)
-    let result = await channel.execute(
-        operation: "mixer.set_volume", params: ["index": "0", "value": String(volume)]
-    )
-    let receipt = decodeAccessibilityJSON(result.message)
-    #expect(receipt["state"] as? String == "A")
-    #expect(try #require(receipt["verified"] as? Bool))
-    #expect(try #require(receipt["reached_exact"] as? Bool))
-    #expect(headerRaw(builder, controls.volume) == end)
-    #expect(headerRaw(builder, controls.pan) == 64)
-    #expect(receipt["nudge_steps"] as? Int == nudges)
-    #expect(receipt["fine_steps"] as? Int == fine)
-    expectVolumeActions(builder, slider: controls.volume, increasing: start < end,
-                        nudges: nudges, reversing: reversing)
-}
-
-@Test(arguments: [101.0, 95.0, 128.0, 68.0], [false, true])
-func testIssue1606FirstNudgeDropoutStillResolvesTravel(_ start: Double, _ delayed: Bool) async throws {
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(1_606_710), window = builder.element(1_606_711)
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    let controls = attachTrackHeaderRail(
-        builder, window: window, siblings: [], baseID: 1_606_720,
-        volume: (value: start, min: 0, max: 233),
-        pan: (value: 64, min: 0, max: 127)
-    )
-    // Lose the whole read window. A delayed host also replays the starting
-    // position twice before reporting the actual result of that action.
-    let missing: [Double?] = [nil, nil, nil, nil]
-    let samples = FirstNudgeReadback(missing + (delayed ? [start, start] : []), firstNudgeMoves: true)
-    let runtime = nudgeResponsiveLogicRuntime(builder, app: app, valueWrites: .ignored, transient: samples)
-    let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
-    let result = await channel.execute(
-        operation: "mixer.set_volume", params: ["index": "0", "value": "0.5"]
-    )
-    let receipt = decodeAccessibilityJSON(result.message)
-    let near = abs(start - 98) < 5
-    let expected = near ? start : 98
-    #expect(headerRaw(builder, controls.volume) == expected)
-    #expect(headerRaw(builder, controls.pan) == 64)
-    #expect(receipt["state"] as? String == "A")
-    #expect(receipt["observed_raw"] as? Double == expected)
-    let exact = try #require(receipt["reached_exact"] as? Bool)
-    if near {
-        #expect(!exact)
-    } else {
-        #expect(exact)
-    }
-    #expect(receipt["nudge_steps"] as? Int == (near ? 1 : 3))
-    #expect(receipt["fine_steps"] as? Int == samples.fineWrites.count)
-    #expect(samples.fineWrites.count == (near ? 1 : 0))
-    expectVolumeActions(builder, slider: controls.volume, increasing: start < 98,
-                        nudges: near ? 1 : 3, reversing: near)
-}
-
-@Test(arguments: [
-    [91.0, nil], [111.0, 111.0], [nil, nil, nil, nil], Array(repeating: 101.0 as Double?, count: 14),
-])
-func testIssue1606NoNewWriteWhenTheLostNudgeRemainsUnconfirmed(_ late: [Double?]) async throws {
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(1_606_810), window = builder.element(1_606_811)
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    let controls = attachTrackHeaderRail(
-        builder, window: window, siblings: [], baseID: 1_606_820,
-        volume: (value: 101, min: 0, max: 233),
-        pan: (value: 64, min: 0, max: 127)
-    )
-    let samples = FirstNudgeReadback([nil, nil, nil, nil] + late, firstNudgeMoves: true)
-    let runtime = nudgeResponsiveLogicRuntime(builder, app: app, transient: samples)
-    let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
-    let result = await channel.execute(
-        operation: "mixer.set_volume", params: ["index": "0", "value": "0.5"]
-    )
-    let receipt = decodeAccessibilityJSON(result.message)
-    expectVolumeActions(builder, slider: controls.volume, increasing: false, nudges: 1)
-    #expect(samples.fineWrites.count == 0)
-    #expect(headerRaw(builder, controls.volume) == 91)
-    #expect(receipt["state"] as? String == "B")
-}
-
 // The first decrement is ignored. A transient 102 can persist across the
 // first fine write or even outlast the entire initial polling interval.
 private let ignoredVolumeNudgeReadings: [[Double?]] = {
@@ -5930,464 +4680,6 @@ private let ignoredVolumeNudgeReadings: [[Double?]] = {
     for count in [2, 4, 5, 12, 21, 30] { readings.append(Array(repeating: 102, count: count)) }
     return readings
 }()
-
-@Test(arguments: ignoredVolumeNudgeReadings, [
-    (start: 112.0, responsive: true), (start: 112.0, responsive: false),
-    (start: 84.0, responsive: true), (start: 84.0, responsive: false),
-])
-func testIssue1606FirstNudgeMustSettleBeforeSkippingCoarseMovement(
-    _ values: [Double?], _ scenario: (start: Double, responsive: Bool)
-) async throws {
-    let (start, responsive) = scenario
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(1_606_510)
-    let window = builder.element(1_606_511)
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    let controls = attachTrackHeaderRail(
-        builder, window: window, siblings: [], baseID: 1_606_520,
-        volume: (value: start, min: 0, max: 233),
-        pan: (value: 64, min: 0, max: 127)
-    )
-    // Reflect the same readings around the target to exercise both directions.
-    let readings = start > 98 ? values : values.map { $0.map { 2 * 98 - $0 } }
-    let samples = FirstNudgeReadback(readings)
-    let runtime = nudgeResponsiveLogicRuntime(builder, app: app,
-        valueWrites: responsive ? .oneRawTowardWritten : .ignored, transient: samples)
-    let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
-    let result = await channel.execute(
-        operation: "mixer.set_volume", params: ["index": "0", "value": "0.5"]
-    )
-    let receipt = decodeAccessibilityJSON(result.message)
-    let expected = responsive ? 98.0 : (start > 98 ? 102.0 : 94.0)
-    expectVolumeActions(builder, slider: controls.volume, increasing: start < 98, nudges: 2)
-    #expect(headerRaw(builder, controls.volume) == expected)
-    #expect(headerRaw(builder, controls.pan) == 64)
-    #expect(receipt["state"] as? String == "A")
-    #expect(receipt["observed_raw"] as? Double == expected)
-    let exact = try #require(receipt["reached_exact"] as? Bool)
-    if responsive {
-        #expect(exact)
-    } else {
-        #expect(!exact)
-    }
-    #expect(receipt["nudge_steps"] as? Int == 2)
-    #expect(receipt["fine_steps"] as? Int == samples.fineWrites.count)
-    #expect(samples.fineWrites.count == (responsive ? 4 : 2))
-}
-
-@Test(arguments: [101.0, 95.0], [false, true])
-func testIssue1606ReversalRequiresCurrentMotion(_ start: Double, _ landed: Bool) async throws {
-    let direction = start < 98 ? 1.0 : -1.0
-    let crossing = start + direction * 10
-    // A failed confirming read, a late read, a moving value at the settle
-    // limit, and a repeated transient can all report a crossing.
-    var moving: [Double?] = (0..<13).map { start + direction * Double(1 + $0 % 5) }
-    moving.append(crossing)
-    let delayed: [Double?] = Array(repeating: start, count: 14) + [crossing]
-    var readings: [[Double?]] = [[crossing, nil, nil, nil, nil], delayed, moving, [crossing, crossing]]
-    // The display may still show the start even after the long read.
-    if landed { readings.append(Array(repeating: start, count: 15)) }
-    // The fader can also appear to stop on the target while crossing it.
-    readings.append([98, 98])
-    for values in readings {
-        let builder = FakeAXRuntimeBuilder()
-        let app = builder.element(1_606_910), window = builder.element(1_606_911)
-        builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-        let controls = attachTrackHeaderRail(
-            builder, window: window, siblings: [], baseID: 1_606_920,
-            volume: (value: start, min: 0, max: 233),
-            pan: (value: 64, min: 0, max: 127)
-        )
-        let samples = FirstNudgeReadback(values, firstNudgeMoves: landed)
-        let runtime = nudgeResponsiveLogicRuntime(builder, app: app, valueWrites: .ignored, transient: samples)
-        let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
-        let result = await channel.execute(
-            operation: "mixer.set_volume", params: ["index": "0", "value": "0.5"]
-        )
-        let receipt = decodeAccessibilityJSON(result.message)
-        expectVolumeActions(builder, slider: controls.volume, increasing: start < 98, nudges: 1, reversing: landed)
-        #expect(headerRaw(builder, controls.volume) == start)
-        #expect(headerRaw(builder, controls.pan) == 64)
-        #expect(receipt["state"] as? String == "A")
-        #expect(receipt["observed_raw"] as? Double == start)
-        #expect(receipt["nudge_steps"] as? Int == 1)
-        #expect(receipt["fine_steps"] as? Int == samples.fineWrites.count)
-        #expect(samples.fineWrites.count == (landed ? 1 : 0))
-    }
-}
-
-@Test(arguments: [111.0, 85.0], [
-    "stale", "stalePair", "replayed", "replayedResponsive", "missing", "lagging",
-    "lateReplay", "lateReplayResponsive", "dropout", "dropoutResponsive",
-    "lateDropout", "lateDropoutResponsive", "alternating", "alternatingResponsive",
-    "stillStale", "stillStaleResponsive", "returnsToStart",
-    "partial", "partialResponsive", "partialPair", "partialPairResponsive",
-    "partialLate", "partialLateResponsive", "partialRun", "partialRunResponsive",
-])
-func testIssue1606StaleSampleCannotChooseTheFartherDetent(_ start: Double, _ sample: String) async throws {
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(1_606_610)
-    let window = builder.element(1_606_611)
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    let controls = attachTrackHeaderRail(
-        builder, window: window, siblings: [], baseID: 1_606_620,
-        volume: (value: start, min: 0, max: 233),
-        pan: (value: 64, min: 0, max: 127)
-    )
-    let nearer = start > 98 ? 101.0 : 95.0
-    let direction = start > 98 ? -1.0 : 1.0
-    let values: [Double?]
-    switch sample {
-    case "partial", "partialResponsive":
-        // An intermediate value can outlive a dropped confirmation.
-        values = [start + 5 * direction, nil, nil, nil, nil]
-    case "partialPair", "partialPairResponsive":
-        values = Array(repeating: start + 5 * direction, count: 2)
-    case "partialRun", "partialRunResponsive":
-        values = Array(repeating: start + 5 * direction, count: 12)
-    case "partialLate", "partialLateResponsive":
-        values = Array(repeating: start, count: 14) + [start + 5 * direction]
-    case "stalePair":
-        values = [nearer, nearer, start, start]
-    case "lateReplay", "lateReplayResponsive":
-        values = Array(repeating: nearer, count: 4) + Array(repeating: start, count: 4)
-    case "replayed", "replayedResponsive":
-        // A run of the original value can outlast the usual settle pair.
-        values = [nearer, nearer] + Array(repeating: start, count: 12)
-    case "returnsToStart":
-        // The landing is visible in both polling windows and the first
-        // confirmation. A late echo of the start cannot erase that movement.
-        values = Array(repeating: nearer, count: 31) + [start, start]
-    case "stillStale", "stillStaleResponsive":
-        // The old value can outlast both fine polling windows.
-        values = [nearer, nearer] + Array(repeating: start, count: 30)
-    case "dropout", "dropoutResponsive":
-        values = [nearer, nearer, nil, nil, nil, nil]
-    case "lateDropout", "lateDropoutResponsive":
-        values = Array(repeating: nearer, count: 8) + [nil, nil, nil, nil]
-    case "alternating", "alternatingResponsive":
-        values = [nearer, nearer] + Array(repeating: [nearer, start], count: 11).flatMap { $0 }
-    case "lagging":
-        // The display lags one fine movement behind the physical control.
-        let second = nearer + direction, third = second + direction
-        values = [nearer, nearer, nearer, second, second, second, third, third]
-    default:
-        values = [nearer, nearer, sample == "missing" ? nil : start]
-    }
-    let samples = FirstNudgeReadback(values, firstNudgeMoves: true)
-    let responsive = sample == "lagging" || sample.hasSuffix("Responsive")
-    let runtime = nudgeResponsiveLogicRuntime(builder, app: app,
-        valueWrites: responsive ? .oneRawTowardWritten : .ignored, transient: samples)
-    let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app, logicRuntime: runtime)
-    let result = await channel.execute(
-        operation: "mixer.set_volume", params: ["index": "0", "value": "0.5"]
-    )
-    let receipt = decodeAccessibilityJSON(result.message)
-    #expect(receipt["state"] as? String == "A")
-    #expect(receipt["nudge_steps"] as? Int == 1)
-    expectVolumeActions(builder, slider: controls.volume, increasing: start < 98, nudges: 1)
-    let exact = try #require(receipt["reached_exact"] as? Bool)
-    #expect(receipt["fine_steps"] as? Int == samples.fineWrites.count)
-    if responsive {
-        #expect(samples.fineWrites.count == 3)
-        #expect(exact)
-        #expect(headerRaw(builder, controls.volume) == 98)
-    } else {
-        #expect(samples.fineWrites.count == 1)
-        #expect(!exact)
-        #expect(headerRaw(builder, controls.volume) == nearer)
-    }
-    #expect(headerRaw(builder, controls.pan) == 64)
-}
-
-@Test(arguments: ["creation", "interruption", "early", "elapsed"])
-func testIssue1606FaderWaitHonorsTheMonotonicDeadline(_ mode: String) {
-    var now: UInt64 = 13
-    var waits: [UInt32] = []
-    var attempted = false
-    MixerSettle.waitForFaderSample(
-        2_000, now: { now },
-        makeQueue: { mode == "creation" ? -1 : kqueue() },
-        timer: { _, _ in
-            attempted = true
-            now += mode == "elapsed" ? 2_000_000 : 500_001
-            return mode == "early" || mode == "elapsed"
-        },
-        fallback: { requested in
-            waits.append(requested)
-            // First fallback sleep is interrupted after only 250 microseconds.
-            now += waits.count == 1 ? 250_000 : UInt64(requested) * 1_000
-        }
-    )
-    if mode == "creation" {
-        #expect(!attempted)
-    } else {
-        #expect(attempted)
-    }
-    #expect(now >= 2_000_013)
-    switch mode {
-    case "creation": #expect(waits == [2_000, 1_750])
-    case "elapsed": #expect(waits.isEmpty)
-    default: #expect(waits == [1_500, 1_250])
-    }
-}
-
-@Test func testMixerWriteLandsExactlyBetweenDetents() async throws {
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(9730)
-    let window = builder.element(9731)
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    let controls = attachTrackHeaderRail(
-        builder, window: window, siblings: [], baseID: 9_740,
-        volume: (value: 173, min: 0, max: 233),
-        pan: (value: 64, min: 0, max: 127)
-    )
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder, app: app, logicRuntime: nudgeResponsiveLogicRuntime(builder, app: app)
-    )
-
-    // Raw 147 sits between the detents the loop can reach from 173 (163, 153, 143).
-    let volume = AXValueExtractors.logicMixerFaderPositionToContract(147.0 / 233.0)
-    let volumeResult = await channel.execute(
-        operation: "mixer.set_volume", params: ["index": "0", "value": String(volume)]
-    )
-    let volumeObj = decodeAccessibilityJSON(volumeResult.message)
-    #expect(headerRaw(builder, controls.volume) == 147, "the fader stopped on a detent, not on raw 147")
-    #expect(try #require(volumeObj["verified"] as? Bool))
-    #expect(try #require(volumeObj["reached_exact"] as? Bool))
-    #expect((volumeObj["fine_steps"] as? NSNumber)?.intValue == 4)
-    #expect(volumeObj["write_method"] as? String == "ax_increment_decrement")
-
-    // Pan 71 is seven right of centre 64; the loop can reach only 74 from there.
-    let pan = (71.0 - 63.5) / 63.5
-    let panResult = await channel.execute(operation: "mixer.set_pan", params: ["index": "0", "value": String(pan)])
-    let panObj = decodeAccessibilityJSON(panResult.message)
-    #expect(headerRaw(builder, controls.pan) == 71, "the pan stopped on a detent, not on raw 71")
-    #expect(try #require(panObj["reached_exact"] as? Bool))
-}
-
-/// #973 — where a value write does not move the slider, the fine phase stops at once and the
-/// detent result stands exactly as before: still verified within half a detent, and saying it is
-/// not exact rather than claiming a precision it did not reach.
-@Test func testMixerFinePhaseLeavesTheDetentResultWhereValueWritesDoNotMove() async throws {
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(9750)
-    let window = builder.element(9751)
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    let controls = attachTrackHeaderRail(
-        builder, window: window, siblings: [], baseID: 9_760,
-        volume: (value: 173, min: 0, max: 233),
-        pan: (value: 64, min: 0, max: 127)
-    )
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder, app: app,
-        logicRuntime: nudgeResponsiveLogicRuntime(builder, app: app, valueWrites: .ignored)
-    )
-
-    let volume = AXValueExtractors.logicMixerFaderPositionToContract(147.0 / 233.0)
-    let result = await channel.execute(operation: "mixer.set_volume", params: ["index": "0", "value": String(volume)])
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(headerRaw(builder, controls.volume) == 143)
-    #expect(try #require(obj["verified"] as? Bool))
-    #expect(!(try #require(obj["reached_exact"] as? Bool)))
-    #expect((obj["fine_steps"] as? NSNumber)?.intValue == 1, "a write that did not move was repeated")
-}
-
-/// #973 — on a normalized 0...1 header slider a "raw unit" is the whole travel, so the fine phase
-/// must not run there and `reached_exact` must not call 0.6 and 0.9 the same position.
-@Test func testMixerFinePhaseSkipsANormalizedSliderRange() async throws {
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(9770)
-    let window = builder.element(9771)
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    let controls = attachTrackHeaderRail(
-        builder, window: window, siblings: [], baseID: 9_780,
-        volume: (value: 0.6, min: 0, max: 1),
-        pan: (value: 64, min: 0, max: 127)
-    )
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder, app: app, logicRuntime: nudgeResponsiveLogicRuntime(builder, app: app)
-    )
-
-    let result = await channel.execute(operation: "mixer.set_volume", params: ["index": "0", "value": "0.9"])
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(headerRaw(builder, controls.volume) == 0.6, "the fine phase moved a normalized slider")
-    #expect((obj["fine_steps"] as? NSNumber)?.intValue == 0)
-    #expect(!(try #require(obj["reached_exact"] as? Bool)), "0.6 was reported as exactly 0.9")
-}
-
-/// #973: reversing off a rail leaves pan with nine fine steps to cover.
-/// Header volume avoids that crossing and reaches the same precision in one step.
-@Test(arguments: [
-    (control: "volume", start: 2.0, targetRaw: 1.25, expected: 1.0),
-    (control: "volume", start: 231.0, targetRaw: 231.75, expected: 232.0),
-    (control: "pan", start: 2.0, targetRaw: 1.25, expected: 1.0),
-    (control: "pan", start: 125.0, targetRaw: 125.75, expected: 126.0),
-])
-func testMixerFinePhaseCoversADetentReversedOffARail(
-    control: String, start: Double, targetRaw: Double, expected: Double
-) async throws {
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(9790)
-    let window = builder.element(9791)
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    let controls = attachTrackHeaderRail(
-        builder, window: window, siblings: [], baseID: 9_800,
-        volume: (value: control == "volume" ? start : 173, min: 0, max: 233),
-        pan: (value: control == "pan" ? start : 64, min: 0, max: 127)
-    )
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder, app: app, logicRuntime: nudgeResponsiveLogicRuntime(builder, app: app)
-    )
-
-    let value = control == "volume"
-        ? AXValueExtractors.logicMixerFaderPositionToContract(targetRaw / 233.0)
-        : (targetRaw - 63.5) / 63.5
-    let result = await channel.execute(operation: "mixer.set_\(control)", params: ["index": "0", "value": String(value)])
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(headerRaw(builder, control == "volume" ? controls.volume : controls.pan) == expected)
-    #expect(try #require(obj["reached_exact"] as? Bool))
-    let volume = control == "volume"
-    #expect(obj["observed_raw"] as? Double == expected)
-    #expect(obj["nudge_steps"] as? Int == (volume ? 0 : 1))
-    #expect(obj["fine_steps"] as? Int == (volume ? 1 : 9))
-    #expect(builder.actionCalls.count == (volume ? 0 : 2))
-}
-
-/// #973 review — a hypothetical Logic whose value write moves ten raw units. A write that leaves
-/// the slider further from the target is reported, even inside the half-detent tolerance.
-@Test func testMixerFinePhaseReportsAWriteThatMovedAway() async throws {
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(9810)
-    let window = builder.element(9811)
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    let controls = attachTrackHeaderRail(
-        builder, window: window, siblings: [], baseID: 9_820,
-        volume: (value: 173, min: 0, max: 233),
-        pan: (value: 64, min: 0, max: 127)
-    )
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder, app: app,
-        logicRuntime: nudgeResponsiveLogicRuntime(builder, app: app, valueWrites: .tenRawTowardWritten)
-    )
-
-    let volume = AXValueExtractors.logicMixerFaderPositionToContract(147.0 / 233.0)
-    let result = await channel.execute(operation: "mixer.set_volume", params: ["index": "0", "value": String(volume)])
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(headerRaw(builder, controls.volume) == 153)
-    #expect(obj["state"] as? String == "B")
-    #expect(obj["reason"] as? String == "readback_mismatch")
-    #expect((obj["observed_raw"] as? NSNumber)?.doubleValue == 153)
-    #expect(obj["reason_detail"] is String)
-    #expect((obj["fine_steps"] as? NSNumber)?.intValue == 1)
-}
-
-/// #973 review — the loop read a write moving away and the final read then failed. The loop's read
-/// is still an observation, so it is a mismatch that names the lost read, not a bare
-/// `readback_unavailable`.
-@Test func testMixerFinePhaseReportsAWriteSeenMovingAwayWhenTheFinalReadFails() async throws {
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(9850)
-    let window = builder.element(9851)
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    let controls = attachTrackHeaderRail(
-        builder, window: window, siblings: [], baseID: 9_860,
-        volume: (value: 173, min: 0, max: 233),
-        pan: (value: 64, min: 0, max: 127)
-    )
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder, app: app,
-        logicRuntime: nudgeResponsiveLogicRuntime(
-            builder, app: app, valueWrites: .tenRawTowardWritten, sliderReadsFailAfterValueWrite: true
-        )
-    )
-
-    let volume = AXValueExtractors.logicMixerFaderPositionToContract(147.0 / 233.0)
-    let result = await channel.execute(operation: "mixer.set_volume", params: ["index": "0", "value": String(volume)])
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(headerRaw(builder, controls.volume) == 153)
-    #expect(obj["state"] as? String == "B")
-    #expect(obj["reason"] as? String == "readback_mismatch")
-    #expect(obj["observed_raw"] is NSNull)
-    // Required first: measured here, an expectation comparing an optional-chained `contains` with a
-    // Bool literal recorded no issue when the detail was nil, so the omission it was meant to catch passed.
-    let detail = try #require(obj["reason_detail"] as? String, "a write seen moving away went unreported")
-    #expect(detail.contains("the final read failed"))
-    #expect((obj["fine_steps"] as? NSNumber)?.intValue == 1)
-}
-
-/// #973 review — on a normalized slider one detent clamps to a rail, so a request for that rail is
-/// reached exactly, and `reached_exact` says so by equality rather than by rounding.
-@Test(arguments: [(start: 0.4, requested: 1.0), (start: 0.6, requested: 0.0)])
-func testMixerNormalizedSliderReportsAnExactRail(start: Double, requested: Double) async throws {
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(9870)
-    let window = builder.element(9871)
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    let controls = attachTrackHeaderRail(
-        builder, window: window, siblings: [], baseID: 9_880,
-        volume: (value: start, min: 0, max: 1),
-        pan: (value: 64, min: 0, max: 127)
-    )
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder, app: app, logicRuntime: nudgeResponsiveLogicRuntime(builder, app: app)
-    )
-
-    let result = await channel.execute(operation: "mixer.set_volume", params: ["index": "0", "value": String(requested)])
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(headerRaw(builder, controls.volume) == requested)
-    #expect((obj["fine_steps"] as? NSNumber)?.intValue == 0)
-    #expect(try #require(obj["reached_exact"] as? Bool), "an exact rail was reported as not exact")
-}
-
-/// #973 review — the case that tells equality from rounding: a request for 0.9 clamps to the 1.0
-/// rail, which rounds to the same whole number, so only equality reports it as not exact.
-@Test func testMixerNormalizedSliderReportsARailPastTheRequestAsNotExact() async throws {
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(9890)
-    let window = builder.element(9891)
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    let controls = attachTrackHeaderRail(
-        builder, window: window, siblings: [], baseID: 9_900,
-        volume: (value: 0.4, min: 0, max: 1),
-        pan: (value: 64, min: 0, max: 127)
-    )
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder, app: app, logicRuntime: nudgeResponsiveLogicRuntime(builder, app: app)
-    )
-
-    let result = await channel.execute(operation: "mixer.set_volume", params: ["index": "0", "value": "0.9"])
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(headerRaw(builder, controls.volume) == 1.0)
-    #expect((obj["fine_steps"] as? NSNumber)?.intValue == 0)
-    let reachedExact = try #require(obj["reached_exact"] as? Bool)
-    #expect(!reachedExact, "a rail past the request was reported as exact")
-}
-
-/// #973 review — moving to the other side of the target at the same distance is a rounding tie,
-/// not a worse position, so the detent tolerance still decides the result.
-@Test func testMixerFinePhaseTreatsAnEqualDistanceMoveAsATie() async throws {
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(9830)
-    let window = builder.element(9831)
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    let controls = attachTrackHeaderRail(
-        builder, window: window, siblings: [], baseID: 9_840,
-        volume: (value: 173, min: 0, max: 233),
-        pan: (value: 64, min: 0, max: 127)
-    )
-    let channel = makeAXBackedAccessibilityChannel(
-        builder: builder, app: app,
-        logicRuntime: nudgeResponsiveLogicRuntime(builder, app: app, valueWrites: .tenRawTowardWritten)
-    )
-
-    let volume = AXValueExtractors.logicMixerFaderPositionToContract(148.0 / 233.0)
-    let result = await channel.execute(operation: "mixer.set_volume", params: ["index": "0", "value": String(volume)])
-    let obj = decodeAccessibilityJSON(result.message)
-    #expect(headerRaw(builder, controls.volume) == 153)
-    #expect(obj["state"] as? String == "A")
-    #expect(obj["reason_detail"] == nil)
-}
 
 // MARK: - #304 set_tempo must not read its own typed text as the project's tempo
 
@@ -6465,12 +4757,7 @@ private func makeTempoFixtureWithAlert(
     // the refusal itself rests on the blocker being present NOW, whoever raised it.
     #expect(!((obj["blocker_present_before_write"] as? Bool)!))
     #expect(obj["blocker_scan_before_write"] as? String == "complete")
-    // `readback_lost_after_write` is in `terminalErrorCodes`, a set whose own comment said these
-    // codes were exclusive to `logic_plugins.*`. This operation now emits one, so the reason that
-    // is still safe gets asserted rather than re-argued: `transport.set_tempo` routes to
-    // `[.accessibility]` alone, and a single-channel chain's State C envelope is returned verbatim,
-    // so the caller receives THIS envelope rather than a `channels_exhausted` wrapper.
-    #expect(HonestContract.terminalErrorCodes.contains("readback_lost_after_write"))
+    #expect(!result.isNotSent)
     #expect(ChannelRouter.v2RoutingTable["transport.set_tempo"] == [ChannelID.accessibility])
     #expect(obj["state"] as? String == "C")
     #expect((obj["write_attempted"] as? Bool)!)
@@ -6919,9 +5206,7 @@ func semanticOracleAcceptsTheControlBarToggleReceipt(operation: String, title: S
     let channel = makeAXBackedAccessibilityChannel(
         builder: builder,
         app: app,
-        logicRuntime: logicRuntime,
-        controlBarMouseRuntime: ControlBarMouseRecorder().runtime()
-    )
+        logicRuntime: logicRuntime)
 
     let result = await channel.execute(operation: operation, params: [:])
     let object = decodeAccessibilityJSON(result.message)

@@ -50,10 +50,9 @@ struct Issue202SurfaceConsistencyTests {
         }
     }
 
-    @Test("command_not_exposed is a distinct, terminal, classifiable code")
+    @Test("command_not_exposed is a distinct, classifiable code")
     func commandNotExposedIsTerminal() {
         #expect(HonestContract.FailureError.commandNotExposed.rawValue == "command_not_exposed")
-        #expect(HonestContract.terminalErrorCodes.contains("command_not_exposed"))
         // Distinct from the generic `not_implemented` (surface-absent) code so a
         // harness can tell "intentionally not exposed" from "genuinely missing".
         #expect(HonestContract.FailureError.commandNotExposed.rawValue != HonestContract.FailureError.notImplemented.rawValue)

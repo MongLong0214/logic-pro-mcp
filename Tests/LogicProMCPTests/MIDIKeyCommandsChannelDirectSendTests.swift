@@ -183,7 +183,7 @@ private func requireTerminalPartialSend(
     #expect(envelope["error"] as? String == "ax_write_failed")
     #expect(envelope["operation"] as? String == "midi.send_chord.keycmd")
     #expect(envelope["note_on_count_requested"] as? Int == 3)
-    #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+    #expect(!result.isSuccess && !result.isNotSent)
     try requireTerminalPartialSend(
         envelope,
         noteOnCountSent: 1,
@@ -361,7 +361,7 @@ private func requireTerminalPartialSend(
     #expect(try #require(envelope["note_on_failed"] as? Bool))
     #expect(envelope["note_on_count_requested"] as? Int == 2)
     #expect(envelope["failed_note_off_count"] as? Int == 1)
-    #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+    #expect(!result.isSuccess && !result.isNotSent)
     try requireTerminalPartialSend(
         envelope,
         noteOnCountSent: 1,
@@ -512,5 +512,5 @@ private func requireTerminalPartialSend(
 
     // Terminal classification: a downstream router that re-inspects this
     // envelope must treat it as terminal (no further fallback).
-    #expect(HonestContract.isTerminalStateC(result.message))
+    #expect(!result.isSuccess && !result.isNotSent)
 }

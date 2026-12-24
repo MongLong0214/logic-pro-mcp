@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import time
+from Scripts import ui_flows
 from .logic import NSWorkspace, Q, axb, check_lock, ensure, one, wait, sha, note, private
 
 
@@ -54,7 +55,7 @@ def headers(s):
 def focus_ok(s, k):
     mapping = s.mapping()
     focused = [
-        n for n, (row, e) in mapping.items() if s.v(s.get(row, "RadioButton", "포커스 있음"), "Value") == 1
+        n for n, (row, e) in mapping.items() if s.v(s.get(row, "RadioButton", ui_flows.find("track_focus")["title"]), "Value") == 1
     ]
     selected = [n for n, (row, e) in mapping.items() if s.v(e, "Selected")]
     ensure(focused == [k] and selected == [k], "focus/region mismatch " + str([focused, selected, k]))
@@ -151,7 +152,7 @@ def verify_strip(s, k, name, levels=None):
         if role == "AXGroup" and s.find(e, "Button", "열기", depth=1)
     }
     ensure(set(instruments) == {"Sampler", "Channel EQ"}, "unexpected inserts " + str(instruments.keys()))
-    ensure(s.v(s.get(instruments["Sampler"], "CheckBox", "바이패스"), "Value") == False, "bypassed Sampler")
+    ensure(s.v(s.get(instruments["Sampler"], "CheckBox", ui_flows.find("eq_bypass")["title"]), "Value") == False, "bypassed Sampler")
     if levels is not None:
         output = one([e for e in items if "Stereo Out" in s.desc(e)], "stereo output")
         ensure(rebound and not s.same(strip, output), "unexpected reopened strip")
@@ -163,12 +164,12 @@ def verify_strip(s, k, name, levels=None):
 def prepare(s, k):
     a = verify_strip(s, k, patch)
     w = s.project()
-    eq = s.get(a["Channel EQ"], "CheckBox", "바이패스")
+    eq = s.get(a["Channel EQ"], "CheckBox", ui_flows.find("eq_bypass")["title"])
     if s.v(eq, "Value") == False:
         s.click(w, eq)
         time.sleep(0.4)
     a = verify_strip(s, k, patch)
-    ensure(s.v(s.get(a["Channel EQ"], "CheckBox", "바이패스"), "Value") == True, "EQ still active")
+    ensure(s.v(s.get(a["Channel EQ"], "CheckBox", ui_flows.find("eq_bypass")["title"]), "Value") == True, "EQ still active")
     s.log("bypass checked", dict(lane=k, eq=True, sampler=False))
     s.bank_inflight = (k, headers(s))
     s.click(w, s.get(a["Sampler"], "Button", "열기"))
@@ -246,7 +247,7 @@ def confirm(s, bank, k):
     note("SAM headers", after)
     ensure(all(after[n] == before[n] for n in before if n != k), "another header changed")
     active = verify_strip(s, k, path.stem)
-    ensure(s.v(s.get(active["Channel EQ"], "CheckBox", "바이패스"), "Value") == True, "insert reset")
+    ensure(s.v(s.get(active["Channel EQ"], "CheckBox", ui_flows.find("eq_bypass")["title"]), "Value") == True, "insert reset")
     s.log("loaded Sampler", dict(key=k, voice=path.stem, header=after[k], digest=sha(path)))
     s.bank_inflight = None
     note("loaded", k, path.stem)
@@ -610,10 +611,10 @@ def readings(s, w, key, voice):
         }
         ensure(
             set(plug) == {"Sampler", "Channel EQ"}
-            and s.v(s.get(plug["Sampler"], "CheckBox", "바이패스"), "Value") == False,
+            and s.v(s.get(plug["Sampler"], "CheckBox", ui_flows.find("eq_bypass")["title"]), "Value") == False,
             "unexpected sampler strip",
         )
-    ensure(s.v(s.get(plug["Channel EQ"], "CheckBox", "바이패스"), "Value") == 1, "expected no EQ")
+    ensure(s.v(s.get(plug["Channel EQ"], "CheckBox", ui_flows.find("eq_bypass")["title"]), "Value") == 1, "expected no EQ")
     output = one([e for e in items if "Stereo Out" in s.desc(e)], "stereo output")
     ensure(not s.same(strip, output), "output collision")
 

@@ -18,10 +18,7 @@ APP = Path("/Applications/Logic Pro.app")
 CONSUMERS = {"product-validation": "Require complete product producers",
              "native-logic-e2e": "Require successful exact-artifact native Logic qualification",
              "build": "Product validation must pass"}
-SHARDS = {f"test-shards ({index})" for index in range(4)}
-# GitHub never expands the matrix of a skipped job: the API lists it once, under this literal name.
-SKIPPED_SHARDS = "test-shards (${{ matrix.shard }})"
-PRODUCERS = {"change-scope", "release-build", "linux-listing", "canon-locales", "test-build"} | SHARDS
+PRODUCERS = {"change-scope", "release-build", "linux-listing", "canon-locales", "test-build"}
 
 
 def require(condition, reason):
@@ -57,25 +54,12 @@ def attempt_jobs(pages, run_id, attempt, head):
 
 def check_cancellations(pages, run_id, attempt, head):
     jobs = attempt_jobs(pages, run_id, attempt, head)
-    shards = {SKIPPED_SHARDS} if SKIPPED_SHARDS in jobs else SHARDS
-    require(set(jobs) == PRODUCERS - SHARDS | shards | set(CONSUMERS), "incomplete or unexpected job set")
-    require(all(jobs[name]["conclusion"] == "success" for name in PRODUCERS - SHARDS - {"test-build"}),
+    require(set(jobs) == PRODUCERS | set(CONSUMERS), "incomplete or unexpected job set")
+    require(all(jobs[name]["conclusion"] == "success" for name in PRODUCERS - {"test-build"}),
             "producer did not succeed")
-    # A started macOS job (the coverage compile or a shard) must succeed even if the aggregate
-    # was never assigned.
+    # test-build owns both the compile and all four shards. A started job must pass.
     cancelled = unassigned(jobs["test-build"], "macos-15")
     require(cancelled or jobs["test-build"]["conclusion"] == "success", "test-build or a shard did not pass")
-    # The shards are skipped as one job exactly when test-build never got a runner.
-    require(cancelled == (SKIPPED_SHARDS in jobs), "shards do not match the test-build result")
-    if cancelled:
-        skipped = jobs[SKIPPED_SHARDS]
-        require(skipped["conclusion"] == "skipped" and not skipped["runner_id"] and not skipped["runner_name"]
-                and skipped["steps"] == [], "the skipped shards started")
-    else:
-        lost = {name for name in SHARDS if unassigned(jobs[name], "macos-15")}
-        require(all(jobs[name]["conclusion"] == "success" for name in SHARDS - lost),
-                "test-build or a shard did not pass")
-        cancelled = bool(lost)
     aggregate_cancelled = unassigned(jobs["product-validation"], "ubuntu-latest")
     require(cancelled or aggregate_cancelled, "no unassigned cancellation")
     # These steps check predecessor results before coverage or native validation can begin.
@@ -135,24 +119,16 @@ def verify_carry(work, run_id, attempt, origin, *, live=False):
         scope = active["change-scope"]
         require(scope["status"] == "completed" and scope["conclusion"] == "success"
                 and timestamp(scope["completed_at"]) < started, "scope cannot be carried on this attempt")
-    # test-build can run again before any shard exists. It does not need release-build, so its start
-    # proves the carry only with a carried change-scope (not a full rerun) and a release that was
-    # still the same success in the previous attempt (a failed-only rerun does not repeat it).
+    # A test-build row alone cannot distinguish a failed-only retry from a
+    # full rerun whose new scope and release rows are not visible yet.
     build = active.get("test-build", {})
     before = [j for j in rows if j["name"] == "release-build" and j["run_attempt"] == attempt - 1]
     if ("change-scope" in active and build.get("runner_id") and timestamp(build["started_at"]) >= started
-            and (build["status"] == "in_progress" or build["conclusion"] == "success")
+            and (build["status"] == "in_progress"
+                 or (build["status"] == "completed" and build["conclusion"] == "success"))
             and len(before) == 1
             and all(before[0][k] == source[k] for k in ("started_at", "completed_at", "status", "conclusion"))):
         return
-    # Each integration shard requires a successful release. A shard's runner
-    # assignment proves that dependency even before the other shards finish.
-    for name in sorted(SHARDS & active.keys()):
-        shard = active[name]
-        passed = shard["status"] == "completed" and shard["conclusion"] == "success"
-        if (passed or shard["status"] == "in_progress") and shard["runner_id"] and timestamp(shard["started_at"]) >= started:
-            return
-        require(passed and timestamp(shard["completed_at"]) < started, "a shard cannot be carried")
     # A retry of just native and build has no new shard. Its running native
     # consumer and a successful prior aggregate establish artifact provenance.
     # Reusing a PASS separately requires the original installation commitment.

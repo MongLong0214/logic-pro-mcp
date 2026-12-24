@@ -605,6 +605,45 @@ struct Issue965MixerPresentationWitnessTests {
         }
     }
 
+    /// Logic 13.0: the toolbar ends with two radio buttons for the strips' width that have no description (LB-162).
+    @Test(arguments: ["width_buttons", "width_buttons_unread", "wanted_mode_without_description", "wanted_type_without_description"])
+    func aControlWithoutADescriptionIsPassedOverUnlessItIsAWantedOne(shape: String) async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(false) {
+            let fixture = Fixture()
+            let group = fixture.builder.element(965_993), buttons = (0..<2).map { fixture.builder.element(965_994 + $0) }
+            fixture.builder.setRole(group, kAXRadioGroupRole as String)
+            for (index, button) in buttons.enumerated() {
+                fixture.builder.setRole(button, kAXRadioButtonRole as String)
+                fixture.builder.setAttribute(button, kAXValueAttribute as String, index == 0 ? 1 : 0)
+                fixture.builder.setChildren(button, [])
+            }
+            fixture.builder.setChildren(group, buttons)
+            fixture.builder.setChildren(fixture.toolbar, [fixture.modes, fixture.filters, group])
+            if shape == "wanted_mode_without_description" { fixture.builder.removeAttribute(fixture.modeControls[1], kAXDescriptionAttribute as String) }
+            if shape == "wanted_type_without_description" { fixture.builder.removeAttribute(fixture.filterControls[2], kAXDescriptionAttribute as String) }
+            let observed = try await presentation(inspect(fixture, attributes: { element, attribute in
+                shape == "width_buttons_unread" && CFEqual(element, buttons[0]) && attribute == kAXDescriptionAttribute as String
+                    ? .failure(.init(raw: AXError.cannotComplete.rawValue)) : nil
+            }))
+            let filters = try #require(observed["type_filters"] as? [String: Any])
+            switch shape {
+            case "width_buttons":
+                #expect(observed["mode"] as? String == "all")
+                #expect(filters.count == 8)
+                for (name, value) in filters {
+                    let enabled = try #require(value as? Bool, "\(name)")
+                    #expect(enabled, "\(name)")
+                }
+            case "width_buttons_unread":
+                #expect(observed["mode"] is NSNull)
+            case "wanted_mode_without_description":
+                #expect(observed["mode"] is NSNull)
+            default:
+                #expect(filters.values.allSatisfy { $0 is NSNull })
+            }
+        }
+    }
+
     @Test(arguments: ["missing", "duplicate", "wrong_role", "wrong_sibling", "cycle", "duplicate_toolbar"])
     func invalidFilterAuthorityStaysUnknown(defect: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(false) {

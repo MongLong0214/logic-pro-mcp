@@ -101,12 +101,19 @@ stop)
   tail -n 1 raw/take.capture.log raw/client.capture.log
   ;;
 teardown)
+  # The session's own processes, with their start times: the pane's process and everything below it.
+  descend() { for pid in "$@"; do echo "$pid"; descend $(pgrep -P "$pid" || true); done; }
+  own=()
+  for pid in $(descend $("${TMUX_CMD[@]}" list-panes -s -t "$SESSION" -F '#{pane_pid}' 2>/dev/null)); do
+    own+=("$pid $(ps -o lstart= -p "$pid" || true)")
+  done
   "${TMUX_CMD[@]}" kill-session -t "$SESSION" 2>/dev/null || true
   sleep 1
-  pkill -f "$DEMO_DIR/mcp.json" 2>/dev/null || true
-  pkill -f "mcp_tap.py --log $HERE/out/claude-take.mcp.jsonl" 2>/dev/null || true
-  pkill -xf "$BIN" 2>/dev/null || true
-  pgrep -fl "$DEMO_DIR" || echo "no client processes left"
+  for entry in ${own[@]+"${own[@]}"}; do
+    pid="${entry%% *}"
+    [ -n "${entry#* }" ] && [ "$(ps -o lstart= -p "$pid" || true)" = "${entry#* }" ] && kill "$pid" && echo "ended $pid" || true
+  done
+  echo "client session closed"
   ;;
 *) echo "usage: record_claude_take.sh prepare|launch|start|stop|teardown" >&2; exit 2 ;;
 esac

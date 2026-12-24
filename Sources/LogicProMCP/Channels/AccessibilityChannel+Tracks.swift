@@ -2328,6 +2328,25 @@ extension AccessibilityChannel {
         return .error("No track is currently selected")
     }
 
+    /// Brings the Mixer to `visible` with the control bar's Mixer button, which works from any focus and opens no
+    /// menu (LB-137). Nil when the bar has no such button or it does not read; nothing was pressed then.
+    private static func pressMixerButton(to visible: Bool, runtime: AXLogicProElements.Runtime) -> Press.Outcome? {
+        guard case .found(let controlBar) = AXLogicProElements.controlBarResolution(runtime: runtime) else { return nil }
+        let labels = AXLocalePolicy.controlBarMixerToggle
+        let found = AXLogicProElements.controlBarCheckboxes(in: controlBar, runtime: runtime)
+            .filter { AXLocalePolicy.elementMatches($0, labels, mode: .exactStrict, runtime: runtime.ax) }
+        guard found.count == 1 else { return nil }
+        return Press.reach(found[0], to: visible, within: 1_500_000, runtime: runtime.ax) {
+            AXLogicProElements.readControlBarCheckboxValue(among: found, matching: labels, runtime: runtime)
+        }
+    }
+
+    private static func mixerIsReadable(runtime: AXLogicProElements.Runtime) -> Bool {
+        guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
+              case .found(let mixer) = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime) else { return false }
+        return AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax) != nil
+    }
+
     static func defaultSelectTrack(
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
@@ -2341,7 +2360,9 @@ extension AccessibilityChannel {
         // Measured on Logic 13.0 (7801), ko-KR, at b024d60c: with Track > Rename Track open on
         // track 2 holding "Pending1600", select index 0 answered State A, the field was gone and
         // track 2 was named "Pending1600", in 3 of 3 trials.
-        if let refusal = textEditorFocusedRefusal(runtime: runtime, operation: "track selection", sendsNoKey: true) {
+        if let refusal = textEditorFocusedRefusal(runtime: runtime, operation: "track selection", sendsNoKey: true),
+           !(refusal.extras["focus_guard"] as? String == kAXTextFieldRole as String
+             && leaveUnchangedNameField(runtime: runtime)) {
             return .error(HonestContract.encodeStateC(
                 error: refusal.error,
                 hint: refusal.hint,
@@ -2377,12 +2398,30 @@ extension AccessibilityChannel {
         // The reads that prepare the write may reuse the rail their first lookup found
         // (`TrackRailSession`); the custody read in front of each write, every settle poll and the
         // verification below read the rail as discovery finds it now.
-        let outcome = TrackRailSession.scoped {
-            AXLogicProElements.selectTrackOutcome(
-                at: index,
-                runtime: runtime,
-                willWrite: { writeAttempted = true }
-            )
+        func select() -> AXLogicProElements.TrackSelectionOutcome {
+            TrackRailSession.scoped {
+                AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime, willWrite: { writeAttempted = true })
+            }
+        }
+        var outcome = select()
+        // Logic 13 moves the selection only through the Mixer. A hidden one is shown for the write and hidden again.
+        var mixerHidden: Bool?
+        var mixerShowError: Any?
+        if outcome == .mixerRefused("mixer_unavailable") {
+            if let shown = pressMixerButton(to: true, runtime: runtime) {
+                if shown.pressed {
+                    if shown.reached, await waitForEffect(2, { mixerIsReadable(runtime: runtime) }) { outcome = select() }
+                    mixerHidden = pressMixerButton(to: false, runtime: runtime)?.reached ?? false
+                }
+            } else {
+                // A control bar without the button. The View menu needs a focus it can give back, so it refuses
+                // while a region has the focus.
+                let shown = decodedJSONObject(await defaultSetMixerVisibility(params: ["visible": "true"], runtime: runtime).message)
+                if shown?["before_visible"] as? Bool == false, shown?["after_visible"] as? Bool == true {
+                    outcome = select()
+                    mixerHidden = channelResultIsVerified(await defaultSetMixerVisibility(params: ["visible": "false"], runtime: runtime))
+                } else { mixerShowError = shown?["navigation_reason"] }
+            }
         }
         if outcome == .mixerUnsettled {
             // A Mixer strip was written and the requested header did not settle as the only
@@ -2440,6 +2479,8 @@ extension AccessibilityChannel {
             base["mixer_write_attempted"] = false
             base["mixer_refusal"] = reason
         }
+        if let mixerHidden { base["mixer_shown_and_hidden_again"] = mixerHidden }
+        if let mixerShowError { base["mixer_show_error"] = mixerShowError }
         switch verification {
         case .verified:
             return .success(HonestContract.encodeStateA(extras: base.merging([
@@ -2723,7 +2764,14 @@ extension AccessibilityChannel {
         case .landed(let action):
             // ARM honesty guard — only when we would otherwise claim State A.
             if buttonName == AXLocalePolicy.trackRecordButton.canonical {
-                guard let post = transportRecordingState(runtime: runtime) else {
+                // One whole-window read can fail while Logic redraws (seen with the Browser just opened), so
+                // it is read again for a moment; it changes nothing in Logic.
+                var recording: Bool?
+                _ = ReadbackPoll.until(bound: 1_000_000, step: 100_000, confirm: false) {
+                    recording = transportRecordingState(runtime: runtime)
+                    return recording != nil
+                }
+                guard let post = recording else {
                     // Transport Record UNREADABLE post-actuate: we cannot prove the
                     // arm key did not instead start transport recording, so never
                     // claim a clean arm (#2). Fail closed, distinct from State A.
@@ -3686,6 +3734,14 @@ extension AccessibilityChannel {
         return selectionStatesAreExclusive(states, index: index)
     }
 
+    /// Whether `header` reads unselected, or another track reads selected. What does not read says neither.
+    static func isNotSelectedAlone(_ header: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
+        if AXValueExtractors.extractSelectedState(header, runtime: runtime.ax) == false { return true }
+        return AXLogicProElements.allTrackHeaders(runtime: runtime).contains {
+            !CFEqual($0, header) && AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) == true
+        }
+    }
+
     /// The same predicate over states already read: the target reads `true` and every other row
     /// reads a definitive `false`.
     static func selectionStatesAreExclusive(_ states: [Bool?], index: Int) -> Bool {
@@ -4248,7 +4304,7 @@ extension AccessibilityChannel {
         )
     }
 
-    /// Leave a track-name field that holds no pending edit, so a toggle can run after a click on
+    /// Leave a track-name field that holds no pending edit, so selection or a toggle can run after a click on
     /// a track name. Measured on Logic 13 (7801, ko-KR): a click or AXFocused on a header's name
     /// puts focus on an AXTextField that is the child of the name AXTextField, with its whole
     /// name selected; writing AXFocused on the Tracks group moves focus there, and AXPress on the
@@ -4270,6 +4326,12 @@ extension AccessibilityChannel {
               let row: AXUIElement = AXHelpers.getAttribute(name, kAXParentAttribute, runtime: runtime.ax),
               AXHelpers.getRole(row, runtime: runtime.ax) == kAXLayoutItemRole as String
         else { return false }
+        return focusTracksGroup(above: row, app: app, runtime: runtime)
+    }
+
+    /// The second AXGroup above a header row. A successful AXFocused write alone
+    /// does not prove that Logic has moved keyboard focus.
+    static func focusTracksGroup(above row: AXUIElement, app: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
         var headerGroup: AXUIElement?
         var tracksGroup: AXUIElement?
         var current: AXUIElement? = AXHelpers.getAttribute(row, kAXParentAttribute, runtime: runtime.ax)
@@ -4503,6 +4565,7 @@ extension AccessibilityChannel {
                     "observed": NSNull(),
                     "via": "track_menu",
                     "write_attempted": true,
+                    "safe_to_retry": false,
                 ]) { _, new in new }
             ))
         }
@@ -4537,7 +4600,7 @@ extension AccessibilityChannel {
             ]
             if attempted {
                 return .success(HonestContract.encodeStateB(
-                    reason: .readbackUnavailable, extras: extras.merging(["hint": hint]) { _, new in new }
+                    reason: .readbackUnavailable, extras: extras.merging(["hint": hint, "safe_to_retry": false]) { _, new in new }
                 ))
             }
             return .error(HonestContract.encodeStateC(error: .staleTargetReference, hint: hint, extras: extras))
@@ -4900,7 +4963,7 @@ extension AccessibilityChannel {
                     return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [
                         "hint": "Stack selection or names changed. Return was withheld and rollback is unverified.",
                         "before": before, "write_attempted": true, "return_sent": false,
-                        "cancel_acknowledged": cancelled,
+                        "cancel_acknowledged": cancelled, "safe_to_retry": false,
                     ]))
                 }
                 if !editorIsHeld(allowOwnNamePreview: true) {
@@ -4970,9 +5033,9 @@ extension AccessibilityChannel {
             return refusal("Held name field could not be opened")
         }
         attempted = true
-        guard AXHelpers.performAction(field, kAXPressAction, runtime: runtime.ax) else {
-            return refusal("Held name field opening was attempted but unverified")
-        }
+        // Neither answer is consulted: the name read afterwards decides, and an editor the press opened is
+        // confirmed below instead of being left open (#1991).
+        Press.once(field, runtime: runtime.ax)
         // Opening the editor is not proof that its target or raw value survived.
         // This deciding live read precedes the setter, including the early no-op path above.
         let setterFocus = ExactTrackNameAdapter.captureCoupledWriteFocus(runtime: runtime)
@@ -4988,9 +5051,11 @@ extension AccessibilityChannel {
         let confirmFocus = ExactTrackNameAdapter.captureCoupledWriteFocus(runtime: runtime)
         guard ExactTrackNameAdapter.coupledWritePermitted(allowOwnPreview: true, ownedEditor: field),
               targetStillHeld(requiringExclusiveSelection: true),
-              ExactTrackNameAdapter.coupledWriteFocusMatches(confirmFocus, runtime: runtime),
-              AXHelpers.performAction(field, kAXConfirmAction, runtime: runtime.ax),
-              let after = readHeldName(), after.utf8.elementsEqual(desired.utf8) else {
+              ExactTrackNameAdapter.coupledWriteFocusMatches(confirmFocus, runtime: runtime) else {
+            return refusal("Exact rename was attempted but its held-target readback is unavailable")
+        }
+        _ = AXHelpers.performAction(field, kAXConfirmAction, runtime: runtime.ax)
+        guard let after = readHeldName(), after.utf8.elementsEqual(desired.utf8) else {
             return refusal("Exact rename was attempted but its held-target readback is unavailable")
         }
         return .success(HonestContract.encodeStateA(extras: [
@@ -5141,6 +5206,7 @@ extension AccessibilityChannel {
                 "keyboard_focus": reading.map(describe) as Any? ?? NSNull(),
                 "observed": observed as Any? ?? NSNull(),
                 "write_attempted": sent > 0,
+                "safe_to_retry": false,
                 "automatic_focus_attempts_exhausted": precondition == "text_focus_not_reached",
                 "terminal": true,
                 "terminal_scope": "mcp_request_only",
@@ -5267,9 +5333,11 @@ extension AccessibilityChannel {
     ///
     /// The receipt names the spelling Logic rendered, not the one the caller asked for, which is
     /// the only way a reader can tell WHICH language the menu was in.
-    private static func clickedTitle(from result: ChannelResult) -> String? {
+    private static func clickedTitle(from result: ChannelResult) -> String? { menuReceipt(result, "menu_clicked") }
+
+    private static func menuReceipt(_ result: ChannelResult, _ key: String) -> String? {
         let parsed = (try? JSONSerialization.jsonObject(with: Data(result.message.utf8)))
-        return (parsed as? [String: String])?["menu_clicked"]
+        return (parsed as? [String: String])?[key]
     }
 
     // MARK: - Track Creation via Menu
@@ -5409,6 +5477,7 @@ extension AccessibilityChannel {
 
         return await verifyTrackCreation(
             title: menuClickedTitle,
+            pressRefusal: Self.menuReceipt(result, "ax_status"),
             expectedTrackType: expectedTrackType,
             beforeTracks: beforeTracks,
             arrangeWindow: arrangeWindow,
@@ -5439,6 +5508,7 @@ extension AccessibilityChannel {
 
     private static func verifyTrackCreation(
         title: String,
+        pressRefusal: String?,
         expectedTrackType: TrackType,
         beforeTracks: [TrackState]?,
         arrangeWindow: AXLogicProElements.ArrangeWindowRead,
@@ -5460,6 +5530,7 @@ extension AccessibilityChannel {
             "dialog_confirmation_attempted": dialogConfirmationAttempted,
             "verification_source": "track_count_delta"
         ]
+        if let pressRefusal { extras["ax_status"] = pressRefusal }
         // #348: note any pre-create reconciliation (alert acknowledged / stray
         // menu escaped). No-op when nothing was blocking, so the clean create
         // path stays byte-identical.
@@ -5487,9 +5558,8 @@ extension AccessibilityChannel {
         for attempt in 0..<4 {
             let currentTracks = observedTrackStates(in: arrangeWindow, runtime: runtime)
             let currentCount = currentTracks?.count
-            if let currentCount {
-                lastObservedCount = currentCount
-            }
+            // An earlier unchanged rail cannot stand in for an unreadable final poll.
+            lastObservedCount = currentCount
             let modal = observeModalAfterMutation(
                 isDeleteContext: false,
                 arrangeWindow: arrangeWindow,
@@ -5586,6 +5656,8 @@ extension AccessibilityChannel {
         }
 
         var merged = extras
+        merged["write_attempted"] = true
+        merged["safe_to_retry"] = false
         merged["track_count_after"] = lastObservedCount ?? NSNull()
         if let beforeCount, let lastObservedCount {
             merged["observed_delta"] = lastObservedCount - beforeCount
@@ -5630,46 +5702,27 @@ extension AccessibilityChannel {
         // that, not the sheet it dismissed.
         let blockerStillPresent = cleanup.map { $0.postCleanupKind != .none } ?? realBlockerPresent
         merged["dialog_present"] = blockerStillPresent
-        if realBlockerPresent {
-            if blockerStillPresent {
-                let terminal = merged.merging([
-                    "terminal": true,
-                    "terminal_scope": "mcp_request_only",
-                    "safe_to_retry": false,
-                    "automatic_precondition_attempts_exhausted": true,
-                    "human_intervention_required": false,
-                    "human_intervention_requests": 0,
-                    "human_dependent_transitions": 0,
-                ]) { _, terminalValue in terminalValue }
-                return .error(HonestContract.encodeStateC(
-                    error: .unsupportedState,
-                    hint: "An observed Logic modal remained open after bounded automatic reconciliation; "
-                        + "this request terminated without requesting human intervention.",
-                    extras: terminal
-                ))
-            }
-            return .success(HonestContract.encodeStateB(
-                reason: .retryExhausted,
-                extras: merged
+        if blockerStillPresent {
+            let terminal = merged.merging([
+                "terminal": true,
+                "terminal_scope": "mcp_request_only",
+                "automatic_precondition_attempts_exhausted": true,
+                "human_intervention_required": false,
+                "human_intervention_requests": 0,
+                "human_dependent_transitions": 0,
+            ]) { _, terminalValue in terminalValue }
+            return .error(HonestContract.encodeStateC(
+                error: .unsupportedState,
+                hint: "An observed Logic modal remained open after bounded automatic reconciliation; "
+                    + "the track may have been created. Do not repeat the request.",
+                extras: terminal
             ))
         }
-        // Without a successful pre-write rail read, a later count cannot tell
-        // whether the tracks existed before the menu action. The write may have
-        // happened, but State A is unavailable rather than a zero-count guess.
-        // Classify an actually observed residual modal first: an unreadable
-        // count baseline must not hide a terminal blocker.
-        guard beforeTracks != nil else {
-            return .success(HonestContract.encodeStateB(
-                reason: .retryExhausted,
-                extras: merged
-            ))
-        }
-        guard lastModal.modalObservationIsComplete else {
-            // No dialog was observed, but the blocker-set scan itself never
-            // completed. Neither "clean" nor "blocked" is an honest claim;
-            // stay in the safe, retryable State B rather than asserting a
-            // dialog that was never seen or a write failure that was never
-            // confirmed.
+        // Only a settled, readable non-increase supports a refusal. A late increase
+        // without two clean observations is still unverified (#538, #1991).
+        guard !realBlockerPresent, lastModal.modalObservationIsComplete,
+              let beforeCount, let lastObservedCount, lastObservedCount <= beforeCount else {
+            merged["hint"] = "The track may have been created. Do not repeat the request."
             return .success(HonestContract.encodeStateB(
                 reason: .retryExhausted,
                 extras: merged
@@ -5677,7 +5730,8 @@ extension AccessibilityChannel {
         }
         return .error(HonestContract.encodeStateC(
             error: .axWriteFailed,
-            hint: "track count did not increase after '\(title)' click within 4×1s budget",
+            hint: "track count did not increase after '\(title)' click within 4×1s budget. "
+                + "The track may appear late. Do not repeat the request.",
             extras: merged
         ))
     }
@@ -6046,14 +6100,13 @@ extension AccessibilityChannel {
                     continue
                 }
                 guard permittingWrite?() ?? true else { return .error("Track menu target changed before actuation") }
-                guard AXHelpers.performAction(item, kAXPressAction, runtime: runtime.ax) else {
-                    return .error("Failed to click menu item: \(itemTitle)")
-                }
-                return .success("{\"menu_clicked\":\"\(itemTitle)\"}")
+                // The tracks decide, not the answer: a press answered as failed may have worked (#1991).
+                let refusal = Press.once(item, runtime: runtime.ax)
+                return .success("{\"menu_clicked\":\"\(itemTitle)\"" + (refusal.map { ",\"ax_status\":\"\($0)\"" } ?? "") + "}")
             }
         }
         let joinedTitles = menuItemTitles.joined(separator: " | ")
-        return .error("Cannot find menu item: \(AXLocalePolicy.trackMenuBar.canonical) > \(joinedTitles)")
+        return .notSent("Cannot find menu item: \(AXLocalePolicy.trackMenuBar.canonical) > \(joinedTitles)")
     }
 
 }

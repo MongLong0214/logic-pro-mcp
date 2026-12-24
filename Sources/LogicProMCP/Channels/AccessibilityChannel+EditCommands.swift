@@ -12,14 +12,14 @@ import Foundation
 /// Measured on Logic 13.0 (7801), ko: with the Tracks area focused every item here took by AXPress on a
 /// closed menu. Edit commands act on the pane that has the focus and did nothing with Finder in front.
 enum RegionEditCommand: String, CaseIterable, Sendable {
-    case cut, copy, paste, delete, selectAll = "select_all", split, join
+    case cut, copy, paste, delete, selectAll = "select_all", split, join, duplicate
     /// Edit > Move > To Focused Track. Runs only with a `RegionMove`; no tool offers it alone.
     case moveToFocusedTrack = "move_to_focused_track"
 
     /// Regions that must be selected before the command is sent.
     var selectionNeeded: Int {
         switch self {
-        case .cut, .copy, .delete, .split, .moveToFocusedTrack: 1
+        case .cut, .copy, .delete, .split, .duplicate, .moveToFocusedTrack: 1
         case .join: 2
         case .paste, .selectAll: 0
         }
@@ -37,6 +37,10 @@ enum RegionEditCommand: String, CaseIterable, Sendable {
         case .join:
             return found(AXLogicProElements.menuItemRead(labelPath: [
                 AXLocalePolicy.editMenuBar, AXLocalePolicy.editBounceOrJoinMenuItem, AXLocalePolicy.editJoinMenuItem,
+            ], runtime: runtime))
+        case .duplicate:   // Repeat > Once: the copies land behind the selection
+            return found(AXLogicProElements.menuItemRead(labelPath: [
+                AXLocalePolicy.editMenuBar, AXLocalePolicy.editRepeatMenuItem, AXLocalePolicy.editRepeatOnceMenuItem,
             ], runtime: runtime))
         case .moveToFocusedTrack:
             return found(AXLogicProElements.menuItemRead(labelPath: [
@@ -57,6 +61,7 @@ enum RegionEditCommand: String, CaseIterable, Sendable {
         case .copy: return gone.isEmpty && new.isEmpty
         case .cut, .delete: return new.isEmpty && gone.sorted() == before.selected.sorted()
         case .paste: return gone.isEmpty && !new.isEmpty
+        case .duplicate: return gone.isEmpty && !new.isEmpty && new.map(\.track).sorted() == before.selected.map(\.track).sorted()
         case .moveToFocusedTrack:   // the same region, with the same bars, on one other track
             return gone == before.selected && gone.count == 1 && new.count == 1 && new[0].track == track
                 && new[0].name == gone[0].name && new[0].help == gone[0].help
@@ -155,6 +160,11 @@ struct RegionMove {
 }
 
 extension AccessibilityChannel {
+    enum DuplicateScope: String, CaseIterable, Sendable {
+        case selection
+        case allRegions = "all_regions"
+    }
+
     /// Looks at once, then every 50 ms for up to `seconds`. A read that takes longer than that is one look.
     static func waitForEffect(_ seconds: Double, _ check: () -> Bool) async -> Bool {
         let end = ContinuousClock.now + .seconds(seconds)

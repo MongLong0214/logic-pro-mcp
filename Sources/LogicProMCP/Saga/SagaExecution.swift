@@ -24,7 +24,7 @@ enum SagaToggleField: String, Sendable {
 /// become `unknown`, never `0.0`.
 struct SagaLiveReadback: Sendable {
     let readTrackName: @Sendable (Int) async -> String?
-    let readTrackVolume: @Sendable (Int) async -> Double?
+    let readTrackLevelDB: @Sendable (Int) async -> String?
     let readTrackPan: @Sendable (Int) async -> Double?
     let readTrackToggle: @Sendable (Int, SagaToggleField) async -> Bool?
 
@@ -34,7 +34,7 @@ struct SagaLiveReadback: Sendable {
     /// does NOT silently fall back to a cache value.
     static let unavailable = SagaLiveReadback(
         readTrackName: { _ in nil },
-        readTrackVolume: { _ in nil },
+        readTrackLevelDB: { _ in nil },
         readTrackPan: { _ in nil },
         readTrackToggle: { _, _ in nil }
     )
@@ -64,19 +64,14 @@ extension SagaLiveReadback {
         readTrackName: { index in
             productionTrackName(at: index)
         },
-        readTrackVolume: { index in
+        readTrackLevelDB: { index in
             guard let fader = AXLogicProElements.findTrackHeaderVolumeFader(at: index) else {
                 return nil
             }
-            return AXValueExtractors.extractLogicMixerFaderValue(fader)
+            return AXValueExtractors.levelDB(of: fader)
         },
         readTrackPan: { index in
-            guard let slider = AXLogicProElements.findTrackHeaderPanControl(at: index),
-                  let range = AXValueExtractors.extractSliderRange(slider),
-                  range.max > range.min else {
-                return nil
-            }
-            return AXValueExtractors.headerPanContract(slider, range: range)
+            AXLogicProElements.findTrackHeaderPanControl(at: index).flatMap { AXValueExtractors.panValue(of: $0) }
         },
         readTrackToggle: { index, field in
             let button: AXUIElement? = switch field {
@@ -995,9 +990,9 @@ struct ProductionSagaStepExecutor: SagaStepExecutor {
             field = "name"
             readSource = .axTrackName
         case .mixerSetVolume:
-            guard let volume = await liveReadback.readTrackVolume(index) else { return nil }
-            value = .double(volume)
-            field = "volume"
+            guard let level = await liveReadback.readTrackLevelDB(index) else { return nil }
+            value = .string(level)
+            field = "level_db"
             readSource = .axTrackHeaderFader
         case .mixerSetPan:
             guard let pan = await liveReadback.readTrackPan(index) else { return nil }

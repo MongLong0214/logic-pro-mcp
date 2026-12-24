@@ -605,7 +605,7 @@ func testProductionKeyCmdTransportDefaultPacketSinkSmoke() async throws {
 }
 
 @Test func testLogicProServerCompositionSnapshotMatchesExpectedOrder() async {
-    let server = LogicProServer()
+    let server = LogicProServer(pollerRuntime: .fastTest)
 
     let snapshot = await server.compositionSnapshot()
 

@@ -69,6 +69,15 @@ def num(v):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
+def level(v):
+    """A level as the server answers it: dB as a number, "-∞" as itself."""
+    return v if v in (None, "-∞") else float(v)
+
+
+def level_label(v):
+    return v if v == "-∞" else f"{v:.1f} dB"
+
+
 def pan_label(v):
     if v is None:
         return "?"
@@ -89,8 +98,8 @@ def track_values(rows):
     """Compact read-back of every track: name, fader, pan (Logic's own pan notation)."""
     out = []
     for t in rows:
-        v, p = num(t.get("volume")), num(t.get("pan"))
-        out.append(f"{t.get('name', '?')} {v:.2f} {pan_label(p)}" if v is not None and p is not None else str(t.get("name", "?")))
+        v, p = level(t.get("level_db")), num(t.get("pan"))
+        out.append(f"{t.get('name', '?')} {level_label(v)} {pan_label(p)}" if v is not None and p is not None else str(t.get("name", "?")))
     return " · ".join(out)
 
 
@@ -177,8 +186,10 @@ def main():
         ev["track_name"] = names[track] if isinstance(track, int) and 0 <= track < len(names) else None
         before = after = None
         if cmd in ("set_volume", "set_pan"):
-            before, after = num(d.get("observed_before")), num(d.get("observed_after", d.get("observed")))
-            fmt = (lambda v: f"{v:.2f}") if cmd == "set_volume" else pan_label
+            if cmd == "set_volume":
+                before, after, fmt = level(d.get("level_db_before")), level(d.get("level_db")), level_label
+            else:
+                before, after, fmt = num(d.get("observed_before")), num(d.get("observed")), pan_label
             ev["what"] = f"{ev['track_name']} {'fader' if cmd == 'set_volume' else 'pan'}"
             ev["before_after"] = f"{fmt(before) if before is not None else '?'} → {fmt(after) if after is not None else '?'}"
         elif cmd == "set_tempo":
@@ -197,7 +208,7 @@ def main():
             after_txt = "not confirmed" if now_ is None else ("playing" if now_ else "stopped")
             ev["before_after"] = f"{'playing' if was else 'stopped'} → {after_txt}"
         ev["before"], ev["after"] = before, after
-        ev["noop"] = before is not None and after is not None and abs(before - after) < 1e-3
+        ev["noop"] = before is not None and after is not None and (before == after if "-∞" in (before, after) else abs(before - after) < 1e-3)
         ev["result"] = f"State {state}" + (" · verified" if d.get("verified") else "") + (f" · {d.get('error')}" if d.get("error") else "")
         evs.append(ev)
     prompts = []

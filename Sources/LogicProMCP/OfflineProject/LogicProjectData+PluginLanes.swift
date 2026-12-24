@@ -38,7 +38,7 @@ extension LogicProjectData {
 }
 
 extension OfflinePlugins {
-    static let seqTag = Array("qeSM".utf8), qesmObjectAt = 234, qesmNameAt = 18, slotOff = 10
+    static let seqTag = Array("qeSM".utf8), qesmNameAt = 18, slotOff = 10
     static let referenceType = 0x20, endType = 0xF1, line = 16, dataLine: UInt8 = 0x88
     static let folderName = Array("*Automation".utf8), rootName = Array("Track Automation Root Folder".utf8)
 
@@ -83,29 +83,9 @@ extension OfflinePlugins {
         return qesm.count >= end && Array(qesm[qesmNameAt..<end]) == name + [0]
     }
 
-    /// insert_lanes.py `_sequence_ends`: (the points record, is the track's folder) of every
-    /// sequence holding `object`'s automation — its folder, and an unreferenced sequence naming it.
+    /// (the points record, is the track's folder) of every sequence holding `object`'s automation.
     static func sequenceEnds(_ recs: [Rec], object: Int) -> [(Int, Bool)] {
-        var triples: [(start: Int, end: Int, slot: Int)] = []
-        var start: Int?
-        for (i, r) in recs.enumerated() {
-            if r.tagged(seqTag) { start = i } else if r.tagged(qsve), let s = start {
-                triples.append((s, i, u16(recs[s].raw, slotOff)))
-                start = nil
-            }
-        }
-        var referenced = Set<Int>()
-        for t in triples {
-            for e in laneEvents(recs[t.end].payload) where e.type == referenceType { referenced.insert(u32(e.data, 0)) }
-        }
-        var out: [(Int, Bool)] = []
-        for t in triples {
-            let q = recs[t.start].payload
-            guard q.count >= qesmObjectAt + 4, u32(q, qesmObjectAt) == object else { continue }
-            let folder = named(q, folderName)
-            if folder || !(referenced.contains(t.slot) || named(q, rootName)) { out.append((t.end, folder)) }
-        }
-        return out
+        automationSequences(recs).filter { $0.object == object }.map { ($0.end, $0.folder) }
     }
 
     /// automation_write.py `_order`, compared as Python compares the tuples.

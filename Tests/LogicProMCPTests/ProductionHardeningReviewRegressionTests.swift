@@ -46,7 +46,7 @@ struct ProductionHardeningReviewRegressionTests {
 
         let invalidPrimary = await MixerDispatcher.handle(
             command: "set_volume",
-            params: ["track": .string("abc"), "index": .int(0), "value": .double(0.5)],
+            params: ["track": .string("abc"), "index": .int(0), "level_db": .string("-20.0")],
             router: invalidRouter,
             cache: StateCache(),
             verifiedGate: VerifiedOpGate()
@@ -64,7 +64,7 @@ struct ProductionHardeningReviewRegressionTests {
 
         let conflictingAliases = await MixerDispatcher.handle(
             command: "set_volume",
-            params: ["track": .int(2), "index": .int(0), "value": .double(0.5)],
+            params: ["track": .int(2), "index": .int(0), "level_db": .string("-20.0")],
             router: conflictRouter,
             cache: StateCache(),
             verifiedGate: VerifiedOpGate()
@@ -260,7 +260,7 @@ struct ProductionHardeningReviewRegressionTests {
 
         let outsideSandbox = await MIDIDispatcher.handle(
             command: "import_file",
-            params: ["path": .string("/tmp/outside.mid")],
+            params: ["path": .string("/no/such/folder/outside.mid")],
             router: outsideRouter,
             cache: StateCache()
         )
@@ -268,7 +268,7 @@ struct ProductionHardeningReviewRegressionTests {
         await expectInvalidParamsWithoutRouting(
             outsideSandbox,
             channels: [outsideAX],
-            label: "import_file outside sandbox"
+            label: "import_file missing file"
         )
     }
 }

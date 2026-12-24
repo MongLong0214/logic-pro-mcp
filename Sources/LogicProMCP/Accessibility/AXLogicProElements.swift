@@ -172,32 +172,20 @@ enum AXLogicProElements {
             return AXHelpers.getAttribute(app, kAXMainWindowAttribute, runtime: runtime.ax)
         }
 
-        // Step 2 — partition into dialog vs non-dialog.
-        let nonDialogs = windows.filter { !isDialogWindow($0, runtime: runtime.ax) }
-        guard !nonDialogs.isEmpty else {
-            // Every window is a dialog — fall through to the legacy main-window
-            // lookup so callers that expect *something* still get an element.
-            // Downstream `getTrackHeaders` will return nil → empty tracks, and
-            // the StateCache empty-poll guard (P1-3) absorbs the transient.
-            return AXHelpers.getAttribute(app, kAXMainWindowAttribute, runtime: runtime.ax)
-        }
+        if let project = arrangeCandidate(in: windows, runtime: runtime.ax) { return project }
+        // Preserve the legacy fallback only for callers of mainWindow.
+        return AXHelpers.getAttribute(app, kAXMainWindowAttribute, runtime: runtime.ax)
+    }
 
-        // Step 3 — prefer Logic's exact localized arrange-window title. Auxiliary
-        // list windows can also contain selected AXLayoutItem rows, so their
-        // structure alone is not a safe ownership witness.
-        if let arrange = nonDialogs.first(where: {
-            hasLocalizedArrangeWindowTitle($0, runtime: runtime.ax)
-        }) {
-            return arrange
-        }
-
-        // Step 4 — compatibility fallback for untitled/test-double windows.
-        if let arrange = nonDialogs.first(where: { hasTrackHeadersGroup($0, runtime: runtime.ax) }) {
-            return arrange
-        }
-
-        // Step 5 — fallback: first non-dialog window.
-        return nonDialogs.first
+    /// Mixer lookup, track reads and verification must select the same window
+    /// from the same census, even when an editor is both main and focused.
+    private static func arrangeCandidate(in windows: [AXUIElement], runtime: AXHelpers.Runtime) -> AXUIElement? {
+        let candidates = windows.filter { !isDialogWindow($0, runtime: runtime) }
+        guard candidates.count > 1 else { return candidates.first }
+        // Auxiliary lists can also contain selected AXLayoutItem rows.
+        return candidates.first { hasLocalizedArrangeWindowTitle($0, runtime: runtime) }
+            ?? candidates.first { hasTrackHeadersGroup($0, runtime: runtime) }
+            ?? candidates.first
     }
 
     /// Resolve the non-dialog arrange candidate once for a verification poll.
@@ -211,30 +199,8 @@ enum AXLogicProElements {
             app, kAXWindowsAttribute as String, runtime: runtime.ax
         ) as Result<[AXUIElement]?, AXHelpers.AXStatusError> {
         case .success(.some(let windows)) where !windows.isEmpty:
-            let nonDialogs = windows.filter { !isDialogWindow($0, runtime: runtime.ax) }
-            guard !nonDialogs.isEmpty else {
-                // A dialog is not an arrange-window witness. Returning the raw
-                // main-window dialog here would let a zero count certify a
-                // deletion even though no arrange tree was read.
-                return .absent
-            }
-            // With one candidate both the rail preference and the fallback
-            // choose this exact window; no descendant search can change it.
-            if nonDialogs.count == 1 { return .found(nonDialogs[0]) }
-            if let arrange = nonDialogs.first(where: {
-                hasLocalizedArrangeWindowTitle($0, runtime: runtime.ax)
-            }) {
-                return .found(arrange)
-            }
-            if let arrange = nonDialogs.first(where: {
-                hasTrackHeadersGroup($0, runtime: runtime.ax)
-            }) {
-                return .found(arrange)
-            }
-            // Keep the established main-window selection order. The caller still
-            // requires a successful track-header enumeration below, so an
-            // auxiliary non-dialog window cannot supply a count by itself.
-            return .found(nonDialogs[0])
+            guard let project = arrangeCandidate(in: windows, runtime: runtime.ax) else { return .absent }
+            return .found(project)
         case .success:
             return directArrangeWindowRead(app: app, runtime: runtime.ax)
         case .failure(let error) where isDefinitiveAXAbsence(error):
@@ -257,20 +223,8 @@ enum AXLogicProElements {
             app, kAXWindowsAttribute as String, runtime: runtime.ax
         ) as Result<[AXUIElement]?, AXHelpers.AXStatusError> {
         case .success(.some(let windows)) where !windows.isEmpty:
-            let nonDialogs = windows.filter { !isDialogWindow($0, runtime: runtime.ax) }
-            guard !nonDialogs.isEmpty else { return .absent }
-            if nonDialogs.count == 1 { return .found(nonDialogs[0]) }
-            if let arrange = nonDialogs.first(where: {
-                hasLocalizedArrangeWindowTitle($0, runtime: runtime.ax)
-            }) {
-                return .found(arrange)
-            }
-            if let arrange = nonDialogs.first(where: {
-                hasTrackHeadersGroup($0, runtime: runtime.ax)
-            }) {
-                return .found(arrange)
-            }
-            return .found(nonDialogs[0])
+            guard let project = arrangeCandidate(in: windows, runtime: runtime.ax) else { return .absent }
+            return .found(project)
         case .success:
             return directArrangeWindowVerifiedRead(app: app, runtime: runtime.ax)
         case .failure(let error) where error.isDefinitiveAbsence:
@@ -278,6 +232,22 @@ enum AXLogicProElements {
         case .failure(let error):
             return .unreadable(stage: "AXWindows", status: error.diagnosticLabel)
         }
+    }
+
+    /// A nonmodal editor may own keyboard focus while the project still owns
+    /// the Mixer pane. This proves visibility only, never permission to use a menu.
+    static func projectMixerBehindEditor(runtime: Runtime)
+        -> (window: AXUIElement, mixer: AXUIElement, editor: AXUIElement)? {
+        guard let app = appRoot(runtime: runtime),
+              let focused: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedWindowAttribute, runtime: runtime.ax),
+              case .success(let editors) = pluginEditorWindows(runtime: runtime),
+              editors.contains(where: { CFEqual($0, focused) }),
+              !isBlockingDialogWindow(focused, runtime: runtime.ax),
+              case .found(let project) = arrangeWindowVerifiedRead(runtime: runtime),
+              !CFEqual(project, focused),
+              case .found(let mixer) = mixerAreaLookup(in: project, runtime: runtime)
+        else { return nil }
+        return (project, mixer, focused)
     }
 
     private static func directArrangeWindowRead(
@@ -1185,7 +1155,7 @@ enum AXLogicProElements {
         runtime: AXHelpers.Runtime
     ) -> Bool {
         let groups = AXHelpers.findAllDescendants(
-            of: window, role: kAXGroupRole, maxDepth: 8, runtime: runtime
+            of: window, role: kAXGroupRole, maxDepth: 8, outsideContentTables: true, runtime: runtime
         )
         return groups.contains { group in
             isTrackHeadersGroup(group, runtime: runtime)
@@ -1243,12 +1213,12 @@ enum AXLogicProElements {
     static func getArrangementArea(runtime: Runtime = .production) -> AXUIElement? {
         guard let window = mainWindow(runtime: runtime) else { return nil }
         if let area = AXHelpers.findDescendant(
-            of: window, role: kAXGroupRole, identifier: "Arrangement", runtime: runtime.ax
+            of: window, role: kAXGroupRole, identifier: "Arrangement", outsideContentTables: true, runtime: runtime.ax
         ) {
             return area
         }
         return AXHelpers.findDescendant(
-            of: window, role: kAXScrollAreaRole, identifier: "Arrangement", runtime: runtime.ax
+            of: window, role: kAXScrollAreaRole, identifier: "Arrangement", outsideContentTables: true, runtime: runtime.ax
         )
     }
 
@@ -1287,8 +1257,8 @@ enum AXLogicProElements {
         in element: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> Set<String> {
-        let controls = AXHelpers.findAllDescendants(of: element, role: kAXButtonRole, maxDepth: 4, runtime: runtime)
-            + AXHelpers.findAllDescendants(of: element, role: kAXCheckBoxRole, maxDepth: 4, runtime: runtime)
+        let controls = AXHelpers.findAllDescendants(of: element, role: kAXButtonRole, maxDepth: 4, outsideContentTables: true, runtime: runtime)
+            + AXHelpers.findAllDescendants(of: element, role: kAXCheckBoxRole, maxDepth: 4, outsideContentTables: true, runtime: runtime)
         return controls.reduce(into: Set<String>()) { hits, control in
 
             let label = (
@@ -1354,7 +1324,7 @@ enum AXLogicProElements {
         }
 
         // Reuse the reader's slider authorities and preserve the legacy position/BPM hints.
-        let sliderHits = AXHelpers.findAllDescendants(of: element, role: kAXSliderRole, maxDepth: 4, runtime: runtime).contains { slider in
+        let sliderHits = AXHelpers.findAllDescendants(of: element, role: kAXSliderRole, maxDepth: 4, outsideContentTables: true, runtime: runtime).contains { slider in
             let description = AXHelpers.getDescription(slider, runtime: runtime)?.lowercased() ?? ""
             return AXLocalePolicy.tempoSliderLabel.containsAny(in: description)
                 || AXLocalePolicy.playheadPositionFieldLabel.containsAny(in: description)
@@ -1364,7 +1334,7 @@ enum AXLogicProElements {
 
         let textRoles = [kAXStaticTextRole, kAXTextFieldRole]
         let textHits = textRoles.flatMap {
-            AXHelpers.findAllDescendants(of: element, role: $0, maxDepth: 4, runtime: runtime)
+            AXHelpers.findAllDescendants(of: element, role: $0, maxDepth: 4, outsideContentTables: true, runtime: runtime)
         }.contains { text in
             let description = AXHelpers.getDescription(text, runtime: runtime)?.lowercased() ?? ""
             let value = (AXValueExtractors.extractTextValue(text, runtime: runtime) ?? "").lowercased()

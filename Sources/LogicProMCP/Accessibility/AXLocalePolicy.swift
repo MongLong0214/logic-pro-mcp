@@ -133,10 +133,14 @@ enum AXLocalePolicy {
                 return labels.contains { text.caseInsensitiveCompare($0) == .orderedSame }
             }
 
-            let candidate = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Logic's strings hold a no-break space where its German menus read a plain one ("Datei …").
+            func plain(_ string: String) -> String {
+                string.contains("\u{A0}") ? string.replacingOccurrences(of: "\u{A0}", with: " ") : string
+            }
+            let candidate = plain(text).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !candidate.isEmpty else { return false }
 
-            return labels.contains { label in
+            return labels.lazy.map(plain).contains { label in
                 switch mode {
                 case .exact:
                     candidate.caseInsensitiveCompare(label) == .orderedSame
@@ -799,6 +803,60 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Regions%20at%20Playhead#value"
     )
 
+    static let bounceRegionsInPlaceMenuItem = LabelSet(
+        canonical: "Regions in Place…",
+        variants: ["리전 바운스 후 대치…", "リージョンを所定の場所に…", "Regionen an gleicher Stelle bouncen …", "Pasajes in situ…", "Régions en place…", "Regioni in posizione…", "Regiões in Loco…", "原位片段…", "原處區段⋯"],
+        rationale: "Leaf of File > Bounce: opens the sheet that renders the selected regions. Read off the Logic 13.0 (7801) navigation-free menu censuses of 2026-12-12 in all ten languages; its identifier names the dispatcher, not the item.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Regions%20in%20Place%E2%80%A6#value"
+    )
+    static let tracksAutomationButtonHelp = LabelSet(
+        canonical: "Show/Hide Automation",
+        variants: ["오토메이션 보기/가리기", "オートメーションを表示/非表示", "Automation ein-/ausblenden", "Mostrar/ocultar automatización", "Afficher/Masquer l’automation", "Mostra/nascondi automazione", "Mostrar/Ocultar Automação", "显示/隐藏自动化", "顯示/隱藏自動混音"],
+        rationale: "Start of the help tag of the automation button in the Tracks area's toolbar, an AXCheckBox without title, description or identifier; its shortcut follows. Read in ko on Logic 13.0 on 2026-12-23.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Show%2FHide%20Automation#value"
+    )
+    static let openStepEditorMenuItem = LabelSet(
+        canonical: "Open Step Editor",
+        variants: ["스텝 편집기 열기", "ステップエディタを開く", "Schritteditor öffnen …", "Abrir Editor de pasos", "Ouvrir l’éditeur pas à pas", "Apri editor step", "Abrir Editor de Passos", "打开逐步编辑器", "打開循步編輯器"],
+        rationale: "Window > Open Step Editor. Read off the Logic 13.0 (7801) navigation-free menu censuses of 2026-12-12 in all ten languages; its identifier names the dispatcher, not the item.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Open%20Step%20Editor#value"
+    )
+    static let stepEditorWindowTitle = LabelSet(
+        canonical: "Step Editor",
+        variants: ["스텝 편집기", "ステップエディタ", "Schritteditor", "Editor de pasos", "Éditeur pas à pas", "Editor degli step", "Editor de Passos", "逐步编辑器", "循步編輯器"],
+        rationale: "Last part of the Step Editor window's title, '<project> - <region> - Step Editor'. Read in ko on Logic 13.0 on 2026-12-23.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrTabBtnLabel%7C%7C%7CStep%20Editor#value"
+    )
+    static let pianoRollEditorTab = LabelSet(
+        canonical: "Piano Roll",
+        variants: ["피아노 롤", "ピアノロール", "Pianorolle", "Editor de teclado", "Partition défilante", "Piano roll", "钢琴卷帘", "鋼琴捲簾"],
+        rationale: "Tab of the editor pane, an AXRadioButton that this text describes. Read in ko on Logic 13.0 on 2026-12-23.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrTabBtnLabel%7C%7C%7CPiano%20Roll#value"
+    )
+    static let scoreEditorTab = LabelSet(
+        canonical: "Score",
+        variants: ["악보", "スコア", "Notation", "Partitura", "Partition", "乐谱", "樂譜"],
+        rationale: "Tab of the editor pane, an AXRadioButton that this text describes. Read in ko on Logic 13.0 on 2026-12-23.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrTabBtnLabel%7C%7C%7CScore#value"
+    )
+    static let tracksFunctionsControl = LabelSet(
+        canonical: "Functions",
+        variants: ["기능", "機能", "Funkt.", "Funciones", "Fonct.", "Funzioni", "Funções", "功能"],
+        rationale: "The Tracks area's local Functions menu, an AXMenuButton that this text describes. Read in ko on Logic 13.0 on 2026-12-23.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Functions%23Abb#value"
+    )
+    static let tracksFunctionsControlFullName = LabelSet(
+        canonical: "Functions",
+        variants: ["기능", "機能", "Funktionen", "Funciones", "Fonctions", "Funzioni", "Funções", "功能"],
+        rationale: "The unabbreviated name of the Tracks area's local Functions menu; only German and French shorten it.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Functions%23mti#value"
+    )
+    static let normalizeRegionGainMenuItem = LabelSet(
+        canonical: "Normalize Region Gain…",
+        variants: ["리전 게인 노멀라이즈…", "リージョンのゲインをノーマライズ…", "Regionspegel normalisieren …", "Normalizar ganancia de pasaje…", "Normaliser le gain de la région…", "Normalizza guadagno regione…", "Normalizar Ganho da Região…", "正常化片段增益…", "標準化區段增益⋯"],
+        rationale: "Item of the Functions menu of the Tracks area; opens the panel for the selected audio regions. Read in ko on Logic 13.0 on 2026-12-23.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Normalize%20Region%20Gain%E2%80%A6#value"
+    )
     static let editBounceOrJoinMenuItem = LabelSet(
         canonical: "Bounce or Join",
         variants: ["바운스 또는 결합", "Bouncen oder verbinden", "Bounce o unir", "Bounce ou joindre", "Esegui bounce o unisci", "バウンスまたは結合", "Renderizar ou Unir", "并轨或接合", "併軌或結合"],
@@ -882,7 +940,8 @@ enum AXLocalePolicy {
 
     static func progressWindowTitleMatches(_ title: String) -> Bool {
         let normalized = String(title.map { $0.isWhitespace ? " " : $0 })
-        return stemExportProgressWindowTitle.matches(normalized)
+        // The dialog is titled with the app's name, so Creator Studio's name counts too (#1546).
+        return stemExportProgressWindowTitle.matches(normalized) || LogicProTarget.isLogicProcessName(normalized)
     }
 
     static let editMenuBar = LabelSet(
@@ -1350,6 +1409,37 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrToolbItemName%7C%7C%7CCreate%20Marker#value"
     )
 
+    /// Navigate > Rename Marker, which opens a text field on the marker under the playhead.
+    static let renameMarkerMenuItem = LabelSet(
+        canonical: "Rename Marker",
+        variants: ["마커 이름 변경", "マーカーの名前を変更", "Marker umbenennen", "Renombrar marcador",
+                   "Renommer le marqueur", "Rinomina marcatore", "Renomear Marcador", "给标记重新命名", "重新命名標記"],
+        rationale: "Navigate menu entry that opens the name field; pressed on Logic 13.0 in Korean on 2026-12-23. "
+            + "Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Rename%20Marker#value"
+    )
+
+    /// The mark of the playhead in a time ruler.
+    static let playheadThumb = LabelSet(
+        canonical: "Playhead thumb",
+        variants: ["재생헤드 썸네일", "再生ヘッドのつまみ", "Symbol der Abspielposition", "Cuadro de cursor de reproducción",
+                   "Barre de défilement de la tête de lecture", "Testina di riproduzione",
+                   "Miniatura do cursor de reprodução", "播放头缩略图", "播放磁頭指標"],
+        rationale: "AXDescription of the AXValueIndicator in the Tracks ruler; read on Logic 13.0 in Korean on "
+            + "2026-12-23. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Playhead%20thumb#value"
+    )
+
+    /// Create MIDI Region in the shortcut menu of a software instrument track's lane.
+    static let createMIDIRegionMenuItem = LabelSet(
+        canonical: "Create MIDI Region",
+        variants: ["MIDI 리전 생성", "MIDI リージョンを作成", "MIDI-Region erzeugen", "Crear pasaje MIDI",
+                   "Créer une région MIDI", "Crea regione MIDI", "Criar Região de MIDI", "创建 MIDI 片段", "製作 MIDI 區段"],
+        rationale: "Leaf of the lane's shortcut menu that makes an empty MIDI region (#1588). Checked offline by "
+            + "Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Create%20MIDI%20Region#value"
+    )
+
     /// The Marker List toolbar's own Edit menu button, not the application menu bar.
     /// The marker-list Edit TOGGLE, whose AXDescription is the whole phrase rather than the verb.
     ///
@@ -1663,6 +1753,28 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Chord%20Track#value"
     )
 
+    /// Track > Global Tracks > Show Chord Track, the title Logic gives the item once its menu was refreshed.
+    /// Until then the same item is called `Chord Track` (`chordTrackMenuItem`), and it can keep an old verb, so
+    /// the lane says whether the track is shown, not the title. Composed from `Show %@` and `Chord Track`.
+    static let showChordTrackMenuItem = LabelSet(
+        canonical: "Show Chord Track",
+        variants: ["코드 트랙 보기", "コードトラックを表示", "Akkordspur einblenden", "Mostrar Pista de acordes", "Afficher Piste d’accords", "Mostra Traccia Accordo", "Mostrar Pista de Acordes", "显示和弦轨道", "顯示「和弦音軌」"],
+        rationale: "Composed from Apple's `Show %@` template and the Chord Track noun. ko `코드 트랙 보기` read in the "
+            + "Global Tracks submenu of Logic 13.0 (7801) on 2026-12-23."
+    )
+
+    /// Track > Global Tracks > Hide Chord Track, the title Logic gives the item once its menu was refreshed.
+    /// Until then the same item is called `Chord Track` (`chordTrackMenuItem`), and it can keep an old verb, so
+    /// the lane says whether the track is shown, not the title. Composed from `Hide %@` and `Chord Track`.
+    /// logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Hide%20%25%40#value
+    /// en: "Hide %@"
+    static let hideChordTrackMenuItem = LabelSet(
+        canonical: "Hide Chord Track",
+        variants: ["코드 트랙 가리기", "コードトラックを非表示", "Akkordspur ausblenden", "Ocultar Pista de acordes", "Masquer Piste d’accords", "Nascondi Traccia Accordo", "Ocultar Pista de Acordes", "隐藏和弦轨道", "隱藏「和弦音軌」"],
+        rationale: "Composed from Apple's `Hide %@` template and the Chord Track noun. ko `코드 트랙 보기` read in the "
+            + "Global Tracks submenu of Logic 13.0 (7801) on 2026-12-23."
+    )
+
     static let chordTrackLane = LabelSet(
         canonical: "Chord Track",
         variants: ["코드 트랙", "コードトラック", "Akkordspur", "Pista de acordes", "Piste d’accords", "traccia Accordo", "Pista de Acordes", "和弦轨道", "和弦音軌"],
@@ -1808,20 +1920,6 @@ enum AXLocalePolicy {
         variants: ["리전/셀 바운스 후 대치", "リージョン/セルを所定の場所にバウンス", "Regionen/Zellen an gleicher Stelle bouncen", "Bounce de pasajes/celdas in situ", "Bounce des régions/cellules à leur place", "Esegui il bounce delle regioni/celle in posizione", "Renderiza as regiões/células in loco", "原位并轨片段/单元格", "在原處與區段/輸入格併軌", "Bounce Regions/Cells in Place…", "리전/셀 바운스 후 대치…", "Regionen/Zellen an gleicher Stelle bouncen …"],
         rationale: "Localized search text and measured dialog rows for Bounce in Place. A matching label cannot identify the source port.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrToolbTooltip%7C%7C%7CBounce%20Regions%2FCells%20in%20Place#value"
-    )
-
-    static let midiCommandCycleMode = LabelSet(
-        canonical: "Cycle Mode",
-        variants: ["사이클 모드", "サイクルモード", "Cycle-Modus", "Modo ciclo", "Mode Cycle", "Modalità ciclo", "Modo de Repetição", "循环模式", "循環模式"],
-        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Cycle%20Mode#value"
-    )
-
-    static let midiCommandToggleFormat = LabelSet(
-        canonical: "Toggle %@",
-        variants: ["토글 %@", "%@を切り替え", "%@ ein/aus", "Activar/desactivar %@", "Activer/Désactiver %@", "Attiva/disattiva %@", "Alternar %@", "开关%@", "切換 %@"],
-        rationale: "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Toggle%20%25%40#value"
     )
 
     /// The catalog's existing English Key Commands name is reproduced by substituting the localized
@@ -2653,6 +2751,31 @@ enum AXLocalePolicy {
         "Cel"       // Dutch
     ]
 
+    /// View > Browser, the panel that holds the patches since Logic 13.
+    static let browserMenuItem = LabelSet(
+        canonical: "Browser",
+        variants: ["브라우저", "ブラウザ", "Übersicht", "Explorador", "Navigateur", "Navegador", "浏览器", "瀏覽器"],
+        rationale: "View menu leaf that shows and hides the Browser. ko pressed on Logic 13.0 (7801), 2026-12-23.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Browser#value"
+    )
+
+    /// The same item once Logic has validated its menu, for example after the user opened View: the title then
+    /// says what the press will do. Neither direction is trusted; whether the panel is open is read on the panel.
+    static let showBrowserMenuItem = LabelSet(
+        canonical: "Show Browser",
+        variants: ["브라우저 보기", "ブラウザを表示", "Übersicht einblenden", "Mostrar explorador", "Afficher le navigateur",
+                   "Mostra browser", "Mostrar Navegador", "显示浏览器", "顯示瀏覽器"],
+        rationale: "View > Browser after the menu was opened once, the panel closed. Apple's own row, beside Show Mixer's.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMobileGeneralUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Show%20Browser#value"
+    )
+    static let hideBrowserMenuItem = LabelSet(
+        canonical: "Hide Browser",
+        variants: ["브라우저 가리기", "ブラウザを非表示", "Übersicht ausblenden", "Ocultar explorador", "Masquer le navigateur",
+                   "Nascondi browser", "Ocultar Navegador", "隐藏浏览器", "隱藏瀏覽器"],
+        rationale: "View > Browser after the menu was opened once, the panel open. Apple's own row, beside Hide Mixer's.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMobileGeneralUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Hide%20Browser#value"
+    )
+
     /// Live Library panel/browser identifier (LibraryAccessor). Preserves the
     /// original `desc == "라이브러리" || desc.lowercased() == "library"` locator
     /// (round-1 #7): a whole-string, case-insensitive, DIACRITIC-SENSITIVE match
@@ -2860,6 +2983,23 @@ enum AXLocalePolicy {
                    "增益降低指示器", "增益減弱測量計"],
         rationale: "Identifies the gain-reduction AXButton for strict raw default-state reading. EN/KO raw control shape was read; variants are the installed MAMixer row's values, not native lifecycle or plug-in absence qualification.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/gain%20reduction%20meter#value"
+    )
+
+    static let mixerPeakLevelMeter = LabelSet(
+        canonical: "peak level meter",
+        variants: ["피크 레벨 측정기", "ピークレベルメーター", "Spitzenpegelmesser", "medidor de nivel pico",
+                   "affichage du niveau de crête", "misuratore livello di picco", "medidor de nível de pico",
+                   "峰值电平指示器", "峰值音量計"],
+        rationale: "The strip button whose value moves with the signal, left out when a strip is compared with an earlier reading of itself (#967). Values are the installed MAMixer row's.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/peak%20level%20meter#value"
+    )
+
+    static let sideChainPopupHelp = LabelSet(
+        canonical: "Side Chain pop-up menu",
+        variants: ["사이드 체인 팝업 메뉴", "「サイドチェーン」ポップアップメニュー", "Einblendmenü „Side Chain“",
+                   "Menú desplegable “Cadena lateral”", "Menu local Side Chain", "“侧链”弹出式菜单"],
+        rationale: "Finds the Side Chain pop-up in a plug-in window's header by the first sentence of its help (#291 R4); it, pt and zh_TW keep the English title.",
+        derivedFrom: "logic-canon://quickhelp/QuickHelp/en/PIW_009_SidechainMenu#Title"
     )
 
     // Mixer-own toolbar descriptions, matched only inside the retained strip area's owner.
@@ -3758,11 +3898,6 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Region%20Path#value"
     )
 
-    /// The Bounce dialog's Normalize setting, by name.
-    ///
-    /// `Scripts/logic_bounce_ui.py` recognises the bounce settings sheet by looking for its own
-    /// controls, and carried `normalize` beside `노멀라이즈` and nothing else -- two languages in a
-    /// shipped file no locale guard scanned. Apple's row covers ten.
     /// The plain OK button, as distinct from `saveConfirmationButton`.
     ///
     /// `saveConfirmationButton` bundles `Save` with `OK` because the save-confirmation sheet
@@ -3777,53 +3912,19 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/OK#value"
     )
 
-    static let bounceNormalizeSetting = LabelSet(
-        canonical: "Normalize",
-        variants: ["노멀라이즈", "ノーマライズ", "Normalisieren", "Normalizar", "Normaliser",
-                   "Normalizza", "正常化", "標準化"],
-        rationale: "Apple's Normalize row, read for the bounce settings sheet's own marker set."
-            + " Portuguese and Spanish share `Normalizar`, so eight distinct members cover ten"
-            + " languages.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Normalize#value"
-    )
-
-    /// The Bounce dialog's Realtime mode, by name, from the dialog's OWN nib.
-    ///
-    /// English lives in `nibstrings` (`Base.lproj`) and the other nine locales in `strings` --
-    /// the split #895 established -- so this cites the nib side, which is where the English value
-    /// Logic actually renders comes from.
-    static let bounceRealtimeSetting = LabelSet(
-        canonical: "Realtime",
-        variants: ["실시간", "リアルタイム", "Echtzeit", "Tiempo real", "Temps réel",
-                   "In tempo reale", "Tempo Real", "实时", "即時"],
-        rationale: "Apple's own Bounce nib keys this control `afY-gP-VHS.title`, which is the"
-            + " strongest provenance available for it. The reference names the `strings`"
-            + " side ANCHORED AT ko, because a reference names a locale and `en` is not one"
-            + " this row has -- English lives in"
-            + " `nibstrings` (Base.lproj) under the same key -- the split #895 established"
-            + " -- so `Realtime` itself is the one member this derivation does not verify.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/afY-gP-VHS.title#value"
-    )
-
-    /// The Bounce dialog's Offline mode, from the same nib as Realtime.
-    static let bounceOfflineSetting = LabelSet(
-        canonical: "Offline",
-        variants: ["오프라인", "オフライン", "Sin conexión", "Déconnecté", "Off-line",
-                   "离线", "離線"],
-        rationale: "Apple's own Bounce nib keys this control `bvc-ZG-Qju.title`. German and"
-            + " Italian share the English spelling, so seven distinct members cover ten"
-            + " languages. As with Realtime the reference names the `strings` side anchored"
-            + " at ko rather than the usual en, because the row has no en, and it"
-            + " verifies the nine translated locales; `Offline` itself lives in"
-            + " `nibstrings` and is not covered by it.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/bvc-ZG-Qju.title#value"
+    /// #1988: the unit Logic writes behind a level, for example `-6.0 dB` on a fader.
+    static let levelUnit = LabelSet(
+        canonical: "dB",
+        variants: ["分貝"],
+        rationale: "The unit of a level on a fader. Nine locales write `dB`; Traditional Chinese writes `0.0 分貝` (census 2026-12-12).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/dB#value"
     )
 
     /// #1695: The Bounce dialog's file-type popup, matched by its AX title (measured ko-KR 2026-12-08: `파일 유형:`).
     static let bounceFileTypeLabel = LabelSet(
         canonical: "File Type:",
         variants: ["파일 유형:", "ファイルタイプ:", "Dateityp:", "Tipo de archivo:", "Type de fichier\u{00A0}:", "Tipo di file:", "Tipo de arquivo:", "文件类型：", "檔案類型："],
-        rationale: "The Bounce dialog's file-type popup, matched by its AX title (measured ko-KR 2026-12-08: `파일 유형:`). Every member is a value of the row Apple keys `100441.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        rationale: "The Bounce dialog's file-type popup, matched by its AX title (measured ko-KR 2026-12-08: `파일 유형:`). Every member is a value of the row Apple keys `100441.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko, a locale the row has.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/100441.title#value"
     )
 
@@ -3831,7 +3932,7 @@ enum AXLocalePolicy {
     static let bounceBitDepthLabel = LabelSet(
         canonical: "Bit Depth:",
         variants: ["비트 심도:", "ビット数:", "Bit-Tiefe:", "Profundidad de bits:", "Profondeur de bit\u{00A0}:", "Profondità bit:", "Profundidade de bits:", "位深度：", "位元深度："],
-        rationale: "The Bounce dialog's bit-depth popup, matched by its AX title (measured ko-KR 2026-12-08: `비트 심도:`). Every member is a value of the row Apple keys `100463.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        rationale: "The Bounce dialog's bit-depth popup, matched by its AX title (measured ko-KR 2026-12-08: `비트 심도:`). Every member is a value of the row Apple keys `100463.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko, a locale the row has.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/100463.title#value"
     )
 
@@ -3839,7 +3940,7 @@ enum AXLocalePolicy {
     static let bounceSampleRateLabel = LabelSet(
         canonical: "Sample Rate:",
         variants: ["샘플률:", "サンプルレート:", "Abtastrate:", "Frecuencia de muestreo:", "Fréquence d’échantillonnage\u{00A0}:", "Campionamento:", "Taxa de amostragem:", "采样速率：", "取樣頻率："],
-        rationale: "The Bounce dialog's sample-rate popup, matched by its AX title (measured ko-KR 2026-12-08: `샘플률:`). Every member is a value of the row Apple keys `100453.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        rationale: "The Bounce dialog's sample-rate popup, matched by its AX title (measured ko-KR 2026-12-08: `샘플률:`). Every member is a value of the row Apple keys `100453.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko, a locale the row has.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/100453.title#value"
     )
 
@@ -3847,7 +3948,7 @@ enum AXLocalePolicy {
     static let bounceUncompressedDestination = LabelSet(
         canonical: "Uncompressed",
         variants: ["비압축", "非圧縮", "Unkomprimiert", "Sin comprimir", "Sans compression", "Non compresso", "Não Comprimido", "未压缩", "未壓縮"],
-        rationale: "The Bounce dialog's PCM destination row, matched by its checkbox's AXDescription (measured ko-KR 2026-12-08: `비압축`). #1695 turns this row on and every other destination off. Every member is a value of the row Apple keys `300667.label` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        rationale: "The Bounce dialog's PCM destination row, matched by its checkbox's AXDescription (measured ko-KR 2026-12-08: `비압축`). #1695 turns this row on and every other destination off. Every member is a value of the row Apple keys `300667.label` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko, a locale the row has.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/300667.label#value"
     )
 
@@ -3855,7 +3956,7 @@ enum AXLocalePolicy {
     static let bounceAddToProjectSetting = LabelSet(
         canonical: "Add to Project",
         variants: ["프로젝트에 추가", "プロジェクトに追加", "Zum Projekt hinzufügen", "Añadir al proyecto", "Ajouter au projet", "Aggiungi al progetto", "Adicionar ao Projeto", "添加到项目", "加入計畫案"],
-        rationale: "The Bounce dialog's Add to Project checkbox (measured ko-KR 2026-12-08: `프로젝트에 추가`, on by default). #1695 turns it off so a bounce writes a file and does not also change the project. Every member is a value of the row Apple keys `100445.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        rationale: "The Bounce dialog's Add to Project checkbox (measured ko-KR 2026-12-08: `프로젝트에 추가`, on by default). #1695 turns it off so a bounce writes a file and does not also change the project. Every member is a value of the row Apple keys `100445.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko, a locale the row has.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/100445.title#value"
     )
 
@@ -3863,7 +3964,7 @@ enum AXLocalePolicy {
     static let bounceFileTypeWave = LabelSet(
         canonical: "WAVE",
         variants: [],
-        rationale: "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `452.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        rationale: "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `452.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko, a locale the row has.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/452.title#value"
     )
 
@@ -3871,7 +3972,7 @@ enum AXLocalePolicy {
     static let bounceFileTypeAiff = LabelSet(
         canonical: "AIFF",
         variants: [],
-        rationale: "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `451.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        rationale: "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `451.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko, a locale the row has.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/451.title#value"
     )
 
@@ -3879,7 +3980,7 @@ enum AXLocalePolicy {
     static let bounceFileTypeCaf = LabelSet(
         canonical: "CAF",
         variants: [],
-        rationale: "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `742.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+        rationale: "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `742.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko, a locale the row has.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FBounce.strings/ko/742.title#value"
     )
 
@@ -4170,6 +4271,8 @@ enum AXLocalePolicy {
     static let allLabelSets: [LabelSet] = [
         chordTrackGlobalTracksMenuItem,
         chordTrackMenuItem,
+        showChordTrackMenuItem,
+        hideChordTrackMenuItem,
         chordTrackLane,
         chordTrackCreateChordButton,
         chordTrackChordContainer,
@@ -4193,8 +4296,6 @@ enum AXLocalePolicy {
         midiCommandRegionStart,
         midiCommandRegionEnd,
         midiCommandBounceInPlace,
-        midiCommandCycleMode,
-        midiCommandToggleFormat,
         metronomeClickKeyCommandName,
         keyCommandsControlSurfaceColumnTitle,
         learnByKeyLabelCheckbox,
@@ -4255,6 +4356,15 @@ enum AXLocalePolicy {
         editRepeatOnceMenuItem,
         editSplitMenuItem,
         editSplitAtPlayheadMenuItem,
+        bounceRegionsInPlaceMenuItem,
+        tracksAutomationButtonHelp,
+        openStepEditorMenuItem,
+        stepEditorWindowTitle,
+        pianoRollEditorTab,
+        scoreEditorTab,
+        tracksFunctionsControl,
+        tracksFunctionsControlFullName,
+        normalizeRegionGainMenuItem,
         editBounceOrJoinMenuItem,
         editJoinMenuItem,
         trackOtherMenuItem,
@@ -4293,6 +4403,9 @@ enum AXLocalePolicy {
         openMarkerListMenuItem,
         openMarkerTextMenuItem,
         createMarkerMenuItem,
+        renameMarkerMenuItem,
+        playheadThumb,
+        createMIDIRegionMenuItem,
         newSoftwareInstrumentTrackMenuItem,
         newAudioTrackMenuItem,
         newSessionPlayerTrackMenuItem,
@@ -4364,6 +4477,9 @@ enum AXLocalePolicy {
         automationModeOff,
         settingPopupValue,
         markerContainerKeywords,
+        browserMenuItem,
+        showBrowserMenuItem,
+        hideBrowserMenuItem,
         showLibraryMenuItem,
         libraryPanelLabel,
         transportContainerMetadata,
@@ -4373,7 +4489,7 @@ enum AXLocalePolicy {
         transportKeywordFalseFriends,
         mixerInspectorContext,
         mixerNamedElement,
-        controlBarMixerToggle, mixerCreateAuxiliaryChannelStrip, mixerAppendTracksForSelectedStrips, mixerChannelModeControl, mixerGainReductionMeterControl,
+        controlBarMixerToggle, mixerCreateAuxiliaryChannelStrip, mixerAppendTracksForSelectedStrips, mixerChannelModeControl, mixerGainReductionMeterControl, mixerPeakLevelMeter, sideChainPopupHelp,
         mixerPresentationSingle, mixerPresentationTracks, mixerPresentationAll, mixerScrollToMenuItem, mixerScrollToOutputsMenuItem,
         mixerTypeFilterAudio, mixerTypeFilterInstrument, mixerSoftwareInstrument, mixerStripTypeNumberLabel, mixerTypeFilterAux, mixerTypeFilterBus,
         mixerTypeFilterInput, mixerTypeFilterOutput, mixerTypeFilterMasterVCA, mixerTypeFilterMIDI,
@@ -4434,9 +4550,7 @@ enum AXLocalePolicy {
         inspectorChannelStripHelpPrefix,
         assignControlHelpKeyword,
         okButton,
-        bounceNormalizeSetting,
-        bounceOfflineSetting,
-        bounceRealtimeSetting,
+        levelUnit,
         bounceFileTypeLabel,
         bounceBitDepthLabel,
         bounceSampleRateLabel,
@@ -4629,12 +4743,19 @@ extension AXLocalePolicy {
 
 /// Track-name keywords the session organize plan classifies by (#1688), per group name.
 extension AXLocalePolicy {
+    /// What Logic 13 (build 7801) puts on a copy: the whole values of Logic.framework's Localizable.strings
+    /// for the keys `*copied` and `Copy of %@`, in en, de, es, fr, it, ja, ko, pt, zh_CN and zh_TW.
+    static let copyMarks = ["*copied", "*kopiert", "*copiada", "*copié", "*copiato", "*コピー", "*복사됨", "*cópia", "*拷贝", "*已拷貝"]
+    static let copyTemplates = ["Copy of %@", "Kopie von „%@“", "Copia de %@", "Copie de %@", "Copia di %@", "%@のコピー", "%@ 복사본",
+                                "Cópia de %@", "“%@”的拷贝", "「%@」的拷貝"]
+
     static let organizeTokenKeywords: [(String, Set<String>)] = [
         ("vocals", ["vocal", "vocals", "vox", "voice", "bgv", "choir", "gesang", "stimme", "voz", "voix",
                    "chant", "voce", "coro", "chorus"]),
         ("drums", ["drum", "drums", "kick", "snare", "hihat", "hh", "tom", "toms", "overhead", "overheads",
                   "perc", "percussion", "cymbal", "ride", "clap", "schlagzeug", "bateria", "batería",
-                  "batterie", "batteria", "caja", "grosse"]),
+                  "batterie", "batteria", "caja", "grosse", "kicks", "snares", "hat", "hats", "hihats", "cymbals",
+                  "crash", "claps", "rim", "rimshot", "shaker", "tambourine"]),
         ("orchestral", ["strings", "string", "violin", "violins", "viola", "cello", "contrabass", "brass",
                        "horn", "horns", "trumpet", "trombone", "flute", "oboe", "clarinet", "bassoon",
                        "streicher", "cuerdas", "cordes", "archi", "cordas", "violine", "violon",

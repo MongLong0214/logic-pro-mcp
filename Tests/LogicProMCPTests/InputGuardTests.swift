@@ -83,6 +83,21 @@ struct InputGuardTests {
         }
     }
 
+    /// Notification Center's window covers the screen while a small banner shows.
+    @Test func onlyTheBannerItselfOfANotificationIsInTheWay() {
+        let center = pid_t(300), logic = FakeScreen.window(FakeScreen.logic)
+        func refusal(_ windows: [[String: Any]], receiver: pid_t?) -> String? {
+            InputGuard.pointRefusal(at: Self.at, windows: windows, logicPID: FakeScreen.logic, ownPID: 1,
+                                    isNotificationCenter: { $0 == center }, receiver: { _ in receiver })
+        }
+        let cover = FakeScreen.window(center, layer: 21)
+        #expect(refusal([cover, logic], receiver: FakeScreen.logic) == nil)
+        #expect(refusal([cover, logic], receiver: center) != nil, "on the banner")
+        #expect(refusal([cover, logic], receiver: nil) != nil, "not read")
+        #expect(refusal([cover, FakeScreen.window(FakeScreen.other), logic], receiver: FakeScreen.logic) != nil, "another app below")
+        #expect(refusal([FakeScreen.window(FakeScreen.other, layer: 8), logic], receiver: FakeScreen.logic) != nil, "any other owner")
+    }
+
     @Test func whatDoesNotReadIsARefusal() {
         #expect(refusal(nil) != nil)
         #expect(refusal([]) != nil)
@@ -112,12 +127,11 @@ struct InputGuardTests {
         let clicked = AXMouseHelper.click(at: screen.point, runtime: mouse)
         let doubled = AXMouseHelper.doubleClick(at: screen.point, runtime: mouse)
         let typed = AXMouseHelper.typeText("ab", runtime: mouse)
-        let numbered = AXMouseHelper.typeNumericString("12", runtime: mouse)
+        let numbered = AXMouseHelper.typeText("12", runtime: mouse)
         let chord = mouse.postFlaggedKeyEvent(40, .maskAlternate)
         let moved = mouse.postMouseEvent(.mouseMoved, screen.point, 0)
         let loneUp = mouse.postMouseEvent(.leftMouseUp, screen.point, 1)
         #expect([clicked, doubled, typed, numbered, chord, moved, loneUp].allSatisfy { !$0 })
-        AXMouseHelper.pressReturn(runtime: mouse)
         AXMouseHelper.pressEscape(runtime: mouse)
         #expect(screen.events.isEmpty)
     }
@@ -131,7 +145,7 @@ struct InputGuardTests {
         (5, ["move", "down1", "up1", "down2", "up2"]),
         (6, ["move", "down1", "up1", "down2", "up2", "1"]),
         (7, ["move", "down1", "up1", "down2", "up2", "1", "2"]),
-        (99, ["move", "down1", "up1", "down2", "up2", "1", "2", "key36"]),
+        (99, ["move", "down1", "up1", "down2", "up2", "1", "2", "key53"]),
     ] as [(Int, [String])])
     func aQuestionInTheMiddleEndsTheInput(after count: Int, sent: [String]) {
         let screen = FakeScreen(coverAfter: count)
@@ -140,8 +154,8 @@ struct InputGuardTests {
         InputCutOff.$current.withValue(log) {
             _ = mouse.postMouseEvent(.mouseMoved, screen.point, 0)
             AXMouseHelper.doubleClick(at: screen.point, runtime: mouse)
-            AXMouseHelper.typeNumericString("12", runtime: mouse)
-            AXMouseHelper.pressReturn(runtime: mouse)
+            _ = AXMouseHelper.typeText("12", runtime: mouse)
+            AXMouseHelper.pressEscape(runtime: mouse)
         }
         #expect(screen.events == sent)
         if count == 99 { #expect(log.seen.cause == nil) } else { #expect(log.seen.cause != nil) }
@@ -326,10 +340,7 @@ struct InputGuardTests {
             executeScript: { scripts.add($0); return .error("stopped") }, trackCount: { 0 }, trackNames: { [] })
         let importing = try #require(scripts.last)
         let sources: [(String, Int)] = [
-            (importing, 8), (AccessibilityChannel.savePanelKeystrokeScript("key code 36"), 1),
-            (AccessibilityChannel.savePanelKeystrokeScript("key code 53"), 1),
-            (AccessibilityChannel.savePanelKeystrokeScript("keystroke \"g\" using {command down, shift down}"), 1),
-            (AccessibilityChannel.savePanelKeystrokeScript("keystroke \"/\""), 1),
+            (importing, 8), (PanelKey.confirm.script(to: "Save"), 1), (PanelKey.goToFolder.script(to: "Save"), 1),
             (AccessibilityChannel.gotoPositionViaDialogAppleScript(bar: 5), 5),
             (AccessibilityChannel.cycleRangeLocatorScript(startPos: "1.1.1.1", endPos: "2.1.1.1"), 4),
         ]

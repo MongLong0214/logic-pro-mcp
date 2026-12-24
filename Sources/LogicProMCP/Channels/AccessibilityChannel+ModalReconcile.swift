@@ -2147,11 +2147,37 @@ extension AccessibilityChannel {
     /// Closes the open menu of this menu-bar item by AXCancel on the menu itself; true when there was one to
     /// cancel. Not Escape: a key goes to whatever holds the keyboard, and with a system question open that is
     /// the question. Measured on Logic 13.0: AXCancel closed the Edit menu, and the item read unselected.
-    private static func cancelMenu(of item: AXUIElement?, runtime: AXLogicProElements.Runtime) -> Bool {
+    ///
+    /// Never AXCancel on the title: it answers 0, and Logic stayed in the menu's own event loop until it was
+    /// restarted, answering no AppleScript and no other program (LB-155).
+    static func cancelMenu(of item: AXUIElement?, runtime: AXLogicProElements.Runtime) -> Bool {
         guard let item, let menu = AXHelpers.getChildren(item, runtime: runtime.ax)
             .first(where: { AXHelpers.getRole($0, runtime: runtime.ax) == kAXMenuRole as String }) else { return false }
         _ = AXHelpers.performAction(menu, kAXCancelAction as String, runtime: runtime.ax)
         return true
+    }
+
+    /// Whether the menu of this menu-bar item is gone: the title reads unselected and its AXMenu has no size.
+    /// Measured on Logic 13.0 (View and Edit): 0 by 0 while closed, 313 by 436 and 332 by 807 while open. An
+    /// unselected title alone does not say so (LB-155).
+    static func menuIsGone(of item: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
+        guard AXHelpers.getAttribute(item, kAXSelectedAttribute as String, runtime: runtime.ax) as Bool? == false else { return false }
+        let menu = AXHelpers.getChildren(item, runtime: runtime.ax)
+            .first { AXHelpers.getRole($0, runtime: runtime.ax) == kAXMenuRole as String }
+        return menu.flatMap { AXHelpers.getSize($0, runtime: runtime.ax) }.map { $0.width == 0 || $0.height == 0 } ?? true
+    }
+
+    /// Whether the menu of this menu-bar item shows as open. Not the opposite of `menuIsGone`: what does not
+    /// read is neither.
+    static func menuIsShown(of item: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
+        AXHelpers.getAttribute(item, kAXSelectedAttribute as String, runtime: runtime.ax) as Bool? == true
+    }
+
+    /// Cancels the open menu of this menu-bar item and reads for at most a second whether it is gone. After
+    /// false the caller opens no menu and sends no key any more; it answers that the menu is open.
+    static func closeMenu(of item: AXUIElement, runtime: AXLogicProElements.Runtime) async -> Bool {
+        if !cancelMenu(of: item, runtime: runtime) { return menuIsGone(of: item, runtime: runtime) }
+        return await waitForEffect(1) { menuIsGone(of: item, runtime: runtime) }
     }
 
     // MARK: - Owned New Track sheet cleanup (#883)

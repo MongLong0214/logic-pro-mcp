@@ -274,9 +274,7 @@ enum TempoMapAX {
         guard menuItemIsEnabled(menuItem, runtime: runtime.ax) else {
             throw ReadRefusal.tempoListMenuDisabled
         }
-        guard AXHelpers.performAction(menuItem, kAXPressAction as String, runtime: runtime.ax) else {
-            throw ReadRefusal.tempoListMenuUnavailable
-        }
+        Press.once(menuItem, runtime: runtime.ax) // the window decides (#1991)
         guard let window = try findTempoListWindow(runtime: runtime) else {
             throw ReadRefusal.tempoListWindowUnavailable
         }

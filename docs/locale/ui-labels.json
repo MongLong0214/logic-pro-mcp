@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 176, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 121, "unmeasured": 1, "retired": 1, "not_measured_on_current": 133},
-  "ko-KR": {"current": 175, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 126, "unmeasured": 1, "retired": 1, "not_measured_on_current": 134},
-  "ja-JP": {"current": 166, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 140, "unmeasured": 2, "retired": 1, "not_measured_on_current": 143},
-  "de-DE": {"current": 168, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 136, "unmeasured": 2, "retired": 1, "not_measured_on_current": 141},
-  "es-ES": {"current": 168, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 137, "unmeasured": 2, "retired": 1, "not_measured_on_current": 141},
-  "fr-FR": {"current": 165, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 141, "unmeasured": 2, "retired": 1, "not_measured_on_current": 144},
-  "it-IT": {"current": 160, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 139, "unmeasured": 9, "retired": 1, "not_measured_on_current": 149},
-  "pt-BR": {"current": 139, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 162, "unmeasured": 8, "retired": 1, "not_measured_on_current": 170},
-  "zh-CN": {"current": 164, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 141, "unmeasured": 2, "retired": 1, "not_measured_on_current": 145},
-  "zh-TW": {"current": 153, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 144, "unmeasured": 11, "retired": 1, "not_measured_on_current": 156}
+  "en-US": {"current": 176, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 136, "unmeasured": 1, "retired": 1, "not_measured_on_current": 148},
+  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 139, "unmeasured": 1, "retired": 1, "not_measured_on_current": 147},
+  "ja-JP": {"current": 168, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 153, "unmeasured": 2, "retired": 1, "not_measured_on_current": 156},
+  "de-DE": {"current": 169, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 150, "unmeasured": 2, "retired": 1, "not_measured_on_current": 155},
+  "es-ES": {"current": 170, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 150, "unmeasured": 2, "retired": 1, "not_measured_on_current": 154},
+  "fr-FR": {"current": 167, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 153, "unmeasured": 3, "retired": 1, "not_measured_on_current": 157},
+  "it-IT": {"current": 162, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 151, "unmeasured": 10, "retired": 1, "not_measured_on_current": 162},
+  "pt-BR": {"current": 141, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 174, "unmeasured": 9, "retired": 1, "not_measured_on_current": 183},
+  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 154, "unmeasured": 2, "retired": 1, "not_measured_on_current": 158},
+  "zh-TW": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 156, "unmeasured": 12, "retired": 1, "not_measured_on_current": 169}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -323,7 +323,7 @@
   "bounceAddToProjectSetting": {
    "canonical": "Add to Project",
    "variants": ["프로젝트에 추가", "プロジェクトに追加", "Zum Projekt hinzufügen", "Añadir al proyecto", "Ajouter au projet", "Aggiungi al progetto", "Adicionar ao Projeto", "添加到项目", "加入計畫案"],
-   "rationale": "The Bounce dialog's Add to Project checkbox (measured ko-KR 2026-12-08: `프로젝트에 추가`, on by default). #1695 turns it off so a bounce writes a file and does not also change the project. Every member is a value of the row Apple keys `100445.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+   "rationale": "The Bounce dialog's Add to Project checkbox (measured ko-KR 2026-12-08: `프로젝트에 추가`, on by default). #1695 turns it off so a bounce writes a file and does not also change the project. Every member is a value of the row Apple keys `100445.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko, a locale the row has.",
    "provenance": {
     "프로젝트에 추가": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "프로젝트에 추가", "record": "2026-12-12-ko-KR-project-export-navigated-census", "record_sha256": "e40e11f4db678de5138ca8ccd02bb6484f439ae7886165cd13c69cfe342ac74d", "role": "AXCheckBox"},
     "プロジェクトに追加": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "プロジェクトに追加", "record": "2026-12-12-ja-JP-project-export-navigated-census", "record_sha256": "afb7dd3efed065482bf599b4f7a677ee6e121189ecc45d4b8918df0ebc97c71e", "role": "AXCheckBox"},
@@ -350,7 +350,7 @@
   "bounceBitDepthLabel": {
    "canonical": "Bit Depth:",
    "variants": ["비트 심도:", "ビット数:", "Bit-Tiefe:", "Profundidad de bits:", "Profondeur de bit :", "Profondità bit:", "Profundidade de bits:", "位深度：", "位元深度："],
-   "rationale": "The Bounce dialog's bit-depth popup, matched by its AX title (measured ko-KR 2026-12-08: `비트 심도:`). Every member is a value of the row Apple keys `100463.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+   "rationale": "The Bounce dialog's bit-depth popup, matched by its AX title (measured ko-KR 2026-12-08: `비트 심도:`). Every member is a value of the row Apple keys `100463.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko, a locale the row has.",
    "provenance": {
     "비트 심도:": {"attribute": "value", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "비트 심도:", "record": "2026-12-12-ko-KR-project-export-navigated-census", "record_sha256": "e40e11f4db678de5138ca8ccd02bb6484f439ae7886165cd13c69cfe342ac74d", "role": "AXStaticText"},
     "ビット数:": {"attribute": "value", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "ビット数:", "record": "2026-12-12-ja-JP-project-export-navigated-census", "record_sha256": "afb7dd3efed065482bf599b4f7a677ee6e121189ecc45d4b8918df0ebc97c71e", "role": "AXStaticText"},
@@ -377,7 +377,7 @@
   "bounceFileTypeAiff": {
    "canonical": "AIFF",
    "variants": [],
-   "rationale": "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `451.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+   "rationale": "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `451.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko, a locale the row has.",
    "roles": ["AXPopUpButton"],
    "match": "exact",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
@@ -392,7 +392,7 @@
   "bounceFileTypeCaf": {
    "canonical": "CAF",
    "variants": [],
-   "rationale": "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `742.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+   "rationale": "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `742.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko, a locale the row has.",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:CAF", "ko-KR": "strings:ko:ships_up_to_case:CAF", "ja-JP": "strings:ja:ships_up_to_case:CAF", "de-DE": "strings:de:ships_up_to_case:CAF", "es-ES": "strings:es:ships_up_to_case:CAF", "fr-FR": "strings:fr:ships_up_to_case:CAF", "it-IT": "strings:it:ships_up_to_case:CAF", "pt-BR": "strings:pt:ships_up_to_case:CAF", "zh-CN": "strings:zh_CN:ships_up_to_case:CAF", "zh-TW": "strings:zh_TW:ships_up_to_case:CAF"}
@@ -400,7 +400,7 @@
   "bounceFileTypeLabel": {
    "canonical": "File Type:",
    "variants": ["파일 유형:", "ファイルタイプ:", "Dateityp:", "Tipo de archivo:", "Type de fichier :", "Tipo di file:", "Tipo de arquivo:", "文件类型：", "檔案類型："],
-   "rationale": "The Bounce dialog's file-type popup, matched by its AX title (measured ko-KR 2026-12-08: `파일 유형:`). Every member is a value of the row Apple keys `100441.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+   "rationale": "The Bounce dialog's file-type popup, matched by its AX title (measured ko-KR 2026-12-08: `파일 유형:`). Every member is a value of the row Apple keys `100441.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko, a locale the row has.",
    "provenance": {
     "파일 유형:": {"attribute": "value", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "파일 유형:", "record": "2026-12-12-ko-KR-project-export-navigated-census", "record_sha256": "e40e11f4db678de5138ca8ccd02bb6484f439ae7886165cd13c69cfe342ac74d", "role": "AXStaticText"},
     "ファイルタイプ:": {"attribute": "value", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "ファイルタイプ:", "record": "2026-12-12-ja-JP-project-export-navigated-census", "record_sha256": "afb7dd3efed065482bf599b4f7a677ee6e121189ecc45d4b8918df0ebc97c71e", "role": "AXStaticText"},
@@ -427,7 +427,7 @@
   "bounceFileTypeWave": {
    "canonical": "WAVE",
    "variants": [],
-   "rationale": "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `452.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+   "rationale": "A file-type popup item. Apple ships it untranslated in every locale. Every member is a value of the row Apple keys `452.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko, a locale the row has.",
    "roles": ["AXPopUpButton"],
    "match": "exact",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "derived", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
@@ -465,34 +465,31 @@
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "es-ES": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
-  "bounceNormalizeSetting": {
-   "canonical": "Normalize",
-   "variants": ["노멀라이즈", "ノーマライズ", "Normalisieren", "Normalizar", "Normaliser", "Normalizza", "正常化", "標準化"],
-   "rationale": "Apple's Normalize row, read for the bounce settings sheet's own marker set.",
+  "bounceRegionsInPlaceMenuItem": {
+   "canonical": "Regions in Place…",
+   "variants": ["리전 바운스 후 대치…", "リージョンを所定の場所に…", "Regionen an gleicher Stelle bouncen …", "Pasajes in situ…", "Régions en place…", "Regioni in posizione…", "Regiões in Loco…", "原位片段…", "原處區段⋯"],
+   "rationale": "Leaf of File > Bounce: opens the sheet that renders the selected regions. Read off the Logic 13.0 (7801) navigation-free menu censuses of 2026-12-12 in all ten languages; its identifier names the dispatcher, not the item.",
+   "provenance": {
+    "리전 바운스 후 대치…": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "리전 바운스 후 대치…", "record": "2026-12-12-ko-KR-arrange-menus-census", "record_sha256": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4", "role": "AXMenuItem"},
+    "リージョンを所定の場所に…": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "リージョンを所定の場所に…", "record": "2026-12-12-ja-JP-arrange-menus-census", "record_sha256": "33ef00397399a3a6f997095ad025ac677a63ed60015d96f5fd9dad029b96bed2", "role": "AXMenuItem"},
+    "Pasajes in situ…": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Pasajes in situ…", "record": "2026-12-12-es-ES-arrange-menus-census", "record_sha256": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "role": "AXMenuItem"},
+    "Régions en place…": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "fr-FR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Régions en place…", "record": "2026-12-12-fr-FR-arrange-menus-census", "record_sha256": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560", "role": "AXMenuItem"},
+    "Regioni in posizione…": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "it-IT", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Regioni in posizione…", "record": "2026-12-12-it-IT-arrange-menus-census", "record_sha256": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f", "role": "AXMenuItem"},
+    "Regiões in Loco…": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "pt-BR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Regiões in Loco…", "record": "2026-12-12-pt-BR-arrange-menus-census", "record_sha256": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52", "role": "AXMenuItem"},
+    "原位片段…": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "原位片段…", "record": "2026-12-12-zh-CN-arrange-menus-census", "record_sha256": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "role": "AXMenuItem"},
+    "原處區段⋯": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "原處區段⋯", "record": "2026-12-12-zh-TW-arrange-menus-census", "record_sha256": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2", "role": "AXMenuItem"}
+   },
+   "roles": ["AXMenuItem"],
+   "reads": ["title"],
    "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Normalize", "ko-KR": "quickhelp:ko:ships_up_to_case:노멀라이즈", "ja-JP": "quickhelp:ja:ships_up_to_case:ノーマライズ", "de-DE": "quickhelp:de:ships_up_to_case:Normalisieren", "es-ES": "quickhelp:es:ships_up_to_case:Normalizar", "fr-FR": "strings:fr:ships_up_to_case:Normaliser", "it-IT": "strings:it:ships_up_to_case:Normalizza", "pt-BR": "strings:pt:ships_up_to_case:Normalizar", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:正常化", "zh-TW": "strings:zh_TW:ships_up_to_case:標準化"}
-  },
-  "bounceOfflineSetting": {
-   "canonical": "Offline",
-   "variants": ["오프라인", "オフライン", "Sin conexión", "Déconnecté", "Off-line", "离线", "離線"],
-   "rationale": "Apple's own Bounce nib keys this control `bvc-ZG-Qju.title`. German and",
-   "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Offline", "ko-KR": "strings:ko:ships_up_to_case:오프라인", "ja-JP": "strings:ja:ships_up_to_case:オフライン", "de-DE": "strings:de:ships_up_to_case:Offline", "es-ES": "strings:es:ships_up_to_case:Sin conexión", "fr-FR": "strings:fr:ships_up_to_case:Déconnecté", "it-IT": "strings:it:ships_up_to_case:Offline", "pt-BR": "strings:pt:ships_up_to_case:Off-line", "zh-CN": "strings:zh_CN:ships_up_to_case:离线", "zh-TW": "strings:zh_TW:ships_up_to_case:離線"}
-  },
-  "bounceRealtimeSetting": {
-   "canonical": "Realtime",
-   "variants": ["실시간", "リアルタイム", "Echtzeit", "Tiempo real", "Temps réel", "In tempo reale", "Tempo Real", "实时", "即時"],
-   "rationale": "Apple's own Bounce nib keys this control `afY-gP-VHS.title`, which is the",
-   "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Realtime", "ko-KR": "strings:ko:ships_up_to_case:실시간", "ja-JP": "strings:ja:ships_up_to_case:リアルタイム", "de-DE": "strings:de:ships_up_to_case:Echtzeit", "es-ES": "strings:es:ships_up_to_case:Tiempo real", "fr-FR": "strings:fr:ships_up_to_case:Temps réel", "it-IT": "strings:it:ships_up_to_case:In tempo reale", "pt-BR": "strings:pt:ships_up_to_case:Tempo Real", "zh-CN": "strings:zh_CN:ships_up_to_case:实时", "zh-TW": "strings:zh_TW:ships_up_to_case:即時"}
+   "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "derived", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Regions in Place…", "de-DE": "strings:de:ships_up_to_case:Regionen an gleicher Stelle bouncen …"},
+   "coverage_currency": {"ko-KR": "current", "ja-JP": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
   "bounceSampleRateLabel": {
    "canonical": "Sample Rate:",
    "variants": ["샘플률:", "サンプルレート:", "Abtastrate:", "Frecuencia de muestreo:", "Fréquence d’échantillonnage :", "Campionamento:", "Taxa de amostragem:", "采样速率：", "取樣頻率："],
-   "rationale": "The Bounce dialog's sample-rate popup, matched by its AX title (measured ko-KR 2026-12-08: `샘플률:`). Every member is a value of the row Apple keys `100453.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+   "rationale": "The Bounce dialog's sample-rate popup, matched by its AX title (measured ko-KR 2026-12-08: `샘플률:`). Every member is a value of the row Apple keys `100453.title` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko, a locale the row has.",
    "provenance": {
     "샘플률:": {"attribute": "value", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "샘플률:", "record": "2026-12-12-ko-KR-project-export-navigated-census", "record_sha256": "e40e11f4db678de5138ca8ccd02bb6484f439ae7886165cd13c69cfe342ac74d", "role": "AXStaticText"},
     "サンプルレート:": {"attribute": "value", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "サンプルレート:", "record": "2026-12-12-ja-JP-project-export-navigated-census", "record_sha256": "afb7dd3efed065482bf599b4f7a677ee6e121189ecc45d4b8918df0ebc97c71e", "role": "AXStaticText"},
@@ -519,10 +516,18 @@
   "bounceUncompressedDestination": {
    "canonical": "Uncompressed",
    "variants": ["비압축", "非圧縮", "Unkomprimiert", "Sin comprimir", "Sans compression", "Non compresso", "Não Comprimido", "未压缩", "未壓縮"],
-   "rationale": "The Bounce dialog's PCM destination row, matched by its checkbox's AXDescription (measured ko-KR 2026-12-08: `비압축`). #1695 turns this row on and every other destination off. Every member is a value of the row Apple keys `300667.label` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko as for bounceRealtimeSetting.",
+   "rationale": "The Bounce dialog's PCM destination row, matched by its checkbox's AXDescription (measured ko-KR 2026-12-08: `비압축`). #1695 turns this row on and every other destination off. Every member is a value of the row Apple keys `300667.label` in Bounce.strings; English lives in the Base.lproj nib under the same key, so the reference is anchored at ko, a locale the row has.",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Uncompressed", "ko-KR": "strings:ko:ships_up_to_case:비압축", "ja-JP": "strings:ja:ships_up_to_case:非圧縮", "de-DE": "strings:de:ships_up_to_case:Unkomprimiert", "es-ES": "strings:es:ships_up_to_case:Sin comprimir", "fr-FR": "strings:fr:ships_up_to_case:Sans compression", "it-IT": "strings:it:ships_up_to_case:Non compresso", "pt-BR": "strings:pt:ships_up_to_case:Não Comprimido", "zh-CN": "strings:zh_CN:ships_up_to_case:未压缩", "zh-TW": "strings:zh_TW:ships_up_to_case:未壓縮"}
+  },
+  "browserMenuItem": {
+   "canonical": "Browser",
+   "variants": ["브라우저", "ブラウザ", "Übersicht", "Explorador", "Navigateur", "Navegador", "浏览器", "瀏覽器"],
+   "rationale": "View menu leaf that shows and hides the Browser. ko pressed on Logic 13.0 (7801), 2026-12-23.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Browser", "ko-KR": "niblabels:ko:ships_up_to_case:브라우저", "ja-JP": "niblabels:ja:ships_up_to_case:ブラウザ", "de-DE": "niblabels:de:ships_up_to_case:Übersicht", "es-ES": "niblabels:es:ships_up_to_case:Explorador", "fr-FR": "niblabels:fr:ships_up_to_case:Navigateur", "it-IT": "niblabels:it:ships_up_to_case:Browser", "pt-BR": "niblabels:pt:ships_up_to_case:Navegador", "zh-CN": "niblabels:zh_CN:ships_up_to_case:浏览器", "zh-TW": "niblabels:zh_TW:ships_up_to_case:瀏覽器"}
   },
   "busOutputLabelPrefix": {
    "canonical": "bus",
@@ -1016,6 +1021,14 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "35627a78ac05b5b7c7b983a6e4e32edcc1c418f140977cdc5bde67221b956940"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+  },
+  "createMIDIRegionMenuItem": {
+   "canonical": "Create MIDI Region",
+   "variants": ["MIDI 리전 생성", "MIDI リージョンを作成", "MIDI-Region erzeugen", "Crear pasaje MIDI", "Créer une région MIDI", "Crea regione MIDI", "Criar Região de MIDI", "创建 MIDI 片段", "製作 MIDI 區段"],
+   "rationale": "Leaf of the lane's shortcut menu that makes an empty MIDI region (#1588). Checked offline by ",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Create MIDI Region", "ko-KR": "quickhelp:ko:ships_up_to_case:Create MIDI Region", "ja-JP": "quickhelp:ja:ships_up_to_case:Create MIDI Region", "de-DE": "quickhelp:de:ships_up_to_case:Create MIDI Region", "es-ES": "quickhelp:es:ships_up_to_case:Create MIDI Region", "fr-FR": "quickhelp:fr:ships_up_to_case:Create MIDI Region", "it-IT": "strings:it:ships_up_to_case:Crea regione MIDI", "pt-BR": "strings:pt:ships_up_to_case:Criar Região de MIDI", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:Create MIDI Region", "zh-TW": "strings:zh_TW:ships_up_to_case:製作 MIDI 區段"}
   },
   "createMarkerMenuItem": {
    "canonical": "Create Marker",
@@ -1885,6 +1898,22 @@
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
+  "hideBrowserMenuItem": {
+   "canonical": "Hide Browser",
+   "variants": ["브라우저 가리기", "ブラウザを非表示", "Übersicht ausblenden", "Ocultar explorador", "Masquer le navigateur", "Nascondi browser", "Ocultar Navegador", "隐藏浏览器", "隱藏瀏覽器"],
+   "rationale": "View > Browser after the menu was opened once, the panel open. Apple's own row, beside Hide Mixer's.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Hide Browser", "ko-KR": "strings:ko:ships_up_to_case:브라우저 가리기", "ja-JP": "strings:ja:ships_up_to_case:ブラウザを非表示", "de-DE": "strings:de:ships_up_to_case:Übersicht ausblenden", "es-ES": "strings:es:ships_up_to_case:Ocultar explorador", "fr-FR": "strings:fr:ships_up_to_case:Masquer le navigateur", "it-IT": "strings:it:ships_up_to_case:Nascondi browser", "pt-BR": "strings:pt:ships_up_to_case:Ocultar Navegador", "zh-CN": "strings:zh_CN:ships_up_to_case:隐藏浏览器", "zh-TW": "strings:zh_TW:ships_up_to_case:隱藏瀏覽器"}
+  },
+  "hideChordTrackMenuItem": {
+   "canonical": "Hide Chord Track",
+   "variants": ["코드 트랙 가리기", "コードトラックを非表示", "Akkordspur ausblenden", "Ocultar Pista de acordes", "Masquer Piste d’accords", "Nascondi Traccia Accordo", "Ocultar Pista de Acordes", "隐藏和弦轨道", "隱藏「和弦音軌」"],
+   "rationale": "Composed from Apple's `Hide %@` template and the Chord Track noun. ko `코드 트랙 보기` read in the ",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "niblabels:en:composed_value:Hide Chord Track", "ko-KR": "niblabels:ko:composed_value:Hide Chord Track", "ja-JP": "niblabels:ja:composed_value:Hide Chord Track", "de-DE": "niblabels:de:composed_value:Hide Chord Track", "es-ES": "niblabels:es:composed_value:Hide Chord Track", "fr-FR": "niblabels:fr:composed_value:Hide Chord Track", "it-IT": "niblabels:it:composed_value:Hide Chord Track", "pt-BR": "niblabels:pt:composed_value:Hide Chord Track", "zh-CN": "niblabels:zh_CN:composed_value:Hide Chord Track", "zh-TW": "niblabels:zh_TW:composed_value:Hide Chord Track"}
+  },
   "horizontalZoomSlider": {
    "canonical": "Horizontal Zoom",
    "variants": ["가로 확대/축소", "가로 확대", "横方向にズーム", "수평 확대/축소", "Horizontal-Zoom", "Zoom horizontal", "Zoom orizzontale", "水平缩放", "水平縮放"],
@@ -2044,6 +2073,14 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Learn New Assignment", "ko-KR": "strings:ko:ships_up_to_case:새로운 할당 학습", "ja-JP": "strings:ja:ships_up_to_case:新規割り当てを登録", "de-DE": "strings:de:ships_up_to_case:Neue Zuweisung lernen", "es-ES": "strings:es:ships_up_to_case:Aprender nueva asignación", "fr-FR": "strings:fr:ships_up_to_case:Apprendre une nouvelle assignation", "it-IT": "strings:it:ships_up_to_case:Impara nuova assegnazione", "pt-BR": "strings:pt:ships_up_to_case:Aprender Nova Atribuição", "zh-CN": "strings:zh_CN:ships_up_to_case:学习新的分配", "zh-TW": "strings:zh_TW:ships_up_to_case:學習新指定"}
+  },
+  "levelUnit": {
+   "canonical": "dB",
+   "variants": ["分貝"],
+   "rationale": "The unit of a level on a fader. Nine locales write `dB`; Traditional Chinese writes `0.0 分貝` (census 2026-12-12).",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:dB", "ko-KR": "strings:ko:ships_up_to_case:dB", "ja-JP": "strings:ja:ships_up_to_case:dB", "de-DE": "strings:de:ships_up_to_case:dB", "es-ES": "strings:es:ships_up_to_case:dB", "fr-FR": "strings:fr:ships_up_to_case:dB", "it-IT": "strings:it:ships_up_to_case:dB", "pt-BR": "strings:pt:ships_up_to_case:dB", "zh-CN": "strings:zh_CN:ships_up_to_case:dB", "zh-TW": "strings:zh_TW:ships_up_to_case:dB"}
   },
   "libraryPanelLabel": {
    "canonical": "library",
@@ -2218,14 +2255,6 @@
    "coverage_derived": {"ja-JP": "quickhelp:ja:ships_up_to_case:リージョン/セルを所定の場所にバウンス", "es-ES": "quickhelp:es:ships_up_to_case:Bounce de pasajes/celdas in situ", "fr-FR": "strings:fr:ships_up_to_case:Bounce des régions/cellules à leur place", "it-IT": "strings:it:ships_up_to_case:Esegui il bounce delle regioni/celle in posizione", "pt-BR": "strings:pt:ships_up_to_case:Renderiza as regiões/células in loco", "zh-CN": "strings:zh_CN:ships_up_to_case:原位并轨片段/单元格", "zh-TW": "strings:zh_TW:ships_up_to_case:在原處與區段/輸入格併軌"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "de-DE": "current"}
   },
-  "midiCommandCycleMode": {
-   "canonical": "Cycle Mode",
-   "variants": ["사이클 모드", "サイクルモード", "Cycle-Modus", "Modo ciclo", "Mode Cycle", "Modalità ciclo", "Modo de Repetição", "循环模式", "循環模式"],
-   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-   "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Cycle Mode", "ko-KR": "quickhelp:ko:ships_up_to_case:사이클 모드", "ja-JP": "quickhelp:ja:ships_up_to_case:サイクルモード", "de-DE": "quickhelp:de:ships_up_to_case:Cycle-Modus", "es-ES": "quickhelp:es:ships_up_to_case:Modo ciclo", "fr-FR": "strings:fr:ships_up_to_case:Mode Cycle", "it-IT": "strings:it:ships_up_to_case:Modalità ciclo", "pt-BR": "strings:pt:ships_up_to_case:Modo de Repetição", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:循环模式", "zh-TW": "strings:zh_TW:ships_up_to_case:循環模式"}
-  },
   "midiCommandRegionEnd": {
    "canonical": "Set Region/Event/Marquee End to Playhead Position",
    "variants": ["리전/이벤트/마키 끝점을 재생헤드 위치로 설정", "リージョン/イベント/マーキーの終了位置を再生ヘッドの位置に設定", "Region/Event/Marquee-Ende auf Abspielposition setzen", "Establecer el final de pasaje/evento/marquesina en la posición del cursor de reproducción", "Régler la fin de la région/l’évènement/la sélection sur la tête de lecture", "Imposta fine regione/evento/selezione a cornice sulla posizione della testina di riproduzione", "Definir Fim da Região/Evento/Marquee na Posição do Cursor de Reprodução", "将片段/事件/选取框末端设定到播放头位置", "將區段/事件/跑馬燈結尾設為播放磁頭位置"],
@@ -2249,14 +2278,6 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Set Region/Event/Marquee Start to Playhead Position", "ko-KR": "strings:ko:ships_up_to_case:리전/이벤트/마키 시작점을 재생헤드 위치로 설정", "ja-JP": "strings:ja:ships_up_to_case:リージョン/イベント/マーキーの開始位置を再生ヘッドの位置に設定", "de-DE": "strings:de:ships_up_to_case:Region/Event/Marquee-Start auf Abspielposition setzen", "es-ES": "strings:es:ships_up_to_case:Establecer el inicio de pasaje/evento/marquesina en la posición del cursor de reproducción", "fr-FR": "strings:fr:ships_up_to_case:Régler le début de la région/l’évènement/la sélection sur la tête de lecture", "it-IT": "strings:it:ships_up_to_case:Imposta inizio regione/evento/selezione a cornice sulla posizione della testina di riproduzione", "pt-BR": "strings:pt:ships_up_to_case:Definir Início da Região/Evento/Marquee na Posição do Cursor de Reprodução", "zh-CN": "strings:zh_CN:ships_up_to_case:将片段/事件/选取框开头设定到播放头位置", "zh-TW": "strings:zh_TW:ships_up_to_case:將區段/事件/跑馬燈起點設為播放磁頭位置"}
-  },
-  "midiCommandToggleFormat": {
-   "canonical": "Toggle %@",
-   "variants": ["토글 %@", "%@を切り替え", "%@ ein/aus", "Activar/desactivar %@", "Activer/Désactiver %@", "Attiva/disattiva %@", "Alternar %@", "开关%@", "切換 %@"],
-   "rationale": "Localized search text for the fixed MIDI Key Commands check. A matching label cannot identify the source port.",
-   "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Toggle %@", "ko-KR": "strings:ko:ships_up_to_case:토글 %@", "ja-JP": "strings:ja:ships_up_to_case:%@を切り替え", "de-DE": "strings:de:ships_up_to_case:%@ ein/aus", "es-ES": "strings:es:ships_up_to_case:Activar/desactivar %@", "fr-FR": "strings:fr:ships_up_to_case:Activer/Désactiver %@", "it-IT": "strings:it:ships_up_to_case:Attiva/disattiva %@", "pt-BR": "strings:pt:ships_up_to_case:Alternar %@", "zh-CN": "strings:zh_CN:ships_up_to_case:开关%@", "zh-TW": "strings:zh_TW:ships_up_to_case:切換 %@"}
   },
   "midiEffectSlotHelpKeyword": {
    "canonical": "midi effect slot",
@@ -2532,6 +2553,14 @@
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-TW": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e", "de-DE": "8ca4b9289c66ce589b9ffa85a023e92ba0907d5bacf668f2e085fda869c42ed7", "it-IT": "d1ffead0b4c3cbd41137389d36e25500b220287f802b54d65b4541a0e90c39b5", "pt-BR": "3228fa2a3d4014f64b03665d77774e38fd5d90fa2cb6eb57dc87758549434a42", "zh-TW": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+  },
+  "mixerPeakLevelMeter": {
+   "canonical": "peak level meter",
+   "variants": ["피크 레벨 측정기", "ピークレベルメーター", "Spitzenpegelmesser", "medidor de nivel pico", "affichage du niveau de crête", "misuratore livello di picco", "medidor de nível de pico", "峰值电平指示器", "峰值音量計"],
+   "rationale": "The strip button whose value moves with the signal, left out when a strip is compared with an earlier reading of itself (#967). Values are the installed MAMixer row's.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:peak level meter", "ko-KR": "strings:ko:ships_up_to_case:피크 레벨 측정기", "ja-JP": "strings:ja:ships_up_to_case:ピークレベルメーター", "de-DE": "strings:de:ships_up_to_case:Spitzenpegelmesser", "es-ES": "strings:es:ships_up_to_case:medidor de nivel pico", "fr-FR": "strings:fr:ships_up_to_case:affichage du niveau de crête", "it-IT": "strings:it:ships_up_to_case:misuratore livello di picco", "pt-BR": "strings:pt:ships_up_to_case:medidor de nível de pico", "zh-CN": "strings:zh_CN:ships_up_to_case:峰值电平指示器", "zh-TW": "strings:zh_TW:ships_up_to_case:峰值音量計"}
   },
   "mixerPresentationAll": {
    "canonical": "All",
@@ -3119,6 +3148,14 @@
    "coverage_derived": {"ja-JP": "niblabels:ja:ships_up_to_case:output", "de-DE": "niblabels:de:ships_up_to_case:output", "es-ES": "niblabels:es:ships_up_to_case:solo", "fr-FR": "niblabels:fr:ships_up_to_case:solo", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:volume"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "it-IT": "current", "pt-BR": "current"}
   },
+  "normalizeRegionGainMenuItem": {
+   "canonical": "Normalize Region Gain…",
+   "variants": ["리전 게인 노멀라이즈…", "リージョンのゲインをノーマライズ…", "Regionspegel normalisieren …", "Normalizar ganancia de pasaje…", "Normaliser le gain de la région…", "Normalizza guadagno regione…", "Normalizar Ganho da Região…", "正常化片段增益…", "標準化區段增益⋯"],
+   "rationale": "Item of the Functions menu of the Tracks area; opens the panel for the selected audio regions. Read in ko on Logic 13.0 on 2026-12-23.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Normalize Region Gain…", "ko-KR": "strings:ko:ships_up_to_case:리전 게인 노멀라이즈…", "ja-JP": "strings:ja:ships_up_to_case:リージョンのゲインをノーマライズ…", "de-DE": "strings:de:ships_up_to_case:Regionspegel normalisieren …", "es-ES": "strings:es:ships_up_to_case:Normalizar ganancia de pasaje…", "fr-FR": "strings:fr:ships_up_to_case:Normaliser le gain de la région…", "it-IT": "strings:it:ships_up_to_case:Normalizza guadagno regione…", "pt-BR": "strings:pt:ships_up_to_case:Normalizar Ganho da Região…", "zh-CN": "strings:zh_CN:ships_up_to_case:正常化片段增益…", "zh-TW": "strings:zh_TW:ships_up_to_case:標準化區段增益⋯"}
+  },
   "okButton": {
    "canonical": "OK",
    "variants": ["확인", "Aceptar", "好"],
@@ -3204,6 +3241,28 @@
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Open Marker Text", "ko-KR": "quickhelp:ko:ships_up_to_case:마커 텍스트 열기", "ja-JP": "quickhelp:ja:ships_up_to_case:マーカーテキストを開く", "de-DE": "quickhelp:de:ships_up_to_case:Marker-Text öffnen", "es-ES": "quickhelp:es:ships_up_to_case:Abrir texto de marcador", "fr-FR": "strings:fr:ships_up_to_case:Ouvrir le texte des marqueurs", "it-IT": "strings:it:ships_up_to_case:Apri testo marcatore", "pt-BR": "strings:pt:ships_up_to_case:Abrir Texto do Marcador", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:打开标记文本", "zh-TW": "strings:zh_TW:ships_up_to_case:打開標記文字"}
   },
+  "openStepEditorMenuItem": {
+   "canonical": "Open Step Editor",
+   "variants": ["스텝 편집기 열기", "ステップエディタを開く", "Schritteditor öffnen …", "Abrir Editor de pasos", "Ouvrir l’éditeur pas à pas", "Apri editor step", "Abrir Editor de Passos", "打开逐步编辑器", "打開循步編輯器"],
+   "rationale": "Window > Open Step Editor. Read off the Logic 13.0 (7801) navigation-free menu censuses of 2026-12-12 in all ten languages; its identifier names the dispatcher, not the item.",
+   "provenance": {
+    "스텝 편집기 열기": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "스텝 편집기 열기", "record": "2026-12-12-ko-KR-arrange-menus-census", "record_sha256": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4", "role": "AXMenuItem"},
+    "ステップエディタを開く": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ja-JP", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "ステップエディタを開く", "record": "2026-12-12-ja-JP-arrange-menus-census", "record_sha256": "33ef00397399a3a6f997095ad025ac677a63ed60015d96f5fd9dad029b96bed2", "role": "AXMenuItem"},
+    "Schritteditor öffnen …": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Schritteditor öffnen …", "record": "2026-12-12-de-DE-arrange-menus-census", "record_sha256": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "role": "AXMenuItem"},
+    "Abrir Editor de pasos": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "es-ES", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Abrir Editor de pasos", "record": "2026-12-12-es-ES-arrange-menus-census", "record_sha256": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "role": "AXMenuItem"},
+    "Ouvrir l’éditeur pas à pas": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "fr-FR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Ouvrir l’éditeur pas à pas", "record": "2026-12-12-fr-FR-arrange-menus-census", "record_sha256": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560", "role": "AXMenuItem"},
+    "Apri editor step": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "it-IT", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Apri editor step", "record": "2026-12-12-it-IT-arrange-menus-census", "record_sha256": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f", "role": "AXMenuItem"},
+    "Abrir Editor de Passos": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "pt-BR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Abrir Editor de Passos", "record": "2026-12-12-pt-BR-arrange-menus-census", "record_sha256": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52", "role": "AXMenuItem"},
+    "打开逐步编辑器": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-CN", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "打开逐步编辑器", "record": "2026-12-12-zh-CN-arrange-menus-census", "record_sha256": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "role": "AXMenuItem"},
+    "打開循步編輯器": {"attribute": "title", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "zh-TW", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "打開循步編輯器", "record": "2026-12-12-zh-TW-arrange-menus-census", "record_sha256": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2", "role": "AXMenuItem"}
+   },
+   "roles": ["AXMenuItem"],
+   "reads": ["title"],
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Open Step Editor"},
+   "coverage_currency": {"ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+  },
   "oscConnectAlertButton": {
    "canonical": "Connect",
    "variants": ["연결", "接続", "Verbinden", "Conectar", "Se connecter", "Connecter", "Connetti", "连接", "連接"],
@@ -3268,6 +3327,14 @@
    "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:output", "ja-JP": "niblabels:ja:ships_up_to_case:output", "de-DE": "niblabels:de:ships_up_to_case:output", "es-ES": "niblabels:es:ships_up_to_case:Salida", "fr-FR": "niblabels:fr:ships_up_to_case:Sortie", "it-IT": "niblabels:it:ships_up_to_case:Uscita", "pt-BR": "niblabels:pt:ships_up_to_case:Saída"},
    "coverage_currency": {"ko-KR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
+  "pianoRollEditorTab": {
+   "canonical": "Piano Roll",
+   "variants": ["피아노 롤", "ピアノロール", "Pianorolle", "Editor de teclado", "Partition défilante", "Piano roll", "钢琴卷帘", "鋼琴捲簾"],
+   "rationale": "Tab of the editor pane, an AXRadioButton that this text describes. Read in ko on Logic 13.0 on 2026-12-23.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Piano Roll", "ko-KR": "strings:ko:ships_up_to_case:피아노 롤", "ja-JP": "strings:ja:ships_up_to_case:ピアノロール", "de-DE": "strings:de:ships_up_to_case:Pianorolle", "es-ES": "quickhelp:es:ships_up_to_case:Editor de teclado", "fr-FR": "strings:fr:ships_up_to_case:Partition défilante", "it-IT": "strings:it:ships_up_to_case:Piano Roll", "pt-BR": "strings:pt:ships_up_to_case:Piano Roll", "zh-CN": "strings:zh_CN:ships_up_to_case:钢琴卷帘", "zh-TW": "strings:zh_TW:ships_up_to_case:鋼琴捲簾"}
+  },
   "playheadPositionFieldLabel": {
    "canonical": "position",
    "variants": ["playhead position", "재생헤드 위치", "再生ヘッドの位置", "Position der Abspielposition", "Posición del cursor de reproducción", "Position de la tête de lecture", "Posizione testina di riproduzione", "Posição do Cursor de Reprodução", "播放头位置", "播放磁頭位置"],
@@ -3316,6 +3383,14 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+  },
+  "playheadThumb": {
+   "canonical": "Playhead thumb",
+   "variants": ["재생헤드 썸네일", "再生ヘッドのつまみ", "Symbol der Abspielposition", "Cuadro de cursor de reproducción", "Barre de défilement de la tête de lecture", "Testina di riproduzione", "Miniatura do cursor de reprodução", "播放头缩略图", "播放磁頭指標"],
+   "rationale": "AXDescription of the AXValueIndicator in the Tracks ruler; read on Logic 13.0 in Korean on ",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Playhead thumb", "ko-KR": "strings:ko:ships_up_to_case:재생헤드 썸네일", "ja-JP": "strings:ja:ships_up_to_case:再生ヘッドのつまみ", "de-DE": "strings:de:ships_up_to_case:Symbol der Abspielposition", "es-ES": "strings:es:ships_up_to_case:Cuadro de cursor de reproducción", "fr-FR": "strings:fr:ships_up_to_case:Barre de défilement de la tête de lecture", "it-IT": "strings:it:ships_up_to_case:Testina di riproduzione", "pt-BR": "strings:pt:ships_up_to_case:Miniatura do cursor de reprodução", "zh-CN": "strings:zh_CN:ships_up_to_case:播放头缩略图", "zh-TW": "strings:zh_TW:ships_up_to_case:播放磁頭指標"}
   },
   "pluginAutomationLabelExact": {
    "canonical": "Read",
@@ -4059,6 +4134,14 @@
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "ko-KR": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4", "ja-JP": "33ef00397399a3a6f997095ad025ac677a63ed60015d96f5fd9dad029b96bed2", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "es-ES": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560", "it-IT": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f", "pt-BR": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52", "zh-CN": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "zh-TW": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
+  "renameMarkerMenuItem": {
+   "canonical": "Rename Marker",
+   "variants": ["마커 이름 변경", "マーカーの名前を変更", "Marker umbenennen", "Renombrar marcador", "Renommer le marqueur", "Rinomina marcatore", "Renomear Marcador", "给标记重新命名", "重新命名標記"],
+   "rationale": "Navigate menu entry that opens the name field; pressed on Logic 13.0 in Korean on 2026-12-23. ",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Rename Marker", "ko-KR": "quickhelp:ko:ships_up_to_case:마커 이름 변경", "ja-JP": "quickhelp:ja:ships_up_to_case:マーカーの名前を変更", "de-DE": "quickhelp:de:ships_up_to_case:Marker umbenennen", "es-ES": "quickhelp:es:ships_up_to_case:Renombrar marcador", "fr-FR": "strings:fr:ships_up_to_case:Renommer le marqueur", "it-IT": "strings:it:ships_up_to_case:Rinomina marcatore", "pt-BR": "strings:pt:ships_up_to_case:Renomear Marcador", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:给标记重新命名", "zh-TW": "strings:zh_TW:ships_up_to_case:重新命名標記"}
+  },
   "renameTrackMenuItem": {
    "canonical": "Rename Track",
    "variants": ["트랙 이름 변경", "トラック名を変更", "Spur umbenennen", "Renombrar pista", "Renommer la piste", "Rinomina traccia", "Renomear Pista", "给轨道重新命名", "重新命名音軌", "이름 변경"],
@@ -4223,6 +4306,14 @@
    "coverage_derived": {"zh-CN": "niblabels:zh_CN:ships_up_to_case:保存"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-TW": "current"}
   },
+  "scoreEditorTab": {
+   "canonical": "Score",
+   "variants": ["악보", "スコア", "Notation", "Partitura", "Partition", "乐谱", "樂譜"],
+   "rationale": "Tab of the editor pane, an AXRadioButton that this text describes. Read in ko on Logic 13.0 on 2026-12-23.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Score", "ko-KR": "strings:ko:ships_up_to_case:악보", "ja-JP": "strings:ja:ships_up_to_case:スコア", "de-DE": "strings:de:ships_up_to_case:Notation", "es-ES": "strings:es:ships_up_to_case:Partitura", "fr-FR": "strings:fr:ships_up_to_case:Partition", "it-IT": "strings:it:ships_up_to_case:Partitura", "pt-BR": "strings:pt:ships_up_to_case:Partitura", "zh-CN": "strings:zh_CN:ships_up_to_case:乐谱", "zh-TW": "strings:zh_TW:ships_up_to_case:樂譜"}
+  },
   "sendLevelKnobHelpKeyword": {
    "canonical": "Send Level knob",
    "variants": ["센드 레벨 노브", "センドレベルノブ", "Send-Drehregler", "Botón “Nivel de envío”", "Potentiomètre Niveau d’envoi", "“发送电平”旋钮"],
@@ -4296,6 +4387,22 @@
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Default Preset", "ko-KR": "strings:ko:ships_up_to_case:기본 프리셋", "ja-JP": "strings:ja:ships_up_to_case:デフォルトプリセット", "de-DE": "strings:de:ships_up_to_case:Standard-Preset", "es-ES": "strings:es:ships_up_to_case:Preajuste por omisión", "fr-FR": "strings:fr:ships_up_to_case:Préréglage par défaut", "it-IT": "strings:it:ships_up_to_case:Preset di default", "pt-BR": "strings:pt:ships_up_to_case:Pré-ajuste Padrão", "zh-CN": "strings:zh_CN:ships_up_to_case:默认预置", "zh-TW": "niblabels:zh_TW:ships_up_to_case:預設組"}
   },
+  "showBrowserMenuItem": {
+   "canonical": "Show Browser",
+   "variants": ["브라우저 보기", "ブラウザを表示", "Übersicht einblenden", "Mostrar explorador", "Afficher le navigateur", "Mostra browser", "Mostrar Navegador", "显示浏览器", "顯示瀏覽器"],
+   "rationale": "View > Browser after the menu was opened once, the panel closed. Apple's own row, beside Show Mixer's.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Show Browser", "ko-KR": "strings:ko:ships_up_to_case:브라우저 보기", "ja-JP": "strings:ja:ships_up_to_case:ブラウザを表示", "de-DE": "strings:de:ships_up_to_case:Übersicht einblenden", "es-ES": "strings:es:ships_up_to_case:Mostrar explorador", "fr-FR": "strings:fr:ships_up_to_case:Afficher le navigateur", "it-IT": "strings:it:ships_up_to_case:Mostra browser", "pt-BR": "strings:pt:ships_up_to_case:Mostrar Navegador", "zh-CN": "strings:zh_CN:ships_up_to_case:显示浏览器", "zh-TW": "strings:zh_TW:ships_up_to_case:顯示瀏覽器"}
+  },
+  "showChordTrackMenuItem": {
+   "canonical": "Show Chord Track",
+   "variants": ["코드 트랙 보기", "コードトラックを表示", "Akkordspur einblenden", "Mostrar Pista de acordes", "Afficher Piste d’accords", "Mostra Traccia Accordo", "Mostrar Pista de Acordes", "显示和弦轨道", "顯示「和弦音軌」"],
+   "rationale": "Composed from Apple's `Show %@` template and the Chord Track noun. ko `코드 트랙 보기` read in the ",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "niblabels:en:composed_value:Show Chord Track", "ko-KR": "niblabels:ko:composed_value:Show Chord Track", "ja-JP": "niblabels:ja:composed_value:Show Chord Track", "de-DE": "niblabels:de:composed_value:Show Chord Track", "es-ES": "niblabels:es:composed_value:Show Chord Track", "fr-FR": "niblabels:fr:composed_value:Show Chord Track", "it-IT": "niblabels:it:composed_value:Show Chord Track", "pt-BR": "niblabels:pt:composed_value:Show Chord Track", "zh-CN": "niblabels:zh_CN:composed_value:Show Chord Track", "zh-TW": "niblabels:zh_TW:composed_value:Show Chord Track"}
+  },
   "showLibraryMenuItem": {
    "canonical": "Show Library",
    "variants": ["라이브러리 보기", "ライブラリを表示", "Bibliothek einblenden", "Mostrar Biblioteca", "Afficher Bibliothèque", "Mostra libreria", "显示资源库", "顯示「資料庫」", "라이브러리"],
@@ -4366,6 +4473,14 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+  },
+  "sideChainPopupHelp": {
+   "canonical": "Side Chain pop-up menu",
+   "variants": ["사이드 체인 팝업 메뉴", "「サイドチェーン」ポップアップメニュー", "Einblendmenü „Side Chain“", "Menú desplegable “Cadena lateral”", "Menu local Side Chain", "“侧链”弹出式菜单"],
+   "rationale": "Finds the Side Chain pop-up in a plug-in window's header by the first sentence of its help (#291 R4); it, pt and zh_TW keep the English title.",
+   "match": "contains",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "derived", "zh-TW": "unmeasured"},
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Side Chain pop-up menu", "ko-KR": "quickhelp:ko:ships_up_to_case:사이드 체인 팝업 메뉴", "ja-JP": "quickhelp:ja:ships_up_to_case:「サイドチェーン」ポップアップメニュー", "de-DE": "quickhelp:de:ships_up_to_case:Einblendmenü „Side Chain“", "es-ES": "quickhelp:es:ships_up_to_case:Menú desplegable “Cadena lateral”", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:“侧链”弹出式菜单"}
   },
   "sliderPanHint": {
    "canonical": "pan",
@@ -4740,6 +4855,14 @@
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "measured", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Logic Pro", "ko-KR": "strings:ko:ships_up_to_case:Logic Pro", "ja-JP": "strings:ja:ships_up_to_case:Logic Pro", "es-ES": "strings:es:ships_up_to_case:Logic Pro", "fr-FR": "strings:fr:ships_up_to_case:Logic Pro", "it-IT": "strings:it:ships_up_to_case:Logic Pro", "pt-BR": "strings:pt:ships_up_to_case:Logic Pro", "zh-CN": "strings:zh_CN:ships_up_to_case:Logic Pro", "zh-TW": "strings:zh_TW:ships_up_to_case:Logic Pro"},
    "coverage_currency": {"de-DE": "superseded"}
+  },
+  "stepEditorWindowTitle": {
+   "canonical": "Step Editor",
+   "variants": ["스텝 편집기", "ステップエディタ", "Schritteditor", "Editor de pasos", "Éditeur pas à pas", "Editor degli step", "Editor de Passos", "逐步编辑器", "循步編輯器"],
+   "rationale": "Last part of the Step Editor window's title, '<project> - <region> - Step Editor'. Read in ko on Logic 13.0 on 2026-12-23.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Step Editor", "ko-KR": "quickhelp:ko:ships_up_to_case:스텝 편집기", "ja-JP": "quickhelp:ja:ships_up_to_case:ステップエディタ", "de-DE": "quickhelp:de:ships_up_to_case:Step Editor", "es-ES": "quickhelp:es:ships_up_to_case:Editor de pasos", "fr-FR": "strings:fr:ships_up_to_case:Éditeur pas à pas", "it-IT": "strings:it:ships_up_to_case:Editor degli step", "pt-BR": "strings:pt:ships_up_to_case:Editor de Passos", "zh-CN": "strings:zh_CN:ships_up_to_case:逐步编辑器", "zh-TW": "strings:zh_TW:ships_up_to_case:循步編輯器"}
   },
   "stepInputKeyboardWindowTitle": {
    "canonical": "Step Input Keyboard",
@@ -5392,6 +5515,30 @@
    "coverage_logic_build": {"ko-KR": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-CN": "7801", "zh-TW": "7801"},
    "coverage_record_sha256": {"ko-KR": "b8474817b9023effd29453bbbc7f174d39e1f7a3c6ba7d2dff3a0421fd4cb396", "ja-JP": "833cd59e80ce161e7da14423aa1c6bc3472b84e43650549a9940c078bc930c49", "de-DE": "8ca4b9289c66ce589b9ffa85a023e92ba0907d5bacf668f2e085fda869c42ed7", "es-ES": "3a6cd94b642e798dd44235279199b5ac390dd69f4d4c45c9f42e4db4624cc92d", "fr-FR": "7977c879bbc0272b05557a8d0b05280e756023cf2e0a1122daec2d169972c416", "it-IT": "d1ffead0b4c3cbd41137389d36e25500b220287f802b54d65b4541a0e90c39b5", "pt-BR": "3228fa2a3d4014f64b03665d77774e38fd5d90fa2cb6eb57dc87758549434a42", "zh-CN": "299625a4817e98ae0871a24bb2951f4cb351dc983b5b1fe4b8350c8bf65ce09b", "zh-TW": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+  },
+  "tracksAutomationButtonHelp": {
+   "canonical": "Show/Hide Automation",
+   "variants": ["오토메이션 보기/가리기", "オートメーションを表示/非表示", "Automation ein-/ausblenden", "Mostrar/ocultar automatización", "Afficher/Masquer l’automation", "Mostra/nascondi automazione", "Mostrar/Ocultar Automação", "显示/隐藏自动化", "顯示/隱藏自動混音"],
+   "rationale": "Start of the help tag of the automation button in the Tracks area's toolbar, an AXCheckBox without title, description or identifier; its shortcut follows. Read in ko on Logic 13.0 on 2026-12-23.",
+   "match": "prefix",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Show/Hide Automation", "ko-KR": "strings:ko:ships_up_to_case:오토메이션 보기/가리기", "ja-JP": "strings:ja:ships_up_to_case:オートメーションを表示/非表示", "de-DE": "strings:de:ships_up_to_case:Automation ein-/ausblenden", "es-ES": "strings:es:ships_up_to_case:Mostrar/ocultar automatización", "fr-FR": "strings:fr:ships_up_to_case:Afficher/Masquer l’automation", "it-IT": "strings:it:ships_up_to_case:Mostra/nascondi automazione", "pt-BR": "strings:pt:ships_up_to_case:Mostrar/Ocultar Automação", "zh-CN": "strings:zh_CN:ships_up_to_case:显示/隐藏自动化", "zh-TW": "strings:zh_TW:ships_up_to_case:顯示/隱藏自動混音"}
+  },
+  "tracksFunctionsControl": {
+   "canonical": "Functions",
+   "variants": ["기능", "機能", "Funkt.", "Funciones", "Fonct.", "Funzioni", "Funções", "功能"],
+   "rationale": "The Tracks area's local Functions menu, an AXMenuButton that this text describes. Read in ko on Logic 13.0 on 2026-12-23.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Functions", "ko-KR": "strings:ko:ships_up_to_case:기능", "ja-JP": "strings:ja:ships_up_to_case:機能", "de-DE": "strings:de:ships_up_to_case:Funkt.", "es-ES": "strings:es:ships_up_to_case:Funciones", "fr-FR": "strings:fr:ships_up_to_case:Fonct.", "it-IT": "strings:it:ships_up_to_case:Funzioni", "pt-BR": "strings:pt:ships_up_to_case:Funções", "zh-CN": "strings:zh_CN:ships_up_to_case:功能", "zh-TW": "strings:zh_TW:ships_up_to_case:功能"}
+  },
+  "tracksFunctionsControlFullName": {
+   "canonical": "Functions",
+   "variants": ["기능", "機能", "Funktionen", "Funciones", "Fonctions", "Funzioni", "Funções", "功能"],
+   "rationale": "The unabbreviated name of the Tracks area's local Functions menu; only German and French shorten it.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Functions", "ko-KR": "strings:ko:ships_up_to_case:기능", "ja-JP": "strings:ja:ships_up_to_case:機能", "de-DE": "strings:de:ships_up_to_case:Funktionen", "es-ES": "strings:es:ships_up_to_case:Funciones", "fr-FR": "strings:fr:ships_up_to_case:Fonctions", "it-IT": "strings:it:ships_up_to_case:Funzioni", "pt-BR": "strings:pt:ships_up_to_case:Funções", "zh-CN": "strings:zh_CN:ships_up_to_case:功能", "zh-TW": "strings:zh_TW:ships_up_to_case:功能"}
   },
   "transportAutopunchControl": {
    "canonical": "Autopunch",

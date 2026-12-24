@@ -64,16 +64,6 @@ private let korean = layout("com.apple.inputmethod.Korean.2SetKorean", koreanTab
     #expect(keypadOnly.keyCode(for: "9") == .refused(character: "9", layoutID: "x"))
 }
 
-@Test func fieldNumbersUseNoSeparatorWhenIntegralAndTheLocaleSeparatorOtherwise() {
-    #expect(FieldNumber.text(97, decimalSeparator: ",") == "97")
-    #expect(FieldNumber.text(97.0, decimalSeparator: ".") == "97")
-    #expect(FieldNumber.text(97.5, decimalSeparator: ",") == "97,5")
-    #expect(FieldNumber.text(97.5, decimalSeparator: ".") == "97.5")
-    #expect(FieldNumber.text(120.25, decimalSeparator: ",") == "120,25")
-    #expect(FieldNumber.text(97.5, decimalSeparator: Locale(identifier: "fr_FR").decimalSeparator!) == "97,5")
-    #expect(FieldNumber.text(97.5, decimalSeparator: Locale(identifier: "en_US").decimalSeparator!) == "97.5")
-}
-
 @Test func keyCommandUnderAZERTYRefusesACharacterTheLayoutCannotType() {
     let source = KeyCommandInputSource(
         currentInputSource: { .init(id: "com.apple.keylayout.French", isASCIICapable: true) },
@@ -92,18 +82,4 @@ private let korean = layout("com.apple.inputmethod.Korean.2SetKorean", koreanTab
     }
     #expect(refusal.failure == "layout_cannot_type:9")
     #expect(posted == 1)
-}
-
-@Test func typedTempoGoesOutAsUnicodeNotKeyCodes() {
-    final class Box: @unchecked Sendable { var keys: [CGKeyCode] = []; var units: [UniChar] = [] }
-    let box = Box()
-    let runtime = AXMouseHelper.Runtime(
-        postMouseEvent: { _, _, _ in true },
-        postKeyEvent: { box.keys.append($0); return true },
-        postUnicodeScalar: { box.units.append($0); return true },
-        sleepMicros: { _ in }
-    )
-    AXMouseHelper.typeNumericString(FieldNumber.text(97, decimalSeparator: ","), runtime: runtime)
-    #expect(box.units == Array("97".utf16))
-    #expect(box.keys.isEmpty)
 }

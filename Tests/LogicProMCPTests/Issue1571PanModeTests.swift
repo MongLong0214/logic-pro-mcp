@@ -203,7 +203,7 @@ struct Issue1571PanModeTests {
         #expect(stereo.contains("\"spread_reason\":\"spread_not_exposed_by_accessibility\""))
         let balance = String(decoding: try JSONEncoder().encode(PanModeObservation(state: .observed, mode: "pan_balance")), as: UTF8.self)
         #expect(!balance.contains("spread"))
-        var strip = ChannelStripState(trackIndex: 0, volume: 0, pan: 0)
+        var strip = ChannelStripState(trackIndex: 0, levelDB: "0.0", pan: 0)
         strip.panModeObservation = .init(state: .unreadable)
         let json = String(decoding: try JSONEncoder().encode(strip), as: UTF8.self)
         #expect(json.contains("\"pan_mode\":{\"state\":\"unreadable\"}"))

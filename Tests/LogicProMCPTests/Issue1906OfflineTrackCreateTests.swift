@@ -184,8 +184,7 @@ struct Issue1906OfflineTrackCreateTests {
         #expect(v176_0)
         let v177_0 = try #require(Self.reason { try d.createTrackStack(name: "S", members: ["Output 1-2"]) }?.contains("last row"))
         #expect(v177_0)
-        let v178_0 = try #require(Self.reason { try d.createTrackStack(name: "S", members: ["Audio 1"], summing: true) }?.contains("summing"))
-        #expect(v178_0)
+        #expect(Self.reason { try d.createTrackStack(name: "S", members: ["Audio 1"], summing: true) } != nil)
         #expect(Self.reason { try d.createTrackStack(name: "S", members: ["Inst 1", "Audio 2"]) } != nil)
         #expect(d == original)
     }
@@ -443,7 +442,7 @@ struct Issue1906OfflineTrackCreateTests {
         #expect(try Self.indexEntries(d)[88]?.slot == 36)
     }
 
-    @Test("add and stack refusals: no free strip, no free Sub, inside a stack, cross-parent, last row; nothing written")
+    @Test("add and stack refusals: inside a stack, cross-parent, last row; nothing written")
     func addRefusals() throws {
         // no used Audio strip free: Logic's fresh channel goes in after the last Audio strip
         var noStub = try LogicProjectData(bytes: Self.addProjectBytes(freeAudio: false))
@@ -453,10 +452,10 @@ struct Issue1906OfflineTrackCreateTests {
         #expect(added.label == "Audio \(audioBefore + 1)")
         #expect(noStub.routedChannels().filter { $0.label.hasPrefix("Audio ") }.count == audioBefore + 1)
         var noSub = try LogicProjectData(bytes: Self.addProjectBytes(freeSub: false))
-        let b = noSub
-        let v416_0 = try #require(Self.reason { try noSub.createTrackStack(name: "S", members: ["Audio 1"]) }?.contains("free Sub strip"))
-        #expect(v416_0)
-        #expect(noSub == b)
+        // no free Sub: one goes in after the highest, its count and binding with it
+        try noSub.createTrackStack(name: "S", members: ["Audio 1"])
+        #expect(try noSub.trackObject(forChannel: "Sub 2").name == "S")
+        #expect(try noSub.routedChannel("Sub 2").owner == 841)
         var d = try LogicProjectData(bytes: Self.addProjectBytes())
         let c = d
         let v420_0 = try #require(Self.reason { try d.createTrack(.audio, after: "Audio 2", name: "X") }?.contains("inside a stack"))
@@ -529,9 +528,9 @@ struct Issue1906OfflineTrackCreateTests {
     /// an instrument add the last 20 bytes of each `UCuA` the new channel owns (the fresh id
     /// `default_inst_records` writes before the slot's closing word, or at the archive's end). Every
     /// other byte must match, and the files must be the same length.
-    static func sameButMinted(_ ours: LogicProjectData, _ theirs: [UInt8], newObject id: Int, newOwner: Int? = nil) -> Bool {
+    static func sameButMinted(_ ours: LogicProjectData, _ theirs: [UInt8], newObject id: Int, newOwner: Int? = nil, minted extra: [[UInt8]] = []) -> Bool {
         guard ours.bytes.count == theirs.count else { return false }
-        var minted: [[UInt8]] = []
+        var minted = extra
         for o in ours.trackObjects() where o.objectID == id { minted.append(o.uuid) }
         for r in ours.records where r.tag == "karT" && r.payloadSize >= 40 && ours.rowObject(r) == id {
             minted.append(Array(ours.bytes[(r.payload + 24)..<(r.payload + 40)]))
@@ -605,7 +604,56 @@ struct Issue1906OfflineTrackCreateTests {
         }
     }
 
-    @Test("on a Logic 13 save with a free Sub strip, a folder stack matches logicxkit's create_stack but for minted UUIDs",
+    @Test("on a Logic 13 save, a summing stack matches logicxkit's create_summing_stack but for minted UUIDs, on a new aux and on the bus's own",
+          .enabled(if: Edit.fixture != nil && Edit.oracleSource != nil), arguments: [false, true])
+    func oracleSumming(ownAux: Bool) throws {
+        var compared = 0
+        try Issue1906OfflineTracksEditTests.eachFixture {
+            let bundle = URL(fileURLWithPath: try #require(Edit.fixture))
+            var original = try OfflineProjectEditor.load(bundle)
+            let rows = original.arrangeRows(try original.arrangeRun())
+            let stacks = Set(LogicProjectData.trackStacks(rows).map(\.objectID))
+            let members = Array(rows.dropLast().filter { r in
+                r.depth == 0 && !stacks.contains(r.objectID) && (r.label?.hasPrefix("Audio ") == true || r.label?.hasPrefix("Inst ") == true)
+            }.prefix(2))
+            try #require(members.count == 2)
+            let labels = members.compactMap(\.label)
+            if ownAux {
+                // both on the bus of an aux nothing else feeds
+                let chans = original.routedChannels(), rowOf = Dictionary(rows.map { ($0.label ?? "", $0) }, uniquingKeysWith: { a, _ in a })
+                let fed = chans.filter { a in
+                    a.inUse && a.label.hasPrefix("Aux ") && original.routing(of: a).input.hasPrefix("Bus ") && (rowOf[a.label]?.depth ?? 0) == 0
+                        && !stacks.contains(rowOf[a.label]?.objectID ?? -1) && !chans.contains { $0.inUse && $0.destination == a.input }
+                        && chans.filter { $0.inUse && $0.label.hasPrefix("Aux ") && $0.input == a.input }.count == 1
+                }
+                guard let aux = fed.first else { return }
+                for l in labels { try original.setOutput(l, to: original.routing(of: aux).input) }
+            }
+            var ours = original
+            try ours.createTrackStack(name: "Sum", members: labels, summing: true)
+            let head = try #require(ours.arrangeRows(try ours.arrangeRun()).first { r in
+                r.depth == 0 && r.label?.hasPrefix("Aux ") == true && LogicProjectData.trackStacks(ours.arrangeRows((try? ours.arrangeRun()) ?? [])).contains { $0.objectID == r.objectID && $0.members.count == 2 && !stacks.contains($0.objectID) }
+            })
+            let fedFrom = ours.routing(of: try ours.routedChannel(try #require(head.label))).input
+            let bus = try #require(ours.routedChannels().first { $0.label == fedFrom })
+            let script = """
+            import sys
+            \(Self.metaArgument)
+            from logicxkit.logic.services.arrange.stack_summing import create_summing_stack
+            d = open(sys.argv[1], 'rb').read()
+            d, report = create_summing_stack(d, name='Sum', members=[int(m) for m in sys.argv[4:]], track_count=count)
+            assert report['reused'] == \(ownAux ? "True" : "False")
+            open(sys.argv[2], 'wb').write(d)
+            """
+            let theirs = try Self.logicxkit(script, original.bytes, [bundle.path] + members.map { "\($0.objectID)" })
+            #expect(Self.sameButMinted(ours, theirs, newObject: head.objectID, minted: [bus.own]), "\(bundle.lastPathComponent)")
+            compared += 1
+        }
+        print("SUMMING own aux \(ownAux): \(compared) saves compared")
+        #expect(compared > 0)
+    }
+
+    @Test("on a Logic 13 save, with a free Sub strip or an inserted one, a folder stack matches logicxkit's create_stack but for minted UUIDs",
           .enabled(if: Edit.fixture != nil && Edit.oracleSource != nil))
     func oracleStack() throws {
         try Issue1906OfflineTracksEditTests.eachFixture {
@@ -615,11 +663,7 @@ struct Issue1906OfflineTrackCreateTests {
             let stacks = Set(LogicProjectData.trackStacks(rows).map(\.objectID))
             let member = try #require(rows.dropLast().first { $0.depth == 0 && $0.label != nil && !stacks.contains($0.objectID) })
             var ours = original
-            do {
-                try ours.createTrackStack(name: "Folder", members: [try #require(member.label)])
-            } catch Failure.outOfRange(let why) where why.contains("free Sub strip") {
-                return     // logicxkit would insert a Sub strip here; that path is not ported
-            }
+            try ours.createTrackStack(name: "Folder", members: [try #require(member.label)])
             let newID = try #require(ours.arrangeRows(try ours.arrangeRun()).first { $0.name == "Folder" }).objectID
             let script = """
             import sys

@@ -47,17 +47,6 @@ final class WriteFollowingAXReadback: @unchecked Sendable {
 
     var readback: MCUChannel.AXReadback {
         MCUChannel.AXReadback(
-            readVolume: { track in
-                guard let target = self.volumes[track] else { return nil }
-                let n = self.nextVolumeRead(track)
-                if n == 0 { return target < 0.5 ? target + 0.4 : target - 0.4 }
-                switch self.post {
-                case .target: return target
-                case .unreadable: return nil
-                case .value(let v): return v
-                }
-            },
-            readPan: { _ in nil },
             readSelectedTrack: {
                 if let sent = self.sent { return self.replaySelection(await sent()) }
                 guard let target = self.selectedTrack else { return nil }
@@ -107,26 +96,6 @@ final class WriteFollowingAXReadback: @unchecked Sendable {
     }
 }
 
-@Test func testMCUChannelExecuteSetVolume() async {
-    let transport = MockMCUTransport()
-    let cache = StateCache()
-    let channel = MCUChannel(
-        transport: transport, cache: cache,
-        axReadback: WriteFollowingAXReadback(volumes: [0: 0.7], sent: { await transport.sentBytes }).readback
-    )
-
-    let result = await channel.execute(
-        operation: "mixer.set_volume",
-        params: ["index": "0", "volume": "0.7"]
-    )
-    #expect(result.isSuccess)
-
-    // Verify PitchBend was sent
-    let sent = await transport.sentBytes
-    #expect(!sent.isEmpty)
-    #expect(sent.contains { $0.first == 0xE0 }) // PitchBend ch0 (after the #1906 Select probe)
-}
-
 /// Windows of eight distinct six-character names each, for `LCDBankSurface`'s bank model: every
 /// bank step redraws a different upper row, so the verified bank walk behind every strip-relative
 /// write (#1020) can witness each step.
@@ -152,48 +121,6 @@ private func makeBankingChannel(
     await surface.attach(channel: channel)
     await surface.seedUpperRow(rows[0])
     return (channel, surface)
-}
-
-@Test func testMCUBankingAtomic() async {
-    let (channel, surface) = await makeBankingChannel(
-        windows: 2, following: WriteFollowingAXReadback(volumes: [12: 0.5])
-    )
-
-    // Track 12 → needs banking (bank 1, strip 4)
-    let result = await channel.execute(
-        operation: "mixer.set_volume",
-        params: ["index": "12", "volume": "0.5"]
-    )
-    #expect(result.isSuccess)
-
-    // Verify banking sequence: bankRight → Select probe on strip 4 (#1906 strip binding) →
-    // fader → bankLeft (restore), then the original selection (track 5) is selected again.
-    let sent = await surface.sentBytes
-    #expect(Array(sent.prefix(7)) == [
-        MCUProtocol.encodeButton(.bankRight, on: true),
-        MCUProtocol.encodeButton(.bankRight, on: false),
-        MCUProtocol.encodeButton(.select, strip: 4, on: true),
-        MCUProtocol.encodeButton(.select, strip: 4, on: false),
-        MCUProtocol.encodeFader(track: 4, value: 0.5),
-        MCUProtocol.encodeButton(.bankLeft, on: true),
-        MCUProtocol.encodeButton(.bankLeft, on: false),
-    ])
-    #expect(sent.contains(MCUProtocol.encodeButton(.select, strip: 5, on: true)))
-}
-
-@Test func testMCUBankingQueueDuringBank() async {
-    let (channel, _) = await makeBankingChannel(
-        windows: 2, following: WriteFollowingAXReadback(volumes: [12: 0.5, 0: 0.8])
-    )
-
-    // Fire two commands that need different banks concurrently
-    async let r1 = channel.execute(operation: "mixer.set_volume", params: ["index": "12", "volume": "0.5"])
-    async let r2 = channel.execute(operation: "mixer.set_volume", params: ["index": "0", "volume": "0.8"])
-
-    let result1 = await r1
-    let result2 = await r2
-    #expect(result1.isSuccess)
-    #expect(result2.isSuccess)
 }
 
 @Test func testMCUConnectionStateTracking() async {
@@ -301,7 +228,7 @@ private func makeBankingChannel(
     ]
 
     for (operation, function) in cases {
-        let result = await channel.execute(operation: operation, params: [:])
+        let result = await channel.execute(operation: operation, params: ["state_known": "true"])
         #expect(result.isSuccess)
         let sent = await transport.sentBytes
         #expect(Array(sent.suffix(2)) == [
@@ -317,7 +244,7 @@ private func makeBankingChannel(
     ] })
 }
 
-@Test func testMCUChannelPanMasterAndStripButtonCommands() async {
+@Test func testMCUChannelStripButtonCommands() async {
     let transport = MockMCUTransport()
     // #1020: solo and arm read the track before pressing and confirm after; select reads the selected track (#1906).
     let soloPress = MCUProtocol.encodeButton(.solo, strip: 3, on: true)
@@ -326,29 +253,14 @@ private func makeBankingChannel(
         transport: transport,
         cache: StateCache(),
         axReadback: MCUChannel.AXReadback(
-            readVolume: { _ in nil },
-            readPan: { _ in nil },
             readSelectedTrack: {
                 await transport.sentBytes.contains(MCUProtocol.encodeButton(.select, strip: 5, on: true)) ? 5 : 0
             },
             readSoloed: { _ in await transport.sentBytes.contains(soloPress) },
-            readArmed: { _ in await transport.sentBytes.contains(armPress) },
-            readStripFaders: masterStripReadback(transport).readStripFaders
+            readArmed: { _ in await transport.sentBytes.contains(armPress) }
         )
     )
 
-    let panClockwise = await channel.execute(
-        operation: "mixer.set_pan",
-        params: ["index": "1", "pan": "0.5"]
-    )
-    let panCounterClockwise = await channel.execute(
-        operation: "mixer.set_pan",
-        params: ["index": "2", "pan": "-0.4"]
-    )
-    let master = await channel.execute(
-        operation: "mixer.set_master_volume",
-        params: ["volume": "0.75"]
-    )
     let solo = await channel.execute(
         operation: "track.set_solo",
         params: ["index": "3", "enabled": "1"]
@@ -365,17 +277,12 @@ private func makeBankingChannel(
         params: ["index": "5", "enabled": "false"]
     )
 
-    // #1906 WP1: no AX pan reading, so the closed V-Pot loop refuses and sends nothing.
-    #expect(!panClockwise.isSuccess)
-    #expect(!panCounterClockwise.isSuccess)
-    #expect(master.isSuccess)
     #expect(solo.isSuccess)
     #expect(arm.isSuccess)
     #expect(select.isSuccess)
 
     let sent = await transport.sentBytes
     #expect(sent == [
-        MCUProtocol.encodeFader(track: 8, value: 0.75),
         MCUProtocol.encodeButton(.solo, strip: 3, on: true),
         MCUProtocol.encodeButton(.solo, strip: 3, on: false),
         MCUProtocol.encodeButton(.recArm, strip: 4, on: true),
@@ -391,8 +298,6 @@ private func makeBankingChannel(
         transport: transport,
         cache: StateCache(),
         axReadback: MCUChannel.AXReadback(
-            readVolume: { _ in nil },
-            readPan: { _ in nil },
             readAutomationMode: { track in await transport.mode(at: track) },
             readSelectedTrack: { await transport.selectedTrackIndex() }
         )
@@ -511,11 +416,6 @@ private func decodeMCUJSON(_ s: String) -> [String: Any] {
     let transport = MockMCUTransport()
     let channel = MCUChannel(transport: transport, cache: StateCache())
     let cases: [(operation: String, params: [String: String], hintFragment: String)] = [
-        ("mixer.set_volume", ["volume": "0.5"], "'index'"),
-        ("mixer.set_volume", ["index": "0"], "'volume'"),
-        ("mixer.set_volume", ["index": "0", "volume": "1.5"], "between 0.0 and 1.0"),
-        ("mixer.set_pan", ["index": "0", "pan": "2"], "between -1.0 and 1.0"),
-        ("mixer.set_master_volume", [:], "'volume'"),
         ("track.set_solo", ["index": "3"], "'enabled'"),
         ("track.set_arm", ["enabled": "true"], "'index'"),
         ("track.set_mute", ["index": "3", "enabled": "yes"], "'enabled'"),
@@ -584,7 +484,7 @@ private func decodeMCUJSON(_ s: String) -> [String: Any] {
         "transport.play", "transport.stop", "transport.record", "transport.toggle_cycle",
         "transport.toggle_metronome"
     ] {
-        let result = await channel.execute(operation: op, params: [:])
+        let result = await channel.execute(operation: op, params: ["state_known": "true"])
         #expect(result.isSuccess, "\(op) should produce State B envelope")
         let obj = decodeMCUJSON(result.message)
         #expect((obj["success"] as? Bool)!, "\(op): envelope success:true")
@@ -620,8 +520,6 @@ private func decodeMCUJSON(_ s: String) -> [String: Any] {
         modes: [.read, .read, .read]
     )
     let readback = MCUChannel.AXReadback(
-        readVolume: { _ in nil },
-        readPan: { _ in nil },
         readAutomationMode: { track in await transport.mode(at: track) },
         readSelectedTrack: { await transport.selectedTrackIndex() }
     )
@@ -655,8 +553,6 @@ private func decodeMCUJSON(_ s: String) -> [String: Any] {
         transport: transport,
         cache: StateCache(),
         axReadback: MCUChannel.AXReadback(
-            readVolume: { _ in nil },
-            readPan: { _ in nil },
             readAutomationMode: { track in await transport.mode(at: track) },
             readSelectedTrack: { await transport.selectedTrackIndex() }
         )
@@ -685,8 +581,6 @@ private func decodeMCUJSON(_ s: String) -> [String: Any] {
         transport: transport,
         cache: StateCache(),
         axReadback: MCUChannel.AXReadback(
-            readVolume: { _ in nil },
-            readPan: { _ in nil },
             readAutomationMode: { track in await transport.mode(at: track) },
             readSelectedTrack: { await transport.selectedTrackIndex() }
         )
@@ -719,8 +613,6 @@ private func decodeMCUJSON(_ s: String) -> [String: Any] {
         transport: transport,
         cache: StateCache(),
         axReadback: MCUChannel.AXReadback(
-            readVolume: { _ in nil },
-            readPan: { _ in nil },
             readAutomationMode: { _ in
                 AXValueExtractors.extractTrackAutomationModeIfReadable(
                     from: unreadableHeader,

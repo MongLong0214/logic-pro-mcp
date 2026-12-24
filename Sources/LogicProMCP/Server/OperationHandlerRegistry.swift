@@ -25,11 +25,8 @@ struct HandlerDependencies: Sendable {
     /// #1704: the live per-row name and arm read `tracks.arm_only` decides from. `nil` =
     /// production `AXLogicProElements.liveArmInventory()`; tests inject a fixed surface.
     let liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)?
-    /// #965: the project-file reader handed to `ProjectDispatcher` commands that
-    /// read `MetaData.plist` for an expected track count (`inspect_session`,
-    /// `cleanup_apply`). `.production` asks AppleScript for the current document
-    /// path; a headless census that drives every registered operation through
-    /// this registry injects `.unavailable` so no unit test reaches Logic (#866).
+    /// The project-file reader handed to every `ProjectDispatcher` command. The server passes
+    /// the one its poller uses; without one no operation asks Logic for a path (#866).
     let projectFileReader: LogicProjectFileReader.Runtime
     /// Observation-only selected-region Event List reader. Tests inject a sealed result so the
     /// executable dispatch census never touches the live Logic UI; production leaves this nil.
@@ -58,7 +55,7 @@ struct HandlerDependencies: Sendable {
         projectLifecycleExecute: (@Sendable (String) async -> ProjectDispatcher.LifecycleExecution)? = nil,
         liveTrackNames: (@Sendable () -> [Int: String]?)? = nil,
         liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)? = nil,
-        projectFileReader: LogicProjectFileReader.Runtime = .production,
+        projectFileReader: LogicProjectFileReader.Runtime = .unavailable,
         selectedRegionEventRead: (@Sendable () throws -> SelectedRegionEventListReader.PartialRead)? = nil,
         sagaLifecycleDeadline: ContinuousClock.Instant? = nil,
         verifiedGate: VerifiedOpGate = .shared
@@ -294,6 +291,7 @@ enum OperationHandlerRegistry {
                     params: params,
                     router: dependencies.router,
                     cache: dependencies.cache,
+                    sagaJournal: dependencies.sagaJournal,
                     targetRegistry: dependencies.targetRegistry,
                     // ADR-002 F5 — production dispatch supplies the live AX
                     // track-header reader so the target_ref mutation boundary
@@ -374,7 +372,7 @@ enum OperationHandlerRegistry {
                         targetRegistry: dependencies.targetRegistry,
                         executeLifecycleScript: lifecycle,
                         dialogPresent: dependencies.dialogPresent,
-                        cleanupAuditFileReader: dependencies.projectFileReader,
+                        projectFileReader: dependencies.projectFileReader,
                         acquireSessionPopulation: { request in
                             try await dependencies.poller.acquireSessionPopulation(request: request, targetRegistry: dependencies.targetRegistry)
                         }, applySessionRepair: { request in
@@ -389,7 +387,7 @@ enum OperationHandlerRegistry {
                     cache: dependencies.cache,
                     targetRegistry: dependencies.targetRegistry,
                     dialogPresent: dependencies.dialogPresent,
-                    cleanupAuditFileReader: dependencies.projectFileReader,
+                    projectFileReader: dependencies.projectFileReader,
                     acquireSessionPopulation: { request in
                         try await dependencies.poller.acquireSessionPopulation(request: request, targetRegistry: dependencies.targetRegistry)
                     }, applySessionRepair: { request in

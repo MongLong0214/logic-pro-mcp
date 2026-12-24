@@ -148,7 +148,7 @@ class CandidateVerifierTests(unittest.TestCase):
 
     def test_tag_contract_rejects_lightweight_wrong_target_missing_duplicate_and_malformed(self):
         message = self.temp / "tag.txt"
-        valid_text = self.valid_tag_text()
+        valid_text = self.valid_tag_text() + "Qualification-summary-sha256: " + "f" * 64 + "\n"
         message.write_text(valid_text, encoding="utf-8")
         valid = ["tag", "--message-file", message, "--version", VERSION,
                  "--object-type", "tag", "--peeled-sha", SOURCE,
@@ -157,10 +157,10 @@ class CandidateVerifierTests(unittest.TestCase):
                  "--expected-artifact-id", str(ARTIFACT_ID),
                  "--expected-artifact-digest", ARTIFACT_DIGEST,
                  "--expected-source-sha", SOURCE,
-                 "--expected-manifest-sha256", "b" * 64]
+                 "--expected-manifest-sha256", "b" * 64, "--expected-summary-sha256", "f" * 64]
         self.assertEqual(self.invoke(*valid).returncode, 0)
         cases = [
-            ("object", "commit"), ("peeled", "c" * 40),
+            ("text", self.valid_tag_text()), ("object", "commit"), ("peeled", "c" * 40),
             ("text", valid_text.replace(f"Candidate-run-id: {RUN_ID}\n", "")),
             ("text", valid_text + f"\nCandidate-run-id: {RUN_ID}\n"),
             ("text", valid_text.replace(f"Candidate-run-attempt: {ATTEMPT}",
@@ -186,6 +186,7 @@ class CandidateVerifierTests(unittest.TestCase):
             ("--expected-artifact-digest", "sha256:" + "e" * 64),
             ("--expected-source-sha", "e" * 40),
             ("--expected-manifest-sha256", "e" * 64),
+            ("--expected-summary-sha256", "e" * 64),
         ]:
             with self.subTest(option=option):
                 args = list(valid)
@@ -275,11 +276,11 @@ class CandidateVerifierTests(unittest.TestCase):
         (root / "release-artifacts.sha256").write_text(
             "".join(f"{sha256(root / name)}  {name}\n" for name in outer), encoding="utf-8")
 
-    def public_args(self, root):
+    def public_args(self, root, extra=""):
         manifest = root / "release-artifacts.sha256"
         raw = (f"object {SOURCE}\ntype commit\ntag {VERSION}\n"
                "tagger Release <release@example.org> 1700000000 +0000\n\n"
-               + self.valid_tag_text(sha256(manifest))).encode()
+               + self.valid_tag_text(sha256(manifest)) + extra).encode()
         manifest.unlink()
         tag = self.temp / "raw-tag"
         tag.write_bytes(raw)
@@ -460,6 +461,24 @@ class CandidateVerifierTests(unittest.TestCase):
         meta.write_text(meta.read_text().replace("adhoc", "unsigned"))
         self.refresh(root)
         self.assert_both_reject(root, "signing mode mismatch")
+
+    def test_pinned_native_summary_is_required_and_cannot_be_replaced(self):
+        root = self.make_package()
+        path = root / "QUALIFICATION-SUMMARY.json"
+        summary = dict(schema=2, binary_sha256=sha256(root / "LogicProMCP"), source_commit=SOURCE,
+                       logic_version="99.1 (1)", not_qualified_platform="Logic Pro 99.1 (1)",
+                       tests_passed={"release": ["live"], "debug": ["fault"], "host-tests": ["host"]},
+                       gate={"tracks.solo": "exercised"}, recipes=None, not_qualified=[], exercised=["tracks.solo"])
+        path.write_text(json.dumps(summary))
+        args = self.public_args(root, f"Qualification-summary-sha256: {sha256(path)}\n")
+        result = self.invoke(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        path.write_text(json.dumps({**summary, "exercised": ["tracks.mute"]}))
+        self.assert_rejected(args, "differs from pinned tag")
+        path.unlink()
+        self.assert_rejected(args, "inventory")
+        path.symlink_to(root / "LogicProMCP")
+        self.assert_rejected(args, "regular file")
 
     def test_public_downloads_use_an_independent_tag_pin(self):
         root = self.make_package()

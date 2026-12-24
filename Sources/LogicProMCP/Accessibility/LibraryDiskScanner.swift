@@ -46,7 +46,7 @@ enum LibraryDiskScanner {
     /// Bass.patch" (matching the Library Panel display).
     static let patchSuffix = ".patch"
 
-    /// Depth cap mirrors `LibraryAccessor.enumerateTree` (12). Prevents
+    /// Depth cap (12). Prevents
     /// runaway recursion on pathological symlink loops that slipped past
     /// the resolved-path visited set.
     static let maxDepth = 12

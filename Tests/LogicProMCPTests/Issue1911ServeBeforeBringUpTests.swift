@@ -79,7 +79,7 @@ struct Issue1911ServeBeforeBringUpTests {
                                          onPeerGone: { _ in }, responseLedger: ResponseLedger())
             }
         )
-        let server = LogicProServer(runtimeOverrides: overrides, startupReadinessTimeout: 0.5)
+        let server = LogicProServer(runtimeOverrides: overrides, pollerRuntime: .fastTest, startupReadinessTimeout: 0.5)
         let finished = Flag()
         let running = Task {
             defer { finished.set() }
@@ -196,7 +196,7 @@ struct Issue1911BringUpOffPoolTests {
                                          onPeerGone: { _ in }, responseLedger: ResponseLedger())
             }
         )
-        let server = LogicProServer(runtimeOverrides: overrides, startupReadinessTimeout: 0.5)
+        let server = LogicProServer(runtimeOverrides: overrides, pollerRuntime: .fastTest, startupReadinessTimeout: 0.5)
         let running = Task { try await server.start() }
         defer { running.cancel() }
 

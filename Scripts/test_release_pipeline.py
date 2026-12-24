@@ -6,6 +6,7 @@ every call), `git` is real, and the Logic-facing steps (`prepare_logic`, `run_na
 no test here drives Logic Pro, GitHub or the network.
 """
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -131,6 +132,74 @@ PIN = '    #expect(publishedVersion == "1.3.0")\n'
 
 def complete(c, formula, server, readme, pin=PIN):
     return P.metadata_complete(c, formula, server, readme, pin)
+
+
+class QualificationSummaryAttachTests(unittest.TestCase):
+    def test_a_release_without_the_summary_of_its_qualification_is_refused(self):
+        with self.assertRaises(P.Stop) as caught:
+            P.attach_qualification_summary(P.Ctx("v9.9.9", False, root=Path(tempfile.mkdtemp())))
+        self.assertIn("no qualification summary", caught.exception.detail)
+
+    def test_attachment_refuses_replacement_and_never_clobbers(self):
+        with tempfile.TemporaryDirectory() as root:
+            c = ctx(root=Path(root))
+            path = c.root / ".build/qualification-summary/v1.3.0.json"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"replacement")
+            data = json.dumps(dict(schema=2, source_commit="a"*40, binary_sha256=hashlib.sha256(b"binary").hexdigest(),
+                                   logic_version="13", not_qualified_platform="Logic Pro 13",
+                                   tests_passed={"release": ["live"], "debug": ["fault"], "host-tests": ["host"]},
+                                   gate={"tracks.mute": "exercised"}, recipes=None, not_qualified=[],
+                                   exercised=["tracks.mute"])).encode()
+            verifier = P.script_module("release-verify-candidate.py")
+            binding = dict(summary_sha256=hashlib.sha256(data).hexdigest(), source_sha="a"*40)
+            uploaded = []
+
+            def fake_gh(args):
+                if args[1] == "download":
+                    (Path(args[args.index("--dir") + 1]) / "LogicProMCP").write_bytes(b"binary")
+                else:
+                    self.assertNotIn("--clobber", args)
+                    uploaded.append(Path(args[-1]).read_bytes())
+
+            assets = []
+            tag = ("b"*40, "a"*40)
+            with mock.patch.object(P, "gh", fake_gh), mock.patch.object(P, "git", return_value=cp()), \
+                    mock.patch.object(P, "release_of", return_value={"assets": assets}), \
+                    mock.patch.object(verifier, "parse_tag", return_value=binding):
+                with self.assertRaises(P.Stop):
+                    P.attach_qualification_summary(c, tag)
+                self.assertFalse(uploaded)
+                path.write_bytes(data)
+                P.attach_qualification_summary(c, tag)
+                assets.append({"name": verifier.SUMMARY})
+                P.attach_qualification_summary(c, tag)
+                self.assertEqual(uploaded, [data])
+
+    def test_published_check_downloads_again_without_gh_or_a_local_summary(self):
+        tag = ("a" * 40, "b" * 40)
+        calls = []
+
+        def fake_run(args):
+            calls.append(args)
+            if args[0] == "curl":
+                path = Path(args[args.index("-o") + 1])
+                self.assertFalse(path.exists())
+                self.assertTrue(args[-1].endswith("/v1.3.0/" + path.name))
+                path.write_bytes(b"public")
+            else:
+                self.assertIn("public", args)
+                self.assertIn(tag[0], args)
+                directory = Path(args[args.index("--directory") + 1])
+                self.assertEqual((directory / "QUALIFICATION-SUMMARY.json").read_bytes(), b"public")
+                raise P.Stop("failed", "replacement")
+
+        with mock.patch.object(P, "remote_tag", return_value=tag), mock.patch.object(P, "git", return_value=cp(0)), \
+                mock.patch.object(P, "run", fake_run), self.assertRaises(P.Stop) as caught:
+            P.verify_public_qualification(ctx(), tag)
+        self.assertEqual(caught.exception.detail, "replacement")
+        self.assertEqual(len(calls), 8)
+
 
 
 class CutTests(unittest.TestCase):
@@ -502,8 +571,12 @@ esac
         (tmp / "work/Scripts/release.sh").write_text((SCRIPTS / "release.sh").read_text())
         (tmp / "work/Scripts/release-verify-candidate.py").write_text(self.STUB_VERIFIER)
         (tmp / "work/Scripts/release-qualify.sh").write_text(f'#!/bin/sh\ntouch "{tmp}/qualified"\nexit {qualifier_exit}\n')
+        (tmp / "work/Scripts/qualification_summary.py").write_text(
+            "import hashlib, sys\nassert '--results' in sys.argv\n"
+            "if sys.argv[1] == 'build':\n    open(sys.argv[sys.argv.index('--out') + 1], 'w').write('{}')\n"
+            "else:\n    print(hashlib.sha256(b'{}').hexdigest())\n")
         (tmp / "work/Package.resolved").write_text("{}")
-        (tmp / "work/.gitignore").write_text(".release-hold\n")
+        (tmp / "work/.gitignore").write_text(".release-hold\n.build/\n")
         (tmp / "bin").mkdir()
         (tmp / "bin/gh").write_text(self.STUB_GH)
         (tmp / "bin/gh").chmod(0o755)
@@ -541,7 +614,9 @@ esac
         done = self.release(tmp)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.tags(tmp), ["v1.0.0"])
-        self.assertIn("Native-qualified:", git("for-each-ref", "--format=%(contents)", "refs/tags/v1.0.0").stdout)
+        message = git("for-each-ref", "--format=%(contents)", "refs/tags/v1.0.0").stdout
+        self.assertIn("Native-qualified:", message)
+        self.assertIn("Qualification-summary-sha256: " + hashlib.sha256(b"{}").hexdigest(), message)
 
     def test_a_hold_stops_after_qualification_and_before_the_tag(self):
         tmp, git = self.sandbox(qualifier_exit=0)

@@ -7,185 +7,6 @@ import Testing
 
 @Suite("ADR-001 qualification runner", .serialized)
 struct QualificationRunnerTests {
-    @Test(arguments: [OperationID.transportFastForward, .transportRewind])
-    func registeredOffBoundaryStepRetainsActualStagingAndRestoresOriginalPosition(operation: OperationID) throws {
-        let fixture = try SlowHandshakeFixture(playheadStep: operation)
-        defer { fixture.remove() }
-        let spec = try #require(OperationRegistry.specs.first { $0.id == operation })
-        let result = try QualificationTransport(uiObserver: unchangedUIForTests, handshakeTimeout: 2, requestTimeout: 2, shutdownGrace: 2)
-            .drive(.init(executableURL: fixture.executableURL,
-                environment: ["HANDSHAKE_DELAY": "0"], expectedOperationCount: 0, operations: [spec]))
-        #expect(result.operationResults[operation.rawValue]?.status == .passed)
-        let record = try #require(result.mutationRestoreRecords.first)
-        #expect(record.verifiedCycleShape)
-        let encoded = try #require(sharedJSONObject(String(decoding: try JSONEncoder().encode(record), as: UTF8.self)))
-        let stage = try #require(encoded["staging_mutation"] as? String)
-        let stageBody = try #require(sharedJSONObject(stage))
-        #expect(stageBody["state"] as? String == "A")
-        let verified = try #require(stageBody["verified"] as? Bool)
-        #expect(verified)
-        let stageRead = try #require(encoded["staging_readback"] as? String)
-        let expectedAfter = operation == .transportFastForward ? "10.1.1.1" : "8.1.1.1"
-        for (raw, expected) in [(record.preState, "9.3.2.120"), (stageRead, "9.1.1.1"),
-                                (record.readback, expectedAfter), (record.restoreReadback, "9.3.2.120")] {
-            let envelope = try #require(sharedJSONObject(raw))
-            let data = try #require(envelope["data"] as? [String: Any])
-            let state = try #require(data["state"] as? [String: Any])
-            let readback = try #require(state["positionReadback"] as? [String: Any])
-            #expect(readback["value"] as? String == expected)
-            #expect(readback["observedComponents"] as? [String] == ["bar", "beat", "subdivision", "tick"])
-        }
-        let effects = result.wireFrames.filter { $0.direction == .request &&
-            ["phase_b.stage", "phase_b.mutation", "phase_b.restore", "phase_b.cleanup"].contains($0.operationID) }
-        #expect(effects.map(\.operationID) == ["phase_b.stage", "phase_b.mutation", "phase_b.restore"])
-        #expect(try String(contentsOf: fixture.directory.appendingPathComponent("step-position"), encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines) == "9.3.2.120")
-    }
-
-    @Test func stagedStepTimeoutCannotRenewCleanupFromAnUnchangedPosition() throws {
-        let fixture = try SlowHandshakeFixture(playheadStep: .transportFastForward, playheadFault: "stage_lost_step_reply")
-        defer { fixture.remove() }
-        let spec = try #require(OperationRegistry.specs.first { $0.id == .transportFastForward })
-        let result = try QualificationTransport(uiObserver: unchangedUIForTests, handshakeTimeout: 2, requestTimeout: 2, shutdownGrace: 2)
-            .drive(.init(executableURL: fixture.executableURL,
-                environment: ["HANDSHAKE_DELAY": "0"], expectedOperationCount: 0, operations: [spec]))
-        #expect(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent("step-fault-consumed").path))
-        #expect(result.operationResults[spec.id.rawValue]?.status == .notQualified)
-        #expect(result.mutationRestoreRecords.isEmpty)
-        let effects = result.wireFrames.filter { $0.direction == .request &&
-            ["phase_b.stage", "phase_b.mutation", "phase_b.restore", "phase_b.cleanup"].contains($0.operationID) }
-        #expect(effects.map(\.operationID) == ["phase_b.stage", "phase_b.mutation"])
-        #expect(try String(contentsOf: fixture.directory.appendingPathComponent("step-position"), encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines) == "9.1.1.1")
-    }
-
-    @Test func explicitNoWriteStepCannotClaimOrRestoreACoincidentForeignLanding() throws {
-        let fixture = try SlowHandshakeFixture(
-            playheadStep: .transportFastForward,
-            playheadFault: "step_noop_race"
-        )
-        defer { fixture.remove() }
-        let spec = try #require(OperationRegistry.specs.first { $0.id == .transportFastForward })
-        let result = try QualificationTransport(uiObserver: unchangedUIForTests, handshakeTimeout: 2, requestTimeout: 2, shutdownGrace: 2)
-            .drive(.init(executableURL: fixture.executableURL,
-                environment: ["HANDSHAKE_DELAY": "0"], expectedOperationCount: 0, operations: [spec]))
-        #expect(FileManager.default.fileExists(
-            atPath: fixture.directory.appendingPathComponent("step-fault-consumed").path))
-        #expect(result.operationResults[spec.id.rawValue]?.status == .notQualified)
-        #expect(result.mutationRestoreRecords.isEmpty)
-        let effects = result.wireFrames.filter { $0.direction == .request &&
-            ["phase_b.stage", "phase_b.mutation", "phase_b.restore", "phase_b.cleanup"].contains($0.operationID) }
-        #expect(effects.map(\.operationID) == ["phase_b.stage", "phase_b.mutation"])
-        #expect(try String(contentsOf: fixture.directory.appendingPathComponent("step-position"), encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines) == "10.1.1.1")
-    }
-
-    @Test(arguments: [OperationID.transportFastForward, .transportRewind])
-    func explicitNoWriteStepRestoresItsStillOwnedStagedBoundary(operation: OperationID) throws {
-        let fixture = try SlowHandshakeFixture(
-            playheadStep: operation,
-            playheadFault: "step_noop_boundary"
-        )
-        defer { fixture.remove() }
-        let spec = try #require(OperationRegistry.specs.first { $0.id == operation })
-        let result = try QualificationTransport(uiObserver: unchangedUIForTests, handshakeTimeout: 2, requestTimeout: 2, shutdownGrace: 2)
-            .drive(.init(executableURL: fixture.executableURL,
-                environment: ["HANDSHAKE_DELAY": "0"], expectedOperationCount: 0, operations: [spec]))
-        #expect(FileManager.default.fileExists(
-            atPath: fixture.directory.appendingPathComponent("step-fault-consumed").path))
-        #expect(result.operationResults[spec.id.rawValue]?.status == .notQualified)
-        #expect(result.mutationRestoreRecords.isEmpty)
-        let effects = result.wireFrames.filter { $0.direction == .request &&
-            ["phase_b.stage", "phase_b.mutation", "phase_b.restore", "phase_b.cleanup"].contains($0.operationID) }
-        #expect(effects.map(\.operationID) == ["phase_b.stage", "phase_b.mutation", "phase_b.cleanup"])
-        #expect(try String(contentsOf: fixture.directory.appendingPathComponent("step-position"), encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines) == "9.3.2.120")
-    }
-
-    @Test func cgEventGotoProofWithoutWriteAttemptedCanStageAndRestore() throws {
-        let fixture = try SlowHandshakeFixture(
-            playheadStep: .transportFastForward,
-            playheadFault: "cgevent_goto_reply"
-        )
-        defer { fixture.remove() }
-        let spec = try #require(OperationRegistry.specs.first { $0.id == .transportFastForward })
-        let result = try QualificationTransport(uiObserver: unchangedUIForTests, handshakeTimeout: 2, requestTimeout: 2, shutdownGrace: 2)
-            .drive(.init(executableURL: fixture.executableURL,
-                environment: ["HANDSHAKE_DELAY": "0"], expectedOperationCount: 0, operations: [spec]))
-        #expect(result.operationResults[spec.id.rawValue]?.status == .passed)
-        #expect(try #require(result.mutationRestoreRecords.first).verifiedCycleShape)
-        let effects = result.wireFrames.filter { $0.direction == .request &&
-            ["phase_b.stage", "phase_b.mutation", "phase_b.restore", "phase_b.cleanup"].contains($0.operationID) }
-        #expect(effects.map(\.operationID) == ["phase_b.stage", "phase_b.mutation", "phase_b.restore"])
-        #expect(try String(contentsOf: fixture.directory.appendingPathComponent("step-position"), encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines) == "9.3.2.120")
-    }
-
-    @Test(arguments: [OperationID.transportFastForward, .transportRewind])
-    func playheadStepRefusesAnObservedNonBoundaryPositionBeforeAnyWrite(operation: OperationID) throws {
-        // Staging now supports ordinary off-boundary positions, but never invents an adjacent
-        // bar outside the existing parser's range (nor clamps a rewind to a special bar).
-        let origin = operation == .transportFastForward ? "43201.3.2.120" : "1.3.2.120"
-        let fixture = try SlowHandshakeFixture(playheadStep: operation, playheadOrigin: origin)
-        defer { fixture.remove() }
-        let spec = try #require(OperationRegistry.specs.first { $0.id == operation })
-        let result = try QualificationTransport(uiObserver: unchangedUIForTests, handshakeTimeout: 2, requestTimeout: 2, shutdownGrace: 2)
-            .drive(.init(executableURL: fixture.executableURL,
-                environment: ["HANDSHAKE_DELAY": "0"], expectedOperationCount: 0, operations: [spec]))
-        #expect(result.operationResults[operation.rawValue]?.status == .notQualified)
-        #expect(result.mutationRestoreRecords.isEmpty)
-        let effects = result.wireFrames.filter { $0.direction == .request &&
-            ["phase_b.stage", "phase_b.mutation", "phase_b.restore", "phase_b.cleanup"].contains($0.operationID) }
-        #expect(effects.isEmpty)
-        #expect(try String(contentsOf: fixture.directory.appendingPathComponent("step-position"), encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines) == origin)
-    }
-
-    @Test(arguments: [OperationID.transportFastForward, .transportRewind],
-          ["stage_refused", "stage_unverified", "stage_no_effect", "stage_missing_read",
-           "stage_cache_read", "stage_stale_read", "stage_project_loss", "refused_forward",
-           "stage_unknown_step", "stage_step_no_effect", "stage_foreign_position",
-           "stage_cleanup_project_loss", "stage_cleanup_position_loss", "stage_refused_restore",
-           "stage_attempted_restore_failure", "stage_noop_race", "unsafe_restore"])
-    func stagedStepKeepsCleanupConditionalOnActualOwnedEvidence(operation: OperationID, shape: String) throws {
-        let fixture = try SlowHandshakeFixture(playheadStep: operation, playheadFault: shape)
-        defer { fixture.remove() }
-        let spec = try #require(OperationRegistry.specs.first { $0.id == operation })
-        let result = try QualificationTransport(uiObserver: unchangedUIForTests, handshakeTimeout: 2, requestTimeout: 2, shutdownGrace: 2)
-            .drive(.init(executableURL: fixture.executableURL,
-                environment: ["HANDSHAKE_DELAY": "0"], expectedOperationCount: 0, operations: [spec]))
-        #expect(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent("step-fault-consumed").path))
-        #expect(result.operationResults[operation.rawValue]?.status == .notQualified)
-        #expect(result.mutationRestoreRecords.isEmpty)
-        let effects = result.wireFrames.filter { $0.direction == .request &&
-            ["phase_b.stage", "phase_b.mutation", "phase_b.restore", "phase_b.cleanup"].contains($0.operationID) }
-        let cleanupOwned = ["refused_forward", "stage_step_no_effect", "stage_refused_restore"].contains(shape)
-        let expectedPhases = shape.hasPrefix("stage_") &&
-            ["stage_refused", "stage_unverified", "stage_no_effect", "stage_missing_read",
-             "stage_cache_read", "stage_stale_read", "stage_project_loss"].contains(shape)
-            ? ["phase_b.stage"]
-            : shape == "stage_noop_race"
-                ? ["phase_b.stage"]
-            : shape == "stage_refused_restore"
-                ? ["phase_b.stage", "phase_b.mutation", "phase_b.restore", "phase_b.cleanup"]
-                : shape == "stage_attempted_restore_failure"
-                    ? ["phase_b.stage", "phase_b.mutation", "phase_b.restore"]
-                : shape == "unsafe_restore"
-                    ? ["phase_b.stage", "phase_b.mutation", "phase_b.restore"]
-                    : cleanupOwned
-                        ? ["phase_b.stage", "phase_b.mutation", "phase_b.cleanup"]
-                        : ["phase_b.stage", "phase_b.mutation"]
-        #expect(effects.map(\.operationID) == expectedPhases)
-        let residual = try String(contentsOf: fixture.directory.appendingPathComponent("step-position"), encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let attemptedRestoreResidual = operation == .transportFastForward ? "10.1.1.1" : "8.1.1.1"
-        let expectedResidual = shape == "stage_attempted_restore_failure" ? attemptedRestoreResidual
-            : cleanupOwned || ["stage_refused", "stage_no_effect", "unsafe_restore"].contains(shape)
-            ? "9.3.2.120"
-            : ["stage_foreign_position", "stage_cleanup_position_loss"].contains(shape) ? "7.2.2.99" : "9.1.1.1"
-        #expect(residual == expectedResidual)
-    }
-
     @Test func unstagedMutationRecordPreservesItsLegacyWireBytes() throws {
         let raw = #"{"mutation":"m","operation_id":"transport.fast_forward","pre_state":"p","readback":"r","restore":"s","restore_readback":"t"}"#
         let record = try JSONDecoder().decode(QualificationMutationRestoreRecord.self, from: Data(raw.utf8))
@@ -521,230 +342,6 @@ struct QualificationRunnerTests {
                 "the injected cleanup failure must leave a residual for the refusal to report")
     }
 
-    @Test(arguments: [#"{"state":"A","verified":false}"#,
-                      #"{"state":"A","verified":true,"write_attempted":false}"#,
-                      #"{"state":"A","verified":true,"unchanged":true}"#])
-    func playheadStepRecordCannotCreditAnUnverifiedOrNoWriteGotoRestore(restore: String) throws {
-        func reading(_ position: String) throws -> String {
-            let object: [String: Any] = ["source": "ax_live", "cache_age_sec": 0,
-                "data": ["state": ["isPlaying": false, "isRecording": false, "observedCycleEnabled": false,
-                    "positionReadback": ["value": position,
-                        "observedComponents": ["bar", "beat", "subdivision", "tick"]]]]]
-            return String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
-        }
-        let record = QualificationMutationRestoreRecord(operationID: OperationID.transportFastForward.rawValue,
-            preState: try reading("9.1.1.1"),
-            mutation: #"{"state":"B","success":true,"method":"cgevent","sent":true}"#,
-            readback: try reading("10.1.1.1"), restore: restore,
-            restoreReadback: try reading("9.1.1.1"))
-        #expect(!record.verifiedCycleShape)
-    }
-
-    @Test func playheadStepRecordRejectsAnExplicitNoWriteMutation() throws {
-        func reading(_ position: String) throws -> String {
-            let object: [String: Any] = ["source": "ax_live", "cache_age_sec": 0,
-                "data": ["state": ["isPlaying": false, "isRecording": false, "observedCycleEnabled": false,
-                    "positionReadback": ["value": position,
-                        "observedComponents": ["bar", "beat", "subdivision", "tick"]]]]]
-            return String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
-        }
-        let record = QualificationMutationRestoreRecord(
-            operationID: OperationID.transportFastForward.rawValue,
-            preState: try reading("9.1.1.1"),
-            mutation: #"{"state":"B","success":true,"write_attempted":false,"unchanged":true}"#,
-            readback: try reading("10.1.1.1"),
-            restore: #"{"state":"A","verified":true,"write_attempted":true}"#,
-            restoreReadback: try reading("9.1.1.1")
-        )
-        #expect(!record.verifiedCycleShape)
-    }
-
-    @Test(arguments: ["missing_write", "missing_read", "unverified_stage", "no_write_stage_reply",
-                      "unchanged_stage_reply", "cache_stage", "stale_stage", "partial_stage",
-                      "wrong_boundary", "unchanged_stage", "unsafe_restore"])
-    func stagedRecordCannotCreditMissingOrUnobservedPreconditions(shape: String) throws {
-        func reading(_ position: String, components: [String] = ["bar", "beat", "subdivision", "tick"],
-                     source: String = "ax_live", age: Int = 0) throws -> String {
-            let object: [String: Any] = ["source": source, "cache_age_sec": age,
-                "data": ["state": ["isPlaying": false, "isRecording": false, "observedCycleEnabled": false,
-                    "positionReadback": ["value": position, "observedComponents": components]]]]
-            return String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
-        }
-        let verified = #"{"state":"A","verified":true,"write_attempted":true}"#
-        var record = QualificationMutationRestoreRecord(operationID: OperationID.transportFastForward.rawValue,
-            preState: try reading("9.3.2.120"),
-            mutation: #"{"state":"B","success":true,"method":"cgevent","sent":true}"#,
-            readback: try reading("10.1.1.1"), restore: verified, restoreReadback: try reading("9.3.2.120"),
-            stagingMutation: verified, stagingReadback: try reading("9.1.1.1"))
-        #expect(record.verifiedCycleShape)
-        switch shape {
-        case "missing_write": record.stagingMutation = nil
-        case "missing_read": record.stagingReadback = nil
-        case "unverified_stage": record.stagingMutation = #"{"state":"B","success":true,"verified":false}"#
-        case "no_write_stage_reply":
-            record.stagingMutation = #"{"state":"A","verified":true,"write_attempted":false}"#
-        case "unchanged_stage_reply":
-            record.stagingMutation = #"{"state":"A","verified":true,"unchanged":true}"#
-        case "cache_stage": record.stagingReadback = try reading("9.1.1.1", source: "cache")
-        case "stale_stage": record.stagingReadback = try reading("9.1.1.1", age: 1000)
-        case "partial_stage": record.stagingReadback = try reading("9.1", components: ["bar", "beat"])
-        case "wrong_boundary": record.stagingReadback = try reading("8.1.1.1")
-        case "unchanged_stage": record.stagingReadback = try reading("9.3.2.120")
-        default:
-            record = .init(operationID: record.operationID, preState: record.preState, mutation: record.mutation,
-                readback: record.readback, restore: #"{"state":"B","success":true,"fallback_unsafe":true}"#,
-                restoreReadback: record.restoreReadback, stagingMutation: record.stagingMutation,
-                stagingReadback: record.stagingReadback)
-        }
-        #expect(!record.verifiedCycleShape)
-    }
-
-    @Test(arguments: ["cache_pre", "stale_pre", "cache_after", "stale_after",
-                      "cache_restore", "stale_restore"])
-    func playheadStepRecordRequiresFreshEveryPositionReading(shape: String) throws {
-        func reading(_ position: String, source: String = "ax_live", age: Int = 0) throws -> String {
-            let object: [String: Any] = ["source": source, "cache_age_sec": age,
-                "data": ["state": ["isPlaying": false, "isRecording": false,
-                    "observedCycleEnabled": false,
-                    "positionReadback": ["value": position,
-                        "observedComponents": ["bar", "beat", "subdivision", "tick"]]]]]
-            return String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
-        }
-        var pre = try reading("9.3.2.120")
-        var after = try reading("10.1.1.1")
-        var restored = try reading("9.3.2.120")
-        switch shape {
-        case "cache_pre": pre = try reading("9.3.2.120", source: "cache")
-        case "stale_pre": pre = try reading("9.3.2.120", age: 1000)
-        case "cache_after": after = try reading("10.1.1.1", source: "cache")
-        case "stale_after": after = try reading("10.1.1.1", age: 1000)
-        case "cache_restore": restored = try reading("9.3.2.120", source: "cache")
-        default: restored = try reading("9.3.2.120", age: 1000)
-        }
-        let verified = #"{"state":"A","verified":true,"write_attempted":true}"#
-        let record = QualificationMutationRestoreRecord(
-            operationID: OperationID.transportFastForward.rawValue,
-            preState: pre,
-            mutation: #"{"state":"B","success":true,"method":"cgevent","sent":true}"#,
-            readback: after, restore: verified, restoreReadback: restored,
-            stagingMutation: verified, stagingReadback: try reading("9.1.1.1"))
-        #expect(!record.verifiedCycleShape)
-    }
-
-    @Test(arguments: [OperationID.transportFastForward, .transportRewind])
-    func registeredPlayheadStepRestoresItsExactObservedPosition(operation: OperationID) throws {
-        let fixture = try SlowHandshakeFixture(playheadStep: operation, playheadAtBoundary: true)
-        defer { fixture.remove() }
-        let spec = try #require(OperationRegistry.specs.first { $0.id == operation })
-        let result = try QualificationTransport(uiObserver: unchangedUIForTests, handshakeTimeout: 2, requestTimeout: 2, shutdownGrace: 2)
-            .drive(.init(executableURL: fixture.executableURL,
-                environment: ["HANDSHAKE_DELAY": "0"], expectedOperationCount: 0, operations: [spec]))
-        #expect(result.operationResults[operation.rawValue]?.status == .passed)
-        let record = try #require(result.mutationRestoreRecords.first)
-        #expect(record.verifiedCycleShape)
-        #expect(record.operationID == operation.rawValue)
-        let expectedAfter = operation == .transportFastForward ? "10.1.1.1" : "8.1.1.1"
-        for (raw, expected) in [(record.preState, "9.1.1.1"), (record.readback, expectedAfter),
-                                (record.restoreReadback, "9.1.1.1")] {
-            let envelope = try #require(sharedJSONObject(raw))
-            let data = try #require(envelope["data"] as? [String: Any])
-            let state = try #require(data["state"] as? [String: Any])
-            let readback = try #require(state["positionReadback"] as? [String: Any])
-            #expect(readback["value"] as? String == expected)
-            #expect(readback["observedComponents"] as? [String] == ["bar", "beat", "subdivision", "tick"])
-        }
-        let effects = result.wireFrames.filter { $0.direction == .request &&
-            ["phase_b.mutation", "phase_b.restore"].contains($0.operationID) }
-        #expect(effects.count == 2)
-        let restoreRequest = try #require(effects.last.flatMap { sharedJSONObject($0.payload) })
-        let params = try #require(restoreRequest["params"] as? [String: Any])
-        let arguments = try #require(params["arguments"] as? [String: Any])
-        #expect(arguments["command"] as? String == "goto_position")
-        #expect(arguments["params"] as? [String: String] == ["position": "9.1.1.1"])
-        #expect(try String(contentsOf: fixture.directory.appendingPathComponent("step-position"), encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines) == "9.1.1.1")
-    }
-
-    @Test(arguments: [OperationID.transportFastForward, .transportRewind],
-          ["partial2_pre", "partial3_pre", "missing_pre", "malformed_pre", "playing_pre", "recording_pre",
-           "unknown_stop_pre", "missing_cycle_pre", "cycle_pre", "cache_pre", "stale_pre", "unverified_pre",
-           "unknown_age_pre", "project_pre", "project_after", "project_during_after", "partial_after",
-           "stale_after", "wrong_components_after", "refused_forward", "refused_restore", "missing_restore",
-           "mismatch_restore", "unverified_restore", "unsafe_restore"])
-    func playheadStepWithholdsWritesAndCreditWhenExactObservationIsLost(operation: OperationID, shape: String) throws {
-        let fixture = try SlowHandshakeFixture(playheadStep: operation, playheadFault: shape, playheadAtBoundary: true)
-        defer { fixture.remove() }
-        let spec = try #require(OperationRegistry.specs.first { $0.id == operation })
-        let result = try QualificationTransport(uiObserver: unchangedUIForTests, handshakeTimeout: 2, requestTimeout: 2, shutdownGrace: 2)
-            .drive(.init(executableURL: fixture.executableURL,
-                environment: ["HANDSHAKE_DELAY": "0"], expectedOperationCount: 0, operations: [spec]))
-        #expect(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent("step-fault-consumed").path))
-        #expect(result.operationResults[operation.rawValue]?.status == .notQualified)
-        #expect(result.mutationRestoreRecords.isEmpty)
-        let effects = result.wireFrames.filter { $0.direction == .request &&
-            ["phase_b.mutation", "phase_b.restore", "phase_b.cleanup"].contains($0.operationID) }
-        let expectedAttempts = shape.hasSuffix("_pre") ? 0
-            : shape == "refused_restore" ? 3
-            : (["missing_restore", "mismatch_restore", "unverified_restore", "unsafe_restore"].contains(shape) ? 2 : 1)
-        #expect(effects.count == expectedAttempts, "unknown source or position cannot authorize a dependent inverse")
-        if shape == "refused_restore" {
-            #expect(effects.contains { $0.operationID == "phase_b.cleanup" })
-            #expect(try String(contentsOf: fixture.directory.appendingPathComponent("step-position"), encoding: .utf8)
-                .trimmingCharacters(in: .whitespacesAndNewlines) == "9.1.1.1")
-        } else {
-            #expect(!effects.contains { $0.operationID == "phase_b.cleanup" })
-        }
-    }
-
-    @Test func registeredAutopunchToggleRecordsAnObservedWriteAndRestoreCycle() throws {
-        let fixture = try SlowHandshakeFixture(autopunchCycle: "healthy")
-        defer { fixture.remove() }
-        let spec = try #require(OperationRegistry.specs.first { $0.id == .transportToggleAutopunch })
-        let result = try QualificationTransport(uiObserver: unchangedUIForTests, handshakeTimeout: 2, requestTimeout: 2, shutdownGrace: 2)
-            .drive(.init(executableURL: fixture.executableURL,
-                environment: ["HANDSHAKE_DELAY": "0"], expectedOperationCount: 0, operations: [spec]))
-        let observed = try #require(result.operationResults[spec.id.rawValue])
-        #expect(observed.status == .passed)
-        let record = try #require(result.mutationRestoreRecords.first)
-        #expect(record.operationID == spec.id.rawValue)
-        #expect(record.verifiedCycleShape)
-        for (reading, enabled) in [(record.preState, false), (record.readback, true), (record.restoreReadback, false)] {
-            let envelope = try #require(sharedJSONObject(reading))
-            let data = try #require(envelope["data"] as? [String: Any])
-            let state = try #require(data["state"] as? [String: Any])
-            let actual = try #require(state["isAutopunchEnabled"] as? Bool)
-            if enabled { #expect(actual) } else { #expect(!actual) }
-        }
-        let effects = result.wireFrames.filter { $0.direction == .request &&
-            ["phase_b.mutation", "phase_b.restore"].contains($0.operationID) }
-        #expect(effects.count == 2)
-        #expect(try String(contentsOf: fixture.directory.appendingPathComponent("autopunch"), encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines) == "false")
-    }
-
-    @Test(arguments: ["missing_pre", "malformed_pre", "cache_pre", "stale_pre", "unknown_age_pre",
-                      "unverified_pre", "missing_after", "cache_after", "refused_forward",
-                      "refused_restore", "mismatch_after", "mismatch_restore"])
-    func autopunchRecipeWithholdsDependentWritesAndCreditWhenEvidenceIsLost(shape: String) throws {
-        let fixture = try SlowHandshakeFixture(autopunchCycle: shape)
-        defer { fixture.remove() }
-        let spec = try #require(OperationRegistry.specs.first { $0.id == .transportToggleAutopunch })
-        let result = try QualificationTransport(uiObserver: unchangedUIForTests, handshakeTimeout: 2, requestTimeout: 2, shutdownGrace: 2)
-            .drive(.init(executableURL: fixture.executableURL,
-                environment: ["HANDSHAKE_DELAY": "0"], expectedOperationCount: 0, operations: [spec]))
-        #expect(FileManager.default.fileExists(atPath: fixture.directory.appendingPathComponent("autopunch-fault-consumed").path))
-        #expect(result.operationResults[spec.id.rawValue]?.status == .notQualified)
-        #expect(result.mutationRestoreRecords.isEmpty)
-        let effects = result.wireFrames.filter { $0.direction == .request &&
-            ["phase_b.mutation", "phase_b.restore"].contains($0.operationID) }
-        let expectedAttempts = shape.hasSuffix("_pre") ? 0 : (["refused_restore", "mismatch_restore"].contains(shape) ? 2 : 1)
-        #expect(effects.count == expectedAttempts, "unobserved state cannot authorize a dependent toggle")
-        let residual = try String(contentsOf: fixture.directory.appendingPathComponent("autopunch"), encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let expectedResidual = ["missing_after", "cache_after", "refused_restore", "mismatch_restore"].contains(shape)
-        #expect(residual == (expectedResidual ? "true" : "false"))
-    }
-
     @Test func registeredCountInToggleRecordsAnObservedWriteAndRestoreCycle() throws {
         let fixture = try SlowHandshakeFixture(countInCycle: "healthy")
         defer { fixture.remove() }
@@ -794,7 +391,7 @@ struct QualificationRunnerTests {
         #expect(residual == (expectedResidual ? "true" : "false"))
     }
 
-    @Test(arguments: [OperationID.tracksRename, .editUndo, .editRedo], ["ref_changed", "reordered"])
+    @Test(arguments: [OperationID.tracksRename], ["ref_changed", "reordered"])
     func nameRecipesDoNotRestoreThroughANewlyIndexedRow(operation: OperationID, shape: String) throws {
         let fixture = try SlowHandshakeFixture(nameRecipe: operation, nameIdentityFault: shape)
         defer { fixture.remove() }
@@ -812,7 +409,7 @@ struct QualificationRunnerTests {
 
     /// A track write acts only on the selected track, so the recipe addresses the row Logic reads
     /// as selected and not a fixed row. Here the SECOND row is selected.
-    @Test(arguments: [OperationID.tracksRename, .editUndo, .editRedo])
+    @Test(arguments: [OperationID.tracksRename])
     func nameRecipesAddressTheSelectedRowNotRowZero(operation: OperationID) throws {
         let fixture = try SlowHandshakeFixture(nameRecipe: operation, selectedRow: "second")
         defer { fixture.remove() }
@@ -832,7 +429,7 @@ struct QualificationRunnerTests {
     }
 
     /// With no selected track there is nothing a write could act on, and the recipe says so.
-    @Test(arguments: [OperationID.tracksRename, .editUndo, .editRedo])
+    @Test(arguments: [OperationID.tracksRename])
     func nameRecipesRefuseWhenNoTrackIsSelected(operation: OperationID) throws {
         let fixture = try SlowHandshakeFixture(nameRecipe: operation, selectedRow: "none")
         defer { fixture.remove() }
@@ -846,7 +443,7 @@ struct QualificationRunnerTests {
         #expect(refusal.contains("0 tracks are selected"), "\(refusal)")
     }
 
-    @Test(arguments: [OperationID.tracksRename, .editUndo, .editRedo])
+    @Test(arguments: [OperationID.tracksRename])
     func healthyNameRecipesUseExactReferencesForEveryRename(operation: OperationID) throws {
         let fixture = try SlowHandshakeFixture(nameRecipe: operation)
         defer { fixture.remove() }
@@ -874,39 +471,7 @@ struct QualificationRunnerTests {
         #expect(restored.first?["track_ref"] as? String == "held-track")
     }
 
-    @Test(
-        "history staging gives its rename the registered operation deadline",
-        arguments: [OperationID.editUndo, .editRedo]
-    )
-    func historyStageRenameUsesOperationDeadline(operation: OperationID) throws {
-        // Keep the injected delay above the generic request budget, but leave enough budget for
-        // fixture startup and precondition reads under coverage instrumentation.
-        let fixture = try SlowHandshakeFixture(nameRecipe: operation, nameStageDelay: 1.25)
-        defer { fixture.remove() }
-        let spec = try #require(OperationRegistry.specs.first { $0.id == operation })
-
-        let result = try QualificationTransport(
-            uiObserver: unchangedUIForTests,
-            handshakeTimeout: 2,
-            requestTimeout: 1,
-            shutdownGrace: 2
-        ).drive(.init(
-            executableURL: fixture.executableURL,
-            environment: ["HANDSHAKE_DELAY": "0"],
-            expectedOperationCount: 0,
-            operations: [spec]))
-
-        let observed = try #require(result.operationResults[operation.rawValue])
-        #expect(observed.status == .passed)
-        #expect(try #require(observed.mutationRestore).verifiedCycleShape)
-        let residual = try String(
-            contentsOf: fixture.directory.appendingPathComponent("track-name"),
-            encoding: .utf8
-        ).trimmingCharacters(in: .whitespacesAndNewlines)
-        #expect(residual == "Before")
-    }
-
-    @Test(arguments: [OperationID.tracksRename, .editUndo, .editRedo], ["ref_changed", "reordered"])
+    @Test(arguments: [OperationID.tracksRename], ["ref_changed", "reordered"])
     func nameRecipeIdentityLossKeepsItsExplicitUncreditedCause(operation: OperationID, shape: String) throws {
         let fixture = try SlowHandshakeFixture(nameRecipe: operation, nameIdentityFault: shape)
         defer { fixture.remove() }
@@ -940,56 +505,8 @@ struct QualificationRunnerTests {
     }
 
     @Test(
-        "history staging restores an exact-reference rename after a timeout response",
-        arguments: [OperationID.editUndo, .editRedo]
-    )
-    func historyStageTimeoutAfterWriteRestoresOriginalName(operation: OperationID) throws {
-        let fixture = try SlowHandshakeFixture(
-            nameRecipe: operation,
-            nameCleanupDelay: 1.25,
-            nameStageFailure: "timeout_after_write")
-        defer { fixture.remove() }
-        let spec = try #require(OperationRegistry.specs.first { $0.id == operation })
-        let probe = CleanupSleepProbe()
-        let marker = fixture.directory.appendingPathComponent("gate-reclaimed")
-
-        let result = try QualificationTransport(
-            uiObserver: unchangedUIForTests,
-            handshakeTimeout: 2,
-            requestTimeout: 1,
-            shutdownGrace: 2,
-            cleanupSleep: { delay in
-                probe.record(delay)
-                try? Data().write(to: marker)
-            }
-        ).drive(.init(
-            executableURL: fixture.executableURL,
-            environment: ["HANDSHAKE_DELAY": "0"],
-            expectedOperationCount: 0,
-            operations: [spec]))
-
-        let observed = try #require(result.operationResults[operation.rawValue])
-        #expect(observed.status == .notQualified)
-        #expect(observed.mutationRestore == nil)
-        let refusal = try #require(observed.mutationRestoreRefusal)
-        #expect(refusal.contains("rename refused"))
-        #expect(probe.delays == [0.25])
-        #expect(result.wireFrames.contains {
-            $0.direction == .response && $0.operationID == "phase_b.cleanup"
-        }, "cleanup must complete within the operation deadline, not merely write after a generic timeout")
-        #expect(FileManager.default.fileExists(
-            atPath: fixture.directory.appendingPathComponent("cleanup-readback").path),
-            "cleanup must return before the transport performs its exact-reference readback")
-        let residual = try String(
-            contentsOf: fixture.directory.appendingPathComponent("track-name"),
-            encoding: .utf8
-        ).trimmingCharacters(in: .whitespacesAndNewlines)
-        #expect(residual == "Before")
-    }
-
-    @Test(
         "name cleanup waits for exact abandoned-holder grace and restores the same track",
-        arguments: [OperationID.tracksRename, .editUndo, .editRedo]
+        arguments: [OperationID.tracksRename]
     )
     func nameCleanupWaitsForExactAbandonedHolderGrace(operation: OperationID) throws {
         let fixture = try SlowHandshakeFixture(
@@ -1015,11 +532,7 @@ struct QualificationRunnerTests {
             expectedOperationCount: 0,
             operations: [spec]))
 
-        if operation == .editUndo {
-            #expect(result.operationResults[operation.rawValue]?.status == .passed)
-        } else {
-            #expect(result.operationResults[operation.rawValue]?.status == .notQualified)
-        }
+        #expect(result.operationResults[operation.rawValue]?.status == .notQualified)
         #expect(probe.delays == [0.25])
         let residual = try String(
             contentsOf: fixture.directory.appendingPathComponent("track-name"),
@@ -1093,7 +606,7 @@ struct QualificationRunnerTests {
         #expect(writes.allSatisfy { $0["target_ref"] as? String == "held-track" })
         #expect(writes.allSatisfy { $0["index"] == nil })
         let field = try #require(QualificationTransport.valueRestoreReadbackField[operation])
-        #expect(writes.last?[field] as? Double == 0.4)
+        #expect(writes.last?[field].map { "\($0)" } == "0.4")
         #expect(try scalarValue(in: fixture) == 0.4)
     }
 
@@ -1119,7 +632,7 @@ struct QualificationRunnerTests {
         #expect(writes.allSatisfy { $0["target_ref"] as? String == "held-track" })
         #expect(writes.allSatisfy { $0["index"] == nil })
         let field = try #require(QualificationTransport.valueRestoreReadbackField[operation])
-        #expect(writes.last?[field] as? Double == 0.4)
+        #expect(writes.last?[field].map { "\($0)" } == "0.4")
         #expect(result.wireFrames.contains {
             $0.direction == .request && $0.operationID == "phase_b.compensate_readback"
         })
@@ -1140,7 +653,7 @@ struct QualificationRunnerTests {
         let writes = try scalarWriteArguments(in: result)
         #expect(writes.count == 2)
         #expect(writes.allSatisfy { $0["target_ref"] as? String == "held-track" && $0["index"] == nil })
-        #expect(writes.last?["volume"] as? Double == 0.4)
+        #expect(writes.last?["level_db"] as? String == "0.4")
         #expect(try scalarValue(in: fixture) == 0.4)
     }
 
@@ -1246,6 +759,7 @@ struct QualificationRunnerTests {
                             "ordinal": 3,
                             "state": "occupied_unknown_destination",
                             "level_raw": 0.5, "destination_display": "Monitor",
+                            "level_db": "-6.0", "level_description": "-6 dB",
                             "bypassed": false,
                         ],
                     ],
@@ -1624,6 +1138,7 @@ struct QualificationRunnerTests {
             ["checked_nonrouting_titles": ["Output 3-4"]],
             ["checked_nonrouting_titles": ["No Output"]],
             ["nonrouting_source": "display"], ["mode": "unknown"], ["mode_source": "display"],
+            ["level_db": 0.5], ["level_db": "-6.0", "level_description": "-∞"],
             ["independent_pan": 1], ["level_raw": true], ["level_description": 1], ["destination_display": false],
         ]
         var malformedSlots = malformedMenuFields.map { fields in complete.merging(fields) { _, new in new } }
@@ -1640,6 +1155,7 @@ struct QualificationRunnerTests {
             [checked],
             [checked, occupied],
             [occupied, ["ordinal": 2, "state": "occupied_unknown_destination"]],
+            [["ordinal": 0, "state": "observed_empty", "level_db": "-∞"]],
             [["ordinal": 0, "state": "observed_empty", "level_raw": 0.5]],
             [["ordinal": 0, "state": "unreadable", "destination_display": "Monitor"]],
             [occupied, ["ordinal": 1, "state": "observed_empty", "level_description": "low"]],
@@ -3880,7 +3396,7 @@ struct QualificationRunnerTests {
         let marked = Set(SemanticOracleTable.all
             .filter { $0.independentReadbackDeferral != nil }.map(\.operationID))
         #expect(marked == Set<OperationID>([.midiListPorts, .tracksListLibrary, .midiReadSelectedRegionEvents, .mixerGetOutputVerified, .mixerGetSendDestinationVerified,
-            .mixerGetInputBusVerified, .mixerGetSendBypassVerified, .pluginsPlanParameterChanges,
+            .mixerGetInputBusVerified, .mixerGetSendBypassVerified, .pluginsPlanParameterChanges, .pluginsGetParametersVerified,
             .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified,
             .systemDialogState, .projectOrganizePlan, .projectOfflineRead]))
         let smokeOnly = marked.subtracting([.midiListPorts, .tracksListLibrary])
@@ -4764,17 +4280,16 @@ struct QualificationRunnerTests {
         var expected = Set(QualificationTransport.trackCreateRestoreOperations)
         expected.formUnion(QualificationTransport.valueRestoreReadbackField.keys)
         expected.formUnion(QualificationTransport.booleanToggleReadbackField.keys)
-        expected.formUnion(QualificationTransport.historyRestoreDirection.keys)
         expected.formUnion(QualificationTransport.transportExpectedPlaying.keys)
         expected.formUnion(QualificationTransport.parameterlessToggleField.keys)
-        expected.formUnion(QualificationTransport.playheadStepDirections.keys)
         expected.formUnion(QualificationTransport.playheadRestoreOperations)
-        expected.formUnion(QualificationTransport.markerStagedRestoreMode.keys)
         // #1906: the close-and-reopen recipes (offline_edit).
         expected.formUnion(QualificationTransport.documentReopeningOperations)
+        // #1697: the rows of the recipe table the server can read by itself.
+        expected.formUnion(OperationRegistry.specs.map(\.id).filter { QualificationRecipes.gateRow(for: $0) != nil })
         expected.formUnion([
             .tracksRename, .tracksSelect, .tracksDelete, .transportSetTempo,
-            .navigateGotoMarker, .navigateCreateMarker, .systemExportSupportBundle,
+            .systemExportSupportBundle,
         ])
         let catalogued = Set(OperationRegistry.specs.compactMap { spec in
             QualificationTransport.mutationRestorePolicy(for: spec.id) == nil ? nil : spec.id
@@ -5854,7 +5369,8 @@ struct QualificationRunnerTests {
             // The shipped drive's display handling: Logic's default control bar shows bar and
             // beat only, and the transport, marker and bar cycles switch to Beats and give it back.
             positionDisplay: .production,
-            trackGroupFocuser: QualificationStartingState.focusTrackGroup
+            trackGroupFocuser: QualificationStartingState.focusTrackGroup,
+                regionSelector: QualificationStartingState.selectRegions
         ).drive(.init(
             executableURL: Self.releaseExecutableURL,
             environment: ProcessInfo.processInfo.environment,
@@ -6025,6 +5541,18 @@ struct QualificationRunnerTests {
         )
         #expect(phaseBPasses.allSatisfy { $0.restore?.verified == true })
         print("phase-b passes: \(phaseBPasses.map(\.operationID).sorted().joined(separator: ", "))")
+        // Export only the gate's dispositions. The caller also requires a clean process exit
+        // and a passing xUnit result before it can consume these observations.
+        if let path = ProcessInfo.processInfo.environment["LPM_GATE_RESULTS"] {
+            var rows: [String: String] = [:]
+            for evaluation in verdicts {
+                switch evaluation.verdict {
+                case .exercised: rows[evaluation.operationID] = "exercised"
+                case .notQualified(let reason): rows[evaluation.operationID] = reason.rawValue
+                }
+            }
+            try JSONEncoder().encode(rows).write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)
+        }
     }
 
     /// #399 (CEO audit P0) — INVERTED. This test used to prove the runner CAUGHT
@@ -6592,7 +6120,7 @@ struct QualificationRunnerTests {
         let marked = Set(SemanticOracleTable.all
             .filter { $0.independentReadbackDeferral != nil }.map(\.operationID))
         #expect(marked == Set<OperationID>([.midiListPorts, .tracksListLibrary, .midiReadSelectedRegionEvents, .mixerGetOutputVerified, .mixerGetSendDestinationVerified,
-            .mixerGetInputBusVerified, .mixerGetSendBypassVerified, .pluginsPlanParameterChanges,
+            .mixerGetInputBusVerified, .mixerGetSendBypassVerified, .pluginsPlanParameterChanges, .pluginsGetParametersVerified,
             .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified,
             .systemDialogState, .projectOrganizePlan, .projectOfflineRead]))
         let smokeOnly = marked.subtracting([.midiListPorts, .tracksListLibrary])
@@ -7759,12 +7287,8 @@ struct QualificationRunnerTests {
              libraryReadback: Bool = false,
              initialTransportMotion: String = "stopped", cachedTransport: Bool = false,
              nameRecipe: OperationID? = nil, nameIdentityFault: String = "none",
-             nameCleanupContention: String = "none", nameStageDelay: TimeInterval = 0,
-             nameCleanupDelay: TimeInterval = 0,
-             nameStageFailure: String = "none", selectedRow: String = "first",
-             countInCycle: String? = nil, autopunchCycle: String? = nil,
-             playheadStep: OperationID? = nil, playheadFault: String = "none", playheadAtBoundary: Bool = false,
-             playheadOrigin: String? = nil, valueCycle: OperationID? = nil,
+             nameCleanupContention: String = "none", selectedRow: String = "first",
+             countInCycle: String? = nil, valueCycle: OperationID? = nil,
              valueFault: String = "none", supportBundleCycle: Bool = false,
              supportBundleFault: String = "none",
              displayMode: String? = nil,
@@ -7806,7 +7330,7 @@ struct QualificationRunnerTests {
             """#
             if transportRefusal || transportNativePause || transportFault != "none"
                 || libraryReadback || nameRecipe != nil || countInCycle != nil
-                || autopunchCycle != nil || playheadStep != nil || valueCycle != nil || supportBundleCycle {
+                || valueCycle != nil || supportBundleCycle {
                 script = try #require(script.components(separatedBy: "# AFTER SEED").first) + #"""
                 cd "$(dirname "$0")" || exit 1
                 initial_playing=false
@@ -7828,23 +7352,11 @@ struct QualificationRunnerTests {
                 peer_selected=false
                 name_fault=none
                 name_cleanup_contention=none
-                name_stage_delay=0
-                name_cleanup_delay=0
-                name_stage_failure=none
                 rename_attempts=0
                 count_in_cycle=none
                 count_in=false
                 count_in_reads=0
                 count_in_attempts=0
-                playhead_step=none
-                step_position=9.3.2.120
-                step_origin=9.3.2.120
-                step_boundary=false
-                step_fault=none
-                step_reads=0
-                step_project_reads=0
-                step_project_ref=prj_step
-                step_restore_attempts=0
                 value_cycle=none
                 value_fault=none
                 value_reads=0
@@ -7852,7 +7364,6 @@ struct QualificationRunnerTests {
                 support_bundle_fault=none
                 scalar_value=0.4
                 printf '%s\n' "$scalar_value" > scalar-value
-                printf '%s\n' "$step_position" > step-position
                 track_name='Before'
                 printf '%s\n' "$track_name" > track-name
                 track_ref=held-track
@@ -7879,18 +7390,7 @@ struct QualificationRunnerTests {
                         fi ;;
                     esac
                     case "$request" in
-                      *'"uri":"logic://project/info"'*)
-                        step_project_reads=$((step_project_reads + 1))
-                        case "$step_fault:$step_project_reads" in
-                          project_pre:1) step_project_ref=unobserved; touch step-fault-consumed ;;
-                          project_after:3|project_during_after:4) step_project_ref=prj_foreign; touch step-fault-consumed ;;
-                          stage_project_loss:3|stage_cleanup_project_loss:7) step_project_ref=prj_foreign; touch step-fault-consumed ;;
-                        esac
-                        printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://project/info","text":"{\\"source\\":\\"ax_live\\",\\"cache_age_sec\\":0,\\"identity_source\\":\\"current_document_project_file\\",\\"identity_fetched_at\\":\\"%s\\",\\"data\\":{\\"project_ref\\":\\"%s\\",\\"filePath\\":\\"/tmp/qualification-step.logicx\\"}}"}]}}\n' "$id" "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$step_project_ref" ;;
                       *'"uri":"logic://tracks"'*)
-                        if [ "$name_cleanup_delay" != 0 ] && [ "$rename_attempts" -ge 3 ]; then
-                            touch cleanup-readback
-                        fi
                         if [ "$value_cycle" != none ]; then
                             value_reads=$((value_reads + 1))
                             if [ "$value_reads" = 2 ]; then
@@ -7901,11 +7401,11 @@ struct QualificationRunnerTests {
                                     continue ;;
                                   wrong_target_after)
                                     touch value-fault-consumed
-                                    printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://tracks","text":"{\\"source\\":\\"ax_live\\",\\"cache_age_sec\\":0,\\"readable\\":true,\\"ax_occluded\\":false,\\"data\\":[{\\"name\\":\\"Before\\",\\"track_ref\\":\\"foreign-track\\",\\"volume\\":%s,\\"pan\\":%s}]}"}]}}\n' "$id" "$scalar_value" "$scalar_value"
+                                    printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://tracks","text":"{\\"source\\":\\"ax_live\\",\\"cache_age_sec\\":0,\\"readable\\":true,\\"ax_occluded\\":false,\\"data\\":[{\\"name\\":\\"Before\\",\\"track_ref\\":\\"foreign-track\\",\\"level_db\\":\\"%s\\",\\"pan\\":%s}]}"}]}}\n' "$id" "$scalar_value" "$scalar_value"
                                     continue ;;
                                 esac
                             fi
-                            printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://tracks","text":"{\\"source\\":\\"ax_live\\",\\"cache_age_sec\\":0,\\"readable\\":true,\\"ax_occluded\\":false,\\"data\\":[{\\"name\\":\\"Before\\",\\"track_ref\\":\\"held-track\\",\\"volume\\":%s,\\"pan\\":%s}]}"}]}}\n' "$id" "$scalar_value" "$scalar_value"
+                            printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://tracks","text":"{\\"source\\":\\"ax_live\\",\\"cache_age_sec\\":0,\\"readable\\":true,\\"ax_occluded\\":false,\\"data\\":[{\\"name\\":\\"Before\\",\\"track_ref\\":\\"held-track\\",\\"level_db\\":\\"%s\\",\\"pan\\":%s}]}"}]}}\n' "$id" "$scalar_value" "$scalar_value"
                             continue
                         fi
                         if [ "$fault_pending" = true ]; then
@@ -7944,36 +7444,6 @@ struct QualificationRunnerTests {
                         fi
                         if [ "$transport_fault" = final_malformed ] && [ "$transport_reads" = 9 ]; then
                             printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://transport/state","text":"not-json"}]}}\n' "$id"
-                            continue
-                        fi
-                        if [ "$playhead_step" != none ]; then
-                            step_reads=$((step_reads + 1))
-                            step_value=$step_position
-                            step_components='[\"bar\",\"beat\",\"subdivision\",\"tick\"]'
-                            step_source=ax_live; step_age=0; step_unverified=false
-                            step_playing=false; step_recording=false; step_cycle=false
-                            case "$step_fault:$step_reads" in
-                              partial2_pre:1) step_value=9.3; step_components='[\"bar\",\"beat\"]'; touch step-fault-consumed ;;
-                              partial3_pre:1) step_value=9.3.2; step_components='[\"bar\",\"beat\",\"subdivision\"]'; touch step-fault-consumed ;;
-                              missing_pre:1|partial_after:2|missing_restore:3) step_components='[]'; touch step-fault-consumed ;;
-                              malformed_pre:1) step_value=9.bad.2.120; touch step-fault-consumed ;;
-                              playing_pre:1) step_playing=true; touch step-fault-consumed ;;
-                              recording_pre:1) step_recording=true; touch step-fault-consumed ;;
-                              unknown_stop_pre:1) step_playing=null; touch step-fault-consumed ;;
-                              missing_cycle_pre:1) step_cycle=null; touch step-fault-consumed ;;
-                              cycle_pre:1) step_cycle=true; touch step-fault-consumed ;;
-                              cache_pre:1) step_source=cache; touch step-fault-consumed ;;
-                              stale_pre:1|stale_after:2) step_age=1000; touch step-fault-consumed ;;
-                              unverified_pre:1) step_unverified=true; touch step-fault-consumed ;;
-                              unknown_age_pre:1) step_age=null; touch step-fault-consumed ;;
-                              wrong_components_after:2) step_position=${step_position%.*}.121; step_value=$step_position; touch step-fault-consumed ;;
-                              stage_missing_read:2) step_components='[]'; touch step-fault-consumed ;;
-                              stage_cache_read:2) step_source=cache; touch step-fault-consumed ;;
-                              stage_stale_read:2) step_age=1000; touch step-fault-consumed ;;
-                              stage_cleanup_position_loss:4) step_position=7.2.2.99; step_value=$step_position; touch step-fault-consumed ;;
-                            esac
-                            printf '%s\n' "$step_position" > step-position
-                            printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://transport/state","text":"{\\"source\\":\\"%s\\",\\"unverified\\":%s,\\"cache_age_sec\\":%s,\\"data\\":{\\"state\\":{\\"isPlaying\\":%s,\\"isRecording\\":%s,\\"observedCycleEnabled\\":%s,\\"position\\":\\"%s\\",\\"positionReadback\\":{\\"value\\":\\"%s\\",\\"observedComponents\\":%s}}}}"}]}}\n' "$id" "$step_source" "$step_unverified" "$step_age" "$step_playing" "$step_recording" "$step_cycle" "$step_value" "$step_value" "$step_components"
                             continue
                         fi
                         if [ "$count_in_cycle" != none ]; then
@@ -8125,181 +7595,64 @@ struct QualificationRunnerTests {
                             continue
                         fi
                         printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"state\\":\\"A\\",\\"verified\\":true,\\"write_attempted\\":true}"}]}}\n' "$id" ;;
-                      *'"command":"fast_forward"'*|*'"command":"rewind"'*)
-                        if [ "$step_fault" = stage_lost_step_reply ]; then
-                            touch step-fault-consumed
-                            continue
-                        fi
-                        case "$step_fault" in
-                          step_noop_boundary)
-                            touch step-fault-consumed
-                            printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"state\\":\\"B\\",\\"success\\":true,\\"verified\\":false,\\"reason\\":\\"readback_unavailable\\",\\"write_attempted\\":false,\\"unchanged\\":true}"}]}}\n' "$id"
-                            continue ;;
-                          step_noop_race)
-                            touch step-fault-consumed
-                            case "$request" in
-                              *'"command":"fast_forward"'*) step_position=10.1.1.1 ;;
-                              *) step_position=8.1.1.1 ;;
-                            esac
-                            printf '%s\n' "$step_position" > step-position
-                            printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"state\\":\\"B\\",\\"success\\":true,\\"verified\\":false,\\"reason\\":\\"readback_unavailable\\",\\"write_attempted\\":false,\\"unchanged\\":true}"}]}}\n' "$id"
-                            continue ;;
-                          stage_unknown_step)
-                            touch step-fault-consumed
-                            printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"B\\",\\"success\\":true,\\"fallback_unsafe\\":true}"}]}}\n' "$id"
-                            continue ;;
-                          stage_step_no_effect)
-                            touch step-fault-consumed
-                            printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"state\\":\\"B\\",\\"success\\":true,\\"method\\":\\"cgevent\\",\\"sent\\":true}"}]}}\n' "$id"
-                            continue ;;
-                          stage_foreign_position)
-                            touch step-fault-consumed; step_position=7.2.2.99
-                            printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"state\\":\\"B\\",\\"success\\":true,\\"method\\":\\"cgevent\\",\\"sent\\":true}"}]}}\n' "$id"
-                            continue ;;
-                        esac
-                        if [ "$step_fault" = refused_forward ] || [ "$step_fault" = stage_cleanup_project_loss ] || [ "$step_fault" = stage_cleanup_position_loss ]; then
-                            touch step-fault-consumed
-                            printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"C\\",\\"write_attempted\\":false}"}]}}\n' "$id"
-                            continue
-                        fi
-                        case "$request" in
-                          *'"command":"fast_forward"'*)
-                            if [ "$step_boundary" = true ]; then step_position=10.1.1.1; else step_position=10.3.2.120; fi ;;
-                          *) if [ "$step_boundary" = true ]; then step_position=8.1.1.1; else step_position=8.3.2.120; fi ;;
-                        esac
-                        printf '%s\n' "$step_position" > step-position
-                        printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"B\\",\\"success\\":true,\\"verified\\":false,\\"reason\\":\\"readback_unavailable\\",\\"method\\":\\"cgevent\\",\\"sent\\":true}"}]}}\n' "$id" ;;
                       *'"command":"goto_position"'*)
-                        # Outside the step recipes a goto_position moves the playhead to the bar it names.
-                        if [ "$playhead_step" = none ]; then
-                            to=$(printf '%s' "$request" | /usr/bin/sed -n 's/.*"position":"\([0-9][0-9]*\)\..*/\1/p')
-                            asked=$(printf '%s' "$request" | /usr/bin/sed -n 's/.*"position":"\([^"]*\)".*/\1/p')
-                            # What the dispatcher answers when the Go To Position dialog was driven and
-                            # its own immediate transport read failed (TransportDispatcher
-                            # `finalizeGotoPositionResult`): the channel's State B receipt plus
-                            # `verification_source`, as an error. The `goto_submitted_*` faults move the
-                            # playhead to where it was asked to go, except `mismatch`.
-                            submitted='\"state\":\"B\",\"success\":true,\"verified\":false,\"reason\":\"readback_unavailable\",\"requested\":\"'$asked'\",\"via\":\"dialog\",\"dialog_cleanup\":\"closed\",\"dialog_submission_attempted\":true,\"write_attempted\":true,\"menu_actuation_attempted\":true,\"verification_source\":\"transport_state\"'
-                            # What `finalizeGotoPositionResult` adds when the POST-write transport read
-                            # failed: `post_write_readback: unavailable`. When only the PRE-write read
-                            # failed and the post-write read matched, it carries `observed` and
-                            # `verification_withheld: observed_effect_unavailable` and no such field.
-                            prewrite_failed=$submitted',\"verification_withheld\":\"observed_effect_unavailable\",\"observed\":\"'$asked'\"'
-                            submitted=$submitted',\"post_write_readback\":\"unavailable\"'
-                            # Playback is on and the seek is refused: the dialog was submitted and closed, the
-                            # dispatcher could not verify the landing, and playback carried on.
-                            if has_flag goto_refused_playing && [ "$playing" = true ]; then
-                                [ -n "$to" ] && position=$to
-                                printf '%s\n' "$position" > transport-position
-                                printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{%s}"}]}}\n' "$id" "$prewrite_failed"
-                                continue
-                            fi
-                            # A seek that is refused outright (State C, nothing written).
-                            if has_flag goto_refused; then
-                                printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"C\\",\\"success\\":false,\\"write_attempted\\":false}"}]}}\n' "$id"
-                                continue
-                            fi
-                            case "$transport_fault" in
-                              goto_submitted_read_failed|goto_submitted_prewrite_failed|goto_submitted_mismatch|goto_submitted_unreadable_after|goto_submitted_error_state_c|goto_submitted_cleanup_unobserved|goto_submitted_unknown)
-                                [ "$transport_fault" != goto_submitted_mismatch ] && [ -n "$to" ] && position=$to
-                                printf '%s\n' "$position" > transport-position
-                                [ "$transport_fault" = goto_submitted_unreadable_after ] && touch goto-unreadable
-                                body=$submitted
-                                case "$transport_fault" in
-                                  goto_submitted_prewrite_failed)
-                                    body=$prewrite_failed ;;
-                                  goto_submitted_error_state_c)
-                                    body=$(printf '%s' "$submitted" | /usr/bin/sed 's/\\"state\\":\\"B\\",\\"success\\":true/\\"state\\":\\"C\\",\\"success\\":false/') ;;
-                                  goto_submitted_cleanup_unobserved)
-                                    body=$(printf '%s' "$submitted" | /usr/bin/sed 's/dialog_cleanup\\":\\"closed/dialog_cleanup\\":\\"unobserved/') ;;
-                                  goto_submitted_unknown)
-                                    body='\"state\":\"B\",\"success\":true,\"verified\":false,\"reason\":\"readback_unavailable\",\"operation\":\"transport.goto_position\",\"method\":\"dialog\",\"dialog_cleanup\":\"unobserved\",\"dialog_submission_indeterminate\":true,\"dialog_input_target\":\"unknown\",\"fallback_unsafe\":true,\"terminal\":true,\"safe_to_retry\":false,\"verification_source\":\"transport_state\"' ;;
-                                esac
-                                printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{%s}"}]}}\n' "$id" "$body"
-                                continue ;;
-                            esac
-                            if [ "$transport_fault" != goto_ignored ]; then [ -n "$to" ] && position=$to; fi
+                        # A goto_position moves the playhead to the bar it names.
+                        to=$(printf '%s' "$request" | /usr/bin/sed -n 's/.*"position":"\([0-9][0-9]*\)\..*/\1/p')
+                        asked=$(printf '%s' "$request" | /usr/bin/sed -n 's/.*"position":"\([^"]*\)".*/\1/p')
+                        # What the dispatcher answers when the Go To Position dialog was driven and
+                        # its own immediate transport read failed (TransportDispatcher
+                        # `finalizeGotoPositionResult`): the channel's State B receipt plus
+                        # `verification_source`, as an error. The `goto_submitted_*` faults move the
+                        # playhead to where it was asked to go, except `mismatch`.
+                        submitted='\"state\":\"B\",\"success\":true,\"verified\":false,\"reason\":\"readback_unavailable\",\"requested\":\"'$asked'\",\"via\":\"dialog\",\"dialog_cleanup\":\"closed\",\"dialog_submission_attempted\":true,\"write_attempted\":true,\"menu_actuation_attempted\":true,\"verification_source\":\"transport_state\"'
+                        # What `finalizeGotoPositionResult` adds when the POST-write transport read
+                        # failed: `post_write_readback: unavailable`. When only the PRE-write read
+                        # failed and the post-write read matched, it carries `observed` and
+                        # `verification_withheld: observed_effect_unavailable` and no such field.
+                        prewrite_failed=$submitted',\"verification_withheld\":\"observed_effect_unavailable\",\"observed\":\"'$asked'\"'
+                        submitted=$submitted',\"post_write_readback\":\"unavailable\"'
+                        # Playback is on and the seek is refused: the dialog was submitted and closed, the
+                        # dispatcher could not verify the landing, and playback carried on.
+                        if has_flag goto_refused_playing && [ "$playing" = true ]; then
+                            [ -n "$to" ] && position=$to
                             printf '%s\n' "$position" > transport-position
-                            # `goto_refused_lands`: the reply refuses (State C, nothing attempted) and the
-                            # playhead is where it was asked to be anyway, so the NEXT read matches.
-                            if [ "$transport_fault" = goto_refused_lands ]; then
-                                printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"C\\",\\"success\\":false,\\"write_attempted\\":false}"}]}}\n' "$id"
-                                continue
-                            fi
-                            printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"state\\":\\"A\\",\\"verified\\":true,\\"write_attempted\\":true}"}]}}\n' "$id"
+                            printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{%s}"}]}}\n' "$id" "$prewrite_failed"
                             continue
                         fi
-                        if [ "$step_fault" = refused_restore ] && [ "$step_position" != "$step_origin" ] && [ "$step_restore_attempts" = 0 ]; then
-                            step_restore_attempts=$((step_restore_attempts + 1))
-                            touch step-fault-consumed
-                            printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"C\\",\\"write_attempted\\":false}"}]}}\n' "$id"
+                        # A seek that is refused outright (State C, nothing written).
+                        if has_flag goto_refused; then
+                            printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"C\\",\\"success\\":false,\\"write_attempted\\":false}"}]}}\n' "$id"
                             continue
                         fi
-                        case "$request" in
-                          *'"position":"9.3.2.120"'*|*'"position":"9.1.1.1"'*)
-                            if [ "$step_origin" != 9.1.1.1 ] && printf '%s' "$request" | grep -q '"position":"9.1.1.1"'; then
-                                case "$step_fault" in
-                                  stage_refused)
-                                    touch step-fault-consumed
-                                    printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"C\\",\\"write_attempted\\":false}"}]}}\n' "$id"
-                                    continue ;;
-                                  stage_noop_race)
-                                    touch step-fault-consumed; step_position=9.1.1.1; step_boundary=true
-                                    printf '%s\n' "$step_position" > step-position
-                                    printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"state\\":\\"A\\",\\"verified\\":true,\\"write_attempted\\":false,\\"unchanged\\":true}"}]}}\n' "$id"
-                                    continue ;;
-                                  stage_no_effect)
-                                    touch step-fault-consumed
-                                    printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"state\\":\\"A\\",\\"verified\\":true,\\"write_attempted\\":true}"}]}}\n' "$id"
-                                    continue ;;
-                                esac
-                                step_before=$step_position
-                                step_position=9.1.1.1; step_boundary=true
-                                printf '%s\n' "$step_position" > step-position
-                                if [ "$step_fault" = stage_unverified ]; then
-                                    touch step-fault-consumed
-                                    printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"B\\",\\"success\\":true,\\"verified\\":false}"}]}}\n' "$id"
-                                    continue
-                                fi
-                                if [ "$step_fault" = cgevent_goto_reply ]; then
-                                    printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"state\\":\\"A\\",\\"verified\\":true,\\"operation\\":\\"transport.goto_position\\",\\"method\\":\\"cgevent\\",\\"sent\\":true,\\"verification_source\\":\\"transport_state\\",\\"requested\\":\\"%s\\",\\"observed\\":\\"%s\\",\\"observed_before\\":\\"%s\\",\\"observed_before_position_components\\":[\\"bar\\",\\"beat\\",\\"subdivision\\",\\"tick\\"],\\"observed_position_components\\":[\\"bar\\",\\"beat\\",\\"subdivision\\",\\"tick\\"],\\"unobserved_position_components\\":[]}"}]}}\n' "$id" "$step_position" "$step_position" "$step_before"
-                                    continue
-                                fi
-                                printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"state\\":\\"A\\",\\"verified\\":true,\\"write_attempted\\":true}"}]}}\n' "$id"
-                                continue
-                            fi
-                            step_restore_attempts=$((step_restore_attempts + 1))
-                            if [ "$step_fault" = stage_refused_restore ] && [ "$step_restore_attempts" = 1 ]; then
-                                touch step-fault-consumed
-                                printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"C\\",\\"write_attempted\\":false}"}]}}\n' "$id"
-                                continue
-                            fi
-                            if [ "$step_fault" = stage_attempted_restore_failure ] && [ "$step_restore_attempts" = 1 ]; then
-                                touch step-fault-consumed
-                                printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"C\\",\\"write_attempted\\":true}"}]}}\n' "$id"
-                                continue
-                            fi
-                            step_before=$step_position
-                            if [ "$step_fault" = mismatch_restore ]; then touch step-fault-consumed
-                            else step_position=$step_origin; fi
-                            printf '%s\n' "$step_position" > step-position
-                            if [ "$step_fault" = unsafe_restore ]; then
-                                touch step-fault-consumed
-                                printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"B\\",\\"success\\":true,\\"verified\\":false,\\"fallback_unsafe\\":true,\\"verification_withheld\\":\\"fallback_unsafe\\"}"}]}}\n' "$id"
-                                continue
-                            fi
-                            if [ "$step_fault" = unverified_restore ]; then
-                                touch step-fault-consumed
-                                printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"A\\",\\"verified\\":false}"}]}}\n' "$id"
-                                continue
-                            fi
-                            if [ "$step_fault" = cgevent_goto_reply ]; then
-                                printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"state\\":\\"A\\",\\"verified\\":true,\\"operation\\":\\"transport.goto_position\\",\\"method\\":\\"cgevent\\",\\"sent\\":true,\\"verification_source\\":\\"transport_state\\",\\"requested\\":\\"%s\\",\\"observed\\":\\"%s\\",\\"observed_before\\":\\"%s\\",\\"observed_before_position_components\\":[\\"bar\\",\\"beat\\",\\"subdivision\\",\\"tick\\"],\\"observed_position_components\\":[\\"bar\\",\\"beat\\",\\"subdivision\\",\\"tick\\"],\\"unobserved_position_components\\":[]}"}]}}\n' "$id" "$step_position" "$step_position" "$step_before"
-                                continue
-                            fi
-                            printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"state\\":\\"A\\",\\"verified\\":true,\\"write_attempted\\":true}"}]}}\n' "$id" ;;
-                          *) printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"C\\",\\"write_attempted\\":false}"}]}}\n' "$id" ;;
-                        esac ;;
+                        case "$transport_fault" in
+                          goto_submitted_read_failed|goto_submitted_prewrite_failed|goto_submitted_mismatch|goto_submitted_unreadable_after|goto_submitted_error_state_c|goto_submitted_cleanup_unobserved|goto_submitted_unknown)
+                            [ "$transport_fault" != goto_submitted_mismatch ] && [ -n "$to" ] && position=$to
+                            printf '%s\n' "$position" > transport-position
+                            [ "$transport_fault" = goto_submitted_unreadable_after ] && touch goto-unreadable
+                            body=$submitted
+                            case "$transport_fault" in
+                              goto_submitted_prewrite_failed)
+                                body=$prewrite_failed ;;
+                              goto_submitted_error_state_c)
+                                body=$(printf '%s' "$submitted" | /usr/bin/sed 's/\\"state\\":\\"B\\",\\"success\\":true/\\"state\\":\\"C\\",\\"success\\":false/') ;;
+                              goto_submitted_cleanup_unobserved)
+                                body=$(printf '%s' "$submitted" | /usr/bin/sed 's/dialog_cleanup\\":\\"closed/dialog_cleanup\\":\\"unobserved/') ;;
+                              goto_submitted_unknown)
+                                body='\"state\":\"B\",\"success\":true,\"verified\":false,\"reason\":\"readback_unavailable\",\"operation\":\"transport.goto_position\",\"method\":\"dialog\",\"dialog_cleanup\":\"unobserved\",\"dialog_submission_indeterminate\":true,\"dialog_input_target\":\"unknown\",\"fallback_unsafe\":true,\"terminal\":true,\"safe_to_retry\":false,\"verification_source\":\"transport_state\"' ;;
+                            esac
+                            printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{%s}"}]}}\n' "$id" "$body"
+                            continue ;;
+                        esac
+                        if [ "$transport_fault" != goto_ignored ]; then [ -n "$to" ] && position=$to; fi
+                        printf '%s\n' "$position" > transport-position
+                        # `goto_refused_lands`: the reply refuses (State C, nothing attempted) and the
+                        # playhead is where it was asked to be anyway, so the NEXT read matches.
+                        if [ "$transport_fault" = goto_refused_lands ]; then
+                            printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"C\\",\\"success\\":false,\\"write_attempted\\":false}"}]}}\n' "$id"
+                            continue
+                        fi
+                        printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"state\\":\\"A\\",\\"verified\\":true,\\"write_attempted\\":true}"}]}}\n' "$id"
+                        continue ;;
                       *'"command":"toggle_count_in"'*)
                         count_in_attempts=$((count_in_attempts + 1))
                         case "$count_in_cycle:$count_in_attempts" in
@@ -8313,32 +7666,9 @@ struct QualificationRunnerTests {
                         printf '%s\n' "$count_in" > count_in
                         printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"state\\":\\"A\\",\\"verified\\":true}"}]}}\n' "$id" ;;
                       *'"command":"rename"'*|*'"command":"undo"'*|*'"command":"redo"'*)
-                        if [ "$name_cleanup_contention" != none ] && [ "$name_recipe" = edit.redo ] && [ "$rename_attempts" = 1 ]; then
-                            case "$request" in
-                              *'"command":"undo"'*)
-                                printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"C\\",\\"error\\":\\"operation_timeout\\",\\"write_attempted\\":true}"}]}}\n' "$id"
-                                continue ;;
-                            esac
-                        fi
                         case "$request" in
                           *'"command":"rename"'*)
                             rename_attempts=$((rename_attempts + 1))
-                            if [ "$rename_attempts" = 1 ] && [ "$name_stage_delay" != 0 ]; then
-                                sleep "$name_stage_delay"
-                            fi
-                            if [ "$rename_attempts" = 1 ] && [ "$name_stage_failure" = timeout_after_write ]; then
-                                track_name=qualification_phase_b_probe
-                                printf '%s\n' "$track_name" > track-name
-                                printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"C\\",\\"success\\":false,\\"error\\":\\"operation_timeout\\",\\"safe_to_retry\\":false,\\"write_attempted\\":true,\\"mutation_gate\\":\\"reclaimable_after_grace\\",\\"gate_reclaim_after_sec\\":0.25}"}]}}\n' "$id"
-                                continue
-                            fi
-                            if [ "$name_stage_failure" = timeout_after_write ] && [ "$rename_attempts" -ge 2 ] && [ ! -f gate-reclaimed ]; then
-                                printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"C\\",\\"success\\":false,\\"error\\":\\"mutating_operation_in_progress\\",\\"safe_to_retry\\":true,\\"write_attempted\\":false,\\"mutation_gate\\":\\"reclaimable_after_grace\\",\\"gate_reclaim_after_sec\\":0.25}"}]}}\n' "$id"
-                                continue
-                            fi
-                            if [ "$rename_attempts" -ge 3 ] && [ "$name_cleanup_delay" != 0 ]; then
-                                sleep "$name_cleanup_delay"
-                            fi
                             if [ "$name_cleanup_contention" != none ] && [ "$rename_attempts" = 2 ]; then
                                 printf '{"jsonrpc":"2.0","id":%s,"result":{"isError":true,"content":[{"type":"text","text":"{\\"state\\":\\"C\\",\\"error\\":\\"operation_timeout\\",\\"write_attempted\\":true}"}]}}\n' "$id"
                                 continue
@@ -8452,27 +7782,8 @@ struct QualificationRunnerTests {
                     script = script.replacingOccurrences(
                         of: "transport_fault=none", with: "transport_fault=\(transportFault)")
                 }
-                if let countInCycle = countInCycle ?? autopunchCycle {
+                if let countInCycle {
                     script = script.replacingOccurrences(of: "count_in_cycle=none", with: "count_in_cycle=\(countInCycle)")
-                }
-                if autopunchCycle != nil {
-                    script = script.replacingOccurrences(of: "toggle_count_in", with: "toggle_autopunch")
-                        .replacingOccurrences(of: "isCountInEnabled", with: "isAutopunchEnabled")
-                        .replacingOccurrences(of: "count_in", with: "autopunch")
-                        .replacingOccurrences(of: "count-in", with: "autopunch")
-                }
-                if let playheadStep {
-                    script = script.replacingOccurrences(of: "playhead_step=none", with: "playhead_step=\(playheadStep.rawValue)")
-                        .replacingOccurrences(of: "step_fault=none", with: "step_fault=\(playheadFault)")
-                }
-                if playheadAtBoundary {
-                    script = script.replacingOccurrences(of: "step_position=9.3.2.120", with: "step_position=9.1.1.1")
-                        .replacingOccurrences(of: "step_origin=9.3.2.120", with: "step_origin=9.1.1.1")
-                        .replacingOccurrences(of: "step_boundary=false", with: "step_boundary=true")
-                }
-                if let playheadOrigin {
-                    script = script.replacingOccurrences(of: "step_position=9.3.2.120", with: "step_position=\(playheadOrigin)")
-                        .replacingOccurrences(of: "step_origin=9.3.2.120", with: "step_origin=\(playheadOrigin)")
                 }
                 if selectedRow == "second" {
                     script = script
@@ -8487,15 +7798,6 @@ struct QualificationRunnerTests {
                         .replacingOccurrences(
                             of: "name_cleanup_contention=none",
                             with: "name_cleanup_contention=\(nameCleanupContention)")
-                        .replacingOccurrences(
-                            of: "name_stage_delay=0",
-                            with: "name_stage_delay=\(nameStageDelay)")
-                        .replacingOccurrences(
-                            of: "name_cleanup_delay=0",
-                            with: "name_cleanup_delay=\(nameCleanupDelay)")
-                        .replacingOccurrences(
-                            of: "name_stage_failure=none",
-                            with: "name_stage_failure=\(nameStageFailure)")
                 }
                 if let valueCycle {
                     script = script.replacingOccurrences(
@@ -8690,12 +7992,12 @@ extension QualificationRunnerTests {
         }
     }
 
-    private func driveFastForward(
+    private func driveCountIn(
         observer: @escaping @Sendable () -> QualificationUIObservation?
     ) throws -> QualificationOperationResult {
-        let fixture = try SlowHandshakeFixture(playheadStep: .transportFastForward)
+        let fixture = try SlowHandshakeFixture(countInCycle: "healthy")
         defer { fixture.remove() }
-        let spec = try #require(OperationRegistry.specs.first { $0.id == .transportFastForward })
+        let spec = try #require(OperationRegistry.specs.first { $0.id == .transportToggleCountIn })
         let result = try QualificationTransport(
             uiObserver: observer,
             handshakeTimeout: 2, requestTimeout: 2, shutdownGrace: 2,
@@ -8712,7 +8014,7 @@ extension QualificationRunnerTests {
 
     @Test func theDriverBracketsEveryOperationWithUIObservationsAndPassesWhenClean() throws {
         let script = UIScript([Self.mixerFocus])
-        let operation = try driveFastForward(observer: { script.next() })
+        let operation = try driveCountIn(observer: { script.next() })
         #expect(operation.status == .passed)
         #expect(operation.failureReason == nil)
         #expect(script.reads >= 2, "one observation before and one after the operation")
@@ -8725,17 +8027,17 @@ extension QualificationRunnerTests {
                 layer: 101, title: nil, bounds: CGRect(x: 1077, y: 98, width: 234, height: 355))],
             focus: before.focus)
         let script = UIScript([before, leak])
-        let operation = try driveFastForward(observer: { script.next() })
+        let operation = try driveCountIn(observer: { script.next() })
         #expect(operation.status == .failed)
         let reason = try #require(operation.failureReason)
-        #expect(reason.contains("transport.fast_forward:"))
+        #expect(reason.contains("transport.toggle_count_in:"))
         #expect(reason.contains("logic_menu_layer_101_open"))
         #expect(reason.contains("234x355@1077,98"))
     }
 
     @Test func aBaselineThatCannotBeReadFailsTheOperationInsteadOfSkippingTheCheck() throws {
         let script = UIScript([nil])
-        let operation = try driveFastForward(observer: { script.next() })
+        let operation = try driveCountIn(observer: { script.next() })
         #expect(operation.status == .failed)
         let reason = try #require(operation.failureReason)
         #expect(reason.contains("baseline observation unavailable"))
@@ -8748,7 +8050,7 @@ extension QualificationRunnerTests {
         let unreadable = QualificationUIObservation(
             windowListRead: false, unreadable: ["CGWindowListCopyWindowInfo"])
         let script = UIScript([unreadable, Self.mixerFocus])
-        let operation = try driveFastForward(observer: { script.next() })
+        let operation = try driveCountIn(observer: { script.next() })
         #expect(operation.failureReason == nil, "\(operation.failureReason ?? "")")
         #expect(operation.status == .passed)
         #expect(script.reads >= 3, "the unreadable baseline was re-read before the operation")
@@ -8757,14 +8059,14 @@ extension QualificationRunnerTests {
     // MARK: the shipped `--qualify` path
 
     /// Runs `--qualify` through `QualificationRunner.Runtime.transportDrive`, the drive
-    /// `Runtime.production` uses, against a scripted server answering `transport.fast_forward`,
+    /// `Runtime.production` uses, against a scripted server answering `transport.toggle_count_in`,
     /// with `observer` standing in for Logic's UI. Returns that operation's case and its evidence.
-    private func qualifyFastForwardThroughTheShippedDrive(
+    private func qualifyCountInThroughTheShippedDrive(
         observer: @escaping @Sendable () -> QualificationUIObservation?
     ) async throws -> (qualificationCase: QualificationCase, evidence: CaseEvidence) {
-        let server = try SlowHandshakeFixture(playheadStep: .transportFastForward)
+        let server = try SlowHandshakeFixture(countInCycle: "healthy")
         defer { server.remove() }
-        let spec = try #require(OperationRegistry.specs.first { $0.id == .transportFastForward })
+        let spec = try #require(OperationRegistry.specs.first { $0.id == .transportToggleCountIn })
         let fixture = try Fixture(
             specs: [spec],
             executableData: try Data(contentsOf: server.executableURL),
@@ -8781,7 +8083,7 @@ extension QualificationRunnerTests {
 
     @Test func theShippedQualifyPathVerifiesAnOperationWhoseUIStayedClean() async throws {
         let script = UIScript([Self.mixerFocus])
-        let (qualificationCase, evidence) = try await qualifyFastForwardThroughTheShippedDrive(
+        let (qualificationCase, evidence) = try await qualifyCountInThroughTheShippedDrive(
             observer: { script.next() })
         #expect(qualificationCase.status == .passed)
         #expect(qualificationCase.verified)
@@ -8796,13 +8098,13 @@ extension QualificationRunnerTests {
                 layer: 101, title: nil, bounds: CGRect(x: 1077, y: 98, width: 234, height: 355))],
             focus: Self.mixerFocus.focus)
         let script = UIScript([Self.mixerFocus, leak])
-        let (qualificationCase, evidence) = try await qualifyFastForwardThroughTheShippedDrive(
+        let (qualificationCase, evidence) = try await qualifyCountInThroughTheShippedDrive(
             observer: { script.next() })
         #expect(qualificationCase.status == .failed)
         #expect(!qualificationCase.verified)
         #expect(!evidence.verified)
         let reason = try #require(evidence.failureReason)
-        #expect(reason.contains("transport.fast_forward: ui_invariant: logic_menu_layer_101_open"))
+        #expect(reason.contains("transport.toggle_count_in: ui_invariant: logic_menu_layer_101_open"))
     }
 
     @Test func theShippedQualifyPathDoesNotVerifyAnOperationThatMovedTheFocus() async throws {
@@ -8811,35 +8113,35 @@ extension QualificationRunnerTests {
             element: AXUIElementCreateApplication(50_002), window: nil, role: "AXGroup", subrole: nil,
             description: "믹서", windowTitle: "Untitled"))
         let script = UIScript([Self.mixerFocus, moved])
-        let (qualificationCase, evidence) = try await qualifyFastForwardThroughTheShippedDrive(
+        let (qualificationCase, evidence) = try await qualifyCountInThroughTheShippedDrive(
             observer: { script.next() })
         #expect(qualificationCase.status == .failed)
         #expect(!qualificationCase.verified)
         #expect(!evidence.verified)
         let reason = try #require(evidence.failureReason)
-        #expect(reason.contains("transport.fast_forward: ui_invariant: focus_moved("))
+        #expect(reason.contains("transport.toggle_count_in: ui_invariant: focus_moved("))
     }
 
     @Test func theShippedQualifyPathDoesNotVerifyAnOperationWhoseUICannotBeObserved() async throws {
         let script = UIScript([nil])
-        let (qualificationCase, evidence) = try await qualifyFastForwardThroughTheShippedDrive(
+        let (qualificationCase, evidence) = try await qualifyCountInThroughTheShippedDrive(
             observer: { script.next() })
         #expect(qualificationCase.status == .failed)
         #expect(!qualificationCase.verified)
         #expect(!evidence.verified)
         let reason = try #require(evidence.failureReason)
-        #expect(reason.contains("ui_invariant: transport.fast_forward: baseline observation unavailable"))
+        #expect(reason.contains("ui_invariant: transport.toggle_count_in: baseline observation unavailable"))
     }
 
     @Test func theShippedQualifyPathDoesNotVerifyAnOperationWhoseAfterStateCannotBeObserved() async throws {
         let script = UIScript([Self.mixerFocus, nil])
-        let (qualificationCase, evidence) = try await qualifyFastForwardThroughTheShippedDrive(
+        let (qualificationCase, evidence) = try await qualifyCountInThroughTheShippedDrive(
             observer: { script.next() })
         #expect(qualificationCase.status == .failed)
         #expect(!qualificationCase.verified)
         #expect(!evidence.verified)
         let reason = try #require(evidence.failureReason)
-        #expect(reason.contains("transport.fast_forward: ui_invariant: observation_unavailable"))
+        #expect(reason.contains("transport.toggle_count_in: ui_invariant: observation_unavailable"))
     }
 }
 

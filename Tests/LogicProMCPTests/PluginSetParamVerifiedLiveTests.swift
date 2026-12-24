@@ -6218,6 +6218,22 @@ func testIssue299CompressorRMSModeRejectsUncertainRadioEvidenceWithoutActuation(
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
 
+@Test func testIssue299AttackRefreshRetriesOneTransientWindowRead() async throws {
+    let fixture = controlsScalarReadFixture(label: "Attack", raw: 10, display: "10.0 ms", controls: false)
+    let failed = MutableBox(false)
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+        guard fixture.controlsViewMenuPressCount.value > 0, !failed.value,
+              CFEqual(element, fixture.app), attribute == kAXWindowsAttribute as String else { return nil }
+        failed.value = true
+        return .failure(.init(raw: AXError.cannotComplete.rawValue))
+    })
+    let result = await AccessibilityChannel.defaultGetParamVerified(params: parameterReadParams("attack"), runtime: runtime)
+    let object = try #require(sharedJSONObject(result.message))
+    #expect(failed.value)
+    #expect(object["state"] as? String == "A", "\(object)")
+    #expect(object["observed_display"] as? String == "10.0 ms")
+}
+
 @Test func testIssue299CompressorRMSModeReadMetadataStillRefusesAWrite() async throws {
     let fixture = compressorDetectionReadFixture(rmsSelected: false, controls: true)
     var params = parameterReadParams("rms_mode")

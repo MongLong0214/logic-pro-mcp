@@ -35,8 +35,7 @@ def stored_row(harness):
     with open(RUN, encoding="utf-8") as handle:
         records = json.load(handle)["records"]
     payload = next(r["payload"] for r in records if r.get("tag") == "1039/ko/candidate")
-    return dict(copy.deepcopy(payload[OP]), op=OP, accessibility_first=OP in harness.ACCESSIBILITY_FIRST,
-                key_bound=True)
+    return dict(copy.deepcopy(payload[OP]), op=OP, key_bound=True)
 
 
 def main():
@@ -49,7 +48,7 @@ def main():
     abc_off = dict(dvorak, abc_enabled=False, us_enabled=True)
     on_us = [dict(r, input_source_switched_to=harness.US) for r in row["replies"]]
     automation = "automation.toggle_view"
-    a_row = dict(row, op=automation, accessibility_first=False)
+    a_row = dict(row, op=automation)
     on_dvorak = [dict(r, input_source_switched_to=harness.DVORAK) for r in row["replies"]]
     cases = [
         # The positive control: the row as the run recorded it.

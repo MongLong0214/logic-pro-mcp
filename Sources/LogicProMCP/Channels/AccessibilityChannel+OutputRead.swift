@@ -203,10 +203,7 @@ extension AccessibilityChannel {
         envelope["ui_effects"] = effects
         guard let encoded = try? JSONSerialization.data(withJSONObject: envelope, options: [.sortedKeys]),
               let message = String(data: encoded, encoding: .utf8) else { return result }
-        switch result {
-        case .success: return .success(message)
-        case .error: return .error(message)
-        }
+        return result.with(message: message)
     }
     /// A checked assigned-send choice, not a routing-graph completeness claim.
     static func getAssignedSendVerified(
@@ -2318,6 +2315,7 @@ extension AccessibilityChannel {
             if let mode = request.modeChange {
                 extras["before"] = mode.expected.rawValue; extras["mode"] = mode.desired.rawValue
                 extras["checked_destination"] = first?.json
+                extras["level_db"] = slotState?.levelDB
                 extras["level_raw"] = slotState?.levelRaw; extras["bypassed"] = slotState?.bypassed
                 extras["independent_pan"] = modeEvidence?.independentPan
                 extras["protected_nonrouting_titles"] = modeEvidence?.otherChecks

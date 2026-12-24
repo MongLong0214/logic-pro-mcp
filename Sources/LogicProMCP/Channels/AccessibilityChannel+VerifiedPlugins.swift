@@ -191,18 +191,12 @@ extension AccessibilityChannel {
     /// Adds `extras` to a reply whether it succeeded or failed; a reply that is not a JSON object
     /// is returned as it was.
     static func mergingInventoryExtras(_ extras: [String: Any], into result: ChannelResult) -> ChannelResult {
-        func merged(_ raw: String) -> String {
-            guard var object = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any]
-            else { return raw }
-            for (key, value) in extras { object[key] = value }
-            guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
-                  let text = String(data: data, encoding: .utf8) else { return raw }
-            return text
-        }
-        switch result {
-        case let .success(raw): return .success(merged(raw))
-        case let .error(raw): return .error(merged(raw))
-        }
+        guard var object = (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any]
+        else { return result }
+        for (key, value) in extras { object[key] = value }
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+              let text = String(data: data, encoding: .utf8) else { return result }
+        return result.with(message: text)
     }
 
     private static func inventoryReply(
@@ -621,6 +615,12 @@ extension AccessibilityChannel {
         )
         var itemFound = menuAttempt.itemFound
         var menuClicked = menuAttempt.clicked
+        // With the menu still open a key would go to it, and another press on its title starts a second session.
+        func leftOpen(keySent: Bool) -> (mixer: AXUIElement?, result: MixerRevealResult) {
+            (nil, .init(attempted: true, alreadyVisible: false, strategies: strategies + ["view_menu_left_open"],
+                menuItemFound: itemFound, menuClicked: false, keySent: keySent, mixerVisible: false))
+        }
+        if menuAttempt.menuLeftOpen { return leftOpen(keySent: false) }
         if menuAttempt.clicked {
             strategies.append("ax_menu_view_show_mixer")
             let polled = await pollMixerAreaVisible(runtime: runtime, timeoutMs: mixerRevealPollTimeoutMs,
@@ -707,6 +707,7 @@ extension AccessibilityChannel {
             permittingActuation: windowCurrent
         )
         itemFound = itemFound || menuRetry.itemFound
+        if menuRetry.menuLeftOpen { return leftOpen(keySent: keySent) }
         if menuRetry.clicked {
             menuClicked = true
             if !strategies.contains("ax_menu_view_show_mixer_retry") {
@@ -964,8 +965,7 @@ extension AccessibilityChannel {
         ) async -> Bool {
             guard menuOpen else { return true }
             guard await stillOwned(stoppingWhen: stop), ownedMenuFocus(), let bar else { return false }
-            if AXHelpers.getAttribute(bar, kAXSelectedAttribute as String, runtime: runtime.ax) as Bool? == false,
-               sameFocus() {
+            if AccessibilityChannel.menuIsGone(of: bar, runtime: runtime), sameFocus() {
                 menuOpen = false
                 return true
             }
@@ -975,10 +975,8 @@ extension AccessibilityChannel {
                   await permittingActuation?() ?? true,
                   !stop(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return false }
             cancelIssued = true
-            guard AXHelpers.performAction(bar, kAXCancelAction as String, runtime: runtime.ax) else { return false }
-            guard await stillOwned(stoppingWhen: stop), sameFocus(),
-                  AXHelpers.getAttribute(bar, kAXSelectedAttribute as String, runtime: runtime.ax) as Bool? == false
-            else { return false }
+            guard await AccessibilityChannel.closeMenu(of: bar, runtime: runtime) else { return false }
+            guard await stillOwned(stoppingWhen: stop), sameFocus() else { return false }
             menuOpen = false
             return true
         }
@@ -2058,6 +2056,22 @@ extension AccessibilityChannel {
             (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil
                 || StatePoller.backgroundTickYields(to: Self.readLogicKeyboardFocus(runtime: runtime))
         }
+        // A positive observation needs no keyboard or menu custody. Keep the
+        // existing custody requirements for any change or claim of absence.
+        if raw == "true", (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
+           let pane = AXLogicProElements.projectMixerBehindEditor(runtime: runtime),
+           let document = AXPluginTrackBinding.projectObservation(ofArrangeWindow: pane.window, runtime: runtime),
+           !AXLogicProElements.dialogPresent(runtime: runtime),
+           let again = AXLogicProElements.projectMixerBehindEditor(runtime: runtime),
+           CFEqual(again.window, pane.window), CFEqual(again.mixer, pane.mixer), CFEqual(again.editor, pane.editor),
+           AXPluginTrackBinding.projectObservation(ofArrangeWindow: again.window, runtime: runtime)?.filePath == document.filePath,
+           (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil {
+            return .success(HonestContract.encodeStateA(extras: [
+                "operation": "view.set_mixer_visibility", "requested_visible": true,
+                "before_visible": true, "after_visible": true, "write_attempted": false,
+                "visibility_source": "ax_bound_mixer", "menu_restored": true, "focus_restore_attempted": false
+            ]))
+        }
         guard !stop(), case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
               let navigation = OwnedMixerObservationNavigation(window: window, runtime: runtime,
                   expectedProject: nil, requiresProjectReference: false, referenceIsCurrent: { true }) else {
@@ -3021,7 +3035,13 @@ extension AccessibilityChannel {
         case finalTarget = "final_target"
     }
 
-    enum ReadContextCheck: String { case project, target, editor }
+    enum ReadContextCheck: String {
+        case project, target, editor
+        case editorUnreadable = "editor_unreadable"
+        case editorMissing = "editor_missing"
+        case editorAmbiguous = "editor_ambiguous"
+        case editorReplaced = "editor_replaced"
+    }
 
     /// Context loss invalidates the sampled value, not the observed cleanup history.
     /// Never let a later bookend turn a known view/editor side effect into silence.
@@ -4159,22 +4179,36 @@ extension AccessibilityChannel {
         var restoringView = false
         var restorationPickIssued = false
         let refreshPluginWindowForViewSelection: () -> AXUIElement? = {
-            switch AXLogicProElements.matchingPluginEditorWindows(
-                forTrackName: trackName,
-                matchingPluginID: pluginID,
-                matchingObservedPluginName: matchesTargetBoundObservedPluginName ? pluginID : nil,
-                runtime: runtime
-            ) {
+            func census() -> Result<[AXUIElement], AXHelpers.AXStatusError> {
+                AXLogicProElements.matchingPluginEditorWindows(
+                    forTrackName: trackName,
+                    matchingPluginID: pluginID,
+                    matchingObservedPluginName: matchesTargetBoundObservedPluginName ? pluginID : nil,
+                    runtime: runtime
+                )
+            }
+            var result = census()
+            // A view pick rebuilds AX. Discard one failed sample, never an observed
+            // absence, duplicate or replacement. The original identity check still applies.
+            if access.isRead, case .failure(let error) = result, error.isTransientDuringRebuild,
+               pluginOperationIsCurrent(), editorContextIsCurrent(closing: false) {
+                result = census()
+            }
+            let check: ReadContextCheck
+            switch result {
             case let .success(editors) where editors.count == 1:
                 if CFEqual(window, editors[0]) ||
                     (restoringView && restorationPickIssued && isNewWindow(editors[0])) {
                     return editors[0]
                 }
-            case .success, .failure:
-                break
+                check = .editorReplaced
+            case let .success(editors):
+                check = editors.isEmpty ? .editorMissing : .editorAmbiguous
+            case .failure:
+                check = .editorUnreadable
             }
             if restoringView { restorationWindowLost = true }
-            if access.isRead { endReadContext(.editorRefresh) } else { writeEditorLost = true }
+            if access.isRead { endReadContext(.editorRefresh, check: check) } else { writeEditorLost = true }
             return nil
         }
         let viewSession: ControlsViewBooleanParameterWriter.ViewSession
@@ -5533,11 +5567,36 @@ extension AccessibilityChannel {
         return "the arrange track could not be uniquely joined to a readable Mixer strip by name"
     }
 
-    /// Re-resolve by observed names while retaining the original header and strip elements.
-    /// Mixer ordering may change; the actuation target may not change with it.
+    struct PluginRedraw: @unchecked Sendable {
+        let before: PluginDrawing
+        let slot: Int
+        let pluginID: String?
+        let removing: Bool
+
+        func permits(_ target: AXPluginTrackBinding.Binding, runtime: AXLogicProElements.Runtime,
+                     onRefusal: ((String) -> Void)?) -> Bool {
+            let index = target.mixerStripIndex
+            guard let next = before.after(position: index, slot: slot, removing: removing, runtime: runtime,
+                                          onRefusal: onRefusal) else { return false }
+            guard CFEqual(next.drawing.elements[index], target.strip) else {
+                onRefusal?("elements[\(index)].target"); return false
+            }
+            if removing { return true }
+            guard let name = next.chains[index][slot]?.name, let pluginID,
+                  VerifiedPluginCatalog.pluginID(forObservedName: name) == pluginID else {
+                onRefusal?("chains[\(index)][\(slot)].plugin"); return false
+            }
+            return true
+        }
+    }
+
+    /// Keep the original header. A replacement strip requires the exact structural
+    /// change at the original ordinal in the same document and Mixer.
     private static func boundPluginTrack(
         track: Int,
         runtime: AXLogicProElements.Runtime,
+        redraw: PluginRedraw? = nil,
+        requireDelta: Bool = false,
         onRefusal: ((String) -> Void)? = nil
     ) -> AXPluginTrackBinding.Binding? {
         guard let mixer = authorizedPluginTrack?.mixer ?? AXLogicProElements.getMixerArea(runtime: runtime) else {
@@ -5554,8 +5613,15 @@ extension AccessibilityChannel {
             guard CFEqual(original.header, target.header) else {
                 onRefusal?("retained_header_mismatch"); return nil
             }
-            guard CFEqual(original.strip, target.strip) else {
-                onRefusal?("retained_strip_mismatch"); return nil
+            if !CFEqual(original.strip, target.strip) || (requireDelta && redraw != nil) {
+                guard let redraw else { onRefusal?("redraw_baseline_unreadable"); return nil }
+                guard original.mixerStripIndex == target.mixerStripIndex else { onRefusal?("position"); return nil }
+                guard CFEqual(original.window, target.window) else { onRefusal?("window"); return nil }
+                guard redraw.before.drawing.elements.indices.contains(original.mixerStripIndex),
+                      CFEqual(redraw.before.drawing.elements[original.mixerStripIndex], original.strip) else {
+                    onRefusal?("elements[\(original.mixerStripIndex)].baseline"); return nil
+                }
+                guard redraw.permits(target, runtime: runtime, onRefusal: onRefusal) else { return nil }
             }
         }
         return target
@@ -6948,12 +7014,17 @@ extension AccessibilityChannel {
             // before certifying, so State A is never granted to a document we cannot still name.
             if let expectedPath = params["project_expected_path"],
                !expectedPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let stillObserved = await frontDocumentPath()
-                guard let stillObserved,
-                      AppleScriptChannel.projectPathsMatch(expectedPath, stillObserved) else {
+                guard let stillObserved = await frontDocumentPath() else {
+                    return .success(HonestContract.encodeV2StateB(reason: .readbackUnavailable, extras: [
+                        "operation": operation, "target_identity": identity, "select_trace": trace,
+                        "write_attempted": true, "safe_to_retry": false,
+                        "what_was_observed": "the front document could not be read after the insert"
+                    ]))
+                }
+                guard AppleScriptChannel.projectPathsMatch(expectedPath, stillObserved) else {
                     var driftIdentity = identity
                     driftIdentity["project_path_expected"] = expectedPath
-                    driftIdentity["project_path_observed"] = stillObserved ?? NSNull()
+                    driftIdentity["project_path_observed"] = stillObserved
                     return .error(HonestContract.encodeV2StateC(
                         error: .projectIdentityMismatch,
                         extras: [
@@ -6964,9 +7035,7 @@ extension AccessibilityChannel {
                             "observed_slot": observedSlot,
                             "select_trace": trace,
                             "what_was_attempted": "confirm the front document is still the expected one before certifying the insert",
-                            "what_was_observed": stillObserved == nil
-                                ? "no front document path could be read after the write"
-                                : "the front document changed while the insert was in progress",
+                            "what_was_observed": "the front document changed while the insert was in progress",
                             "safe_to_retry": false,
                             "write_attempted": true,
                         ]
@@ -6985,15 +7054,15 @@ extension AccessibilityChannel {
             ]))
 
         case .readbackUnavailable:
-            return .error(HonestContract.encodeV2StateC(
-                error: .postInsertReadbackUnavailable,
+            return .success(HonestContract.encodeV2StateB(
+                reason: .readbackUnavailable,
                 extras: [
                     "operation": operation,
                     "target_identity": identity,
                     "select_trace": trace,
                     "what_was_attempted": "read back the insert inventory after exact slot insert",
                     "what_was_observed": "the mixer/strip insert subtree was unreadable after the insert",
-                    "safe_to_retry": true,
+                    "safe_to_retry": false,
                     "write_attempted": true,
                 ]
             ))
@@ -7022,8 +7091,8 @@ extension AccessibilityChannel {
             ))
 
         case let .postCommitTimeout(strategy):
-            return .error(HonestContract.encodeV2StateC(
-                error: .operationTimeout,
+            return .success(HonestContract.encodeV2StateB(
+                reason: .readbackUnavailable,
                 extras: [
                     "operation": operation,
                     "target_identity": identity,
@@ -7031,7 +7100,7 @@ extension AccessibilityChannel {
                     "select_trace": trace,
                     "what_was_attempted": "wait for post-insert inventory to confirm the exact slot popup commit",
                     "what_was_observed": "the insert UI changed/closed before the requested plugin appeared in readback",
-                    "safe_to_retry": true,
+                    "safe_to_retry": false,
                     "write_attempted": true,
                 ]
             ))
@@ -7147,6 +7216,10 @@ extension AccessibilityChannel {
             return (.transientSetupFailure(stage: "target_mixer_window_unavailable"), trace)
         }
 
+        let redraw = authorizedPluginTrack.flatMap { target in
+            PluginDrawing.read(target.mixer, runtime: runtime, onRefusal: { trace["redraw_baseline_refusal"] = $0 })
+        }.map { PluginRedraw(before: $0, slot: insert, pluginID: pluginID, removing: false) }
+        trace["redraw_baseline_readable"] = redraw != nil
         let preSnapshot = fullStripInventory(track: track, runtime: runtime)
         trace["pre_inventory_readable"] = (preSnapshot != nil)
         guard let preInventory = preSnapshot else {
@@ -7292,17 +7365,41 @@ extension AccessibilityChannel {
                 || newlyMountedAnyPlugin(pre: preInventory, post: inv) != nil
         }
         var poll = await pollStripInventoryUntil(
-            track: track, runtime: runtime, timeoutMs: 2_000, condition: mountObserved
+            track: track, runtime: runtime, timeoutMs: 2_000, redraw: redraw, condition: mountObserved
         )
         if poll.satisfied == nil {
+            trace["mount_inventory_readable"] = poll.lastReadable != nil
+            trace["mount_last_refusal"] = poll.lastRefusal
             // #1417 — measured live (Logic 13.0, ko-KR): a Compressor mounted after this poll gave
             // up, and the editor it opened stayed open. Look once more, so a late mount is handled
             // by the mounted path below (exact-slot readback, then owned-editor cleanup) instead of
             // being reported as a timeout with its editor left behind.
+            // The editor opened by the pick can cover the mixer. Bring the same
+            // bound mixer back before polling it again. Never repeat the pick.
+            if pluginOperationIsCurrent(), authorizedPluginTrack != nil {
+                // Resolving the entire strip here is circular when the editor
+                // obscures it. Raise only the original, still attached pane owner.
+                if let target = authorizedPluginTrack, let baseline = preInsertWindows,
+                   let pane = AXLogicProElements.projectMixerBehindEditor(runtime: runtime),
+                   CFEqual(pane.window, target.window), CFEqual(pane.mixer, target.mixer),
+                   !baseline.windows.contains(where: { CFEqual($0, pane.editor) }),
+                   case .success(let matches) = AXLogicProElements.matchingPluginEditorWindows(
+                       forTrackName: target.trackName, matchingPluginID: pluginID,
+                       requireUnambiguousCensus: true, runtime: runtime),
+                   matches.count == 1, CFEqual(matches[0], pane.editor), pluginOperationIsCurrent() {
+                    trace["late_mount_mixer_raised"] = AXHelpers.performAction(
+                        pane.window, kAXRaiseAction as String, runtime: runtime.ax)
+                } else {
+                    trace["late_mount_mixer_raised"] = raiseMixerWindow(runtime: runtime)
+                }
+            }
             let late = await pollStripInventoryUntil(
-                track: track, runtime: runtime, timeoutMs: 3_000, condition: mountObserved
+                track: track, runtime: runtime, timeoutMs: 3_000, redraw: redraw, condition: mountObserved
             )
             trace["late_mount_poll_observed"] = late.satisfied != nil
+            trace["late_mount_last_refusal"] = late.lastRefusal
+            trace["late_mount_inventory_readable"] = late.lastReadable != nil
+            trace["late_mount_occupied_slots"] = late.lastReadable.map { $0.keys.sorted() } ?? []
             if late.satisfied != nil || late.lastReadable != nil { poll = late }
         }
         guard let postInventory = poll.satisfied ?? poll.lastReadable else {
@@ -7312,7 +7409,12 @@ extension AccessibilityChannel {
         if let detected = newlyMountedSlot(pluginID: pluginID, pre: preInventory, post: postInventory) {
             trace["observed_slot"] = detected.slot
             trace["observed_name"] = detected.name ?? NSNull()
-            let cleanupTarget = authorizedPluginTrack
+            guard let cleanupTarget = boundPluginTrack(track: track, runtime: runtime, redraw: redraw,
+                requireDelta: true, onRefusal: { trace["cleanup_refusal"] = $0 })
+            else { return (.readbackUnavailable, trace) }
+            if let original = authorizedPluginTrack {
+                trace["strip_redrawn"] = !CFEqual(original.strip, cleanupTarget.strip)
+            }
             // Neither an immediate nor a delayed mount identifies a slot
             // from the editor header when the strip holds another instance.
             let instances = postInventory.values.filter { $0.pluginID == pluginID }.count
@@ -7323,22 +7425,35 @@ extension AccessibilityChannel {
             }
             trace.merge(closeEditorsOpenedByInsert(
                 since: preInsertWindows, pluginID: pluginID,
-                trackName: cleanupTarget?.trackName, observedPluginName: detected.name,
+                trackName: cleanupTarget.trackName, observedPluginName: detected.name,
                 targetIsCurrent: {
-                    guard let cleanupTarget,
-                          AXPluginTrackBinding.isStable(cleanupTarget, requiringEditorIdentity: true, runtime: runtime)
+                    guard AXPluginTrackBinding.isStable(cleanupTarget, requiringEditorIdentity: true, runtime: runtime)
                     else { return false }
                     return insertEditorHasUniqueSlot(
                         in: cleanupTarget.strip, index: detected.slot, runtime: runtime.ax
                     ) { VerifiedPluginCatalog.pluginID(forObservedName: $0) == pluginID }
                 },
                 runtime: runtime)) { $1 }
+            if (trace["post_insert_editor_close_attempts"] as? Int ?? 0) > 0 {
+                guard let final = fullStripInventory(track: track, runtime: runtime, redraw: redraw,
+                    requireDelta: true, onRefusal: { trace["post_close_refusal"] = $0 }),
+                      final[detected.slot]?.pluginID == pluginID else { return (.readbackUnavailable, trace) }
+            }
             return (.mounted(slot: detected.slot, pluginID: pluginID, observedName: detected.name), trace)
         }
 
         if let stray = newlyMountedAnyPlugin(pre: preInventory, post: postInventory) {
             trace["stray_mount_plugin_id"] = stray.pluginID ?? NSNull()
             trace["stray_mount_name"] = stray.name ?? NSNull()
+            if let redraw, let original = authorizedPluginTrack {
+                let index = original.mixerStripIndex
+                guard stray.slot == insert,
+                      let next = redraw.before.after(position: index, slot: insert, runtime: runtime),
+                      CFEqual(next.drawing.elements[index], original.strip),
+                      next.chains[index][insert]?.name == stray.name else {
+                    return (.readbackUnavailable, trace)
+                }
+            }
             let rollback = await verifiedUndoPluginInsert(
                 track: track, strayPluginID: stray.pluginID, straySlot: stray.slot,
                 strayName: stray.name, runtime: runtime
@@ -7421,7 +7536,7 @@ extension AccessibilityChannel {
         // Prefer a window that actually holds a mixer area; else the main window.
         for window in windows {
             if AXHelpers.findDescendant(
-                of: window, role: kAXGroupRole as String, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, maxDepth: 6, runtime: runtime.ax
+                of: window, role: kAXGroupRole as String, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, maxDepth: 6, outsideContentTables: true, runtime: runtime.ax
             ) != nil {
                 return AXHelpers.performAction(window, kAXRaiseAction as String, runtime: runtime.ax)
             }
@@ -7439,65 +7554,63 @@ extension AccessibilityChannel {
         focusBetweenAttempts: Bool,
         actuators: MenuClickActuators = .production,
         permittingActuation: () -> Bool = { true }
-    ) async -> (itemFound: Bool, clicked: Bool, enabledRetries: Int) {
+    ) async -> (itemFound: Bool, clicked: Bool, enabledRetries: Int, menuLeftOpen: Bool) {
         var itemFound = false
         for attempt in 0..<maxEnabledRetries {
-            guard permittingActuation() else { return (itemFound,false,attempt) }
+            guard permittingActuation() else { return (itemFound,false,attempt,false) }
             _ = actuators.activateLogic()
-            guard permittingActuation() else { return (itemFound,false,attempt) }
+            guard permittingActuation() else { return (itemFound,false,attempt,false) }
             for candidate in candidates {
                 guard let barItem = menuBarItem(matching: candidate.bar, runtime: runtime) else {
                     continue
                 }
 
-                guard permittingActuation() else { return (itemFound,false,attempt) }
-                if !openMenuBarItem(barItem, runtime: runtime.ax) {
-                    continue
+                guard permittingActuation() else { return (itemFound,false,attempt,false) }
+                // Logic can answer an error to a press that opened the menu, so the menu decides. From here
+                // on every way out closes it, also when the window it was opened for is no longer in front.
+                func leftOpen() async -> Bool {
+                    if menuIsGone(of: barItem, runtime: runtime) { return false }
+                    return await !closeMenu(of: barItem, runtime: runtime)
                 }
+                let accepted = openMenuBarItem(barItem, runtime: runtime.ax)
+                let shown = await waitForEffect(1) { !menuIsGone(of: barItem, runtime: runtime) }
+                guard accepted || shown else { continue }
                 try? await Task.sleep(for: .milliseconds(120))
-                guard permittingActuation() else { return (itemFound,false,attempt) }
+                guard permittingActuation() else { return (itemFound, false, attempt, await leftOpen()) }
 
-                guard let item = menuItem(
+                let item = menuItem(
                     matching: candidate.item,
                     mode: candidate.itemMode,
                     under: barItem,
                     runtime: runtime.ax
-                ) else {
-                    guard permittingActuation() else { return (itemFound,false,attempt) }
-                    _ = AXHelpers.performAction(barItem, kAXCancelAction as String, runtime: runtime.ax)
-                    continue
-                }
-                itemFound = true
-
-                if let enabled: Bool = AXHelpers.getAttribute(item, kAXEnabledAttribute, runtime: runtime.ax),
-                   enabled == false {
-                    guard permittingActuation() else { return (itemFound,false,attempt) }
-                    _ = AXHelpers.performAction(barItem, kAXCancelAction as String, runtime: runtime.ax)
-                    continue
-                }
-
+                )
+                itemFound = itemFound || item != nil
+                let enabled = item.flatMap { AXHelpers.getAttribute($0, kAXEnabledAttribute, runtime: runtime.ax) as Bool? }
+                guard permittingActuation() else { return (itemFound, false, attempt, await leftOpen()) }
                 // ADR-001 coordinate ban: activate the menu ITEM via AXPress, like
                 // the menu-bar OPEN above — the former element-derived
-                // clickElementCenter rung is removed. AXPress reports success
-                // synchronously; on failure the cancel + retry hygiene below still
-                // runs, the mixer-reveal consumer falls back to the non-coordinate
-                // cgevent key-7 channel, and the hide-plugin-windows consumer is
-                // explicitly best-effort — so no feature is degraded.
-                guard permittingActuation() else { return (itemFound,false,attempt) }
-                if AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax) {
-                    return (true, true, attempt)
+                // clickElementCenter rung is removed. On failure the cancel + retry
+                // hygiene below still runs, the mixer-reveal consumer falls back to
+                // the non-coordinate cgevent key-7 channel, and the
+                // hide-plugin-windows consumer is explicitly best-effort — so no
+                // feature is degraded.
+                if let item, enabled != false,
+                   AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax) {
+                    // The item ends the menu itself. One that stays open took no press.
+                    let ended = await waitForEffect(1) { !menuIsShown(of: barItem, runtime: runtime) }
+                    if ended { return (true, true, attempt, false) }
                 }
-                guard permittingActuation() else { return (itemFound,false,attempt) }
-                _ = AXHelpers.performAction(barItem, kAXCancelAction as String, runtime: runtime.ax)
+                if await leftOpen() { return (itemFound, false, attempt, true) }
+                guard permittingActuation() else { return (itemFound, false, attempt, false) }
             }
 
             if focusBetweenAttempts {
-                guard permittingActuation() else { return (itemFound,false,attempt) }
+                guard permittingActuation() else { return (itemFound,false,attempt,false) }
                 _ = actuators.raiseMixerWindow()
             }
             try? await Task.sleep(for: .milliseconds(250))
         }
-        return (itemFound, false, maxEnabledRetries)
+        return (itemFound, false, maxEnabledRetries, false)
     }
 
     private static func menuBarItem(
@@ -7545,7 +7658,7 @@ extension AccessibilityChannel {
             app, kAXWindowsAttribute as String, runtime: .production
         ) ?? []
         for window in windows where AXHelpers.findDescendant(
-            of: window, role: kAXGroupRole as String, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, maxDepth: 6, runtime: .production
+            of: window, role: kAXGroupRole as String, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, maxDepth: 6, outsideContentTables: true, runtime: .production
         ) != nil {
             _ = AXHelpers.setAttribute(window, kAXMainAttribute as String, true as CFTypeRef, runtime: .production)
             _ = AXHelpers.setAttribute(window, kAXFocusedAttribute as String, true as CFTypeRef, runtime: .production)
@@ -7983,13 +8096,18 @@ extension AccessibilityChannel {
     /// diff-based verification must never treat "previously unreadable" as
     /// "newly mounted".
     static func fullStripInventory(
-        track: Int, runtime: AXLogicProElements.Runtime
+        track: Int, runtime: AXLogicProElements.Runtime, redraw: PluginRedraw? = nil,
+        requireDelta: Bool = false, onRefusal: ((String) -> Void)? = nil
     ) -> [Int: InventoryEntry]? {
-        guard let target = boundPluginTrack(track: track, runtime: runtime) else { return nil }
+        guard let target = boundPluginTrack(track: track, runtime: runtime, redraw: redraw,
+                                            requireDelta: requireDelta, onRefusal: onRefusal) else { return nil }
         // #982: a strip whose children did not read is not an empty chain.
-        guard let slots = verifiedInsertSlots(in: target.strip, runtime: runtime.ax),
-              !slots.isEmpty,
-              !slots.contains(where: { $0.readStatus == .occupiedUnreadable || $0.readStatus == .unclassified }) else {
+        guard let slots = verifiedInsertSlots(in: target.strip, runtime: runtime.ax), !slots.isEmpty else {
+            onRefusal?("insert_slots_unreadable")
+            return nil
+        }
+        if let bad = slots.first(where: { $0.readStatus == .occupiedUnreadable || $0.readStatus == .unclassified }) {
+            onRefusal?("insert_\(bad.index)_\(bad.readStatus.rawValue)")
             return nil
         }
         var result: [Int: InventoryEntry] = [:]
@@ -8026,6 +8144,7 @@ extension AccessibilityChannel {
     private struct ConditionPollResult: Sendable {
         let satisfied: [Int: InventoryEntry]?   // non-nil only when condition held
         let lastReadable: [Int: InventoryEntry]?
+        var lastRefusal: String?
     }
 
     /// Poll `fullStripInventory` until `condition` holds on a readable snapshot or
@@ -8039,20 +8158,27 @@ extension AccessibilityChannel {
         track: Int,
         runtime: AXLogicProElements.Runtime,
         timeoutMs: Int,
+        redraw: PluginRedraw? = nil,
         condition: ([Int: InventoryEntry]) -> Bool
     ) async -> ConditionPollResult {
         let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
         var lastReadable: [Int: InventoryEntry]? = nil
-        repeat {
-            if let inv = fullStripInventory(track: track, runtime: runtime) {
+        var lastRefusal: String?
+        while true {
+            if let inv = fullStripInventory(track: track, runtime: runtime, redraw: redraw,
+                                            requireDelta: redraw?.removing == true, onRefusal: { lastRefusal = $0 }) {
                 lastReadable = inv
                 if condition(inv) {
                     return ConditionPollResult(satisfied: inv, lastReadable: inv)
                 }
             }
-            try? await Task.sleep(for: .milliseconds(120))
-        } while Date() < deadline
-        return ConditionPollResult(satisfied: nil, lastReadable: lastReadable)
+            // The old loop could spend the end of the budget asleep and return
+            // the previous inventory without ever sampling the deadline.
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0, !Task.isCancelled else { break }
+            try? await Task.sleep(for: .seconds(min(0.12, remaining)))
+        }
+        return ConditionPollResult(satisfied: nil, lastReadable: lastReadable, lastRefusal: lastRefusal)
     }
 
     /// Find the slot where `pluginID` is NEWLY present (occupied-readable in
@@ -8205,12 +8331,16 @@ extension AccessibilityChannel {
         func onStrip(_ inventory: [Int: InventoryEntry]?) -> [String]? {
             inventory.map { $0.sorted { $0.key < $1.key }.map { $0.value.name ?? "unread" } }
         }
+        let removal = straySlot.flatMap { slot in
+            authorizedPluginTrack.flatMap { PluginDrawing.read($0.mixer, runtime: runtime) }
+                .map { PluginRedraw(before: $0, slot: slot, pluginID: strayPluginID, removing: true) }
+        }
         let pressed = await undo(runtime)
         guard pressed == .pressed else {
             return RollbackResult(undo: pressed, succeeded: false,
                                   leftOnStrip: onStrip(fullStripInventory(track: track, runtime: runtime)))
         }
-        let poll = await pollStripInventoryUntil(track: track, runtime: runtime, timeoutMs: 1_500) { inv in
+        let poll = await pollStripInventoryUntil(track: track, runtime: runtime, timeoutMs: 1_500, redraw: removal) { inv in
             strayRemovalConfirmed(
                 in: inv, strayPluginID: strayPluginID, straySlot: straySlot, strayName: strayName) == true
         }

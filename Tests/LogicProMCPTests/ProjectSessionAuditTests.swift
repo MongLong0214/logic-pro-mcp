@@ -234,7 +234,7 @@ private func messySnapshot(
 @Test func testProjectAuditFailsClosedWhenNoDocumentOpen() async throws {
     let cache = StateCache()
     await cache.updateDocumentState(false) // hasDocument defaults to TRUE; flip explicitly.
-    let report = await ProjectSessionAudit.buildAudit(cache: cache)
+    let report = await ProjectSessionAudit.buildAudit(cache: cache, fileReader: .unavailable)
 
     let blocker = try #require(report.findings.first { $0.id == "no_open_document" })
     #expect(blocker.severity == .blocker)

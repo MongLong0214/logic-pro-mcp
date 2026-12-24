@@ -1,5 +1,6 @@
 @preconcurrency import ApplicationServices
 import Foundation
+import MCP
 import Testing
 
 @testable import LogicProMCP
@@ -182,5 +183,34 @@ struct TrackCommandTests {
             #expect(CGEventChannel.keyMap[operation] == nil)
             #expect(MIDIKeyCommandsChannel.mappingTable[operation] == nil)
         }
+    }
+
+    /// Refuses the rename until the track is selected, as with a hidden Mixer on Logic 13 (#1939).
+    private actor SelectingChannel: Channel {
+        nonisolated let id: ChannelID = .accessibility
+        private(set) var operations: [String] = []
+        private var selected = false
+        let selects: Bool
+        let wrote: Bool
+        init(selects: Bool, wrote: Bool = false) { self.selects = selects; self.wrote = wrote }
+        func start() async throws {}
+        func stop() async {}
+        func healthCheck() async -> ChannelHealth { .healthy(detail: "test") }
+        func execute(operation: String, params: [String: String]) async -> ChannelResult {
+            operations.append(operation)
+            if operation == "track.select", selects { selected = true; return .success(HonestContract.encodeStateA()) }
+            if operation == "track.rename", selected { return .success(HonestContract.encodeStateA()) }
+            return .error(HonestContract.encodeStateC(error: .selectionNotExclusive, hint: "", extras: ["write_attempted": wrote]))
+        }
+    }
+
+    @Test(arguments: [(true, false, ["track.rename", "track.select", "track.rename"]), (false, false, ["track.rename", "track.select"]), (true, true, ["track.rename"])])
+    func aRenameRefusedForTheSelectionSelectsAndAsksOnce(_ selects: Bool, _ wrote: Bool, _ expected: [String]) async throws {
+        let router = ChannelRouter(), channel = SelectingChannel(selects: selects, wrote: wrote)
+        await router.register(channel)
+        let result = await TrackDispatcher.handle(command: "rename", params: ["index": .int(1), "name": .string("Lead")], router: router, cache: StateCache())
+        let failed = try #require(result.isError)
+        if expected.count < 3 { #expect(failed) } else { #expect(!failed) }
+        #expect(await channel.operations == expected)
     }
 }

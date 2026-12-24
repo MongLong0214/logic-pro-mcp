@@ -92,6 +92,12 @@ extension AccessibilityChannel {
             ))
         }
 
+        guard params["replace_existing"] == "true" else {
+            return refused(.slotOccupied,
+                "Changing this region's name requires replace_existing:true. Nothing was renamed.",
+                ["observed": target.info.name])
+        }
+
         guard let field = AXHelpers.getChildren(target.item, runtime: runtime.ax)
                 .first(where: { AXHelpers.getRole($0, runtime: runtime.ax) == kAXTextFieldRole }),
               let app = AXLogicProElements.appRoot(runtime: runtime) else {
@@ -105,9 +111,8 @@ extension AccessibilityChannel {
         if Task.isCancelled {
             return refused(.cancelled, "Cancelled before the name editor was opened; nothing was renamed.")
         }
-        guard AXHelpers.performAction(field, kAXPressAction, runtime: runtime.ax) else {
-            return refused(.axWriteFailed, "Logic refused to open the region's name editor; nothing was renamed.")
-        }
+        // The editor decides, not the answer (#1991); one that opened is closed on every way out below.
+        Press.once(field, runtime: runtime.ax)
         await settle()
         // The editor must be open on THIS region's name before anything is typed into it.
         guard let editor: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax),
@@ -134,7 +139,7 @@ extension AccessibilityChannel {
         guard case .success(let after) = enumerateRegionItems(runtime: runtime) else {
             return .success(HonestContract.encodeStateB(
                 reason: .readbackUnavailable,
-                extras: base.merging(["via": "ax_inline_editor", "write_attempted": true]) { _, new in new }
+                extras: base.merging(["via": "ax_inline_editor", "write_attempted": true, "safe_to_retry": false]) { _, new in new }
             ))
         }
         // Read back the SAME element that was edited (AX identity), and require it to still be
@@ -154,7 +159,7 @@ extension AccessibilityChannel {
                 "observed": observed as Any? ?? NSNull(),
                 "observed_names": landed.map(\.info.name),
                 "same_element_found": same != nil,
-                "via": "ax_inline_editor", "write_attempted": true,
+                "via": "ax_inline_editor", "write_attempted": true, "safe_to_retry": false,
             ]) { _, new in new }
         ))
     }

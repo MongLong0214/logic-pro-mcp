@@ -44,15 +44,7 @@ struct ProjectExportPlannerTests {
         #expect(!l2.requiredFor.contains("close"))
         #expect(!plan.requiredConfirmations.contains { $0.requiredFor.contains("close") })
         #expect(!plan.unsupportedOrBlockedSteps.map(\.operation).contains("export_run"))
-        #expect(plan.unsupportedOrBlockedSteps.map(\.operation).contains("export_resume"))
-        #expect(plan.unsupportedOrBlockedSteps.map(\.operation) == ["cloud_delivery", "export_resume"])
-        let stemResume = try #require(
-            plan.unsupportedOrBlockedSteps.first { $0.operation == "export_resume" }
-        )
-        #expect(
-            stemResume.safeAlternative
-                == "No automatic resume is available; partial stem artifacts remain unchanged and this request terminates."
-        )
+        #expect(plan.unsupportedOrBlockedSteps.map(\.operation) == ["cloud_delivery"])
         #expect(plan.baselineVerification.contains("artifact_exists"))
         #expect(plan.baselineVerification.contains("no_silent_overwrite"))
 
@@ -97,18 +89,9 @@ struct ProjectExportPlannerTests {
         // The plan must no longer be silent about what the run needs: every
         // precondition names the execution command it gates.
         #expect(plan.executionPreconditions.map(\.requirement)
-            == ["accessibility_export_panel"])
-        #expect(plan.executionPreconditions.allSatisfy { $0.appliesToCommands == ["export_run"] })
+            == ["accessibility_permission", "automation_permission"])
+        #expect(plan.executionPreconditions.allSatisfy { $0.appliesToCommands == ["export_run", "export_resume"] })
         #expect(plan.executionPreconditions.allSatisfy { !$0.verifyWith.isEmpty })
-
-        let panel = try #require(
-            plan.executionPreconditions.first { $0.requirement == "accessibility_export_panel" }
-        )
-        #expect(panel.detail.contains("One File per Track"))
-        #expect(panel.detail.contains("does not use project.bounce"))
-        #expect(panel.detail.contains("keyboard-driven bounce helper"))
-        #expect(panel.detail.contains("no output format is selected or promised"))
-        #expect(panel.detail.contains("execution-time precondition"))
     }
 
     @Test("#369: execution preconditions encode with snake_case keys and survive round-trip")
@@ -126,20 +109,12 @@ struct ProjectExportPlannerTests {
             try JSONSerialization.jsonObject(with: data) as? [String: Any]
         )
         let preconditions = try #require(object["execution_preconditions"] as? [[String: Any]])
-        #expect(preconditions.count == 4)
+        #expect(preconditions.count == 2)
         let first = try #require(preconditions.first)
-        #expect(first["requirement"] as? String == "automation_permission")
-        #expect(first["applies_to_commands"] as? [String] == ["export_run"])
+        #expect(first["requirement"] as? String == "accessibility_permission")
+        #expect(first["applies_to_commands"] as? [String] == ["export_run", "export_resume"])
         let verifyWith = try #require(first["verify_with"] as? String)
         #expect(!verifyWith.isEmpty)
-        #expect(plan.executionPreconditions.allSatisfy { $0.appliesToCommands == ["export_run"] })
-        #expect(!plan.executionPreconditions.contains {
-            $0.detail.contains("MIDIKeyCommands") || $0.detail.contains("fallback route")
-        })
-        #expect(plan.executionPreconditions.contains {
-            $0.detail.contains("standalone project.bounce (#1695)")
-        })
-
         // Round-trips back into the model unchanged.
         let decoded = try JSONDecoder().decode(ProjectExportPlan.self, from: data)
         #expect(decoded.executionPreconditions == plan.executionPreconditions)

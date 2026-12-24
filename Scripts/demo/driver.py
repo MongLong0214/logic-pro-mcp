@@ -164,9 +164,9 @@ def scenario_film(c, a):
         at_s = (a["enter_bar"][name] - 1) * spb - a["lead_seconds"]
         if name == a["first_part"]:
             at_s = 0.15  # just after the play call returns; the first part swells in from there
-        cues.append((at_s, "logic_mixer", "set_volume", {"track": idx, "value": a["volume"][name]}, f"bring in {name}"))
+        cues.append((at_s, "logic_mixer", "set_volume", {"track": idx, "level_db": a["volume"][name]}, f"bring in {name}"))
     for sec, command, track, value, label in a["rides"]:
-        cues.append((sec, "logic_mixer", command, {"track": TRACKS.index(track), "value": value}, label))
+        cues.append((sec, "logic_mixer", command, {"track": TRACKS.index(track), "level_db" if command == "set_volume" else "value": value}, label))
     cues.append((a["read_at"], None, "read", None, "read: tracks after the mix"))
     cues.sort(key=lambda x: x[0])
     for sec, tool, command, params, label in cues:
@@ -192,14 +192,14 @@ def scenario_cal(c, a):
     time.sleep(2.0)
     c.tool("logic_transport", "play", label="play")
     time.sleep(0.6)
-    plan = [("Pad", 0.4), ("Pad", 0.6), ("Pad", 0.8), ("Keys", 0.8), ("Bass", 0.8), ("Drums", 0.8), ("Lead", 0.8)]
+    plan = [("Pad", "-14.6"), ("Pad", "-6.0"), ("Pad", "1.6"), ("Keys", "1.6"), ("Bass", "1.6"), ("Drums", "1.6"), ("Lead", "1.6")]
     for name, v in plan:
         idx = TRACKS.index(name)
         c.log.write(json.dumps({"marker": f"cal_in {name} {v}", "t_epoch": time.time()}) + "\n")
-        c.tool("logic_mixer", "set_volume", {"track": idx, "value": v}, label=f"cal in {name} {v}")
+        c.tool("logic_mixer", "set_volume", {"track": idx, "level_db": v}, label=f"cal in {name} {v}")
         time.sleep(2.4)
         c.log.write(json.dumps({"marker": f"cal_out {name} {v}", "t_epoch": time.time()}) + "\n")
-        c.tool("logic_mixer", "set_volume", {"track": idx, "value": 0.0}, label=f"cal out {name}")
+        c.tool("logic_mixer", "set_volume", {"track": idx, "level_db": "-∞"}, label=f"cal out {name}")
         time.sleep(0.3)
     c.tool("logic_transport", "stop", label="stop")
 
@@ -217,39 +217,38 @@ def scenario_reset(c, a):
         c.tool("logic_transport", "toggle_metronome", label="reset: metronome off")
     for i in range(len(TRACKS)):
         c.tool("logic_mixer", "set_pan", {"track": i, "value": 0.0}, label=f"reset: pan {TRACKS[i]}")
-        c.tool("logic_mixer", "set_volume", {"track": i, "value": a["start_volume"]}, label=f"reset: volume {TRACKS[i]}")
+        c.tool("logic_mixer", "set_volume", {"track": i, "level_db": a["start_volume"]}, label=f"reset: volume {TRACKS[i]}")
     c.tool("logic_navigate", "goto_bar", {"bar": 1}, label="reset: bar 1")
-    # read back: the tracks resource reports volume on a 0..1 scale where 0 is fully down (-inf dB), not 0 dB
     reply, _ = c.read("logic://tracks", label="reset: read back")
     try:
         rows = json.loads(text_of(reply))["data"]
     except (KeyError, ValueError, TypeError):
         rows = []
     parts = {r.get("name"): r for r in rows if r.get("name") in TRACKS}
-    bad = [n for n in TRACKS if n not in parts or parts[n].get("volume") != 0 or abs(parts[n].get("pan", 0)) > 0.01]
+    bad = [n for n in TRACKS if n not in parts or parts[n].get("level_db") != "-∞" or abs(parts[n].get("pan", 0)) > 0.01]
     if bad:
         raise SystemExit(f"reset read-back failed: not down/centred or unread: {bad}")
-    print("reset read-back:", {n: (parts[n]["volume"], round(parts[n]["pan"], 3)) for n in TRACKS})
+    print("reset read-back:", {n: (parts[n]["level_db"], round(parts[n]["pan"], 3)) for n in TRACKS})
 
 
 ARGS = {
     "reset_tempo": 90,
-    "start_volume": 0.0,
+    "start_volume": "-∞",
     "tempo": 120,
     "start_latency": 0.5,
     "play_at": 8.6,  # film clock: after the READ, SET and PLACE captions have each had their 2 s
     "first_part": "Pad",
     # the four tracks that move; the bass stays centred (a pan of 0 on a centred track would be a no-op)
     "pans": [("Keys", -0.25), ("Pad", 0.20), ("Drums", 0.10), ("Lead", 0.30)],
-    # fader value per part (0..1) when it enters, and the bar it enters on (every part is written from bar 1, the fader decides)
-    "volume": {"Keys": 0.48, "Pad": 0.43, "Bass": 0.41, "Drums": 0.59, "Lead": 0.92},
+    # fader level per part in dB when it enters, and the bar it enters on (every part is written from bar 1, the fader decides)
+    "volume": {"Keys": "-10.2", "Pad": "-13.0", "Bass": "-14.0", "Drums": "-6.2", "Lead": "4.2"},
     "enter_bar": {"Pad": 1, "Keys": 3, "Bass": 5, "Drums": 7, "Lead": 9},
     "lead_seconds": 0.3,
     # (seconds after bar 1, command, track, value, label): the mixing section, bars 10-13
     "rides": [
         (18.0, "set_pan", "Keys", -0.55, "ride: Keys wider"),
-        (20.0, "set_volume", "Pad", 0.52, "ride: Pad up"),
-        (22.0, "set_volume", "Drums", 0.54, "ride: Drums down"),
+        (20.0, "set_volume", "Pad", "-8.4", "ride: Pad up"),
+        (22.0, "set_volume", "Drums", "-7.8", "ride: Drums down"),
         (24.0, "set_pan", "Lead", 0.12, "ride: Lead nearer the centre"),
     ],
     "read_at": 33.5,   # 9.5 s after the last write: the track cache needs about that long to catch up (docs/media/README.md)

@@ -424,6 +424,19 @@ import Testing
         private let app: AXUIElement, arrange: AXUIElement, list: AXUIElement, table: AXUIElement
         private let textWindow: AXUIElement, catching: AXUIElement, edit: AXUIElement
         private let editor: AXUIElement, close: AXUIElement, item: AXUIElement
+        /// Navigate > Rename Marker, the field it opens, and the ruler that shows the playhead.
+        private let renameItem: AXUIElement, field: AXUIElement, ruler: AXUIElement, thumb: AXUIElement
+        private var fieldOn: Int?
+        private var fieldsOpened = 0
+        /// Runs when Rename Marker is pressed, before Logic opens the field, and once it is open.
+        var beforeFieldOpens: @Sendable (NamingScreen) -> Void = { _ in }
+        var whenFieldOpen: @Sendable (NamingScreen) -> Void = { _ in }
+        /// Logic opens the field this long after the press; negative is never.
+        var fieldDelay = 0.0
+        private var paneTable: AXUIElement?, tracksGroup: AXUIElement?
+        /// Whether Logic is in front; behind another application the focus stays in the pane.
+        private(set) var isInFront = true, timesBroughtForward = 0
+        private var walkedRows = 0
         private var texts: [String]
         private var head = (bar: 1, beat: 1, playing: false)
         private var bound = 0
@@ -458,6 +471,17 @@ import Testing
             controlBar = FakeControlBar(builder, base: 50)
             let bar = builder.element(20), navigate = builder.element(21), menu = builder.element(22)
             item = builder.element(23)
+            renameItem = builder.element(24); field = builder.element(25)
+            ruler = builder.element(26); thumb = builder.element(27)
+            builder.setAttribute(renameItem, kAXRoleAttribute as String, kAXMenuItemRole as String)
+            builder.setAttribute(renameItem, kAXTitleAttribute as String, AXLocalePolicy.renameMarkerMenuItem.canonical)
+            builder.setAttribute(field, kAXRoleAttribute as String, kAXTextFieldRole as String)
+            builder.setAttribute(ruler, kAXPositionAttribute as String, axPoint(90, 40))
+            builder.setAttribute(ruler, kAXSizeAttribute as String, axSize(2000, 40))
+            builder.setAttribute(thumb, kAXRoleAttribute as String, kAXValueIndicatorRole as String)
+            builder.setAttribute(thumb, kAXDescriptionAttribute as String, "재생헤드 썸네일")
+            builder.setAttribute(thumb, kAXParentAttribute as String, ruler)
+            builder.setChildren(ruler, [thumb])
             builder.setAttribute(app, kAXMainWindowAttribute as String, arrange)
             builder.setAttribute(app, kAXWindowsAttribute as String, [arrange, list])
             builder.setAttribute(app, kAXMenuBarAttribute as String, bar)
@@ -484,7 +508,7 @@ import Testing
             builder.setAttribute(item, kAXTitleAttribute as String, AXLocalePolicy.openMarkerTextMenuItem.canonical)
             builder.setChildren(bar, [navigate])
             builder.setChildren(navigate, [menu])
-            builder.setChildren(menu, [item])
+            builder.setChildren(menu, [item, renameItem])
             var rows: [AXUIElement] = []
             for index in bars.indices {
                 let row = builder.element(100 + index)
@@ -501,10 +525,30 @@ import Testing
             }
             builder.setAttribute(table, "AXRows", rows)
             builder.setChildren(table, rows)
-            builder.setChildren(arrange, [controlBar.bar])
+            // The Browser, whose thousands of rows nobody asks for.
+            let browser = builder.element(28), browserRow = builder.element(29)
+            builder.setAttribute(browser, kAXRoleAttribute as String, kAXTableRole as String)
+            builder.setAttribute(browserRow, kAXRoleAttribute as String, kAXRowRole as String)
+            builder.setChildren(browser, [browserRow])
+            builder.setChildren(arrange, [controlBar.bar, browser, ruler])
             builder.setChildren(list, [table])
             builder.setChildren(textWindow, [catching, edit, editor])
             refresh()
+        }
+
+        /// The List Editors of the Tracks window have the focus; Rename Marker then opens no field.
+        func focusListEditors(behindAnotherApplication: Bool = false) {
+            isInFront = !behindAnotherApplication
+            let group = builder.element(30), content = builder.element(31), pane = builder.element(32)
+            builder.setAttribute(group, kAXRoleAttribute as String, kAXGroupRole as String)
+            builder.setAttribute(content, kAXRoleAttribute as String, kAXGroupRole as String)
+            builder.setAttribute(content, kAXDescriptionAttribute as String, AXLocalePolicy.trackContentExplicit.canonical)
+            builder.setAttribute(content, kAXParentAttribute as String, group)
+            builder.setAttribute(pane, kAXRoleAttribute as String, kAXTableRole as String)
+            builder.setChildren(group, [content])
+            builder.setChildren(arrange, [controlBar.bar, builder.element(28), ruler, group, pane])
+            builder.setAttribute(app, kAXFocusedUIElementAttribute as String, pane)
+            paneTable = pane; tracksGroup = group
         }
 
         private var underPlayhead: Int { bars.lastIndex { $0 <= head.bar } ?? 0 }
@@ -519,6 +563,57 @@ import Testing
             if isOn(catching) { bound = underPlayhead }
             builder.setAttribute(editor, kAXValueAttribute as String, texts[bound])
             controlBar.show(bar: head.bar, beat: head.beat, playing: head.playing)
+            builder.setAttribute(thumb, kAXPositionAttribute as String, axPoint(x(bar: head.bar) + CGFloat(head.beat - 1) * 5, 60))
+        }
+
+        private func x(bar: Int) -> CGFloat { 100 + CGFloat(bar - 1) * 20 }
+
+        /// Navigate > Rename Marker: the field shows the first line, and the notes are gone (LB-96, 24 of 24).
+        private func openField() {
+            let pressedOn = lock.withLock { underPlayhead }
+            beforeFieldOpens(self)
+            if let paneTable, let focused = builder.attributeValue(app, kAXFocusedUIElementAttribute as String),
+               CFEqual(focused as CFTypeRef, paneTable) { return }
+            if fieldDelay < 0 { return }
+            if fieldDelay > 0 {
+                DispatchQueue.global().asyncAfter(deadline: .now() + fieldDelay) { [self] in showField(on: pressedOn) }
+            } else {
+                showField(on: lock.withLock { underPlayhead })
+            }
+        }
+
+        private func showField(on marker: Int) {
+            lock.withLock {
+                fieldsOpened += 1
+                fieldOn = marker
+                texts[marker] = String(texts[marker].prefix { !$0.isNewline })
+                builder.setAttribute(field, kAXValueAttribute as String, texts[marker])
+                builder.setAttribute(field, kAXPositionAttribute as String, axPoint(x(bar: bars[marker]) + 10, 60))
+                builder.setAttribute(app, kAXFocusedUIElementAttribute as String, field)
+                refresh()
+            }
+            whenFieldOpen(self)
+        }
+
+        private func leaveField() {
+            lock.withLock {
+                if let marker = fieldOn { texts[marker] = builder.attributeValue(field, kAXValueAttribute as String) as? String ?? "" }
+                fieldOn = nil
+                builder.removeAttribute(app, kAXFocusedUIElementAttribute as String)
+                refresh()
+            }
+        }
+
+        var timesFieldOpened: Int { lock.withLock { fieldsOpened } }
+        var fieldIsOpen: Bool { lock.withLock { fieldOn != nil } }
+        var browserRowsWalked: Int { lock.withLock { walkedRows } }
+        /// The ruler's width, or nil when Logic does not say it.
+        func setRuler(width: CGFloat?) {
+            if let width {
+                builder.setAttribute(ruler, kAXSizeAttribute as String, axSize(width, 40))
+            } else {
+                builder.removeAttribute(ruler, kAXSizeAttribute as String)
+            }
         }
 
         func movePlayhead(bar: Int, beat: Int = 1, playing: Bool = false) {
@@ -551,6 +646,8 @@ import Testing
 
         private func press(_ element: AXUIElement) -> Result<Void, AXHelpers.AXStatusError> {
             if CFEqual(element, item) { openTextWindow(); return .success(()) }
+            if CFEqual(element, renameItem) { openField(); return .success(()) }
+            if CFEqual(element, field) { leaveField(); return .success(()) }
             let switchesCatch = CFEqual(element, catching)
             if switchesCatch { beforeCatchSwitches(self) }
             defer { if switchesCatch { afterCatchSwitched(self) } }
@@ -590,7 +687,17 @@ import Testing
                     return late.fails(element, attribute, counting: true)
                         || unread.fails(element, attribute, counting: true) ? .some(nil) : nil
                 },
+                childrenHandler: { [self] element in
+                    if CFEqual(element, builder.element(29)) { lock.withLock { walkedRows += 1 } }
+                    return nil
+                },
                 setAttributeHandler: { [self] element, attribute, value in
+                    if CFEqual(element, field) { builder.setAttribute(field, attribute, value) }
+                    if let tracksGroup, CFEqual(element, tracksGroup), attribute == kAXFocusedAttribute as String {
+                        guard isInFront else { return true }
+                        builder.setAttribute(app, kAXFocusedUIElementAttribute as String, tracksGroup)
+                        return true
+                    }
                     guard CFEqual(element, editor) else { return true }
                     if attribute == kAXFocusedAttribute as String {
                         let focused = lock.withLock { () -> Bool in focusWrites += 1; return focusWrites >= focusesNeeded }
@@ -616,7 +723,8 @@ import Testing
 
         func rename(_ index: Int = 0, to name: String = "Verse") async throws -> [String: Any] {
             let result = await AccessibilityChannel.defaultRenameMarker(
-                params: ["index": String(index), "name": name], runtime: runtime)
+                params: ["index": String(index), "name": name], runtime: runtime,
+                bringForward: { isInFront = true; timesBroughtForward += 1 })
             return try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
         }
     }
@@ -637,6 +745,17 @@ import Testing
         #expect(screen.stored == ["Verse\nsoft", "Bridge\nloud", "Outro"])
         #expect(screen.editPressCount == 2, "one press starts the editing and one ends it")
         #expect(!screen.textWindowIsOpen)
+    }
+
+    @Test(arguments: [false, true])
+    func theFieldOpensAlsoWhenTheListEditorsHadTheFocus(behindAnotherApplication: Bool) async throws {
+        let screen = NamingScreen(bars: [1, 9, 17], texts: ["마커 ##", "마커 ##", "마커 ##"])
+        screen.focusListEditors(behindAnotherApplication: behindAnotherApplication)
+        let body = try await screen.rename()
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(screen.stored == ["Verse", "마커 ##", "마커 ##"])
+        #expect(screen.timesFieldOpened == 1)
+        #expect(screen.timesBroughtForward == 1)
     }
 
     /// Tries the switch again only while it still reads off, whatever AX answered to the press.
@@ -769,17 +888,145 @@ import Testing
         #expect(screen.catches)
     }
 
-    /// Two automatic markers hold the same first line, and what notes the other one has is not known.
-    @Test(arguments: [["마커 ##\nsoft", "마커 ##\nloud"], ["마커 ##", "마커 ##"], ["Verse", "Verse"]])
-    func aMarkerThatCannotBeToldFromAnotherIsNotRenamed(texts: [String]) async throws {
+    // MARK: - Markers whose text cannot be told apart
+
+    @Test(arguments: [["마커 ##", "마커 ##\nloud"], ["마커 ##", "마커 ##"], ["Verse", "Verse"]])
+    func aMarkerWhoseTextFitsAnotherIsNamedInItsField(texts: [String]) async throws {
+        let screen = NamingScreen(bars: [1, 9], texts: texts)
+        let body = try await screen.rename(0, to: "Bridge")
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(screen.stored == ["Bridge", texts[1]])
+        #expect(!screen.textWindowIsOpen)
+        #expect(screen.editPressCount == 0)
+        #expect(screen.timesFieldOpened == 1)
+    }
+
+    /// Opening the field deletes the notes however it is left, so it is not opened.
+    @Test func aMarkerWithNotesIsNotNamedInItsField() async throws {
+        let texts = ["마커 ##\nsoft", "마커 ##\nloud"]
         let screen = NamingScreen(bars: [1, 9], texts: texts)
         let body = try await screen.rename(0, to: "Bridge")
         #expect(body["state"] as? String == "C")
         #expect(body["error"] as? String == "ambiguous_target_name")
-        #expect(body["name_write_failure_stage"] as? String == "target_not_unique")
+        #expect(body["name_write_failure_stage"] as? String == "marker_has_notes")
         #expect(body["indistinguishable_marker_index"] as? Int == 1)
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
         #expect(screen.stored == texts)
+        #expect(screen.timesFieldOpened == 0)
+        #expect(!screen.textWindowIsOpen)
+    }
+
+    @Test func aMarkerWhoseNotesDoNotReadIsNotNamedInItsField() async throws {
+        let screen = NamingScreen(bars: [1, 9], texts: ["마커 ##", "마커 ##"])
+        screen.itemEnabled = false
+        let body = try await screen.rename(0, to: "Bridge")
+        #expect(body["name_write_failure_stage"] as? String == "notes_unread")
+        #expect(screen.timesFieldOpened == 0)
+    }
+
+    /// The text that was read may be the other marker's when the playhead did not stay.
+    @Test func aPlayheadThatMovesWhileTheNotesAreReadStopsTheField() async throws {
+        let screen = NamingScreen(bars: [1, 9], texts: ["마커 ##\nsoft", "마커 ##"])
+        screen.whilePressed = { $0.movePlayhead(bar: 9) }
+        let body = try await screen.rename(0, to: "Bridge")
+        #expect(body["state"] as? String == "C", "\(body)")
+        #expect(screen.stored == ["마커 ##\nsoft", "마커 ##"])
+        #expect(screen.timesFieldOpened == 0)
+    }
+
+    /// The field starts at its marker's start, so it is opened only with the playhead there.
+    @Test func theFieldNeedsThePlayheadAtTheStart() async throws {
+        let screen = NamingScreen(bars: [1, 9], texts: ["마커 ##", "마커 ##"])
+        screen.movePlayhead(bar: 3)
+        let body = try await screen.rename(0, to: "Bridge")
+        #expect(body["name_write_failure_stage"] as? String == "target_unproved")
+        #expect(body["target_position"] as? String == "1.1.1.1")
         #expect(screen.timesOpened == 0)
+        #expect(screen.timesFieldOpened == 0)
+    }
+
+    /// The playhead was in the other marker at the press and is back before anyone looks.
+    @Test(arguments: [false, true])
+    func aFieldOnAnotherMarkerGetsNoName(comesBack: Bool) async throws {
+        let screen = NamingScreen(bars: [1, 9], texts: ["마커 ##", "마커 ##"])
+        screen.beforeFieldOpens = { $0.movePlayhead(bar: 9) }
+        if comesBack { screen.whenFieldOpen = { $0.movePlayhead(bar: 1) } }
+        let body = try await screen.rename(0, to: "Bridge")
+        #expect(body["state"] as? String == "B", "\(body)")
+        #expect(body["name_write_failure_stage"] as? String == "field_place")
+        #expect(try #require(body["other_marker_notes_may_be_lost"] as? Bool))
+        #expect(!(try #require(body["safe_to_retry"] as? Bool)))
+        #expect(screen.stored == ["마커 ##", "마커 ##"])
+    }
+
+    /// The field comes after the wait for it, and the playhead has moved on by then.
+    @Test func aLateFieldIsLeftAndTheAnswerSaysSo() async throws {
+        let screen = NamingScreen(bars: [1, 9], texts: ["마커 ##", "마커 ##"])
+        screen.fieldDelay = 0.7
+        screen.beforeFieldOpens = { $0.movePlayhead(bar: 9) }
+        let body = try await screen.rename(0, to: "Bridge")
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(screen.timesFieldOpened == 1)
+        #expect(!screen.fieldIsOpen)
+        #expect(body["state"] as? String == "B", "\(body)")
+        #expect(body["name_write_failure_stage"] as? String == "field_place")
+        #expect(try #require(body["write_attempted"] as? Bool))
+        #expect(screen.stored == ["마커 ##", "마커 ##"])
+    }
+
+    @Test func aLateFieldOnItsMarkerGetsTheName() async throws {
+        let screen = NamingScreen(bars: [1, 9], texts: ["마커 ##", "마커 ##"])
+        screen.fieldDelay = 0.7
+        let body = try await screen.rename(0, to: "Bridge")
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(screen.stored == ["Bridge", "마커 ##"])
+    }
+
+    /// A field that was asked for can still come, so this is not an answer that nothing was done.
+    @Test func aFieldThatWasNotSeenIsNotAnUntouchedProject() async throws {
+        let screen = NamingScreen(bars: [1, 9], texts: ["마커 ##", "마커 ##"])
+        screen.fieldDelay = -1
+        let body = try await screen.rename(0, to: "Bridge")
+        #expect(body["state"] as? String == "B", "\(body)")
+        #expect(body["name_write_failure_stage"] as? String == "rename_field")
+        #expect(try #require(body["write_attempted"] as? Bool))
+        #expect(!(try #require(body["safe_to_retry"] as? Bool)))
+    }
+
+    /// Whether the field would fit does not read, or it would not and nothing scrolls.
+    @Test(arguments: [nil, 200] as [CGFloat?])
+    func aFieldThatMayNotBeInViewIsNotOpened(rulerWidth: CGFloat?) async throws {
+        let screen = NamingScreen(bars: [1, 9], texts: ["마커 ##", "마커 ##"])
+        screen.setRuler(width: rulerWidth)
+        let body = try await screen.rename(0, to: "Bridge")
+        #expect(body["state"] as? String == "C", "\(body)")
+        #expect(body["name_write_failure_stage"] as? String == "field_out_of_view")
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(screen.timesFieldOpened == 0)
+    }
+
+    @Test func theFieldIsFoundWithoutWalkingTheBrowser() async throws {
+        let screen = NamingScreen(bars: [1, 9], texts: ["마커 ##", "마커 ##"])
+        #expect(try await screen.rename(0, to: "Bridge")["state"] as? String == "A")
+        #expect(screen.browserRowsWalked == 0)
+    }
+
+    @Test func markersLessThanABarApartAreTooCloseForTheField() {
+        func marker(_ id: Int, _ position: String) -> MarkerState {
+            MarkerState(id: id, name: "마커 \(id + 1)", position: position, positionSource: .parser)
+        }
+        #expect(AccessibilityChannel.isABarAway([9, 1, 1, 1], from: [marker(0, "8.1.1.1"), marker(1, "10.1.1.1")]))
+        #expect(!AccessibilityChannel.isABarAway([9, 1, 1, 1], from: [marker(0, "8.3.1.1")]))
+        #expect(!AccessibilityChannel.isABarAway([9, 1, 1, 1], from: [marker(0, "9.4.1.1")]))
+        #expect(!AccessibilityChannel.isABarAway([9, 1, 1, 1], from: [marker(0, "9.1.1.1")]))
+    }
+
+    /// Next to automatic markers a new one can be named, so it is made.
+    @Test func aMarkerToBeNamedIsMadeNextToAutomaticOnes() async throws {
+        let screen = NamingScreen(bars: [1, 9], texts: ["Intro", "마커 ##"])
+        screen.movePlayhead(bar: 20)
+        let body = Self.body(await AccessibilityChannel.defaultCreateMarker(toBeNamed: true, runtime: screen.runtime))
+        #expect(body["name_write_failure_stage"] == nil, "\(body)")
     }
 
     /// `Take ##` was typed by a user: the list shows a number in it, which only the text reveals.
@@ -837,7 +1084,7 @@ import Testing
     func aMarkerThatCouldNotBeNamedIsNotMade(
         stage: String, playing: Bool, textWindow: Bool, texts: [String]
     ) async throws {
-        let screen = NamingScreen(bars: Array([1, 9].prefix(texts.count)), texts: texts)
+        let screen = NamingScreen(bars: Array([1, 20].prefix(texts.count)), texts: texts)
         screen.movePlayhead(bar: 20, playing: playing)
         if textWindow { screen.openTextWindow() }
         let result = await AccessibilityChannel.defaultCreateMarker(toBeNamed: true, runtime: screen.runtime)

@@ -79,37 +79,7 @@ actor ChannelRouter {
     private var midiGroupStartTask: (id: UUID, task: Task<Void, Never>)?
     private var midiGroupStartFailures: [ChannelID: String] = [:]
     private var stopping = false
-    private static let passiveMCUOperations: Set<String> = ["mixer.get_state", "mixer.get_channel_strip"]
     private static let deferredMIDIGroup: Set<ChannelID> = [.midiKeyCommands, .scripter, .coreMIDI]
-
-    // Operations for which an Accessibility `element_not_found` is provably a
-    // PRE-WRITE miss, so a later channel may still run. Three conditions must all
-    // hold before an op belongs here, and #460 is why they are written down rather
-    // than left implicit:
-    //
-    //  1. `element_not_found` means the AX control was never located, so no
-    //     actuation reached Logic and no partial write can be stranded.
-    //  2. The failure is Accessibility-specific — a missing control-bar button or
-    //     ruler element — not a rejection of the request itself.
-    //  3. Every later candidate expresses the same semantics, so falling through
-    //     cannot silently change what the caller asked for.
-    //
-    // `transport.goto_position` satisfies all three exactly as the toggles do: a
-    // missing ruler element moves nothing, and MCU/CoreMIDI/CGEvent all position
-    // the playhead. Omitting it stranded a real default-install workflow whose
-    // first action was `goto_position` (Discussion #455).
-    //
-    // An op that can leave a partial write, or whose later candidates differ in
-    // meaning, must NOT be added here; it needs per-op recovery instead.
-    private static let opsAllowingAXElementNotFoundFallback: Set<String> = [
-        "transport.play",
-        "transport.stop",
-        "transport.record",
-        "transport.toggle_cycle",
-        "transport.toggle_metronome",
-        "transport.toggle_count_in",
-        "transport.goto_position",
-    ]
 
     /// Active routing table (v2). `internal` so test-targets can introspect
     /// the table for invariant checks (T4: bypassReadinessOps ⇄ routingTable).
@@ -137,12 +107,6 @@ actor ChannelRouter {
     ]
 
     // MARK: - Lifecycle
-
-    /// #1906: the verified writes that try the OSC surface before Accessibility.
-    static let oscFirstVerifiedOperations: Set<String> = [
-        "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.set_bypass_verified",
-        "plugin.get_param_verified", "plugin.get_channel_eq_state_verified",
-    ]
 
     func channel(_ id: ChannelID) -> (any Channel)? {
         channels[id]
@@ -324,15 +288,6 @@ actor ChannelRouter {
     ///
     /// Only a refusal that NAMED its cause is worth carrying forward: a bare string, or a success,
     /// tells the next caller nothing it could act on.
-    /// A typed failure from a channel that may have written: not one that says
-    /// `write_attempted: false`.
-    static func attemptedFailure(from raw: String) -> (error: String, hint: String)? {
-        guard let typed = typedRefusal(from: raw),
-              let object = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
-              object["write_attempted"] as? Bool != false else { return nil }
-        return typed
-    }
-
     static func typedRefusal(from raw: String) -> (error: String, hint: String)? {
         guard let data = raw.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -520,20 +475,12 @@ actor ChannelRouter {
         // log while the caller received the next channel's vaguer answer. Measured 2026-09-14: that
         // gap cost hours of root-causing an operation that had described its own precondition.
         var walkedPastRefusal: (channel: String, error: String, hint: String)?
-        // The latest typed failure from a channel that attempted the write. A later channel that
-        // answers only with free-form text (CGEvent's "No keyboard shortcut mapped", a not-ready
-        // health string) or with a typed refusal saying `write_attempted: false` (MCU's
-        // `track_state_unreadable`) sent nothing, so it must not replace the reason of the channel
-        // that did (2026-12-08 review IME-04).
-        var executedFailure: (channel: String, error: String, hint: String, message: String)?
-        // Round 2 review IME-07: when no channel attempted the write, the latest typed no-send
-        // refusal (MCU's `track_state_unreadable`) is still a better diagnosis than free-form text.
-        var noSendFailure: (channel: String, error: String, hint: String, message: String)?
+        // The latest typed refusal. A later channel's free-form text ("No keyboard shortcut mapped")
+        // must not replace it as the reason (2026-12-08 review IME-04, IME-07).
+        var typedReason: (channel: String, error: String, hint: String, message: String)?
         let isBypass = Self.bypassReadinessOps.contains(operation)
-        var lastAnsweredBy: ChannelID?
-        // How many channels actually ran `execute` (#1906): the verbatim State C rule below is
-        // about the channels that answered, not the table length. A chain whose earlier rungs
-        // were all skipped (not registered, unhealthy) left one channel to answer.
+        // How many channels actually ran `execute` (#1906): one that answered alone is quoted
+        // verbatim, whatever the length of the table row.
         var executedChannelCount = 0
 
         for channelID in chain {
@@ -554,8 +501,7 @@ actor ChannelRouter {
                 continue
             }
 
-            if channelID == .mcu && mcuDeferred,
-               !Self.passiveMCUOperations.contains(operation) {
+            if channelID == .mcu && mcuDeferred {
                 if let failure = await startMCUForUse() {
                     if stopping || !Self.mcuUsePermitted {
                         return .error(HonestContract.encodeStateC(
@@ -574,7 +520,7 @@ actor ChannelRouter {
             // first feedback before refusing, so the first MCU call of a session is not lost.
             // Passive reads stay observational: they never wait or ask Logic again.
             if !health.available, channelID == .mcu, !mcuDeferred,
-               !Self.passiveMCUOperations.contains(operation), let mcu = channel as? MCUChannel,
+               let mcu = channel as? MCUChannel,
                await mcu.awaitFirstFeedback() != nil {
                 health = await channel.healthCheck()
             }
@@ -623,7 +569,7 @@ actor ChannelRouter {
                 continue
             }
 
-            if channelID == .mcu && !Self.passiveMCUOperations.contains(operation),
+            if channelID == .mcu,
                stopping || !Self.mcuUsePermitted {
                 return .error(HonestContract.encodeStateC(
                     error: .cancelled, hint: "MCU execution cancelled or ownership expired",
@@ -677,7 +623,7 @@ actor ChannelRouter {
                         extras: ["operation": operation, "write_attempted": false]
                     ))
                 }
-                if channelID == .mcu && !Self.passiveMCUOperations.contains(operation),
+                if channelID == .mcu,
                    stopping || !Self.mcuUsePermitted {
                     return .error(HonestContract.encodeStateC(
                         error: .cancelled, hint: "MCU execution cancelled or ownership expired",
@@ -708,133 +654,49 @@ actor ChannelRouter {
                     "fallback_from_hint": walkedPastRefusal.hint,
                 ], into: message))
             case .error(let msg):
-                // A channel can deliberately refuse an operation when trying
-                // it through another channel would be unsafe (for example, a
-                // keystroke whose target focus cannot be proved). This is
-                // separate from terminal error-code classification and must
-                // preserve the original State C envelope verbatim.
-                // This check intentionally precedes terminal-State-C handling, so a marked
-                // terminal `element_not_found` would bypass `shouldContinueAfterTerminalStateC`.
-                // The two envelopes carrying the marker today — both marker-delete refusals — use
-                // `ax_write_failed`, which is NOT terminal, so the ordering changes no current
-                // behaviour. Do not reorder this, and do not put the marker on a terminal code,
-                // without revisiting that consequence.
-                if HonestContract.isFallbackUnsafeStateC(msg) {
-                    Log.debug(
-                        "\(operation) State C via \(channelID.rawValue) forbids fallback",
-                        subsystem: "router"
-                    )
-                    return result
-                }
-                // v3.1.2 (P1-1) — terminal State C means no other channel can
-                // improve on this answer (`element_not_found`, `invalid_params`,
-                // `not_implemented`). Falling through to the next channel
-                // would risk a vacuous success on a press-only MCU button or
-                // a CGEvent shortcut that targets the wrong UI, masking the
-                // honest AX failure. Preserve the original State C envelope
-                // in that case instead of wrapping it in the generic
-                // "All channels exhausted" message.
-                if HonestContract.isTerminalStateC(msg) {
-                    if Self.shouldContinueAfterTerminalStateC(operation: operation, channelID: channelID, message: msg) {
-                        Log.debug(
-                            "\(operation) terminal State C via \(channelID.rawValue) is recoverable by fallback: \(msg)",
-                            subsystem: "router"
-                        )
-                        lastError = msg
-                        if let typed = Self.attemptedFailure(from: msg) {
-                            executedFailure = (channelID.rawValue, typed.error, typed.hint, msg)
-                        }
-                        continue
-                    }
-                    Log.debug(
-                        "\(operation) terminal State C via \(channelID.rawValue), suppressing fallback",
-                        subsystem: "router"
-                    )
-                    return result
-                }
-                lastAnsweredBy = channelID
-                Log.debug("\(operation) failed via \(channelID.rawValue): \(msg), trying next", subsystem: "router")
-                if walkedPastRefusal == nil, let typed = Self.typedRefusal(from: msg) {
-                    walkedPastRefusal = (channelID.rawValue, typed.error, typed.hint)
-                }
-                if let typed = Self.attemptedFailure(from: msg) {
-                    executedFailure = (channelID.rawValue, typed.error, typed.hint, msg)
-                } else if let typed = Self.typedRefusal(from: msg) {
-                    noSendFailure = (channelID.rawValue, typed.error, typed.hint, msg)
-                }
+                // It may have reached Logic, so nothing is sent again (`ChannelResult`).
+                Log.debug("\(operation) failed via \(channelID.rawValue): \(msg)", subsystem: "router")
+                return HonestContract.stateCErrorCode(msg) != nil
+                    ? result
+                    : .error(Self.failureEnvelope(operation: operation, hint: msg, lastError: msg))
+            case .notSent(let msg):
+                Log.debug("\(operation) not sent via \(channelID.rawValue): \(msg), trying next", subsystem: "router")
                 lastError = msg
+                if let typed = Self.typedRefusal(from: msg) {
+                    if walkedPastRefusal == nil {
+                        walkedPastRefusal = (channelID.rawValue, typed.error, typed.hint)
+                    }
+                    typedReason = (channelID.rawValue, typed.error, typed.hint, msg)
+                }
             }
         }
 
-        // P2 (verified-plugin envelope fidelity) — a single-channel chain has
-        // NO fallback target, so when its sole channel already returned a valid
-        // Honest Contract State C envelope, masking it behind
-        // `channels_exhausted` would strip the State C fidelity the caller needs
-        // (write_attempted, rollback_*, target_identity, hc_schema, state:"C").
-        // This bites the verified-plugin ops (`plugin.set_param_verified` /
-        // `insert_verified`), whose post-write failures `ax_write_failed` and
-        // `readback_mismatch` are deliberately kept OUT of `terminalErrorCodes`
-        // so MULTI-channel chains (e.g. track.set_mute) can still fall back —
-        // but on a single `[.accessibility]` chain that non-terminal classification
-        // wrongly routed them into the exhaustion wrapper below. Return the
-        // channel's envelope verbatim instead.
-        //
-        // Scope guards keep this surgical:
-        //   • `chain.count == 1` — multi-channel chains keep the
-        //     `channels_exhausted` aggregate, so existing fallback semantics
-        //     (testNonTerminalStateCStillFallsThrough) are untouched.
-        //   • `stateCErrorCode(lastError) != nil` — the "channel never executed"
-        //     fallthrough (not registered / unhealthy / not runtime-ready) leaves
-        //     `lastError` as a free-form health string, which is naturally
-        //     excluded, so the MCU/no-channel exhaustion contract is preserved.
-        // Terminal State C is already returned verbatim inside the loop above, so
-        // this only ever fires for the non-terminal-but-valid single-channel case.
-        // #1906: the OSC-first verified writes keep the same fidelity. Their Accessibility rung
-        // is the canonical answer; an OSC refusal before it changes nothing the caller sees.
-        // #1906: a longer chain whose other rungs never executed is the same case — only one
-        // channel answered, so there is nothing to aggregate. Moving MCU ahead of AX on
-        // `mixer.set_volume` must not turn a lone AX State C into `channels_exhausted`.
-        if chain.count == 1 || executedChannelCount == 1
-            || (chain.last == .accessibility && Self.oscFirstVerifiedOperations.contains(operation)
-                && lastAnsweredBy == .accessibility),
-           HonestContract.stateCErrorCode(lastError) != nil {
-            Log.debug(
-                "\(operation) single-channel non-terminal State C surfaced verbatim (no fallback target to mask)",
-                subsystem: "router"
-            )
+        if executedChannelCount == 1, HonestContract.stateCErrorCode(lastError) != nil {
             return .error(lastError)
         }
-
-        // v3.4.5-rc5 (Issues #10/#11) — wrap the "channels exhausted" fallthrough
-        // in a Honest Contract State C envelope so external tooling can branch
-        // on a structured error code instead of regex-matching a free-form
-        // string. Uses the dedicated `.channelsExhausted` error rather than
-        // `.portUnavailable` (which is reserved for the bypass-op "this
-        // channel's port is unwired" semantic; see
-        // v3.4.5-rc5). `last_error` carries the original chain detail for
-        // debugging; `operation` lets the harness route to per-op recovery.
-        // The channel that tried and failed explains the failure; a later channel's free-form
-        // text is kept as `last_channel_error`.
-        var exhaustedExtras: [String: Any] = [:]
-        var exhaustedHint = lastError
-        var reportedError = lastError
-        if let executedFailure = executedFailure ?? noSendFailure {
-            exhaustedHint = executedFailure.hint
-            reportedError = executedFailure.message
-            exhaustedExtras = [
-                "failed_channel": executedFailure.channel,
-                "failed_error": executedFailure.error,
-            ]
-            if lastError != executedFailure.message {
-                exhaustedExtras["last_channel_error"] = lastError
-            }
+        var extras: [String: Any] = ["write_attempted": false]
+        if let typedReason {
+            extras["failed_channel"] = typedReason.channel
+            extras["failed_error"] = typedReason.error
+            if lastError != typedReason.message { extras["last_channel_error"] = lastError }
         }
-        return .error(HonestContract.encodeStateC(
+        return .error(Self.failureEnvelope(
+            operation: operation, hint: typedReason?.hint ?? lastError,
+            lastError: typedReason?.message ?? lastError, extras: extras
+        ))
+    }
+
+    /// v3.4.5-rc5 (Issues #10/#11): an answer without a Honest Contract envelope gets one, so external
+    /// tooling can branch on a structured code. `last_error` keeps the channel's own text.
+    private static func failureEnvelope(
+        operation: String, hint: String, lastError: String, extras: [String: Any] = [:]
+    ) -> String {
+        HonestContract.encodeStateC(
             error: .channelsExhausted,
-            hint: exhaustedHint,
-            extras: exhaustedExtras.merging([
+            hint: hint,
+            extras: extras.merging([
                 "operation": operation,
-                "last_error": reportedError,
+                "last_error": lastError,
                 "terminal": true,
                 "terminal_scope": "mcp_request_only",
                 "human_intervention_required": false,
@@ -842,7 +704,7 @@ actor ChannelRouter {
                 "human_dependent_transitions": 0,
                 "safe_to_retry": false,
             ]) { _, new in new }
-        ))
+        )
     }
 
     private func isCurrentChannel(_ channel: any Channel, id: ChannelID) -> Bool {
@@ -866,16 +728,6 @@ actor ChannelRouter {
                 "write_attempted": false,
             ]
         )
-    }
-
-    private static func shouldContinueAfterTerminalStateC(
-        operation: String,
-        channelID: ChannelID,
-        message: String
-    ) -> Bool {
-        channelID == .accessibility &&
-            opsAllowingAXElementNotFoundFallback.contains(operation) &&
-            HonestContract.stateCErrorCode(message) == HonestContract.FailureError.elementNotFound.rawValue
     }
 
     /// Get health status for all registered channels.

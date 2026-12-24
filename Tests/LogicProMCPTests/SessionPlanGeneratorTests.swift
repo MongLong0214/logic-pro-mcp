@@ -209,6 +209,15 @@ struct SessionPlanSafetyTests {
         #expect(plan.nextSafeAction == "review_plan")
     }
 
+    @Test("Chord Track prompts stay dry runs without reporting the shipped edit as unsupported")
+    func chordTrackPlanning() {
+        let plan = SessionPlanGenerator.plan(prompt: "8-bar funk in E minor with a Chord Track")
+        #expect(!plan.unsupportedOrRiskySteps.contains { $0.operation == "direct_chord_track_edit" })
+        #expect(!plan.chordPlan.isEmpty)
+        #expect(plan.executionMode == "dry_run_only")
+        #expect(plan.workflowSteps.allSatisfy { !$0.executed })
+    }
+
     @Test("third-party plugin requests are reported as unsupported")
     func unsupportedThirdPartyReported() {
         let plan = SessionPlanGenerator.plan(prompt: "8-bar house track in A minor with Serum bass")

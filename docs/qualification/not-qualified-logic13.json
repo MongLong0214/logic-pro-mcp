@@ -18,14 +18,14 @@
       "detail": "the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared"
     },
     {
-      "operation": "audio.recommend_eq",
+      "operation": "audio.recommend_compressor",
       "reason": "readback_not_compared",
       "detail": "the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared"
     },
     {
-      "operation": "edit.bounce_in_place",
-      "reason": "unknown_param_probe_only",
-      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture region + recipe; writes an audio file and opens a Bounce-in-Place dialog (modal)"
+      "operation": "audio.recommend_eq",
+      "reason": "readback_not_compared",
+      "detail": "the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared"
     },
     {
       "operation": "edit.copy",
@@ -33,39 +33,14 @@
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region and a later paste as the only observable of the clipboard (recipe, DESIGN 6a)"
     },
     {
-      "operation": "edit.cut",
+      "operation": "edit.create_region",
       "reason": "unknown_param_probe_only",
-      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region and a region census before/after (recipe, DESIGN 6a)"
-    },
-    {
-      "operation": "edit.delete",
-      "reason": "unknown_param_probe_only",
-      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected fixture region; with focus on a track header it deletes the TRACK (recipe, DESIGN 6a)"
-    },
-    {
-      "operation": "edit.duplicate",
-      "reason": "unknown_param_probe_only",
-      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture with selected regions and a recipe that reads the copies back independently; the AX route (Edit > Repeat > Once) needs no key binding (#1692)"
-    },
-    {
-      "operation": "edit.join",
-      "reason": "unknown_param_probe_only",
-      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs two selected regions on one track (recipe, DESIGN 6a)"
-    },
-    {
-      "operation": "edit.move_to_playhead",
-      "reason": "unknown_param_probe_only",
-      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs exactly one selected region and a playhead elsewhere (recipe, DESIGN 6a)"
+      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a recipe that creates a region on a software instrument track and removes it, with independent readback (#1588)"
     },
     {
       "operation": "edit.normalize",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a selected audio region and an installed key binding (recipe, DESIGN 6a)"
-    },
-    {
-      "operation": "edit.paste",
-      "reason": "unknown_param_probe_only",
-      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs clipboard content and a playhead position (recipe, DESIGN 6a)"
     },
     {
       "operation": "edit.quantize",
@@ -78,24 +53,9 @@
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture with chords on the Chord Track and an independent readback (#1588)"
     },
     {
-      "operation": "edit.redo",
-      "reason": "recipe_refused",
-      "detail": "Logic 13 re-mints the track_ref of a track whose rename is undone, and redo is staged by undoing a rename first (measured on the selected track in the live gate: phase_b.stage_undo_readback: track identity changed), so the cycle cannot prove it undid its own edit on the same track and withholds the history step"
-    },
-    {
-      "operation": "edit.rename_region",
-      "reason": "unknown_param_probe_only",
-      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture region rename + restore recipe with independent readback (#1588)"
-    },
-    {
       "operation": "edit.select_all",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a known region census and a host count of selected regions (recipe, DESIGN 6a)"
-    },
-    {
-      "operation": "edit.split",
-      "reason": "unknown_param_probe_only",
-      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs one selected region spanning the playhead (recipe, DESIGN 6a)"
     },
     {
       "operation": "edit.toggle_step_input",
@@ -104,8 +64,8 @@
     },
     {
       "operation": "edit.undo",
-      "reason": "recipe_refused",
-      "detail": "Logic 13 re-mints the track_ref of a track whose rename is undone (measured: row 0 trk_2B6A... before, trk_EF72... after undo, the name reads the original again), so the cycle cannot prove it undid its own edit on the same track and withholds the inverse (phase_b.readback: track identity changed)"
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran in the gate; its proof is the row of the recipe table, which has not passed on this list's build"
     },
     {
       "operation": "edit.write_chord",
@@ -208,6 +168,11 @@
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a Mackie Control surface: system.setup_control_surface changes persistent Logic preferences (owner decision, DESIGN 9)"
     },
     {
+      "operation": "mixer.ensure_aux_bus_verified",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran in the gate; no row of the recipe table yet"
+    },
+    {
       "operation": "mixer.get_input_bus_verified",
       "reason": "semantic_validator_unavailable",
       "detail": "the oracle declares an independent-readback deferral (best status is protocolSmoke); needs a fixture Aux; logic13_strip_parent_unreadable: under strip focus the passive Mixer witness cannot be built because the focused strip's AXParent reads -25212 (R4/L32-strip-pm); no new witness shape in v3.19.0 (CTO decision); with track-group focus it refuses 'no exact held selection scope', whose failing checkpoint is not yet named (D1 not built), although the Mixer route it needs does move the selection (R5/M4-write-S1-1..3)"
@@ -228,9 +193,19 @@
       "detail": "the oracle declares an independent-readback deferral (best status is protocolSmoke); needs an occupied send in the fixture; the fresh strip listing reports every send slot observed_empty on this fixture, so there is no target_ref and ordinal to pass"
     },
     {
+      "operation": "mixer.get_side_chain_verified",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran in the gate; no row of the recipe table yet"
+    },
+    {
       "operation": "mixer.insert_plugin",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; legacy insert path has NO editor cleanup (needs product P6) and needs the editor-open variant (P4)"
+    },
+    {
+      "operation": "mixer.remove_aux_bus_verified",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran in the gate; no row of the recipe table yet"
     },
     {
       "operation": "mixer.remove_plugin",
@@ -273,29 +248,34 @@
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture Aux receiver (needs product P1) and a send to restore (DESIGN 6a)"
     },
     {
+      "operation": "mixer.set_side_chain_verified",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran in the gate; no row of the recipe table yet"
+    },
+    {
       "operation": "navigate.capture_markers",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; opens and must close a Marker List window, which disarms later Track-menu operations (needs product P9)"
     },
     {
       "operation": "navigate.create_marker",
-      "reason": "recipe_refused",
-      "detail": "the recipe acts only on a fresh, readable logic://markers read, and with the Marker List closed (the operations close the list they open) that read is marker_list_not_open, so the recipe refuses before it stages anything; nav.capture_markers cannot stand in on Logic 13 (measured: AXTitle read -25212, then scroll_inventory -25200), so there is no independent marker readback that does not leave the list open"
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran in the gate; its proof is the row of the recipe table, which has not passed on this list's build"
     },
     {
       "operation": "navigate.delete_marker",
-      "reason": "recipe_refused",
-      "detail": "the recipe acts only on a fresh, readable logic://markers read, and with the Marker List closed (the operations close the list they open) that read is marker_list_not_open, so the recipe refuses before it stages anything; nav.capture_markers cannot stand in on Logic 13 (measured: AXTitle read -25212, then scroll_inventory -25200), so there is no independent marker readback that does not leave the list open"
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran in the gate; its proof is the row of the recipe table, which has not passed on this list's build"
     },
     {
       "operation": "navigate.goto_marker",
-      "reason": "recipe_refused",
-      "detail": "the recipe acts only on a fresh, readable logic://markers read, and with the Marker List closed (the operations close the list they open) that read is marker_list_not_open, so the recipe refuses before it stages anything; nav.capture_markers cannot stand in on Logic 13 (measured: AXTitle read -25212, then scroll_inventory -25200), so there is no independent marker readback that does not leave the list open"
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran in the gate; its proof is the row of the recipe table, which has not passed on this list's build"
     },
     {
       "operation": "navigate.rename_marker",
-      "reason": "recipe_refused",
-      "detail": "the recipe acts only on a fresh, readable logic://markers read, and with the Marker List closed (the operations close the list they open) that read is marker_list_not_open, so the recipe refuses before it stages anything; nav.capture_markers cannot stand in on Logic 13 (measured: AXTitle read -25212, then scroll_inventory -25200), so there is no independent marker readback that does not leave the list open"
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran in the gate; its proof is the row of the recipe table, which has not passed on this list's build"
     },
     {
       "operation": "navigate.set_zoom",
@@ -311,6 +291,11 @@
       "operation": "navigate.zoom_to_fit",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; send-only (State B): no verified readback of the zoom (recipe, DESIGN 6a)"
+    },
+    {
+      "operation": "plugins.apply_parameters_verified",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran; needs a fixture insert and Logic's OSC surface, which the gate does not set up (#955)"
     },
     {
       "operation": "plugins.get_channel_eq_state_verified",
@@ -331,6 +316,11 @@
       "operation": "plugins.get_param_verified",
       "reason": "semantic_validator_unavailable",
       "detail": "the oracle declares an independent-readback deferral (best status is protocolSmoke); needs a readable parameter on a fixture insert; the value must equal the stock default; its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select"
+    },
+    {
+      "operation": "plugins.get_parameters_verified",
+      "reason": "semantic_validator_unavailable",
+      "detail": "the oracle declares an independent-readback deferral; needs a fixture insert and Logic's OSC surface, which the gate does not set up (#955)"
     },
     {
       "operation": "plugins.insert_verified",
@@ -356,6 +346,11 @@
       "operation": "plugins.set_param_verified",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; opens a plug-in editor and Logic leaves key focus on a strip (needs product P7); needs editor-open variant (P4); its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select"
+    },
+    {
+      "operation": "plugins.undo_parameters_verified",
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran; undoes a list apply_parameters_verified wrote in the same session (#955)"
     },
     {
       "operation": "project.apply_session_repair",
@@ -538,46 +533,6 @@
       "detail": "consent-first zero-write probe only (consent_required / invalid_params); the handler changes persistent Logic preferences, so qualifying it needs an owner decision (DESIGN 9)"
     },
     {
-      "operation": "tracks.arm_only",
-      "reason": "unknown_param_probe_only",
-      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs fixture tracks and logic://tracks plus host headers as the readback (DESIGN 6a)"
-    },
-    {
-      "operation": "tracks.create_audio",
-      "reason": "recipe_disabled",
-      "detail": "recipe exists but the Phase C kill switch (phaseCTrackCyclesEnabled=false) keeps it off until a leaking run is explained AND a clean one is reproducible (CTO decision)"
-    },
-    {
-      "operation": "tracks.create_drummer",
-      "reason": "unknown_param_probe_only",
-      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; creates a track; needs the disposable fixture (DESIGN 6a)"
-    },
-    {
-      "operation": "tracks.create_external_midi",
-      "reason": "unknown_param_probe_only",
-      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; creates a track; needs the disposable fixture (DESIGN 6a)"
-    },
-    {
-      "operation": "tracks.create_instrument",
-      "reason": "recipe_disabled",
-      "detail": "recipe exists but the Phase C kill switch (phaseCTrackCyclesEnabled=false) keeps it off until a leaking run is explained AND a clean one is reproducible (CTO decision)"
-    },
-    {
-      "operation": "tracks.delete",
-      "reason": "recipe_disabled",
-      "detail": "recipe exists but the Phase C kill switch (phaseCTrackCyclesEnabled=false) keeps it off until a leaking run is explained AND a clean one is reproducible (CTO decision); its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select"
-    },
-    {
-      "operation": "tracks.duplicate",
-      "reason": "unknown_param_probe_only",
-      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; send-only (State B); needs logic://tracks plus host headers as the readback (DESIGN 6a); its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select"
-    },
-    {
-      "operation": "tracks.list_library",
-      "reason": "env_precondition",
-      "detail": "requires an exact open Library panel with readable inventory; no fixture opens it (needs product P3)"
-    },
-    {
       "operation": "tracks.record_sequence",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; the fixture builder's first live call (DESIGN 3 F9); leaves a layer-101 display-mode menu unless closed; its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select"
@@ -598,19 +553,9 @@
       "detail": "requires an open plug-in window with a Setting dropdown and has no target identity (needs product P5)"
     },
     {
-      "operation": "tracks.select",
-      "reason": "restore_not_verified",
-      "detail": "on Logic 13 the rail AXSelectedChildren write is accepted with no effect (R5/M4-railwrite-S1); since #1600 select moves the selection through the main Mixer's strip only when the Mixer is in Tracks view with every type filter on and every header name equal to its strip's name field, and refuses before any write otherwise; the qualification cycle for it is not verified: the live gate on 2026-11-28 observed record status not_qualified with cycle shape verified false, so nothing is claimed"
-    },
-    {
       "operation": "tracks.set_automation",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a Mackie Control surface (owner decision, DESIGN 9)"
-    },
-    {
-      "operation": "tracks.set_input_monitoring",
-      "reason": "unknown_param_probe_only",
-      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; no qualification recipe writes and restores the target and the peer tracks Logic switches off (#1693)"
     },
     {
       "operation": "tracks.set_instrument",
@@ -625,12 +570,12 @@
     {
       "operation": "tracks.stack",
       "reason": "unknown_param_probe_only",
-      "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs fixture tracks and the Mixer showing every strip (#1687)"
+      "detail": "only the unknown-parameter zero-write probe ran; its row in the recipe table is kept out of the gate because the command does not always get the exact track selection through the Mixer (selection_not_exact in 5 of 6 live runs on Logic 13.0, 2026-12-23)"
     },
     {
       "operation": "transport.fast_forward",
-      "reason": "recipe_refused",
-      "detail": "the recipe needs a fresh full stopped position; Logic 13 shows only bar and beat in the control bar, so the pre-state read is unavailable (phase_b.pre_state: fresh stopped full position unavailable)"
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran in the gate; its proof is the row of the recipe table, which has not passed on this list's build"
     },
     {
       "operation": "transport.fast_forward_continuous",
@@ -644,8 +589,8 @@
     },
     {
       "operation": "transport.rewind",
-      "reason": "recipe_refused",
-      "detail": "the recipe needs a fresh full stopped position; Logic 13 shows only bar and beat in the control bar, so the pre-state read is unavailable (phase_b.pre_state: fresh stopped full position unavailable)"
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran in the gate; its proof is the row of the recipe table, which has not passed on this list's build"
     },
     {
       "operation": "transport.rewind_continuous",
@@ -659,8 +604,8 @@
     },
     {
       "operation": "transport.toggle_autopunch",
-      "reason": "recipe_refused",
-      "detail": "logic://transport/state does not report isAutopunchEnabled on Logic 13 (no unique observed direct mode checkbox), so the recipe has no independent pre-state to compare"
+      "reason": "unknown_param_probe_only",
+      "detail": "only the unknown-parameter zero-write probe ran in the gate; its proof is the row of the recipe table, which has not passed on this list's build"
     }
   ],
   "promised": [

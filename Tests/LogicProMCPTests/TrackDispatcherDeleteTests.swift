@@ -46,7 +46,7 @@ private actor StateBSelectMockChannel: Channel {
 
 // MARK: - Tests
 
-@Test func testDeleteRefusesOnUnverifiedSelection() async {
+@Test func testDeleteRefusesOnUnverifiedSelection() async throws {
     // Arrange: the only channel registered for `track.select` returns
     // State B (verified:false). The ax channel handles `track.delete`,
     // and we'll assert that it never gets called.
@@ -84,7 +84,7 @@ private actor StateBSelectMockChannel: Channel {
     #expect(axOps.isEmpty, "track.delete must NOT be routed after State B select")
 }
 
-@Test func testDeleteProceedsOnVerifiedSelection() async {
+@Test func testDeleteProceedsOnVerifiedSelection() async throws {
     // Companion to the State B refusal test: confirm the verified path
     // still completes end-to-end. `VerifiedSelectMockChannel` lives in
     // DispatcherTests.swift (same target).
@@ -119,7 +119,7 @@ private actor StateBSelectMockChannel: Channel {
 // meant duplicating whatever was actually selected when the AX read-back
 // couldn't confirm the requested track. Post-fix duplicate refuses with
 // the same hint pattern so the caller can re-issue selection.
-@Test func testDuplicateRefusesOnUnverifiedSelection() async {
+@Test func testDuplicateRefusesOnUnverifiedSelection() async throws {
     let router = ChannelRouter()
     let mcu = StateBSelectMockChannel(id: .mcu)
     let ax = MockChannel(id: .accessibility)
@@ -152,7 +152,7 @@ private actor StateBSelectMockChannel: Channel {
     #expect(axOps.isEmpty, "track.duplicate must NOT be routed after State B select")
 }
 
-@Test func testDuplicateProceedsOnVerifiedSelection() async {
+@Test func testDuplicateProceedsOnVerifiedSelection() async throws {
     // Companion to the State B refusal test for duplicate.
     let router = ChannelRouter()
     let mcu = VerifiedSelectMockChannel(id: .mcu)

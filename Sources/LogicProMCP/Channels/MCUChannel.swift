@@ -182,17 +182,7 @@ actor MCUChannel: Channel {
         let hint: String
     }
 
-    struct StripFader: Equatable, Sendable {
-        let name: String
-        let raw: Double
-        let level: String
-        /// Logic's Master strip, by its own controls (`isMasterStrip`), never by its name.
-        var isMaster = false
-    }
-
     struct AXReadback: Sendable {
-        let readVolume: @Sendable (Int) async -> Double?
-        let readPan: @Sendable (Int) async -> Double?
         let readAutomationMode: @Sendable (Int) async -> AutomationMode?
         let readSelectedTrack: @Sendable () async -> Int?
         /// Exact AX selection used only to restore the selection that a strip-identity probe
@@ -220,13 +210,7 @@ actor MCUChannel: Channel {
         /// track, and nothing is sent. `nil` (no reader, or an unread name) leaves the Select probe
         /// as the only identity proof.
         let readTrackName: (@Sendable (Int) async -> String?)?
-        /// Name, raw fader position and Logic's own dB text of every visible Mixer strip, in order;
-        /// nil when any of them did not read.
-        let readStripFaders: @Sendable () async -> [StripFader]?
-
         init(
-            readVolume: @escaping @Sendable (Int) async -> Double?,
-            readPan: @escaping @Sendable (Int) async -> Double?,
             readAutomationMode: @escaping @Sendable (Int) async -> AutomationMode? = { _ in nil },
             readSelectedTrack: @escaping @Sendable () async -> Int? = { nil },
             selectTrack: (@Sendable (Int) async -> Bool)? = nil,
@@ -234,13 +218,9 @@ actor MCUChannel: Channel {
             readSoloed: @escaping @Sendable (Int) async -> Bool? = { _ in nil },
             readArmed: @escaping @Sendable (Int) async -> Bool? = { _ in nil },
             reconcileModal: (@Sendable (_ request: AccessibilityChannel.ModalWatchRequest) async -> AccessibilityChannel.ModalReconcileOutcome)? = nil,
-            readTrackName: (@Sendable (Int) async -> String?)? = nil,
-            readStripFaders: @escaping @Sendable () async -> [StripFader]? = { nil }
+            readTrackName: (@Sendable (Int) async -> String?)? = nil
         ) {
-            self.readStripFaders = readStripFaders
             self.readTrackName = readTrackName
-            self.readVolume = readVolume
-            self.readPan = readPan
             self.readAutomationMode = readAutomationMode
             self.readSelectedTrack = readSelectedTrack
             self.selectTrack = selectTrack
@@ -324,128 +304,6 @@ actor MCUChannel: Channel {
         self.axReadback = axReadback
         self.sleep = sleep
         self.feedbackParser = MCUFeedbackParser(cache: cache)
-    }
-
-    /// Whose echo a fader write waits for. The master is not a track, so it has no strip index.
-    enum FaderEchoSource {
-        case track(Int)
-        case master
-    }
-
-    private func faderEchoSnapshot(_ fader: FaderEchoSource) async -> (volume: Double?, updatedAt: Date?) {
-        switch fader {
-        case .track(let index): return await cache.getFaderEchoSnapshot(strip: index)
-        case .master: return await cache.getMasterFaderEchoSnapshot()
-        }
-    }
-
-    /// v3.1.0 (T4) — poll StateCache for a matching fader echo. The MCU
-    /// feedback parser writes to `cache.channelStrips[strip].volume` as
-    /// pitch-bend events arrive. We poll every 25ms and accept the value if
-    /// it lands within `tolerance` of `target` before `timeoutMs` elapses.
-    /// The 14-bit MCU resolution tolerance is 2/16383 (±2 LSB) as the default.
-    ///
-    /// v3.1.0 (Ralph-2 / C1) — `requireFreshAfter`, when non-nil, requires
-    /// the echo's write-timestamp (`cache.getFaderUpdatedAt(strip:)`) to be
-    /// strictly newer than that deadline. This prevents a stale cache value
-    /// left over from a previous confirmed `set_volume 0.5` from
-    /// false-positively acknowledging a later `set_volume 0.5` against a
-    /// disconnected transport.
-    ///
-    /// Returns the observed volume if a matching, fresh echo arrived, or nil
-    /// on timeout / stale-only.
-    func pollFaderEcho(
-        _ fader: FaderEchoSource,
-        target: Double,
-        timeoutMs: Int,
-        requireFreshAfter: Date? = nil
-    ) async -> Double? {
-        let pollIntervalNs: UInt64 = 25_000_000
-        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
-        // Logic answers with where the fader landed on its own 0...233 grid, not with the bytes it
-        // was sent: 9010 came back as 8962 (measured on 13.0). Same raw step is the same volume.
-        let targetStep = AXValueExtractors.logicMixerFaderRawStep(target)
-        while Date() < deadline {
-            // v3.4.5-rc5: read volume + timestamp
-            // in a single actor turn. Two separate awaits left a TOCTOU
-            // window where a concurrent `updateFader` could pair an old
-            // value with a new timestamp and false-positive State A.
-            let snapshot = await faderEchoSnapshot(fader)
-            if let observed = snapshot.volume, AXValueExtractors.logicMixerFaderRawStep(observed) == targetStep {
-                if let sendAt = requireFreshAfter {
-                    if let writtenAt = snapshot.updatedAt, writtenAt > sendAt {
-                        return observed
-                    }
-                    // Value matches but stale — keep polling until either a
-                    // new echo arrives or the deadline elapses.
-                } else {
-                    return observed
-                }
-            }
-            try? await Task.sleep(nanoseconds: pollIntervalNs)
-        }
-        // Deadline hit. Re-snapshot atomically before deciding.
-        let finalSnap = await faderEchoSnapshot(fader)
-        if let sendAt = requireFreshAfter {
-            if let writtenAt = finalSnap.updatedAt, writtenAt > sendAt {
-                return finalSnap.volume
-            }
-            return nil
-        }
-        return finalSnap.volume
-    }
-
-    /// v3.1.3 (#1) — poll StateCache for a matching V-Pot pan echo. Mirrors
-    /// `pollFaderEcho` but reads the LED-ring-derived pan written by
-    /// `MCUFeedbackParser` on CC 0x30..0x37.
-    ///
-    /// `tolerance` is normalised to the [-1, +1] pan range. The MCU LED ring
-    /// has 11 discrete positions across the full range (asymmetric: 6 left,
-    /// 5 right). A single LED step is ~0.167 units on the left and ~0.2 on
-    /// the right; we default to ±0.1 (≈ ±0.5 LED) which is tight enough to
-    /// reject obvious mismatches but tolerant of the LED-ring quantisation.
-    ///
-    /// `requireFreshAfter`, when non-nil, demands the cache write timestamp
-    /// (`cache.getPanUpdatedAt(strip:)`) be strictly newer than that deadline,
-    /// so a previously-cached pan value cannot masquerade as a fresh echo on
-    /// an identical-target re-send (same anti-stale guard as Ralph-2 / C1
-    /// applied to `set_volume`).
-    ///
-    /// Returns the observed pan if a fresh matching echo arrived, or nil on
-    /// timeout / stale-only.
-    func pollPanEcho(
-        strip: Int,
-        target: Double,
-        timeoutMs: Int,
-        tolerance: Double = 0.1,
-        requireFreshAfter: Date? = nil
-    ) async -> Double? {
-        let pollIntervalNs: UInt64 = 25_000_000
-        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
-        while Date() < deadline {
-            // v3.4.5-rc5: atomic (pan, updatedAt)
-            // snapshot — same TOCTOU rationale as pollFaderEcho.
-            let snapshot = await cache.getPanEchoSnapshot(strip: strip)
-            if let observed = snapshot.pan, abs(observed - target) <= tolerance {
-                if let sendAt = requireFreshAfter {
-                    if let writtenAt = snapshot.updatedAt, writtenAt > sendAt {
-                        return observed
-                    }
-                } else {
-                    return observed
-                }
-            }
-            try? await Task.sleep(nanoseconds: pollIntervalNs)
-        }
-        // Deadline hit: re-snapshot atomically before deciding.
-        let finalSnap = await cache.getPanEchoSnapshot(strip: strip)
-        if let sendAt = requireFreshAfter {
-            if let writtenAt = finalSnap.updatedAt, writtenAt > sendAt {
-                return finalSnap.pan
-            }
-            return nil
-        }
-        return finalSnap.pan
     }
 
     func start() async throws {
@@ -532,26 +390,25 @@ actor MCUChannel: Channel {
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         switch operation {
-        case "mixer.set_volume":
-            return await executeSetVolume(params)
-        case "mixer.set_pan":
-            return await executeSetPan(params)
-        case "mixer.set_master_volume":
-            return await executeSetMasterVolume(params)
         case "mixer.bank":
             return await executeBank(params)
         case "mixer.set_send":
             return .error("MCU send targeting is not deterministic enough for the production MCP contract")
         case "transport.play":
             return await sendTransport(.play)
+        // Apple's control surface guide: SHIFT + PLAY is Pause.
+        case "transport.pause":
+            return await sendTransport(.play, shifted: true)
+        case "transport.resume":
+            return await sendTransport(.play)
         case "transport.stop":
             return await sendTransport(.stop)
         case "transport.record":
             return await sendTransport(.record)
         case "transport.toggle_cycle":
-            return await sendToggle(.cycle)
+            return await sendToggle(.cycle, stateKnown: params["state_known"] == "true")
         case "transport.toggle_metronome":
-            return await sendToggle(.click)
+            return await sendToggle(.click, stateKnown: params["state_known"] == "true")
         case "transport.goto_position":
             return await executeGotoPosition(params)
         // #1692: the shuttle. Logic keeps winding after the press until a stop.
@@ -574,7 +431,7 @@ actor MCUChannel: Channel {
         case "track.set_automation":
             return await executeAutomation(params)
         default:
-            return .error("Unknown MCU operation: \(operation)")
+            return .notSent("Unknown MCU operation: \(operation)")
         }
     }
 
@@ -761,339 +618,6 @@ actor MCUChannel: Channel {
         ]
     }
 
-    // MARK: - Command Implementations
-
-    /// MCU fader re-sends allowed to land a quantized write on the target raw step, and how far
-    /// off (in raw steps) a landing may be to count as quantization rather than a wrong fader.
-    static let volumeGridCorrectionBudget = 3
-    static let volumeGridCorrectionMaxSteps = 3
-
-    private func executeSetVolume(_ params: [String: String]) async -> ChannelResult {
-        let operation = "mixer.set_volume"
-        let track: Int
-        let value: Double
-        do {
-            track = try Self.requiredTrackIndex(params["index"], operation: operation)
-            value = try Self.requiredUnitValue(params["volume"], field: "volume", operation: operation)
-        } catch let failure as ValidationFailure {
-            return Self.invalidParams(failure.hint, operation: operation)
-        } catch {
-            return Self.invalidParams("Invalid MCU parameters for \(operation)", operation: operation)
-        }
-        let timeoutMs = Self.echoTimeoutMs
-
-        // #1906 phase 1: MCU goes before AX for set_volume, and the MCU fader echo cannot say
-        // which track a strip belongs to. The target track's own AX fader reading is the
-        // identity proof, so without one nothing is sent and the refusal is non-terminal: the
-        // router walks on to AX. A request bound to one physical mixer strip is AX's alone.
-        var refusalExtras: [String: Any] = [
-            "operation": operation, "channel": "MCU", "track": track,
-            "requested": value, "write_attempted": false,
-        ]
-        if AXMixerStripBinding.current != nil {
-            return .error(HonestContract.encodeStateC(
-                error: .trackStateUnreadable,
-                hint: "\(operation) sent nothing over MCU: the request is bound to a physical mixer "
-                    + "strip the MCU surface cannot address. Another channel may still set it.",
-                extras: refusalExtras
-            ))
-        }
-        guard let readVolume = axReadback?.readVolume, let before = await readVolume(track) else {
-            refusalExtras["observed"] = NSNull()
-            return .error(HonestContract.encodeStateC(
-                error: .trackStateUnreadable,
-                hint: "\(operation) sent nothing over MCU: track \(track)'s fader could not be read, so "
-                    + "an MCU fader move could not be tied to that track. Another channel may still set it.",
-                extras: refusalExtras
-            ))
-        }
-        let targetStep = AXValueExtractors.logicMixerFaderRawStep(value)
-        if AXValueExtractors.logicMixerFaderRawStep(before) == targetStep {
-            var extras = refusalExtras
-            extras["observed"] = before
-            extras["observed_ax"] = before
-            extras["verify_source"] = "ax_readback"
-            return .success(HonestContract.encodeStateA(extras: extras))
-        }
-
-        // Strip identity (#1906 review 1): an AX fader reading proves the target track exists, not
-        // that MCU strip `track % 8` is that track. Bind the strip first with the #1020 Select
-        // probe; a probe that does not select the target sends no fader, restores the selection,
-        // marks the bank untrusted and refuses non-terminally so AX sets the volume.
-        if let refusal = Self.bankTargetOutOfRange(track) { return refusal }
-        return await withProbedStripWrite(track: track, operation: operation) { strip in
-            // v3.1.0 (Ralph-2 / C1) — stamp the send moment *before* the
-            // write so pollFaderEcho can reject stale cache values that
-            // pre-date this call. Without the stamp, an identical-value
-            // re-send (set_volume 0.5 twice in a row) could return State A
-            // on the stale echo from the first call even when the transport
-            // is disconnected.
-            let sendAt = Date()
-            let bytes = MCUProtocol.encodeFader(track: strip, value: value)
-            guard await self.sendCommand(bytes) else {
-                return Self.admissionRefusal(operation: operation, track: track)
-            }
-            // Poll the feedback parser's echo write into StateCache. Confirmed
-            // fresh echo → State A. Timeout / stale-only → State B
-            // `echo_timeout_<ms>ms`.
-            let observed = await self.pollFaderEcho(
-                .track(track), target: value, timeoutMs: timeoutMs,
-                requireFreshAfter: sendAt
-            )
-            var extras: [String: Any] = [
-                "requested": value,
-                "observed": observed ?? NSNull(),
-                "observed_mcu": observed ?? NSNull(),
-                "observed_ax": NSNull(),
-                "track": track
-            ]
-            for (k, v) in await self.mcuConnectionExtras(snapshotNow: sendAt) { extras[k] = v }
-            extras["write_attempted"] = true
-            extras["observed_ax_before"] = before
-            // The echo says a strip moved; only the target track's own AX fader says it was this
-            // track's (#1906). Echo alone is never State A.
-            //
-            // Landed means the same raw step on Logic's own `0...233` grid, the value an AX
-            // write sets and every exact re-read compares. Logic quantizes the 14-bit MCU fader
-            // onto that grid and can land one step short (#1914: sent 173/233, landed 172), so
-            // a fader that settles a step or two off is moved again by the observed error.
-            var observedAXRead: Double?
-            var sendValue = value
-            for correction in 0...Self.volumeGridCorrectionBudget {
-                if correction > 0 {
-                    await self.sendCommand(MCUProtocol.encodeFader(track: strip, value: sendValue))
-                }
-                for attempt in 0..<Self.stripButtonReadbackPollBudget {
-                    observedAXRead = await readVolume(track)
-                    if let read = observedAXRead,
-                       AXValueExtractors.logicMixerFaderRawStep(read) == targetStep { break }
-                    if attempt < Self.stripButtonReadbackPollBudget - 1 {
-                        await self.sleep(.milliseconds(Self.stripButtonReadbackPollMilliseconds))
-                    }
-                }
-                guard let read = observedAXRead else { break }
-                let stepError = targetStep - AXValueExtractors.logicMixerFaderRawStep(read)
-                if stepError == 0 || abs(stepError) > Self.volumeGridCorrectionMaxSteps { break }
-                sendValue = min(max(sendValue + (value - read), 0.0), 1.0)
-                extras["grid_corrections"] = correction + 1
-            }
-            if let observedAX = observedAXRead {
-                extras["observed"] = observedAX
-                extras["observed_ax"] = observedAX
-                extras["verify_source"] = "ax_readback"
-                if AXValueExtractors.logicMixerFaderRawStep(observedAX) == targetStep {
-                    return .success(HonestContract.encodeStateA(extras: extras))
-                }
-                return .success(HonestContract.encodeStateB(
-                    reason: .readbackMismatch, extras: extras
-                ))
-            }
-
-            return .success(HonestContract.encodeStateB(
-                reason: .echoTimeout(ms: timeoutMs), extras: extras
-            ))
-        }
-    }
-
-    /// Logic's pan grid: -64...63, in the public pan contract (`headerPanContract`): the raw grid's
-    /// electrical centre is -0.5, so step r reads (r + 0.5) / 63.5 and Logic's centre (0) is 1/127.
-    /// `readPan` must answer in this same contract, or a restore lands steps away from its target.
-    static func panStep(_ value: Double) -> Int {
-        min(max(Int((value * 63.5).rounded(.down)), -64), 63)
-    }
-    /// How many V-Pot sends one set_pan may make before it gives up and lets AX set the value.
-    static let panCorrectionBudget = 8
-
-    /// `mixer.set_pan` through the MCU V-Pot (#1906 WP1). The V-Pot is a relative rotation, so the
-    /// write is a closed loop on Logic's own pan: the target track's AX pan knob is read before
-    /// (identity and starting point), the strip is bound by the Select probe, the V-Pot is turned
-    /// by the remaining step count, and the knob is read again until it shows the requested step.
-    /// No AX reading, a strip showing something other than this track's pan, or a loop that does
-    /// not land: nothing more is sent and the refusal is non-terminal, so AX sets the absolute value.
-    private func executeSetPan(_ params: [String: String]) async -> ChannelResult {
-        let operation = "mixer.set_pan"
-        let track: Int
-        let value: Double
-        do {
-            track = try Self.requiredTrackIndex(params["index"], operation: operation)
-            value = try Self.requiredPanValue(params["pan"], operation: operation)
-        } catch let failure as ValidationFailure {
-            return Self.invalidParams(failure.hint, operation: operation)
-        } catch {
-            return Self.invalidParams("Invalid MCU parameters for \(operation)", operation: operation)
-        }
-        var refusalExtras: [String: Any] = [
-            "operation": operation, "channel": "MCU", "track": track,
-            "requested": value, "write_attempted": false, "pan_write_mode": "closed_loop_vpot",
-        ]
-        if AXMixerStripBinding.current != nil {
-            return .error(HonestContract.encodeStateC(
-                error: .trackStateUnreadable,
-                hint: "\(operation) sent nothing over MCU: the request is bound to a physical mixer "
-                    + "strip the MCU surface cannot address. Another channel may still set it.",
-                extras: refusalExtras
-            ))
-        }
-        guard let readPan = axReadback?.readPan, let before = await readPan(track) else {
-            refusalExtras["observed"] = NSNull()
-            return .error(HonestContract.encodeStateC(
-                error: .trackStateUnreadable,
-                hint: "\(operation) sent nothing over MCU: track \(track)'s pan knob could not be read, so "
-                    + "a relative V-Pot turn had no starting point and no readback. Another channel may still set it.",
-                extras: refusalExtras
-            ))
-        }
-        let targetStep = Self.panStep(value)
-        if Self.panStep(before) == targetStep {
-            var extras = refusalExtras
-            extras["observed"] = before
-            extras["observed_ax"] = before
-            extras["verify_source"] = "ax_readback"
-            return .success(HonestContract.encodeStateA(extras: extras))
-        }
-        // The V-Pot turns whatever Logic assigned to it. Its LED ring must already show this track's
-        // pan (the AX value, within one LED step) or the turn could move a send or a plug-in knob.
-        let ringSnapshot = await cache.getPanEchoSnapshot(strip: track)
-        let ring = ringSnapshot.updatedAt == nil ? nil : ringSnapshot.pan
-        guard let ring, abs(ring - before) <= 0.2 else {
-            refusalExtras["observed"] = before
-            refusalExtras["vpot_ring"] = ring ?? NSNull()
-            return .error(HonestContract.encodeStateC(
-                error: .surfaceNotApplicable,
-                hint: "\(operation) sent nothing over MCU: the V-Pot LED ring for track \(track) "
-                    + (ring == nil ? "was never drawn" : "does not show its pan")
-                    + ", so the V-Pot may be assigned to something else. Another channel may still set it.",
-                extras: refusalExtras
-            ))
-        }
-        if let refusal = Self.bankTargetOutOfRange(track) { return refusal }
-        return await withProbedStripWrite(track: track, operation: operation) { strip in
-            var current = before
-            var sends = 0
-            var stalled = 0
-            while Self.panStep(current) != targetStep, sends < Self.panCorrectionBudget, stalled < 2 {
-                let delta = targetStep - Self.panStep(current)
-                let direction: MCUProtocol.VPotDirection = delta > 0 ? .clockwise : .counterClockwise
-                guard await self.sendCommand(MCUProtocol.encodeVPot(
-                    strip: strip, direction: direction, speed: UInt8(min(abs(delta), 15))
-                )) else {
-                    if sends == 0 { return Self.admissionRefusal(operation: operation, track: track) }
-                    break
-                }
-                sends += 1
-                var read: Double?
-                for attempt in 0..<Self.stripButtonReadbackPollBudget {
-                    read = await readPan(track)
-                    if let read, Self.panStep(read) != Self.panStep(current) { break }
-                    if attempt < Self.stripButtonReadbackPollBudget - 1 {
-                        await self.sleep(.milliseconds(Self.stripButtonReadbackPollMilliseconds))
-                    }
-                }
-                guard let read else { break }
-                stalled = Self.panStep(read) == Self.panStep(current) ? stalled + 1 : 0
-                current = read
-            }
-            var extras: [String: Any] = [
-                "operation": operation, "requested": value, "track": track,
-                "observed": current, "observed_ax": current, "observed_ax_before": before,
-                "verify_source": "ax_readback", "pan_write_mode": "closed_loop_vpot",
-                "vpot_sends": sends, "write_attempted": sends > 0,
-            ]
-            for (k, v) in await self.mcuConnectionExtras(snapshotNow: Date()) { extras[k] = v }
-            if Self.panStep(current) == targetStep {
-                return .success(HonestContract.encodeStateA(extras: extras))
-            }
-            return .error(HonestContract.encodeStateC(
-                error: .readbackMismatch,
-                hint: "\(operation): after \(sends) V-Pot turn(s) track \(track)'s pan reads "
-                    + "\(Self.panStep(current)) of -64...63, not \(targetStep). Another channel may set the absolute value.",
-                extras: extras
-            ))
-        }
-    }
-
-    private func executeSetMasterVolume(_ params: [String: String]) async -> ChannelResult {
-        let operation = "mixer.set_master_volume"
-        let value: Double
-        do {
-            value = try Self.requiredUnitValue(params["volume"], field: "volume", operation: operation)
-        } catch let failure as ValidationFailure {
-            return Self.invalidParams(failure.hint, operation: operation)
-        } catch {
-            return Self.invalidParams("Invalid MCU parameters for \(operation)", operation: operation)
-        }
-        let timeoutMs = Self.echoTimeoutMs
-        func refused(_ hint: String) -> ChannelResult {
-            .error(HonestContract.encodeStateC(error: .readbackUnavailable, hint: "\(operation) sent nothing: \(hint)",
-                extras: ["operation": operation, "requested": value, "write_attempted": false]))
-        }
-        // Logic maps this fader to the Master strip (control surfaces guide, Mackie Control faders).
-        // It has to be on show before the write: a hidden one would move unseen.
-        guard let before = await axReadback?.readStripFaders() else {
-            return refused("the Mixer strips and their faders could not be read. Show the Mixer.")
-        }
-        let masters = before.indices.filter { before[$0].isMaster }
-        guard masters.count == 1, let master = masters.first else {
-            return refused("\(masters.count) Master strips are shown in the Mixer, so the strip this fader moves is not "
-                + "settled. Show Logic's Master strip: All or Tracks view, with the Master/VCA filter on.")
-        }
-        let targetStep = AXValueExtractors.logicMixerFaderRawStep(value)
-        func landed(_ strip: StripFader) -> Double {
-            AXValueExtractors.logicMixerFaderPositionToContract(strip.raw / AXValueExtractors.logicMixerFaderRawMax)
-        }
-        // Send-time freshness, as for per-strip set_volume: a cached echo is not an answer to this write.
-        let sendAt = Date()
-        var extras: [String: Any] = [
-            "operation": operation, "requested": value, "strip": before[master].name, "level": before[master].level,
-            "observed": landed(before[master]), "strips_moved": [String](), "readback_source": "ax_strip_fader",
-            "write_attempted": false,
-        ]
-        if Int(before[master].raw) == targetStep {
-            return .success(HonestContract.encodeStateA(extras: extras))
-        }
-        extras["write_attempted"] = true
-        var echoed: Double?
-        var after: [StripFader]?
-        var sendValue = value
-        var corrections = 0
-        while true {
-            let sentAt = Date()
-            await transport.send(MCUProtocol.encodeFader(track: 8, value: sendValue))
-            // The master fader echoes on channel 8 of the pitch-bend stream, per
-            // MCU spec, into a slot no track strip writes.
-            echoed = await pollFaderEcho(.master, target: value, timeoutMs: timeoutMs, requireFreshAfter: sentAt)
-            after = await axReadback?.readStripFaders()
-            // The same strips in the same places, or the reading says nothing about this write.
-            if after?.map(\.name) != before.map(\.name) || after?.map(\.isMaster) != before.map(\.isMaster) { after = nil }
-            // Without Logic's echo nothing is sent again.
-            guard echoed != nil, let strip = after?[master] else { break }
-            // The strip's own fader says where the write landed: Logic echoed the target's step for
-            // a fader that stood one step lower (0.75789, 2026-12-23). As for a track fader (#1914),
-            // a landing a step or two short is moved again by the difference.
-            let stepError = targetStep - Int(strip.raw)
-            if stepError == 0 || abs(stepError) > Self.volumeGridCorrectionMaxSteps
-                || corrections == Self.volumeGridCorrectionBudget { break }
-            corrections += 1
-            sendValue = min(max(sendValue + (value - landed(strip)), 0.0), 1.0)
-        }
-        let moved = after.map { after in after.indices.filter { after[$0].raw != before[$0].raw } } ?? []
-        extras["observed"] = after.map { landed($0[master]) } ?? NSNull()
-        extras["level"] = after?[master].level ?? NSNull()
-        extras["strips_moved"] = after == nil ? NSNull() : moved.map { before[$0].name }
-        for (k, v) in await mcuConnectionExtras(snapshotNow: sendAt) { extras[k] = v }
-        if corrections > 0 { extras["grid_corrections"] = corrections }
-        guard echoed != nil else {
-            return .success(HonestContract.encodeStateB(reason: .echoTimeout(ms: timeoutMs), extras: extras))
-        }
-        guard let after else {
-            return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
-        }
-        guard moved.allSatisfy({ $0 == master }), Int(after[master].raw) == targetStep else {
-            return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
-        }
-        return .success(HonestContract.encodeStateA(extras: extras))
-    }
-
     /// The only way a momentary MCU button press is sent: Note On velocity 127, then velocity 0.
     /// A press with no release is a HELD button to Logic — measured 2026-09-26 (#862): after a
     /// bank-left walk and one bank-right, Logic auto-repeated both held bank buttons and redrew the
@@ -1109,22 +633,21 @@ actor MCUChannel: Channel {
         return true
     }
 
-    private func sendTransport(_ command: MCUProtocol.TransportCommand) async -> ChannelResult {
+    private func sendTransport(_ command: MCUProtocol.TransportCommand, shifted: Bool = false) async -> ChannelResult {
         // #1692: the press and release outcomes are carried through. A refused press sent nothing;
         // a refused release after a sent press may leave the button's action (a wind) running.
         let button = MCUProtocol.transportButton(command)
-        let pressSent = await transport.sendReportingStatus(MCUProtocol.encodeButton(button, strip: 0, on: true))
+        // SHIFT goes down and up in the same packets as the button, so it cannot stay held on its own.
+        let press = (shifted ? MCUProtocol.encodeButton(.shift, on: true) : []) + MCUProtocol.encodeButton(button, on: true)
+        let release = MCUProtocol.encodeButton(button, on: false) + (shifted ? MCUProtocol.encodeButton(.shift, on: false) : [])
+        let pressSent = await transport.sendReportingStatus(press)
         // A refused press sent nothing to release.
-        let releaseSent = pressSent
-            ? await transport.sendReportingStatus(MCUProtocol.encodeButton(button, strip: 0, on: false))
-            : false
+        let releaseSent = pressSent ? await transport.sendReportingStatus(release) : false
         let extras: [String: Any] = ["function": "transport", "command": "\(command)",
                                      "mcu_press_sent": pressSent, "mcu_release_sent": releaseSent]
-        // A refused press is a confirmed no-send: not terminal, write_attempted false, so a route
-        // with a later rung (play, stop, record) still tries it. A refused release after a sent
-        // press may already have acted, so it forbids fallback: a second rung would press again.
+        // A refused press sent nothing. A refused release after a sent press may already have acted.
         guard pressSent else {
-            return .error(HonestContract.encodeStateC(
+            return .notSent(HonestContract.encodeStateC(
                 error: .axWriteFailed,
                 hint: "CoreMIDI refused the MCU button press; nothing was sent",
                 extras: extras.merging(["write_attempted": false]) { _, b in b }
@@ -1174,7 +697,7 @@ actor MCUChannel: Channel {
 
     /// `track.select` through the MCU Select button (#1906 phase 1: tried before the AX click).
     /// The press is confirmed only by the AX selected-track reading naming `track` afterwards.
-    /// With no reading before the press nothing is sent and the refusal is non-terminal, so the
+    /// With no reading before the press the answer is `notSent`, so the
     /// router walks on to the Accessibility rung. A track already selected sends nothing.
     private func executeSelect(track: Int, operation: String) async -> ChannelResult {
         var extras: [String: Any] = [
@@ -1191,7 +714,7 @@ actor MCUChannel: Channel {
                 extras["observed"] = NSNull()
                 extras["operation"] = operation
                 extras["channel"] = "MCU"
-                return .error(HonestContract.encodeStateC(
+                return .notSent(HonestContract.encodeStateC(
                     error: .trackStateUnreadable,
                     hint: "\(operation) sent nothing: the selected track could not be read, so an MCU "
                         + "Select press could not be confirmed. Another channel may still select it.",
@@ -1204,8 +727,7 @@ actor MCUChannel: Channel {
                 return .success(HonestContract.encodeStateA(extras: extras))
             }
             // A Select press that lands on another track proves the bank is stale (#1906 review
-            // 1): restore the selection, mark the bank untrusted and refuse non-terminally so the
-            // Accessibility rung selects the requested track.
+            // 1): restore the selection, mark the bank untrusted and answer with what was selected.
             var mismatch: (strip: Int, observed: Int?)?
             var lcdMismatch: (strip: Int, observed: String)?
             let result = await self.bankedStripWrite(targetTrack: track, operation: operation) { strip in
@@ -1243,7 +765,7 @@ actor MCUChannel: Channel {
             return await self.stripBindingRefusal(
                 operation: operation, track: track, strip: mismatch.strip,
                 selectionProbeAttempted: true, observedSelectedTrack: mismatch.observed,
-                selectionBefore: before, selectionRestored: restored,
+                selectionBefore: before, selectionRestored: restored, pressedOperation: true,
                 reason: "the MCU Select press on strip \(mismatch.strip) selected track "
                     + "\(mismatch.observed.map { String($0) } ?? "unreadable") rather than \(track); the bank "
                     + "position is stale"
@@ -1254,7 +776,7 @@ actor MCUChannel: Channel {
     /// Runs `write` on the MCU strip for `track` only after the #1020 Select probe proved that strip
     /// is `track`, all under one bank lock. Unproven: nothing is written, the selection is
     /// restored, the bank is marked untrusted on a wrong-track probe, and the refusal is
-    /// non-terminal so the router walks on (#1906 review 1).
+    /// `notSent`, so the router walks on (#1906 review 1).
     private func withProbedStripWrite(
         track: Int,
         operation: String,
@@ -1381,7 +903,7 @@ actor MCUChannel: Channel {
     /// velocity-0 note that Logic ignored.
     ///
     /// With no reading before the press there is no way to know which way a press would move the
-    /// track, so nothing is sent and the refusal carries a NON-terminal code: `ChannelRouter` walks
+    /// track, so nothing is sent and the answer is `notSent`: `ChannelRouter` walks
     /// past it to the next channel, where a terminal one would end the walk with nothing done.
     /// After a press the readback did not confirm, nothing is pressed again — a second press on a
     /// toggle is the opposite write — and the answer is State B with `write_attempted: true`.
@@ -1412,7 +934,7 @@ actor MCUChannel: Channel {
                 extras["observed"] = NSNull()
                 extras["operation"] = operation
                 extras["channel"] = "MCU"
-                return .error(HonestContract.encodeStateC(
+                return .notSent(HonestContract.encodeStateC(
                     error: .trackStateUnreadable,
                     hint: "\(operation) sent nothing: the MCU \(function) button toggles, and track \(track)'s "
                         + "\(function) state could not be read from its track header, so one press could set "
@@ -1561,7 +1083,7 @@ actor MCUChannel: Channel {
     }
 
     /// A strip select is a non-destructive identity probe; the actual mute / solo / arm toggle was
-    /// not sent. This error is intentionally non-terminal so the router may use another channel.
+    /// not sent. For `track.select` the press is the operation itself (`pressedOperation`).
     private func stripBindingRefusal(
         operation: String,
         track: Int,
@@ -1570,6 +1092,7 @@ actor MCUChannel: Channel {
         observedSelectedTrack: Int?,
         selectionBefore: Int? = nil,
         selectionRestored: Bool? = nil,
+        pressedOperation: Bool = false,
         reason: String
     ) async -> ChannelResult {
         var extras: [String: Any] = [
@@ -1577,18 +1100,18 @@ actor MCUChannel: Channel {
             "channel": "MCU",
             "track": track,
             "strip": strip,
-            "write_attempted": false,
+            "write_attempted": pressedOperation,
             "selection_probe_attempted": selectionProbeAttempted,
             "observed_selected_track": observedSelectedTrack.map { $0 as Any } ?? NSNull(),
         ]
         if let selectionBefore { extras["selection_before"] = selectionBefore }
         if let selectionRestored { extras["selection_restored"] = selectionRestored }
         for (key, value) in await mcuConnectionExtras() { extras[key] = value }
-        return .error(HonestContract.encodeStateC(
-            error: .bankWalkUnverified,
-            hint: "\(operation) sent no strip toggle: \(reason). Another channel may still set it.",
-            extras: extras
-        ))
+        let hint = pressedOperation
+            ? "\(operation) pressed Select: \(reason). Nothing more was sent."
+            : "\(operation) sent no strip toggle: \(reason). Another channel may still set it."
+        let message = HonestContract.encodeStateC(error: .bankWalkUnverified, hint: hint, extras: extras)
+        return pressedOperation ? .error(message) : .notSent(message)
     }
 
     /// #1906: the Select probe moved the user's selection. A value that landed while the selection
@@ -1809,42 +1332,6 @@ actor MCUChannel: Channel {
         }
         guard let value = Int(rawValue), range.contains(value) else {
             throw ValidationFailure(hint: "\(operation) requires '\(field)' as an integer in \(rangeDescription)")
-        }
-        return value
-    }
-
-    private static func requiredUnitValue(_ raw: String?, field: String, operation: String) throws -> Double {
-        try requiredDouble(
-            raw,
-            field: field,
-            range: 0.0...1.0,
-            operation: operation,
-            rangeDescription: "0.0 and 1.0"
-        )
-    }
-
-    private static func requiredPanValue(_ raw: String?, operation: String) throws -> Double {
-        try requiredDouble(
-            raw,
-            field: "pan",
-            range: -1.0...1.0,
-            operation: operation,
-            rangeDescription: "-1.0 and 1.0"
-        )
-    }
-
-    private static func requiredDouble(
-        _ raw: String?,
-        field: String,
-        range: ClosedRange<Double>,
-        operation: String,
-        rangeDescription: String
-    ) throws -> Double {
-        guard let rawValue = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !rawValue.isEmpty else {
-            throw ValidationFailure(hint: "\(operation) requires '\(field)' as a finite number between \(rangeDescription)")
-        }
-        guard let value = Double(rawValue), value.isFinite, range.contains(value) else {
-            throw ValidationFailure(hint: "\(operation) requires '\(field)' as a finite number between \(rangeDescription)")
         }
         return value
     }
@@ -2433,7 +1920,7 @@ actor MCUChannel: Channel {
     ///   (`probeAmbiguousRightStep`) and the walk continues only when the probe proves it full;
     /// - a step that did not move, or moved but may have moved fewer than eight strips and was not
     ///   proved full, stops the walk, the strip is NOT pressed, every step that moved the window is walked back, and the
-    ///   answer is State C `bank_walk_unverified`, which is not terminal, so the router moves on;
+    ///   answer is State C `bank_walk_unverified`, sent as `notSent`, so the router moves on;
     /// - after the write, a walk-home step that did not move stops the walk home; the write's own
     ///   reply stands and carries `bank_restored: false`.
     private func withBanking(
@@ -2577,7 +2064,7 @@ actor MCUChannel: Channel {
         }
         let hint = "\(operation): strip \(strip) was not pressed for track \(track): \(reason). \(home) "
             + "Another channel may still do it."
-        return .error(HonestContract.encodeStateC(error: .bankWalkUnverified, hint: hint, extras: extras))
+        return .notSent(HonestContract.encodeStateC(error: .bankWalkUnverified, hint: hint, extras: extras))
     }
 }
 
@@ -2706,11 +2193,18 @@ extension MCUChannel {
     // MARK: Cycle / Click with the LED read before and after
 
     /// `toggle_cycle` / `toggle_metronome`: the LED Logic lit for the button is read before the
-    /// press and polled after it. A flip is State A from the surface itself. A cold LED (never drawn
-    /// since this connection started) or one that did not flip stays unverified, and the
-    /// dispatcher's transport-state read before and after decides, as it did before.
-    fileprivate func sendToggle(_ command: MCUProtocol.TransportCommand) async -> ChannelResult {
+    /// press and polled after it. A flip is State A from the surface itself. With a cold LED (never
+    /// drawn since this connection started) the press needs the dispatcher's own reading before it
+    /// (`stateKnown`), and that reading decides afterwards too; with neither, nothing is pressed.
+    fileprivate func sendToggle(_ command: MCUProtocol.TransportCommand, stateKnown: Bool) async -> ChannelResult {
         let before = transportLEDs.state(for: command)
+        guard before != nil || stateKnown else {
+            return .notSent(HonestContract.encodeStateC(
+                error: .readbackUnavailable,
+                hint: "The state of \(command) could not be read before the press, so nothing was pressed.",
+                extras: ["function": "transport", "command": "\(command)", "mcu_press_sent": false, "write_attempted": false]
+            ))
+        }
         let result = await sendTransport(command)
         guard case .success(let message) = result else { return result }
         guard let before else {
@@ -2749,9 +2243,10 @@ extension MCUChannel {
             "verify_source": "mcu_time_display",
         ]
         all.merge(extras) { _, new in new }
-        return .error(HonestContract.encodeStateC(
+        let message = HonestContract.encodeStateC(
             error: error, hint: "transport.goto_position via MMC locate: " + hint, extras: all
-        ))
+        )
+        return writeAttempted ? .error(message) : .notSent(message)
     }
 
     /// Waits for Logic to redraw the time display after a locate and then for the redraw to end.

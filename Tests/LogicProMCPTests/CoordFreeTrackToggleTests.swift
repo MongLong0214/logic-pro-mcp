@@ -460,7 +460,7 @@ struct CoordFreeTrackToggleTests {
         #expect(keys.keyEvents.isEmpty)
         #expect(selectedRows(f) == original)
         #expect(object(result.message)?["selection_error"] as? String == "selection_snapshot_unreadable")
-        #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+        #expect(!result.isSuccess && !result.isNotSent)
     }
 
     @Test(arguments: [true, false])
@@ -481,7 +481,7 @@ struct CoordFreeTrackToggleTests {
         #expect(!restored)
         let attempted = try #require(body["write_attempted"] as? Bool)
         #expect(attempted)
-        #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+        #expect(!result.isSuccess && !result.isNotSent)
     }
 
     @Test(arguments: [true, false], [true, false])
@@ -533,7 +533,7 @@ struct CoordFreeTrackToggleTests {
         let fallback = ToggleFallback()
         // #1906: set_mute tries MCU first; it declines (non-terminal) so AX is reached, and the
         // rung AFTER AX (cgEvent) is the one that must never replay the toggle.
-        await router.register(MockChannel(id: .mcu, failWith: "declined"))
+        await router.register(MockChannel(id: .mcu, notSent: "declined"))
         await router.register(selectingChannel(f, keys: keys, input: keyRuntime(keys, tis: tis)))
         await router.register(fallback)
         let result = await router.route(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
@@ -541,7 +541,7 @@ struct CoordFreeTrackToggleTests {
         #expect(selectedRows(f) == [0])
         let restored = try #require(object(result.message)?["selection_restored"] as? Bool)
         #expect(!restored)
-        #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+        #expect(!result.isSuccess && !result.isNotSent)
         #expect(await fallback.calls == 0)
         let attempted = try #require(object(result.message)?["write_attempted"] as? Bool)
         #expect(attempted)
@@ -2254,7 +2254,7 @@ struct CoordFreeTrackToggleTests {
         #expect(obj["focus_guard"] as? String == kAXTextFieldRole as String)
         #expect(obj["focus_guard_stage"] as? String == "before_actuation")
         // The router must not hand the open editor to MCU or a CGEvent key either.
-        #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+        #expect(!result.isSuccess && !result.isNotSent)
         #expect(f.builder.actionCalls.isEmpty)
         #expect(key.keyEvents.isEmpty)
         #expect(key.flaggedKeyEvents.isEmpty)
@@ -2435,7 +2435,7 @@ struct CoordFreeTrackToggleTests {
         #expect(obj["error"] as? String == "unsafe_focus_for_synthetic_key")
         #expect(obj["focus_guard"] as? String == unreadableCase.expectedGuard)
         #expect(obj["focus_guard_stage"] as? String == "before_actuation")
-        #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+        #expect(!result.isSuccess && !result.isNotSent)
         // Zero header lookups: nothing but the application's focused element and the focused
         // element itself was read. The header rail, its rows and their checkboxes were never read.
         let headerSide = [f.headers[0], f.mute[0], f.solo[0], f.arm[0]]
@@ -2577,6 +2577,27 @@ struct CoordFreeTrackToggleTests {
     private func focusIs(_ f: ToggleFixture, _ element: AXUIElement) -> Bool {
         guard let focused = f.builder.attributeValue(f.app, kAXFocusedUIElementAttribute as String) else { return false }
         return CFEqual(focused as CFTypeRef, element)
+    }
+
+    @Test(arguments: ["Bass", "Pending"])
+    func selectLeavesOnlyAnUnchangedTrackName(_ typed: String) async {
+        let f = makeToggleFixture(trackCount: 2, selected: [1])
+        let name = focusTrackNameField(f, typed: typed, committed: "Bass")
+        let channel = makeChannel(f, keyRuntime: KeyMouseRecorder().runtime(), setAttribute: { element, attribute, value in
+            if attribute == kAXFocusedAttribute as String, element == name.tracksGroup {
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, element)
+            } else if attribute == kAXSelectedChildrenAttribute as String, let rows = value as? [AXUIElement] {
+                for header in f.headers {
+                    f.builder.setAttribute(header, kAXSelectedAttribute as String, rows.contains { CFEqual(header, $0) })
+                }
+            } else { return false }
+            return true
+        })
+        let result = await channel.execute(operation: "track.select", params: ["index": "0"])
+        let unchanged = typed == "Bass"
+        #expect(object(result.message)?["state"] as? String == (unchanged ? "A" : "C"))
+        #expect(selectedRows(f) == (unchanged ? [0] : [1]))
+        #expect(focusIs(f, unchanged ? name.tracksGroup : name.field))
     }
 
     @Test("after a name click, the toggle moves focus to the Tracks group, verifies it, then posts the key",
@@ -3098,7 +3119,7 @@ extension CoordFreeTrackToggleTests {
         let unsafe = try #require(obj["fallback_unsafe"] as? Bool)
         #expect(unsafe)
         #expect(obj["input_source_before"] as? String == FakeKeyCommandTIS.korean)
-        #expect(HonestContract.isFallbackUnsafeStateC(result.message))
+        #expect(!result.isSuccess && !result.isNotSent)
     }
 
     @Test("IME-03: arm-setup verification sends the chord through the same switch as tracks.arm")

@@ -9,6 +9,8 @@ import Foundation
 //
 //   EXERCISED      the real handler ran, an independent readback was actually compared, and for a
 //                  write a mutation-restore was read back.
+//   (a row of the recipe script) NOT_QUALIFIED here and not on the list: the same qualification run
+//                  then has to pass that operation's row (`QualificationRecipes.provedByRunner`).
 //   NOT_QUALIFIED  with a specific reason code (`QualificationNotQualifiedReason`).
 //
 // The expected NOT_QUALIFIED set is a committed list (`docs/qualification/not-qualified-logic13.json`),
@@ -113,6 +115,8 @@ struct QualificationNotQualifiedList: Codable, Equatable, Sendable {
             "",
             "An operation is listed here when the live gate does not EXERCISE it: the real handler ran,",
             "an independent readback was compared, and (for a write) the restore was read back.",
+            "An operation with a row in the recipe table that the gate cannot read itself is proved by",
+            "`Scripts/livekit/recipe_runner.py`, which the same qualification runs on the same binary.",
             "Nothing listed here is reported as qualified.",
             "",
             "Listed operations: \(entries.count)",
@@ -477,6 +481,7 @@ enum QualificationLiveGateVerdict {
                     found.append("\(id): stale NOT_QUALIFIED list: EXERCISED this run but listed as \(entry.reason)")
                 }
             case .notQualified(let reason) where reason.isListable:
+                if entry == nil, OperationID(rawValue: id).map(QualificationRecipes.provedByRunner) == true { continue }
                 guard let entry else {
                     found.append(
                         "\(id): NOT_QUALIFIED (\(reason.rawValue)) and not on the list: a new silent gap\(observed)")
@@ -559,6 +564,7 @@ enum QualificationLiveGateVerdict {
         for spec in requested {
             guard let reason = staticReason(for: spec, fixture: fixture) else { continue }
             guard let entry = listed[spec.id.rawValue] else {
+                if QualificationRecipes.provedByRunner(spec.id) { continue }
                 found.append(
                     "\(spec.id.rawValue): statically NOT_QUALIFIED (\(reason.rawValue)) and missing from the list")
                 continue

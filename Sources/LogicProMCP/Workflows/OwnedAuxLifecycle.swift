@@ -553,7 +553,7 @@ enum OwnedAuxLifecycle {
             Self.footprint(root, excluding: excluding, ignoringTransientMenus: ignoringTransientMenus, runtime: runtime)
         }
 
-        private nonisolated static func footprint(_ root: AXUIElement, excluding: [AXUIElement] = [],
+        nonisolated static func footprint(_ root: AXUIElement, excluding: [AXUIElement] = [],
                                ignoringTransientMenus: [AXUIElement] = [], runtime: AXLogicProElements.Runtime) -> [Node]? {
             var result: [Node] = []
             var visits: [(AXUIElement, Int)] = [(root, 0)]

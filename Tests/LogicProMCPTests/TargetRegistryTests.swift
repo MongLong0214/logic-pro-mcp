@@ -364,10 +364,10 @@ struct TargetRegistryTests {
             let trackRouter = ChannelRouter()
             let accessibility = TargetReferenceChannel(id: .accessibility)
             let mcu = TargetReferenceChannel(id: .mcu)
-            let keyCommands = TargetReferenceChannel(id: .midiKeyCommands)
+            let keys = TargetReferenceChannel(id: .cgEvent)
             await trackRouter.register(accessibility)
             await trackRouter.register(mcu)
-            await trackRouter.register(keyCommands)
+            await trackRouter.register(keys)
 
             _ = await TrackDispatcher.handle(
                 command: "create_audio",

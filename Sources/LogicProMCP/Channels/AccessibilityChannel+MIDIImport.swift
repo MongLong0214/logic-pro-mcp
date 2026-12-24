@@ -799,7 +799,7 @@ extension AccessibilityChannel {
                 ))
             }
             return .success(HonestContract.encodeStateA(extras: extras))
-        case .error(let msg):
+        case .error(let msg), .notSent(let msg):
             if HonestContract.stateCErrorCode(msg) == HonestContract.FailureError.systemEventsAutomationDenied.rawValue {
                 return .error(msg)
             }

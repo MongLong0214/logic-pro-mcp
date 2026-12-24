@@ -1,0 +1,97 @@
+{
+  "schema": 3,
+  "id": "2026-12-23-export-panels-by-element",
+  "date": "2026-12-23",
+  "subject": "Where Logic's Bounce and Export panels write, how their folder is set and proved, and what a render shows",
+  "question": "How can a bounce or stem export be sent to an exact folder and name without coordinates, and how can a later call tell whether it is done?",
+  "verdict": "works",
+  "issues": [],
+  "surface": "project.export",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "On a scratch copy bounce once into folder one. Open File > Bounce > Project or Section again and press OK: read the path pop-up. Open Go to Folder, write folder two with AXValue, press Return, read the AXURL of a file in it from the browser. Bounce in Realtime mode and read Logic's windows and the file while it runs.",
+    "expected": "The panel opens on folder one. After Return it lists the file of folder two under its full path. During the render Logic shows a dialog with a progress indicator and the file grows at its final name.",
+    "cost": "About 5 minutes on scratch copies."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Projects/ExportPanel.swift:ExportPanel",
+    "Sources/LogicProMCP/Projects/BouncePanel.swift:BouncePanel",
+    "Sources/LogicProMCP/Projects/StemExport.swift:StemPanel",
+    "Sources/LogicProMCP/Projects/ExportStaging.swift:ExportStaging"
+  ],
+  "evidence": [
+    "evidence/2026-12-23-export-panels-by-element.trace.json"
+  ],
+  "method": "Two scratch projects with one file name were open. Controls were read and pressed through Accessibility; keys went through System Events only while the panel was Logic's front window. Files were read from disk every 20 ms after each press.",
+  "observations": [
+    {
+      "what": "the folder the bounce panel opens on",
+      "result": "the one used last, also when another project used it; a press without setting the folder wrote there"
+    },
+    {
+      "what": "a bounce name that exists",
+      "result": "Logic asks before it replaces; the stem export does not ask and adds _1"
+    },
+    {
+      "what": "raising the window of a project behind another one",
+      "result": "it was the main window after 0.03 to 0.16 s, and the Bounce window named it"
+    },
+    {
+      "what": "Go to Folder in both panels",
+      "result": "opened by Command-Shift-G; AXValue took the path; AXConfirm answered success and left the sheet open; Return closed it. Also reached /private/tmp and a folder with a leading dot"
+    },
+    {
+      "what": "two folders with the same last name",
+      "result": "the path pop-up showed the same value; the AXURL of a file in the folder told them apart"
+    },
+    {
+      "what": "Cancel after Go to Folder",
+      "result": "the bounce panel opened on the new folder the next time; the export panel did not"
+    },
+    {
+      "what": "a running bounce",
+      "result": "a dialog with an AXProgressIndicator and no Cancel button; the file is at its final name from the start and its header reads whole at every length"
+    },
+    {
+      "what": "a stem export right after the press",
+      "result": "files of 512 bytes, whose headers claim the final length, and no progress dialog yet for about 1 s"
+    },
+    {
+      "what": "stems of four tracks with one name",
+      "result": "Studio Grand, Studio Grand_1, Studio Grand_2, Studio Grand_3"
+    },
+    {
+      "what": "File > Export > All Tracks as Audio Files right after a project was raised",
+      "result": "read off in the closed menu for more than 2 s; on after the File menu was opened once, and still on after the menu was cancelled"
+    },
+    {
+      "what": "the same item pressed while the File menu was still open",
+      "result": "the panel came, but its folder sheet stayed and Cancel did nothing for 30 s"
+    },
+    {
+      "what": "Logic's main window while a panel is open",
+      "result": "with the Bounce window the project's window; with a file panel that panel itself, and the topmost window with a document was the panel's project"
+    },
+    {
+      "what": "the project's unsaved mark (AXEdited) across an export",
+      "result": "a stem export set it, a bounce did not; the project files on disk stayed the same"
+    }
+  ],
+  "conclusion": "An open panel proves nothing about the place. Folder and name have to be read back before the press, the folder by the full path of a file in it. A whole header does not prove a finished bounce; the length of the range and an idle Logic do.",
+  "limits": [
+    "Which of several stems with one name belongs to which track was not measured, nor names with a slash or colon.",
+    "The folder that the export panel remembers cannot be put back without another export.",
+    "One Logic 13.0 build 7801 host, ko-KR."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "This record measures panel structure, files and timing. It adds no Apple label vocabulary and claims no string-corpus value."
+  }
+}

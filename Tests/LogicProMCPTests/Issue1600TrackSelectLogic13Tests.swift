@@ -177,6 +177,17 @@ final class Logic13SelectFixture: @unchecked Sendable {
         b.setAttribute(rows[row], kAXSelectedAttribute as String, NSNumber(value: 1))
     }
 
+    /// Several rows selected, as Command-clicks leave them: the Mixer holds the strips of all of them.
+    func selectTogether(_ targets: [Int]) {
+        for (i, row) in rows.enumerated() {
+            b.setAttribute(row, kAXSelectedAttribute as String, NSNumber(value: targets.contains(i) ? 1 : 0))
+        }
+        if let mixer {
+            b.setAttribute(mixer, kAXSelectedChildrenAttribute as String,
+                           targets.compactMap { target in owners.firstIndex { $0 == target }.map { strips[$0] } })
+        }
+    }
+
     var mixerSelectedStrip: Int? {
         guard let mixer, let selected = b.attributeValue(mixer, kAXSelectedChildrenAttribute as String) as? [AXUIElement],
               selected.count == 1 else { return nil }
@@ -190,6 +201,43 @@ final class Logic13SelectFixture: @unchecked Sendable {
         return AXLogicProElements.Runtime(
             logicProPID: { [self] in pid }, ax: base.ax, executeAppleScript: base.executeAppleScript,
             rungMemory: rungMemory)
+    }
+
+    private var mixerButton: AXUIElement?
+    private var mixerPane: [AXUIElement] = []
+    var mixerIsShown: Bool { b.makeAXRuntime().children(window).contains { child in mixerPane.contains { CFEqual($0, child) } } }
+
+    /// Hides the Mixer behind the control bar's button, with a region in focus as after a click on one.
+    func hideMixerWithRegionInFocus() {
+        let bar = b.element(1_600_060), button = b.element(1_600_061), region = b.element(1_600_062)
+        let play = b.element(1_600_063)
+        b.setAttribute(bar, kAXRoleAttribute as String, kAXGroupRole as String)
+        b.setAttribute(bar, kAXDescriptionAttribute as String, "Control Bar")
+        for (box, name) in [(button, "Mixer"), (play, "Play")] {
+            b.setAttribute(box, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+            b.setAttribute(box, kAXDescriptionAttribute as String, name)
+            b.setAttribute(box, kAXValueAttribute as String, NSNumber(value: 0))
+        }
+        b.setChildren(bar, [play, button])
+        b.setAttribute(region, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+        b.setAttribute(app, kAXFocusedUIElementAttribute as String, region)
+        mixerButton = button
+        mixerPane = [b.element(1_600_005)]
+        b.setChildren(window, [rail, bar])
+    }
+
+    private func pressMixerButton() {
+        let shows = !mixerIsShown
+        b.setAttribute(mixerButton!, kAXValueAttribute as String, NSNumber(value: shows ? 1 : 0))
+        b.setChildren(window, [rail, b.element(1_600_060)] + (shows ? mixerPane : []))
+        events.append(shows ? "mixer_shown" : "mixer_hidden")
+    }
+
+    func foldMixerToolbar() {
+        let more = b.element(1_600_070)
+        b.setAttribute(more, kAXRoleAttribute as String, kAXMenuButtonRole as String)
+        b.setChildren(more, [])
+        b.setChildren(b.element(1_600_006), [more])
     }
 
     func setDocument(_ document: String) { b.setAttribute(window, kAXDocumentAttribute as String, document) }
@@ -256,7 +304,8 @@ final class Logic13SelectFixture: @unchecked Sendable {
                 events.append("other_write:\(attribute)")
                 return false
             },
-            performActionHandler: { [self] _, action in
+            performActionHandler: { [self] element, action in
+                if let mixerButton, CFEqual(element, mixerButton) { pressMixerButton(); return true }
                 events.append("action:\(action)")
                 return false
             }
@@ -325,6 +374,39 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(f.events == ["rail_write", "mixer_write:3"])
         // Logic already owns the keyboard: nothing to activate.
         #expect(f.activations == 0)
+    }
+
+    /// Logic renames every selected track, so a target selected beside another one is selected alone first.
+    @Test func aTargetSelectedBesideAnotherTrackIsNotSelectedAlone() {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 3)
+        #expect(!AccessibilityChannel.isNotSelectedAlone(f.rows[3], runtime: f.runtime))
+        #expect(AccessibilityChannel.isNotSelectedAlone(f.rows[1], runtime: f.runtime))
+        f.alsoSelect(1)
+        #expect(AccessibilityChannel.isNotSelectedAlone(f.rows[3], runtime: f.runtime))
+    }
+
+    /// Beside an open Browser the Mixer is narrow and folds its view switch and type filters into a menu button.
+    @Test func aNarrowMixerSelectsByItsNamesWhenEachIsUnique() async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Stereo Out", nil)], selected: 2)
+        f.foldMixerToolbar()
+        #expect(f.outcome(3) == .selected)
+        #expect(await f.verify(3) == .verified)
+
+        let shared = Logic13SelectFixture(headers: ["Keys", "Keys", "Bass"], strips: inOrder(["Keys", "Keys", "Bass"]), selected: 2)
+        shared.foldMixerToolbar()
+        #expect(shared.outcome(0) == .mixerRefused("mixer_view_folded_and_names_not_unique"))
+        #expect(shared.events == ["rail_write"])
+    }
+
+    /// The View menu's way refuses while a region has the focus, which is where a click on one leaves it.
+    @Test func aHiddenMixerIsShownForTheSelectionWhileARegionHasTheFocus() async throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Stereo Out", nil)], selected: 3)
+        f.hideMixerWithRegionInFocus()
+        let body = try #require(decodedJSONObject(await f.publicSelect(2).message))
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(try #require(body["mixer_shown_and_hidden_again"] as? Bool))
+        #expect(!f.mixerIsShown)
+        #expect(f.events.filter { $0.hasPrefix("mixer_") } == ["mixer_shown", "mixer_write:2", "mixer_hidden"])
     }
 
     @Test func defaultSelectTrackActivatesALogicThatIsNotFrontmost() async {
@@ -448,10 +530,10 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(!channelResultIsVerified(result))
 
         let select = FixedSelectChannel(result: result)
-        let keyCmd = MockChannel(id: .midiKeyCommands)
+        let keys = MockChannel(id: .cgEvent)
         let router = ChannelRouter()
         await router.register(select)
-        await router.register(keyCmd)
+        await router.register(keys)
         for command in ["delete", "duplicate"] {
             let answer = await TrackDispatcher.handle(
                 command: command, params: ["index": .int(0), "expected_name": .string("A")],
@@ -460,14 +542,27 @@ struct Issue1600TrackSelectLogic13Tests {
             #expect(refused)
         }
         #expect(await select.selects == 2)
-        #expect(await keyCmd.executedOps.isEmpty)
+        #expect(await select.others.isEmpty)
+        #expect(await keys.executedOps.isEmpty)
     }
 
-    /// Two rows selected: there is no single header whose strip the Mixer names, so nothing binds.
+    /// Several selected tracks are ordinary use: the one asked for becomes the only one, whether it was among
+    /// them or not (all eight such renames were refused in Logic 13.0, 2026-12-23).
+    @Test(arguments: [[1, 2], [0, 1], [0, 1, 2]])
+    func aTrackIsSelectedAloneOutOfSeveralSelectedOnes(before: [Int]) {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.selectTogether(before)
+        #expect(f.outcome(0) == .selected)
+        #expect(f.events == ["rail_write", "mixer_write:0"])
+        #expect(f.selectedRow == 0)
+        #expect(f.mixerSelectedStrip == 0)
+    }
+
+    /// Two rows selected, but the Mixer names only one of them: nothing binds.
     @Test func anUnreadRelationshipRefusesBeforeWriting() async {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
         f.alsoSelect(1)
-        #expect(f.outcome(0) == .mixerRefused("selection_not_exclusive"))
+        #expect(f.outcome(0) == .mixerRefused("mixer_selected_child_not_at_selected_row"))
         #expect(f.events == ["rail_write"])
     }
 
@@ -521,11 +616,13 @@ private actor FixedSelectChannel: Channel {
     nonisolated let id: ChannelID = .accessibility
     let result: ChannelResult
     private(set) var selects = 0
+    private(set) var others: [String] = []
     init(result: ChannelResult) { self.result = result }
     func start() async throws {}
     func stop() async {}
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         if operation == "track.select" { selects += 1; return result }
+        others.append(operation)
         return .error("unexpected \(operation)")
     }
     func healthCheck() async -> ChannelHealth { .healthy(detail: "fixed select") }
@@ -654,7 +751,7 @@ struct TrackSelectRungOrderTests {
         // on its account. The Mixer route refuses an unreadable relationship and the rail write is
         // the rung left.
         let outcome = AXLogicProElements.selectTrackOutcome(at: 0, runtime: logic)
-        #expect(outcome == .mixerRefused("selection_not_exclusive"))
+        #expect(outcome == .mixerRefused("mixer_selected_child_not_at_selected_row"))
         #expect(f.events.last == "rail_write")
     }
 

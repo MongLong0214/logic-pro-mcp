@@ -99,7 +99,13 @@ extension AccessibilityChannel {
                 actionNames: base.actionNames, actionNamesResult: base.actionNamesResult,
                 childrenResult: { node in
                     if boundaries.contains(where: { CFEqual($0.cell, node) }) { return .success([]) }
-                    return AXHelpers.childrenResult(node, runtime: base)
+                    let read = AXHelpers.childrenResult(node, runtime: base)
+                    // With the List Editors shown, the first two cells of every row of the list in the main
+                    // window answer -25200 on every read (2026-12-23). A cell holds no scroll bar of the
+                    // window, so its unread children are no gap in this inventory (as in the sheet search, #549).
+                    if case .failure(let error) = read, !error.isDefinitiveAbsence,
+                       AXHelpers.getRole(node, runtime: base) == kAXCellRole as String { return .success([]) }
+                    return read
                 },
                 attributeValueResult: base.attributeValueResult,
                 performActionResult: base.performActionResult,
@@ -156,7 +162,10 @@ extension AccessibilityChannel {
         }
         func lists(_ windows: [AXUIElement], document: String) throws -> [AXUIElement] {
             try windows.filter { window in
-                let title = try text(window, kAXTitleAttribute as String)
+                let title: String
+                do { title = try text(window, kAXTitleAttribute as String) }
+                // Logic also lists windows without any title, a help tag for one; the Marker List always has one.
+                catch let error as AXHelpers.AXStatusError where error.isDefinitiveAbsence { return false }
                 guard AXLocalePolicy.markerListWindowSuffixes.contains(where: { title.hasSuffix($0) }) else {
                     return false
                 }
@@ -168,10 +177,16 @@ extension AccessibilityChannel {
             extras["observation"] = observation
             return .error(HonestContract.encodeStateC(error: error, hint: hint, extras: extras))
         }
+        var unreadRowKeys: Set<String> = []
         func capture(_ list: AXUIElement) -> [MarkerState]? {
             switch AXLogicProElements.markerListInventoryFromListWindowWithReadFailure(list, runtime: runtime.ax) {
-            case .success(let inventory): return inventory.markers
+            case .success(let inventory):
+                extras["marker_read_failure_site"] = nil
+                extras["marker_read_status"] = nil
+                for key in unreadRowKeys { extras[key] = nil }
+                return inventory.markers
             case .failure(let error):
+                unreadRowKeys.formUnion(error.unreadRowExtras.keys)
                 extras["marker_read_failure_site"] = error.site.rawValue
                 extras["marker_read_status"] = error.status.diagnosticLabel
                 extras.merge(error.unreadRowExtras) { _, new in new }
@@ -286,7 +301,13 @@ extension AccessibilityChannel {
                   try text(try element(app, kAXFocusedWindowAttribute as String), kAXDocumentAttribute as String) == document else {
                 return failure(hint: "The new Marker List could not be uniquely owned; no window was closed.")
             }
-            let markers = opened.isSuccess ? capture(owned) : nil
+            // The cells of a list that was opened this moment may not answer yet (one of two captures in a row,
+            // 2026-12-23): the reading, which changes nothing, is repeated for up to a second.
+            var markers = opened.isSuccess ? capture(owned) : nil
+            for _ in 0..<10 where opened.isSuccess && markers == nil && !writeBlocked() {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
+                markers = capture(owned)
+            }
             // Revalidate ownership after the potentially failing inventory read.
             func closeOwned() throws -> Bool {
                 guard !writeBlocked() else { return false }
@@ -654,7 +675,8 @@ extension AccessibilityChannel {
             if let obstacle = markerNamingObstacle(runtime: runtime) {
                 return refusal(.readbackUnavailable, obstacle.stage, obstacle.hint)
             }
-            if let other = markerIndistinguishable(from: nil, in: before) {
+            if markerIndistinguishable(from: nil, in: before) != nil,
+               let other = markerTooCloseToANewOne(in: before, runtime: runtime) {
                 return refusal(.ambiguousTargetName, "target_not_unique", notDistinguishable(other), [
                     "indistinguishable_marker_index": other.id, "indistinguishable_marker_name": other.name,
                 ])
@@ -750,13 +772,14 @@ extension AccessibilityChannel {
     }
 
     private static func notDistinguishable(_ other: MarkerState) -> String {
-        "The marker cannot be told from marker \(other.id), '\(other.name)': Logic's marker text window does not say "
-            + "which marker it shows, and both can hold the same text."
+        "The marker's text cannot be told from that of marker \(other.id), '\(other.name)': Logic's marker text window "
+            + "does not say which marker it shows, and both can hold the same text."
     }
 
     static func defaultRenameMarker(
         params: [String: String],
-        runtime: AXLogicProElements.Runtime = .production
+        runtime: AXLogicProElements.Runtime = .production,
+        bringForward: () -> Void = {}
     ) async -> ChannelResult {
         guard let rawIndex = params["index"], let index = Int(rawIndex), index >= 0,
               let name = params["name"], !name.isEmpty else {
@@ -849,17 +872,6 @@ extension AccessibilityChannel {
                 ]) { _, new in new }
             ))
         }
-        if let other = markerIndistinguishable(from: index, in: before) {
-            return .error(HonestContract.encodeStateC(
-                error: .ambiguousTargetName,
-                hint: notDistinguishable(other) + " Nothing was written.",
-                extras: extras.merging([
-                    "target_position": target.position, "write_attempted": false,
-                    "name_write_failure_stage": "target_not_unique",
-                    "indistinguishable_marker_index": other.id, "indistinguishable_marker_name": other.name,
-                ]) { _, new in new }
-            ))
-        }
         if let obstacle = markerNamingObstacle(runtime: runtime) {
             return .error(HonestContract.encodeStateC(
                 error: .readbackUnavailable, hint: obstacle.hint + " Nothing was written.",
@@ -869,10 +881,29 @@ extension AccessibilityChannel {
                 ]) { _, new in new }
             ))
         }
-        let written = writeMarkerName(name, toMarker: index, of: before, runtime: runtime)
+        let other = markerIndistinguishable(from: index, in: before)
+        let written = other == nil
+            ? writeMarkerName(name, toMarker: index, of: before, runtime: runtime)
+            : writeMarkerNameInField(name, toMarker: index, of: before, runtime: runtime, bringForward: bringForward)
         let failedStage = written.failedStage
         extras.merge(written.extras) { _, new in new }
-        if let stage = failedStage, stage != markerNameOutcomeUnknown {
+        let mayHaveChanged = [markerNameOutcomeUnknown] + markerFieldPressed
+        if let other, let stage = failedStage, ["marker_has_notes", "notes_unread", "neighbour_too_close"].contains(stage) {
+            let reason = switch stage {
+            case "marker_has_notes": "it has notes, which Logic's Rename Marker field would delete"
+            case "notes_unread": "whether it has notes could not be read, and Logic's Rename Marker field would delete them"
+            default: "another marker is less than a bar away, so Logic's Rename Marker field cannot be told from that one's"
+            }
+            return .error(HonestContract.encodeStateC(
+                error: .ambiguousTargetName,
+                hint: notDistinguishable(other) + " The name was not written either way, because " + reason + ".",
+                extras: extras.merging([
+                    "target_position": target.position, "write_attempted": false, "name_write_failure_stage": stage,
+                    "indistinguishable_marker_index": other.id, "indistinguishable_marker_name": other.name,
+                ]) { _, new in new }
+            ))
+        }
+        if let stage = failedStage, !mayHaveChanged.contains(stage) {
             let unproved = stage == "target_unproved"
             extras["name_write_failure_stage"] = stage
             extras["target_position"] = target.position
@@ -880,8 +911,8 @@ extension AccessibilityChannel {
             return .error(HonestContract.encodeStateC(
                 error: unproved ? .readbackUnavailable : .axWriteFailed,
                 hint: unproved
-                    ? "Logic opens the marker text window on the marker under the playhead, and the playhead is "
-                        + "not at rest inside this one. Nothing was written."
+                    ? "Logic opens the text or name of the marker under the playhead, and the playhead is not at "
+                        + "rest there. Nothing was written."
                     : "The marker name could not be written (\(stage)). Nothing was written.",
                 extras: extras
             ))
@@ -890,8 +921,8 @@ extension AccessibilityChannel {
         if let failedStage {
             extras["name_write_failure_stage"] = failedStage
             extras["safe_to_retry"] = false
-            extras["hint"] = "Logic answered the write with an error and its text could not be read afterwards, so the "
-                + "name may have been written. Read logic://markers before renaming again."
+            extras["hint"] = "Whether the name was written (\(failedStage)) is not known. Read logic://markers before "
+                + "renaming again."
         }
         usleep(200_000)
 
@@ -959,7 +990,7 @@ extension AccessibilityChannel {
         }
     }
 
-    private static func focusArrangeWindow(runtime: AXLogicProElements.Runtime) -> Bool {
+    static func focusArrangeWindow(runtime: AXLogicProElements.Runtime) -> Bool {
         guard let app = AXLogicProElements.appRoot(runtime: runtime) else {
             return false
         }

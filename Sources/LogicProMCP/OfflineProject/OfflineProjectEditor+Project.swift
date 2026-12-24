@@ -89,7 +89,22 @@ extension OfflineProjectEditor {
             }
         }
         // A missing or unreadable source is refused by `run` with its own error.
-        return await run(request, session: session, now: now)
+        let outcome = await run(request, session: session, now: now)
+        guard let plan = request.organize else { return outcome }
+        guard let path = outcome.json["path"] as? String, outcome.json["write_attempted"] as? Bool != false else {
+            var json = outcome.json
+            json["organize"] = OfflineOrganize.notRun(plan)
+            return Outcome(success: outcome.success, json: json)
+        }
+        let read = OfflineOrganize.readback(plan, path: path)
+        var json = outcome.json
+        json["organize"] = read.json
+        if outcome.success, !read.matches {
+            json.merge(["success": false, "verified": false, "state": "C", "error": "readback_mismatch",
+                        "hint": "the track list Logic saved is not the planned one"]) { _, b in b }
+            return Outcome(success: false, json: json)
+        }
+        return Outcome(success: outcome.success, json: json)
     }
 
     /// `offline_read`'s answer with the file's Logic version beside it (no Logic involved).
@@ -112,6 +127,8 @@ extension OfflineProjectEditor {
         case new
         /// A retained `plan_session_repair` plan applied to a closed project's copy.
         case sessionRepair = "session_repair"
+        /// The plan `organize_plan { path }` showed, applied to a closed project's copy.
+        case organize
     }
 
     /// Where Logic keeps the user's own project templates.
@@ -149,6 +166,9 @@ extension OfflineProjectEditor {
         guard params["edits"] == nil, params["owned"] == nil else {
             throw fail("mode \(mode.rawValue) takes no edits and no owned; it always writes a new destination")
         }
+        guard params["organize_plan"] == nil || mode == .organize || mode == .sessionRepair else {
+            throw fail("organize_plan goes with mode organize or session_repair")
+        }
         guard let destination = string("destination") else { throw fail("mode \(mode.rawValue) needs destination: a new absolute .logicx path") }
         switch mode {
         case .edit:
@@ -167,8 +187,16 @@ extension OfflineProjectEditor {
             guard case .object(let plan)? = params["repair_plan"] else {
                 throw fail("session_repair needs repair_plan: the plan object plan_session_repair returned")
             }
-            let edits = try OfflineSessionRepair.edits(plan: plan)
-            return try parse(["source": source, "destination": destination, "edits": edits])
+            var edits = try OfflineSessionRepair.edits(plan: plan)
+            // A missing or unreadable source is refused by `run` with its own error.
+            if let data = try? load(URL(fileURLWithPath: source)) { edits = try OfflineSessionRepair.addressed(edits, in: data) }
+            let repair = try parse(["source": source, "destination": destination, "edits": edits])
+            guard let organize = params["organize_plan"] else { return repair }
+            return try OfflineOrganize.request(source: source, destination: destination, applying: organize, after: repair.operations)
+        case .organize:
+            guard params["repair_plan"] == nil else { throw fail("organize takes organize_plan; mode session_repair takes both plans") }
+            guard let source = string("source") else { throw fail("organize needs source: the closed project the plan was made for") }
+            return try OfflineOrganize.request(source: source, destination: destination, applying: params["organize_plan"])
         }
     }
 }
@@ -216,6 +244,24 @@ enum OfflineSessionRepair {
         return out
     }
 
+    static let byTrackName = "by_track_name"
+
+    /// The plan names a strip as the live Mixer shows it, which is its track's name; the file's edits
+    /// take the channel label (`Audio 3`). A strip without a name of its own shows its label.
+    static func addressed(_ edits: [[String: Any]], in data: LogicProjectData) throws -> [[String: Any]] {
+        let objects = Dictionary(data.trackObjects().map { ($0.uuid, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let channels = data.routedChannels().filter(\.inUse)
+        return try edits.map { edit in
+            guard let shown = edit["channel"] as? String else { return edit }
+            let named = channels.filter { objects[$0.own].flatMap { $0 } == shown }
+            guard named.count < 2 else { throw failure("\(named.count) strips are named \(shown); give each its own name in Logic and make a new plan") }
+            var out = edit
+            if out.removeValue(forKey: byTrackName) != nil, named.isEmpty { throw failure("the file has no track named \(shown); make a new plan") }
+            if let label = named.first?.label { out["channel"] = label }
+            return out
+        }
+    }
+
     static func edits(plan: [String: Value]) throws -> [[String: Any]] {
         guard plan["schema"]?.stringValue == ProjectSessionAudit.sessionRepairPlanSchema else {
             throw failure("schema must be \(ProjectSessionAudit.sessionRepairPlanSchema)")
@@ -242,10 +288,13 @@ enum OfflineSessionRepair {
             let after = step["after"]?.objectValue ?? [:]
             switch kind {
             case "name":
-                guard let ch = channel(), let name = after["name"]?.stringValue, !name.isEmpty else {
-                    refused.append("\(id): no strip name observed for the track"); continue
-                }
-                edits.append(["field": "track_name", "channel": ch, "value": name])
+                guard let name = after["name"]?.stringValue, !name.isEmpty else { refused.append("\(id): no new name"); continue }
+                if let ch = channel() {
+                    edits.append(["field": "track_name", "channel": ch, "value": name])
+                } else if let track = step["before"]?.objectValue?["name"]?.stringValue, !track.isEmpty {
+                    // No strip was associated: the track's own name finds it, when only one track has it.
+                    edits.append(["field": "track_name", "channel": track, "value": name, Self.byTrackName: true])
+                } else { refused.append("\(id): neither the track's name nor its strip was observed") }
             case "input_assignment":
                 guard let ch = channel() else { refused.append("\(id): no strip name observed for the track"); continue }
                 guard after["kind"]?.stringValue == "bus", let bus = after["number"]?.intValue else {
@@ -282,7 +331,7 @@ enum OfflineSessionRepair {
             case "mixer_visibility":
                 refused.append("\(id): Mixer visibility is window state of an open project; drop it from the policy for an offline repair")
             case "track_sort":
-                refused.append("\(id): sorting by criterion needs the live sort; drop it from the policy for an offline repair")
+                refused.append("\(id): sorting by criterion needs the live sort; drop it from the policy and give the order with organize_plan")
             case "create_aux":
                 refused.append("\(id): an aux is never synthesized offline")
             default:

@@ -196,7 +196,7 @@ struct Issue1906OSCSurfaceTests {
         #expect(json["error"] as? String == "surface_not_applicable", "\(name)")
         let attempted = try #require(json["write_attempted"] as? Bool, "\(name)")
         #expect(!attempted, "\(name)")
-        #expect(!HonestContract.isTerminalStateC(result.message), "\(name): must fall back to Accessibility")
+        #expect(result.isNotSent, "\(name): must fall back to Accessibility")
         #expect(await fake.controlSends().isEmpty, "\(name)")
         #expect(await fake.selectedTrack() == 0, "\(name): the selection was not walked back")
     }
@@ -276,7 +276,7 @@ struct Issue1906OSCSurfaceTests {
         let axRefusal = HonestContract.encodeV2StateC(error: .readbackMismatch, extras: ["operation": "logic_plugins.set_eq_band_verified", "write_attempted": true])
         let oscRefusal = HonestContract.encodeStateC(error: .surfaceNotApplicable, hint: "unproved", extras: ["write_attempted": false])
         let router = ChannelRouter()
-        await router.register(MockChannel(id: .osc, failWith: oscRefusal))
+        await router.register(MockChannel(id: .osc, notSent: oscRefusal))
         await router.register(MockChannel(id: .accessibility, failWith: axRefusal))
         let result = await router.route(operation: "plugin.set_eq_band_verified", params: [:])
         #expect(result.message == axRefusal)

@@ -287,15 +287,12 @@ extension AccessibilityChannel {
         return annotate(result, with: extras)
     }
 
-    private static func annotate(_ result: ChannelResult, with extras: [String: Any]) -> ChannelResult {
+    static func annotate(_ result: ChannelResult, with extras: [String: Any]) -> ChannelResult {
         guard let data = result.message.data(using: .utf8),
               var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return result }
         for (key, value) in extras { object[key] = value }
         guard let encoded = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
               let text = String(data: encoded, encoding: .utf8) else { return result }
-        switch result {
-        case .success: return .success(text)
-        case .error: return .error(text)
-        }
+        return result.with(message: text)
     }
 }

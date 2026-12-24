@@ -135,6 +135,9 @@ struct Issue1906OfflineTracksEditTests {
         #expect(LogicProjectData.u16(d.bytes, first.payload + 92) == 0)
         // Routing to a bus the project does not have, to itself, or to an input.
         #expect(throws: LogicProjectData.Failure.self) { try d.setOutput("Audio 1", to: "Bus 9") }
+        let before = d.bytes
+        #expect(throws: LogicProjectData.Failure.self, "Bus 2 feeds no aux: the track would be silent") { try d.setOutput("Audio 1", to: "Bus 2") }
+        #expect(d.bytes == before)
         #expect(throws: LogicProjectData.Failure.self) { try d.setOutput("Bus 1", to: "Bus 1") }
         #expect(throws: LogicProjectData.Failure.self) { try d.setOutput("Audio 1", to: "Input 1") }
     }
@@ -148,6 +151,7 @@ struct Issue1906OfflineTracksEditTests {
         try d.setInput("Audio 1", from: "Input 1")
         #expect(d.routing(of: try d.routedChannel("Audio 1")).input == "Input 1")
         try d.setInput("Aux 1", from: "Bus 2")
+        #expect(throws: LogicProjectData.Failure.self) { try d.setOutput("Audio 1", to: "Aux 1") }   // Logic 13 saves it as no output
         let aux = try d.routedChannel("Aux 1")
         #expect(d.routing(of: aux).input == "Bus 2")
         let rec = try #require(d.records.first { d.isMixerRecord($0) && $0.owner == 288 })
@@ -270,7 +274,10 @@ struct Issue1906OfflineTracksEditTests {
             let label = try #require(original.channels().first { (try? original.trackObject(forChannel: $0.label)) != nil }?.label)
             let object = try original.trackObject(forChannel: label).objectID
             let owner = try original.channel(label).owner
-            let bus = try #require(original.routedChannels().first { $0.label.hasPrefix("Bus ") && $0.own.contains { $0 != 0 } })
+            let chans = original.routedChannels()
+            let bus = try #require(chans.first { b in
+                b.label.hasPrefix("Bus ") && b.own.contains { $0 != 0 } && chans.contains { $0.label.hasPrefix("Aux ") && $0.inUse && $0.input == b.own }
+            })
             var ours = original
             try ours.renameTrack(label, to: "Oracle 리드")
             try ours.setTrackColour(label, 64)

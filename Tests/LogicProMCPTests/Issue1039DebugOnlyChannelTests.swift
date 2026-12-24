@@ -17,25 +17,14 @@ import Testing
         #expect(Router.debugOnlyChannel(from: [Router.debugOnlyChannelEnvironmentKey: ""]) == .invalid(""))
     }
 
-    /// The three transport operations #1039 names reach Accessibility first; restricted, only
-    /// CGEvent is left. Mutation this kills: keeping the chain from the restricted channel on
+    /// These rows reach Accessibility first; restricted, only CGEvent is left. Mutation this kills: keeping the chain from the restricted channel on
     /// (`drop(while:)`), which would leave later rungs in the restricted chain.
-    @Test(arguments: ["transport.record", "transport.toggle_cycle", "transport.toggle_metronome"])
-    func aTransportChainKeepsCGEventAlone(_ operation: String) throws {
+    @Test(arguments: ["track.create_audio", "track.create_instrument", "transport.goto_position"])
+    func aLongerChainKeepsCGEventAlone(_ operation: String) throws {
         let chain = try #require(Router.routingTable[operation])
-        // #1906: MCU is the first (focus-free) rung; Accessibility still precedes CGEvent.
-        #expect(chain.first == .mcu)
-        #expect(chain.contains(.accessibility))
+        #expect(chain.first == .accessibility)
         let kept = try Router.effectiveChain(chain, operation: operation, restriction: .only(.cgEvent)).get()
         #expect(kept == [.cgEvent])
-    }
-
-    @Test(arguments: ["transport.toggle_cycle", "transport.toggle_metronome"])
-    func backgroundButtonsPrecedeCGEvent(_ operation: String) throws {
-        let chain = try #require(Router.routingTable[operation])
-        let mcu = try #require(chain.firstIndex(of: .mcu))
-        let cg = try #require(chain.firstIndex(of: .cgEvent))
-        #expect(mcu < cg)
     }
 
     @Test func unrestrictedKeepsTheTableChain() throws {

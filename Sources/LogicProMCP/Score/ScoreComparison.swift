@@ -14,9 +14,11 @@ enum ScoreComparison {
 
     static func compare(_ reference: ScorePCM, _ candidate: ScorePCM,
                         binding: ScoreMeasurement.Reference.Track, mix: Bool,
-                        bars boundaries: [Int], hash: String) throws -> ScoreMeasurement.Comparison {
+                        bars boundaries: [Int], hash: String,
+                        issue1750: Bool = false) throws -> ScoreMeasurement.Comparison {
         let length = reference.count
         guard reference.rate == 48_000, candidate.rate == reference.rate, candidate.count >= length,
+              !issue1750 || candidate.count == length,
               boundaries.first == 0, boundaries.last == length,
               zip(boundaries, boundaries.dropFirst()).allSatisfy({ $0 < $1 }) else {
             throw ScoreMeasurement.Failure.incomplete
@@ -45,7 +47,7 @@ enum ScoreComparison {
                 position = stop
             }
         }
-        if binding.tonal {
+        if binding.tonal || issue1750 {
             for start in stride(from: 0, to: length, by: 48_000) {
                 try Task.checkCancellation()
                 let end = min(start + 48_000, length)
@@ -66,7 +68,7 @@ enum ScoreComparison {
                 rLoudness.consume(r.map { Array($0[pad..<(pad + refEnd - start)]) })
             }
 
-            if !binding.tonal { addStereo(r, y, start: start, end: refEnd, pad: pad) }
+            if !binding.tonal && !issue1750 { addStereo(r, y, start: start, end: refEnd, pad: pad) }
 
             for frame in stride(from: start, to: refEnd, by: 1200) {
                 let offset = frame - start + pad
@@ -75,7 +77,16 @@ enum ScoreComparison {
                 let center = frame + size / 2
                 while center >= boundaries[silentBar+1] { silentBar += 1 }
                 let ref = Stereo(r, range), rendered = Stereo(y, range)
-                if ref.silent && !rendered.silent { bars[silentBar].reject("silence") }
+                if issue1750 && size == 4800 {
+                    // The issue uses RMS alone for the reference interval and
+                    // both RMS and peak for the output. Keep v1 replay intact.
+                    if ref.quietL && ref.quietR && !rendered.silent { bars[silentBar].reject("silence") }
+                    let referenceBar = stats[silentBar].r
+                    if (referenceBar.silentL && ref.silentL && !rendered.silentL) ||
+                       (referenceBar.silentR && ref.silentR && !rendered.silentR) {
+                        bars[silentBar].reject("extra_channel_sound")
+                    }
+                } else if ref.silent && !rendered.silent { bars[silentBar].reject("silence") }
             }
             // Anchor extra silence at the precise end even for a partial final hop.
             while nextTail < end {
@@ -132,7 +143,13 @@ enum ScoreComparison {
         }
         rAttacks.compare(to: yAttacks, boundaries: boundaries, bars: &bars)
         partials.finish(&bars)
-        for i in bars.indices { evaluate(&bars[i], stats[i], mix: mix) }
+        for i in bars.indices {
+            evaluate(&bars[i], stats[i], mix: mix)
+            if issue1750 && bars[i].matchedAttacks == 0 &&
+                (!bars[i].missingAttacks.isEmpty || !bars[i].extraAttacks.isEmpty) {
+                bars[i].reject("timing_ms")
+            }
+        }
         let loudness = abs(r.integrated - y.integrated)
         let peak = abs(r.truePeak - y.truePeak)
         var failures = [String]()
@@ -219,8 +236,10 @@ private struct Stereo {
         n += Double(range.count)
     }
 
-    var silentL: Bool { n > 0 && ll / n < 3.162277660168379e-8 && peakL < 0.001 }
-    var silentR: Bool { n > 0 && rr / n < 3.162277660168379e-8 && peakR < 0.001 }
+    var quietL: Bool { n > 0 && ll / n < 3.162277660168379e-8 }
+    var quietR: Bool { n > 0 && rr / n < 3.162277660168379e-8 }
+    var silentL: Bool { quietL && peakL < 0.001 }
+    var silentR: Bool { quietR && peakR < 0.001 }
     var silent: Bool { silentL && silentR }
     var balance: Double { 10 * log10(ll / rr) }
     var correlation: Double? {

@@ -311,7 +311,7 @@ private func expectOneLineWithoutAnyPath(_ lines: [String], from paths: [String]
         var lines: [String] = []
         let records = LogicProVariantPolicy.resolveRecords(
             manifestURL: unusable, configuredPath: nil, warn: { lines.append($0) })
-        #expect(records == LogicProVariantPolicy.emergencyFallback())
+        #expect(records == LogicProVariantPolicy.builtIn)
         try expectOneLineWithoutAnyPath(lines, from: paths)
         #expect(lines == [LogicProVariantPolicy.unusableDiscoveredManifestWarning])
         #expect(!(lines.first ?? "").contains(LogicProVariantPolicy.manifestEnvironmentKey))
@@ -330,7 +330,7 @@ private func expectOneLineWithoutAnyPath(_ lines: [String], from paths: [String]
     var lines: [String] = []
     let records = LogicProVariantPolicy.resolveRecords(
         manifestURL: nil, configuredPath: nil, warn: { lines.append($0) })
-    #expect(records == LogicProVariantPolicy.emergencyFallback())
+    #expect(records == LogicProVariantPolicy.builtIn)
     #expect(lines.isEmpty)
     _ = LogicProVariantPolicy.resolveRecords(
         manifestURL: nil, configuredPath: "  ", warn: { lines.append($0) })

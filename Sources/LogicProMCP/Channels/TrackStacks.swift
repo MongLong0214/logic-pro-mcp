@@ -45,27 +45,27 @@ struct TrackStackRow: Equatable, Sendable {
     var selected: Bool?
     var muted: Bool?
     var soloed: Bool?
-    var volume: Double?
+    var levelDB: String?
     var pan: Double?
 
     init(name: String, isStackHeader: Bool?, collapsed: Bool? = nil, checkBoxes: Int = 4, sliders: Int = 2,
-         selected: Bool? = false, muted: Bool? = false, soloed: Bool? = false, volume: Double? = 0, pan: Double? = 0) {
+         selected: Bool? = false, muted: Bool? = false, soloed: Bool? = false, levelDB: String? = "0.0", pan: Double? = 0) {
         self.name = name; self.isStackHeader = isStackHeader; self.collapsed = collapsed
         self.checkBoxes = checkBoxes; self.sliders = sliders; self.selected = selected
-        self.muted = muted; self.soloed = soloed; self.volume = volume; self.pan = pan
+        self.muted = muted; self.soloed = soloed; self.levelDB = levelDB; self.pan = pan
     }
 
     /// What a member keeps through a flatten: the attributes compared before and after.
     var preserved: [String: Any] {
         ["name": name, "muted": muted ?? NSNull(), "soloed": soloed ?? NSNull(),
-         "volume": volume ?? NSNull(), "pan": pan ?? NSNull()]
+         "level_db": levelDB ?? NSNull(), "pan": pan ?? NSNull()]
     }
 
-    var attributesObserved: Bool { muted != nil && soloed != nil && volume != nil && pan != nil }
+    var attributesObserved: Bool { muted != nil && soloed != nil && levelDB != nil && pan != nil }
 
     func sameAttributes(_ other: TrackStackRow) -> Bool {
         name == other.name && muted == other.muted && soloed == other.soloed
-            && volume == other.volume && pan == other.pan
+            && levelDB == other.levelDB && pan == other.pan
     }
 
     /// Identity used to prove a rail came back unchanged.
@@ -288,7 +288,11 @@ enum TrackStackEngine {
     }
 
     private static func restore(_ surface: TrackStackSurface, row: Int, to rail: [TrackStackRow]) throws {
-        guard surface.toggleDisclosure(row: row, restoring: rail) else { throw Failure.disclosureNotRestored(row: row) }
+        // The Mixer rebuilds its strips after the first press, so the switch may be unreadable for a moment.
+        // `toggleDisclosure` answers true only when it pressed: this waits for the switch and presses it once.
+        guard surface.wait(2, until: { surface.toggleDisclosure(row: row, restoring: rail) }) else {
+            throw Failure.disclosureNotRestored(row: row)
+        }
         let back = surface.wait(2) {
             guard let now = surface.rows(), now.count == rail.count else { return false }
             return zip(now, rail).allSatisfy { $0.sameRow($1) }
@@ -409,7 +413,15 @@ enum TrackStackEngine {
                           hint: "The \(kind.rawValue) choice or Create could not be pressed in the sheet; it was cancelled and nothing was created.",
                           action: action, written: true, residual: residualRows(surface))
         }
-        _ = surface.wait(3) { !surface.sheetIsOpen() }
+        guard surface.wait(3, until: { !surface.sheetIsOpen() }) else {
+            _ = surface.pressSheetCancel()
+            let closed = surface.wait(2) { !surface.sheetIsOpen() }
+            if closed, let original, !original.isEmpty { _ = surface.select(rows: original) }
+            return stateC(.axWriteFailed, reason: "create_sheet_stayed_open",
+                          hint: "Create was pressed, but the sheet stayed open"
+                            + (closed ? "; it was cancelled." : " and could not be cancelled."),
+                          action: action, written: true, residual: residualRows(surface))
+        }
         return nil
     }
 
@@ -649,7 +661,7 @@ struct AXTrackStackSurface: TrackStackSurface {
             var row = TrackStackRow(name: state.name, isStackHeader: state.isStackHeader, collapsed: state.stackCollapsed,
                                     checkBoxes: boxes, sliders: sliders, selected: state.selectionReadback,
                                     muted: state.isMuted, soloed: state.isSoloed,
-                                    volume: AXValueExtractors.trackHeaderVolumeIfReadable(from: header, runtime: ax),
+                                    levelDB: AXValueExtractors.trackHeaderLevelDB(from: header, runtime: ax),
                                     pan: AXValueExtractors.trackHeaderPanIfReadable(from: header, runtime: ax))
             row.controlsReadable = readable
             out.append(row)
@@ -683,7 +695,7 @@ struct AXTrackStackSurface: TrackStackSurface {
     }
 
     /// Selection always requires exact names. Disclosure can use additional identity evidence.
-    private func mixerStrips(
+    func mixerStrips(
         matching rows: [TrackStackRow], disclosure: Int? = nil, restoring original: [TrackStackRow]? = nil
     ) -> (mixer: AXUIElement, strips: [AXUIElement])? {
         guard let window = window(),
@@ -691,8 +703,8 @@ struct AXTrackStackSurface: TrackStackSurface {
               let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: ax)?.strips,
               strips.count >= rows.count else { return nil }
         for (index, row) in rows.enumerated() {
-            guard let description = AXHelpers.getDescription(strips[index], runtime: ax), !description.isEmpty else { return nil }
-            if description.utf8.elementsEqual(row.name.utf8) { continue }
+            guard let name = AXPluginInstanceIdentity.nameForComparison(strips[index], runtime: ax), !name.isEmpty else { return nil }
+            if name.utf8.elementsEqual(row.name.utf8) { continue }
             guard let disclosure, Self.permitsStripNameMismatch(
                 rows: rows, index: index, disclosure: disclosure, restoring: original,
                 onlySelectedStrip: {
@@ -713,8 +725,8 @@ struct AXTrackStackSurface: TrackStackSurface {
                 && AXLocalePolicy.mixerTrackStackSwitch.matches(AXHelpers.getDescription($0, runtime: ax))
         }
         guard switches.count == 1 else { return false }
-        if original != nil { return AXHelpers.performAction(switches[0], kAXPressAction, runtime: ax) }
-        return Self.actuate { AXHelpers.performAction(switches[0], kAXPressAction, runtime: ax) }
+        if original != nil { Press.once(switches[0], runtime: ax); return true }
+        return Self.actuate { Press.once(switches[0], runtime: ax); return true }
     }
 
     func select(rows wanted: [Int]) -> Bool {
@@ -726,8 +738,11 @@ struct AXTrackStackSurface: TrackStackSurface {
               AXHelpers.isAttributeSettable(mixer.mixer, kAXSelectedChildrenAttribute, runtime: ax) == true else { return false }
         let target = Set(wanted)
         if rows.indices.allSatisfy({ (rows[$0].selected == true) == target.contains($0) }) { return true }
-        guard permittingWrite(), Self.actuate({ AXHelpers.setAttribute(mixer.mixer, kAXSelectedChildrenAttribute,
-                                                    wanted.map { mixer.strips[$0] } as CFArray, runtime: ax) }) else { return false }
+        // What the write answered is not what it did: the track headers say it (#1991).
+        guard permittingWrite(), Self.actuate({
+            _ = AXHelpers.setAttribute(mixer.mixer, kAXSelectedChildrenAttribute, wanted.map { mixer.strips[$0] } as CFArray, runtime: ax)
+            return true
+        }) else { return false }
         return wait(1.5) {
             guard let now = self.rows(), now.count == rows.count else { return false }
             return now.indices.allSatisfy { (now[$0].selected == true) == target.contains($0) }
@@ -737,7 +752,7 @@ struct AXTrackStackSurface: TrackStackSurface {
     private func pressMenu(_ item: AXLocalePolicy.LabelSet) -> Bool {
         guard let element = AXLogicProElements.menuItem(labelPath: [AXLocalePolicy.trackMenuBar, item], runtime: runtime),
               AXHelpers.getAttribute(element, kAXEnabledAttribute as String, runtime: ax) as Bool? == true else { return false }
-        return Self.actuate { AXHelpers.performAction(element, kAXPressAction, runtime: ax) }
+        return Self.actuate { Press.once(element, runtime: ax); return true }
     }
 
     func pressCreateTrackStack() -> Bool { pressMenu(AXLocalePolicy.createTrackStackMenuItem) }
@@ -768,13 +783,13 @@ struct AXTrackStackSurface: TrackStackSurface {
         func value(_ element: AXUIElement) -> Int? {
             (AXHelpers.getAttribute(element, kAXValueAttribute as String, runtime: ax) as NSNumber?)?.intValue
         }
-        if value(radio) != 1 { guard Self.actuate({ AXHelpers.performAction(radio, kAXPressAction, runtime: ax) }) else { return false } }
+        if value(radio) != 1 { guard Self.actuate({ Press.once(radio, runtime: ax); return true }) else { return false } }
         return wait(1) { value(radio) == 1 && value(otherRadio) == 0 }
     }
 
     func pressSheetCreate() -> Bool {
         guard let button = sheetChild(role: kAXButtonRole as String, AXLocalePolicy.createButton) else { return false }
-        return Self.actuate { AXHelpers.performAction(button, kAXPressAction, runtime: ax) }
+        return Self.actuate { Press.once(button, runtime: ax); return true }
     }
 
     func pressSheetCancel() -> Bool {
@@ -782,6 +797,7 @@ struct AXTrackStackSurface: TrackStackSurface {
         return AXHelpers.performAction(button, kAXPressAction, runtime: ax)
     }
 
+    /// True when the press went out; what it did is read by the caller, never taken from the answer (#1991).
     /// The actuation seam: after every lookup, immediately before the AX write. A cancelled task or
     /// a request whose deadline has won starts no new write (#1734 STACK-5). Cancel and restoring
     /// presses are cleanup and do not pass through here.

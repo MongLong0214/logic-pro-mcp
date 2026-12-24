@@ -41,39 +41,6 @@ class RefineTests(unittest.TestCase):
             self.assertEqual(lanes["01 Bass"], [Note(0.75, 1.125, 45, 64)])
             self.assertEqual(lanes["02 Guitar"][0].key, 57)
 
-    def test_quiet_restrike_with_energy_survives_but_tail_and_noise_do_not(self):
-        x = np.zeros((24000, 2), "f")
-        for start, volume in [(0.1, 0.6), (0.67, 0.16)]:
-            t = np.arange(6000) / 24000
-            i = round(start * 24000)
-            x[i : i + 6000] = (volume * np.sin(2 * np.pi * 440 * t))[:, None]
-        supplied = [
-            Note(0.1, 0.6, 69, 90),
-            Note(0.42, 0.56, 69, 38),
-            Note(0.56, 0.565, 52, 83),
-            Note(0.67, 0.91, 69, 38),
-        ]
-        events, _ = refine.repair(x, "keyboard", supplied)
-        self.assertEqual([n.key for n in events], [69, 69])
-        self.assertLess(events[0].stop, 0.5)
-        self.assertAlmostEqual(events[1].start, 0.67, delta=0.025)
-
-    def test_guitar_strike_does_not_confirm_a_fading_neighbor(self):
-        rate = refine.RATE
-        t = np.arange(rate) / rate
-        supplied = [Note(.1, .45, 57, 96), Note(.55, .65, 57, 42), Note(.55, .85, 64, 90)]
-        for restrike in (False, True):
-            with self.subTest(restrike=restrike):
-                # The first string rings softly while the second is picked.
-                envelope = np.where(t < .36, .6, .025) * (t >= .1)
-                if restrike:
-                    envelope += .07 * ((t >= .55) & (t < .65))
-                wave = envelope * np.sin(2 * np.pi * 220 * t)
-                wave += .4 * (t >= .55) * np.sin(2 * np.pi * 330 * t)
-                stereo = np.column_stack((wave, wave)).astype("f")
-                notes, _ = refine.repair(stereo, "guitar", supplied)
-                self.assertEqual([n.key for n in notes], [57, 57, 64] if restrike else [57, 64])
-
     def test_short_gm_chord_survives_without_signal_keys(self):
         x = np.zeros((24000, 2), "f")
         x[6000:6500] = 0.5
@@ -145,17 +112,13 @@ class RefineTests(unittest.TestCase):
             path = root / "Result.mid"
             events = inventory.events(inventory.File(path, storage.publish(path, midi.smf(score))))
             self.assertEqual({n.key for n in events}, {36, 42, 49})
+            part, = storage.read_json(root / "Output" / "correspondence.json")
+            self.assertEqual([v["source"] for v in part["notes"]], [[n.start, n.stop, n.key, n.velocity] for n in song.supplied[0]])
+            self.assertEqual(sorted(v["score"] for v in part["notes"] if "score" in v), sorted(map(list, score.lines[0].rows)))
+            self.assertTrue(all(v["score"][2] == v["source"][2] if "score" in v else v["dropped"] for v in part["notes"]))
             source.write_bytes(fixture("drums", 5))
             with self.assertRaisesRegex(storage.Refuse, "input_changed"):
                 inventory.verify(song)
-
-    def test_bass_echo_cannot_replace_a_simultaneous_direct_attack(self):
-        x = np.zeros((24000, 2), "f")
-        t = np.arange(10000) / 24000
-        x[6000:16000] = (0.35 * np.sin(2 * np.pi * 110 * t))[:, None]
-        rows = [Note(0.25, 0.55, 45, 90), Note(0.25, 0.34, 50, 35)]
-        events, _ = refine.repair(x, "bass", rows)
-        self.assertEqual([n.key for n in events], [45])
 
     def test_part_file_can_have_many_unnamed_or_duplicate_subtracks(self):
         with tempfile.TemporaryDirectory() as d:
@@ -183,8 +146,9 @@ class RefineTests(unittest.TestCase):
             doc.save(root / "Combined.mid")
             part = inventory.Part("Synth", "synth", None, ())
             song = inventory.Song("Test", None, (part,), (), (), root, "input")
-            self.assertEqual(refine.bind(song, root / "Combined.mid").supplied,
-                             ((Note(0., .25, 60, 71),),))
+            bound = refine.bind(song, root / "Combined.mid")
+            self.assertEqual(bound.supplied, ((Note(0., .25, 60, 71),),))
+            self.assertEqual(bound.doubled, ((Note(0., .25, 60, 71),),))
 
     def test_duration_tiers_preserve_strums_and_adjacent_retriggers(self):
         from .score_rebuild import arrange, beat
@@ -196,17 +160,7 @@ class RefineTests(unittest.TestCase):
         self.assertEqual(result.rows, ((240, 360, 60, 80), (360, 480, 60, 80), (530, 670, 63, 80)))
         self.assertEqual(result.cc, line.cc)
 
-    def test_dense_sustains_are_limited_by_instrument(self):
-        from .score_rebuild import arrange, beat
-        clock = beat.Clock.make([500000])
-        for role, limit in [("strings", 15), ("effects", 18)]:
-            events = [Note(i * .08, i * .08 + .06, 54 + i, 20 + i) for i in range(24)]
-            line, = arrange.make(clock, [(0, role, role, "", events)], ()).lines
-            rows = refine.regularize(clock, line).rows
-            self.assertEqual(len(rows), limit)
-            self.assertIn(77, [row[2] for row in rows])
-
-    def test_dense_chord_keeps_the_strongest_five_supported_keys(self):
+    def test_a_wide_chord_keeps_every_key(self):
         from unittest.mock import patch
 
         x = np.ones((24000, 2), "f")
@@ -216,7 +170,7 @@ class RefineTests(unittest.TestCase):
         with patch.object(refine.polyphony, "_partials", return_value=(None, power)):
             for role in ("keyboard", "strings", "synth", "effects"):
                 events, _ = refine.repair(x, role, notes)
-                self.assertEqual([n.key for n in events], list(range(63, 68)))
+                self.assertEqual([n.key for n in events], list(range(60, 68)))
 
     def test_tier_rounding_cannot_change_the_sample_layer(self):
         from .score_rebuild import arrange, beat, dynamics, render, voices
@@ -241,20 +195,6 @@ class RefineTests(unittest.TestCase):
         rows = refine.regularize(clock, line).rows
         self.assertLessEqual(rows[0][1], rows[1][0])
 
-    def test_slow_attack_survives_but_a_decaying_tail_does_not(self):
-        from unittest.mock import patch
-
-        audio = np.ones((24000, 2), "f")
-        power = np.zeros((101, 128))
-        power[35:60, 60] = np.linspace(.01, .5, 25)
-        power[60:100, 60] = np.linspace(.45, .01, 40)
-        notes = [Note(.2, .6, 60, 73), Note(.74, .94, 60, 74)]
-        with patch.object(refine.polyphony, "_partials", return_value=(None, power)), \
-             patch.object(refine, "_attacks", return_value=np.array([])):
-            for role in ("synth", "strings", "effects"):
-                events, _ = refine.repair(audio, role, notes)
-                self.assertEqual([(n.start, n.stop) for n in events], [(.2, .6)])
-
     def test_slow_chord_preserves_an_offbeat_restrike(self):
         from .score_rebuild import arrange, beat
 
@@ -277,13 +217,167 @@ class RefineTests(unittest.TestCase):
             line, = arrange.make(clock, [(0, role, role, "", phrase)], ()).lines
             self.assertEqual(len(refine.regularize(clock, line).rows), len(phrase))
 
-        dense = [Note(0, .08, 48, 24), *fill,
-                 *(Note(n.start + 2, n.stop + 2, 61, 88) for n in fill[:-1]),
-                 Note(3.875, 4, 72, 24)]
+        # No density limit: a run is removed only when its stem does not sound it.
+        dense = [Note(0, .08, 48, 24), *fill, *(Note(n.start + 2, n.stop + 2, 61, 88) for n in fill[:-1]), Note(3.875, 4, 72, 24)]
         line, = arrange.make(clock, [(0, "strings", "Strings", "", dense)], ()).lines
-        result = refine.regularize(clock, line)
-        self.assertEqual(len(result.rows), 30)
-        self.assertEqual((result.rows[0][2], result.rows[-1][2]), (48, 72))
+        self.assertEqual(len(refine.regularize(clock, line).rows), len(dense))
+
+
+class SoundingTests(unittest.TestCase):
+    """Which supplied notes stay: the stem decides by what sounds, not by an attack."""
+    RATE = refine.RATE
+    KEYS = (50, 53, 57, 55, 52, 48)
+
+    def tone(self, x, start, stop, key, level=.2, partials=8):
+        t = np.arange(round((stop - start) * self.RATE)) / self.RATE
+        f = 440 * 2 ** ((key - 69) / 12)
+        wave = sum(np.sin(2 * np.pi * f * h * t + h) / h for h in range(1, partials + 1)) * level
+        edge = np.minimum(1, np.minimum(t, t[::-1]) / .004)
+        i = round(start * self.RATE)
+        x[i:i + len(t)] += (wave * edge)[:, None]
+
+    def line(self, seconds=16., length=.42):
+        """A stem with one note every half second, its notes, and all but silent other stems."""
+        x = np.zeros((round(seconds * self.RATE), 2), "f")
+        notes = [Note(.5 * i + .05, .5 * i + .05 + length, self.KEYS[i % 6], 80) for i in range(int(seconds * 2) - 1)]
+        for n in notes:
+            self.tone(x, n.start, n.stop, n.key)
+        return x, notes, np.random.default_rng(1).normal(0, 1e-5, x.shape).astype("f")
+
+    def test_a_tied_note_stays_and_notes_that_do_not_sound_go(self):
+        x, notes, rest = self.line(length=.44)
+        tied = [Note(n.start, n.start + .2, n.key, 80) for n in notes[:4]] + [Note(n.start + .2, n.stop, n.key, 80) for n in notes[:4]]
+        false = [Note(notes[8].start, notes[8].stop, notes[8].key + 1, 80), Note(notes[14].start, notes[14].stop, 60, 80)]
+        kept, info = refine.repair(x, "synth", sorted(tied + notes[4:] + false), rest)
+        near = lambda q: any(abs(n.start - q.start) < .04 and n.key == q.key for n in kept)
+        self.assertTrue(all(map(near, tied + notes[4:])))
+        self.assertFalse(any(map(near, false)))
+        self.assertEqual(info["absent"], 2)
+
+    def test_what_leaks_from_another_stem_is_no_evidence(self):
+        x, notes, rest = self.line()
+        ghost = Note(notes[10].start, notes[10].stop, 59, 80)
+        self.tone(rest, ghost.start, ghost.stop, 59, 2.)
+        for i in range(1, 30, 3):      # the other stem also plays where this part has nothing
+            self.tone(rest, .5 * i, .5 * i + .4, 71, 2.)
+        kept, _ = refine.repair(x + rest * 10 ** (-25 / 20), "synth", sorted(notes + [ghost]), rest)
+        self.assertNotIn(59, [n.key for n in kept])
+        self.assertEqual(len(kept), len(notes))
+
+    def test_too_little_to_judge_keeps_everything(self):
+        x, notes, rest = self.line(2.)
+        supplied = sorted(notes + [Note(.05, .4, 61, 80)])
+        kept, info = refine.repair(x, "synth", supplied, rest)
+        self.assertEqual(len(kept), len(supplied))
+        self.assertNotIn("absent", info)
+
+    def test_an_octave_error_goes_down_and_a_played_octave_stays(self):
+        x, notes, rest = self.line()
+        wrong = notes[9]
+        supplied = [Note(n.start, n.stop, n.key + 12, 80) if n is wrong else n for n in notes]
+        kept, info = refine.repair(x, "guitar", supplied, rest)
+        self.assertEqual([n.key for n in kept], [n.key for n in notes])
+        self.assertEqual(info["octaveDown"], 1)
+        self.tone(x, wrong.start, wrong.stop, wrong.key + 12)      # now both octaves sound
+        for with_low in (False, True):
+            with self.subTest(both_supplied=with_low):
+                both = sorted(supplied + [wrong] * with_low)
+                kept, _ = refine.repair(x, "guitar", both, rest)
+                self.assertEqual([n.key for n in kept], [n.key for n in both])
+
+    def test_a_note_ends_where_its_pitch_stops(self):
+        x, _, rest = self.line(32.)
+        notes = [Note(1. * i + .05, 1. * i + .95, self.KEYS[i % 6], 80) for i in range(31)]
+        x[:] = 0
+        for i, n in enumerate(notes):
+            self.tone(x, n.start, n.start + .4 if i % 5 == 2 else n.stop, n.key)
+        for role, moved in (("guitar", True), ("synth", False)):      # the rule was not right for synths: they keep the written end
+            with self.subTest(role=role):
+                kept, _ = refine.repair(x, role, notes, rest)
+                self.assertEqual(len(kept), len(notes))
+                for i, (a, b) in enumerate(zip(notes, kept)):
+                    self.assertAlmostEqual(b.stop, a.start + .4 if moved and i % 5 == 2 else a.stop, delta=.06)
+
+    def test_a_drum_hit_without_a_sound_goes(self):
+        rng = np.random.default_rng(2)
+        x = np.zeros((16 * self.RATE, 2), "f")
+        hits = [Note(.5 * i + .1, .5 * i + .11, 38, 90) for i in range(31)]
+        for n in hits:
+            i = round(n.start * self.RATE)
+            x[i:i + 2400] += (rng.normal(0, .2, 2400) * np.exp(-np.arange(2400) / 500))[:, None]
+        x += rng.normal(0, 1e-4, x.shape)
+        kept, info = refine.repair(x, "drums", sorted(hits + [Note(3.35, 3.36, 38, 90), Note(9.35, 9.36, 42, 90)]))
+        self.assertEqual(len(kept), len(hits))
+        self.assertEqual(info["absent"], 2)
+
+    def test_a_key_sounds_once_at_a_time_and_sixteen_voices_at_most(self):
+        from collections import Counter
+        self.assertEqual(refine._fit_voices([Note(0, 2, 40, 80), Note(1, 1.5, 40, 60), Note(1.2, 1.4, 52, 50)], Counter()),
+                         ([Note(0, 1, 40, 80), Note(1, 1.5, 40, 60), Note(1.2, 1.4, 52, 50)], [0, 1, 2]))
+        self.assertEqual(refine._fit_voices([Note(0, 1, 40, 80), Note(.004, 2, 40, 90), Note(1, 2, 52, 50)], Counter()),
+                         ([Note(.004, 2, 40, 90), Note(1, 2, 52, 50)], ["same_strike", 0, 1]))
+        count = Counter()
+        kept, _ = refine._fit_voices([Note(0, 2, 40 + i, 60 + i) for i in range(16)] + [Note(1, 2, 70, 90)], count)
+        self.assertEqual((len(kept), kept[0], count["voiceLimit"]), (17, Note(0, 1, 40, 60), 1))
+
+    def test_a_bass_line_may_hold_two_notes(self):
+        from .score_rebuild import arrange, beat, qualification
+        score = arrange.make(beat.Clock.make([500000] * 2), [(0, "bass", "Bass", "", [Note(0, 1, 40, 80), Note(.5, 1, 52, 80)])], ())
+        self.assertEqual(qualification.vocabulary(score)[1], [])
+
+
+class KitTests(unittest.TestCase):
+    """A drum hit rings to the end of its recording, hats end each other, and the fit finds each hit's level."""
+
+    def kit(self):
+        from .score_rebuild import dynamics
+        t = np.arange(20000) / 44100
+        zones = []
+        for key, low, high, f in ((36, 0, 41, 60), (42, 42, 45, 7000), (46, 46, 127, 4000)):
+            wave = (.5 * np.sin(2 * np.pi * f * t) * np.exp(-t * 6))[:, None].repeat(2, 1).astype("f")
+            zones.append(dynamics.Zone(key, low, high, 0, 127, 0, None, wave, **dynamics.struck(key)))
+        return zones
+
+    def test_the_program_says_one_shot_and_exclusive_and_loads_back(self):
+        from .score_rebuild import instruments
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            (root / "Kit").mkdir(mode=0o700)
+            instruments.save("Kit", self.kit(), root / "Kit", root / "Kit.json")
+            back, _ = instruments.load(root / "Kit", root / "Kit.json")
+            patch = (root / "Kit" / "Kit.exs").read_bytes()
+        self.assertEqual([(z.oneshot, z.choke) for z in back], [(True, 0), (True, 1), (True, 1)])
+        at = [i for i in range(len(patch) - 84) if patch[i + 16:i + 20] == b"TBOS"]
+        zones = [i for i in at if patch[i + 3] & 15 == 1]
+        groups = [i for i in at if patch[i + 3] & 15 == 2]
+        self.assertEqual([patch[i + 84] for i in zones], [9, 9, 9])                                      # velocity range + one shot
+        self.assertEqual([int.from_bytes(patch[i + 172:i + 176], "little") for i in zones], [0, 1, 2])   # group of each zone
+        self.assertEqual([patch[i + 88] for i in groups], [0, 1, 1])                                     # exclusive number of each group
+
+    def test_a_short_note_rings_out_and_a_hat_ends_a_hat(self):
+        from .score_rebuild import beat, dynamics, render
+        clock, zones = beat.Clock.make([500000] * 2), self.kit()
+        frames = lambda rows: [q[2] for q in render.spans(clock, rows, zones, dynamics.layout(zones))]
+        # The closed hat ends the open one; strikes of one key ring on together, also those of a hat.
+        self.assertEqual(frames(((0, 100, 36, 100), (0, 100, 46, 100), (480, 580, 42, 100), (960, 1060, 36, 100))), [20000, 11025, 20000, 20000])
+        self.assertEqual(frames(((0, 100, 46, 100), (480, 580, 46, 100))), [20000, 20000])
+        self.assertEqual(frames(((0, 100, 42, 100), (0, 100, 46, 100))), [1, 20000])
+        # Eight strikes of one key sound at once; the ninth ends the oldest.
+        self.assertEqual(frames(tuple((i * 48, i * 48 + 20, 36, 100) for i in range(10))), [8820, 8820] + [20000] * 8)
+
+    def test_the_level_of_every_hit_is_found_from_the_stem(self):
+        from dataclasses import replace
+        from .score_rebuild import arrange, beat, render
+        clock, zones = beat.Clock.make([500000] * 8), self.kit()
+        hits = [(i * 480 + 2, i * 480 + 60, (36, 42, 36, 46)[i % 4], (120, 30, 60, 90, 20)[i % 5]) for i in range(60)]
+        hits = sorted(hits + [(a, b, 42, 50) for a, b, k, _ in hits if k == 36])      # a hat with every kick
+        line = arrange.Line(0, "drums", "", "Kit", "Kit", "", 9, tuple(hits), ())
+        target = render.play(clock, line, zones)[0]
+        (found, _), = render.expression(clock, target, [(replace(line, rows=tuple((a, b, k, 80) for a, b, k, _ in hits)), zones)], tiers=True)
+        error = [abs(v - w) for (*_, v), (*_, w) in zip(found.rows, hits)]
+        self.assertLessEqual(np.median(error), 2)
+        self.assertLessEqual(np.percentile(error, 90), 12)
+
 
 class StemLevelTests(unittest.TestCase):
     def test_keep_quiet_and_missing_parts_but_report_silent_unused_stem(self):
@@ -637,10 +731,8 @@ class AsIsTests(unittest.TestCase):
             ("keyboard", [Note(1, 9, 60, 80)], [Note(1, 8, 60, 80)], "trimmedAtEnd"),
             ("keyboard", [Note(1, 2.001, 60, 80), Note(2, 3, 60, 70)],
              [Note(1, 2, 60, 80), Note(2, 3, 60, 70)], "trimmedAtRetrigger"),
-            ("bass", [Note(1, 2.5, 40, 80), Note(2, 3, 43, 70)],
-             [Note(1, 2, 40, 80), Note(2, 3, 43, 70)], "trimmedAtVoiceCap"),
-            ("guitar", [Note(1, 3, 40 + i, 80) for i in range(6)] + [Note(2, 3, 60, 80)],
-             [Note(1, 2, 40, 80)] + [Note(1, 3, 41 + i, 80) for i in range(5)] + [Note(2, 3, 60, 80)],
+            ("strings", [Note(1, 3, 40 + i, 80) for i in range(16)] + [Note(2, 3, 60, 80)],
+             [Note(1, 2, 40, 80)] + [Note(1, 3, 41 + i, 80) for i in range(15)] + [Note(2, 3, 60, 80)],
              "trimmedAtVoiceCap"),
         ]
         for role, rows, expected, counter in cases:
@@ -657,7 +749,7 @@ class AsIsTests(unittest.TestCase):
         for role, rows, reason in [
             ("bass", [Note(1, 2, 100, 80)], "as_is_illegal_pitch"),
             ("keyboard", [Note(8.5, 9, 60, 80)], "as_is_onset_after_end"),
-            ("bass", [Note(1, 2, 40, 80), Note(1, 2, 43, 80)], "as_is_note_too_short"),
+            ("bass", [Note(1, 2, 40, 80), Note(1, 2, 40, 70)], "as_is_note_too_short"),
         ]:
             with self.subTest(reason=reason):
                 with self.assertRaisesRegex(storage.Refuse, reason):
@@ -666,7 +758,7 @@ class AsIsTests(unittest.TestCase):
     def test_clean_input_is_unchanged(self):
         rows = [Note(1, 2, 40, 80), Note(2, 3, 43, 70)]
         self.assertEqual(refine.as_is(rows, "bass", self.clock, 8.),
-                         (rows, dict(method="as_is", supplied=2, emitted=2, normalised={})))
+                         (rows, dict(method="as_is", supplied=2, emitted=2, normalised={}, fate=[0, 1])))
 
 
 class BassEvidenceTests(unittest.TestCase):

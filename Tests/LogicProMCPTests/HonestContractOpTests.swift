@@ -127,24 +127,6 @@ private let noActivation = ProcessUtils.Runtime(
     #expect(obj["observed"] as? Int == 0)
 }
 
-// MARK: - T2 set_instrument — read-back logic (pure function level)
-//
-// The full mutating handler requires a live Logic Pro AX tree (AXBrowser →
-// AXList → AXStaticText). We cover the read-back helper directly; end-to-end
-// verification is Phase 2 live-gated.
-
-@Test func testLibraryReadBackReturnsNilWhenNoBrowserPresent() {
-    let builder = FakeAXRuntimeBuilder()
-    let app = builder.element(730)
-    let window = builder.element(731)
-    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-    builder.setChildren(window, [])
-
-    let rt = builder.makeLogicRuntime(appElement: app)
-    let observed = AccessibilityChannel.readBackLibraryPreset(runtime: rt)
-    #expect(observed == nil, "no library browser → readback_unavailable signal")
-}
-
 // MARK: - T5 set_cycle_range
 //
 // AX-path read-back is exercised through `defaultSetCycleRange`. When the
@@ -378,13 +360,7 @@ func testSetCycleRangeTransportWithoutLocatorFieldsIsTerminal(
     let hint = obj["hint"] as? String ?? ""
     #expect(hint.contains("Track color") && hint.contains("no Undo entry"), "expected hint to mention Track color, got: \(hint)")
 
-    // The router uses isTerminalStateC to suppress fallback when the
-    // primary channel reports an error no other channel can improve on.
-    // `not_implemented` is in `terminalErrorCodes`, so this must be true.
-    #expect(
-        HonestContract.isTerminalStateC(result.message),
-        "set_color State C must be classified as terminal so router skips fallback"
-    )
+    #expect(!result.isNotSent)
 }
 
 /// #1686: the public refusal names what was measured on Logic 13.0 (7801): a swatch AXPress that

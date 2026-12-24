@@ -56,7 +56,7 @@ enum BoundedProcessRunner {
     /// (`return 1`, a compile error) touches no app and stays allowed in tests.
     static func addressesTheRealApp(_ argument: String) -> Bool {
         let lowered = argument.lowercased()
-        return ["com.apple.logic10", "com.apple.mobilelogic", "logic pro", "system events", "creator studio"].contains { lowered.contains($0) }
+        return (LogicProVariantPolicy.builtIn.map(\.bundleID) + ["logic pro", "system events", "creator studio"]).contains { lowered.contains($0) }
     }
 
     static func run(

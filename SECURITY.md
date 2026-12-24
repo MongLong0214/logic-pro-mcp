@@ -179,6 +179,15 @@ does not protect against compromise of that release surface. Piping a remote ins
 to a shell also executes it before any archive check; download and inspect it first for sensitive
 deployments.
 
+### Qualification summary
+
+Each release carries `QUALIFICATION-SUMMARY.json`: the commit, the sha256 of the released
+`LogicProMCP` binary, the Logic Pro version, the live and host tests the native run executed, and the
+operations that are not qualified. The release is refused when the file does not name the published
+binary and commit. This proves that the file belongs to those bytes and says what was exercised. It is
+not a signature: the maintainer's own Mac produces and publishes it, there is no independent signer,
+and someone who controls the release can write a false one.
+
 ---
 
 ## Security Audit History

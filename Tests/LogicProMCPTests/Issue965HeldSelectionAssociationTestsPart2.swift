@@ -1239,12 +1239,12 @@ extension Issue965HeldSelectionAssociationTests {
                 }
                 for (index, row) in capture.channelStrips.enumerated() where mode != "unread_scalar" {
                     let volume = try #require(AXLogicProElements.findVolumeFader(in: f.strips[index], runtime: f.logic().ax, requireUnique: true))
-                    #expect(row.volume == AXValueExtractors.extractLogicMixerFaderValue(volume, runtime: f.logic().ax))
+                    #expect(row.levelDB == AXValueExtractors.levelDB(of: volume, runtime: f.logic().ax))
                     if mode == "absent_pan", index == 0 {
                         #expect(row.pan == 0)
                     } else {
                         let pan = try #require(AXLogicProElements.findPanControl(in: f.strips[index], runtime: f.logic().ax, requireUnique: true))
-                        #expect(row.pan == AXValueExtractors.extractCenteredSliderValue(pan, runtime: f.logic().ax))
+                        #expect(row.pan == AXValueExtractors.panValue(of: pan, runtime: f.logic().ax))
                     }
                 }
                 let pair = try #require(capture.freshPopulation?.selectionAssociations.first {
@@ -1947,6 +1947,7 @@ extension Issue965HeldSelectionAssociationTests {
                     f.builder.setAttribute(control, kAXMaxValueAttribute as String, NSNumber(value: 1.0))
                     f.builder.setChildren(control, [])
                 }
+                f.builder.setAttribute(volume, kAXValueDescriptionAttribute as String, "-2.0 dB")
                 let output = f.builder.element(1_966_102 + index * 10), input = f.builder.element(1_966_103 + index * 10)
                 let send = f.builder.element(1_966_104 + index * 10)
                 for (control, description, help) in [
@@ -1974,8 +1975,8 @@ extension Issue965HeldSelectionAssociationTests {
             let retained = try #require(await cache.retainedInspection(id: captureID))
             let strips = retained.capture.channelStrips
             #expect(strips.count == 2 && strips.allSatisfy { $0.physicalBinding != nil && $0.name == "Duplicate" })
-            #expect(strips.allSatisfy { $0.volume == 0.7 && $0.pan == -0.25 })
-            #expect(await cache.getChannelStrips().allSatisfy { $0.volume == 0.7 && $0.pan == -0.25 })
+            #expect(strips.allSatisfy { $0.levelDB == "-2.0" && $0.pan == -0.25 })
+            #expect(await cache.getChannelStrips().allSatisfy { $0.levelDB == "-2.0" && $0.pan == -0.25 })
             #expect(retained.capture.freshPopulation?.selectionAssociations.count == 2)
             #expect(f.selections == [1, 0] && (body["ui_effects"] as? [String: Any])?["restoration"] as? String == "restored")
             if kind == "association_only" {

@@ -4,11 +4,9 @@ extension SetupDoctor {
     /// Fixed words for the Apple Events target, keyed by built-in identifiers only. The SQL may also
     /// match identifiers a manifest supplies, which widens what is queried. Printing never widens:
     /// any identifier missing from this table is printed as `another application`.
-    private static let appleEventsTargetLabels: [String: String] = [
-        "com.apple.systemevents": "systemevents",
-        "com.apple.logic10": "logic-pro",
-        "com.apple.mobilelogic": "logic-pro-creator-studio",
-    ]
+    private static let appleEventsTargetLabels: [String: String] = LogicProVariantPolicy.builtIn.reduce(
+        into: ["com.apple.systemevents": "systemevents"]
+    ) { $0[$1.bundleID] = $1.processName.lowercased().replacingOccurrences(of: " ", with: "-") }
 
     static func productionTCCCrossContextProbe() -> TCCCrossContextProbe {
         guard FileManager.default.isExecutableFile(atPath: "/usr/bin/sqlite3") else {

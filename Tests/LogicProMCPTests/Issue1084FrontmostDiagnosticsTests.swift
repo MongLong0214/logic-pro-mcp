@@ -46,7 +46,7 @@ private actor OwnershipRefusalChannel: Channel {
     func start() async throws {}
     func stop() async {}
     func healthCheck() async -> ChannelHealth { .healthy(detail: "owned ownership fixture") }
-    func execute(operation: String, params: [String: String]) async -> ChannelResult { .error(payload) }
+    func execute(operation: String, params: [String: String]) async -> ChannelResult { .notSent(payload) }
 }
 // A thin AX test channel executes the real goto helper with owned seams; it does not exercise
 // AccessibilityChannel's production activation default. No canned completed goto is substituted.
@@ -225,11 +225,11 @@ private func ownershipPayload(_ reading: ProcessUtils.KeyboardOwnershipObservati
     #expect(axObject["frontmost_observation"] == nil)
     #expect(axObject["frontmost_preparation"] as? String == "activation_refused")
 
-    let cg = await CGEventChannel(runtime: .init(
+    let cg = await CGEventChannel(keys: keysOfEveryKind, runtime: .init(
         isLogicProRunning: { true }, logicProPID: { 4242 },
         postKeyEvent: { _, _, _ in Issue.record("key post prohibited"); return false },
         sleepMicros: { _ in }, isLogicFrontmost: { false }, activateLogic: { false }
-    )).execute(operation: "transport.play", params: [:])
+    )).execute(operation: "transport.pause", params: [:])
     let cgObject = try #require(sharedJSONObject(cg.message))
     #expect(cgObject["frontmost_observation"] == nil)
     #expect(cgObject["frontmost_preparation"] as? String == "activation_refused")
@@ -263,7 +263,7 @@ private func ownershipPayload(_ reading: ProcessUtils.KeyboardOwnershipObservati
     #expect(reading["reason"] as? String == "keyboard_owner_not_logic")
 }
 
-@Test(arguments: ["transport.play", "transport.goto_position"])
+@Test(arguments: ["transport.pause", "transport.goto_position"])
 func cgMappedAndGotoRefusalsCarryOwnSnapshotAndPostZero(_ operation: String) async throws {
     let probe = OwnershipProbe([ownershipReading(77, bundle: "com.apple.finder")])
     let runtime = CGEventChannel.Runtime(
@@ -271,7 +271,7 @@ func cgMappedAndGotoRefusalsCarryOwnSnapshotAndPostZero(_ operation: String) asy
         postKeyEvent: { _, _, _ in probe.post() }, sleepMicros: { _ in },
         isLogicFrontmost: { Issue.record("Bool must not resample"); return true },
         activateLogic: { false }, observeFrontmost: { probe.read() })
-    let result = await CGEventChannel(runtime: runtime).execute(operation: operation, params: ["position": "1.1.1.1"])
+    let result = await CGEventChannel(keys: keysOfEveryKind, runtime: runtime).execute(operation: operation, params: ["position": "1.1.1.1"])
     #expect(probe.counts.posts == 0)
     #expect(probe.counts.samples == 1)
     let object = try #require(sharedJSONObject(result.message))
@@ -384,7 +384,7 @@ extension OperationTraceTests {
             executeAppleScript: { _ in Issue.record("dialog script prohibited"); return .error("owned refusal") },
             onScreenWindowList: { nil }, postPopupMenuEscape: { Issue.record("live Escape prohibited") })
         let ax = OwnershipAXGotoChannel(runtime: logicRuntime, probe: axProbe)
-        let cg = CGEventChannel(runtime: .init(
+        let cg = CGEventChannel(keys: keysOfEveryKind, runtime: .init(
             isLogicProRunning: { true }, logicProPID: { 4242 },
             postKeyEvent: { _, _, _ in cgProbe.post() }, sleepMicros: { _ in },
             isLogicFrontmost: { false }, activateLogic: { false },

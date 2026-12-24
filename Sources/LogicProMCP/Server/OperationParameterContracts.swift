@@ -208,14 +208,13 @@ extension OperationRegistry {
             // logic_mixer
             "mixer.set_volume": .init(params: [
                 "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
-                "value": .enforced(.number, .double(0.5)), "volume": .enforced(.number, .double(0.5)),
-            ], required: [indexGroup, ["value", "volume"]]),
+                "level_db": .enforced(.scalar, .string("-6.0")),
+            ], required: [indexGroup, ["level_db"]]),
             "mixer.set_pan": .init(params: [
                 "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "value": .enforced(.number, .int(0)), "pan": .enforced(.number, .int(0)),
             ], required: [indexGroup, ["value", "pan"]]),
-            "mixer.set_master_volume": .init(params: ["value": .enforced(.number, .double(0.5)), "volume": .enforced(.number, .double(0.5))],
-                                             required: [["value", "volume"]]),
+            "mixer.set_master_volume": .init(params: ["level_db": .enforced(.scalar, .string("-6.0"))], required: [["level_db"]]),
             "mixer.bank": .init(params: ["direction": .enforced(.scalar, .string("right"), allowed: MixerDispatcher.bankDirections),
                                          "count": index(1)],
                                 required: [["direction"]]),
@@ -288,6 +287,34 @@ extension OperationRegistry {
                 "allow_create_aux": .enforced(.boolean, .bool(false)),
             ], required: [["target_ref"], ["ordinal"], ["destination"], ["expected_current"], ["replace_existing"]]),
 
+            "mixer.ensure_aux_bus_verified": .init(params: [
+                "confirmed": .enforced(.boolean, .bool(true)), "allow_create_aux": .enforced(.boolean, .bool(false)),
+                "idempotency_key": .enforced(.string, .string("auxbus_preview")),
+                "confirmed_plan_hash": .enforced(.string, .string(String(repeating: "a", count: 64))),
+                "track": index(), "target_ref": targetRef, "project_ref": projectRef,
+                "via": .enforced(.string, .string("send"), allowed: ["send", "output"]),
+                "bus": index(1), "name": .enforced(.string, .string("Reverb")),
+                "level_db": .enforced(.scalar, .string("-6.0")),
+                "output": .enforced(.object, .object(["kind": "stereo_output"])),
+            ], required: [["track", "target_ref"]], dependentRequired: [
+                "confirmed": ["confirmed_plan_hash", "idempotency_key"],
+                "confirmed_plan_hash": ["confirmed", "idempotency_key"],
+                "idempotency_key": ["confirmed", "confirmed_plan_hash"],
+            ]),
+            "mixer.remove_aux_bus_verified": .init(params: [
+                "receipt": .enforced(.string, .string("auxbus_lpm_contract_967")), "confirmed": .enforced(.boolean, .bool(true)),
+            ], required: [["receipt"]]),
+            "mixer.get_side_chain_verified": .init(params: [
+                "track": index(), "target_ref": targetRef, "project_ref": projectRef,
+                "slot": index(), "plugin_name": .enforced(.string, .string("Compressor")),
+            ], required: [["track", "target_ref"], ["slot"], ["plugin_name"]]),
+            "mixer.set_side_chain_verified": .init(params: [
+                "track": index(), "target_ref": targetRef, "project_ref": projectRef,
+                "slot": index(), "plugin_name": .enforced(.string, .string("Compressor")),
+                "source": .enforced(.object, .object(["kind": "bus", "number": .int(1)])),
+                "expected_current": .enforced(.object, .object(["kind": "none"])),
+            ], required: [["track", "target_ref"], ["slot"], ["plugin_name"], ["source"]]),
+
             // logic_navigate
             "navigate.goto_bar": .init(params: ["bar": index(9)], required: [["bar"]]),
             "navigate.goto_marker": .init(params: [
@@ -324,9 +351,15 @@ extension OperationRegistry {
                 "track": .enforced(.integer, .int(0)), "start_bar": .enforced(.integer, .int(1)),
                 "current_name": .enforced(.string, .string("MIDI Region")),
                 "name": .enforced(.string, .string("Verse")),
+                "replace_existing": .enforced(.boolean, .bool(true)),
             ], required: [["track"], ["start_bar"], ["current_name"], ["name"]]),
+            "edit.create_region": .init(params: [
+                "track": .enforced(.integer, .int(0)), "track_name": .enforced(.string, .string("Lyrics")),
+                "start_bar": .enforced(.integer, .int(5)), "name": .enforced(.string, .string("First line")),
+            ], required: [["track"], ["track_name"], ["start_bar"]]),
             "edit.write_chord": .init(params: [
-                "bar": .enforced(.integer, .int(5)), "root": .enforced(.string, .string("D")),
+                "bar": .enforced(.integer, .int(5)), "beat": .enforced(.integer, .int(3)),
+                "root": .enforced(.string, .string("D")),
                 "quality": .enforced(.string, .string("major"), allowed: EditDispatcher.chordQualities),
                 "extensions": .enforced(.array, .array([.string("7")])),
                 "bass": .enforced(.string, .string("F#")),
@@ -420,7 +453,7 @@ extension OperationRegistry {
                 "preset": .unconstrained("read as text, and not needed when a path is given", sample: .string("Electric Bass")),
             ], required: [["index", "target_ref"], ["path", "category+preset"], ["expected_name", "target_ref"]]),
             "tracks.resolve_path": .init(params: ["path": .enforced(.scalar, .string("Bass/Electric Bass"))], required: [["path"]]),
-            "tracks.scan_library": .init(params: ["mode": .unconstrained("read as text; an empty mode leaves the channel's default")],
+            "tracks.scan_library": .init(params: ["mode": .unconstrained("read as text; empty or disk, anything else is refused")],
                                         required: []),
             "tracks.scan_plugin_presets": .init(params: [
                 "submenuOpenDelayMs": index(250),
@@ -516,6 +549,12 @@ extension OperationRegistry {
                                     sample: .string("/tmp/lpm-957-no-such-file.wav")),
                 "minimum_level": .enforced(.number, .double(0.6)),
             ], required: [["path"]]),
+            "audio.recommend_compressor": .init(params: [
+                "circuit_type": .unconstrained("a missing or unrecognized name leaves Auto Release unchanged",
+                                              sample: .string("Studio VCA")),
+                "path": .unconstrained("read as text; the analyzer refuses a path it cannot open",
+                                    sample: .string("/tmp/lpm-957-no-such-file.wav")),
+            ], required: [["path"]]),
 
             // logic_plugins: the dispatcher omits a value that does not read, and the channel's own
             // schema step refuses the request, so those refusals come after a channel ran.
@@ -559,6 +598,22 @@ extension OperationRegistry {
                 "plugin_name": .enforced(.string, .string("Compressor")),
                 "track": .enforced(.integer, .int(0)), "insert": .enforced(.integer, .int(6)),
             ], required: [["target_ref"], ["changes"]]),
+            "plugins.get_parameters_verified": .init(params: [
+                "target_ref": .enforced(.string, .string("ins_lpm_contract_955")), "project_ref": projectRef,
+                "insert": .enforced(.integer, .int(6)),
+                "compare_to": .enforced(.array, .array([.object(["param": "Ratio", "control": .double(0.4), "display": "3.9:1"])])),
+            ], required: [["target_ref"]]),
+            "plugins.apply_parameters_verified": .init(params: [
+                "target_ref": .enforced(.string, .string("ins_lpm_contract_955")), "project_ref": projectRef,
+                "insert": .enforced(.integer, .int(6)), "idempotency_key": .enforced(.string, .string("lpm-955")),
+                "changes": .enforced(.array, .array([.object(["param": "ratio", "value": .double(4), "unit": ":1"])])),
+                "reset": .enforced(.boolean, .bool(true)), "confirmed": .enforced(.boolean, .bool(true)),
+                "recommendation": .enforced(.object, .object(["artifact_fingerprint": "sha256:0"])),
+            ], required: [["target_ref"], ["idempotency_key"], ["changes", "reset"]]),
+            "plugins.undo_parameters_verified": .init(params: [
+                "target_ref": .enforced(.string, .string("ins_lpm_contract_955")), "project_ref": projectRef,
+                "insert": .enforced(.integer, .int(6)), "idempotency_key": .enforced(.string, .string("lpm-955")),
+            ], required: [["target_ref"], ["idempotency_key"]]),
             "plugins.set_bypass_verified": .init(params: [
                 "target_ref": .enforced(.string, .string("mix_lpm_contract_291")), "project_ref": projectRef,
                 "slot": index(2), "bypassed": .enforced(.boolean, .bool(true)),
@@ -597,6 +652,8 @@ extension OperationRegistry {
                                      required: [["path"]]),
             // #1695: ProjectBounce.parse checks every value and refuses before any dialog opens.
             "project.bounce": .init(params: [
+                "path": .unconstrained("an open project; the one this session last opened or read when absent", sample: .string("/tmp/lpm-957.logicx")),
+                "project_ref": projectRef,
                 "output_dir": .unconstrained("an existing absolute folder, checked by ProjectBounce.parse", sample: .string("/tmp")),
                 "filename": .unconstrained("a plain file name, checked by ProjectBounce.parse", sample: .string("lpm-957-bounce")),
                 "file_type": .unconstrained("wav, aiff or caf, checked by ProjectBounce.parse", sample: .string("wav")),
@@ -616,8 +673,12 @@ extension OperationRegistry {
             ], required: [["step_id", "stepId"], ["confirmed"]]),
             "project.organize_plan": .init(params: [
                 "snapshot_id": .enforced(.string, .string("snap_probe")),
-                "overrides": .unconstrained("checked by SessionOrganizePlanner.parseOverrides"),
-            ], required: [["snapshot_id"]]),
+                "path": .unconstrained("an absolute .logicx path of a closed project; instead of snapshot_id", sample: .string("/tmp/lpm-1688.logicx")),
+                "overrides": .unconstrained("checked by SessionOrganizePlanner.parseOverrides, with path by OfflineOrganize.parseOptions"),
+                "order": .unconstrained("with path: channel labels in the wanted order"),
+                "steps": .unconstrained("with path: any of name, color, order, stack; all when left out"),
+                "stack_type": .unconstrained("with path: folder (default) or summing"),
+            ], required: [["snapshot_id", "path"]]),
             // #1906 phase 3: OfflineProjectEditor.parse checks every edit and refuses before any write.
             "project.offline_read": .init(params: [
                 "path": .unconstrained("an existing absolute .logicx path", sample: .string("/tmp/lpm-1906.logicx")),
@@ -632,9 +693,10 @@ extension OperationRegistry {
                 "owned": .unconstrained("true edits source in place after a backup; only a project an earlier offline_edit created",
                                         sample: .bool(true)),
                 "edits": .enforced(.array, .array([.object(["field": .string("tempo"), "value": .int(120)])])),
-                "mode": .unconstrained("edit (default), save_as, new or session_repair; checked by OfflineProjectEditor.projectMode",
+                "mode": .unconstrained("edit (default), save_as, new, session_repair or organize; checked by OfflineProjectEditor.projectMode",
                                        sample: .string("save_as")),
                 "repair_plan": .unconstrained("mode session_repair: the plan object plan_session_repair returned, checked against its digest"),
+                "organize_plan": .unconstrained("mode organize or session_repair: the apply.organize_plan object organize_plan returned, checked against the file"),
             ], required: [["source"], ["confirmed"], ["destination", "owned"], ["edits", "mode"]]),
             "project.inspect_session": .init(params: [
                 "snapshot_id": .unconstrained("a value that is not a string is read as no snapshot"),
@@ -673,6 +735,9 @@ extension OperationRegistry {
                 "path", "project", "projects",
             ].map { ($0, ParamRule.unconstrained("checked by ProjectExportPlanner.plan, whose refusals are not yet recorded by kind",
                                                  sample: exportSamples[$0])) })
+            params["bit_depth"] = .unconstrained("16, 24 or 32f, checked by ProjectBounce.parseSettings")
+            params["sample_rate"] = .unconstrained("a rate Logic offers, checked by ProjectBounce.parseSettings")
+            params["range"] = .unconstrained("project or cycle, checked by ProjectBounce.parseSettings")
             if op != "export_plan" { params["confirmed"] = .enforced(.boolean, .bool(false)) }
             // The planner refuses a request with no project or no output folder as invalid_params
             // (ProjectExportPlanner.projectPaths and .outputRoot; #1104 review R3, R3-01).

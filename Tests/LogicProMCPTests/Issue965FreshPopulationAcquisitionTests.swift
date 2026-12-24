@@ -214,7 +214,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                 logicIsFrontmost: { true }, logicProBundleURL: { nil })
             return AccessibilityChannel(runtime: .axBacked(
                 isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true },
-                logicRuntime: logic, controlBarMouseRuntime: mouse, trackRenameMouseRuntime: mouse,
+                logicRuntime: logic, trackRenameMouseRuntime: mouse,
                 trackToggleKeyRuntime: mouse, observationMouseRuntime: observationMouse, processRuntime: process,
                 confirmNewTrackDialog: { Issue.record("fixture forbids Return") }, canPostEvents: { observationMouse != nil }))
         }
@@ -5626,7 +5626,7 @@ struct Issue965FreshPopulationAcquisitionTests {
             let project = ProjectInfo(name: "Session", filePath: bundle.path)
             await cache.updateProject(project)
             await cache.updateTracks([TrackState(id: 0, name: "Old cached track", type: .audio)])
-            await cache.updateChannelStrips([ChannelStripState(trackIndex: 0, name: "Unrequested strip", volume: 0.25)])
+            await cache.updateChannelStrips([ChannelStripState(trackIndex: 0, name: "Unrequested strip", levelDB: "-30.0")])
             let beforeMixer = await cache.currentVersion(for: .mixer)
             let metadataReads = Reads()
             let metadata = try PropertyListSerialization.data(fromPropertyList: ["NumberOfTracks": 1],
@@ -5639,7 +5639,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                     // Actual production metadata retry is an awaited point inside acquisition.
                     // This models an MCU cache echo, not a separate AX reader or a timed race.
                     switch fault {
-                    case "unrequested_mixer", "requested_mixer": await cache.updateFader(strip: 0, volume: 0.75)
+                    case "unrequested_mixer", "requested_mixer": await cache.changeLevel(strip: 0, to: "-10.0")
                     case "tracks": await cache.updateTracks([TrackState(id: 0, name: "Concurrent edit", type: .audio)])
                     case "project": await cache.updateProject(project)
                     case "occlusion": await cache.updateAXOccluded(true); await cache.updateAXOccluded(false)
@@ -5668,7 +5668,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                 let rows = try #require(tracks["rows"] as? [[String: Any]])
                 #expect(rows.compactMap { $0["name"] as? String } == [" Fresh track "])
                 #expect(tracks["coverage"] as? String == "partial", "local acceptance does not invent a global end")
-                #expect(await cache.getChannelStrips().first?.volume == 0.75, "do not overwrite unrequested Mixer data")
+                #expect(await cache.getChannelStrips().first?.levelDB == "-10.0", "do not overwrite unrequested Mixer data")
                 #expect(await cache.currentVersion(for: .mixer) != beforeMixer)
                 let id = try #require(body["snapshot_id"] as? String)
                 let retained = try #require(await cache.retainedInspection(id: id))
@@ -5676,7 +5676,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                         "the accepted capture must retain the full current Mixer boundary")
                 #expect(await cache.inspectionIsCurrent(retained.capture))
                 let historical = await cache.retainedSessionReport(id: id)
-                await cache.updateFader(strip: 0, volume: 0.8)
+                await cache.changeLevel(strip: 0, to: "-8.0")
                 #expect(!(await cache.inspectionIsCurrent(retained.capture)),
                         "later Mixer movement still invalidates a current repair baseline")
                 #expect(await cache.retainedSessionReport(id: id) == historical,
@@ -5695,16 +5695,16 @@ struct Issue965FreshPopulationAcquisitionTests {
         let cache = StateCache()
         let project = ProjectInfo(name: "Session")
         await cache.updateProject(project)
-        await cache.updateChannelStrips([ChannelStripState(trackIndex: 0, volume: 0.25)])
+        await cache.updateChannelStrips([ChannelStripState(trackIndex: 0, levelDB: "-30.0")])
         let before = await cache.captureBoundary(watching: [.tracks, .project])
-        await cache.updateFader(strip: 0, volume: 0.75)
+        await cache.changeLevel(strip: 0, to: "-10.0")
         let now = Date()
         let accepted = await cache.acceptFreshPopulation(
-            .init(project: project, tracks: [], strips: [ChannelStripState(trackIndex: 0, volume: 0.25)],
+            .init(project: project, tracks: [], strips: [ChannelStripState(trackIndex: 0, levelDB: "-30.0")],
                   fileTrackCount: nil, beganAt: now, endedAt: now, stable: true),
             ifCurrent: before, request: .init(domains: [.tracks]), stoppingWhen: { false })
         #expect(accepted == nil, "a narrowed request must not smuggle a strip overwrite past the full boundary")
-        #expect(await cache.getChannelStrips().first?.volume == 0.75)
+        #expect(await cache.getChannelStrips().first?.levelDB == "-10.0")
     }
 
     @Test func registeredInspectionDoesNotRepublishTheOldCache() async throws {
@@ -6198,7 +6198,7 @@ struct Issue965FreshPopulationAcquisitionTests {
             await cache.updateProject(ProjectInfo(name: "Session", filePath: "/tmp/Session.logicx"))
             let result = await ProjectDispatcher.handle(
                 command: "inspect_session", params: [:], router: ChannelRouter(), cache: cache,
-                dialogPresent: { false }, cleanupAuditFileReader: .unavailable,
+                dialogPresent: { false }, projectFileReader: .unavailable,
                 acquireSessionPopulation: { _ in
                     let cause: Error
                     switch causeName {
@@ -6259,7 +6259,7 @@ struct Issue965FreshPopulationAcquisitionTests {
         let context = revokedGate ? OperationTraceContext(mutationGateAcquired: true, ownsGate: { false }) : nil
         let result = await OperationTraceContext.$current.withValue(context) {
             await ProjectDispatcher.handle(command: "inspect_session", params: [:], router: ChannelRouter(), cache: cache,
-                dialogPresent: { false }, cleanupAuditFileReader: .unavailable, acquireSessionPopulation: { _ in
+                dialogPresent: { false }, projectFileReader: .unavailable, acquireSessionPopulation: { _ in
                     try SessionPopulationObservation.requireOwnedAcquisition()
                     throw SessionPopulationObservation.AcquisitionError.pollerStopped
                 })
@@ -6290,7 +6290,7 @@ struct Issue965FreshPopulationAcquisitionTests {
             let result = await OperationTraceContext.$current.withValue(context) {
                 await ProjectDispatcher.handle(
                     command: "inspect_session", params: [:], router: ChannelRouter(), cache: cache,
-                    dialogPresent: { false }, cleanupAuditFileReader: .unavailable,
+                    dialogPresent: { false }, projectFileReader: .unavailable,
                     acquireSessionPopulation: { _ in capture }
                 )
             }
@@ -6321,7 +6321,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                 await OperationTraceContext.$current.withValue(context) {
                     await ProjectDispatcher.handle(
                         command: "inspect_session", params: [:], router: ChannelRouter(), cache: cache,
-                        dialogPresent: { false }, cleanupAuditFileReader: .unavailable,
+                        dialogPresent: { false }, projectFileReader: .unavailable,
                         acquireSessionPopulation: { _ in capture }
                     )
                 }

@@ -30,6 +30,10 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case mixerSetSendBypassVerified = "mixer.set_send_bypass_verified"
     case mixerSetSendLevelVerified = "mixer.set_send_level_verified"
     case mixerSetSendModeVerified = "mixer.set_send_mode_verified"
+    case mixerEnsureAuxBusVerified = "mixer.ensure_aux_bus_verified"
+    case mixerRemoveAuxBusVerified = "mixer.remove_aux_bus_verified"
+    case mixerGetSideChainVerified = "mixer.get_side_chain_verified"
+    case mixerSetSideChainVerified = "mixer.set_side_chain_verified"
     case navigateGotoBar = "navigate.goto_bar"
     case navigateGotoMarker = "navigate.goto_marker"
     case navigateCaptureMarkers = "navigate.capture_markers"
@@ -42,6 +46,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case audioAnalyzeFile = "audio.analyze_file"
     case audioAnalyzeSpectrum = "audio.analyze_spectrum"
     case audioRecommendEQ = "audio.recommend_eq"
+    case audioRecommendCompressor = "audio.recommend_compressor"
     case audioCompareSpectra = "audio.compare_spectra"
     case systemHealth = "system.health"
     case systemPermissions = "system.permissions"
@@ -65,6 +70,9 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case pluginsGetParamVerified = "plugins.get_param_verified"
     case pluginsPlanParameterChanges = "plugins.plan_parameter_changes"
     case pluginsGetChannelEQStateVerified = "plugins.get_channel_eq_state_verified"
+    case pluginsGetParametersVerified = "plugins.get_parameters_verified"
+    case pluginsApplyParametersVerified = "plugins.apply_parameters_verified"
+    case pluginsUndoParametersVerified = "plugins.undo_parameters_verified"
     case pluginsSetParamVerified = "plugins.set_param_verified"
     case pluginsSetEQBandVerified = "plugins.set_eq_band_verified"
     case pluginsInsertVerified = "plugins.insert_verified"
@@ -85,6 +93,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case editToggleStepInput = "edit.toggle_step_input"
     case editMoveToPlayhead = "edit.move_to_playhead"
     case editRenameRegion = "edit.rename_region"
+    case editCreateRegion = "edit.create_region"
     case editWriteChord = "edit.write_chord"
     case editReadChords = "edit.read_chords"
     case projectNew = "project.new"
@@ -340,6 +349,7 @@ enum OperationRegistry {
             "mixer.set_volume", "mixer.set_pan", "mixer.set_master_volume",
             "mixer.insert_plugin", "mixer.remove_plugin", "mixer.bank",
             "mixer.set_output_verified", "mixer.get_output_verified", "mixer.get_input_bus_verified", "mixer.set_input_bus_verified", "mixer.get_send_destination_verified", "mixer.set_send_output_verified", "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified", "mixer.set_send_mode_verified",
+            "mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified", "mixer.get_side_chain_verified", "mixer.set_side_chain_verified",
         ],
         ToolID.logicNavigate.rawValue: [
             "navigate.goto_bar", "navigate.goto_marker", "navigate.create_marker",
@@ -351,6 +361,7 @@ enum OperationRegistry {
             "audio.analyze_file",
             "audio.analyze_spectrum",
             "audio.recommend_eq",
+            "audio.recommend_compressor",
             "audio.compare_spectra",
         ],
         ToolID.logicSystem.rawValue: [
@@ -362,13 +373,13 @@ enum OperationRegistry {
             "system.dialog_state", "system.dialog_respond",
         ],
         ToolID.logicPlugins.rawValue: [
-            "plugins.get_inventory", "plugins.get_host_parameter_manifest", "plugins.get_param_verified", "plugins.get_channel_eq_state_verified", "plugins.plan_parameter_changes", "plugins.set_param_verified", "plugins.set_eq_band_verified", "plugins.insert_verified", "plugins.set_bypass_verified",
+            "plugins.get_inventory", "plugins.get_host_parameter_manifest", "plugins.get_param_verified", "plugins.get_channel_eq_state_verified", "plugins.plan_parameter_changes", "plugins.get_parameters_verified", "plugins.apply_parameters_verified", "plugins.undo_parameters_verified", "plugins.set_param_verified", "plugins.set_eq_band_verified", "plugins.insert_verified", "plugins.set_bypass_verified",
         ],
         ToolID.logicEdit.rawValue: [
             "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete",
             "edit.select_all", "edit.split", "edit.join", "edit.quantize",
             "edit.bounce_in_place", "edit.normalize", "edit.duplicate", "edit.toggle_step_input",
-            "edit.move_to_playhead", "edit.rename_region", "edit.write_chord", "edit.read_chords",
+            "edit.move_to_playhead", "edit.rename_region", "edit.create_region", "edit.write_chord", "edit.read_chords",
         ],
         ToolID.logicProject.rawValue: [
             "project.new", "project.open", "project.save", "project.save_as", "project.close",
@@ -406,6 +417,7 @@ enum OperationRegistry {
         ToolID.logicMixer.rawValue: [
             "set_volume", "set_pan", "set_master_volume", "insert_plugin",
             "remove_plugin", "bank", "set_output_verified", "get_output_verified", "get_input_bus_verified", "set_input_bus_verified", "get_send_destination_verified", "set_send_output_verified", "get_send_bypass_verified", "set_send_bypass_verified", "set_send_level_verified", "set_send_mode_verified",
+            "ensure_aux_bus_verified", "remove_aux_bus_verified", "get_side_chain_verified", "set_side_chain_verified",
         ],
         ToolID.logicNavigate.rawValue: [
             "goto_bar", "goto_marker", "create_marker", "delete_marker", "rename_marker",
@@ -416,6 +428,7 @@ enum OperationRegistry {
             "analyze_file",
             "analyze_spectrum",
             "recommend_eq",
+            "recommend_compressor",
             "compare_spectra",
         ],
         ToolID.logicSystem.rawValue: [
@@ -426,12 +439,12 @@ enum OperationRegistry {
             "dialog_state", "dialog_respond",
         ],
         ToolID.logicPlugins.rawValue: [
-            "get_inventory", "get_host_parameter_manifest", "get_param_verified", "get_channel_eq_state_verified", "plan_parameter_changes", "set_param_verified", "set_eq_band_verified", "insert_verified", "set_bypass_verified",
+            "get_inventory", "get_host_parameter_manifest", "get_param_verified", "get_channel_eq_state_verified", "plan_parameter_changes", "get_parameters_verified", "apply_parameters_verified", "undo_parameters_verified", "set_param_verified", "set_eq_band_verified", "insert_verified", "set_bypass_verified",
         ],
         ToolID.logicEdit.rawValue: [
             "undo", "redo", "cut", "copy", "paste", "delete", "select_all", "split", "join",
             "quantize", "bounce_in_place", "normalize", "duplicate", "toggle_step_input",
-            "move_to_playhead", "rename_region", "write_chord", "read_chords",
+            "move_to_playhead", "rename_region", "create_region", "write_chord", "read_chords",
         ],
         ToolID.logicProject.rawValue: [
             "new", "open", "save", "save_as", "close", "bounce", "is_running", "launch",
@@ -468,6 +481,11 @@ enum OperationRegistry {
         .tracksRecordSequence: ["instrument", "instrument_path"],
     ]
     static let dispatcherRejectedParamsByOperation: [OperationID: Set<String>] = [
+        // The 0 to 1 scale of earlier versions: refused with the new form.
+        .mixerSetVolume: ["value", "volume"],
+        .mixerSetMasterVolume: ["value", "volume"],
+        .mixerSetSendLevelVerified: ["value", "volume", "level"],
+        .mixerEnsureAuxBusVerified: ["value", "volume", "level"],
         .midiPlaySequence: ["channel"],
         .midiSendSysEx: ["port"],
         .midiImportFile: ["port"],
@@ -519,7 +537,8 @@ enum OperationRegistry {
     /// contract instead of inheriting misleading legacy-index metadata. Existing
     /// legacy/corroborated commands are unchanged; the target-ref kill switch
     /// continues to refuse this physical-only command rather than invent a fallback.
-    static let refRequiredOperationIDs: Set<OperationID> = [.mixerSetInputBusVerified, .mixerSetSendOutputVerified, .mixerSetSendBypassVerified, .pluginsSetBypassVerified, .mixerSetSendLevelVerified, .mixerSetSendModeVerified, .midiExportTrackMIDI, .midiReadTrackNotes]
+    static let refRequiredOperationIDs: Set<OperationID> = [
+        .pluginsApplyParametersVerified, .pluginsUndoParametersVerified,.mixerSetInputBusVerified, .mixerSetSendOutputVerified, .mixerSetSendBypassVerified, .pluginsSetBypassVerified, .mixerSetSendLevelVerified, .mixerSetSendModeVerified, .midiExportTrackMIDI, .midiReadTrackNotes]
 
     /// The corroboration parameter. NOT `name`: several target-bearing ops
     /// already spend `name` on an operand (`tracks.rename`'s NEW name,
@@ -600,10 +619,10 @@ enum OperationRegistry {
             "set_volume",
             .none,
             TargetPolicy.acceptsStableTarget,
-            ["index", "track", "value", "volume"]
+            ["index", "level_db", "track"]
         ),
         (.mixerSetPan, "set_pan", .none, .acceptsStableTarget, ["index", "pan", "track", "value"]),
-        (.mixerSetMasterVolume, "set_master_volume", .none, .none, ["value", "volume"]),
+        (.mixerSetMasterVolume, "set_master_volume", .none, .none, ["level_db"]),
         (
             .mixerInsertPlugin,
             "insert_plugin",
@@ -641,6 +660,13 @@ enum OperationRegistry {
         (.mixerSetSendBypassVerified, "set_send_bypass_verified", .none, .acceptsStableTarget, ["ordinal", "bypassed", "expected_current"]),
         (.mixerSetSendLevelVerified, "set_send_level_verified", .none, .acceptsStableTarget, ["ordinal", "level_db", "expected_current"]),
         (.mixerSetSendModeVerified, "set_send_mode_verified", .none, .acceptsStableTarget, ["ordinal", "mode", "expected_current"]),
+        // #967: a track's return, made or reused, and its removal by the receipt of the call that made it.
+        (.mixerEnsureAuxBusVerified, "ensure_aux_bus_verified", .none, .acceptsStableTarget, ["track", "via", "bus", "name", "level_db", "output", "confirmed", "allow_create_aux", "idempotency_key", "confirmed_plan_hash"]),
+        (.mixerRemoveAuxBusVerified, "remove_aux_bus_verified", .l2, .none, ["receipt", "confirmed"]),
+        // #291 R4: the Side Chain pop-up in the header of a plug-in window. The read opens and closes that window,
+        // so it is not a read-only operation, like edit.read_chords.
+        (.mixerGetSideChainVerified, "get_side_chain_verified", .none, .acceptsStableTarget, ["track", "slot", "plugin_name"]),
+        (.mixerSetSideChainVerified, "set_side_chain_verified", .none, .acceptsStableTarget, ["track", "slot", "plugin_name", "source", "expected_current"]),
     ] as [(OperationID, String, ConfirmationPolicy, TargetPolicy, Set<String>)]).map { entry in
         OperationSpec(
             id: entry.0,
@@ -657,7 +683,8 @@ enum OperationRegistry {
             // 32-track/38-strip run measured 177s before its verified State A.
             deadline: entry.0 == .mixerSetOutputVerified ? .long
                 : [.mixerSetInputBusVerified, .mixerSetSendOutputVerified,
-                   .mixerSetSendLevelVerified, .mixerSetSendModeVerified].contains(entry.0) ? .medium : .short,
+                   .mixerSetSendLevelVerified, .mixerSetSendModeVerified, .mixerEnsureAuxBusVerified, .mixerRemoveAuxBusVerified,
+                   .mixerGetSideChainVerified, .mixerSetSideChainVerified].contains(entry.0) ? .medium : .short,
             availability: .defaultInstall,
             allowedParams: allowedParams(
                 for: entry.0,
@@ -709,6 +736,7 @@ enum OperationRegistry {
         ),
         (.audioAnalyzeSpectrum, "analyze_spectrum", Mutability.readOnly, ["path", "target_curve"]),
         (.audioRecommendEQ, "recommend_eq", Mutability.readOnly, ["path", "minimum_level"]),
+        (.audioRecommendCompressor, "recommend_compressor", Mutability.readOnly, ["circuit_type", "path"]),
         (.audioCompareSpectra, "compare_spectra", Mutability.readOnly, ["before_path", "after_path", "output_root", "comparison_mode"]),
     ] as [(OperationID, String, Mutability, Set<String>)]).map { entry in
         OperationSpec(
@@ -813,6 +841,19 @@ enum OperationRegistry {
             ["changes", "insert", "plugin", "plugin_id", "plugin_name", "track"]
         ),
         (
+            .pluginsGetParametersVerified, "get_parameters_verified", Mutability.readOnly, DeadlineClass.long,
+            VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["compare_to", "insert"]
+        ),
+        (
+            .pluginsApplyParametersVerified, "apply_parameters_verified", Mutability.`mutating`, DeadlineClass.long,
+            VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget,
+            ["changes", "confirmed", "idempotency_key", "insert", "recommendation", "reset"]
+        ),
+        (
+            .pluginsUndoParametersVerified, "undo_parameters_verified", Mutability.`mutating`, DeadlineClass.long,
+            VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["idempotency_key", "insert"]
+        ),
+        (
             .pluginsSetParamVerified,
             "set_param_verified",
             Mutability.`mutating`,
@@ -863,7 +904,7 @@ enum OperationRegistry {
             tool: .logicPlugins,
             command: entry.1,
             mutability: entry.2,
-            confirmation: .none,
+            confirmation: entry.0 == .pluginsApplyParametersVerified ? .l2 : .none,
             target: entry.5,
             verification: entry.4,
             retry: .neverAutomatic,
@@ -889,18 +930,20 @@ enum OperationRegistry {
         (.editJoin, "join", .defaultInstall, .none, []),
         (.editQuantize, "quantize", .defaultInstall, .none, ["grid", "value"]),
         (.editBounceInPlace, "bounce_in_place", .defaultInstall, .none, []),
-        (.editNormalize, "normalize", .requiresKeyBinding, .none, []),
+        (.editNormalize, "normalize", .defaultInstall, .none, []),
         (.editDuplicate, "duplicate", .defaultInstall, .readbackRequired, ["scope"]),
-        (.editToggleStepInput, "toggle_step_input", .requiresKeyBinding, .none, []),
+        (.editToggleStepInput, "toggle_step_input", .defaultInstall, .none, []),
         // #575: implemented since v3.1.3 and reachable from nothing until now. Verification is
         // required because the channel actually performs it — it re-reads the selected region and
         // the playhead after the menu click and refuses State A unless the SAME region landed
         // there.
         (.editMoveToPlayhead, "move_to_playhead", .defaultInstall, .readbackRequired, []),
         // #1588: names the region by (track, start_bar, current_name) and reads the new name back.
-        (.editRenameRegion, "rename_region", .defaultInstall, .readbackRequired, ["track", "start_bar", "current_name", "name"]),
+        (.editRenameRegion, "rename_region", .defaultInstall, .readbackRequired, ["track", "start_bar", "current_name", "name", "replace_existing"]),
+        // #1588: an empty MIDI region through the track's shortcut menu, read back from the Tracks area.
+        (.editCreateRegion, "create_region", .defaultInstall, .readbackRequired, ["track", "track_name", "start_bar", "name"]),
         // #1588: one chord on the global Chord Track at a bar, read back from the Chord Track.
-        (.editWriteChord, "write_chord", .defaultInstall, .readbackRequired, ["bar", "root", "quality", "extensions", "bass", "replace_existing"]),
+        (.editWriteChord, "write_chord", .defaultInstall, .readbackRequired, ["bar", "beat", "root", "quality", "extensions", "bass", "replace_existing"]),
         // Mutating only in that it shows a hidden Chord Track for the read and hides it again.
         (.editReadChords, "read_chords", .defaultInstall, .readbackRequired, []),
     ] as [(OperationID, String, AvailabilityPolicy, VerificationPolicy, Set<String>)]).map { entry in
@@ -937,8 +980,8 @@ enum OperationRegistry {
             VerificationPolicy.none,
             DeadlineClass.short,
             [
-                "artifact", "artifacts", "collision_policy", "kind", "naming_policy",
-                "outputRoot", "output_root", "path", "project", "projects",
+                "artifact", "artifacts", "bit_depth", "collision_policy", "kind", "naming_policy",
+                "outputRoot", "output_root", "path", "project", "projects", "range", "sample_rate",
             ]
         ),
         (
@@ -949,8 +992,8 @@ enum OperationRegistry {
             VerificationPolicy.readbackRequired,
             DeadlineClass.long,
             [
-                "artifact", "artifacts", "collision_policy", "confirmed", "kind", "naming_policy",
-                "outputRoot", "output_root", "path", "project", "projects",
+                "artifact", "artifacts", "bit_depth", "collision_policy", "confirmed", "kind", "naming_policy",
+                "outputRoot", "output_root", "path", "project", "projects", "range", "sample_rate",
             ]
         ),
         (
@@ -961,8 +1004,8 @@ enum OperationRegistry {
             VerificationPolicy.readbackRequired,
             DeadlineClass.long,
             [
-                "artifact", "artifacts", "collision_policy", "confirmed", "kind", "naming_policy",
-                "outputRoot", "output_root", "path", "project", "projects",
+                "artifact", "artifacts", "bit_depth", "collision_policy", "confirmed", "kind", "naming_policy",
+                "outputRoot", "output_root", "path", "project", "projects", "range", "sample_rate",
             ]
         ),
         (.projectAudit, "audit", Mutability.readOnly, ConfirmationPolicy.none, VerificationPolicy.none, DeadlineClass.short, []),
@@ -978,7 +1021,7 @@ enum OperationRegistry {
             ["allow_ui_navigation", "domains", "project_ref", "scope", "snapshot_id"]
         ),
         // #1688: dry-run organize plan over a retained inspect_session capture; writes nothing.
-        (.projectOrganizePlan, "organize_plan", Mutability.readOnly, ConfirmationPolicy.none, VerificationPolicy.none, DeadlineClass.short, ["snapshot_id", "overrides"]),
+        (.projectOrganizePlan, "organize_plan", Mutability.readOnly, ConfirmationPolicy.none, VerificationPolicy.none, DeadlineClass.medium, ["snapshot_id", "overrides", "path", "order", "stack_type", "steps"]),
         (.projectPlanSessionRepair, "plan_session_repair", Mutability.readOnly, ConfirmationPolicy.none, VerificationPolicy.none, DeadlineClass.short, ["snapshot_id", "policy", "names", "plan_id", "digest", "on_ambiguity", "allow_create_aux", "allow_stack_membership_change", "allow_replace_send"]),
         (.projectApplySessionRepair, "apply_session_repair", Mutability.`mutating`, ConfirmationPolicy.l1,
             VerificationPolicy.readbackRequired, DeadlineClass.saga, ["plan_id", "digest", "confirmed", "idempotency_key"]),
@@ -995,7 +1038,7 @@ enum OperationRegistry {
         // open/save round trips before it reports success.
         (.projectOfflineRead, "offline_read", Mutability.readOnly, ConfirmationPolicy.none, VerificationPolicy.none, DeadlineClass.short, ["midi_destination", "midi_region", "path"]),
         (.projectOfflineEdit, "offline_edit", Mutability.`mutating`, ConfirmationPolicy.l1,
-            VerificationPolicy.readbackRequired, DeadlineClass.long, ["confirmed", "destination", "edits", "mode", "owned", "repair_plan", "source"]),
+            VerificationPolicy.readbackRequired, DeadlineClass.long, ["confirmed", "destination", "edits", "mode", "organize_plan", "owned", "repair_plan", "source"]),
     ] as [(OperationID, String, Mutability, ConfirmationPolicy, VerificationPolicy, DeadlineClass, Set<String>)]).map { entry in
         OperationSpec(
             id: entry.0,

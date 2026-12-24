@@ -32,9 +32,10 @@ struct MixerDispatcher: OperationTraceDispatching {
 
     static let tool = commandTool(
         name: "logic_mixer",
-        description: "set_send_mode_verified -> {target_ref: mix_..., project_ref?: prj_..., ordinal: Int >= 0, mode: post_pan|post_fader|pre_fader, expected_current: same}. Requires the complete checked native mode menu and exact occupied control/source under stopped transport. One owned mode leaf preserves destination/raw level/bypass/Independent Pan/population, then independently verifies the new mode; no-op sends no mode leaf. Missing/ambiguous/unreadable evidence refuses, unknown after is State B with no guessed inverse. No physical screen-slot, canonical, Saga or general mode claim. set_send_level_verified -> {target_ref: mix_..., project_ref?: prj_..., ordinal: Int >= 0, level_db: String, expected_current: String}. Only qualified semantic -95/-95.0, -6/-6.0 and -∞ are accepted; no universal range or raw conversion. A changing call uses the exact occupied knob and its owned numeric editor under stopped transport, checked routing/mode/raw/bypass/control/population custody, then independent same-knob readback. Equal desired/current is zero-click; unknown after is State B with no guessed inverse. No Saga or physical screen-slot inference. get_send_bypass_verified -> {target_ref: mix_..., project_ref?: prj_..., ordinal: Int >= 0} independently reads the exact occupied send checkbox, checked route, raw level and checked non-routing titles; it reports the actual checkbox action names/status. set_send_bypass_verified -> same target/ordinal plus bypassed: literal Bool and expected_current: literal Bool. A changing call requires stopped transport and one supported exact-checkbox AXPress with independent strict Boolean after-read and protected control/source/population. Already equal is a verified zero-press no-op. Unknown or changed after-state is State B, with no guessed inverse; no track/index selectors or physical screen-slot inference. set_send_output_verified -> {target_ref: mix_..., project_ref?: prj_..., ordinal: Int >= 0, destination: {kind: physical, ports: [a,b]} | {kind: stereo_output} | {kind: bus, number: 1..256} | {kind: no_send}, expected_current: physical/stereo/bus shape, replace_existing: true} addresses an occupied send at its exact source-census ordinal. Explicit fresh sole-empty creation instead requires expected_current:{kind:no_send}, replace_existing:false and destination:{kind:stereo_output}; ambiguous empty slots refuse. A bus requires an existing receiver and a clear observed loop path before popup acquisition and again at the final press; unreadable dependencies refuse. A bus no strip reads as its input is refused (bus_has_no_receiver) unless allow_create_aux:true is given with replace_existing:true and a bus destination: Logic then creates the Aux strip itself, and State A additionally requires exactly one added strip that reads that Bus as its input, the renewed original source and every other strip's description, Sends and input unchanged, with no inverse published (the Aux stays). After any send write the strip reference is stale: call inspect_session with allow_ui_navigation:true for a fresh one, and a removal without it is refused before writing. no_send removes only a completely observed singleton occupied send: State A requires original-header source renewal, one independently observed empty anchor and preserved physical population. No Send is distinct from No Output. Fresh creation requires a retained original-header association, exact current empty control/path, checked No Send before and independent occupied Stereo after; the returned send_ordinal_after is observed, not reused from the empty slot. No public removed-send inverse is accepted. Replacement State A requires fresh checked after evidence and preserved unique slot/level/bypass/raw non-routing checkmarks. Retired source renewal requires its original retained header and a complete singleton correspondence; fresh references are required for explicit occupied-route inverse. Source/focus loss or unknown after-state is unverified; no automatic inverse or ordinal/name adoption after retirement. Other Send levels, Aux creation other than through allow_create_aux and format conversion are not supported. " +
+        description: "ensure_aux_bus_verified -> {track or target_ref, project_ref?, via?: send|output, bus?: 1..256, name?, level_db?, output?}. Preview the exact connection and bus first. An existing connection needs no write. To execute, repeat the same params with the returned idempotency_key and confirmed_plan_hash, confirmed:true and, for a new Aux, allow_create_aux:true. Retry that exact request after a lost answer. remove_aux_bus_verified -> {receipt, confirmed:true} checks the original session journal and current source, Aux, tracks and consumers before cleanup. get_side_chain_verified -> {track or target_ref, project_ref?, slot, plugin_name} reads the plug-in's Side Chain source. set_side_chain_verified takes the same selectors plus source and optional expected_current, each {kind: none} | {kind: bus, number} | {kind: input, ports} | {kind: track, name}. Both close the plug-in window if they opened it. " +
+        "set_send_mode_verified -> {target_ref: mix_..., project_ref?: prj_..., ordinal: Int >= 0, mode: post_pan|post_fader|pre_fader, expected_current: same}. Requires the complete checked native mode menu and exact occupied control/source under stopped transport. One owned mode leaf preserves destination/raw level/bypass/Independent Pan/population, then independently verifies the new mode; no-op sends no mode leaf. Missing/ambiguous/unreadable evidence refuses, unknown after is State B with no guessed inverse. No physical screen-slot, canonical, Saga or general mode claim. set_send_level_verified -> {target_ref: mix_..., project_ref?: prj_..., ordinal: Int >= 0, level_db: String, expected_current: String}. level_db and expected_current in dB as Logic writes them (\"-6.0\", \"-∞\"). Moves that send's own level knob until Logic shows the level; a level between two of its steps is refused with both of them (neighbouring_levels) and nothing moved. Nothing is clicked, typed or focused, and the transport may run. An already matching level moves nothing. get_send_bypass_verified -> {target_ref: mix_..., project_ref?: prj_..., ordinal: Int >= 0} independently reads the exact occupied send checkbox, checked route, raw level and checked non-routing titles; it reports the actual checkbox action names/status. set_send_bypass_verified -> same target/ordinal plus bypassed: literal Bool and expected_current: literal Bool. A changing call requires stopped transport and one supported exact-checkbox AXPress with independent strict Boolean after-read and protected control/source/population. Already equal is a verified zero-press no-op. Unknown or changed after-state is State B, with no guessed inverse; no track/index selectors or physical screen-slot inference. set_send_output_verified -> {target_ref: mix_..., project_ref?: prj_..., ordinal: Int >= 0, destination: {kind: physical, ports: [a,b]} | {kind: stereo_output} | {kind: bus, number: 1..256} | {kind: no_send}, expected_current: physical/stereo/bus shape, replace_existing: true} addresses an occupied send at its exact source-census ordinal. Explicit fresh sole-empty creation instead requires expected_current:{kind:no_send}, replace_existing:false and destination:{kind:stereo_output}; ambiguous empty slots refuse. A bus requires an existing receiver and a clear observed loop path before popup acquisition and again at the final press; unreadable dependencies refuse. A bus no strip reads as its input is refused (bus_has_no_receiver) unless allow_create_aux:true is given with replace_existing:true and a bus destination: Logic then creates the Aux strip itself, and State A additionally requires exactly one added strip that reads that Bus as its input, the renewed original source and every other strip's description, Sends and input unchanged, with no inverse published (the Aux stays). After any send write the strip reference is stale: call inspect_session with allow_ui_navigation:true for a fresh one, and a removal without it is refused before writing. no_send removes only a completely observed singleton occupied send: State A requires original-header source renewal, one independently observed empty anchor and preserved physical population. No Send is distinct from No Output. Fresh creation requires a retained original-header association, exact current empty control/path, checked No Send before and independent occupied Stereo after; the returned send_ordinal_after is observed, not reused from the empty slot. No public removed-send inverse is accepted. Replacement State A requires fresh checked after evidence and preserved unique slot/level/bypass/raw non-routing checkmarks. Retired source renewal requires its original retained header and a complete singleton correspondence; fresh references are required for explicit occupied-route inverse. Source/focus loss or unknown after-state is unverified; no automatic inverse or ordinal/name adoption after retirement. Other Send levels, Aux creation other than through allow_create_aux and format conversion are not supported. " +
         "set_input_bus_verified -> {target_ref: mix_..., project_ref?: prj_..., destination: {kind: bus, number: 1..256}, expected_current: same shape, replace_existing: true} replaces only a checked bus input on an exact physical-output sink with every send observed empty and stopped transport. No track/index fallback, general partial-graph write, physical input, aux creation or format conversion. State A requires agreeing checked before/after input menus, checked physical output and unchanged population; popup and typed renewal custody are checked separately. After source retirement, fresh references are required for any explicit inverse; no automatic undo. " +
-        "get_input_bus_verified -> {target_ref: mix_..., project_ref?: prj_...} is bus_only: reads a checked Bus 1..256 input from the exact retained physical Mixer source. No track/index selectors, input setter, values, destinations or physical-input classification. Two agreeing owned menu-checkmark reads and original source custody after cleanup are required; owned popup cleanup is attempted and reported separately; no destination leaf is pressed. Popup/focus restoration is reported separately; lost source custody after Cancel refuses. No receiver identity, graph completeness, atomic snapshot or native qualification claim. get_send_destination_verified -> {target_ref: mix_..., project_ref?: prj_..., ordinal: Int >= 0} reads the checked destination of the retained occupied send at the source census ordinal in logic://mixer send_slots, not its screen slot number. Empty/unsupported/unreadable sends refuse before navigation. Bus, stereo output and physical pairs only; no destination leaf, level or bypass write, endpoint/receiver edge or graph completeness claim. Popup/focus restoration is reported separately. get_output_verified -> {target_ref: mix_..., project_ref?: prj_...} reads the current checked output of the exact physical Mixer source by opening and cancelling its popup. No indices, values or destinations. State A is two agreeing host checkmark reads under preserved source/menu custody, not a routing graph or atomic snapshot. No audio write; popup/focus restoration is reported separately and may be not_restored. Mixer actions in Logic Pro. Commands: set_send_mode_verified, set_send_level_verified, get_send_bypass_verified, set_send_bypass_verified, set_send_output_verified, set_input_bus_verified, get_input_bus_verified, get_send_destination_verified, get_output_verified, set_volume, set_pan, set_master_volume, insert_plugin, remove_plugin, bank, set_output_verified. BREAKING since v3.3.0: every mutating command requires explicit `track` (Int ≥ 0) — pre-v3.3.0 missing `track` defaulted to 0 and silently mutated the first track; this now returns an error. Params: set_volume -> { track: Int (required, ≥ 0), value: Float (0.0..1.0) } verified against the visible mixer strip via AX readback; set_pan -> { track: Int (required, ≥ 0), value: Float (-1.0..1.0) } verified against the visible mixer strip via AX readback; set_master_volume -> { value: Float (0.0..1.0) } moves the MCU master fader, which Logic maps to the Master strip; the reply carries that strip's name (strip) and its level as Logic writes it (level). Refused with nothing sent unless exactly one Master strip is shown in the Mixer: not with the Master/VCA filter off, or in a project without one. Already at the level: State A, nothing sent. State A after a write needs the echo, the Master strip on the requested step and no other fader moved; without an echo nothing is sent again; bank -> { direction: \"left\"|\"right\" (required), count?: Int (1..31, default 1) } moves the MCU fader-bank window by eight strips per step and is MCU-only; each step is one press followed by its own readback, the MCU LCD upper row that names the eight visible strips, and the walk stops at the first step that did not move (banks_moved/banks_requested/bank_presses_sent/step_windows): State A (verify_source:mcu_lcd_upper_row, window_before/window_after/strips) only when every step got a fresh upper-row write that differs from that step's snapshot, State B noop_unobservable when the first step redraws unchanged (identical six-character names cannot confirm a move) or echo_timeout when no redraw arrives, State B readback_mismatch when some steps moved and the next redrew unchanged (the end of the mixer in that direction), and State C readback_unavailable with write_attempted:false BEFORE any press when the upper row has never been received on this server; insert_plugin -> { track: Int or target_ref: String (trk_/mix_), slot?: Int (default: the first empty Audio FX slot; an occupied slot is refused, never replaced), plugin_name: any stock Audio FX in the measured menu canon, e.g. Gain, Compressor, Channel EQ, DeEsser 2, Pitch Correction, ChromaVerb, Space Designer, Tape Delay, confirmed: true, configuration?: String, expected_input_bus?: Int } via AX mixer slot. track is the index of the TRACK in logic://tracks, never a Mixer position: its strip is the one that carries the track's name, and the call is refused with nothing pressed when that name is not unique among the tracks and among the visible strips. A strip without a track (an Aux, Stereo Out) is named by its mix_ target_ref. For a send effect use the receiving strip's mix_ target_ref and its bus number (1..256) as expected_input_bus. The receiver must be unique among visible strips; the new plug-in and the existing ones are read back. The last segment of Logic's plug-in menu is the CHANNEL CONFIGURATION (Stereo, Mono, Mono->Stereo, Dual Mono), which belongs to the strip and not to the request, so it is read off the menu this call opens: the spec's preference wins when the strip offers it, a menu with exactly one entry has no choice to make, and several entries with none preferred are REFUSED rather than picking a channel layout on the operator's behalf. Supply `configuration` to choose in that case — it is honoured only when the strip actually offers it, and a value the strip lacks fails closed instead of silently falling back. The refusal lists what the strip offered, so the legal values come back from the failure. State A of insert_plugin carries `inverse`, the remove_plugin call that undoes it. remove_plugin -> { track: Int or target_ref: String (as insert_plugin), slot: Int, plugin_name: String (the plug-in expected in that slot; a stock name such as Pitch Correction also matches its slot name PitchCor), confirmed: true } empties that one occupied Audio FX slot by pressing No Plug-in in the slot's own plug-in menu; refused before any press when the slot is empty, unreadable or holds another plug-in. State A only when the whole chain reads back with that slot empty and every other slot unchanged; it carries `inverse`, the insert_plugin call that puts the plug-in back (null for a plug-in insert_plugin cannot name). set_output_verified -> { track: Int (>= 0, the TRACK as for insert_plugin) or target_ref: String (trk_/mix_), destination: {kind:\"bus\", number:1..256} | {kind:\"physical\", ports:[a,b]} | {kind:\"stereo_output\"}, expected_current?: same shape or {kind:\"no_output\"} } also accepts destination no_output only for a current held physical source in the Stereo Output/No Output pair, with mandatory matching expected_current. It sets one visible Mixer strip's output through its output popup and reads the SAME strip's output slot back: State A (verify_source ax_output_slot, before, after, changed, strip_count_before/after, menu_path, popup_menu_state) only when the slot reads the destination and the strip count did not move; other already-in-place destinations are State A changed:false with nothing pressed; No Output no-op remains unsupported. Refused with nothing pressed (State C): No Output changes outside that bounded pair or without the retained output-only approval in canonical execution (unsupported_state; legacy No Output destination is invalid_params), current output unreadable or unclassifiable (readback_unavailable) or No Output outside that bounded pair (unsupported_state), expected_current differs (stale_snapshot), transport playing/recording (unsupported_state) or unreadable (transport_state_unknown), a bus assignment that would close a loop (routing_cycle) or whose loop check meets a strip that does not say where its signal goes (routing_dependency_unknown), a bus no other strip reads as its input (bus_has_no_receiver: Logic would create an aux, and this command has no creation authority). Refused with the popup closed and nothing selected: a destination the popup does not offer as exactly one entry under its own submenu (element_not_found destination_not_offered, ambiguous_target_name when a title repeats, or menu_not_read when an entry on the way did not read); for a bus, the loop and receiver checks made again with the popup open, right before the press (read_with_popup_open). After the press: slot unreadable is State B readback_unavailable, a different destination State B readback_mismatch, and a strip count that moved State C unexpected_side_effect (strip_created) with nothing cleaned up. There is no undo. To restore, call again with the reply's before as destination and its after as expected_current; that call is checked like any other, so it can be refused (the old bus with no other strip reading it any more is bus_has_no_receiver) or end in State C when the strip count moves (a physical pair no strip used before). ADR-002 (on by default; disable with LOGIC_MCP_ADR002_TARGET_REF=0): set_volume, set_pan, insert_plugin and remove_plugin ALSO accept a session-stable { target_ref: String } from logic://tracks (trk_…) or logic://mixer (mix_…) that resolves to the addressed mixer strip in place of explicit track/index; a trk_ reference combined with track/index must agree or the op fails closed (stale_target_reference); a physical mix_ reference must not be combined with track/index because its Arrange association is not established; when the kill-switch is set, any supplied target_ref fails closed with target_ref_unavailable; omit target_ref to use the explicit track/index path.",
+        "get_input_bus_verified -> {target_ref: mix_..., project_ref?: prj_...} is bus_only: reads a checked Bus 1..256 input from the exact retained physical Mixer source. No track/index selectors, input setter, values, destinations or physical-input classification. Two agreeing owned menu-checkmark reads and original source custody after cleanup are required; owned popup cleanup is attempted and reported separately; no destination leaf is pressed. Popup/focus restoration is reported separately; lost source custody after Cancel refuses. No receiver identity, graph completeness, atomic snapshot or native qualification claim. get_send_destination_verified -> {target_ref: mix_..., project_ref?: prj_..., ordinal: Int >= 0} reads the checked destination of the retained occupied send at the source census ordinal in logic://mixer send_slots, not its screen slot number. Empty/unsupported/unreadable sends refuse before navigation. Bus, stereo output and physical pairs only; no destination leaf, level or bypass write, endpoint/receiver edge or graph completeness claim. Popup/focus restoration is reported separately. get_output_verified -> {target_ref: mix_..., project_ref?: prj_...} reads the current checked output of the exact physical Mixer source by opening and cancelling its popup. No indices, values or destinations. State A is two agreeing host checkmark reads under preserved source/menu custody, not a routing graph or atomic snapshot. No audio write; popup/focus restoration is reported separately and may be not_restored. Mixer actions in Logic Pro. Commands: set_send_mode_verified, set_send_level_verified, get_send_bypass_verified, set_send_bypass_verified, set_send_output_verified, set_input_bus_verified, get_input_bus_verified, get_send_destination_verified, get_output_verified, set_volume, set_pan, set_master_volume, insert_plugin, remove_plugin, bank, set_output_verified, ensure_aux_bus_verified, remove_aux_bus_verified, get_side_chain_verified, set_side_chain_verified. BREAKING since v3.3.0: commands that address a track by index require explicit `track` (Int ≥ 0) — pre-v3.3.0 missing `track` defaulted to 0 and silently mutated the first track; this now returns an error. Params: set_volume -> { track: Int (required, ≥ 0), level_db: String in dB as Logic writes it, \"-6.0\" or \"-∞\" } moves that track's own fader until Logic shows the level (level_db in the reply). A level between two of Logic's steps is refused with both of them (neighbouring_levels) and nothing moved; the 0 to 1 value of earlier versions is refused; set_pan -> { track: Int (required, ≥ 0), value: Float (-1.0..1.0) } moves that track's own pan knob to the nearest of Logic's 128 steps; set_master_volume -> { level_db: as for set_volume } moves the fader of Logic's Master strip; the reply carries its name (strip). Refused with nothing moved unless exactly one Master strip is shown in the Mixer: not with the Master/VCA filter off, or in a project without one. Already at the level: State A, nothing moved; bank -> { direction: \"left\"|\"right\" (required), count?: Int (1..31, default 1) } moves the MCU fader-bank window by eight strips per step and is MCU-only; each step is one press followed by its own readback, the MCU LCD upper row that names the eight visible strips, and the walk stops at the first step that did not move (banks_moved/banks_requested/bank_presses_sent/step_windows): State A (verify_source:mcu_lcd_upper_row, window_before/window_after/strips) only when every step got a fresh upper-row write that differs from that step's snapshot, State B noop_unobservable when the first step redraws unchanged (identical six-character names cannot confirm a move) or echo_timeout when no redraw arrives, State B readback_mismatch when some steps moved and the next redrew unchanged (the end of the mixer in that direction), and State C readback_unavailable with write_attempted:false BEFORE any press when the upper row has never been received on this server; insert_plugin -> { track: Int or target_ref: String (trk_/mix_), slot?: Int (default: the first empty Audio FX slot; an occupied slot is refused, never replaced), plugin_name: any stock Audio FX in the measured menu canon, e.g. Gain, Compressor, Channel EQ, DeEsser 2, Pitch Correction, ChromaVerb, Space Designer, Tape Delay, confirmed: true, configuration?: String, expected_input_bus?: Int } via AX mixer slot. track is the index of the TRACK in logic://tracks, never a Mixer position: its strip is the one that carries the track's name, and the call is refused with nothing pressed when that name is not unique among the tracks and among the visible strips. A strip without a track (an Aux, Stereo Out) is named by its mix_ target_ref. For a send effect use the receiving strip's mix_ target_ref and its bus number (1..256) as expected_input_bus. The receiver must be unique among visible strips; the new plug-in and the existing ones are read back. The last segment of Logic's plug-in menu is the CHANNEL CONFIGURATION (Stereo, Mono, Mono->Stereo, Dual Mono), which belongs to the strip and not to the request, so it is read off the menu this call opens: the spec's preference wins when the strip offers it, a menu with exactly one entry has no choice to make, and several entries with none preferred are REFUSED rather than picking a channel layout on the operator's behalf. Supply `configuration` to choose in that case — it is honoured only when the strip actually offers it, and a value the strip lacks fails closed instead of silently falling back. The refusal lists what the strip offered, so the legal values come back from the failure. State A of insert_plugin carries `inverse`, the remove_plugin call that undoes it. remove_plugin -> { track: Int or target_ref: String (as insert_plugin), slot: Int, plugin_name: String (the plug-in expected in that slot; a stock name such as Pitch Correction also matches its slot name PitchCor), confirmed: true } empties that one occupied Audio FX slot by pressing No Plug-in in the slot's own plug-in menu; refused before any press when the slot is empty, unreadable or holds another plug-in. State A only when the whole chain reads back with that slot empty and every other slot unchanged; it carries `inverse`, the insert_plugin call that puts the plug-in back (null for a plug-in insert_plugin cannot name). set_output_verified -> { track: Int (>= 0, the TRACK as for insert_plugin) or target_ref: String (trk_/mix_), destination: {kind:\"bus\", number:1..256} | {kind:\"physical\", ports:[a,b]} | {kind:\"stereo_output\"}, expected_current?: same shape or {kind:\"no_output\"} } also accepts destination no_output only for a current held physical source in the Stereo Output/No Output pair, with mandatory matching expected_current. It sets one visible Mixer strip's output through its output popup and reads the SAME strip's output slot back: State A (verify_source ax_output_slot, before, after, changed, strip_count_before/after, menu_path, popup_menu_state) only when the slot reads the destination and the strip count did not move; other already-in-place destinations are State A changed:false with nothing pressed; No Output no-op remains unsupported. Refused with nothing pressed (State C): No Output changes outside that bounded pair or without the retained output-only approval in canonical execution (unsupported_state; legacy No Output destination is invalid_params), current output unreadable or unclassifiable (readback_unavailable) or No Output outside that bounded pair (unsupported_state), expected_current differs (stale_snapshot), transport playing/recording (unsupported_state) or unreadable (transport_state_unknown), a bus assignment that would close a loop (routing_cycle) or whose loop check meets a strip that does not say where its signal goes (routing_dependency_unknown), a bus no other strip reads as its input (bus_has_no_receiver: Logic would create an aux, and this command has no creation authority). Refused with the popup closed and nothing selected: a destination the popup does not offer as exactly one entry under its own submenu (element_not_found destination_not_offered, ambiguous_target_name when a title repeats, or menu_not_read when an entry on the way did not read); for a bus, the loop and receiver checks made again with the popup open, right before the press (read_with_popup_open). After the press: slot unreadable is State B readback_unavailable, a different destination State B readback_mismatch, and a strip count that moved State C unexpected_side_effect (strip_created) with nothing cleaned up. There is no undo. To restore, call again with the reply's before as destination and its after as expected_current; that call is checked like any other, so it can be refused (the old bus with no other strip reading it any more is bus_has_no_receiver) or end in State C when the strip count moves (a physical pair no strip used before). ADR-002 (on by default; disable with LOGIC_MCP_ADR002_TARGET_REF=0): set_volume, set_pan, insert_plugin and remove_plugin ALSO accept a session-stable { target_ref: String } from logic://tracks (trk_…) or logic://mixer (mix_…) that resolves to the addressed mixer strip in place of explicit track/index; a trk_ reference combined with track/index must agree or the op fails closed (stale_target_reference); a physical mix_ reference must not be combined with track/index because its Arrange association is not established; when the kill-switch is set, any supplied target_ref fails closed with target_ref_unavailable; omit target_ref to use the explicit track/index path.",
         commandDescription: "Mixer command to execute"
     )
 
@@ -65,20 +66,135 @@ struct MixerDispatcher: OperationTraceDispatching {
         return toolTextResult(text, isError: result.isError ?? false)
     }
 
+    struct LevelRefusal: Error { let result: CallTool.Result }
+
+    private static let sendLevelExample = #"{"target_ref":"mix_…","ordinal":0,"level_db":"-6.0","expected_current":"-∞"}"#
+    private static let levelExamples = [
+        "set_volume": #"{"track":0,"level_db":"-6.0"}"#,
+        "set_master_volume": #"{"level_db":"-6.0"}"#,
+        "set_send_level_verified": sendLevelExample,
+        "ensure_aux_bus_verified": #"{"track":0,"via":"send","level_db":"-6.0"}"#,
+    ]
+
+    private static func levelRefusal(_ command: String, _ hint: String) -> CallTool.Result {
+        toolInvalidParamsResult(
+            "\(command) \(hint) Nothing was moved. Use dB as Logic displays it, for example \(levelExamples[command] ?? ""). \"-∞\" is silence.",
+            extras: ["operation": "mixer.\(command)", "write_attempted": false])
+    }
+
+    private static func levelParam(_ params: [String: Value], command: String) -> Result<String, LevelRefusal> {
+        let level: Double?
+        switch params["level_db"] {
+        case .string(let text)?: level = AccessibilityChannel.level(text)
+        case .int(let number)?: level = Double(number)
+        case .double(let number)? where number.isFinite: level = number
+        default: level = nil
+        }
+        guard let level else { return .failure(.init(result: levelRefusal(command, "needs 'level_db'."))) }
+        return .success(level == -.infinity ? "-∞" : String(level))
+    }
+
     static func handle(
         command: String,
         params: [String: Value],
         router: ChannelRouter,
         cache: StateCache,
+        sagaJournal: SagaJournal? = nil,
         targetRegistry: TargetRegistry? = nil,
         liveTrackName: (@Sendable (Int) -> String?)? = nil,
         liveTrackNames: (@Sendable () -> [Int: String]?)? = nil,
         verifiedGate: VerifiedOpGate = .shared
     ) async -> CallTool.Result {
-        let result = await handleCommand(command: command, params: params, router: router, cache: cache,
-            targetRegistry: targetRegistry, liveTrackName: liveTrackName, liveTrackNames: liveTrackNames,
-            verifiedGate: verifiedGate)
+        // Refuse before target resolution or Aux journal replay, even alongside a valid level_db.
+        if levelExamples[command] != nil,
+           let key = ["value", "volume", "level"].first(where: { params[$0] != nil }) {
+            return levelRefusal(command, "refuses the 0 to 1 '\(key)'.")
+        }
+        func dispatch() async -> CallTool.Result {
+            await handleCommand(command: command, params: params, router: router, cache: cache,
+                targetRegistry: targetRegistry, liveTrackName: liveTrackName, liveTrackNames: liveTrackNames,
+                verifiedGate: verifiedGate)
+        }
+        // Check wire types before approval. The journal helper also accepts normalized channel tokens.
+        if command == "ensure_aux_bus_verified" {
+            for field in ["track", "bus"] where params[field] != nil && intParamOrNil(params, field) == nil {
+                return toolInvalidParamsResult("\(command) '\(field)' must be an integer.")
+            }
+            if let output = params["output"], output.objectValue == nil {
+                return toolInvalidParamsResult("\(command) 'output' must be an object.")
+            }
+            if params["level_db"] != nil, case .failure(let refusal) = levelParam(params, command: command) {
+                return refusal.result
+            }
+        }
+        if command == "ensure_aux_bus_verified" || command == "remove_aux_bus_verified" {
+            return await auxRequest(command, params, sagaJournal, dispatch)
+        }
+        let result = await dispatch()
         return command == "set_send_output_verified" ? withSendStaleGuidance(result) : result
+    }
+
+    // Replay precedes target resolution: the write itself may have invalidated the original mix_ ref.
+    static func auxRequest(_ command: String, _ params: [String: Value], _ journal: SagaJournal?,
+                           _ dispatch: () async -> CallTool.Result) async -> CallTool.Result {
+        let removing = command == "remove_aux_bus_verified"
+        let stringFields = removing ? ["receipt"] : ["idempotency_key", "confirmed_plan_hash", "name", "via"]
+        for field in stringFields where params[field] != nil && params[field]?.stringValue == nil {
+            return toolInvalidParamsResult("\(command) '\(field)' must be a string.")
+        }
+        if case .invalid(let hint) = strictBoolParam(params, "confirmed") { return toolInvalidParamsResult(hint) }
+        if case .invalid(let hint) = strictBoolParam(params, "allow_create_aux") { return toolInvalidParamsResult(hint) }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let intent = params.filter { !["confirmed", "confirmed_plan_hash", "idempotency_key", "allow_create_aux"].contains($0.key) }
+        guard let intentData = try? encoder.encode(intent) else { return toolInvalidParamsResult("Invalid Aux request.") }
+        let request = AuxBus.digest(intentData)
+        guard case .value(true) = strictBoolParam(params, "confirmed") else {
+            if removing { return await dispatch() } // existing L2 prompt
+            guard params["confirmed_plan_hash"] == nil, params["idempotency_key"] == nil else {
+                return toolInvalidParamsResult("Approval requires confirmed:true.")
+            }
+            return await AuxBus.$execution.withValue(.init(session: await journal?.auxSession, request: request, journal: journal)) { await dispatch() }
+        }
+        guard let journal else { return toolInvalidParamsResult("Aux writes require the session saga journal.") }
+        let receipt = params["receipt"]?.stringValue ?? ""
+        let key = removing ? "remove_" + receipt : params["idempotency_key"]?.stringValue ?? ""
+        let hash = params["confirmed_plan_hash"]?.stringValue
+        guard key.utf8.count <= SagaWire.maxIdempotencyKeyBytes,
+              removing ? receipt.hasPrefix("auxbus_") : (key.hasPrefix("auxbus_") && hash?.count == 64) else {
+            return toolInvalidParamsResult("Use the receipt or the exact idempotency_key and confirmed_plan_hash from preview.")
+        }
+        guard let data = try? encoder.encode(params) else { return toolInvalidParamsResult("Invalid Aux request.") }
+        let plan = SagaPlan(steps: [], idempotencyKey: key, canonicalPlanID: command,
+                            canonicalDigest: AuxBus.digest(data))
+        let claim: SagaJournal.Claim
+        switch await journal.begin(plan) {
+        case .started(let started): claim = started
+        case .completed(let outcome):
+            // A replay has its own request trace, but never crosses another write boundary.
+            let traceID = await startTraceIfEnabled(command: command)
+            return await finalizeTrace(toolTextResult(outcome.body, isError: outcome.isError), traceID: traceID)
+        case .outcomeEvicted(let terminal): return SagaWire.outcomeUnavailable(key, terminal: terminal)
+        case .conflict: return SagaWire.idempotencyConflict(key)
+        case .capacityExceeded: return SagaWire.journalCapacityExceeded(key)
+        case .cancelled: return SagaWire.scopedStateC(.staleSnapshot, hint: "Cancelled. Inspect the bus before further writes.", extras: ["idempotency_key": key])
+        case .inProgress, .cancellationRequested: return verifiedOpInProgressResult("mixer." + command)
+        }
+        let execution = AuxBus.Execution(session: await journal.auxSession, request: request, journal: journal, claim: claim,
+                                         key: key, hash: hash, create: params["allow_create_aux"] == .bool(true))
+        let result = await AuxBus.$execution.withValue(execution) { await dispatch() }
+        guard case .text(let body, _, _)? = result.content.first else {
+            _ = await journal.finalizeReturningWinner(claim, proposed: .init(body: "Unknown Aux outcome. Inspect the Mixer.", isError: true))
+            return result
+        }
+        let outcome = SagaJournal.StoredOutcome(body: body, isError: result.isError ?? false)
+        if removing, let fields = SagaWire.jsonObject(body) as? [String: Any],
+           fields["state"] as? String == "C", fields["write_attempted"] as? Bool == false {
+            await journal.finishGateRefusal(claim, cancellationOutcome: outcome)
+            return result
+        }
+        let winner = await journal.finalizeReturningWinner(claim, proposed: outcome).body
+        return toolTextResult(winner.body, isError: winner.isError)
     }
 
     private static func handleCommand(
@@ -134,7 +250,7 @@ struct MixerDispatcher: OperationTraceDispatching {
                   let ordinal = intParamOrNil(params, "ordinal"), ordinal >= 0,
                   let desired = params["level_db"]?.stringValue, AccessibilityChannel.sendLevelToken(desired) != nil,
                   let expected = params["expected_current"]?.stringValue, AccessibilityChannel.sendLevelToken(expected) != nil else {
-                return toolInvalidParamsResult("An exact physical Mixer target_ref, occupied census ordinal and qualified text levels (-95, -6, -∞, optionally .0) are required")
+                return levelRefusal(command, "needs a physical Mixer target_ref, occupied ordinal and string levels.")
             }
             guard verifiedGate.tryAcquire() else {
                 return verifiedOpInProgressResult(operation)
@@ -491,6 +607,11 @@ struct MixerDispatcher: OperationTraceDispatching {
                     to: toolTextResult(read))
             }
         case "set_volume":
+            let level: String
+            switch Self.levelParam(params, command: command) {
+            case .success(let text): level = text
+            case .failure(let refusal): return refusal.result
+            }
             // RB-1.a (2026-05-08 enterprise review): pre-fix this defaulted
             // missing `track` to 0, so a malformed caller silently mutated
             // the first track's fader. Mixer writes are not undoable from
@@ -520,22 +641,12 @@ struct MixerDispatcher: OperationTraceDispatching {
             case .failure(let result):
                 return result
             }
-            guard let volume = doubleParamOrNil(params, "value", "volume") else {
-                return toolInvalidParamsResult(
-                    "set_volume requires explicit numeric 'value' or 'volume'"
-                )
-            }
-            guard (0.0...1.0).contains(volume) else {
-                return toolInvalidParamsResult(
-                    "set_volume 'volume' must be in 0.0..1.0 (got \(volume))"
-                )
-            }
             let traceID = await startTraceIfEnabled(command: command)
             let routed = await withWriteBoundaryArmed(traceID) {
                 await AXMixerStripBinding.$current.withValue(physical) {
                     await routedTextResult(router, operation: "mixer.set_volume", params: [
                     "index": String(index),
-                    "volume": String(volume),
+                    "level_db": level,
                     ])
                 }
             }
@@ -602,7 +713,7 @@ struct MixerDispatcher: OperationTraceDispatching {
         case "set_send":
             return notExposedCommandResult(
                 operation: "mixer.set_send",
-                reason: "targeted send/bus control is not yet deterministic"
+                reason: "Nothing was moved. For a send level in dB use set_send_level_verified \(sendLevelExample)"
             )
 
         case "set_output":
@@ -696,20 +807,15 @@ struct MixerDispatcher: OperationTraceDispatching {
             return notExposedCommandResult(operation: "mixer.set_input")
 
         case "set_master_volume":
-            guard let volume = doubleParamOrNil(params, "value", "volume") else {
-                return toolInvalidParamsResult(
-                    "set_master_volume requires explicit numeric 'value' or 'volume'"
-                )
-            }
-            guard (0.0...1.0).contains(volume) else {
-                return toolInvalidParamsResult(
-                    "set_master_volume 'value' must be in 0.0..1.0 (got \(volume))"
-                )
+            let level: String
+            switch Self.levelParam(params, command: command) {
+            case .success(let text): level = text
+            case .failure(let refusal): return refusal.result
             }
             let traceID = await startTraceIfEnabled(command: command)
             let result = await withWriteBoundaryArmed(traceID) {
                 await routedTextResult(router, operation: "mixer.set_master_volume", params: [
-                    "volume": String(volume),
+                    "level_db": level,
                 ])
             }
             return await finalizeTrace(result, traceID: traceID)
@@ -866,6 +972,110 @@ struct MixerDispatcher: OperationTraceDispatching {
             }
             if FeatureFlags.adr002TargetRef, channelResultIsVerified(channelResult) {
                 await targetRegistry?.bumpTopologyGeneration()
+            }
+            return await finalizeTrace(toolTextResult(channelResult), traceID: traceID)
+
+        case "ensure_aux_bus_verified":
+            let target: TargetRefResolver.Resolved
+            switch await insertTarget(command, ["track"]) {
+            case .success(let resolved): target = resolved
+            case .failure(let result): return result
+            }
+            var asked = ["via": params["via"] == nil ? "send" : stringParam(params, "via")]
+            guard let via = AuxBus.Via(rawValue: asked["via"] ?? "") else {
+                return toolInvalidParamsResult("ensure_aux_bus_verified 'via' is \"send\" or \"output\"")
+            }
+            if params["bus"] != nil {
+                guard let bus = intParamOrNil(params, "bus"), OutputAssignment.busNumbers.contains(bus) else {
+                    return toolInvalidParamsResult("ensure_aux_bus_verified 'bus' must be an integer from 1 to 256")
+                }
+                asked["bus"] = String(bus)
+            }
+            if params["name"] != nil {
+                let name = params["name"]?.stringValue ?? ""
+                if let problem = TrackDispatcher.renameNameFailure(name) { return toolInvalidParamsResult("ensure_aux_bus_verified 'name': \(problem)") }
+                asked["name"] = name
+            }
+            if params["level_db"] != nil {
+                guard via == .send else {
+                    return toolInvalidParamsResult("ensure_aux_bus_verified 'level_db' is the level of the send; it does not go with via \"output\"")
+                }
+                switch Self.levelParam(params, command: command) {
+                case .success(let text): asked["level_db"] = text
+                case .failure(let refusal): return refusal.result
+                }
+            }
+            if let raw = params["output"] {
+                let parsed = Self.outputAssignmentParam(raw, field: "output")
+                guard let output = parsed.assignment, output != .noOutput else {
+                    return toolInvalidParamsResult(parsed.problem ?? "'output' must be a bus, a physical pair or stereo_output")
+                }
+                asked["output"] = output.token
+            }
+            let traceID = await startTraceIfEnabled(command: command)
+            let sent = asked
+            let channelResult = await withInsertTarget(target, traceID) { routed in
+                await router.route(operation: "mixer.ensure_aux_bus_verified", params: routed.merging(sent) { _, new in new })
+            }
+            if FeatureFlags.adr002TargetRef,
+               (SagaWire.jsonObject(channelResult.message) as? [String: Any])?["write_attempted"] as? Bool == true {
+                await targetRegistry?.bumpTopologyGeneration()
+            }
+            return await finalizeTrace(toolTextResult(channelResult), traceID: traceID)
+
+        case "remove_aux_bus_verified":
+            let receipt = params["receipt"]?.stringValue ?? ""
+            guard !receipt.isEmpty else {
+                return toolInvalidParamsResult("remove_aux_bus_verified requires 'receipt', the one ensure_aux_bus_verified answered with")
+            }
+            switch strictBoolParam(params, "confirmed") {
+            case .missing, .value(false):
+                let level = DestructivePolicy.promptLabel(
+                    of: OperationRegistry.spec(tool: ToolID.logicMixer.rawValue, command: command)?.confirmation ?? .l2) ?? "L2"
+                return toolTextResult(DestructivePolicy.terminalConfirmationResponse(command: command, level: level), isError: true)
+            case .value(true): break
+            case .invalid(let hint): return toolInvalidParamsResult("remove_aux_bus_verified \(hint)")
+            }
+            let traceID = await startTraceIfEnabled(command: command)
+            let channelResult = await withWriteBoundaryArmed(traceID) {
+                await router.route(operation: "mixer.remove_aux_bus_verified", params: ["receipt": receipt])
+            }
+            if FeatureFlags.adr002TargetRef,
+               (SagaWire.jsonObject(channelResult.message) as? [String: Any])?["write_attempted"] as? Bool == true {
+                await targetRegistry?.bumpTopologyGeneration()
+            }
+            return await finalizeTrace(toolTextResult(channelResult), traceID: traceID)
+
+        case "get_side_chain_verified", "set_side_chain_verified":
+            let writing = command == "set_side_chain_verified"
+            let target: TargetRefResolver.Resolved
+            switch await insertTarget(command, ["track"]) {
+            case .success(let resolved): target = resolved
+            case .failure(let result): return result
+            }
+            guard let slot = intParamOrNil(params, "slot"), slot >= 0 else {
+                return toolInvalidParamsResult("\(command) requires explicit 'slot' (Int >= 0)")
+            }
+            let pluginName = (params["plugin_name"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !pluginName.isEmpty else {
+                return toolInvalidParamsResult("\(command) requires 'plugin_name': the plug-in expected in that slot")
+            }
+            var asked = ["slot": String(slot), "plugin_name": pluginName]
+            if writing {
+                for field in ["source", "expected_current"] {
+                    guard let raw = params[field] else {
+                        if field == "source" { return toolInvalidParamsResult("set_side_chain_verified requires 'source': \(SideChainSource.shape)") }
+                        continue
+                    }
+                    let parsed = SideChainSource.parse(raw)
+                    guard let source = parsed.value else { return toolInvalidParamsResult("'\(field)': \(parsed.problem ?? SideChainSource.shape)") }
+                    asked[field] = source.token
+                }
+            }
+            let operation = "mixer.\(command)", sent = asked
+            let traceID = await startTraceIfEnabled(command: command)
+            let channelResult = await withInsertTarget(target, traceID) { routed in
+                await router.route(operation: operation, params: routed.merging(sent) { _, new in new })
             }
             return await finalizeTrace(toolTextResult(channelResult), traceID: traceID)
 

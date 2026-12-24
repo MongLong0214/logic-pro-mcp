@@ -293,7 +293,7 @@ import Testing
         #expect(fixture.probe.closePresses == 1)
     }
 
-    @Test func staleMetronomeRowCannotAnswerACycleQuery() {
+    @Test func staleMetronomeRowCannotAnswerAnotherQuery() {
         let fixture = fixture()
         let outcome = MIDIKeyCommandCheckSession.inspect(
             entries: Array(MIDIKeyCommandBindingCatalog.checkEntries.prefix(2)), runtime: fixture.runtime

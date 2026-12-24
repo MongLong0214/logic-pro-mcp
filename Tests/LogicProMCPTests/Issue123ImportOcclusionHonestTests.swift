@@ -129,10 +129,8 @@ func testOccludedSessionFailsClosedWithDialogNotFound(sentinel: String) async th
     #expect(hint.contains("occluded") || hint.contains("unhealthy"))
     #expect(hint.contains("never appeared"))
 
-    // dialog_not_found is terminal: the router must surface it verbatim and not
-    // fall through to a next-channel success that would re-create the stale
-    // success #123 reported.
-    #expect(HonestContract.terminalErrorCodes.contains("dialog_not_found"))
+    // Not "nothing was sent": no other channel may answer for it (#123).
+    #expect(!result.isNotSent)
 
     // No import happened, so only the before-count read should fire; a delta
     // read here would mean we proceeded past a known-absent dialog.

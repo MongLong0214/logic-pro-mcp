@@ -48,7 +48,7 @@ extension SetupDoctor {
     }
 
 
-    static func logicInstallationCheck(logicApps apps: [LogicAppInfo]) -> Check {
+    static func logicInstallationCheck(logicApps apps: [LogicAppInfo], target: String? = nil) -> Check {
         let supported = supportedLogicApps(apps)
         guard !supported.isEmpty else {
             return check(
@@ -60,7 +60,7 @@ extension SetupDoctor {
                 remediationType: .none
             )
         }
-        guard let primary = preferredReadableLogicApp(supported), let version = primary.version else {
+        guard let primary = preferredReadableLogicApp(supported, target: target), let version = primary.version else {
             return check(
                 id: "logic.installation",
                 domain: "logic",
@@ -95,7 +95,9 @@ extension SetupDoctor {
     }
 
 
-    static func logicVersionSupportCheck(logicApps: [LogicAppInfo], checks: [Check]) -> Check {
+    static func logicVersionSupportCheck(
+        logicApps: [LogicAppInfo], checks: [Check], target: String? = nil
+    ) -> Check {
         if let cause = blockingCause(for: "logic.version_support", checks: checks) {
             let terminalBlocker = checks.first { $0.id == cause }.map {
                 $0.status == .fail && $0.evidence["terminal"] == "true"
@@ -110,7 +112,7 @@ extension SetupDoctor {
                 blockedBy: cause
             )
         }
-        let version = Self.preferredReadableLogicApp(logicApps)?.version ?? ""
+        let version = Self.preferredReadableLogicApp(logicApps, target: target)?.version ?? ""
         let minimum = LogicProSupport.minimumSupportedLogicVersion
         let latest = LogicProSupport.latestValidatedLogicVersion
         let status: CheckStatus

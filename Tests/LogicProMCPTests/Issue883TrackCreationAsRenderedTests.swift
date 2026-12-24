@@ -448,6 +448,28 @@ struct Issue883OwnedNewTrackSheetCleanupTests {
         #expect(trackCreated, "the window was called open before its mandatory track: \(result.message)")
     }
 
+    @Test("project.new answers State A when the project, its path and its track are read", arguments: [true, false])
+    func projectNewIsProvenByItsReadings(hasPath: Bool) async throws {
+        let fixture = OwnedSheetFixture(base: 8895, dismissalRemovesSheet: true, sheetArrivesLate: true)
+        fixture.builder.setChildren(fixture.window, [fixture.headers])
+        fixture.builder.setChildren(fixture.headers, [])
+        fixture.builder.setAttribute(fixture.create, kAXTitleAttribute as String, "Crear")
+        if hasPath { fixture.builder.setAttribute(fixture.window, kAXDocumentAttribute as String, "file:///tmp/Nuevo.logicx") }
+        let result = await AccessibilityChannel.observeProjectCreationOutcome(
+            runtime: fixture.runtime(extraPress: { [fixture] element in
+                guard CFEqual(element, fixture.create) else { return nil }
+                fixture.sheetGoneByCreate = true
+                fixture.builder.setChildren(fixture.window, [fixture.headers])
+                fixture.builder.setChildren(fixture.headers, [fixture.existing])
+                return true
+            }),
+            selection: "Empty Project", observationAttempts: 20, observationDelayNanoseconds: 0, zeroTrackSettleObservations: 4
+        )
+        let envelope = try decodeEnvelope(result)
+        #expect(envelope["phase"] as? String == "created_project_window_observed")
+        #expect(envelope["state"] as? String == (hasPath ? "A" : "B"), "\(result.message)")
+    }
+
     @Test("a trackless project that never raises the sheet is still reported open once the settle has passed")
     func projectNewReportsATracklessProjectAfterTheSettle() async throws {
         let fixture = OwnedSheetFixture(base: 8900, dismissalRemovesSheet: true)

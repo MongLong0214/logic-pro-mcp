@@ -228,19 +228,8 @@ struct MIDIKeyCommandBindingCatalog {
     }
 
     private static let queries: [Query] = [
-        Query(operation: "transport.toggle_cycle", cc: 72, names: cycleNames),
         Query(operation: "edit.bounce_in_place", cc: 37, names: AXLocaleValues.midiCommandBounceInPlace),
     ]
-
-    private static let cycleNames: [String: String] = {
-        var names: [String: String] = [:]
-        for (locale, format) in AXLocaleValues.midiCommandToggleFormat {
-            guard let noun = AXLocaleValues.midiCommandCycleMode[locale],
-                  format.components(separatedBy: "%@").count == 2 else { continue }
-            names[locale] = format.replacingOccurrences(of: "%@", with: noun)
-        }
-        return names
-    }()
 
     // Reserved for observation only. A routed mapping here would permit direct
     // execution before a region target and a readback contract exist.

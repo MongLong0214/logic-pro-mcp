@@ -182,7 +182,7 @@ struct Issue966PlanningOptionsTests {
         let result = await ProjectDispatcher.handle(command: "inspect_session", params: [
             "domains": .array([.string("tracks"), .string("strips"), .string("routing")])
         ], router: ChannelRouter(), cache: cache, targetRegistry: registry,
-           cleanupAuditFileReader: .unavailable)
+           projectFileReader: .unavailable)
         let body = try #require(sharedJSONObject(sharedToolText(result)))
         let snapshot = try #require(body["snapshot_id"] as? String)
         let rows = try #require((body["tracks"] as? [String: Any])?["rows"] as? [[String: Any]])
@@ -201,7 +201,7 @@ struct Issue966PlanningOptionsTests {
 
     private func plan(_ params: [String: Value], cache: StateCache, registry: TargetRegistry) async throws -> [String: Any]? {
         let result = await ProjectDispatcher.handle(command: "plan_session_repair", params: params,
-            router: ChannelRouter(), cache: cache, targetRegistry: registry, cleanupAuditFileReader: .unavailable)
+            router: ChannelRouter(), cache: cache, targetRegistry: registry, projectFileReader: .unavailable)
         if result.isError == true { return nil }
         return sharedJSONObject(sharedToolText(result))
     }

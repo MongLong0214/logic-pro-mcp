@@ -32,7 +32,7 @@ struct Issue957ParameterContractCensusTests {
     }
 
     /// Samples that must exist on disk, made when a request carries the contract's placeholder:
-    /// open and the export commands take an existing project, import_file a server-managed .mid.
+    /// open and the export commands take an existing project, import_file a MIDI file.
     private static func materialize(_ spec: OperationSpec, _ params: [String: Value]) -> [String: Value] {
         var params = params
         let placeholder = OperationRegistry.parameterContracts[spec.id]?.params["path"]?.sample
@@ -56,7 +56,7 @@ struct Issue957ParameterContractCensusTests {
             }
         case "midi.import_file":
             if params["path"] == placeholder, let file = try? SMFWriter.temporaryMIDIFile() {
-                try? Data([0x4D, 0x54, 0x68, 0x64]).write(to: file.fileURL)
+                try? twoTrackMIDIFile.write(to: file.fileURL)
                 params["path"] = .string(file.fileURL.path)
             }
         default:
@@ -86,7 +86,8 @@ struct Issue957ParameterContractCensusTests {
         case .logicTransport:
             result = await TransportDispatcher.handle(command: command, params: params, router: router, cache: cache, sleep: { _ in }, windState: TransportWindState())
         case .logicMixer:
-            result = await MixerDispatcher.handle(command: command, params: params, router: router, cache: cache, verifiedGate: VerifiedOpGate())
+            result = await MixerDispatcher.handle(command: command, params: params, router: router, cache: cache,
+                                                  sagaJournal: SagaJournal(), verifiedGate: VerifiedOpGate())
         case .logicNavigate:
             result = await NavigateDispatcher.handle(command: command, params: params, router: router, cache: cache)
         case .logicAudio:
@@ -385,6 +386,20 @@ struct Issue957ParameterContractCensusTests {
         control.removeValue(forKey: "confirmed_plan_hash")
         control["confirmed_plan_hash"] = .string(SagaJournal.planHash(try SagaWire.plan(from: control)))
         return control
+    }
+
+    @Test func malformedAuxFieldsAreDiagnosedBeforeMissingApproval() async throws {
+        let spec = try #require(OperationRegistry.spec(tool: "logic_mixer", command: "ensure_aux_bus_verified"))
+        let contract = try #require(OperationRegistry.parameterContracts[spec.id])
+        for (key, rule) in contract.params {
+            guard let kind = rule.kind else { continue }
+            var params: [String: Value] = ["track": .int(0), "idempotency_key": .string("auxbus_preview")]
+            params[key] = kind.outsideValue
+            let outcome = await Self.dispatch(spec, params)
+            #expect(Self.refused(outcome))
+            let hint = try #require(sharedJSONObject(sharedToolText(outcome.result))?["hint"] as? String)
+            #expect(hint.contains(key))
+        }
     }
 
     @Test("an enforced parameter given a value outside its kind is refused before any channel runs")

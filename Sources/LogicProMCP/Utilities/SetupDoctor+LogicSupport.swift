@@ -33,9 +33,10 @@ extension SetupDoctor {
     /// The app this server will drive, or nil when no supported Logic variant is installed.
     ///
     /// Both desktop Logic Pro and Logic Pro Creator Studio are supported (owner decision
-    /// 2026-12-21). Desktop wins when both are installed, regardless of array order; an
-    /// unrelated bundle is never returned.
-    static func preferredLogicApp(_ apps: [LogicAppInfo]) -> LogicAppInfo? {
+    /// 2026-12-21). `target` is the edition the server drives now (forced, in front, or running);
+    /// without one, desktop wins regardless of array order. An unrelated bundle is never returned.
+    static func preferredLogicApp(_ apps: [LogicAppInfo], target: String? = nil) -> LogicAppInfo? {
+        if let target, let app = apps.first(where: { $0.bundleID == target }) { return app }
         for variant in [LogicProVariant.desktop, .creatorStudio] {
             if let app = apps.first(where: {
                 $0.path == variant.defaultInstallPath && $0.bundleID == variant.bundleID
@@ -48,9 +49,9 @@ extension SetupDoctor {
     }
 
 
-    static func preferredReadableLogicApp(_ apps: [LogicAppInfo]) -> LogicAppInfo? {
+    static func preferredReadableLogicApp(_ apps: [LogicAppInfo], target: String? = nil) -> LogicAppInfo? {
         let readable = supportedLogicApps(apps).filter { $0.readable && $0.version != nil }
-        return preferredLogicApp(readable)
+        return preferredLogicApp(readable, target: target)
     }
 
 

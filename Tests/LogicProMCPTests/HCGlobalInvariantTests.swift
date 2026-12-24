@@ -122,9 +122,9 @@ struct HCGlobalInvariantTests {
             RouteCase(tool: "logic_tracks", command: "sort_verified", params: ["criterion": .string("track_name"), "expected_order": .array([.string("trk_hc_bass"), .string("trk_hc_kick")]), "confirmed": .bool(true)], operation: "track.sort_verified", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "stack", params: ["action": .string("flatten"), "stack_index": .int(0)], operation: "track.stack", destinations: [], invariant: .minimumV1),
 
-            RouteCase(tool: "logic_mixer", command: "set_volume", params: ["track": .int(0), "value": .double(0.5)], operation: "mixer.set_volume", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_mixer", command: "set_volume", params: ["track": .int(0), "level_db": .string("-20.0")], operation: "mixer.set_volume", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_mixer", command: "set_pan", params: ["track": .int(0), "value": .double(0)], operation: "mixer.set_pan", destinations: [], invariant: .minimumV1),
-            RouteCase(tool: "logic_mixer", command: "set_master_volume", params: ["value": .double(0.5)], operation: "mixer.set_master_volume", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_mixer", command: "set_master_volume", params: ["level_db": .string("-20.0")], operation: "mixer.set_master_volume", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_mixer", command: "bank", params: ["direction": .string("right")], operation: "mixer.bank", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_mixer", command: "set_output_verified", params: ["track": .int(0), "destination": .object(["kind": .string("bus"), "number": .int(1)])], operation: "mixer.set_output_verified", destinations: [], invariant: .minimumV1),
             // execute supplies the actual issued physical reference so this
@@ -151,6 +151,10 @@ struct HCGlobalInvariantTests {
                 "target_ref": .string("mix_hc_fixture"), "ordinal": .int(1),
                 "mode": .string("pre_fader"), "expected_current": .string("post_fader")],
                 operation: "mixer.set_send_mode_verified", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_mixer", command: "ensure_aux_bus_verified", params: ["track": .int(0)], operation: "mixer.ensure_aux_bus_verified", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_mixer", command: "remove_aux_bus_verified", params: ["receipt": .string("auxbus_none"), "confirmed": .bool(true)], operation: "mixer.remove_aux_bus_verified", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_mixer", command: "get_side_chain_verified", params: ["track": .int(0), "slot": .int(0), "plugin_name": .string("Compressor")], operation: "mixer.get_side_chain_verified", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_mixer", command: "set_side_chain_verified", params: ["track": .int(0), "slot": .int(0), "plugin_name": .string("Compressor"), "source": .object(["kind": .string("none")])], operation: "mixer.set_side_chain_verified", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_mixer", command: "insert_plugin", params: ["track": .int(0), "slot": .int(0), "plugin_name": .string("Gain"), "confirmed": .bool(true)], operation: "plugin.insert", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_mixer", command: "remove_plugin", params: ["track": .int(0), "slot": .int(0), "plugin_name": .string("Gain"), "confirmed": .bool(true)], operation: "plugin.remove", destinations: [], invariant: .minimumV1),
 
@@ -327,7 +331,7 @@ struct HCGlobalInvariantTests {
                 command: "mmc_locate",
                 params: ["bar": .int(1)],
                 operation: "transport.goto_position",
-                destinations: [.mcu, .accessibility, .coreMIDI, .cgEvent],
+                destinations: [.accessibility, .mcu, .cgEvent],
                 invariant: .minimumV1
             ),
 
@@ -347,7 +351,8 @@ struct HCGlobalInvariantTests {
             RouteCase(tool: "logic_midi", command: "export_track_midi", params: ["project_ref": .string("prj_00000000-0000-0000-0000-000000000001"), "target_ref": .string("trk_00000000-0000-0000-0000-000000000002"), "path": .string("/tmp/hc-track.mid")], operation: "midi.export_track_midi", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_midi", command: "read_track_notes", params: ["project_ref": .string("prj_00000000-0000-0000-0000-000000000001"), "target_ref": .string("trk_00000000-0000-0000-0000-000000000002")], operation: "midi.read_track_notes", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "move_to_playhead", params: [:], operation: "region.move_to_playhead", destinations: [], invariant: .minimumV1),
-            RouteCase(tool: "logic_edit", command: "rename_region", params: ["track": .int(0), "start_bar": .int(1), "current_name": .string("MIDI Region"), "name": .string("Verse")], operation: "region.rename", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_edit", command: "rename_region", params: ["track": .int(0), "start_bar": .int(1), "current_name": .string("MIDI Region"), "name": .string("Verse"), "replace_existing": .bool(true)], operation: "region.rename", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_edit", command: "create_region", params: ["track": .int(0), "track_name": .string("Lyrics"), "start_bar": .int(5)], operation: "region.create", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "write_chord", params: ["bar": .int(5), "root": .string("D"), "quality": .string("major"), "bass": .string("F#")], operation: "chord.write", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "read_chords", params: [:], operation: "chord.read", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "bounce_in_place", params: [:], operation: "edit.bounce_in_place", destinations: [], invariant: .minimumV1),
@@ -382,6 +387,14 @@ struct HCGlobalInvariantTests {
 
             RouteCase(tool: "logic_plugins", command: "set_param_verified", params: ["track": .int(0), "insert": .int(0), "plugin": .string("logic.stock.gain"), "param": .string("gain_db"), "value": .double(0), "unit": .string("dB"), "mode": .string("duplicate_applyback"), "project_expected_path": .string(fixtures.existingProjectPath)], operation: "plugin.set_param_verified", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_plugins", command: "set_eq_band_verified", params: ["track": .int(0), "insert": .int(0), "band": .string("Peak 1"), "parameter": .string("Frequency"), "value": .double(250), "unit": .string("raw_ax_value"), "mode": .string("duplicate_applyback"), "project_expected_path": .string(fixtures.existingProjectPath)], operation: "plugin.set_eq_band_verified", destinations: [], invariant: .minimumV1),
+            // No insert reference is known here: both are refused before anything is read.
+            RouteCase(tool: "logic_plugins", command: "apply_parameters_verified", params: [
+                "target_ref": .string("ins_hc_fixture"), "idempotency_key": .string("hc"), "confirmed": .bool(true),
+                "changes": .array([.object(["param": "ratio", "value": .double(4)])])],
+                operation: "plugin.apply_parameters_verified", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_plugins", command: "undo_parameters_verified", params: [
+                "target_ref": .string("ins_hc_fixture"), "idempotency_key": .string("hc")],
+                operation: "plugin.undo_parameters_verified", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_plugins", command: "set_bypass_verified", params: [
                 "target_ref": .string("mix_hc_fixture"), "slot": .int(0), "bypassed": .bool(true)],
                 operation: "plugin.set_bypass_verified", destinations: [], invariant: .minimumV1),
@@ -477,13 +490,13 @@ struct HCGlobalInvariantTests {
                 // Bar-based MMC locate shares goto_position's observed-effect
                 // contract: it reads a live baseline, then performs exactly one
                 // primary seek carrying the complete requested position.
-                // #1906 WP1: the seek goes to MCU first; the baseline read stays on AX.
-                let baselineOps = await channels[.accessibility]?.executedOps ?? []
-                #expect(executedOps.count == 1, "mmc_locate bar must seek once")
-                #expect(baselineOps.first?.0 == "transport.get_state")
-                #expect(baselineOps.first?.1 == [:])
-                #expect(executedOps.last?.0 == routeCase.operation)
-                #expect(executedOps.last?.1 == ["position": "\(bar).1.1.1"])
+                let seeks = executedOps.filter { $0.0 == routeCase.operation }
+                #expect(seeks.count == 1, "mmc_locate bar must seek once")
+                #expect(executedOps.first?.0 == "transport.get_state")
+                #expect(executedOps.first?.1 == [:])
+                #expect(seeks.first?.1 == ["position": "\(bar).1.1.1"])
+                let mcu = try #require(channels[.mcu])
+                #expect(await mcu.executedOps.isEmpty)
                 continue
             }
             #expect(executedOps.count == 1, "\(routeCase.command) should execute exactly one primary route")
@@ -641,7 +654,7 @@ struct HCGlobalInvariantTests {
                         router: router, cache: physicalCache, targetRegistry: registry, verifiedGate: VerifiedOpGate())
                 }
             }
-            return await MixerDispatcher.handle(command: routeCase.command, params: routeCase.params, router: router, cache: cache, verifiedGate: VerifiedOpGate())
+            return await MixerDispatcher.handle(command: routeCase.command, params: routeCase.params, router: router, cache: cache, sagaJournal: SagaJournal(), verifiedGate: VerifiedOpGate())
         case "logic_midi":
             return await MIDIDispatcher.handle(command: routeCase.command, params: routeCase.params, router: router, cache: cache,
                 trackFileExport: { _, _, _, _ in
@@ -661,7 +674,7 @@ struct HCGlobalInvariantTests {
                 params: routeCase.params,
                 router: router,
                 cache: cache,
-                cleanupAuditFileReader: Self.headlessAuditFileReader
+                projectFileReader: Self.headlessAuditFileReader
             )
         case "logic_system":
             return await SystemDispatcher.handle(

@@ -183,7 +183,7 @@ func controlCharacterInLaterCleanupNameRefusesBeforeFirstRename(name: String) as
         params: ["step_id": .string(stepID), "confirmed": .bool(true),
                  "names": .array([.string("Kick L"), .string(name)])],
         router: await routerWith(channel), cache: cache,
-        cleanupAuditFileReader: headlessCleanupAuditFileReader
+        projectFileReader: headlessCleanupAuditFileReader
     )
     let isError = try #require(result.isError)
     #expect(isError)
@@ -224,7 +224,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
             "names": .array([.string("Kick L"), .int(7), .string("Kick R")]),
         ],
         router: router, cache: cache,
-        cleanupAuditFileReader: headlessCleanupAuditFileReader
+        projectFileReader: headlessCleanupAuditFileReader
     )
     #expect(try #require(result.isError))
     let body = try #require(sharedJSONObject(sharedToolText(result)))
@@ -247,7 +247,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
             "names": .array([.string("Kick L"), .string(String(repeating: "x", count: 512))]),
         ],
         router: router, cache: cache,
-        cleanupAuditFileReader: headlessCleanupAuditFileReader
+        projectFileReader: headlessCleanupAuditFileReader
     )
     #expect(try #require(result.isError))
     let body = try #require(sharedJSONObject(sharedToolText(result)))
@@ -271,7 +271,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
             "names": .array(names.map(Value.string)),
         ],
         router: router, cache: cache,
-        cleanupAuditFileReader: headlessCleanupAuditFileReader
+        projectFileReader: headlessCleanupAuditFileReader
     )
     let isError = try #require(result.isError)
     #expect(!isError)
@@ -287,7 +287,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
     let router = await routerWith(channel)
 
     // Sanity: the plan really does contain the step we are about to execute.
-    let plan = await ProjectSessionAudit.buildCleanupPlan(cache: cache)
+    let plan = await ProjectSessionAudit.buildCleanupPlan(cache: cache, fileReader: .unavailable)
     let planned = plan.steps.first { $0.id == stepID }
     let step = try #require(planned, "expected duplicate-rename step in the plan")
     #expect(step.supportedByCurrentTools)
@@ -303,7 +303,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
         ],
         router: router,
         cache: cache,
-        cleanupAuditFileReader: headlessCleanupAuditFileReader
+        projectFileReader: headlessCleanupAuditFileReader
     )
 
     let resultIsError = result.isError ?? false
@@ -348,7 +348,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
         params: ["step_id": .string(stepID), "confirmed": .bool(true), "names": .string("Kick L,Kick R")],
         router: router,
         cache: cache,
-        cleanupAuditFileReader: closing
+        projectFileReader: closing
     )
 
     let calls = await channel.calls()
@@ -372,7 +372,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
         ],
         router: router,
         cache: cache,
-        cleanupAuditFileReader: headlessCleanupAuditFileReader
+        projectFileReader: headlessCleanupAuditFileReader
     )
 
     _ = try requireTerminalCleanupFailure(result)
@@ -395,7 +395,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
         ],
         router: router,
         cache: cache,
-        cleanupAuditFileReader: headlessCleanupAuditFileReader
+        projectFileReader: headlessCleanupAuditFileReader
     )
 
     _ = try requireTerminalCleanupFailure(result)
@@ -418,7 +418,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
         ],
         router: router,
         cache: cache,
-        cleanupAuditFileReader: headlessCleanupAuditFileReader
+        projectFileReader: headlessCleanupAuditFileReader
     )
 
     let json = try requireTerminalCleanupFailure(result)
@@ -438,7 +438,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
     let router = await routerWith(channel)
 
     // Confirm the unsupported step exists before asserting it's refused.
-    let plan = await ProjectSessionAudit.buildCleanupPlan(cache: cache)
+    let plan = await ProjectSessionAudit.buildCleanupPlan(cache: cache, fileReader: .unavailable)
     let emptyStep = try #require(
         plan.steps.first { $0.id == stepID },
         "expected empty-track review step"
@@ -454,7 +454,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
         ],
         router: router,
         cache: cache,
-        cleanupAuditFileReader: headlessCleanupAuditFileReader
+        projectFileReader: headlessCleanupAuditFileReader
     )
 
     #expect(result.isError!)
@@ -513,7 +513,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
     let channel = FakeRenameChannel { stateARename(name: $0) }
     let router = await routerWith(channel)
 
-    let plan = await ProjectSessionAudit.buildCleanupPlan(cache: cache)
+    let plan = await ProjectSessionAudit.buildCleanupPlan(cache: cache, fileReader: .unavailable)
     #expect(plan.steps.first { $0.id == "rename_duplicate_kick_0_1" } == nil)
 
     let result = await ProjectDispatcher.handle(
@@ -525,7 +525,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
         ],
         router: router,
         cache: cache,
-        cleanupAuditFileReader: headlessCleanupAuditFileReader
+        projectFileReader: headlessCleanupAuditFileReader
     )
 
     #expect(result.isError!)
@@ -547,7 +547,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
     let router = await routerWith(channel)
 
     // The step is still in the plan...
-    let plan = await ProjectSessionAudit.buildCleanupPlan(cache: cache)
+    let plan = await ProjectSessionAudit.buildCleanupPlan(cache: cache, fileReader: .unavailable)
     #expect(plan.steps.first { $0.id == stepID } != nil)
 
     // ...but cleanup_apply refuses on the occlusion gate.
@@ -560,7 +560,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
         ],
         router: router,
         cache: cache,
-        cleanupAuditFileReader: headlessCleanupAuditFileReader
+        projectFileReader: headlessCleanupAuditFileReader
     )
 
     #expect(result.isError!)
@@ -603,7 +603,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
         ],
         router: router,
         cache: cache,
-        cleanupAuditFileReader: headlessCleanupAuditFileReader
+        projectFileReader: headlessCleanupAuditFileReader
     )
 
     #expect(result.isError!)
@@ -644,7 +644,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
         ],
         router: router,
         cache: cache,
-        cleanupAuditFileReader: headlessCleanupAuditFileReader
+        projectFileReader: headlessCleanupAuditFileReader
     )
 
     #expect(try #require(result.isError))
@@ -673,7 +673,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
         ],
         router: router,
         cache: cache,
-        cleanupAuditFileReader: headlessCleanupAuditFileReader
+        projectFileReader: headlessCleanupAuditFileReader
     )
 
     #expect(try #require(result.isError))
@@ -698,7 +698,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
         ],
         router: router,
         cache: cache,
-        cleanupAuditFileReader: headlessCleanupAuditFileReader
+        projectFileReader: headlessCleanupAuditFileReader
     )
 
     #expect(try #require(result.isError))
@@ -725,7 +725,7 @@ func scalarRenamePreservesPrintableAndJoinerNameBytes(name: String) async throws
         ],
         router: router,
         cache: cache,
-        cleanupAuditFileReader: headlessCleanupAuditFileReader
+        projectFileReader: headlessCleanupAuditFileReader
     )
 
     #expect(result.isError!)

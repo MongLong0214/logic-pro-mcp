@@ -146,199 +146,124 @@ extension AccessibilityChannel {
         return encodeResult(["tempo": tempo])
     }
 
+    /// A control bar control by the name its operation uses: how it is found, what the receipt calls
+    /// it (an API contract since #255), and the state asked for. Nil asks for the other state.
+    private static func controlBarControl(
+        _ name: String
+    ) -> (labels: AXLocalePolicy.LabelSet, reportAs: String, desired: Bool?)? {
+        switch name {
+        case AXLocalePolicy.cycleRangeLabel.canonical: return (AXLocalePolicy.transportCycleControl, name, nil)
+        case "Metronome": return (AXLocalePolicy.transportMetronomeControl, name, nil)
+        case "CountIn":
+            return (AXLocalePolicy.transportCountInControl, AXLocalePolicy.transportCountInControl.canonical, nil)
+        case "AutoPunch":
+            return (AXLocalePolicy.transportAutopunchControl, AXLocalePolicy.transportAutopunchControl.canonical, nil)
+        case "Play": return (AXLocalePolicy.transportPlayControl, name, true)
+        case AXLocalePolicy.transportRecordControl.canonical:
+            return (AXLocalePolicy.transportRecordControl, name, true)
+        default: return nil
+        }
+    }
+
     static func defaultToggleTransportButton(
         named name: String,
-        runtime: AXLogicProElements.Runtime = .production,
-        mouseRuntime: AXMouseHelper.Runtime = .production
+        runtime: AXLogicProElements.Runtime = .production
     ) -> ChannelResult {
-        // #1677 review (CB-05): a refused Control Bar lookup presses nothing, on any route.
-        if case .refused(let reason) = AXLogicProElements.controlBarResolution(runtime: runtime) {
-            return controlBarRefusal(operation: "transport.toggle:\(name)", reason: reason)
+        let controlBar: AXUIElement
+        switch AXLogicProElements.controlBarResolution(runtime: runtime) {
+        case .refused(let reason): return controlBarRefusal(operation: "transport.toggle:\(name)", reason: reason)
+        case .absent: return controlNotProved(name, "Logic's control bar was not found.", in: nil, runtime: runtime)
+        case .found(let element): controlBar = element
         }
-        // Try the Logic Pro 12 control-bar checkbox first (Korean + English UI).
-        // Falls back to legacy toolbar button search.
-        // One LabelSet per control, not one Korean string and one English one. The table was
-        // `(korean:, english:)` until 2026-09-16, which is why `transport.stop` worked in exactly
-        // two languages: on a German Logic it looked for `재생` and `Play` against a checkbox
-        // titled `Wiedergabe`, found neither, and fell through to the legacy button search.
-        // Three things, not two, and conflating any pair of them is a bug this file has had:
-        //   the KEY      the operation's own parameter (`CountIn`, no space)
-        //   `labels`     how the control is FOUND, in every language Logic ships
-        //   `reportAs`   what the receipt calls it — an API contract since #255 (`Count In`)
-        // The old table carried `(korean:, english:)`, where `english` silently did the last two
-        // at once. Splitting matching out left reporting on the map key, which is spelled
-        // differently, and `issue255CountInMatchesLogic123ControlBarTitle` caught it.
-        let controlBarMapping: [String: (labels: AXLocalePolicy.LabelSet,
-                                         reportAs: String, desired: Bool?)] = [
-            AXLocalePolicy.cycleRangeLabel.canonical:      (AXLocalePolicy.transportCycleControl,     AXLocalePolicy.cycleRangeLabel.canonical,     nil),
-            "Metronome":  (AXLocalePolicy.transportMetronomeControl, "Metronome", nil),
-            "CountIn":    (AXLocalePolicy.transportCountInControl,   AXLocalePolicy.transportCountInControl.canonical,  nil),
-            "Play":       (AXLocalePolicy.transportPlayControl,      "Play",      true),
-            "Stop":       (AXLocalePolicy.transportPlayControl,      "Play",      false),
-            AXLocalePolicy.transportRecordControl.canonical:     (AXLocalePolicy.transportRecordControl,    AXLocalePolicy.transportRecordControl.canonical,    true),
-        ]
-        // Stop semantics: clear Record too (else recording continues even after Play=false).
-        // Avoids regression where stop() during recording leaves track in armed-record loop.
-        var stopRecordPreAction = TransportPreActionReceipt.none
+        let checkboxes = AXLogicProElements.controlBarCheckboxes(in: controlBar, runtime: runtime)
+        func read(_ labels: AXLocalePolicy.LabelSet, among boxes: [AXUIElement]) -> Bool? {
+            AXLogicProElements.readControlBarCheckboxValue(among: boxes, matching: labels, runtime: runtime)
+        }
+
+        let press: Press.Outcome?
+        let reportAs: String
         if name == "Stop" {
-            let result = AccessibilityChannel.setControlBarCheckboxValue(
-                labels: AXLocalePolicy.transportRecordControl,
-                reportAs: AXLocalePolicy.transportRecordControl.canonical,
-                desired: false,
-                runtime: runtime,
-                mouseRuntime: mouseRuntime
-            )
-            stopRecordPreAction = transportPreActionReceipt(result)
-        }
-        // #1621: Logic 13's Play checkbox is not a toggle that stops. Pressed while playing it
-        // restarts playback from the start position and Play stays on (measured 2026-11-28, ko:
-        // the playhead went from bar 15 to bar 12 and kept moving, AXValue stayed 1). The Stop
-        // button is a separate AXButton, so Stop presses that one when it is there and Play is on.
-        if name == "Stop",
-           let result = AccessibilityChannel.pressControlBarStopButton(
-               stopRecordPreAction: stopRecordPreAction, runtime: runtime
-           ) {
-            return result
-        }
-        if name == "AutoPunch" {
-            return AccessibilityChannel.defaultToggleAutopunch(
-                runtime: runtime,
-                mouseRuntime: mouseRuntime
-            )
-        }
-        if let mapping = controlBarMapping[name] {
-            if let desired = mapping.desired {
-                // Conditional toggle: only click if current != desired
-                if let result = AccessibilityChannel.setControlBarCheckboxValue(
-                    labels: mapping.labels,
-                    reportAs: mapping.reportAs,
-                    desired: desired,
-                    runtime: runtime,
-                    mouseRuntime: mouseRuntime
-                ) {
-                    return result
+            // #1621: Play pressed while playing restarts playback on Logic 13. The Stop button is a
+            // button of its own, and on a stopped transport it moves the playhead to the start.
+            guard case .found(let stop) = AXLogicProElements.lookupControlBarStopButton(in: controlBar, runtime: runtime) else {
+                return controlNotProved(name, "The Stop button could not be resolved.", in: controlBar, runtime: runtime)
+            }
+            reportAs = name
+            press = Press.reach(stop, to: false, runtime: runtime.ax) {
+                guard let playing = read(AXLocalePolicy.transportPlayControl, among: checkboxes),
+                      let recording = read(AXLocalePolicy.transportRecordControl, among: checkboxes) else { return nil }
+                return playing || recording
+            }
+        } else {
+            guard let control = controlBarControl(name) else {
+                return .notSent("Unsupported transport control: \(name)")
+            }
+            // Autopunch: the bar's direct mode control, never the nested Customize Control Bar option.
+            let found = name == "AutoPunch"
+                ? observedAutopunchControl(in: controlBar, runtime: runtime).map { [$0.element] } ?? []
+                : checkboxes.filter {
+                    AXLocalePolicy.elementMatches($0, control.labels, mode: .exactStrict, runtime: runtime.ax)
                 }
-            } else {
-                // Unconditional toggle
-                if let result = AccessibilityChannel.clickControlBarCheckbox(
-                    labels: mapping.labels,
-                    reportAs: mapping.reportAs,
-                    runtime: runtime,
-                    mouseRuntime: mouseRuntime
-                ) {
-                    return result
-                }
+            guard found.count == 1 else {
+                return controlNotProved(
+                    name, "\(found.count) readable check boxes carry this name.", in: controlBar, runtime: runtime)
             }
+            reportAs = control.reportAs
+            press = Press.reach(found[0], to: control.desired, runtime: runtime.ax) { read(control.labels, among: found) }
         }
-        // Legacy fallback: search by role=Button with title/description.
-        guard let button = AXLogicProElements.findTransportButton(named: name, runtime: runtime) else {
-            var extras = transportLookupDiagnostics(named: name, runtime: runtime)
-            extras["button"] = name
-            extras["write_attempted"] = stopRecordPreAction.writeAttempted
-            extras["safe_to_retry"] = false
-            extras["automatic_transport_lookup_exhausted"] = true
-            extras["terminal"] = true
-            extras["terminal_scope"] = "mcp_request_only"
-            extras["human_intervention_required"] = false
-            extras["human_intervention_requests"] = 0
-            extras["human_dependent_transitions"] = 0
-            if stopRecordPreAction.writeAttempted {
-                extras["fallback_unsafe"] = true
-                extras["record_clear_outcome"] = stopRecordPreAction.applied
-                    ? "applied"
-                    : "unconfirmed_after_write"
-            }
-            if stopRecordPreAction.applied {
-                extras["record_clear_applied"] = true
-            }
-            let effect = stopRecordPreAction.writeAttempted
-                ? "after the Record clear was attempted; fallback is unsafe"
-                : "without a write"
-            return .error(HonestContract.encodeStateC(
-                error: .elementNotFound,
-                hint: "transport button '\(name)' not located after automatic transport lookup; operation terminated \(effect)",
-                extras: extras
-            ))
+
+        guard let press else {
+            return controlNotProved(name, "Its state could not be read before the press.", in: controlBar, runtime: runtime)
         }
-        guard AXHelpers.performAction(button, kAXPressAction, runtime: runtime.ax) else {
-            var extras: [String: Any] = [
+        var extras: [String: Any] = [
+            "button": reportAs,
+            "control": reportAs,
+            "previous": press.before,
+            "requested": press.target,
+            "observed": press.after as Any? ?? NSNull(),
+            "action": press.pressed ? "axpress" : "no-op",
+            "write_attempted": press.pressed,
+        ]
+        if let refusal = press.refusal { extras["ax_status"] = refusal }
+        guard !press.reached else { return .success(HonestContract.encodeStateA(extras: extras)) }
+        extras.merge([
+            "safe_to_retry": false,
+            "terminal": true,
+            "terminal_scope": "mcp_request_only",
+            "automatic_read_attempts_exhausted": true,
+            "human_intervention_required": false,
+            "human_intervention_requests": 0,
+            "human_dependent_transitions": 0,
+        ]) { _, new in new }
+        return .error(HonestContract.encodeStateC(
+            error: .readbackMismatch,
+            hint: "The control bar control '\(reportAs)' was pressed once and did not read as \(press.target). "
+                + "The press may have landed late; this MCP request terminated without another press.",
+            extras: extras
+        ))
+    }
+
+    private static func controlNotProved(
+        _ name: String, _ reason: String, in controlBar: AXUIElement?, runtime: AXLogicProElements.Runtime
+    ) -> ChannelResult {
+        .notSent(HonestContract.encodeStateC(
+            error: .elementNotFound,
+            hint: "The control bar control '\(name)' could not be proved: \(reason) Nothing was pressed.",
+            extras: [
                 "button": name,
-                "action": "axpress",
-                "write_attempted": true,
+                "control_bar_present": controlBar != nil,
+                "control_bar_checkboxes": controlBar.map {
+                    transportLandmarkLabels(root: $0, role: kAXCheckBoxRole, runtime: runtime)
+                } ?? [],
+                "write_attempted": false,
                 "safe_to_retry": false,
-                "fallback_unsafe": true,
                 "terminal": true,
                 "terminal_scope": "mcp_request_only",
                 "human_intervention_required": false,
                 "human_intervention_requests": 0,
                 "human_dependent_transitions": 0,
             ]
-            if stopRecordPreAction.writeAttempted {
-                extras["record_clear_outcome"] = stopRecordPreAction.applied
-                    ? "applied"
-                    : "unconfirmed_after_write"
-            }
-            if stopRecordPreAction.applied {
-                extras["record_clear_applied"] = true
-            }
-            return .error(HonestContract.encodeStateC(
-                error: .axWriteFailed,
-                hint: "AXPress was attempted on transport button '\(name)', but its return value does not prove whether the action landed. Automatic handling terminated without another write.",
-                extras: extras
-            ))
-        }
-        return .success(HonestContract.encodeStateB(
-            reason: .readbackUnavailable,
-            extras: ["button": name, "via": "legacy-axpress"]
         ))
-    }
-
-    fileprivate struct TransportPreActionReceipt {
-        let writeAttempted: Bool
-        let applied: Bool
-
-        static let none = TransportPreActionReceipt(writeAttempted: false, applied: false)
-    }
-
-    private static func transportPreActionReceipt(_ result: ChannelResult?) -> TransportPreActionReceipt {
-        guard let result,
-              let data = result.message.data(using: .utf8),
-              let raw = try? JSONSerialization.jsonObject(with: data),
-              let object = raw as? [String: Any] else {
-            return .none
-        }
-        if object["action"] as? String == "no-op" {
-            return .none
-        }
-        if object["write_attempted"] as? Bool == true {
-            return TransportPreActionReceipt(writeAttempted: true, applied: false)
-        }
-        if result.isSuccess, object["action"] as? String != nil {
-            return TransportPreActionReceipt(writeAttempted: true, applied: true)
-        }
-        return .none
-    }
-
-    private static func transportLookupDiagnostics(
-        named name: String,
-        runtime: AXLogicProElements.Runtime
-    ) -> [String: Any] {
-        let mainWindow = AXLogicProElements.mainWindow(runtime: runtime)
-        let windowTitle = mainWindow.flatMap { AXHelpers.getTitle($0, runtime: runtime.ax) } ?? ""
-        let controlBar = AXLogicProElements.getControlBar(runtime: runtime)
-        let transportBar = AXLogicProElements.getTransportBar(runtime: runtime)
-        return [
-            "requested_button": name,
-            "window_title": windowTitle,
-            "control_bar_present": controlBar != nil,
-            "transport_bar_present": transportBar != nil,
-            "control_bar_checkboxes": controlBar.map {
-                transportLandmarkLabels(root: $0, role: kAXCheckBoxRole, runtime: runtime)
-            } ?? [],
-            "transport_buttons": transportBar.map {
-                transportLandmarkLabels(root: $0, role: kAXButtonRole, runtime: runtime)
-            } ?? []
-        ]
     }
 
     private static func transportLandmarkLabels(
@@ -1046,63 +971,6 @@ extension AccessibilityChannel {
     /// fallback: in Logic 12.3 its AX value is a relative increment rather than
     /// an absolute musical bar number.
     /// Accepts `{"bar": Int}` or `{"position": "B.B.S.S"}`.
-    /// #109: set the arrange horizontal zoom to `level` (1...10) by writing the
-    /// Horizontal-Zoom AXSlider (range 0...1, level 1 = fully out, 10 = fully
-    /// in) and reading it back. Returns verified State A on a confirmed write,
-    /// State B if the read-back can't confirm it. If the slider can't be found,
-    /// returns a plain (non-terminal) error so the router falls back to the
-    /// key-command channel.
-    static func defaultSetZoomLevel(
-        params: [String: String],
-        runtime: AXLogicProElements.Runtime = .production
-    ) -> ChannelResult {
-        let axis = params["axis"] ?? "horizontal"
-        guard axis == "horizontal" || axis == "vertical" else {
-            return .error(HonestContract.encodeStateC(error: .invalidParams,
-                hint: "set_zoom axis must be horizontal or vertical"))
-        }
-        if axis == "vertical" {
-            return defaultSetVerticalZoomLevel(params: params, runtime: runtime)
-        }
-        // Malformed input fails closed as terminal State C: a bad level must NOT
-        // fall through to the key-command channel (which doesn't validate and
-        // would fire a generic zoom). Mirrors gotoPositionViaBarSlider's guard.
-        guard let levelStr = params["level"], let level = Int(levelStr), (1...10).contains(level) else {
-            return .error(HonestContract.encodeStateC(
-                error: .invalidParams,
-                hint: "nav.set_zoom_level requires 'level' (Int 1..10)",
-                extras: ["operation": "nav.set_zoom"]
-            ))
-        }
-        // Slider absent is NOT terminal: plain error lets the router fall back to
-        // the key-command / CGEvent channels.
-        guard let slider = AXLogicProElements.findHorizontalZoomSlider(runtime: runtime) else {
-            return .error("Horizontal Zoom slider not found — falling back to key command")
-        }
-        let target = Double(level - 1) / 9.0
-        let before = AXValueExtractors.extractSliderValue(slider, runtime: runtime.ax)
-        _ = AXValueExtractors.setSliderValue(slider, target, runtime: runtime.ax)
-        usleep(120_000)
-        let after = AXValueExtractors.extractSliderValue(slider, runtime: runtime.ax)
-        let extras: [String: Any] = [
-            "operation": "nav.set_zoom",
-            "axis": "horizontal",
-            "level": level,
-            "requested": target,
-            "observed_before": before ?? NSNull(),
-            "observed": after ?? NSNull(),
-            "observed_after": after ?? NSNull(),
-            "verify_source": "ax_zoom_slider",
-        ]
-        if let after, abs(after - target) < 0.02 {
-            return .success(HonestContract.encodeStateA(extras: extras))
-        }
-        return .success(HonestContract.encodeStateB(
-            reason: after == nil ? .readbackUnavailable : .readbackMismatch,
-            extras: extras
-        ))
-    }
-
     /// #440 D: the same precondition the CGEvent channel applies. Measured on the release artifact,
     /// driving this from the background lands on the wrong bar — requested 1.1.1.1, observed 3.3.1.1
     /// and 2.3.1.1 on two runs, against 2/2 exact hits with Logic frontmost — so the playhead moves
@@ -1130,7 +998,7 @@ extension AccessibilityChannel {
             requestedPosition = "\(b).1.1.1"
         } else if let pos = params["position"] {
             if pos.contains(":") {
-                return .error("AX gotoPosition cannot handle timecode (use MCU mmc_locate)")
+                return .notSent("AX gotoPosition cannot handle timecode (use MCU mmc_locate)")
             }
             let parts = pos.split(separator: ".", omittingEmptySubsequences: false)
             guard parts.count == 4,
@@ -1169,7 +1037,7 @@ extension AccessibilityChannel {
         let preparation = observedPreparation.preparation
         baseExtras.merge(observedPreparation.diagnosticExtras) { _, new in new }
         guard preparation.isReady else {
-            return .error(HonestContract.encodeStateC(
+            return .notSent(HonestContract.encodeStateC(
                 error: .axWriteFailed,
                 hint: "goto_position terminated because automatic Logic keyboard ownership preparation "
                     + "failed; preparation may have attempted to activate Logic, but no dialog or position "
@@ -1405,9 +1273,9 @@ extension AccessibilityChannel {
 
         // Logic Pro 12.3 exposes the `bar` control as a relative increment, not an absolute musical
         // bar number. This route neither resolved nor wrote a position slider, so do not label this
-        // failure as a slider write. A non-terminal State C lets independently position-capable
+        // failure as a slider write. Nothing was submitted, which lets independently position-capable
         // later channels run.
-        return .error(HonestContract.encodeStateC(
+        return .notSent(HonestContract.encodeStateC(
             error: .notSupported,
             hint: "The Go To Position dialog did not submit a position, and no alternative position route was taken.",
             extras: dialogRouteExtras.merging([
@@ -3025,7 +2893,7 @@ extension AccessibilityChannel {
                 }
                 return .failed(classification, scriptResult: output)
             }
-        case .error:
+        case .error, .notSent:
             // Do this even when PID discovery fails. The durable checkpoint records whether the
             // child may have crossed a UI boundary, and a failed reconciliation is never evidence
             // that a dead child left no modal/menu behind.
@@ -3424,477 +3292,4 @@ extension AccessibilityChannel {
         else { return nil }
         return (controls[0], value)
     }
-
-    static func defaultToggleAutopunch(
-        runtime: AXLogicProElements.Runtime = .production,
-        mouseRuntime: AXMouseHelper.Runtime = .production
-    ) -> ChannelResult {
-        let controlBar = AXLogicProElements.getControlBar(runtime: runtime)
-        guard let controlBar, let control = observedAutopunchControl(in: controlBar, runtime: runtime) else {
-            return .error(HonestContract.encodeStateC(
-                error: .elementNotFound,
-                hint: "Autopunch toggle terminated because a unique readable mode checkbox was not "
-                    + "found directly in Logic Pro's Control Bar.",
-                extras: [
-                    "button": AXLocalePolicy.transportAutopunchControl.canonical,
-                    "operation": "transport.toggle_autopunch",
-                    "control_bar_present": controlBar != nil,
-                    "control_bar_checkboxes": controlBar.map {
-                        transportLandmarkLabels(root: $0, role: kAXCheckBoxRole, runtime: runtime)
-                    } ?? [],
-                    "write_attempted": false,
-                    "safe_to_retry": false,
-                    "terminal": true,
-                    "terminal_scope": "mcp_request_only",
-                    "human_intervention_required": false,
-                    "human_intervention_requests": 0,
-                    "human_dependent_transitions": 0,
-                ]
-            ))
-        }
-
-        let button = control.element
-        let before = control.value
-        let pressed = AXHelpers.performAction(button, kAXPressAction, runtime: runtime.ax)
-        guard pressed else {
-            return .error(HonestContract.encodeStateC(
-                error: .axWriteFailed,
-                hint: "AXPress failed on Control Bar Autopunch",
-                extras: [
-                    "button": AXLocalePolicy.transportAutopunchControl.canonical,
-                    "operation": "transport.toggle_autopunch",
-                    "action": "axpress",
-                    "safe_to_retry": true
-                ]
-            ))
-        }
-
-        var after: Bool?
-        for _ in 0..<12 {
-            usleep(50_000)
-            guard let observed = observedAutopunchControl(in: controlBar, runtime: runtime),
-                  CFEqual(observed.element, button) else { after = nil; break }
-            after = observed.value
-            if observed.value != before { break }
-        }
-
-        var extras: [String: Any] = [
-            "button": AXLocalePolicy.transportAutopunchControl.canonical,
-            "control": AXLocalePolicy.transportAutopunchControl.canonical,
-            "operation": "transport.toggle_autopunch",
-            "action": "axpress",
-            "previous": before,
-            "observed": after as Any? ?? NSNull()
-        ]
-
-        guard let after else {
-            return .success(HonestContract.encodeStateB(
-                reason: .readbackUnavailable,
-                extras: extras
-            ))
-        }
-
-        let requested = !before
-        extras["requested"] = requested
-        if after == requested {
-            return .success(HonestContract.encodeStateA(extras: extras))
-        }
-        return .success(HonestContract.encodeStateB(
-            reason: .readbackMismatch,
-            extras: extras
-        ))
-    }
-
-    /// Click a control-bar checkbox named by a LabelSet, toggling its value.
-    /// Returns nil if the checkbox couldn't be located — callers may fall back.
-    private static func clickControlBarCheckbox(
-        labels: AXLocalePolicy.LabelSet,
-        reportAs: String,
-        runtime: AXLogicProElements.Runtime = .production,
-        mouseRuntime: AXMouseHelper.Runtime = .production
-    ) -> ChannelResult? {
-        guard let cb = AXLogicProElements.findControlBarCheckbox(
-            named: labels, runtime: runtime
-        ) else {
-            return nil
-        }
-        let before = controlBarCheckboxValue(cb, runtime: runtime)
-        var attempts: [String] = []
-
-        for strategy in controlBarClickStrategies(
-            element: cb,
-            runtime: runtime,
-            mouseRuntime: mouseRuntime
-        ) {
-            guard strategy.action() else {
-                attempts.append("\(strategy.name):failed")
-                continue
-            }
-            attempts.append(strategy.name)
-            if let before {
-                if let after = waitForControlBarCheckboxValue(
-                    cb,
-                    runtime: runtime,
-                    matching: { $0 != before }
-                ) {
-                    return .success(HonestContract.encodeStateA(
-                        extras: [
-                            "button": reportAs,
-                            "control": reportAs,
-                            "observed": after,
-                            "previous": before,
-                            "action": strategy.name,
-                            "attempts": attempts
-                        ]
-                    ))
-                }
-                // #1042: the press was delivered and the value did not read as changed. A toggle
-                // has no target value, so a press that landed with its readback lagging and a
-                // second press -- the next strategy here, or the next channel's key command --
-                // turn the control back. Stop at the first delivered press and forbid fallback,
-                // as #1045 did for pause.
-                let observed = controlBarCheckboxValue(cb, runtime: runtime)
-                return .error(HonestContract.encodeStateC(
-                    error: .readbackMismatch,
-                    hint: "control-bar checkbox '\(labels.canonical)' did not read as changed after \(strategy.name). "
-                        + "The press was delivered and may have landed with readback lag; this MCP request "
-                        + "terminated after the bounded readback without another press.",
-                    extras: [
-                        "button": reportAs,
-                        "control": reportAs,
-                        "previous": before,
-                        "observed": observed as Any? ?? NSNull(),
-                        "action": strategy.name,
-                        "attempts": attempts,
-                        "write_attempted": true,
-                        "safe_to_retry": false,
-                        "fallback_unsafe": true,
-                        "terminal": true,
-                        "terminal_scope": "mcp_request_only",
-                        "automatic_read_attempts_exhausted": true,
-                        "human_intervention_required": false,
-                        "human_intervention_requests": 0,
-                        "human_dependent_transitions": 0
-                    ]
-                ))
-            } else {
-                return .success(HonestContract.encodeStateB(
-                    reason: .readbackUnavailable,
-                    extras: [
-                        "button": reportAs,
-                        "control": reportAs,
-                        "action": strategy.name,
-                        "attempts": attempts
-                    ]
-                ))
-            }
-        }
-
-        if let before {
-            return .error(HonestContract.encodeStateC(
-                error: .readbackMismatch,
-                // Reached only when every strategy's action reported failure (#1042 returns above
-                // on the first delivered one).
-                hint: "control-bar checkbox '\(labels.canonical)' did not change; AXPress and AXConfirm both reported failure",
-                extras: [
-                    "button": reportAs,
-                    "control": reportAs,
-                    "observed": before,
-                    "attempts": attempts,
-                    "safe_to_retry": true
-                ]
-            ))
-        }
-        return .error(HonestContract.encodeStateC(
-            error: .axWriteFailed,
-            hint: "control-bar checkbox '\(labels.canonical)' had no readable value and no click strategy succeeded",
-            extras: [
-                "button": reportAs,
-                "control": reportAs,
-                "attempts": attempts,
-                "safe_to_retry": true
-            ]
-        ))
-    }
-
-    /// `transport.stop` on a control bar that has a Stop button: press it while Play is on, and
-    /// confirm by Play reading off.
-    ///
-    /// Nil leaves the old path in charge, and the old path is right in each of these: the lookup
-    /// found no Stop button under the identifier (an older Logic; an unreadable or ambiguous lookup
-    /// refuses instead, since the old path presses Play), Play unlocatable or unreadable (it refuses honestly), and Play
-    /// already off (it answers with no write). The last one matters here, because the Stop button
-    /// pressed on a stopped transport is Go to Beginning and moves the playhead.
-    fileprivate static func pressControlBarStopButton(
-        stopRecordPreAction: TransportPreActionReceipt,
-        runtime: AXLogicProElements.Runtime
-    ) -> ChannelResult? {
-        guard let controlBar = AXLogicProElements.getControlBar(runtime: runtime),
-              let play = AXLogicProElements.findControlBarCheckbox(
-                  among: AXLogicProElements.controlBarCheckboxes(in: controlBar, runtime: runtime),
-                  matching: AXLocalePolicy.transportPlayControl, runtime: runtime),
-              controlBarCheckboxValue(play, runtime: runtime) == true else {
-            return nil
-        }
-        let stopButton: AXUIElement
-        switch AXLogicProElements.lookupControlBarStopButton(in: controlBar, runtime: runtime) {
-        case .absent:
-            return nil
-        case .found(let element):
-            stopButton = element
-        case .unreadableOrAmbiguous(let why):
-            var refused: [String: Any] = [
-                "button": "Stop",
-                "control": "Stop",
-                "reason": "stop_button_unresolved",
-                "write_attempted": false,
-                "safe_to_retry": true,
-                "terminal": true,
-                "terminal_scope": "mcp_request_only",
-                "human_intervention_required": false,
-                "human_intervention_requests": 0,
-                "human_dependent_transitions": 0,
-            ]
-            if stopRecordPreAction.writeAttempted {
-                refused["record_clear_outcome"] = stopRecordPreAction.applied ? "applied" : "unconfirmed_after_write"
-            }
-            return .error(HonestContract.encodeStateC(
-                error: .readbackUnavailable,
-                hint: "Play is on, but the control bar Stop button could not be resolved (\(why)). Pressing the Play checkbox instead would restart playback on Logic 13, so nothing was pressed. This MCP request terminated.",
-                extras: refused
-            ))
-        }
-        var extras: [String: Any] = [
-            "button": "Stop",
-            "control": "Stop",
-            "requested": false,
-            "action": "axpress",
-            "attempts": ["axpress"],
-        ]
-        if stopRecordPreAction.writeAttempted {
-            extras["record_clear_outcome"] = stopRecordPreAction.applied ? "applied" : "unconfirmed_after_write"
-        }
-        if stopRecordPreAction.applied {
-            extras["record_clear_applied"] = true
-        }
-        guard AXHelpers.performAction(stopButton, kAXPressAction, runtime: runtime.ax) else {
-            var failed = extras
-            failed["attempts"] = ["axpress:failed"]
-            failed["write_attempted"] = true
-            failed["safe_to_retry"] = false
-            failed["fallback_unsafe"] = true
-            failed["terminal"] = true
-            failed["terminal_scope"] = "mcp_request_only"
-            failed["human_intervention_required"] = false
-            failed["human_intervention_requests"] = 0
-            failed["human_dependent_transitions"] = 0
-            return .error(HonestContract.encodeStateC(
-                error: .axWriteFailed,
-                hint: "AXPress was attempted on the control bar Stop button, but its return value does not prove whether the action landed. Automatic handling terminated without another write.",
-                extras: failed
-            ))
-        }
-        if let observed = waitForControlBarCheckboxValue(play, runtime: runtime, matching: { $0 == false }) {
-            extras["observed"] = observed
-            return .success(HonestContract.encodeStateA(extras: extras))
-        }
-        extras["observed"] = controlBarCheckboxValue(play, runtime: runtime) as Any? ?? NSNull()
-        extras["write_attempted"] = true
-        extras["safe_to_retry"] = false
-        extras["fallback_unsafe"] = true
-        extras["terminal"] = true
-        extras["terminal_scope"] = "mcp_request_only"
-        extras["automatic_read_attempts_exhausted"] = true
-        extras["human_intervention_required"] = false
-        extras["human_intervention_requests"] = 0
-        extras["human_dependent_transitions"] = 0
-        return .error(HonestContract.encodeStateC(
-            error: .readbackMismatch,
-            hint: "The control bar Stop button was pressed, but the Play checkbox did not read off after the bounded readback. This MCP request terminated without another press.",
-            extras: extras
-        ))
-    }
-
-    /// Ensure a control-bar checkbox matches `desired` state. Reads current
-    /// value and clicks only if it differs. Returns nil if the checkbox
-    /// cannot be located (caller may fall back).
-    private static func setControlBarCheckboxValue(
-        labels: AXLocalePolicy.LabelSet,
-        reportAs: String,
-        desired: Bool,
-        runtime: AXLogicProElements.Runtime = .production,
-        mouseRuntime: AXMouseHelper.Runtime = .production
-    ) -> ChannelResult? {
-        // The receipt's token is NOT the LabelSet's canonical. A canonical is written for
-        // MATCHING -- `transportPlayControl` carries `"play"` because the control is read by
-        // containment -- and the receipt's `button` is an API contract that has said `"Play"`
-        // since #255. Folding the two broke that contract, and
-        // `japaneseCreatorStudioPlayUsesExactLocalizedCheckboxAndReadback` caught it: the
-        // operation's own name is the stable token, in every language, and the labels are how the
-        // control is found.
-        let english = reportAs
-        guard let cb = AXLogicProElements.findControlBarCheckbox(
-            named: labels, runtime: runtime
-        ) else {
-            return nil
-        }
-        guard let current = controlBarCheckboxValue(cb, runtime: runtime) else {
-            return .error(HonestContract.encodeStateC(
-                error: .axWriteFailed,
-                hint: "control-bar checkbox '\(english)' current value is unreadable; refusing unsafe toggle-click for desired=\(desired)",
-                extras: [
-                    "button": english,
-                    "control": english,
-                    "requested": desired,
-                    "safe_to_retry": true
-                ]
-            ))
-        }
-        let baseExtras: [String: Any] = [
-            "button": english,
-            "control": english,
-            "requested": desired
-        ]
-        if current == desired {
-            return .success(HonestContract.encodeStateA(
-                extras: baseExtras.merging([
-                    "observed": desired,
-                    "action": "no-op"
-                ]) { _, new in new }
-            ))
-        }
-
-        var attempts: [String] = []
-        for strategy in controlBarClickStrategies(
-            element: cb,
-            runtime: runtime,
-            mouseRuntime: mouseRuntime
-        ) {
-            guard strategy.action() else {
-                attempts.append("\(strategy.name):failed")
-                continue
-            }
-            attempts.append(strategy.name)
-            if let observed = waitForControlBarCheckboxValue(
-                cb,
-                runtime: runtime,
-                matching: { $0 == desired }
-            ) {
-                return .success(HonestContract.encodeStateA(
-                    extras: baseExtras.merging([
-                        "observed": observed,
-                        "action": strategy.name,
-                        "attempts": attempts
-                    ]) { _, new in new }
-                ))
-            }
-            // A delivered press may have changed this toggle before AX reports its new value.
-            // AXConfirm or a later channel could turn Play/Record back again. Only an action
-            // that reported no delivery may advance to the next strategy.
-            let observed = controlBarCheckboxValue(cb, runtime: runtime)
-            return .error(HonestContract.encodeStateC(
-                error: .readbackMismatch,
-                hint: "control-bar checkbox '\(english)' did not read as desired=\(desired) after \(strategy.name). "
-                    + "The press was delivered and may have landed with readback lag; this MCP request "
-                    + "terminated after the bounded readback without another press.",
-                extras: baseExtras.merging([
-                    "observed": observed as Any? ?? NSNull(),
-                    "action": strategy.name,
-                    "attempts": attempts,
-                    "write_attempted": true,
-                    "safe_to_retry": false,
-                    "fallback_unsafe": true,
-                    "terminal": true,
-                    "terminal_scope": "mcp_request_only",
-                    "automatic_read_attempts_exhausted": true,
-                    "human_intervention_required": false,
-                    "human_intervention_requests": 0,
-                    "human_dependent_transitions": 0
-                ]) { _, new in new }
-            ))
-        }
-
-        let observed = controlBarCheckboxValue(cb, runtime: runtime) as Any
-        return .error(HonestContract.encodeStateC(
-            error: .readbackMismatch,
-            hint: "control-bar checkbox '\(english)' did not reach desired=\(desired) after AXPress / AXConfirm attempts",
-            extras: baseExtras.merging([
-                "observed": observed,
-                "attempts": attempts,
-                "safe_to_retry": true
-            ]) { _, new in new }
-        ))
-    }
-
-    private struct ControlBarClickStrategy {
-        let name: String
-        let action: () -> Bool
-    }
-
-    private static func controlBarClickStrategies(
-        element: AXUIElement,
-        runtime: AXLogicProElements.Runtime,
-        mouseRuntime: AXMouseHelper.Runtime
-    ) -> [ControlBarClickStrategy] {
-        // ADR-001 coordinate ban: the control-bar checkboxes are actuated by
-        // AXPress/AXConfirm only. The former mouse-click (element-derived HID
-        // click) rung is removed — Cycle/Metronome retain keycmd (C/K) channel
-        // fallbacks and Count-In routes native AXPress-first (#255), so the
-        // non-coordinate paths preserve full function. `mouseRuntime` is left in
-        // the signature (still threaded by the test doubles) but is no longer
-        // read here; a clear-win control-bar toggle must never post a mouse event.
-        _ = mouseRuntime
-        return [
-            ControlBarClickStrategy(name: "axpress", action: {
-                AXHelpers.performAction(element, kAXPressAction, runtime: runtime.ax)
-            }),
-            ControlBarClickStrategy(name: "axconfirm", action: {
-                AXHelpers.performAction(element, kAXConfirmAction, runtime: runtime.ax)
-            }),
-        ]
-    }
-
-    private static func controlBarCheckboxValue(
-        _ element: AXUIElement,
-        runtime: AXLogicProElements.Runtime
-    ) -> Bool? {
-        guard let raw = AXHelpers.getValue(element, runtime: runtime.ax) else { return nil }
-        if let n = raw as? NSNumber {
-            switch n.doubleValue {
-            case 0: return false
-            case 1: return true
-            default: return nil
-            }
-        }
-        if let b = raw as? Bool { return b }
-        if let i = raw as? Int {
-            switch i {
-            case 0: return false
-            case 1: return true
-            default: return nil
-            }
-        }
-        if let s = raw as? String {
-            let normalized = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if ["1", "true", "yes", "on"].contains(normalized) { return true }
-            if ["0", "false", "no", "off"].contains(normalized) { return false }
-        }
-        return nil
-    }
-
-    private static func waitForControlBarCheckboxValue(
-        _ element: AXUIElement,
-        runtime: AXLogicProElements.Runtime,
-        matching predicate: (Bool) -> Bool
-    ) -> Bool? {
-        for _ in 0..<12 {
-            usleep(50_000)
-            if let value = controlBarCheckboxValue(element, runtime: runtime),
-               predicate(value) {
-                return value
-            }
-        }
-        return nil
-    }
-
 }

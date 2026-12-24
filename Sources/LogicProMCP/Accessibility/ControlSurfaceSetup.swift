@@ -359,9 +359,13 @@ enum ControlSurfaceSetup {
             AXHelpers.getRole(item, runtime: runtime.ax) == role
                 && labels.matches(AXHelpers.getTitle(item, runtime: runtime.ax))
         }
-        let apps = AXHelpers.getChildren(bar, runtime: runtime.ax).filter {
+        // The application menu carries the app's own name, which another edition spells its own way
+        // (#1546). macOS always puts it second, after the Apple menu.
+        let items = AXHelpers.getChildren(bar, runtime: runtime.ax)
+        let named = items.filter {
             matches($0, role: kAXMenuBarItemRole as String, labels: AXLocalePolicy.applicationMenuBarItem)
         }
+        let apps = named.isEmpty ? Array(items.dropFirst().prefix(1)) : named
         guard apps.count == 1, let app = apps.first else { return [] }
         let surfaces = descendants(of: app, depth: 2, runtime: runtime).filter {
             matches($0, role: kAXMenuItemRole as String, labels: AXLocalePolicy.controlSurfacesMenuItem)

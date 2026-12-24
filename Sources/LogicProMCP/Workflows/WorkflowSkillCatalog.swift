@@ -522,9 +522,10 @@ enum WorkflowSkillCatalog {
         "logic_mixer": [
             "set_volume", "set_pan", "set_master_volume",
             "insert_plugin", "remove_plugin", "bank", "set_output_verified", "get_output_verified", "get_input_bus_verified", "set_input_bus_verified", "get_send_destination_verified", "set_send_output_verified", "get_send_bypass_verified", "set_send_bypass_verified", "set_send_level_verified", "set_send_mode_verified",
+            "ensure_aux_bus_verified", "remove_aux_bus_verified", "get_side_chain_verified", "set_side_chain_verified",
         ],
         "logic_plugins": [
-            "get_inventory", "get_host_parameter_manifest", "get_param_verified", "get_channel_eq_state_verified", "plan_parameter_changes", "set_param_verified", "set_eq_band_verified", "insert_verified", "set_bypass_verified",
+            "get_inventory", "get_host_parameter_manifest", "get_param_verified", "get_channel_eq_state_verified", "plan_parameter_changes", "get_parameters_verified", "apply_parameters_verified", "undo_parameters_verified", "set_param_verified", "set_eq_band_verified", "insert_verified", "set_bypass_verified",
         ],
         "logic_midi": [
             "send_note", "send_chord", "play_sequence", "send_cc",
@@ -536,7 +537,7 @@ enum WorkflowSkillCatalog {
         "logic_edit": [
             "undo", "redo", "cut", "copy", "paste", "delete", "select_all",
             "split", "join", "quantize", "bounce_in_place", "normalize",
-            "duplicate", "toggle_step_input", "move_to_playhead", "rename_region", "write_chord", "read_chords",
+            "duplicate", "toggle_step_input", "move_to_playhead", "rename_region", "create_region", "write_chord", "read_chords",
         ],
         "logic_navigate": [
             "goto_bar", "goto_marker", "capture_markers", "create_marker", "delete_marker",
@@ -556,7 +557,7 @@ enum WorkflowSkillCatalog {
             "saga_preflight", "saga_execute", "saga_status", "saga_cancel",
         ],
         "logic_audio": [
-            "analyze_file", "analyze_spectrum", "recommend_eq", "compare_spectra",
+            "analyze_file", "analyze_spectrum", "recommend_eq", "recommend_compressor", "compare_spectra",
         ],
     ]
 
@@ -811,7 +812,7 @@ enum WorkflowSkillCatalog {
             dependsOn: [],
             limitations: [
                 "Stops instead of writing when provenance is insufficient.",
-                "set_pan is a relative V-Pot write on the MCU path (pan_write_mode: relative_vpot); do not treat it as an absolute target setter.",
+                "set_volume takes level_db in dB as Logic writes it; a level between two of Logic's steps is refused with the neighbouring steps.",
             ],
             mutationKind: .guardedMutation
         )

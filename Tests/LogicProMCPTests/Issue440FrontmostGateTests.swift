@@ -74,8 +74,8 @@ private final class PostRecorder: @unchecked Sendable {
 }
 
 private func refusalReason(_ result: ChannelResult) -> String? {
-    guard case let .error(payload) = result,
-          let object = sharedJSONObject(payload) else { return nil }
+    guard !result.isSuccess,
+          let object = sharedJSONObject(result.message) else { return nil }
     return object["frontmost_preparation"] as? String
 }
 
@@ -86,9 +86,9 @@ struct Issue440FrontmostGateTests {
     @Test("a mapped shortcut posts zero events when Logic never becomes frontmost")
     func mappedShortcutPostsNothingWhenBackground() async {
         let recorder = PostRecorder(frontmostReadings: [false], frontmostAfterActivation: false)
-        let channel = CGEventChannel(runtime: recorder.runtime())
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: recorder.runtime())
 
-        let result = await channel.execute(operation: "transport.play", params: [:])
+        let result = await channel.execute(operation: "transport.pause", params: [:])
 
         #expect(recorder.postCount == 0, "no event may be created when Logic does not own the keyboard")
         #expect(!result.isSuccess)
@@ -101,7 +101,7 @@ struct Issue440FrontmostGateTests {
     @Test("a goto_position sequence posts zero events when Logic never becomes frontmost")
     func sequencePostsNothingWhenBackground() async {
         let recorder = PostRecorder(frontmostReadings: [false], frontmostAfterActivation: false)
-        let channel = CGEventChannel(runtime: recorder.runtime(screen: GotoDialogScreen(pid: 4242)))
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: recorder.runtime(screen: GotoDialogScreen(pid: 4242)))
 
         let result = await channel.execute(
             operation: "transport.goto_position",
@@ -122,9 +122,9 @@ struct Issue440FrontmostGateTests {
             activationSucceeds: false,
             frontmostAfterActivation: false
         )
-        let channel = CGEventChannel(runtime: recorder.runtime())
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: recorder.runtime())
 
-        let result = await channel.execute(operation: "transport.play", params: [:])
+        let result = await channel.execute(operation: "transport.pause", params: [:])
 
         #expect(recorder.postCount == 0)
         #expect(refusalReason(result) == "activation_refused")
@@ -137,9 +137,9 @@ struct Issue440FrontmostGateTests {
     @Test("an already-frontmost Logic is not activated and receives the keystroke")
     func alreadyFrontmostPostsWithoutActivating() async {
         let recorder = PostRecorder(frontmostReadings: [true, true])
-        let channel = CGEventChannel(runtime: recorder.runtime())
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: recorder.runtime())
 
-        let result = await channel.execute(operation: "transport.play", params: [:])
+        let result = await channel.execute(operation: "transport.pause", params: [:])
 
         #expect(recorder.postCount == 1, "the mapped chord must actually be delivered")
         #expect(recorder.activationCount == 0, "no activation when Logic already owns the keyboard")
@@ -151,7 +151,7 @@ struct Issue440FrontmostGateTests {
     @Test("a background Logic is activated and then receives the full sequence")
     func activatedThenPostsFullSequence() async {
         let recorder = PostRecorder(frontmostReadings: [false], frontmostAfterActivation: true)
-        let channel = CGEventChannel(runtime: recorder.runtime(screen: GotoDialogScreen(pid: 4242)))
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: recorder.runtime(screen: GotoDialogScreen(pid: 4242)))
 
         let result = await channel.execute(
             operation: "transport.goto_position",
@@ -173,9 +173,9 @@ struct Issue440FrontmostGateTests {
             activationSucceeds: false,
             frontmostAfterActivation: false
         )
-        let channel = CGEventChannel(runtime: recorder.runtime())
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: recorder.runtime())
 
-        let result = await channel.execute(operation: "transport.play", params: [:])
+        let result = await channel.execute(operation: "transport.pause", params: [:])
 
         #expect(recorder.postCount == 0, "an unstable frontmost observation must not authorise a post")
         #expect(!result.isSuccess)

@@ -289,7 +289,7 @@ enum ProjectSessionAudit {
     static func buildAudit(
         cache: StateCache,
         now: Date = Date(),
-        fileReader: LogicProjectFileReader.Runtime = .production,
+        fileReader: LogicProjectFileReader.Runtime,
         blockingDialogButtons: [String]? = nil
     ) async -> AuditReport {
         // #965 O3: the audit observes the session through the inspection's producer: one atomic
@@ -325,7 +325,7 @@ enum ProjectSessionAudit {
     static func buildCleanupPlan(
         cache: StateCache,
         now: Date = Date(),
-        fileReader: LogicProjectFileReader.Runtime = .production
+        fileReader: LogicProjectFileReader.Runtime
     ) async -> CleanupPlanReport {
         let audit = await buildAudit(cache: cache, now: now, fileReader: fileReader)
         return CleanupPlanReport(
@@ -346,7 +346,8 @@ enum ProjectSessionAudit {
             sampleRate: snapshot.project.sampleRate,
             tempo: snapshot.project.tempo,
             timeSignature: snapshot.project.timeSignature,
-            trackCount: snapshot.project.trackCount,
+            // The tracks that were read, as in the evidence below; the project information is often read before them.
+            trackCount: snapshot.tracks.isEmpty ? snapshot.project.trackCount : snapshot.tracks.count,
             provenance: snapshot.project.source ?? freshness(
                 fetchedAt: snapshot.projectFetchedAt,
                 fallbackProvenance: "cache",

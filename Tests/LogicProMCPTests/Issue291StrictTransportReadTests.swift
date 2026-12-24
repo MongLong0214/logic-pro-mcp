@@ -13,10 +13,8 @@ struct Issue291StrictTransportReadTests {
                          kAXValueAttribute as String, NSNumber(value: value))
         let reading = AccessibilityChannel.defaultGetTransportState(runtime: f.logic)
         #expect(!reading.isSuccess, "the actual getter must not encode unknown transport as stopped")
-        let noMouse = AXMouseHelper.Runtime(postMouseEvent: { _, _, _ in false },
-            postKeyEvent: { _ in false }, postUnicodeScalar: { _ in false }, sleepMicros: { _ in })
         let channel = AccessibilityChannel(runtime: .axBacked(isTrusted: { true },
-            isLogicProRunning: { true }, logicRuntime: f.logic, controlBarMouseRuntime: noMouse))
+            isLogicProRunning: { true }, logicRuntime: f.logic))
         let router = ChannelRouter()
         await router.register(channel)
         for command in ["stop", "pause"] {

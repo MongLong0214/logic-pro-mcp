@@ -85,8 +85,7 @@ func testRunProcessDrainsLargeOutputWhileChildIsRunning(channel: String) throws 
 
     #expect(result.exitCode == 0)
     #expect(FileManager.default.fileExists(atPath: fixture.installRoot.appendingPathComponent("LogicProMCP").path))
-    #expect(FileManager.default.fileExists(atPath: fixture.shareDir.appendingPathComponent("logic_bounce.py").path))
-    #expect(FileManager.default.fileExists(atPath: fixture.shareDir.appendingPathComponent("logic_ui_jxa.py").path))
+    #expect(FileManager.default.fileExists(atPath: fixture.shareDir.appendingPathComponent("install-keycmds.sh").path))
 }
 
 @Test func testUninstallScriptMissingCommonTerminatesWithoutHumanContinuation() throws {
@@ -109,34 +108,6 @@ func testRunProcessDrainsLargeOutputWhileChildIsRunning(channel: String) throws 
     #expect(!result.combinedOutput.contains("run uninstall.sh"))
     #expect(!result.combinedOutput.localizedCaseInsensitiveContains("manually"))
     #expect(!result.combinedOutput.localizedCaseInsensitiveContains("restart"))
-}
-
-@Test func testInstallScriptSupportsPublishedV371ArchiveWithoutProjectHelpers() throws {
-    let fixture = try makeInstallerFixture(
-        includeProjectHelperScripts: false,
-        includeSharedJXAHelper: false
-    )
-
-    let result = try runShellScript(
-        "Scripts/install.sh",
-        environment: [
-            "PATH": fixture.pathEnv,
-            "FAKE_RELEASE_ARCHIVE": fixture.archiveURL.path,
-            "CL" + "AUDE_LOG": fixture.clientLog.path,
-            "LOGIC_PRO_MCP_VERSION": "v3.7.1",
-            "LOGIC_PRO_MCP_SHA256": fixture.sha256,
-            "LOGIC_PRO_MCP_INSTALL_DIR": fixture.installRoot.path,
-            "LOGIC_PRO_MCP_SKIP_SUDO": "1",
-            "LOGIC_PRO_MCP_INSTALL_KEYCMDS": "0",
-        ]
-    )
-
-    #expect(result.exitCode == 0)
-    #expect(FileManager.default.fileExists(atPath: fixture.installRoot.appendingPathComponent("LogicProMCP").path))
-    #expect(!FileManager.default.fileExists(atPath: fixture.shareDir.appendingPathComponent("logic_bounce.py").path))
-    #expect(!FileManager.default.fileExists(atPath: fixture.shareDir.appendingPathComponent("logic_bounce_ui.py").path))
-    #expect(!FileManager.default.fileExists(atPath: fixture.shareDir.appendingPathComponent("logic_ui_jxa.py").path))
-    #expect(!FileManager.default.fileExists(atPath: fixture.shareDir.appendingPathComponent("logic_input_source.py").path))
 }
 
 @Test func testInstallScriptRejectsUnsafeCustomShareDirBeforeMutation() throws {
@@ -197,12 +168,12 @@ func testRunProcessDrainsLargeOutputWhileChildIsRunning(channel: String) throws 
 
     #expect(result.exitCode == 0, "install should succeed via sudo path: \(result.combinedOutput)")
     #expect(FileManager.default.fileExists(atPath: fixture.installRoot.appendingPathComponent("LogicProMCP").path))
-    #expect(FileManager.default.fileExists(atPath: customShareDir.appendingPathComponent("logic_bounce.py").path))
+    #expect(FileManager.default.fileExists(atPath: customShareDir.appendingPathComponent("install-keycmds.sh").path))
     #expect(FileManager.default.fileExists(atPath: sudoLog.path))
 }
 
 @Test func testInstallScriptRejectsSymlinkedHelperArchiveMember() throws {
-    let fixture = try makeInstallerFixture(symlinkedBounceHelper: true)
+    let fixture = try makeInstallerFixture(symlinkedHelper: true)
 
     let result = try runShellScript(
         "Scripts/install.sh",
@@ -885,8 +856,7 @@ private func makeUninstallLaunchAgentFixture(
     #expect(URL(fileURLWithPath: actualShareDir).resolvingSymlinksInPath().path == fixture.shareDir.path)
     #expect(URL(fileURLWithPath: actualBinaryPath).resolvingSymlinksInPath().path == fixture.installRoot.appendingPathComponent("LogicProMCP").path)
     #expect(FileManager.default.fileExists(atPath: fixture.installRoot.appendingPathComponent("LogicProMCP").path))
-    #expect(FileManager.default.fileExists(atPath: fixture.shareDir.appendingPathComponent("logic_bounce.py").path))
-    #expect(FileManager.default.fileExists(atPath: fixture.shareDir.appendingPathComponent("logic_ui_jxa.py").path))
+    #expect(FileManager.default.fileExists(atPath: fixture.shareDir.appendingPathComponent("install-keycmds.sh").path))
 }
 
 @Test func testInstallScriptHasNoExternalClickToolGate() throws {

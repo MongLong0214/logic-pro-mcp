@@ -39,6 +39,9 @@ private final class ChordFake: @unchecked Sendable {
         case reveal, header, enumeration, role, unverifiedMove, wrongPosition, hit, staleFrame, restore, dismissal, menu, hide
     }
     var fault: Fault?
+    /// Presses on the Chord Track menu item take, and are answered as failed.
+    var menuAnswersFailed = false
+    var notePressAnswered = true
     var loseSecondHit = false
     var replaceEditor = false
     var wrongAnchor = false
@@ -57,6 +60,52 @@ private final class ChordFake: @unchecked Sendable {
     var unreadableCell: AXUIElement?
     var menuReads = 0
     var itemPresses = 0
+    /// Presses on the menu item that only refresh it, because it was still disabled.
+    var idlePresses = 0
+    /// Logic scrolls to the playhead when it moves.
+    var whenPlayheadMoves: (() -> Void)?
+    /// All chords lie in one group, as when one is made within the length of another.
+    var oneGroup = false
+    /// How far the first chord inside the group is from where Logic says it is, as after a scroll (LB-161).
+    var innerPlaceIsOffBy: CGFloat = 0
+    private lazy var wholeGroup = b.element(90_100)
+    private lazy var container = b.element(90_101)
+
+    /// As Logic 13.0 shows it: the group names all chords, its help gives their places, and only the first
+    /// chord is an element of its own (LB-151). Each chord reaches to the next one, the last to bar 6.
+    private func layoutOneGroup() {
+        for (element, role) in [(wholeGroup, kAXLayoutItemRole), (container, kAXLayoutAreaRole)] {
+            b.setAttribute(element, kAXRoleAttribute as String, role as String)
+        }
+        let edges = groups.map { place(of: $0) } + [580]
+        for (index, chord) in groups.enumerated() {
+            b.setAttribute(chord, kAXSizeAttribute as String, axSize(edges[index + 1] - edges[index], 24))
+        }
+        for element in [wholeGroup, container] {
+            b.setAttribute(element, kAXPositionAttribute as String, axPoint(edges[0], 200))
+            b.setAttribute(element, kAXSizeAttribute as String, axSize(580 - edges[0], 24))
+        }
+        let all = groups.map { b.attributeValue($0, kAXDescriptionAttribute as String) as? String ?? "" }
+        let names = all.map { $0.components(separatedBy: " 5 마디")[0] }
+        b.setAttribute(wholeGroup, kAXDescriptionAttribute as String, "코드 그룹 " + names.joined(separator: ", "))
+        b.setAttribute(wholeGroup, kAXHelpAttribute as String,
+                       "코드 그룹은 5 마디 에서 시작하여 6 마디 , \(all.joined(separator: ", "))에서 끝납니다. 코드. ")
+        let inner = b.element(90_102)
+        b.setAttribute(inner, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+        b.setAttribute(inner, kAXDescriptionAttribute as String, all[0])
+        b.setAttribute(inner, kAXPositionAttribute as String, axPoint(edges[0] + innerPlaceIsOffBy, 200))
+        b.setAttribute(inner, kAXSizeAttribute as String, axSize(edges[1] - edges[0], 24))
+        b.setChildren(container, [inner])
+        b.setChildren(wholeGroup, [container])
+        b.setChildren(lane, [wholeGroup])
+    }
+
+    private func place(of chord: AXUIElement) -> CGFloat {
+        var at = CGPoint.zero
+        if let place = b.attributeValue(chord, kAXPositionAttribute as String) { AXValueGetValue(place as! AXValue, .cgPoint, &at) }
+        return at.x
+    }
+
     /// Everything that went out, in order: mouse events, keys and started scripts.
     var timeline: [String] = []
     var asking = InputGuard(pointRefusal: { _ in nil }, keyRefusal: { nil })
@@ -88,6 +137,7 @@ private final class ChordFake: @unchecked Sendable {
             InputCutOff.sent(true)
             timeline.append("script")
             moves.append(next)
+            whenPlayheadMoves?()
             if fault == .restore && moves.count > 1 { return false }
             position = fault == .wrongPosition && moves.count == 1 ? "8.1.1.1" : next
             if cancelOnMove && moves.count == 1 { withUnsafeCurrentTask { $0?.cancel() } }
@@ -138,12 +188,13 @@ private final class ChordFake: @unchecked Sendable {
 
     func id() -> Int { lock.withLock { nextID += 1; return nextID } }
 
-    func group(bar: Int, name: String) -> AXUIElement {
+    func group(bar: Int, beat: Int = 1, name: String) -> AXUIElement {
         let g = b.element(id())
         b.setAttribute(g, kAXRoleAttribute as String, kAXLayoutItemRole as String)
-        b.setAttribute(g, kAXDescriptionAttribute as String, "코드 그룹 \(name)")
-        b.setAttribute(g, kAXHelpAttribute as String, "코드 그룹은 \(bar) 마디 에서 시작하여 \(bar + 1) 마디 , \(name) \(bar) 마디 에서 끝납니다. ")
-        b.setAttribute(g, kAXPositionAttribute as String, axPoint(CGFloat(bar) * 100, 200))
+        b.setAttribute(g, kAXDescriptionAttribute as String,
+                       oneGroup ? "\(name) \(bar) 마디 \(beat == 1 ? "" : "\(beat) 비트 ")" : "코드 그룹 \(name)")
+        b.setAttribute(g, kAXHelpAttribute as String, "코드 그룹은 \(bar) 마디 \(beat == 1 ? "" : "\(beat) 비트 ")에서 시작하여 \(bar + 1) 마디 , \(name) \(bar) 마디 에서 끝납니다. ")
+        b.setAttribute(g, kAXPositionAttribute as String, axPoint(CGFloat(bar) * 100 + CGFloat(beat - 1) * 20, 200))
         b.setAttribute(g, kAXSizeAttribute as String, axSize(40, 24))
         return g
     }
@@ -157,7 +208,7 @@ private final class ChordFake: @unchecked Sendable {
 
     func relayout() {
         b.setAttribute(chordItem, "AXMenuItemMarkChar", shown ? "✓" : "")
-        b.setChildren(lane, groups)
+        if oneGroup, !groups.isEmpty { layoutOneGroup() } else { b.setChildren(lane, groups) }
         var kids: [AXUIElement] = shown ? [create, lane] : []
         if let popover, foreignPopoverWindow {
             let other = b.element(90001)
@@ -168,7 +219,10 @@ private final class ChordFake: @unchecked Sendable {
         if let menu { kids.append(menu) }
         b.setChildren(window, kids)
         if let editing {
-            b.setAttribute(editing, kAXDescriptionAttribute as String, "코드 그룹 \(name)")
+            let old = b.attributeValue(editing, kAXDescriptionAttribute as String) as? String ?? ""
+            b.setAttribute(editing, kAXDescriptionAttribute as String,
+                           oneGroup ? name + (old.range(of: " 5 마디").map { String(old[$0.lowerBound...]) } ?? "") : "코드 그룹 \(name)")
+            if oneGroup, !groups.isEmpty { layoutOneGroup() }
         }
     }
 
@@ -176,7 +230,11 @@ private final class ChordFake: @unchecked Sendable {
         editing = g
         let pop = b.element(id()), content = b.element(id())
         b.setAttribute(pop, kAXRoleAttribute as String, "AXPopover")
-        b.setAttribute(pop, kAXPositionAttribute as String, axPoint(wrongAnchor ? 762 : 362, 225))
+        // The editor is centred below its chord.
+        var at = CGPoint.zero, size = CGSize(width: 40, height: 24)
+        if let place = b.attributeValue(g, kAXPositionAttribute as String) { AXValueGetValue(place as! AXValue, .cgPoint, &at) }
+        if let own = b.attributeValue(g, kAXSizeAttribute as String) { AXValueGetValue(own as! AXValue, .cgSize, &size) }
+        b.setAttribute(pop, kAXPositionAttribute as String, axPoint(at.x + size.width / 2 - 158 + (wrongAnchor ? 400 : 0), 225))
         b.setAttribute(pop, kAXSizeAttribute as String, axSize(316, 551))
         let rootBtn = b.element(id()), bassBtn = b.element(id()), types = b.element(id()), extGrid = b.element(id())
         for (el, d) in [(rootBtn, "근음, \(notes[root])"), (bassBtn, "베이스 음, 없음")] {
@@ -230,8 +288,11 @@ private final class ChordFake: @unchecked Sendable {
             if groupUps.count == 2 { groupUps = []; root = 0; quality = "major"; exts = []; bass = nil; openEditor(for: g) }
         }
         if CGRect(x: 540, y: 200, width: 20, height: 20).contains(p), createWorks, shown {
-            let g = group(bar: 5, name: "c major")
+            // Logic inserts at the playhead; the tests that stop short of it keep the measured bar 5.
+            let at = moves.last?.split(separator: ".").compactMap { Int($0) } ?? [5, 1]
+            let g = group(bar: at[0], beat: at[1], name: "c major")
             groups.append(g); root = 0; quality = "major"; exts = []; bass = nil
+            if oneGroup { layoutOneGroup() }
             openEditor(for: g)
         }
         for t in toggles {
@@ -260,7 +321,17 @@ private final class ChordFake: @unchecked Sendable {
             shown = true
             return false
         }
-        if CFEqual(el, chordItem) { if shown && fault == .hide { return false }; shown.toggle(); relayout(); return !(shown && fault == .reveal) }
+        if CFEqual(el, chordItem), idlePresses > 0 {
+            idlePresses -= 1
+            b.setAttribute(chordItem, kAXTitleAttribute as String, "코드 트랙 보기") // the refreshed title (LB-156)
+            return true
+        }
+        if CFEqual(el, chordItem) {
+            if fault == (shown ? .hide : .reveal) { return false }
+            shown.toggle(); relayout()
+            return !menuAnswersFailed
+        }
+        if action == kAXCancelAction as String, let popover, CFEqual(el, popover) { key(53); keys.removeLast(); return true }
         if CFEqual(el, create) { return true } // measured: success, nothing happens
         if let pop = popover, action == kAXPressAction as String {
             let d = b.attributeValue(el, kAXDescriptionAttribute as String) as? String ?? ""
@@ -282,7 +353,7 @@ private final class ChordFake: @unchecked Sendable {
             if let isRoot = b.attributeValue(el, "isRoot") as? Bool, let idx = b.attributeValue(el, "index") as? Int {
                 itemPresses += 1
                 if isRoot { root = idx } else { bass = idx == 0 ? nil : idx - 1 }
-                menu = nil; relayout(); return true
+                menu = nil; relayout(); return notePressAnswered
             }
         }
         return true
@@ -380,7 +451,8 @@ struct Issue1588ChordTrackTests {
     }
 
     /// One whole write; a window appears after `count` events or started scripts. Returns what went out.
-    private func timeline(coveredAfter count: Int, existing: [Int]) async throws -> (sent: [String], state: String?, cause: String?) {
+    private func timeline(coveredAfter count: Int, existing: [Int]) async throws
+        -> (sent: [String], state: String?, cause: String?, editorOpen: Bool, said: [String: Any]?) {
         let fake = ChordFake(existingAt: existing)
         let covered: @Sendable () -> String? = { fake.timeline.count >= count ? "a window of Other is in front" : nil }
         fake.asking = InputGuard(pointRefusal: { _ in covered() }, keyRefusal: covered)
@@ -392,7 +464,7 @@ struct Issue1588ChordTrackTests {
                 canPostEvents: { true }, sleep: { _ in })
         }
         let text = InputCutOff.answer(result.message, for: log.seen)?.text ?? result.message
-        return (fake.timeline, sharedJSONObject(text)?["state"] as? String, log.seen.cause)
+        return (fake.timeline, sharedJSONObject(text)?["state"] as? String, log.seen.cause, fake.popover != nil, sharedJSONObject(text))
     }
 
     /// After the window nothing goes out, whatever the write still had to put back: no script that returns
@@ -409,7 +481,126 @@ struct Issue1588ChordTrackTests {
             let before = Array(whole.sent[..<count])
             #expect(run.sent == before + (before.last == "down" ? ["up"] : []), "a window after \(count) of \(whole.sent)")
             #expect(run.cause != nil)
+            #expect(!run.editorOpen, "its own editor was left open after \(count) of \(whole.sent)")
+            if before.contains("down") {
+                #expect(run.said?["observed_at_bar"] is [String], "after \(count) of \(whole.sent): \(run.said ?? [:])")
+            }
         }
+    }
+
+    /// The playhead goes to the beat, and only a chord read back on that beat is State A. A chord on
+    /// the bar's first beat is another slot: it neither refuses the write nor is it touched.
+    @Test func aChordIsWrittenOnTheRequestedBeat() async throws {
+        let fake = ChordFake(existingAt: [5])
+        let body = decode((await write(fake, ["bar": "5", "beat": "3", "root": "D", "quality": "minor"])).message)
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(body["beat"] as? Int == 3)
+        #expect(body["created_at_beat"] as? Int == 3)
+        #expect(fake.moves.first == "5.3.1.1")
+        let names = fake.groups.map { fake.b.attributeValue($0, kAXDescriptionAttribute as String) as? String }
+        #expect(names == ["코드 그룹 c major", "코드 그룹 d minor"])
+    }
+
+    /// In a scrolled view the lane, as long as the song, starts far left of its header.
+    @Test func aChordIsWrittenInAScrolledView() async throws {
+        let fake = ChordFake()
+        fake.b.setAttribute(fake.lane, kAXPositionAttribute as String, axPoint(-3000, 198))
+        fake.b.setAttribute(fake.lane, kAXSizeAttribute as String, axSize(9000, 26))
+        let body = decode((await write(fake, ["bar": "5", "root": "D", "quality": "minor"])).message)
+        #expect(body["state"] as? String == "A", "\(body)")
+    }
+
+    /// A chord scrolled out of view has no point on the screen to double-click.
+    @Test func aChordOutOfViewIsBroughtIntoViewToBeReplaced() async throws {
+        let fake = ChordFake(existingAt: [5])
+        fake.b.setAttribute(fake.window, kAXPositionAttribute as String, axPoint(0, 0))
+        fake.b.setAttribute(fake.window, kAXSizeAttribute as String, axSize(1400, 900))
+        let chord = fake.groups[0]
+        let inView = try #require(fake.b.attributeValue(chord, kAXPositionAttribute as String))
+        fake.b.setAttribute(chord, kAXPositionAttribute as String, axPoint(5000, 200))
+        fake.whenPlayheadMoves = { fake.b.setAttribute(chord, kAXPositionAttribute as String, inView) }
+        fake.b.setAttribute(fake.create, kAXPositionAttribute as String, axPoint(440, 200))
+        let body = decode((await write(fake, ["bar": "5", "root": "D", "quality": "minor", "replace_existing": "true"])).message)
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(fake.moves == ["5.1.1.1", "2.3.1.1"], "there and back")
+        #expect(try #require(body["playhead_restored"] as? Bool))
+    }
+
+    /// A click that is not sent says which check stopped it.
+    @Test func aRefusedClickNamesItsCheck() async throws {
+        let covered = ChordFake(existingAt: [5])
+        covered.fault = .hit
+        let request = ["bar": "5", "root": "D", "quality": "minor", "replace_existing": "true"]
+        let body = decode((await write(covered, request)).message)
+        #expect(body["state"] as? String == "C", "\(body)")
+        #expect(try #require(body["click_refused_by"] as? String).hasPrefix("covered at "))
+        #expect(try #require(body["hint"] as? String).contains("covered at "))
+        #expect(covered.clicks.isEmpty)
+    }
+
+    @Test func aPressThatOnlyRefreshedTheMenuItemIsRepeatedOnce() async throws {
+        let fake = ChordFake()
+        fake.idlePresses = 1
+        let body = decode((await write(fake, ["bar": "5", "root": "D", "quality": "minor"])).message)
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(!fake.shown)
+    }
+
+    private func names(_ fake: ChordFake) async throws -> [String] {
+        let read = decode((await AccessibilityChannel.defaultReadChords(runtime: fake.runtime(), sleep: { _ in })).message)
+        return try #require(read["chords"] as? [[String: Any]]).map { "\($0["start_bar"] ?? "").\($0["start_beat"] ?? "") \($0["name"] ?? "")" }
+    }
+
+    /// Logic puts a chord made within the length of another into the same group.
+    @Test func aSecondAndAThirdChordJoinTheGroupOfTheFirst() async throws {
+        let fake = ChordFake()
+        fake.oneGroup = true
+        fake.groups = [fake.group(bar: 5, name: "d minor")]
+        for (beat, root, quality) in [("3", "G", "major"), ("4", "E", "minor")] {
+            let body = decode((await write(fake, ["bar": "5", "beat": beat, "root": root, "quality": quality])).message)
+            #expect(body["state"] as? String == "A", "\(body)")
+        }
+        #expect(try await names(fake) == ["5.1 d minor", "5.3 g major", "5.4 e minor"])
+    }
+
+    @Test(arguments: [("1", ["5.1 a major", "5.3 g major"]), ("3", ["5.1 d minor", "5.3 a major"])], [0, -329])
+    func oneOfTwoChordsInAGroupIsReplaced(replaced: (beat: String, expected: [String]), innerPlaceIsOffBy: CGFloat) async throws {
+        let (beat, expected) = replaced
+        let fake = ChordFake()
+        fake.oneGroup = true
+        fake.innerPlaceIsOffBy = innerPlaceIsOffBy
+        fake.groups = [fake.group(bar: 5, name: "d minor"), fake.group(bar: 5, beat: 3, name: "g major")]
+        let request = ["bar": "5", "beat": beat, "root": "A", "quality": "major"]
+        #expect(decode((await write(fake, request)).message)["error"] as? String == "slot_occupied")
+        let body = decode((await write(fake, request.merging(["replace_existing": "true"]) { _, new in new })).message)
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(try await names(fake) == expected)
+    }
+
+    @Test func theHelpOfAGroupGivesEachChordItsPlace() {
+        let help = "코드 그룹은 5 마디 에서 시작하여 7 마디 , c minor 7 9 5 마디 , c minor 5 마디 3 비트 , c minor 6 마디 2 비트 에서 끝납니다. 코드. "
+        #expect(AccessibilityChannel.chordStarts(of: ["c minor 7 9", "c minor", "c minor"], inHelp: help)
+            == [.init(bar: 5, beat: 1), .init(bar: 5, beat: 3), .init(bar: 6, beat: 2)])
+        #expect(AccessibilityChannel.chordStarts(of: ["d major"], inHelp: help) == [nil])
+    }
+
+    @Test func aBeatThatHasAChordIsRefusedWithoutAWrite() async throws {
+        let fake = ChordFake()
+        fake.groups = [fake.group(bar: 5, beat: 3, name: "c major")]
+        let body = decode((await write(fake, ["bar": "5", "beat": "3", "root": "D", "quality": "minor"])).message)
+        #expect(body["error"] as? String == "slot_occupied", "\(body)")
+        #expect(fake.clicks.isEmpty)
+        #expect(fake.moves.isEmpty)
+    }
+
+    @Test("a start names its beat, and the end bar is never taken for one", arguments: [
+        ("코드 그룹은 5 마디 3 비트 에서 시작하여 6 마디 , c major 5 마디 에서 끝납니다.", 5, 3, ""),
+        ("코드 그룹은 5 마디 3 비트 2 디비전 121 틱 에서 시작하여 6 마디 에서 끝납니다.", 5, 3, "2.121"),
+        ("Chord group starts at 5 bars 2 beats  and ends at 6 bars , c major 5 bars .", 5, 2, ""),
+        ("코드 그룹은 12 마디 에서 시작하여 13 마디 2 비트 에서 끝납니다.", 12, 1, ""),
+    ])
+    func startsNameTheirBeat(help: String, bar: Int, beat: Int, remainder: String) {
+        #expect(AccessibilityChannel.chordStart(fromHelp: help) == .init(bar: bar, beat: beat, remainder: remainder))
     }
 
     @Test("expected names follow Logic's measured readback")
@@ -436,16 +627,18 @@ struct Issue1588ChordTrackTests {
         #expect(AccessibilityChannel.chordName(fromGroupDescription: "chord group c minor 7") == "c minor 7")
         #expect(AccessibilityChannel.chordName(fromGroupDescription: "和弦组“c major”") == "c major")
         #expect(AccessibilityChannel.chordName(fromGroupDescription: "c major") == nil)
-        #expect(AccessibilityChannel.chordStartBar(fromHelp: "코드 그룹은 5 마디 에서 시작하여 6 마디 , c major 5 마디 에서 끝납니다.") == 5)
-        #expect(AccessibilityChannel.chordStartBar(fromHelp: "Chord group starts at 9 bars  and ends at 10 bars , c major 9 bars .") == 9)
+        #expect(AccessibilityChannel.chordStart(fromHelp: "코드 그룹은 5 마디 에서 시작하여 6 마디 , c major 5 마디 에서 끝납니다.") == .init(bar: 5, beat: 1))
+        #expect(AccessibilityChannel.chordStart(fromHelp: "Chord group starts at 9 bars  and ends at 10 bars , c major 9 bars .") == .init(bar: 9, beat: 1))
     }
 
-    @Test("writes D/F# with clicks and menu picks, reads it back, hides the Chord Track again")
-    func writesAndReadsBack() async throws {
+    @Test("writes D/F# with clicks and menu picks, reads it back, hides the Chord Track again", arguments: [true, false])
+    func writesAndReadsBack(answered: Bool) async throws {
         let fake = ChordFake()
+        fake.notePressAnswered = answered
         let result = await write(fake, ["bar": "5", "root": "D", "quality": "major", "bass": "F#"])
         let body = decode(result.message)
         #expect(body["state"] as? String == "A", "\(body)")
+        #expect(fake.itemPresses == 2)
         #expect(body["observed"] as? String == "d major/f sharp")
         #expect(try #require(body["chord_track_restored"] as? Bool))
         #expect(try #require(body["editor_closed"] as? Bool))
@@ -593,6 +786,16 @@ struct Issue1588ChordTrackTests {
         #expect(fake.clicks.isEmpty && fake.moves.isEmpty)
     }
 
+    /// #1991: Logic answers some presses as failed although they took. The lane decides.
+    @Test func menuPressesAnsweredAsFailedStillShowAndHideTheChordTrack() async throws {
+        let fake = ChordFake()
+        fake.menuAnswersFailed = true
+        let body = decode(await write(fake, ["bar": "5", "root": "C", "quality": "minor"]).message)
+        #expect(body["state"] as? String == "A")
+        #expect(try #require(body["chord_track_restored"] as? Bool))
+        #expect(!fake.shown)
+    }
+
     @Test func replacementPopoverReceivesNeitherToggleNorEscape() async throws {
         let fake = ChordFake()
         fake.replaceEditor = true
@@ -640,6 +843,8 @@ struct Issue1588ChordTrackTests {
         // The fake has no 6 behaviour, so a requested 6 never shows up in the name.
         let result = await write(fake, ["bar": "5", "root": "C", "quality": "major", "extensions": "6"])
         let body = decode(result.message)
+        let safeToRetry = try #require(body["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
         #expect(body["state"] as? String == "B")
         #expect((try #require(body["write_attempted"] as? Bool)))
     }

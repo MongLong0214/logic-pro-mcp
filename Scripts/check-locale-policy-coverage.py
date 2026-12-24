@@ -241,11 +241,6 @@ def role_filtered_predicate(code, match):
     if "markerListEditMenuButton" in match[0]:
         return re.search(r'AXHelpers\.findAllDescendants\([^()]*\brole:\s*kAX(?:Button|CheckBox)Role,'
                          r'[^()]*\)\.first\s*\{\s*$', prefix)
-    if "exportMenuItem" in match[0]:
-        return (re.search(r'func exportMenuTitleMatches\([^()]*\)\s*->\s*Bool\s*\{\s*$', prefix)
-                and 'menuItems(in: app, matching: ProjectStemExportPanelDriver.exportMenuTitleMatches)' in code
-                and re.search(r'func menuItems\([^{]*\{[^{}]*censusDescendant\([^()]*'
-                              r'role:\s*kAXMenuItemRole\b', code))
     return False
 
 

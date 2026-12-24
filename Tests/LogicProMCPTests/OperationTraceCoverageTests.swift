@@ -170,7 +170,7 @@ private func makeOperationTraceCensusContext() async throws -> OperationTraceCen
     try Data().write(to: resources.appendingPathComponent("ProjectInformation.plist"))
     try Data().write(to: alternative.appendingPathComponent("ProjectData"))
     let midiFile = try SMFWriter.temporaryMIDIFile()
-    try Data([0x4D, 0x54, 0x68, 0x64]).write(to: midiFile.fileURL)
+    try twoTrackMIDIFile.write(to: midiFile.fileURL)
 
     let routedLog = OperationTraceRoutedLog()
     let router = ChannelRouter()
@@ -237,7 +237,7 @@ private let operationTraceCensusInternalWriteRoutes: Set<String> = [
     "mmc.play", "mmc.record_strobe", "mmc.stop",
     "nav.capture_markers", "nav.delete_marker", "nav.open_marker_list", "nav.rename_marker", "nav.zoom_to_fit",
     "plugin.insert", "plugin.insert_verified", "plugin.remove", "plugin.set_bypass_verified", "plugin.set_eq_band_verified", "plugin.set_param_verified",
-    "region.move_to_playhead", "region.rename", "chord.write", "chord.read",
+    "region.move_to_playhead", "region.rename", "region.create", "chord.write", "chord.read",
     "track.create_audio", "track.create_drummer", "track.create_external_midi", "track.create_instrument",
     "track.rename", "track.select", "track.set_arm", "track.set_automation", "track.set_input_monitoring", "track.set_instrument",
     "track.set_mute", "track.set_solo", "track.sort_verified", "track.stack",
@@ -320,7 +320,7 @@ extension OperationTraceTests {
         try Data().write(to: resources.appendingPathComponent("ProjectInformation.plist"))
         try Data().write(to: alternative.appendingPathComponent("ProjectData"))
         let midiFile = try SMFWriter.temporaryMIDIFile()
-        try Data([0x4D, 0x54, 0x68, 0x64]).write(to: midiFile.fileURL)
+        try twoTrackMIDIFile.write(to: midiFile.fileURL)
         defer { SMFWriter.cleanupTemporaryMIDIFile(midiFile) }
 
         let targetRegistry = TargetRegistry()
@@ -408,6 +408,37 @@ extension OperationTraceTests {
         await OperationTraceStore.shared.clear()
     }
 
+    @Test func auxReplaysCompleteFreshTracesWithoutAnotherWrite() async throws {
+        let previous = replaceOperationTraceCoverageFlag(with: "1")
+        defer { _ = replaceOperationTraceCoverageFlag(with: previous) }
+        for id in [OperationID.mixerEnsureAuxBusVerified, .mixerRemoveAuxBusVerified] {
+            let spec = try #require(OperationRegistry.specs.first { $0.id == id })
+            let contract = try #require(OperationRegistry.parameterContracts[id])
+            let params = contract.params.compactMapValues(\.sample)
+            let router = ChannelRouter(), journal = SagaJournal(), cache = StateCache()
+            await cache.updateTracks([TrackState(id: 0, name: "Track 1", type: .audio)])
+            let channel = MockChannel(id: .accessibility, successEnvelope: #"{"state":"A","success":true}"#)
+            await router.register(channel)
+            var ids = Set<TraceID>()
+            for replay in [false, true] {
+                let context = OperationTraceContext()
+                let result = await OperationTraceContext.$current.withValue(context) {
+                    await MixerDispatcher.handle(command: spec.command, params: params, router: router,
+                                                 cache: cache, sagaJournal: journal, verifiedGate: VerifiedOpGate())
+                }
+                let traceID = try #require(context.traceID)
+                let stored = await OperationTraceStore.shared.trace(traceID)
+                let trace = try #require(stored)
+                #expect(sharedJSONObject(sharedToolText(result))?["trace_id"] as? String == traceID.rawValue)
+                #expect(trace.completedAt != nil)
+                #expect(trace.events.contains { $0.phase == .writeBoundaryCrossed } == !replay)
+                ids.insert(traceID)
+            }
+            #expect(ids.count == 2)
+            #expect(await channel.executedOps.count == 1)
+        }
+    }
+
     /// ADR-005 zero-write census (inverse gate). Read-only ops start no trace
     /// by design, so the contract is an ABSENCE: for EVERY read-only registry
     /// spec — not a hand-picked sample — invoking the real bound handler must
@@ -440,7 +471,7 @@ extension OperationTraceTests {
         try Data().write(to: resources.appendingPathComponent("ProjectInformation.plist"))
         try Data().write(to: alternative.appendingPathComponent("ProjectData"))
         let midiFile = try SMFWriter.temporaryMIDIFile()
-        try Data([0x4D, 0x54, 0x68, 0x64]).write(to: midiFile.fileURL)
+        try twoTrackMIDIFile.write(to: midiFile.fileURL)
         defer { SMFWriter.cleanupTemporaryMIDIFile(midiFile) }
 
         let fixtures = OperationTraceCoverageFixtures(
@@ -814,7 +845,7 @@ extension OperationTraceTests {
                     router: ChannelRouter(),
                     cache: StateCache(),
                     dialogPresent: { true },
-                    cleanupAuditFileReader: operationTraceCoverageFileReader,
+                    projectFileReader: operationTraceCoverageFileReader,
                     exportOptions: fastOptions(identity: { nil })
                 )
             }
@@ -913,6 +944,7 @@ private func dispatchOperationTraceCoverageSpec(
             params: params,
             router: router,
             cache: cache,
+            sagaJournal: SagaJournal(),
             verifiedGate: VerifiedOpGate()
         )
     case .logicNavigate:
@@ -983,7 +1015,7 @@ private func dispatchOperationTraceCoverageSpec(
                 )
             },
             sleep: { _ in },
-            cleanupAuditFileReader: operationTraceCoverageFileReader,
+            projectFileReader: operationTraceCoverageFileReader,
             exportOptions: fastOptions(identity: { nil })
         )
     case .logicMidi:
@@ -1020,11 +1052,11 @@ private func operationTraceCoverageParams(
     case .transportSetCycleRange:
         return ["start": .int(1), "end": .int(2)]
     case .mixerSetVolume:
-        return ["track": .int(0), "value": .double(0.5)]
+        return ["track": .int(0), "level_db": .string("-6.0")]
     case .mixerSetPan:
         return ["track": .int(0), "value": .double(0)]
     case .mixerSetMasterVolume:
-        return ["value": .double(0.5)]
+        return ["level_db": .string("-6.0")]
     case .mixerBank:
         return ["direction": .string("right")]
     case .mixerSetOutputVerified:
@@ -1037,6 +1069,11 @@ private func operationTraceCoverageParams(
         return ["ordinal": .int(1),
             "destination": .object(["kind": .string("physical"), "ports": .array([.int(3), .int(4)])]),
             "expected_current": .object(["kind": .string("stereo_output")]), "replace_existing": .bool(true)]
+    case .pluginsApplyParametersVerified:
+        return ["target_ref": .string("ins_trace_fixture"), "idempotency_key": .string("trace"), "confirmed": .bool(true),
+            "changes": .array([.object(["param": "ratio", "value": .double(4)])])]
+    case .pluginsUndoParametersVerified:
+        return ["target_ref": .string("ins_trace_fixture"), "idempotency_key": .string("trace")]
     case .pluginsSetBypassVerified:
         return ["slot": .int(2), "bypassed": .bool(true)]
     case .mixerSetSendBypassVerified:
@@ -1045,6 +1082,15 @@ private func operationTraceCoverageParams(
         return ["ordinal": .int(1), "level_db": .string("-6"), "expected_current": .string("-∞")]
     case .mixerSetSendModeVerified:
         return ["ordinal": .int(1), "mode": .string("pre_fader"), "expected_current": .string("post_fader")]
+    case .mixerEnsureAuxBusVerified:
+        return ["track": .int(0), "confirmed": .bool(true), "idempotency_key": .string("auxbus_trace"),
+                "confirmed_plan_hash": .string(String(repeating: "a", count: 64))]
+    case .mixerRemoveAuxBusVerified:
+        return ["receipt": .string("auxbus_none"), "confirmed": .bool(true)]
+    case .mixerGetSideChainVerified:
+        return ["track": .int(0), "slot": .int(0), "plugin_name": .string("Compressor")]
+    case .mixerSetSideChainVerified:
+        return ["track": .int(0), "slot": .int(0), "plugin_name": .string("Compressor"), "source": .object(["kind": .string("none")])]
     case .mixerRemovePlugin:
         return ["track": .int(0), "slot": .int(0), "plugin_name": .string("Gain"), "confirmed": .bool(true)]
     case .mixerInsertPlugin:
@@ -1094,6 +1140,8 @@ private func operationTraceCoverageParams(
         return ["value": .string("1/16")]
     case .editRenameRegion:
         return ["track": .int(0), "start_bar": .int(1), "current_name": .string("MIDI Region"), "name": .string("Verse")]
+    case .editCreateRegion:
+        return ["track": .int(0), "track_name": .string("Lyrics"), "start_bar": .int(5)]
     case .editWriteChord:
         return ["bar": .int(5), "root": .string("D"), "quality": .string("major")]
     case .projectOpen:

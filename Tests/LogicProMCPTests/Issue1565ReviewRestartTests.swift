@@ -221,13 +221,9 @@ struct Issue1565ReviewRestartTests {
                 })
             })
         let runtime = AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: ax)
-        let mouse = AXMouseHelper.Runtime(
-            postMouseEvent: { _, _, _ in presses.add("mouse"); return false },
-            postKeyEvent: { _ in presses.add("key"); return false },
-            postUnicodeScalar: { _ in presses.add("unicode"); return false }, sleepMicros: { _ in })
 
         for name in ["Cycle", "Metronome", "CountIn", "Play"] {
-            let result = AccessibilityChannel.defaultToggleTransportButton(named: name, runtime: runtime, mouseRuntime: mouse)
+            let result = AccessibilityChannel.defaultToggleTransportButton(named: name, runtime: runtime)
             #expect(!result.isSuccess)
             let body = try Self.body(result)
             #expect(body["state"] as? String == "C")
@@ -237,7 +233,6 @@ struct Issue1565ReviewRestartTests {
             runFallback: { _, _ in presses.add("fallback"); return true })
         #expect(try Self.body(range)["control_bar_refusal"] as? String == "ambiguous_control_bar")
         #expect(AXLogicProElements.getTransportBar(runtime: runtime) == nil)
-        #expect(AXLogicProElements.findTransportButton(named: "Cycle", runtime: runtime) == nil)
         #expect(presses.all.isEmpty)
     }
 

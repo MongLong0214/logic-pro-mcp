@@ -56,7 +56,10 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
     var controlBatchReadsEnabled = false
     var beforeBatchRead: (@Sendable (AXUIElement, [String]) -> Void)?
     private(set) var setCalls: [(elementID: Int, attribute: String)] = []
+    /// Only the actions no handler of the test's own took: empty for a test that has one, whatever was pressed.
     private(set) var actionCalls: [(elementID: Int, action: String)] = []
+    /// Every action, also those a test's own handler took.
+    private(set) var allActionCalls: [(elementID: Int, action: String)] = []
 
     func element(_ id: Int) -> AXUIElement {
         if let element = elements[id] {
@@ -86,11 +89,14 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
     /// upward from a focused element (identity checks, window binding) reads it — a fixture that
     /// only sets children silently fails those walks and makes an identity guard look broken.
     func setChildren(_ element: AXUIElement, _ value: [AXUIElement]) {
-        children[key(for: element)] = value
+        let elementKey = key(for: element)
+        attributesLock.withLock { children[elementKey] = value }
         for child in value {
             setAttribute(child, kAXParentAttribute as String, element)
         }
     }
+
+    private func storedChildren(_ elementKey: Int) -> [AXUIElement]? { attributesLock.withLock { children[elementKey] } }
 
     /// The roles Logic's menu bar has: bar, bar item, and items below it.
     func setMenuRoles(bar: AXUIElement, menu: AXUIElement, items: [AXUIElement]) {
@@ -154,7 +160,7 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
                     // Children live separately from scalar attributes. A name
                     // census also batches AXRole and AXChildren in this runtime.
                     if name == kAXChildrenAttribute as String {
-                        switch childrenResultHandler?(element) ?? .success(children[id] ?? []) {
+                        switch childrenResultHandler?(element) ?? .success(storedChildren(id) ?? []) {
                         case let .success(items): values.append(items as NSArray)
                         case let .failure(error): return .failure(error)
                         }
@@ -195,9 +201,10 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
                 if let handled = childrenHandler?(element) {
                     return handled
                 }
-                return children[key(for: element)] ?? []
+                return storedChildren(key(for: element)) ?? []
             },
             performAction: { [self] element, action in
+                allActionCalls.append((key(for: element), action))
                 if let performActionHandler {
                     return performActionHandler(element, action)
                 }
@@ -205,7 +212,7 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
                 return true
             },
             childCount: { [self] element in
-                children[key(for: element)]?.count
+                storedChildren(key(for: element))?.count
             },
             actionNames: { [self] element in
                 if let handled = actionNamesHandler?(element) { return handled }
@@ -220,7 +227,7 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
                 if let handled = childrenResultHandler?(element) {
                     return handled
                 }
-                return .success(children[key(for: element)] ?? [])
+                return .success(storedChildren(key(for: element)) ?? [])
             },
             attributeValueResult: { [self] element, attribute in
                 if let handled = attributeValueResultHandler?(element, attribute) {
@@ -382,3 +389,18 @@ extension FakeAXRuntimeBuilder {
         setFrame(element, x: x, y: y, width: width, height: height)
     }
 }
+
+/// The channel's own keys, and one of each kind it no longer posts for a command (#1516): plain letters, keypad and
+/// punctuation keys, and Control. The input source and focus rules apply to every key, whichever operation uses it.
+let keysOfEveryKind = CGEventChannel.keyMap.merging([
+    "transport.pause": .keypad(65), "transport.resume": .keypad(76), "transport.rewind": .key(43), "transport.fast_forward": .key(47),
+    "edit.bounce_in_place": .control(11), "view.toggle_mixer": .key(7), "view.toggle_piano_roll": .key(35), "view.toggle_library": .key(16),
+    "view.toggle_score_editor": .key(45), "nav.zoom_to_fit": .key(6), "automation.toggle_view": .key(0),
+]) { own, _ in own }
+
+/// A Standard MIDI File of format 1 with two tracks of one note each.
+let twoTrackMIDIFile: Data = {
+    let track: [UInt8] = [0, 0x90, 60, 100, 0x83, 0x60, 0x80, 60, 0, 0, 0xFF, 0x2F, 0]
+    let chunk = [0x4D, 0x54, 0x72, 0x6B, 0, 0, 0, UInt8(track.count)] + track
+    return Data([0x4D, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, 0, 2, 0x01, 0xE0] + chunk + chunk)
+}()

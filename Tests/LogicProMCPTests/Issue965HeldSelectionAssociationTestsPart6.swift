@@ -3273,9 +3273,9 @@ extension Issue965HeldSelectionAssociationTests {
                 // An actual awaited metadata retry deterministically delivers the
                 // cache echo. No timed Task, sleep or synthetic boundary callback.
                 if fault == "before_final_read", f.selections.isEmpty {
-                    await cache.updateFader(strip: 0, volume: 0.5)
+                    await cache.changeLevel(strip: 0, to: "-20.0")
                 } else if fault == "during_final_read", f.selections.count == 2 {
-                    await cache.updateFader(strip: 0, volume: 0.5)
+                    await cache.changeLevel(strip: 0, to: "-20.0")
                 } else if fault == "project_epoch", f.selections.isEmpty {
                     await cache.advanceProjectEpoch()
                 } else if fault == "occlusion", f.selections.isEmpty {

@@ -133,14 +133,7 @@ private final class Logic13Bar: @unchecked Sendable {
             isTrusted: { true },
             isLogicProRunning: { true },
             hasVisibleWindow: { true },
-            logicRuntime: runtime(),
-            controlBarMouseRuntime: AXMouseHelper.Runtime(
-                postMouseEvent: { _, _, _ in false },
-                postKeyEvent: { _ in false },
-                postUnicodeScalar: { _ in false },
-                sleepMicros: { _ in }
-            )
-        )))
+            logicRuntime: runtime())))
         return router
     }
 }
@@ -206,22 +199,20 @@ struct Issue1621TransportStopLogic13Tests {
         #expect(envelope["error"] as? String == "readback_mismatch")
         let observedOn = try #require(envelope["observed"] as? Bool)
         #expect(observedOn)
-        let fallbackUnsafe = try #require(envelope["fallback_unsafe"] as? Bool)
-        #expect(fallbackUnsafe)
         let safeToRetry = try #require(envelope["safe_to_retry"] as? Bool)
         #expect(!safeToRetry)
         #expect(bar.stopPresses == 1)
         #expect(bar.playPresses == 0, "a failed Stop must not fall back to pressing Play")
     }
 
-    @Test("A control bar with no Stop button keeps the Play checkbox path")
-    func stopWithoutAStopButtonKeepsTheOlderPath() async throws {
-        // Logic 12 exposes no Stop button that is known, and its Play press is what stopped it.
+    @Test("A control bar with no Stop button presses nothing: Play would restart playback")
+    func stopWithoutAStopButtonPressesNothing() async throws {
         let bar = Logic13Bar(playing: true, withStopButton: false)
         let router = await bar.router()
         _ = await router.route(operation: "transport.stop", params: [:])
         #expect(bar.stopPresses == 0)
-        #expect(bar.playPresses >= 1)
+        #expect(bar.playPresses == 0)
+        #expect(bar.isPlaying)
     }
 
     @Test("A Stop identifier read that fails presses nothing and refuses; it does not fall back to Play")
@@ -234,7 +225,9 @@ struct Issue1621TransportStopLogic13Tests {
         #expect(!result.isSuccess)
         let envelope = try #require(issue1621Object(result.message))
         #expect(envelope["state"] as? String == "C")
-        #expect(envelope["reason"] as? String == "stop_button_unresolved")
+        #expect(envelope["error"] as? String == "element_not_found")
+        let attempted = try #require(envelope["write_attempted"] as? Bool)
+        #expect(!attempted)
         #expect(bar.playPresses == 0, "the Play checkbox was pressed: playback restarts on Logic 13")
         #expect(bar.stopPresses == 0)
         #expect(bar.isPlaying)
@@ -250,7 +243,9 @@ struct Issue1621TransportStopLogic13Tests {
         #expect(!result.isSuccess)
         let envelope = try #require(issue1621Object(result.message))
         #expect(envelope["state"] as? String == "C")
-        #expect(envelope["reason"] as? String == "stop_button_unresolved")
+        #expect(envelope["error"] as? String == "element_not_found")
+        let attempted = try #require(envelope["write_attempted"] as? Bool)
+        #expect(!attempted)
         #expect(bar.playPresses == 0)
         #expect(bar.stopPresses == 0)
         #expect(bar.isPlaying)

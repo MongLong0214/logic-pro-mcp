@@ -100,6 +100,10 @@ struct OperationCatalogTests {
         .tracksRecordSequence: ["instrument", "instrument_path"],
     ]
     private static let dispatcherRejectedParams: [OperationID: Set<String>] = [
+        .mixerSetVolume: ["value", "volume"],
+        .mixerSetMasterVolume: ["value", "volume"],
+        .mixerSetSendLevelVerified: ["value", "volume", "level"],
+        .mixerEnsureAuxBusVerified: ["value", "volume", "level"],
         .midiPlaySequence: ["channel"],
         .midiSendSysEx: ["port"],
         .midiImportFile: ["port"],
@@ -116,7 +120,7 @@ struct OperationCatalogTests {
         .transportSetTempo: ["bpm", "tempo"],
         .transportGotoPosition: ["bar", "position"],
         .transportSetCycleRange: ["end", "start"],
-        .mixerSetVolume: ["value", "volume"],
+        .mixerSetVolume: ["level_db"],
         .mixerSetPan: ["pan", "value"],
         .mixerSetOutputVerified: ["destination", "expected_current"],
         .mixerSetInputBusVerified: ["destination", "expected_current", "replace_existing"],
@@ -125,9 +129,16 @@ struct OperationCatalogTests {
         .mixerGetSendBypassVerified: ["ordinal"],
         .mixerSetSendBypassVerified: ["ordinal", "bypassed", "expected_current"],
         .pluginsSetBypassVerified: ["slot", "bypassed"],
+        .pluginsGetParametersVerified: ["compare_to", "insert"],
+        .pluginsApplyParametersVerified: ["changes", "confirmed", "idempotency_key", "insert", "recommendation", "reset"],
+        .pluginsUndoParametersVerified: ["idempotency_key", "insert"],
         .mixerSetSendLevelVerified: ["ordinal", "level_db", "expected_current"],
         .mixerSetSendModeVerified: ["ordinal", "mode", "expected_current"],
-        .mixerSetMasterVolume: ["value", "volume"],
+        .mixerEnsureAuxBusVerified: ["via", "bus", "name", "level_db", "output", "allow_create_aux", "confirmed", "confirmed_plan_hash", "idempotency_key"],
+        .mixerRemoveAuxBusVerified: ["receipt", "confirmed"],
+        .mixerGetSideChainVerified: ["slot", "plugin_name"],
+        .mixerSetSideChainVerified: ["slot", "plugin_name", "source", "expected_current"],
+        .mixerSetMasterVolume: ["level_db"],
         .mixerBank: ["count", "direction"],
         .mixerRemovePlugin: ["confirmed", "plugin_name", "slot"],
         .mixerInsertPlugin: [
@@ -170,6 +181,7 @@ struct OperationCatalogTests {
         ],
         .audioAnalyzeSpectrum: ["path", "target_curve"],
         .audioRecommendEQ: ["minimum_level", "path"],
+        .audioRecommendCompressor: ["circuit_type", "path"],
         .audioCompareSpectra: ["after_path", "before_path", "comparison_mode", "output_root"],
         .systemListRecentTraces: ["limit"],
         .systemGetTrace: ["trace_id"],
@@ -202,34 +214,26 @@ struct OperationCatalogTests {
             "insert", "mode", "plugin", "plugin_id", "plugin_name", "project_expected_path", "slot",
         ],
         .editQuantize: ["grid", "value"],
-        .editRenameRegion: ["current_name", "name", "start_bar", "track"],
-        .editWriteChord: ["bar", "bass", "extensions", "quality", "replace_existing", "root"],
+        .editRenameRegion: ["current_name", "name", "replace_existing", "start_bar", "track"],
+        .editCreateRegion: ["name", "start_bar", "track", "track_name"],
+        .editWriteChord: ["bar", "bass", "beat", "extensions", "quality", "replace_existing", "root"],
         .editDuplicate: ["scope"],
         .projectOpen: ["confirmed", "path"],
         .projectSaveAs: ["confirmed", "path"],
         .projectSave: ["path", "project_ref"],
         .projectClose: ["confirmed", "path", "project_ref", "saving"],
         .projectQuit: ["confirmed", "saving"],
-        .projectExportPlan: [
-            "artifact", "artifacts", "collision_policy", "kind", "naming_policy",
-            "outputRoot", "output_root", "path", "project", "projects",
-        ],
-        .projectExportRun: [
-            "artifact", "artifacts", "collision_policy", "confirmed", "kind", "naming_policy",
-            "outputRoot", "output_root", "path", "project", "projects",
-        ],
-        .projectExportResume: [
-            "artifact", "artifacts", "collision_policy", "confirmed", "kind", "naming_policy",
-            "outputRoot", "output_root", "path", "project", "projects",
-        ],
-        .projectBounce: ["bit_depth", "file_type", "filename", "output_dir", "overwrite", "range", "sample_rate", "timeout_seconds"],
+        .projectExportPlan: ["artifact", "artifacts", "bit_depth", "collision_policy", "kind", "naming_policy", "outputRoot", "output_root", "path", "project", "projects", "range", "sample_rate"],
+        .projectExportRun: ["artifact", "artifacts", "bit_depth", "collision_policy", "confirmed", "kind", "naming_policy", "outputRoot", "output_root", "path", "project", "projects", "range", "sample_rate"],
+        .projectExportResume: ["artifact", "artifacts", "bit_depth", "collision_policy", "confirmed", "kind", "naming_policy", "outputRoot", "output_root", "path", "project", "projects", "range", "sample_rate"],
+        .projectBounce: ["bit_depth", "file_type", "filename", "output_dir", "overwrite", "path", "project_ref", "range", "sample_rate", "timeout_seconds"],
         .projectCleanupApply: ["confirmed", "name", "names", "new_name", "stepId", "step_id"],
         .projectPlanSessionRepair: ["allow_create_aux", "allow_replace_send", "allow_stack_membership_change", "digest", "names", "on_ambiguity", "plan_id", "policy", "snapshot_id"],
         .projectApplySessionRepair: ["confirmed", "digest", "idempotency_key", "plan_id"],
         .projectInspectSession: ["allow_ui_navigation", "domains", "scope", "snapshot_id"],
-        .projectOrganizePlan: ["overrides", "snapshot_id"],
+        .projectOrganizePlan: ["order", "overrides", "path", "snapshot_id", "stack_type", "steps"],
         .projectOfflineRead: ["midi_destination", "midi_region", "path"],
-        .projectOfflineEdit: ["confirmed", "destination", "edits", "mode", "owned", "repair_plan", "source"],
+        .projectOfflineEdit: ["confirmed", "destination", "edits", "mode", "organize_plan", "owned", "repair_plan", "source"],
         .midiSendNote: ["channel", "duration_ms", "note", "port", "velocity"],
         .midiSendChord: ["channel", "duration_ms", "notes", "port", "velocity"],
         .midiSendCC: ["channel", "controller", "port", "value"],
@@ -297,11 +301,17 @@ struct OperationCatalogTests {
         var params: [String: Value] = [key: .int(value)]
         switch operationID {
         case .mixerSetVolume:
-            params["value"] = .double(0.3)
+            params["level_db"] = .string("-20.0")
         case .mixerSetPan:
             params["value"] = .double(0.25)
         case .mixerSetOutputVerified:
             params["destination"] = .object(["kind": .string("bus"), "number": .int(1)])
+        case .mixerEnsureAuxBusVerified:
+            break
+        case .mixerGetSideChainVerified, .mixerSetSideChainVerified:
+            params["slot"] = .int(0)
+            params["plugin_name"] = .string("Compressor")
+            if operationID == .mixerSetSideChainVerified { params["source"] = .object(["kind": .string("none")]) }
         case .mixerRemovePlugin:
             params["slot"] = .int(0)
             params["plugin_name"] = .string("Gain")
@@ -321,6 +331,9 @@ struct OperationCatalogTests {
             params["start_bar"] = .int(1)
             params["current_name"] = .string("Selector Probe Region")
             params["name"] = .string("Selector Probe")
+        case .editCreateRegion:
+            params["start_bar"] = .int(1)
+            params["track_name"] = .string("Track \(value)")
         case .navigateRenameMarker, .tracksRename:
             params["name"] = .string("Selector Probe")
         case .tracksMute, .tracksSolo, .tracksArm:
@@ -477,7 +490,7 @@ struct OperationCatalogTests {
 
     @Test("trace commands use the registered strict MCP path")
     func traceCommandsUseRegisteredStrictMCPPath() async throws {
-        let handlers = await LogicProServer().makeHandlers()
+        let handlers = await LogicProServer(pollerRuntime: .fastTest).makeHandlers()
 
         try await withOperationTraceEnvironment {
             await OperationTraceStore.shared.clear()
@@ -624,7 +637,7 @@ struct OperationCatalogTests {
 
     @Test("strict: advertised selectors use dispatcher proof or explicit live qualification")
     func advertisedSelectorsUseDispatcherProofOrLiveQualification() async throws {
-        let handlers = await LogicProServer().makeHandlers()
+        let handlers = await LogicProServer(pollerRuntime: .fastTest).makeHandlers()
         let advertised = OperationRegistry.specs.flatMap { spec in
             ["index", "track"].compactMap { key -> (OperationSpec, String)? in
                 spec.allowedParams.contains(key) ? (spec, key) : nil
@@ -699,7 +712,7 @@ struct OperationCatalogTests {
 
     @Test("strict: registered command rejects unknown params as typed State C")
     func strictUnknownParamsRejectedBeforeDispatch() async throws {
-        let handlers = await LogicProServer().makeHandlers()
+        let handlers = await LogicProServer(pollerRuntime: .fastTest).makeHandlers()
         let result = await handlers.callTool(
             CallTool.Parameters(
                 name: "logic_system",
@@ -757,7 +770,7 @@ struct OperationCatalogTests {
 
     @Test("strict: target_ref allowance exactly follows target policy")
     func targetRefAllowanceMatchesTargetPolicy() async throws {
-        let handlers = await LogicProServer().makeHandlers()
+        let handlers = await LogicProServer(pollerRuntime: .fastTest).makeHandlers()
 
         for spec in OperationRegistry.specs {
             let requiresTarget = spec.target == .acceptsStableTarget
@@ -893,7 +906,7 @@ struct OperationCatalogTests {
     @Test("compatibility: strict flag defaults on and flag-off preserves legacy pass-through")
     func compatibilityStrictFlagOff() async {
         #expect(FeatureFlags.adr003StrictParams)
-        let handlers = await LogicProServer().makeHandlers()
+        let handlers = await LogicProServer(pollerRuntime: .fastTest).makeHandlers()
 
         await FeatureFlags.withAdr003StrictParamsForTests(false) {
             #expect(
@@ -1034,7 +1047,7 @@ struct OperationCatalogTests {
 
     @Test("catalog: exact URI is advertised only by resources/templates/list")
     func catalogUsesLiteralTemplateDiscoverySurface() async {
-        let handlers = await LogicProServer().makeHandlers()
+        let handlers = await LogicProServer(pollerRuntime: .fastTest).makeHandlers()
         let resources = await handlers.listResources(ListResources.Parameters())
         let templates = await handlers.listResourceTemplates(ListResourceTemplates.Parameters())
 
@@ -1044,7 +1057,7 @@ struct OperationCatalogTests {
 
     @Test("unregistered commands stay rejected regardless of raw params")
     func unregisteredCommandRejectionIgnoresRawParams() async {
-        let handlers = await LogicProServer().makeHandlers()
+        let handlers = await LogicProServer(pollerRuntime: .fastTest).makeHandlers()
         let baseline = await handlers.callTool(
             CallTool.Parameters(
                 name: "logic_system",

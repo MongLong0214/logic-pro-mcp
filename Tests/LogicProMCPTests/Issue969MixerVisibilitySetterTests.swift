@@ -13,6 +13,12 @@ struct Issue969MixerVisibilitySetterTests {
         let rail: AXUIElement
         let menuBar: AXUIElement
         let view: AXUIElement
+        /// The menu itself. AXCancel goes here; on the title it answers 0 and leaves Logic in the menu (LB-155).
+        lazy var viewMenu: AXUIElement = {
+            let menu = builder.element(969_990)
+            builder.setRole(menu, kAXMenuRole as String)
+            return menu
+        }()
         let toggle: AXUIElement
         let mixer: AXUIElement
         var showing: Bool
@@ -84,7 +90,7 @@ struct Issue969MixerVisibilitySetterTests {
             builder.setAttribute(toggle, kAXEnabledAttribute as String, true)
             builder.setActionNames(toggle, [kAXPressAction as String])
             builder.setChildren(menuBar, [view])
-            builder.setChildren(view, [toggle])
+            builder.setChildren(view, [viewMenu]); builder.setChildren(viewMenu, [toggle])
             builder.setRole(mixer, kAXGroupRole as String)
             builder.setAttribute(mixer, kAXIdentifierAttribute as String, "Mixer")
             builder.setChildren(mixer, [])
@@ -166,7 +172,8 @@ struct Issue969MixerVisibilitySetterTests {
                     }
                     events.append("unexpected_setter"); Issue.record("visibility must not set an AX attribute"); return false
                 }, performActionHandler: { [self] element, action in
-                    if CFEqual(element, view) {
+                    if CFEqual(element, view) && action == kAXPressAction as String
+                        || CFEqual(element, viewMenu) && action == kAXCancelAction as String {
                         if action == kAXPressAction as String {
                             events.append("open_view")
                             builder.setAttribute(view, kAXSelectedAttribute as String, true)
@@ -890,12 +897,30 @@ struct Issue969MixerVisibilitySetterTests {
         #expect(fixture.events == ["open_view", effect ? "show_mixer" : "hide_mixer"])
     }
 
-    @Test(arguments: ["piano_roll", "score", "step_editor", "library", "inspector", "automation"])
+    @Test(arguments: ["piano_roll", "score", "step_editor", "inspector", "automation"])
     func explicitVisibilityForOtherViewsIsRejectedWithoutRouting(view: String) async throws {
         let fixture = Fixture(showing: false)
         let body = try await set(fixture, visible: true, view: view)
         #expect(body["state"] as? String == "C")
         #expect(fixture.events.isEmpty)
+    }
+
+    @Test func explicitLibraryVisibilityReachesThePaneControl() async {
+        let router = ChannelRouter()
+        let channel = MockChannel(id: .accessibility)
+        await router.register(channel)
+        for visible in [true, false] {
+            let reply = await NavigateDispatcher.handle(
+                command: "toggle_view", params: ["view": .string("library"), "visible": .bool(visible)],
+                router: router, cache: StateCache())
+            let ops = await channel.executedOps
+            do {
+                let held = reply.isError != true
+                #expect(held)
+            }
+            #expect(ops.last?.0 == "view.toggle_library")
+            #expect(ops.last?.1["visible"] == String(visible))
+        }
     }
 
     @Test func aStringBooleanIsNotAnExplicitFinalState() async throws {
@@ -916,7 +941,7 @@ struct Issue969MixerVisibilitySetterTests {
             await channel.execute(operation: "view.set_mixer_visibility", params: ["visible": "true"])
         }
         let message: String
-        switch result { case .success(let value), .error(let value): message = value }
+        switch result { case .success(let value), .error(let value), .notSent(let value): message = value }
         let body = try #require(sharedJSONObject(message))
         #expect(body["state"] as? String == "B")
         #expect(body["reason"] as? String == "readback_unavailable")

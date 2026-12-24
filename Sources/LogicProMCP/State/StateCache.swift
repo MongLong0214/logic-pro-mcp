@@ -287,25 +287,6 @@ actor StateCache {
     private(set) var markersFetchedAt: Date = .distantPast
     private(set) var regionsFetchedAt: Date = .distantPast
 
-    /// v3.1.0 (Ralph-2 / C1 fix) — per-strip fader-echo write timestamp.
-    /// Updated whenever `updateFader` ingests an MCU pitch-bend echo (or any
-    /// other volume write). `MCUChannel.pollFaderEcho` compares this against
-    /// its send-time stamp so a stale cache value from a previous `set_volume`
-    /// cannot masquerade as a fresh echo and produce a false `verified:true`.
-    private var faderUpdatedAt: [Int: Date] = [:]
-
-    /// The master fader's last MCU echo. It has its own slot because the master is not a track:
-    /// kept as strip 8 it shared a volume and a timestamp with the ninth track, so that track's
-    /// echo could confirm a master write and a master echo overwrote that track's volume.
-    private var masterFaderEcho: (volume: Double?, updatedAt: Date?) = (nil, nil)
-
-    /// v3.1.3 (#1) — per-strip V-Pot LED-ring echo write timestamp. Mirrors
-    /// `faderUpdatedAt` for the pan path. `MCUChannel.pollPanEcho` compares
-    /// this to the send-time stamp so a previously-cached pan value cannot
-    /// masquerade as a fresh Logic echo and false-positively flip a pan
-    /// write to State A.
-    private var panUpdatedAt: [Int: Date] = [:]
-
     /// v3.1.1 (P1-3) — consecutive empty-track polls observed while
     /// `hasDocument == true`. Logic Pro sporadically returns an empty track
     /// list when a modal dialog is over the arrange (file-open panel,
@@ -646,13 +627,6 @@ actor StateCache {
         }
     }
 
-    private func ensureChannelStripExists(at index: Int) {
-        guard index >= 0 else { return }
-        while channelStrips.count <= index {
-            channelStrips.append(ChannelStripState(trackIndex: channelStrips.count))
-        }
-    }
-
     private func advanceSectionRevision(_ section: CacheSectionID) {
         sectionRevisions[section, default: 0] += 1
     }
@@ -921,106 +895,6 @@ actor StateCache {
     }
 
     // MARK: - MCU Feedback Write
-
-    func updateFader(strip: Int, volume: Double) {
-        ensureChannelStripExists(at: strip)
-        guard channelStrips.indices.contains(strip) else { return }
-        channelStrips[strip].volume = volume
-        // v3.1.0 (Ralph-2 / C1) — stamp the write time so pollFaderEcho can
-        // tell a fresh echo from a stale cache hit left over from a prior
-        // identical-value set_volume call.
-        faderUpdatedAt[strip] = Date()
-        advanceSectionRevision(.mixer)
-    }
-
-    /// Applies the fader value only if the mixer has not changed since
-    /// `observed` was captured before the read that produced it.
-    @discardableResult
-    func updateFader(
-        strip: Int,
-        volume: Double,
-        ifCurrent observed: SectionVersion
-    ) -> Bool {
-        guard accepts(observed, for: .mixer) else { return false }
-        updateFader(strip: strip, volume: volume)
-        return true
-    }
-
-    /// v3.1.0 (Ralph-2 / C1) — last time an MCU echo (or any other caller)
-    /// wrote a volume into this strip. Returns nil when no write has been
-    /// observed on this strip this session.
-    func getFaderUpdatedAt(strip: Int) -> Date? {
-        faderUpdatedAt[strip]
-    }
-
-    /// v3.1.3 (#1) — write a pan value (-1.0..+1.0) for the given strip and
-    /// stamp the moment the echo arrived. Decoded from MCU V-Pot LED-ring
-    /// CC 0x30..0x37 frames by `MCUFeedbackParser`.
-    func updatePan(strip: Int, value: Double) {
-        ensureChannelStripExists(at: strip)
-        guard channelStrips.indices.contains(strip) else { return }
-        channelStrips[strip].pan = min(max(value, -1.0), 1.0)
-        panUpdatedAt[strip] = Date()
-        advanceSectionRevision(.mixer)
-    }
-
-    /// Applies the pan value only if the mixer has not changed since
-    /// `observed` was captured before the read that produced it.
-    @discardableResult
-    func updatePan(
-        strip: Int,
-        value: Double,
-        ifCurrent observed: SectionVersion
-    ) -> Bool {
-        guard accepts(observed, for: .mixer) else { return false }
-        updatePan(strip: strip, value: value)
-        return true
-    }
-
-    /// v3.1.3 (#1) — last time a V-Pot LED-ring echo wrote a pan into this
-    /// strip. Returns nil when no echo has been observed this session.
-    func getPanUpdatedAt(strip: Int) -> Date? {
-        panUpdatedAt[strip]
-    }
-
-    /// v3.1.3 (#1) — current cached pan for the strip, or nil when the
-    /// strip hasn't been initialised. Convenience for `pollPanEcho`.
-    func getPanValue(strip: Int) -> Double? {
-        guard let cs = getChannelStrip(at: strip) else { return nil }
-        return cs.pan
-    }
-
-    /// v3.4.5-rc5 — TOCTOU race fix. Atomic snapshot
-    /// of (volume, faderUpdatedAt) for a strip in a single actor turn.
-    ///
-    /// Background: `pollFaderEcho` previously read the volume and the
-    /// timestamp in two separate `await cache.…` calls. Between those
-    /// awaits a concurrent MCU feedback event could land via
-    /// `updateFader`, pairing an old value from the first read with a new
-    /// timestamp from the second — and a stale value could then pass the
-    /// `writtenAt > sendAt` freshness guard and false-positive State A on
-    /// a disconnected transport. Reading both in one actor turn closes the
-    /// window. Returns `(nil, nil)` when the strip has no cached state.
-    func getFaderEchoSnapshot(strip: Int) -> (volume: Double?, updatedAt: Date?) {
-        return (channelStrips.indices.contains(strip) ? channelStrips[strip].volume : nil,
-                faderUpdatedAt[strip])
-    }
-
-    func updateMasterFader(volume: Double) {
-        masterFaderEcho = (volume, Date())
-    }
-
-    /// Master counterpart to `getFaderEchoSnapshot(strip:)`, read in the same single actor turn.
-    func getMasterFaderEchoSnapshot() -> (volume: Double?, updatedAt: Date?) {
-        masterFaderEcho
-    }
-
-    /// v3.4.5-rc5. Pan counterpart to
-    /// `getFaderEchoSnapshot`. Same atomicity rationale.
-    func getPanEchoSnapshot(strip: Int) -> (pan: Double?, updatedAt: Date?) {
-        return (channelStrips.indices.contains(strip) ? channelStrips[strip].pan : nil,
-                panUpdatedAt[strip])
-    }
 
     func updateMCUConnection(_ state: MCUConnectionState) {
         var previous = mcuConnection

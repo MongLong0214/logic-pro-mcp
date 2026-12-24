@@ -201,7 +201,7 @@ def main(argv=None):
     print()
     print(f"{len(found) + len(unparsed)} site(s). `{BANNED}` turns off the case-insensitive")
     print("comparison every localized element specifier in this product depends on. Inside one,")
-    print("the folded tables in Scripts/logic_ui_labels.py stop matching -- in all ten languages")
+    print("folded label tables stop matching -- in all ten languages")
     print("at once -- and the specifier reports the element is ABSENT rather than failing.")
     print("Compare case-insensitively, which is AppleScript's default, and leave the fold alone.")
     return 1

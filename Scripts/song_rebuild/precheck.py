@@ -40,15 +40,10 @@ def main():
     for a in args:
         if a.endswith('.json') and Path(a).is_file():
             plan=json.loads(Path(a).read_text())
-            if isinstance(plan,dict) and all(isinstance(v,dict) for v in plan.values()) and 'templates' not in plan:
+            if isinstance(plan,dict) and all(isinstance(v,dict) for v in plan.values()):
                 for r,q in plan.items():
                     bad=[k for k,(lo,hi) in dict(ceil=(-10,0),gain=(-20,20),eq=(-24,24),post=(-20,20),release=(0,20),shelf=(-24,24)).items() if q.get(k) is not None and not lo<=q[k]<=hi]
                     if bad:fail(f'plan value out of range {r} {bad}')
-    # Template sessions: the bounce range must equal the clock end (last region end), checked offline.
-    if any(a.endswith('templates_live.py') for a in args):
-        req=next(a for a in args if a.endswith('.json'))
-        d=subprocess.run([sys.executable,'-B',str(P/'templates_live.py'),str(folder),req],env=dict(os.environ,DRY='1',PYTHONPATH=f'{V}:{P}'),cwd=V,capture_output=True,text=True)
-        if d.returncode:fail('template dry run: '+d.stderr.strip()[-120:])
     import lane_wait  # noqa: import check
     from Scripts.score_rebuild import unattended,logic,runner
     from Scripts.score_rebuild.storage import read_json
@@ -57,7 +52,7 @@ def main():
     if folder is not None and (folder/'Score/performance.json').exists() and (folder.parent.parent.parent/'MIDI').exists():
         sc=json.loads((folder/'Score/performance.json').read_text())['score']
         if any(l['stack'] for l in sc['lines']):fail('stacks on a supplied-MIDI score')
-    # Banks must be byte-identical to the ones the prediction/templates used (<out>/MIDI/banks.json {track: sha256}).
+    # Banks must be byte-identical to the ones the prediction used (<out>/MIDI/banks.json {track: sha256}).
     if folder is not None:
         exp=folder.parent.parent.parent/'MIDI'/'banks.json'
         if exp.exists():

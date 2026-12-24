@@ -44,6 +44,62 @@ The offline pass produces `Arrangement.mid`, an edit study, zone mappings,
 instruments and a forecast. Inspect the region names and note ranges in a
 MIDI editor. Predictions do not measure Sampler playback.
 
+### Tempo, metre and bar lines
+
+Tempo and bar lines are read from the mix, never from the supplied MIDI. The
+grid may start with a pickup, change its tempo and change between 4/4, 3/4 and
+6/8. Three refusals mean that the recording does not decide; each names the bars:
+
+- `ambiguous_downbeat`: no beat stands out as the first of the bar, as in music
+  that repeats every half bar.
+- `ambiguous_half_time`: the pulse could as well be half or twice as fast.
+- `ambiguous_metre`: a metre or tempo that does not last eight bars, such as one
+  bar of 2/4, or 3/4 next to 6/8. Real ones are refused with the false ones.
+
+A shuffle is written as 4/4 with triplets. 12/8 is not told apart from its
+neighbours: it is written as pairs of 6/8, or when fast as 4/4 whose quarters are
+the dotted beats. When a song puts its chord changes and its heaviest beat on the
+third beat, that beat is taken for the first.
+
+When a song is refused, or its bar lines are wrong, name the metres in a file
+`metre.json` beside the mix:
+
+```json
+{"downbeats": {"1": 0.48, "2": 2.48}, "bars": {"1": "4/4", "17": "6/8", "25": "4/4"}}
+```
+
+`downbeats` gives the start of bars 1 and 2 in seconds, to about 0.05 s; bar 1 is
+the first full bar, what comes before it is the pickup. `bars` names the bar at
+which each metre begins: 2/4, 3/4, 4/4, 6/8, 9/8 or 12/8. Name a bar again where
+only the tempo jumps; elsewhere it may drift but not jump. The bars are then taken
+from the file, and their exact places from the recording.
+
+The map is checked against the recording:
+
+- `metre_map_contradicted`: the recording clearly has its first beats elsewhere.
+- `metre_map_needs_times`: the places of some bars are not safe. Give the start of
+  at least every fourth bar there. 12/8 always needs this.
+- `metre_map_beyond_end`: a named bar does not exist.
+- `invalid_metre_map`: the file cannot be read, its times are out of order, or it
+  asks for an impossible tempo.
+
+If you hear the song as you wrote it, overrule the first of these: time bars 1 and
+2, every fourth bar and every bar named in `bars`, and add `"sure": true`. The bar
+lines are then taken from the file alone, evenly between the timed bars. The other
+refusals stay. The report and `summary.json` say under `metre` that the metre was
+given by you and is NOT confirmed by the recording, and what the recording said.
+
+In music that repeats every half bar the check cannot tell right from wrong and
+follows the map.
+
+`Transcription/correspondence.json` lists every supplied note with the score
+row it became, or the reason it was dropped.
+Unless the MIDI is taken as it is, each note also says how well the recording
+supports it: `attack`, `pitch` and `confidence` from 0 to 1, `moved` in seconds
+and `disagrees`. These values change no note. On made recordings they rank a
+late, invented or wrong-key note below a right one in at least 99 % of pairs,
+but a wrong drum piece in only 75 %: do not rely on them for that.
+
 ## Refine an exported MIDI performance
 
 Use a combined file with named instrument tracks or a directory of individual
@@ -99,10 +155,10 @@ mix sample rate outside the project. Its digest is in `summary.json`.
 This reference may exceed unity. Keep it out of the playback path.
 
 The reader converts the global tempo map to elapsed seconds before replacing
-the grid. It checks supplied notes against energy rises and pitched decays,
-keeps short GM hits, and drops out-of-range keys and control data. It never
-switches to a generated transcription. Check the per-part decisions in
-`summary.json`, especially for quiet attacks or dense chord changes.
+the grid. It asks each stem whether it sounds the supplied note (see
+[Which supplied notes stay](#which-supplied-notes-stay)), and drops
+out-of-range keys and control data. It never switches to a generated
+transcription. Check the per-part decisions in `summary.json`.
 For monophonic bass, `pitchCorrections` counts changes of one or two
 semitones in either direction or one octave down. Only attacks confirmed
 by the stem are eligible. After the first 30 ms, the command checks at
@@ -151,14 +207,39 @@ one 24-bit quantization step per active solo plus one for the mix fails
 with `nonadditive_output`. Check for missing parts, audible guides or
 shared output processing before relying on the level measurements.
 
-To reduce sustained tails, the command limits keyboard, strings, synth,
-woodwind and effects parts to five simultaneous notes. It allows an average of 12 woodwind,
-15 string and 18 synth or effects attacks per measure from the first attack
-through the last release, counting at least one measure. A dense fill can
-use space left by quieter measures. Above that average the command keeps
-the boundaries and favors stronger notes across the occupied measures.
-Inspect wide chords and fast runs because these limits can remove intentional
-notes.
+A score line holds as many notes as Logic's Sampler plays at once, 16; beyond
+that the quietest yields (`voiceLimit`). A part with more simultaneous notes
+than human tracks have only gets a warning: `a7.json` names the measure, the
+value and the human band under `warnings`, and no note is deleted for it.
+
+### Which supplied notes stay
+
+This rule is a candidate until the freeze of #1749. The stem decides by what
+sounds, not by an attack: a tied note, a repeated note without a new attack
+and a long decay stay.
+
+- **Presence.** A note is dropped (`absent`) only when its own partials, those
+  no other kept note covers, carry no more in its time than keys nobody
+  supplied, although a quiet note of this part would have stood out there. The
+  other stems' leak is measured and taken off first. What cannot be judged
+  stays and is counted as `undecided`. A drum hit needs a rise at its time;
+  which drum it is, is not judged.
+- **Octave** (bass, guitar, keyboard, synth). A note goes an octave down
+  (`octaveDown`) only when the lower key's odd partials stand out and its even
+  partials are no stronger than in this part's undoubled notes. A played
+  octave stays.
+- **End** (guitar, keyboard, strings, effects). A looped recording holds its
+  level until the note ends, so the end has to carry the whole decay. The
+  written end moves (`shortened`) to where the pitch is shown to stop.
+
+On exact renders with known notes, the rule lost 1.2% of the true notes; the
+earlier attack rule lost 19.9%. It still keeps 48% of the false notes. Most of
+those lie 12, 19 or 24 semitones above a sounding note, or are a wrong drum on
+a true hit, where the stem's power cannot tell. Guitar, strings, brass,
+woodwinds and effects drop fewer than 80% of the false notes that can be told.
+Of the octave changes 97% were right, and a third of the wrong octaves was
+found. The octave and end rules are off for the other part types, because they
+failed there or had too few cases.
 
 ### Use already fitted MIDI as-is
 
@@ -169,14 +250,14 @@ cannot hold the note otherwise:
 
 - `trimmedAtEnd`: a note that runs past the song ends at the song end.
 - `trimmedAtRetrigger`: a note ends where the same pitch starts again.
-- `trimmedAtVoiceCap`: bass holds one note and guitar six; at a new onset
-  beyond that, the earliest sounding note ends.
+- `trimmedAtVoiceCap`: at a new onset beyond 16 voices, the earliest
+  sounding note ends.
 
 Each part's run record counts these trims under `normalised`. The command
 refuses the song with `as_is_illegal_pitch` for a pitch outside the part's
 range, `as_is_onset_after_end` for a note that starts after the song, and
 `as_is_note_too_short` when a trim would leave a note shorter than one tick.
-Two bass notes that start on the same tick are refused this way. Onsets and
+Onsets and
 ends are still rounded to score ticks when the arrangement is built, so as-is
 timing is tick-accurate, not sample-accurate.
 

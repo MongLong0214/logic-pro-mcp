@@ -26,6 +26,8 @@ actor AppleScriptChannel: Channel {
         /// #1917: a modal panel Logic has up (name and kind), read before `project.open`. Fake
         /// runtimes answer "none" unless they set it, so no test reads the live machine.
         let leftoverModal: @Sendable () -> (name: String, kind: String)?
+        /// Whether Logic bounces or exports, asked right before `project.open` opens anything.
+        let busy: @Sendable () async -> AccessibilityChannel.LogicBusy?
 
         init(
             isLogicProRunning: @escaping @Sendable () -> Bool,
@@ -36,7 +38,8 @@ actor AppleScriptChannel: Channel {
             fileModificationDate: @escaping @Sendable (String) -> Date? = {
                 (try? FileManager.default.attributesOfItem(atPath: $0)[.modificationDate]) as? Date
             },
-            leftoverModal: @escaping @Sendable () -> (name: String, kind: String)? = { nil }
+            leftoverModal: @escaping @Sendable () -> (name: String, kind: String)? = { nil },
+            busy: @escaping @Sendable () async -> AccessibilityChannel.LogicBusy? = { nil }
         ) {
             self.isLogicProRunning = isLogicProRunning
             self.openFile = openFile
@@ -45,6 +48,7 @@ actor AppleScriptChannel: Channel {
             self.fileExists = fileExists
             self.fileModificationDate = fileModificationDate
             self.leftoverModal = leftoverModal
+            self.busy = busy
         }
 
         static let production = Runtime(
@@ -83,6 +87,11 @@ actor AppleScriptChannel: Channel {
                     AXHelpers.getTitle(panel) ?? "",
                     AXHelpers.getRole(panel) ?? ""
                 )
+            },
+            busy: {
+                // A Logic that does not run bounces nothing; opening the project launches it.
+                guard ProcessUtils.logicProcessPresent() else { return nil }
+                return await AccessibilityChannel.logicBusy(runtime: .production) { try? await Task.sleep(nanoseconds: 100_000_000) }
             }
         )
     }
@@ -173,10 +182,10 @@ actor AppleScriptChannel: Channel {
             return Self.wrapMutatingResult(raw, operation: operation)
 
         case "transport.pause":
-            return .error("Unsupported AppleScript operation: \(operation)")
+            return .notSent("Unsupported AppleScript operation: \(operation)")
 
         default:
-            return .error("Unsupported AppleScript operation: \(operation)")
+            return .notSent("Unsupported AppleScript operation: \(operation)")
         }
     }
 
@@ -368,7 +377,7 @@ actor AppleScriptChannel: Channel {
         switch probe {
         case .success:
             return .healthy(detail: "AppleScript ready")
-        case .error(let message):
+        case .error(let message), .notSent(let message):
             return .unavailable(message)
         }
     }
@@ -388,7 +397,7 @@ actor AppleScriptChannel: Channel {
         // and asking spawned `osascript` from resource reads after Logic quit (live: three
         // document-path queries 20-55 s after the process was gone). Launching goes through
         // NSWorkspace, not this runner.
-        guard logicPresent() else { return .error("Logic Pro is not running") }
+        guard logicPresent() else { return .notSent("Logic Pro is not running") }
         let types = ScriptedKeys.holdsKeys(source) || ScriptedKeys.uncheckedKey(in: source) != nil
         if types, let cause = await BlockingWork.run({ ScriptedKeys.refusalBeforeStart(source) }) {
             return ScriptedKeys.refused(sent: 0, cause: cause)
@@ -402,9 +411,9 @@ actor AppleScriptChannel: Channel {
                 outputLimitBytes: 128 * 1024
             )
             let result = channelResult(forAppleScriptExecution: execution)
-            if case .error(let message) = result {
+            if !result.isSuccess {
                 Log.error("AppleScript child process failed: \(execution)", subsystem: "appleScript")
-                Log.error("AppleScript error: \(message)", subsystem: "appleScript")
+                Log.error("AppleScript error: \(result.message)", subsystem: "appleScript")
             }
             guard types, case let .completed(output) = execution else { return (result, nil) }
             return (result, ScriptedKeys.cutOff(in: output.stderr))
@@ -416,6 +425,8 @@ actor AppleScriptChannel: Channel {
 
     static func channelResult(forAppleScriptExecution execution: BoundedProcessRunner.Result) -> ChannelResult {
         guard case let .completed(output) = execution else {
+            // A child that never started sent nothing. One that ran out of time may have.
+            if case .spawnFailed = execution { return .notSent("AppleScript error: \(execution)") }
             return .error("AppleScript error: \(execution)")
         }
 
@@ -432,7 +443,10 @@ actor AppleScriptChannel: Channel {
             }
 
             let message = stderrOutput.isEmpty ? "osascript exited with status \(output.exitCode)" : stderrOutput
-            return .error("AppleScript error: \(message)")
+            // Not permitted to talk to Logic: no statement of the script reached it. Every other error
+            // can come from a later statement, after an earlier one acted.
+            return message.contains("(-1743)")
+                ? .notSent("AppleScript error: \(message)") : .error("AppleScript error: \(message)")
         }
 
         let result = normalizedAppleScriptResult(output.stdout)
@@ -460,6 +474,15 @@ actor AppleScriptChannel: Channel {
         """
     }
 
+    /// Logic's front document was read after the request and has the requested path, whether it was opened now or
+    /// was open before.
+    private func openedAndRead(_ path: String) -> ChannelResult {
+        .success(HonestContract.encodeStateA(extras: [
+            "operation": "project.open", "method": "applescript", "path": path, "raw": "Opened: \(path)",
+            "verify_source": "front_document_path",
+        ]))
+    }
+
     private func openProjectViaWorkspace(path: String) async -> ChannelResult {
         // #1917: with a modal panel up (a Save panel a failed save_as left behind, say) Logic does
         // not open the document, and the verification below then reads "0 documents" — an absence
@@ -485,6 +508,13 @@ actor AppleScriptChannel: Channel {
                 ]
             ))
         }
+        if let busy = await runtime.busy() {
+            return .error(HonestContract.encodeStateC(
+                error: busy.error, hint: busy.hint + " Nothing was opened.",
+                extras: ["operation": "project.open", "method": "applescript", "path": path,
+                         "open_request_attempted": false, "write_attempted": false, "safe_to_retry": true]
+            ))
+        }
         // Use Launch Services via open(1) instead of AppleScript string interpolation
         // to completely prevent injection attacks (PRD §6.3)
         guard runtime.openFile(path) else {
@@ -494,8 +524,8 @@ actor AppleScriptChannel: Channel {
         let initialVerification = await runScript(verifyOpenedProjectScript(path: path))
         switch initialVerification {
         case .success:
-            return .success("Opened: \(path)")
-        case .error(let initialMessage):
+            return openedAndRead(path)
+        case .error(let initialMessage), .notSent(let initialMessage):
             let logicProRunning = runtime.isLogicProRunning()
             let documentAfterInitialVerification: FrontDocumentIdentity?
             if logicProRunning {
@@ -506,7 +536,7 @@ actor AppleScriptChannel: Channel {
 
             if let currentDocumentPath = documentAfterInitialVerification?.path,
                projectPathsMatch(currentDocumentPath, path) {
-                return .success("Opened: \(path)")
+                return openedAndRead(path)
             }
 
             let identityClassification: String
@@ -609,8 +639,7 @@ actor AppleScriptChannel: Channel {
         """)
     }
 
-    /// v3.1.8 (Issue #7) — file-scoped helper for `LogicProjectFileReader` so it
-    /// can resolve the open project's path without instantiating a channel.
+    /// Explicit channel requests only. Background metadata reads use Logic’s windows (#1903).
     /// Returns nil when no document is open, TCC is denied, or AppleScript
     /// fails for any reason.
     @Sendable

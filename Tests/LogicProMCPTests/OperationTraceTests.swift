@@ -65,7 +65,7 @@ struct OperationTraceTests {
             sleep: { _ in }
         )
 
-        let expected = #"{"automatic_read_attempts_exhausted":true,"hint":"transport.play was sent and its resulting state could not be read in 12 automatic attempts; the effect remains unknown and this MCP request terminated.","human_dependent_transitions":0,"human_intervention_requests":0,"human_intervention_required":false,"operation":"transport.play","poll_attempts":12,"reason":"readback_unavailable","safe_to_retry":false,"state":"B","success":true,"terminal":true,"terminal_scope":"mcp_request_only","verified":false,"verify_source":"transport_state","write_attempted":true,"write_result":"Mock: transport.play"}"#
+        let expected = #"{"error":"readback_unavailable","hint":"transport.play sent nothing: whether Logic is playing or recording could not be read. This MCP request terminated.","human_dependent_transitions":0,"human_intervention_requests":0,"human_intervention_required":false,"operation":"transport.play","safe_to_retry":true,"state":"C","success":false,"terminal":true,"terminal_scope":"mcp_request_only","write_attempted":false}"#
         #expect(sharedToolText(result) == expected)
         let resultIsError = result.isError ?? false
         #expect(resultIsError)
@@ -638,7 +638,7 @@ extension OperationTraceTests {
         let result = await MixerDispatcher.handle(
             command: command,
             params: command == "set_volume"
-                ? ["track": .int(2), "value": .double(0.5)]
+                ? ["track": .int(2), "level_db": .string("-20.0")]
                 : ["track": .int(2), "value": .double(-0.25)],
             router: router,
             cache: StateCache(),
@@ -670,7 +670,7 @@ extension OperationTraceTests {
         let result = await MixerDispatcher.handle(
             command: command,
             params: command == "set_volume"
-                ? ["track": .int(2), "value": .double(0.5)]
+                ? ["track": .int(2), "level_db": .string("-20.0")]
                 : ["track": .int(2), "value": .double(-0.25)],
             router: router,
             cache: StateCache(),
@@ -719,7 +719,7 @@ extension OperationTraceTests {
         _ = await OperationTraceContext.$current.withValue(deadContext) {
             await MixerDispatcher.handle(
                 command: "set_volume",
-                params: ["track": .int(2), "value": .double(0.5)],
+                params: ["track": .int(2), "level_db": .string("-20.0")],
                 router: ChannelRouter(),
                 cache: StateCache(),
                 verifiedGate: VerifiedOpGate()
@@ -742,7 +742,7 @@ extension OperationTraceTests {
         _ = await OperationTraceContext.$current.withValue(context) {
             await MixerDispatcher.handle(
                 command: "set_volume",
-                params: ["track": .int(2), "value": .double(0.5)],
+                params: ["track": .int(2), "level_db": .string("-20.0")],
                 router: router,
                 cache: StateCache(),
                 verifiedGate: VerifiedOpGate()

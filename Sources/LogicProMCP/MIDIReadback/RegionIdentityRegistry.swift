@@ -80,7 +80,7 @@ struct SelectedMIDIRegion {
         else { throw Reader.Refusal.selectionUnreadable }
         let eventRows = EventListReadbackCollector.censusRows(in: window, runtime: ax)
         guard case .success(let inventory) = AccessibilityChannel.enumerateRegionItems(
-                in: window, content: content, requiringCompleteTraversal: true, eventRows: eventRows, runtime: runtime
+                in: window, content: content, requiringCompleteTraversal: true, eventRows: eventRows, insideTables: true, runtime: runtime
               ),
               let selected = AccessibilityChannel.selectedRegionEntries(from: inventory, runtime: ax)
         else { throw Reader.Refusal.selectionUnreadable }
@@ -90,7 +90,7 @@ struct SelectedMIDIRegion {
         // The lane aggregate includes offscreen children that the visible inventory omits.
         guard selection.scopeComplete else { throw Reader.Refusal.selectionScopeIncomplete }
         guard case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(
-                in: window, runtime: runtime, eventRows: eventRows),
+                in: window, runtime: runtime, eventRows: eventRows, insideTables: true),
               case .success(let lanes) = AXHelpers.childrenResult(content, runtime: ax)
         else { throw Reader.Refusal.selectionUnreadable }
         var sampled = [SampledList(content, kAXChildrenAttribute, lanes)]
@@ -284,7 +284,7 @@ struct SelectedMIDIRegion {
             guard let enabled: NSNumber = AXHelpers.getAttribute(bar, kAXEnabledAttribute, runtime: ax) else { return false }
             return CFGetTypeID(enabled) == CFBooleanGetTypeID() && !enabled.boolValue
         }
-        guard let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime, eventRows: eventRows),
+        guard let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime, eventRows: eventRows, insideTables: true),
               case .success(let rows) = AXHelpers.childrenResult(rail, runtime: ax),
               rows.count == headers.count, zip(rows, headers).allSatisfy({ CFEqual($0, $1) }),
               let left = parent(rail), let right = parent(content), !CFEqual(left, right),

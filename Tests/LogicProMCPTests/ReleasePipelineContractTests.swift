@@ -269,11 +269,11 @@ import Testing
     let testBuild = try #require(workflow.range(of: "swift build --build-tests --enable-code-coverage"))
     let testLockfileGate = try #require(workflow.range(
         of: "git diff --exit-code Package.resolved", range: testBuild.upperBound..<workflow.endIndex))
-    // The shard run lives in a script: source smoke calls it in test-build, integration in test-shards.
+    // Both shard plans run in test-build after the lockfile check.
     let shardScript = try scriptContents("Scripts/ci-run-test-shards.sh")
     #expect(shardScript.contains("swift test --skip-build --enable-code-coverage"))
     let smokeCoverage = try #require(workflow.range(of: "run: bash Scripts/ci-run-test-shards.sh 0 2\n"))
-    let coverage = try #require(workflow.range(of: "run: bash Scripts/ci-run-test-shards.sh \"$SHARD_INDEX\"\n"))
+    let coverage = try #require(workflow.range(of: "run: bash Scripts/ci-run-test-shards.sh 0 1 2 3\n"))
     let coverageGate = try #require(workflow.range(of: "bash Scripts/ci-coverage-gate.sh"))
     #expect(releaseBuild.lowerBound < releaseLockfileGate.lowerBound)
     #expect(testBuild.lowerBound < testLockfileGate.lowerBound)
@@ -291,7 +291,7 @@ import Testing
     let validation = try #require(ci.range(of: "\n  product-validation:\n"))
     let job = ci[validation.upperBound...].components(separatedBy: "\n  native-logic-e2e:")[0]
     #expect(job.contains("runs-on: ubuntu-latest\n"))
-    #expect(ci.components(separatedBy: "runs-on: macos-15\n").count - 1 == 3)
+    #expect(ci.components(separatedBy: "runs-on: macos-15\n").count - 1 == 2)
     #expect(!ci.contains("runs-on: macos-15-intel"))
     #expect(!ci.contains("'macos-15-intel'"))
     #expect(ci.contains("lipo -archs .build/release/LogicProMCP"))

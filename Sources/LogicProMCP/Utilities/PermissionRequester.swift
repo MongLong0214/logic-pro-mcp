@@ -67,9 +67,9 @@ enum PermissionRequester {
         write("Requesting event posting (listed under Accessibility on current macOS)...\n")
         runtime.requestPostEvent()
 
-        let logic = LogicProTarget.current.bundleID
+        let logic = LogicProTarget.current
         var skipped: [String] = []
-        for (name, bundleID) in [(AXLocalePolicy.applicationMenuBarItem.canonical, logic), ("System Events", "com.apple.systemevents")] {
+        for (name, bundleID) in [(logic.processName, logic.bundleID), ("System Events", "com.apple.systemevents")] {
             if bundleID == "com.apple.systemevents", !runtime.isRunning(bundleID) {
                 // System Events is launched on demand by macOS; opening it is harmless and lets us ask.
                 _ = try? Process.run(URL(fileURLWithPath: "/usr/bin/open"), arguments: ["-gj", "-b", bundleID]).waitUntilExit()

@@ -362,10 +362,10 @@ extension AXLogicProElements {
         // Preserve the ordinary reader's historical ID-first behavior. Request acquisition
         // uses the same candidate walk below with per-read cancellation checks instead.
         if let mixer = AXHelpers.findDescendant(
-            of: window, role: kAXGroupRole, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, runtime: runtime.ax
+            of: window, role: kAXGroupRole, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, outsideContentTables: true, runtime: runtime.ax
         ) { return .found(mixer) }
         if let mixer = AXHelpers.findDescendant(
-            of: window, role: kAXScrollAreaRole, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, runtime: runtime.ax
+            of: window, role: kAXScrollAreaRole, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, outsideContentTables: true, runtime: runtime.ax
         ) { return .found(mixer) }
         return (try? mixerPopulationAreaLookup(in: window, runtime: runtime))?.lookup ?? .childrenUnread
     }
@@ -604,21 +604,6 @@ extension AXLogicProElements {
                 + "identity; selecting by elimination against the volume fader", subsystem: "ax")
         }
         return eliminated
-    }
-
-    /// Every visible Mixer strip's name, raw fader position and dB text; nil unless all of them read.
-    static func stripFaders(runtime: Runtime = .production) -> [MCUChannel.StripFader]? {
-        guard let mixer = getMixerArea(runtime: runtime),
-              let strips = mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax)?.strips, !strips.isEmpty
-        else { return nil }
-        let faders = strips.compactMap { strip -> MCUChannel.StripFader? in
-            guard let name = AXPluginInstanceIdentity.stripName(strip, runtime: runtime.ax),
-                  let fader = findVolumeFader(in: strip, runtime: runtime.ax),
-                  let raw = AXValueExtractors.extractSliderValue(fader, runtime: runtime.ax),
-                  let level = AXValueExtractors.extractValueDescription(fader, runtime: runtime.ax) else { return nil }
-            return .init(name: name, raw: raw, level: level, isMaster: isMasterStrip(strip, runtime: runtime.ax))
-        }
-        return faders.count == strips.count ? faders : nil
     }
 
     /// The Master strip is the only one with a Dim button (all ten locales of the 2026-12-12 Mixer
@@ -1046,6 +1031,19 @@ extension AXLogicProElements {
             guard case .success(let value) = read else { return nil }
             return value
         }
+        /// The description of a toolbar control: "" when it has none, nil when it did not read. Logic 13.0 puts a
+        /// second pair of radio buttons there, for the width of the strips, that have no description. A control
+        /// without one is none of those looked for; a wanted one that lost its own is then missing from its set.
+        func ownDescription(_ control: AXUIElement) throws -> String? {
+            try check()
+            let read: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                control, kAXDescriptionAttribute as String, runtime: runtime
+            )
+            switch read {
+            case .success(let value): return value ?? ""
+            case .failure(let error): return error.isDefinitiveAbsence ? "" : nil
+            }
+        }
         func children(_ element: AXUIElement) throws -> [AXUIElement]? {
             try check()
             guard case .success(let values) = AXHelpers.childrenResult(element, runtime: runtime),
@@ -1114,7 +1112,7 @@ extension AXLogicProElements {
             // Only exact mode descriptions belong to this set; width selection is not mode.
             if role == (kAXRadioButtonRole as String) {
                 elements.append(group)
-                guard let description = try text(group, kAXDescriptionAttribute) else {
+                guard let description = try ownDescription(group) else {
                     return .init(presentation: result, elements: elements)
                 }
                 let keys = modeLabels.filter { $0.1.containsNormalized(description) }
@@ -1136,7 +1134,7 @@ extension AXLogicProElements {
                 }
                 let expectedRole = isModeGroup ? kAXRadioButtonRole : kAXCheckBoxRole
                 guard controlRole == (expectedRole as String) else { continue }
-                guard let description = try text(control, kAXDescriptionAttribute) else {
+                guard let description = try ownDescription(control) else {
                     return .init(presentation: result, elements: elements)
                 }
                 let labels = isModeGroup ? modeLabels : filterLabels
@@ -2082,10 +2080,20 @@ extension AXLogicProElements {
         // rests on the create path's own settling in front of this, and the honest description of
         // this rule is "the slots stopped moving and the strip is still the same one", not "the
         // slots are fresh".
-        guard AXHelpers.getDescription(strip, runtime: runtime.ax) == expectedName else {
+        guard AXPluginInstanceIdentity.nameForComparison(strip, runtime: runtime.ax) == expectedName else {
             return .undetermined
         }
         return value
+    }
+
+    /// Descriptions of the buttons of the selected track's inspector strip, read once; nil when the strip is not
+    /// there. The strip's Setting button is described with the patch or setting the strip was loaded with.
+    static func inspectorStripButtons(expectedName: String, runtime: Runtime = .production) -> [String]? {
+        guard let window = mainWindow(runtime: runtime),
+              let strip = soleInspectorStrip(named: expectedName, in: window, runtime: runtime.ax) else { return nil }
+        return AXHelpers.getChildren(strip, runtime: runtime.ax)
+            .filter { AXHelpers.getRole($0, runtime: runtime.ax) == kAXButtonRole as String }
+            .compactMap { AXHelpers.getDescription($0, runtime: runtime.ax) }
     }
 
     /// Reads slot kinds until two consecutive readings AGREE, then classifies.
@@ -2219,13 +2227,13 @@ extension AXLogicProElements {
         runtime: AXHelpers.Runtime
     ) -> AXUIElement? {
         let matches = AXHelpers.findAllDescendants(
-            of: window, role: kAXLayoutItemRole as String, maxDepth: 8, runtime: runtime
+            of: window, role: kAXLayoutItemRole as String, maxDepth: 8, outsideContentTables: true, runtime: runtime
         ).filter { item in
             let help = AXHelpers.getHelp(item, runtime: runtime) ?? ""
             guard AXLocalePolicy.inspectorChannelStripHelpPrefix.hasPrefixAny(help) else {
                 return false
             }
-            return AXHelpers.getDescription(item, runtime: runtime) == expected
+            return AXPluginInstanceIdentity.nameForComparison(item, runtime: runtime) == expected
         }
         if matches.count == 1 { return matches[0] }
         if matches.count > 1 {

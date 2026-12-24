@@ -11,7 +11,7 @@ import Testing
         track.isSelected = true
         track.automationMode = .touch
     }
-    await cache.updateFader(strip: 2, volume: 0.75)
+    await cache.changeLevel(strip: 2, to: "-6.0")
 
     let tracks = await cache.getTracks()
     #expect(tracks.count == 3)
@@ -23,7 +23,7 @@ import Testing
 
     let strip = await cache.getChannelStrip(at: 2)
     #expect(strip?.trackIndex == 2)
-    #expect(strip?.volume == 0.75)
+    #expect(strip?.levelDB == "-6.0")
 
     let missingTrack = await cache.getTrack(at: 9)
     let missingStrip = await cache.getChannelStrip(at: 9)
@@ -93,7 +93,6 @@ import Testing
     await cache.updateTrack(at: -1) { track in
         track.name = "Should Not Exist"
     }
-    await cache.updateFader(strip: -1, volume: 0.9)
 
     let tracks = await cache.getTracks()
     let strips = await cache.getChannelStrips()

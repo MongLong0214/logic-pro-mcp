@@ -24,7 +24,7 @@
   },
   "depends": [
     "Sources/LogicProMCP/Accessibility/AXLogicProElements+Transport.swift:lookupControlBarStopButton",
-    "Sources/LogicProMCP/Channels/AccessibilityChannel+Transport.swift:pressControlBarStopButton"
+    "Sources/LogicProMCP/Channels/AccessibilityChannel+Transport.swift:defaultToggleTransportButton"
   ],
   "evidence": [
     "evidence/2026-11-28-logic13-stop-button-and-beats-display.samples.json"

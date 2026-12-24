@@ -102,7 +102,7 @@ struct SagaReadEvidence: Codable, Equatable, Sendable {
     /// Actual host rendering, separately retained from the raw owned scalar.
     var hostDisplay: String? = nil
 
-    /// Human summary, e.g. `ax_live tracks[3].volume (header_fader)`.
+    /// Human summary, e.g. `ax_live tracks[3].level_db (header_fader)`.
     var summary: String {
         if let trackIndex { return "ax_live tracks[\(trackIndex)].\(field) (\(readSource.label))" }
         return "ax_live project[\(projectReference ?? "unobserved")].\(field) (\(readSource.label))"
@@ -243,23 +243,20 @@ actor MutationSaga {
     /// - rename: a name is a discrete string — `"A"` and `"A "` are different
     ///   tracks to the operator, so exact.
     /// - mute/solo/arm: booleans have no near-miss.
-    /// - volume (0...1, eps 0.01): the AX header fader is exposed in ~10-raw-unit
-    ///   detents, so a verified write lands on the nearest representable level,
-    ///   not the requested double.
-    /// - pan (-1...1, eps 0.05): the same detent quantization over a range twice
-    ///   as wide, and the pan control is coarser still.
+    /// - level: Logic's own text; a verified write stands on exactly the level asked for.
+    /// - pan (-1...1, eps 0.01): a request lands on the nearest of 128 steps, at most 1/126 away.
     private static let reversibleDefinitions: [OperationID: ReversibleDefinition] = [
         .tracksRename: ReversibleDefinition(
             tool: .logicTracks, command: "rename", valueParameter: "name",
             tolerance: .exact
         ),
         .mixerSetVolume: ReversibleDefinition(
-            tool: .logicMixer, command: "set_volume", valueParameter: "value",
-            tolerance: .absoluteEpsilon(0.01)
+            tool: .logicMixer, command: "set_volume", valueParameter: "level_db",
+            tolerance: .exact
         ),
         .mixerSetPan: ReversibleDefinition(
             tool: .logicMixer, command: "set_pan", valueParameter: "value",
-            tolerance: .absoluteEpsilon(0.05)
+            tolerance: .absoluteEpsilon(0.01)
         ),
         .tracksMute: ReversibleDefinition(
             tool: .logicTracks, command: "mute", valueParameter: "enabled",
@@ -860,7 +857,7 @@ actor MutationSaga {
             // LPMCP-PRD-004: the restore target is the LIVE before-state
             // captured at step time, and the proof is an independent live
             // readback compared within the operation's epsilon — a quantized
-            // fader that restores to 0.249 has restored 0.25.
+            // pan knob that restores to 0.492 has restored 0.5.
             //
             // No ambiguous zone here (unlike `classify`): this asks ONE
             // question — is the surface back at the before-state? — and
@@ -911,8 +908,8 @@ actor MutationSaga {
     /// THE AMBIGUOUS ZONE: an epsilon-tolerant comparison — unlike the exact `==`
     /// it replaced — can match the readback against BOTH the desired value and
     /// the before-state at once, whenever `|desired - before| <= epsilon`. A pan
-    /// step from -1.0 to -0.96 (eps 0.05) whose write failed leaves the surface
-    /// at -1.0, and -1.0 matches the desired -0.96 within epsilon. Checking
+    /// step from -1.0 to -0.992 (eps 0.01) whose write failed leaves the surface
+    /// at -1.0, and -1.0 matches the desired -0.992 within epsilon. Checking
     /// desired first would call that failed write `applied` — a false success
     /// with no compensation. The two hypotheses (it landed / it never landed)
     /// are indistinguishable from this read, so the honest disposition is

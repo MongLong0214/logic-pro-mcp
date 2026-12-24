@@ -94,6 +94,14 @@ struct ProjectExportRunArtifact: Codable, Sendable, Equatable {
     /// that an entry created after the before snapshot was produced by Logic
     /// rather than a concurrent writer.
     let observedStemOutputs: [ProjectExportObservedStemOutput]?
+    /// What Logic's panel read right before the press.
+    let settings: BounceSettings?
+    /// The file's own header.
+    let format: PCMFileHeader?
+    /// Whether the file is from an earlier call that never got its answer.
+    let recovered: Bool?
+    /// What an export left behind whose result is not proved.
+    let unfinished: String?
 
     enum CodingKeys: String, CodingKey {
         case kind
@@ -107,6 +115,10 @@ struct ProjectExportRunArtifact: Codable, Sendable, Equatable {
         case evidence
         case subject
         case observedStemOutputs = "observed_stem_outputs"
+        case settings
+        case format
+        case recovered
+        case unfinished
     }
 
     init(
@@ -120,7 +132,11 @@ struct ProjectExportRunArtifact: Codable, Sendable, Equatable {
         reason: String?,
         evidence: ProjectExportArtifactEvidence?,
         subject: ProjectExportStemSubject? = nil,
-        observedStemOutputs: [ProjectExportObservedStemOutput]? = nil
+        observedStemOutputs: [ProjectExportObservedStemOutput]? = nil,
+        settings: BounceSettings? = nil,
+        format: PCMFileHeader? = nil,
+        recovered: Bool? = nil,
+        unfinished: String? = nil
     ) {
         self.kind = kind
         self.path = path
@@ -133,6 +149,10 @@ struct ProjectExportRunArtifact: Codable, Sendable, Equatable {
         self.evidence = evidence
         self.subject = subject
         self.observedStemOutputs = observedStemOutputs
+        self.settings = settings
+        self.format = format
+        self.recovered = recovered
+        self.unfinished = unfinished
     }
 }
 

@@ -481,7 +481,15 @@ class HostedNotRunRuleTests(XUnitFixture):
                 ("logic_host", None),
             "LogicProMCPTests.Issue1906OfflineTrackCreateTests/oracleStack()":
                 ("logic_host", None),
+            "LogicProMCPTests.Issue1906OfflineTrackCreateTests/oracleSumming(ownAux:)":
+                ("logic_host", None),
             "LogicProMCPTests.Issue1906OfflineTracksEditTests/oracle()":
+                ("logic_host", None),
+            "LogicProMCPTests.OfflineOrganizeTests/realSaves()":
+                ("logic_host", None),
+            "LogicProMCPTests.OfflineOrganizeTests/realSession(count:)":
+                ("logic_host", None),
+            "LogicProMCPTests.Issue884OfflineTimelineTests/oracle()":
                 ("logic_host", None),
         })
         self.assertEqual(

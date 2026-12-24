@@ -34,7 +34,6 @@ STRICT_LIVE = os.environ.get("LOGIC_PRO_MCP_STRICT_LIVE", "0") == "1"
 TRANSPORT = os.environ.get("LOGIC_PRO_MCP_E2E_TRANSPORT", "tmux" if STRICT_LIVE else "popen")
 FRESH_BOOTSTRAP = os.environ.get("LOGIC_PRO_MCP_BOOTSTRAP_FRESH", "1" if STRICT_LIVE else "0") == "1"
 TIMEOUT = int(os.environ.get("LOGIC_PRO_MCP_E2E_TIMEOUT", "40" if STRICT_LIVE else "10"))
-from logic_bounce_ui import send_ui_events  # noqa: E402
 
 
 def coverage_environment():
@@ -675,12 +674,7 @@ def ui_stop_logic_transport():
         capture_output=True,
         text=True,
     )
-    if result.returncode == 0:
-        return True
-    try:
-        return send_ui_events("kp:space")
-    except (OSError, RuntimeError):
-        return False
+    return result.returncode == 0
 
 
 def dismiss_safe_logic_dialog():
@@ -767,7 +761,6 @@ def plugin_inventory_result_ok(resp):
 def mixer_write_result_ok(resp, operation, control, track, expected):
     env = safe_json(tool_text(resp))
     identity = env.get("target_identity") if isinstance(env, dict) else None
-    observed_after = env.get("observed_after") if isinstance(env, dict) else None
     return (
         isinstance(env, dict)
         and env.get("success") is True
@@ -777,8 +770,7 @@ def mixer_write_result_ok(resp, operation, control, track, expected):
         and isinstance(identity, dict)
         and identity.get("track_index") == track
         and identity.get("control") == control
-        and isinstance(observed_after, (int, float))
-        and abs(float(observed_after) - float(expected)) <= 0.05
+        and env.get("level_db" if control == "volume" else "observed") == expected
     )
 
 
@@ -1813,11 +1805,8 @@ def main():
 
     # #222 — deterministic apply contract / no panel-state drift. An invalid
     # path loads NOTHING (non-destructive), so we can fire it twice: both must
-    # return the SAME deterministic State C error (never cascade into a
-    # `library_panel_unavailable` inherited from the first attempt), the
-    # nav-failure path must report the panel left open
-    # (`panel_open_after_failure`), and a library read between the two attempts
-    # must still succeed (panel not wedged).
+    # return the SAME deterministic State C error, and a library read between the
+    # two attempts must still succeed.
     invalid_path = "ZZZNoSuchCategory/ZZZNoSuchPreset"
     # PRD-007 index binding: set_instrument is `.corroborated`. The binding gate
     # runs AFTER request-shape validation but BEFORE the (invalid-)path load, so
@@ -1837,10 +1826,6 @@ def main():
       lambda _: d2.get("success") is False and d2.get("error") == d1.get("error"))
     T("library read still works between failed set_instrument attempts (#222)", "ok",
       lambda _: mid_ok)
-    if d1.get("precondition") == "library_nav_failed":
-        T("set_instrument nav-failure leaves the Library panel open (#222)", "ok",
-          lambda _: d1.get("panel_open_after_failure") is True
-          and d2.get("panel_open_after_failure") is True)
 
     probe_category = None
     probe_preset = None
@@ -1887,7 +1872,7 @@ def main():
             client,
             "logic_tracks",
             "set_instrument",
-            {"index": 0, "category": probe_category, "preset": probe_preset},
+            {"index": 0, "category": probe_category, "preset": probe_preset, **corro},
         )
         set_instrument_text = tool_text(r)
         set_instrument_json = safe_json(set_instrument_text)
@@ -1900,32 +1885,17 @@ def main():
                     (
                         set_instrument_json.get("success") is True
                         and set_instrument_json.get("requested_patch_name") == probe_preset
-                        and set_instrument_json.get("requested_category") == probe_category
-                        and set_instrument_json.get("target_track_index") == 0
-                        and "target_track_selection_verified" in set_instrument_json
+                        and set_instrument_json.get("track") == 0
                         and "observed_patch_name" in set_instrument_json
-                        and "readback_state" in set_instrument_json
+                        and "browser_restored" in set_instrument_json
                     )
                     or (
                         set_instrument_json.get("success") is False
-                        and set_instrument_json.get("error") in {
-                            "track_selection_failed",
-                            "ax_write_failed",
-                            "element_not_found",
-                            "permission_denied",
-                            "readback_unavailable",
-                            "readback_mismatch",
-                            "folder_not_preset",
-                            "path_not_in_library",
-                            "unsupported_track_type",
-                        }
-                        and set_instrument_json.get("requested_patch_name") == probe_preset
-                        and set_instrument_json.get("requested_category") == probe_category
-                        and set_instrument_json.get("target_track_index") == 0
+                        and isinstance(set_instrument_json.get("error"), str)
+                        and set_instrument_json.get("operation") == "track.set_instrument"
                     )
                 )
-            ) or "Library panel not found" in set_instrument_text
-              or "Accessibility not trusted" in set_instrument_text
+            ) or "Accessibility not trusted" in set_instrument_text
               or "Event-post permission required" in set_instrument_text
               or "No document open" in set_instrument_text,
         )
@@ -1999,11 +1969,11 @@ def main():
         and len(mix_json.get("strips", [])) > 0
     )
 
-    r = call_tool(client, "logic_mixer", "set_volume", {"track": 0, "volume": 0.5})
+    r = call_tool(client, "logic_mixer", "set_volume", {"track": 0, "level_db": "-6.0"})
     T_LIVE(
         "logic_mixer.set_volume(track=0) returns verified AX mixer write",
         r,
-        lambda resp: mixer_write_result_ok(resp, "mixer.set_volume", "volume", 0, 0.5),
+        lambda resp: mixer_write_result_ok(resp, "mixer.set_volume", "volume", 0, "-6.0"),
         live_mixer_ready,
         "Logic Pro + Accessibility + a visible mixer strip are required",
     )
@@ -2027,8 +1997,8 @@ def main():
     )
 
     # Volume range testing
-    for vol in [0.0, 0.25, 0.5, 0.75, 1.0]:
-        r = call_tool(client, "logic_mixer", "set_volume", {"index": 0, "volume": vol})
+    for vol in ["-∞", "-20.0", "-6.0", "0.0", "6.0"]:
+        r = call_tool(client, "logic_mixer", "set_volume", {"index": 0, "level_db": vol})
         T(f"mixer.set_volume({vol}) dispatches", r, lambda _: len(tool_text(r)) > 0)
 
     # Pan range testing (-1 to 1)
@@ -2044,11 +2014,12 @@ def main():
           lambda _: len(resource_text(r)) > 0 or is_error(r) or "error" in r)
 
     # Out-of-range volume
-    r = call_tool(client, "logic_mixer", "set_volume", {"index": 0, "volume": -1})
-    T("mixer.set_volume(-1) handled", r, lambda _: len(tool_text(r)) > 0)
+    r = call_tool(client, "logic_mixer", "set_volume", {"index": 0, "level_db": "-6.05"})
+    T("mixer.set_volume(-6.05) is refused: Logic has no step there", r, lambda _: is_error(r))
 
-    r = call_tool(client, "logic_mixer", "set_volume", {"index": 0, "volume": 5})
-    T("mixer.set_volume(5) handled", r, lambda _: len(tool_text(r)) > 0)
+    r = call_tool(client, "logic_mixer", "set_volume", {"index": 0, "volume": 0.5})
+    T("mixer.set_volume with the 0 to 1 volume is refused and names level_db", r,
+      lambda _: is_error(r) and "level_db" in tool_text(r))
 
     # Missing params — RB-1.a (2026-05-08 enterprise review): the previous
     # expectation here ("responds (default 0)") locked the production
@@ -2084,7 +2055,7 @@ def main():
     r = call_tool(client, "logic_mixer", "reset_strip", {"index": 0})
     T("mixer.reset_strip dispatches", r, lambda _: len(tool_text(r)) > 0)
 
-    r = call_tool(client, "logic_mixer", "set_master_volume", {"volume": 0.8})
+    r = call_tool(client, "logic_mixer", "set_master_volume", {"level_db": "0.0"})
     T("mixer.set_master_volume dispatches", r, lambda _: len(tool_text(r)) > 0)
 
     # #202: deliberately not-exposed command tokens return a single
@@ -2748,7 +2719,7 @@ def main():
 
     # RB-1.a — non-numeric track must fail-closed with the explicit-required
     # message, NOT default-to-0 silently.
-    r = call_tool(client, "logic_mixer", "set_volume", {"index": "foo", "volume": "bar"})
+    r = call_tool(client, "logic_mixer", "set_volume", {"index": "foo", "level_db": "bar"})
     T(
         "mixer.set_volume non-numeric track is rejected (fail-closed)",
         r,
@@ -2815,11 +2786,10 @@ def main():
     # ═══════════════════════════════════════════════════════════════
     section("§16 Routing & Fallback")
 
-    # mixer.set_volume: MCU only (no fallback) — requires MCU control surface registered.
-    # When MCU handshake hasn't completed, this returns a structured error — that is correct behavior.
-    r = call_tool(client, "logic_mixer", "set_volume", {"index": 0, "volume": 0.5})
-    T("mixer.set_volume dispatches (MCU-only channel)", r,
-      lambda _: len(tool_text(r)) > 0 and ("MCU" in tool_text(r) or "mixer" in tool_text(r) or not is_error(r)))
+    # mixer.set_volume: Accessibility only, on the fader itself.
+    r = call_tool(client, "logic_mixer", "set_volume", {"index": 0, "level_db": "-6.0"})
+    T("mixer.set_volume answers", r,
+      lambda _: len(tool_text(r)) > 0 and ("mixer" in tool_text(r) or not is_error(r)))
 
     # edit.undo: one press of Logic's Edit menu item
     r = call_tool(client, "logic_edit", "undo")

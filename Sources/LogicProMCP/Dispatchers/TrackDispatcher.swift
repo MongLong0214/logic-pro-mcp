@@ -34,7 +34,7 @@ struct TrackDispatcher: OperationTraceDispatching {
 
     static let tool = Tool(
         name: "logic_tracks",
-        description: "Track actions in Logic Pro. Commands: select, create_audio, create_instrument, create_drummer, create_external_midi, delete, duplicate, rename, mute, solo, arm, arm_only, record_sequence, sort_verified, stack, set_automation, set_instrument, set_input_monitoring, list_library, scan_library, resolve_path, scan_plugin_presets. Params: stack -> { action: read|create|flatten, kind?: folder|summing (create), indices?: [Int] (create; visible track indices, same nesting level, names unique in the project), stack_index?: Int (stack main track, flatten) }; read returns every track's stack header, depth, kind and members (read by toggling each stack's Mixer Track Stack switch and back; the Mixer must show the strips); every write re-reads membership; summing stacks and unreadable kinds refuse flatten before any change; adding or removing single members is not offered (Logic has no command for it); set_input_monitoring -> { enabled: Bool (required), index: Int (≥0) + expected_name: String, or target_ref } or { enabled, target_ref }, read back from the track header;  select -> { index: Int } or { name: String }; rename -> { name: String, index: Int (≥0) } or, by default (disable with LOGIC_MCP_ADR002_TARGET_REF=0), { name: String, target_ref: String, index?: Int }; when the kill-switch is set, supplying target_ref fails closed with target_ref_unavailable; omit it to use index; mute/solo/arm/arm_only/set_automation/set_instrument ALL require explicit { index: Int (≥0) }; mute/solo/arm -> also { enabled: Bool }; arm_only disarms all others + arms target, returns error on partial disarm failure; record_sequence -> { bar?: Int (default 1), notes: \"pitch,offsetMs,durMs[,vel[,ch]];...\" (BREAKING since v3.1.6: optional `ch` field is 1-based, range 1..16 — pre-v3.1.6 was 0-based; whole-parse-fail on any invalid segment; SMF end <= 3,600,000 ms), tempo?: Float, target_track?: Int, target_expected_name?: String } (target_track + target_expected_name: move the imported region from its new track onto that existing Software Instrument track with Logic's own Edit > Move > To Focused Track, clipboard untouched (index corroborated by name, refused before import if it does not match, is itself a GM lane, or already has a region between bar 1 and the end of the take, a second take included), verify it by region readback, and report the emptied new track for an explicit tracks.delete; single-channel sequences only) SMF-import path: generates a Standard MIDI File server-side, forces playhead to bar 1, imports via AX menu — byte-exact timing, creates a new track each call, then verifies the imported region by AX readback. Successful responses include `created_track`, `target_track_index`, `target_track_name`, `region_name`, `start_bar`, `end_bar`, `note_count`, and `verify_source`; structured error JSON distinguishes `import_failure`, `audibility_unverified`, `import_unverified`, `wrong_track_import`, `timing_mismatch`, and `unreadable_readback`. sort_verified -> { criterion: midi_channel|audio_channel|output_channel|instrument_name|track_name|used|creation_date, expected_order: [unique track_ref values from logic://tracks], confirmed: true }; the caller supplies the complete reference order implied by the requested criterion so the after-read can reject a wrong sort rather than treating any order change as success. A correctly already-sorted project remains State B because a no-op cannot prove the menu command ran. If Logic imports GM Device / External MIDI lanes, record_sequence fails closed instead of promoting region readback to audible success. v3.0.8 REMOVED the internal instrument auto-load: response always carries `\"instrument\":\"not-attempted\"`; callers that want a specific patch must follow up with explicit `set_instrument` on a Software Instrument track. The legacy `instrument_path` param is accepted for wire compat but ignored (surfaces as `\"ignored:<path>\"` in the response) — see CHANGELOG v3.0.8 for why the inline auto-load was unsafe (could load the wrong track's patch, corrupting a pre-existing track); create_* -> {}; delete/duplicate -> { index: Int, expected_name: String } (PRD-007 index binding: delete, duplicate and set_instrument are `corroborated` — a bare index is REFUSED with index_binding_corroboration_required; supply expected_name (the track name you expect at that index, corroborated against the live header and required to be unique) or a target_ref instead; expected_name + target_ref together is invalid_params; every binding failure is pre-write with write_attempted:false. Logic deletes and duplicates whatever is selected when its menu item is pressed and offers no command that names a track: name and sole selection are read right before the one press (read_to_press_ms says how long before), and a selection changed by someone else in that moment would make Logic act on that track; the answer then is State B and names the track that went (deleted_tracks), and logic_edit undo brings it back. Deleting an open track stack deletes its member tracks too and names them; a folded one is refused); set_automation -> { mode: read|write|touch|latch|trim } (independent readback required for State A); set_instrument -> { path: String, expected_name: String } or { category: String, preset: String, expected_name: String } — path mode preferred and only `resolve_path` results with kind=`leaf` and loadable=true are valid apply candidates; scan_library -> { mode?: \"ax\"|\"disk\"|\"both\" } (default disk — dedupes user and app-bundle Instrument `.patch` candidates with Panel-taxonomy remap; ax is the legacy live Library Panel scan; both returns diff summary); resolve_path -> { path: String } cache-backed read-only classifier returning kind/source/loadable; scan_plugin_presets -> { submenuOpenDelayMs?: Int } or { mode: \"disk\", plugin: settings folder name such as \"Channel EQ\" } (reads factory and user .pst files from disk with no plug-in window; State B when a folder walk stopped early; folder names are English in every Logic language); list_library -> { mode?: \"ax\"|\"disk\" } (disk lists the factory Library from disk, no panel). ADR-002 (on by default; disable with LOGIC_MCP_ADR002_TARGET_REF=0): select, delete, duplicate, mute, solo, arm, arm_only, set_automation, and set_instrument ALSO accept a session-stable { target_ref: String } (a trk_… value from the logic://tracks resource) in place of the explicit index; when both target_ref and index are supplied they must agree or the op fails closed (stale_target_reference); when the kill-switch is set, any supplied target_ref fails closed with target_ref_unavailable; omit target_ref to use the explicit index path.",
+        description: "Track actions in Logic Pro. Commands: select, create_audio, create_instrument, create_drummer, create_external_midi, delete, duplicate, rename, mute, solo, arm, arm_only, record_sequence, sort_verified, stack, set_automation, set_instrument, set_input_monitoring, list_library, scan_library, resolve_path, scan_plugin_presets. Params: stack -> { action: read|create|flatten, kind?: folder|summing (create), indices?: [Int] (create; visible track indices, same nesting level, names unique in the project), stack_index?: Int (stack main track, flatten) }; read returns every track's stack header, depth, kind and members (read by toggling each stack's Mixer Track Stack switch and back; the Mixer must show the strips); every write re-reads membership; summing stacks and unreadable kinds refuse flatten before any change; adding or removing single members is not offered (Logic has no command for it); set_input_monitoring -> { enabled: Bool (required), index: Int (≥0) + expected_name: String, or target_ref } or { enabled, target_ref }, read back from the track header;  select -> { index: Int } or { name: String }; rename -> { name: String, index: Int (≥0) } or, by default (disable with LOGIC_MCP_ADR002_TARGET_REF=0), { name: String, target_ref: String, index?: Int }; when the kill-switch is set, supplying target_ref fails closed with target_ref_unavailable; omit it to use index; mute/solo/arm/arm_only/set_automation/set_instrument ALL require explicit { index: Int (≥0) }; mute/solo/arm -> also { enabled: Bool }; arm_only disarms all others + arms target, returns error on partial disarm failure; record_sequence -> { bar?: Int (default 1), notes: \"pitch,offsetMs,durMs[,vel[,ch]];...\" (BREAKING since v3.1.6: optional `ch` field is 1-based, range 1..16 — pre-v3.1.6 was 0-based; whole-parse-fail on any invalid segment; SMF end <= 3,600,000 ms), tempo?: Float, target_track?: Int, target_expected_name?: String } (target_track + target_expected_name: move the imported region from its new track onto that existing Software Instrument track with Logic's own Edit > Move > To Focused Track, clipboard untouched (index corroborated by name, refused before import if it does not match, is itself a GM lane, or already has a region between bar 1 and the end of the take, a second take included), verify it by region readback, and report the emptied new track for an explicit tracks.delete; single-channel sequences only) SMF-import path: generates a Standard MIDI File server-side, forces playhead to bar 1, imports via AX menu — byte-exact timing, creates a new track each call, then verifies the imported region by AX readback. Successful responses include `created_track`, `target_track_index`, `target_track_name`, `region_name`, `start_bar`, `end_bar`, `note_count`, and `verify_source`; structured error JSON distinguishes `import_failure`, `audibility_unverified`, `import_unverified`, `wrong_track_import`, `timing_mismatch`, and `unreadable_readback`. sort_verified -> { criterion: midi_channel|audio_channel|output_channel|instrument_name|track_name|used|creation_date, expected_order: [unique track_ref values from logic://tracks], confirmed: true }; the caller supplies the complete reference order implied by the requested criterion so the after-read can reject a wrong sort rather than treating any order change as success. A correctly already-sorted project remains State B because a no-op cannot prove the menu command ran. If Logic imports GM Device / External MIDI lanes, record_sequence fails closed instead of promoting region readback to audible success. v3.0.8 REMOVED the internal instrument auto-load: response always carries `\"instrument\":\"not-attempted\"`; callers that want a specific patch must follow up with explicit `set_instrument` on a Software Instrument track. The legacy `instrument_path` param is accepted for wire compat but ignored (surfaces as `\"ignored:<path>\"` in the response) — see CHANGELOG v3.0.8 for why the inline auto-load was unsafe (could load the wrong track's patch, corrupting a pre-existing track); create_* -> {}; delete/duplicate -> { index: Int, expected_name: String } (PRD-007 index binding: delete, duplicate and set_instrument are `corroborated` — a bare index is REFUSED with index_binding_corroboration_required; supply expected_name (the track name you expect at that index, corroborated against the live header and required to be unique) or a target_ref instead; expected_name + target_ref together is invalid_params; every binding failure is pre-write with write_attempted:false. Logic deletes and duplicates whatever is selected when its menu item is pressed and offers no command that names a track: name and sole selection are read right before the one press (read_to_press_ms says how long before), and a selection changed by someone else in that moment would make Logic act on that track; the answer then is State B and names the track that went (deleted_tracks), and logic_edit undo brings it back. Deleting an open track stack deletes its member tracks too and names them; a folded one is refused); set_automation -> { mode: read|write|touch|latch|trim } (independent readback required for State A); set_instrument -> { path: String, expected_name: String } or { category: String, preset: String, expected_name: String } — path mode preferred and only `resolve_path` results with kind=`leaf` and loadable=true are valid apply candidates; scan_library -> {} (lists Logic's Instrument `.patch` files on disk, user and app bundle, with Panel-taxonomy remap; Logic is not touched); resolve_path -> { path: String } cache-backed read-only classifier returning kind/source/loadable; scan_plugin_presets -> { submenuOpenDelayMs?: Int } or { mode: \"disk\", plugin: settings folder name such as \"Channel EQ\" } (reads factory and user .pst files from disk with no plug-in window; State B when a folder walk stopped early; folder names are English in every Logic language); list_library -> { mode?: \"ax\"|\"disk\" } (disk lists the factory Library from disk, no panel). ADR-002 (on by default; disable with LOGIC_MCP_ADR002_TARGET_REF=0): select, delete, duplicate, mute, solo, arm, arm_only, set_automation, and set_instrument ALSO accept a session-stable { target_ref: String } (a trk_… value from the logic://tracks resource) in place of the explicit index; when both target_ref and index are supplied they must agree or the op fails closed (stale_target_reference); when the kill-switch is set, any supplied target_ref fails closed with target_ref_unavailable; omit target_ref to use the explicit index path.",
         inputSchema: commandParamsToolSchema(commandDescription: "Track command to execute")
     )
 
@@ -501,7 +501,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             }
             let traceID = await startTraceIfEnabled(command: command)
             let routedParams = channelParams
-            let result = await withWriteBoundaryArmed(traceID) {
+            func rename() async -> ChannelResult { await withWriteBoundaryArmed(traceID) {
                 await AXTrackBinding.$current.withValue(physical) {
                     await AXTrackBinding.$corroboratedIndex.withValue(
                         ["index", "track"].contains(where: { params[$0] != nil }) ? index : nil
@@ -513,6 +513,24 @@ struct TrackDispatcher: OperationTraceDispatching {
                         }
                     }
                 }
+            } }
+            // track.select has routes to a selection that the rename itself does not (the control surface, and
+            // showing a hidden Mixer). A referenced track that is not the only selected one is selected through it
+            // first; an index the rename refused before any write because another track is selected gets one more try.
+            if let physical, params["expected_name"] == nil,
+               AccessibilityChannel.isNotSelectedAlone(physical.header, runtime: physical.runtime) {
+                _ = await withWriteBoundaryArmed(traceID) {
+                    await router.route(operation: "track.select", params: ["index": String(index)])
+                }
+            }
+            var result = await rename()
+            if !result.isSuccess, let refusal = decodedJSONObject(result.message),
+               refusal["error"] as? String == HonestContract.FailureError.selectionNotExclusive.rawValue,
+               refusal["write_attempted"] as? Bool == false {
+                let selected = await withWriteBoundaryArmed(traceID) {
+                    await router.route(operation: "track.select", params: ["index": String(index)])
+                }
+                if channelResultIsVerified(selected) { result = await rename() }
             }
             guard result.isSuccess else {
                 return await finalizeTrace(
@@ -593,7 +611,7 @@ struct TrackDispatcher: OperationTraceDispatching {
                         isArmed: track.isArmed,
                         isInputMonitoring: track.isInputMonitoring,
                         isSelected: track.isSelected,
-                        volume: track.volume,
+                        levelDB: track.levelDB,
                         pan: track.pan,
                         automationMode: track.automationMode,
                         color: track.color,
@@ -1181,6 +1199,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             let index: Int
             let resolvedReference: TargetReference?
             let resolvedFingerprint: String?
+            let boundName: String?
             switch await TargetRefResolver.resolveMutationIndex(
                 params,
                 targetRegistry: targetRegistry,
@@ -1198,6 +1217,8 @@ struct TrackDispatcher: OperationTraceDispatching {
                 index = resolved.index
                 resolvedReference = resolved.reference
                 resolvedFingerprint = resolved.binding?.observedFingerprint
+                boundName = resolved.binding?.descriptor.trackName
+                    ?? params[IndexBindingGuard.expectedNameParam]?.stringValue
             case .failure(let result):
                 return result
             }
@@ -1237,23 +1258,28 @@ struct TrackDispatcher: OperationTraceDispatching {
             ) {
                 return await finalizeTrace(bindingFailure, traceID: traceID)
             }
-            let result = await withWriteBoundaryArmed(traceID) {
-                await router.route(
-                    operation: "track.set_instrument",
-                    params: routeParams
-                )
+            // Logic loads the patch on the selected track. The channel reads name and selection again right
+            // before it selects the patch, and proves the result by the track's new name.
+            routeParams["name"] = (boundName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let selected = await withWriteBoundaryArmed(traceID) {
+                await router.route(operation: "track.select", params: ["index": String(index)])
+            }
+            guard channelResultIsVerified(selected) else {
+                return await finalizeTrace(toolStateCResult(
+                    .readbackMismatch,
+                    hint: "track.set_instrument sent nothing: track \(index) could not be made the only selected track.",
+                    extras: ["operation": "track.set_instrument", "requested_index": index, "select_response": selected.message,
+                             "write_attempted": true, "selection_write_attempted": true, "target_mutation_attempted": false]
+                ), traceID: traceID)
+            }
+            let result = await withWriteBoundaryArmed(traceID) { [routeParams] in
+                await router.route(operation: "track.set_instrument", params: routeParams)
             }
             if FeatureFlags.adr002TargetRef, channelResultIsVerified(result) {
                 await targetRegistry?.bumpTopologyGeneration()
             }
-            // ADR-002 (#353): unlike `rename`, set_instrument does NOT rebind the
-            // target_ref. Loading a patch CAN make Logic auto-rename the track, but
-            // this path neither reads back the track's NEW name nor refreshes the
-            // cache — the success read-back confirms the loaded PRESET, not the track
-            // name. Re-reading the cache here would only yield the pre-op name (a
-            // no-op rebind), and any other guess could mask an external rename. So we
-            // honestly defer: an auto-rename here fails the next same-ref op closed,
-            // which is correct — the server cannot cheaply prove the new identity.
+            // ADR-002 (#353): the target_ref is not rebound to the new name; the next use of the same reference
+            // is refused and has to be read again.
             return await finalizeTrace(
                 TargetRefResolver.addEvidence(
                     resolvedReference,
@@ -1294,27 +1320,12 @@ struct TrackDispatcher: OperationTraceDispatching {
             return toolTextResult(result)
 
         case "scan_library":
-            // v3.0.7: forward `mode` param (ax|disk|both) to the scan handler.
-            // Previously dropped on the floor — v3.0.6 mode routing was dead.
-            var scanParams: [String: String] = [:]
-            let mode = stringParam(params, "mode").lowercased()
-            let effectiveMode = AccessibilityChannel.parseScanMode(mode)
-            if !mode.isEmpty {
-                guard ["ax", "disk", "both"].contains(mode) else {
-                    return toolInvalidParamsResult(
-                        "scan_library 'mode' must be one of: ax, disk, both"
-                    )
-                }
-                scanParams["mode"] = mode
+            guard ["", "disk"].contains(stringParam(params, "mode").lowercased()) else {
+                return toolInvalidParamsResult(
+                    "scan_library reads Logic's patch files from disk; 'mode' can only be disk. Listing through the Library itself loaded patches onto the selected track and was removed."
+                )
             }
-            if dialogPresent(), effectiveMode != .disk {
-                return blockingLogicDialogResult(operation: "library.scan_all")
-            }
-            let result = await router.route(
-                operation: "library.scan_all",
-                params: scanParams
-            )
-            return toolTextResult(result)
+            return toolTextResult(await router.route(operation: "library.scan_all"))
 
         case "scan_plugin_presets":
             // #1906: mode disk reads the plug-in's .pst settings from disk, with no plug-in window.

@@ -15,13 +15,13 @@ MASTER=dict(ceil=-1.0,gain=1.0);MASTER_LOOK=2.;SR_BOUNCE=44100   # Logic Limiter
 clamp=lambda v,r:min(max(v,r[0]),r[1])
 def step(p,lv,X):
     """p: plan, lv: {part: level error dB}, X: {part: bounce samples}. Returns (new plan, info)."""
-    p=json.loads(json.dumps(p));shift={}
+    p=json.loads(json.dumps(p));shift={};keep={r for r in lv if p[r].get('untouched')}   # unfitted parts: in the sum as they are, never trimmed
     for r in lv:
         q=p[r]
         if q['ceil'] is not None and (q['ceil'],q['gain'])!=(CEIL,0.):
             shift[r]=CEIL-(q['ceil']+q['gain']);q['ceil'],q['gain']=CEIL,0.
         else:shift[r]=0.
-    peak=lambda T:float(np.abs(sum(X[r]*10**((T-e)/20) for r,e in lv.items())).max())
+    peak=lambda T:float(np.abs(sum(X[r]*(1. if r in keep else 10**((T-e)/20)) for r,e in lv.items())).max())
     T=next((t/100 for t in range(-15,-46,-1) if peak(t/100)<=SAFE),None)
     master=T is None
     if master:T=-.15   # levels stay stem-matched; ONE peak-only master Limiter catches the sum (DONE_CRITERIA 'A-C master bus')
@@ -29,6 +29,7 @@ def step(p,lv,X):
     for k in range(1 if master else 200):  # Gain steps are 0.1 dB: lower the common level by a step until the rounded plan's exact peak fits
         dd={}
         for r,e in lv.items():
+            if r in keep:dd[r]=0.;continue
             p[r]['post']=round(clamp(old[r]+T-k/10-e-shift[r],POST),1);dd[r]=p[r]['post']-old[r]+shift[r]
         pre=sum(X[r]*10**(dd[r]/20) for r in lv);ex=float(np.abs(pre).max())
         if ex<=SAFE:break

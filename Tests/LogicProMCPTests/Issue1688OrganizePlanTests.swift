@@ -19,12 +19,60 @@ struct Issue1688OrganizePlanTests {
         #expect(SessionOrganizePlanner.classify(name: "Inst 3", type: .softwareInstrument).group == .other)
         #expect(SessionOrganizePlanner.classify(name: "Lead_Vox_01.wav", type: .audio).group == .vocals)
         #expect(SessionOrganizePlanner.classify(name: "Kick2", type: .audio).group == .drums)
+        for name in ["Hi-Hat 1", "Open Hi-Hats", "Accent Snares", "Cymbals", "Rim - Future Flex", "Shaker 2", "Crash"] {   // names in Logic's own templates
+            #expect(SessionOrganizePlanner.classify(name: name, type: .softwareInstrument).group == .drums)
+        }
         #expect(SessionOrganizePlanner.classify(name: "Bassoon", type: .audio).group == .orchestral)
         #expect(SessionOrganizePlanner.classify(name: "Sub Bass", type: .audio).group == .bass)
         #expect(SessionOrganizePlanner.classify(name: "보컬 메인", type: .audio).group == .vocals)
         #expect(SessionOrganizePlanner.classify(name: "ドラム", type: .audio).group == .drums)
         #expect(SessionOrganizePlanner.classify(name: "钢琴", type: .audio).group == .keys)
         #expect(SessionOrganizePlanner.classify(name: "Gitarre", type: .audio).group == .guitars)
+    }
+
+    @Test("a repeated copy suffix goes in every language Logic has", arguments: [
+        ("Kick copy copy", "Kick copy"), ("Kick copy 2 copy 3", "Kick copy 2"), ("Kick Kopie Kopie 2", "Kick Kopie"),
+        ("Kick copia copia", "Kick copia"), ("Kick copie copie", "Kick copie"), ("Kickのコピーのコピー2", "Kickのコピー"),
+        ("킥 복사본 복사본 2", "킥 복사본"), ("Kick - cópia - cópia", "Kick - cópia"), ("Kick_副本_副本2", "Kick 副本"), ("Kick拷貝拷貝", "Kick拷貝"),
+    ])
+    func repeatedCopySuffix(name: String, collapsed: String) {
+        let alone = SessionOrganizePlanner.clean(name, taken: [])
+        #expect(alone.name == collapsed && alone.rules.last == "copy_suffix" && alone.left != nil)
+        // With the bare track beside it, it is a copy for certain, and gets a number of its own.
+        let stem = name.hasPrefix("킥") ? "킥" : "Kick"
+        #expect(SessionOrganizePlanner.clean(name, taken: [stem]).name == stem + " 2")
+        #expect(SessionOrganizePlanner.clean(name, taken: [stem, stem + " 2"]).name == stem + " 3")
+    }
+
+    @Test("Logic's own mark of a copy goes also when it stands once", arguments: AXLocalePolicy.copyMarks.map { "Kick " + $0 }
+        + ["Kopie von „Kick“", "“Kick”的拷贝", "「Kick」的拷貝"])
+    func logicCopyMark(name: String) {
+        #expect(SessionOrganizePlanner.clean(name, taken: []) == .init(name: "Kick", rules: ["copy_suffix"]))
+    }
+
+    @Test("the Finder's words for a copied file are read from this Mac in Logic's ten languages")
+    func finderWords() {
+        let forms = SessionOrganizePlanner.finderCopyForms.map { $0.open + "X" + $0.close }
+        #expect(forms == ["X copy", "X Kopie", "X copia", "X copie", "X copia", "Xのコピー", "X 복사본", "X - cópia", "X 副本", "X拷貝"])
+    }
+
+    @Test("a name that may mean the word is kept and named", arguments: ["Hard copy", "Hard copy 2", "Copia de seguridad", "Safety copy", "백업 복사본"])
+    func copyAsMeaning(name: String) {
+        let kept = SessionOrganizePlanner.clean(name, taken: ["Kick"])
+        #expect(kept.name == name && kept.rules.isEmpty && kept.left != nil)
+    }
+
+    @Test("a word that only looks like the suffix is no suffix", arguments: ["copy", "Copy", "Hardcopy", "Hard Copy", "Copycat", "Legit Copy Bass", "Kopie", "copy 2", "*copied", "Photocopy 2"])
+    func noCopySuffix(name: String) {
+        #expect(SessionOrganizePlanner.clean(name, taken: ["Kick", "Hard"]) == .init(name: name))
+    }
+
+    @Test("the rules that changed a name are listed")
+    func cleanupRules() {
+        #expect(SessionOrganizePlanner.clean("Lead_Vox copy.wav", taken: ["Lead Vox"])
+            == .init(name: "Lead Vox 2", rules: ["audio_file_extension", "underscores_and_spaces", "copy_suffix"]))
+        #expect(SessionOrganizePlanner.clean("Kick.wav", taken: []).rules == ["audio_file_extension"])
+        #expect(SessionOrganizePlanner.clean(" Kick", taken: []).rules == ["underscores_and_spaces"])
     }
 
     @Test("name cleanup strips audio extensions and underscores only")

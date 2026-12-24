@@ -156,198 +156,45 @@ enum AXValueExtractors {
         return SliderRange(min: min, max: max)
     }
 
-    /// Normalize a unipolar Logic AX slider to 0.0...1.0 using its live
-    /// AXMin/AXMax range. Logic Pro 12.2 exposes mixer faders as raw values
-    /// like 70 in a 0...233 range, while the public MCP mixer contract uses
-    /// normalized 0...1 values.
-    static func extractNormalizedSliderValue(
-        _ element: AXUIElement,
-        runtime: AXHelpers.Runtime = .production
-    ) -> Double? {
-        guard let value = extractSliderValue(element, runtime: runtime),
-              let range = extractSliderRange(element, runtime: runtime),
-              range.max > range.min else {
-            // Fail-closed (audit #17): without a usable range we cannot normalize,
-            // so BOUND the raw reading to the widest valid slider contract this
-            // primitive serves — [-1, 1] — instead of leaking an unbounded raw
-            // value. This is the fallback for the bipolar `extractCenteredSliderValue`
-            // (a rangeless pan slider reports its value already in the -1...1 pan
-            // contract), so the bound MUST admit negatives; a [0, 1] clamp here
-            // silently zeroed real left-pan readings.
-            return extractSliderValue(element, runtime: runtime).map { min(max($0, -1.0), 1.0) }
-        }
-        let normalized = (value - range.min) / (range.max - range.min)
-        return min(max(normalized, 0.0), 1.0)
+    /// The level Logic writes on a fader, in the one spelling of requests and answers; nil when it shows none.
+    static func levelDB(of fader: AXUIElement, runtime: AXHelpers.Runtime = .production) -> String? {
+        extractValueDescription(fader, runtime: runtime)
+            .flatMap(AccessibilityChannel.level).map(AccessibilityChannel.levelText)
     }
 
-    /// Convert Logic's AX fader-position value into the public mixer volume
-    /// contract used by `mixer.set_volume`. Logic's AX slider range is not a
-    /// linear mirror of the MCU 14-bit fader position; live Logic 12.2 reads
-    /// show a stable fader taper (e.g. MCP 0.4 reads as AX 70/233). Interpolate
-    /// the observed taper so AX readback and `logic://mixer` speak the same
-    /// units as mixer writes.
-    static func extractLogicMixerFaderValue(
-        _ element: AXUIElement,
-        runtime: AXHelpers.Runtime = .production
-    ) -> Double? {
-        guard let value = extractSliderValue(element, runtime: runtime) else {
-            return nil
-        }
-        guard let range = extractSliderRange(element, runtime: runtime),
-              range.max > range.min else {
-            // Fail-closed to the 0.0...1.0 mixer-volume contract (audit #17): an
-            // already-normalized slider passes through unchanged (0.8 -> 0.8),
-            // but a rangeless raw reading is clamped instead of leaking out of
-            // contract.
-            return min(max(value, 0.0), 1.0)
-        }
-        return logicMixerFaderValue(raw: value, range: range)
+    /// Where a pan slider stands in the middle: 0 on a strip's knob (-64...63), 64 on a track header's
+    /// (0...127), where Logic writes `0`.
+    static func panCentre(of range: SliderRange) -> Double {
+        if range.min < 0, range.max > 0 { return 0 }
+        return ((range.min + range.max) / 2).rounded(.up)
     }
 
-    /// The public volume contract for ONE raw slider reading and a usable range. A caller that
-    /// judges a landing on a raw value and reports a public one must derive both from the same
-    /// reading, so this takes the raw value instead of reading the slider again.
-    static func logicMixerFaderValue(raw value: Double, range: SliderRange) -> Double {
-        let position = min(max((value - range.min) / (range.max - range.min), 0.0), 1.0)
-        guard isLogicMixerRawFaderRange(range) else {
-            return position
-        }
-        return logicMixerFaderPositionToContract(position)
+    /// A pan slider's position as -1 (left), 0 (centre), 1 (right). Each side has its own number of steps.
+    static func panValue(raw: Double, range: SliderRange) -> Double {
+        let centre = panCentre(of: range)
+        let side = raw < centre ? centre - range.min : range.max - centre
+        return side > 0 ? min(max((raw - centre) / side, -1), 1) : 0
     }
 
-    private static func isLogicMixerRawFaderRange(_ range: SliderRange) -> Bool {
-        range.min == 0.0 && range.max > 2.0
-    }
-
-    /// Convert the public `mixer.set_volume` contract value back into the live
-    /// Logic 12 raw fader position so AX writes land at the intended level.
-    static func logicMixerFaderContractToPosition(_ contract: Double) -> Double {
-        let clamped = min(max(contract, 0.0), 1.0)
-        let points: [(contract: Double, position: Double)] = [
-            (0.0, 0.0),
-            (0.2, 0.1072961373390558),
-            (0.4, 70.0 / 233.0),
-            (0.5, 0.4206008583690987),
-            (0.6, 0.48497854077253216),
-            (0.8, 0.8111587982832618),
-            (1.0, 1.0),
-        ]
-        for index in 1..<points.count {
-            let lower = points[index - 1]
-            let upper = points[index]
-            guard clamped <= upper.contract else { continue }
-            let span = upper.contract - lower.contract
-            guard span > 0 else { return upper.position }
-            let ratio = (clamped - lower.contract) / span
-            return lower.position + ratio * (upper.position - lower.position)
-        }
-        return 1.0
-    }
-
-    /// Logic's own volume grid: the mixer fader's `AXValue` is an integer in `0...233`
-    /// (measured; the taper points above are on it). Two contract values are the same volume
-    /// exactly when they name the same raw step, which is what an AX re-read can tell apart.
-    static let logicMixerFaderRawMax = 233.0
-
-    static func logicMixerFaderRawStep(_ contract: Double) -> Int {
-        Int((logicMixerFaderContractToPosition(contract) * logicMixerFaderRawMax).rounded())
-    }
-
-    static func logicMixerFaderPositionToContract(_ position: Double) -> Double {
-        let clamped = min(max(position, 0.0), 1.0)
-        let points: [(position: Double, contract: Double)] = [
-            (0.0, 0.0),
-            (0.1072961373390558, 0.2),
-            (70.0 / 233.0, 0.4),
-            (0.4206008583690987, 0.5),
-            (0.48497854077253216, 0.6),
-            (0.8111587982832618, 0.8),
-            (1.0, 1.0),
-        ]
-        for index in 1..<points.count {
-            let lower = points[index - 1]
-            let upper = points[index]
-            guard clamped <= upper.position else { continue }
-            let span = upper.position - lower.position
-            guard span > 0 else { return upper.contract }
-            let ratio = (clamped - lower.position) / span
-            return lower.contract + ratio * (upper.contract - lower.contract)
-        }
-        return 1.0
-    }
-
-    /// #107: target raw AX value for a desired public mixer volume contract,
-    /// for the `AXIncrement`/`AXDecrement` nudge writer and its #973 one-raw
-    /// `AXValue` fine phase. Mirrors `setLogicMixerFaderValue`'s contract→raw math.
-    static func logicMixerFaderContractToRaw(_ contract: Double, range: SliderRange) -> Double {
-        let clamped = min(max(contract, 0.0), 1.0)
-        let position = isLogicMixerRawFaderRange(range)
-            ? logicMixerFaderContractToPosition(clamped)
-            : clamped
-        return range.min + position * (range.max - range.min)
-    }
-
-    /// #107: read a unipolar Logic track-header pan slider (live range 0...127,
-    /// electrical center at the midpoint) as the public -1.0...1.0 pan contract.
-    /// The header pan slider's `AXMinValue` is 0 (not negative), so the bipolar
-    /// `extractCenteredSliderValue` can't be used here.
-    static func headerPanContract(_ element: AXUIElement, range: SliderRange, runtime: AXHelpers.Runtime = .production) -> Double? {
-        guard let raw = extractSliderValue(element, runtime: runtime) else { return nil }
-        return headerPanContract(raw: raw, range: range)
-    }
-
-    /// `headerPanContract` for one raw reading already taken.
-    static func headerPanContract(raw: Double, range: SliderRange) -> Double? {
-        let center = (range.min + range.max) / 2.0
-        let half = (range.max - range.min) / 2.0
-        guard half > 0 else { return nil }
-        return min(max((raw - center) / half, -1.0), 1.0)
-    }
-
-    /// Normalize a bipolar Logic AX slider to -1.0...1.0. Pan knobs in Logic
-    /// 12.2 expose asymmetric integer ranges (-64...63); treating zero as
-    /// the electrical center avoids surfacing a small false right-pan offset.
-    static func extractCenteredSliderValue(
-        _ element: AXUIElement,
-        runtime: AXHelpers.Runtime = .production
-    ) -> Double? {
-        guard let value = extractSliderValue(element, runtime: runtime),
-              let range = extractSliderRange(element, runtime: runtime),
-              range.min < 0.0,
-              range.max > 0.0 else {
-            return extractNormalizedSliderValue(element, runtime: runtime)
-        }
-        return centeredSliderValue(raw: value, range: range)
-    }
-
-    /// `extractCenteredSliderValue` for one raw reading and a range that straddles zero.
-    static func centeredSliderValue(raw value: Double, range: SliderRange) -> Double {
-        if value == 0.0 { return 0.0 }
-        if value < 0.0 {
-            return max(value / abs(range.min), -1.0)
-        }
-        return min(value / range.max, 1.0)
-    }
-
-    /// `extractNormalizedSliderValue` for one raw reading and a usable range.
-    static func normalizedSliderValue(raw value: Double, range: SliderRange) -> Double {
-        min(max((value - range.min) / (range.max - range.min), 0.0), 1.0)
+    static func panValue(of slider: AXUIElement, runtime: AXHelpers.Runtime = .production) -> Double? {
+        guard let raw = extractSliderValue(slider, runtime: runtime),
+              let range = extractSliderRange(slider, runtime: runtime), range.max > range.min else { return nil }
+        return panValue(raw: raw, range: range)
     }
 
 
     /// Read a track header and extract its basic state.
     ///
-    /// WS3 AC2 (value-only honesty fix): `volume`/`pan`/`automationMode` now
+    /// WS3 AC2 (value-only honesty fix): `pan`/`automationMode` now
     /// report the REAL track-header values instead of the fabricated
-    /// `0.0`/`0.0`/`.off`. The public `TrackState` fields remain unchanged —
-    /// they stay non-optional `Double`/`Double`/`AutomationMode` with no
+    /// `0.0`/`.off`. The public `TrackState` fields remain unchanged —
+    /// they stay non-optional `Double`/`AutomationMode` with no
     /// sentinel, no nullable, and no new enum case. Internal AX provenance is
     /// excluded from Codable output. On a rare AX-read failure each reader
     /// returns the SAME default the resource fabricated before this fix, so no
     /// new unreadable representation is introduced (the resource's existing
-    /// `source`/`ax_occluded` fields already flag degraded reads). `volume`/`pan`
-    /// use the identical header-fader readback the #107 write path uses, so
-    /// `logic://tracks` and the mixer speak the same contract units.
+    /// `source`/`ax_occluded` fields already flag degraded reads). `level_db` is Logic's own text on
+    /// the header's fader and is absent when it does not read.
     static func extractTrackState(
         from header: AXUIElement,
         index: Int,
@@ -408,7 +255,7 @@ enum AXValueExtractors {
             isInputMonitoring: inputMonitoring,
             isSelected: selected ?? false,
             selectionReadback: selected,
-            volume: extractTrackHeaderVolume(from: header, runtime: runtime, observingExposure: observingExposure),
+            levelDB: trackHeaderLevelDB(from: header, runtime: runtime, observingExposure: observingExposure),
             pan: extractTrackHeaderPan(from: header, runtime: runtime, observingExposure: observingExposure),
             automationMode: extractTrackAutomationMode(from: header, runtime: runtime, observingExposure: observingExposure),
             color: extractTrackColor(from: header, runtime: runtime),
@@ -493,29 +340,16 @@ enum AXValueExtractors {
         }
     }
 
-    /// Real track-header volume as the public mixer contract (WS3 AC2). Reads
-    /// the SAME per-track header fader the #107 write path drives, via
-    /// `extractLogicMixerFaderValue`. Returns `0.0` (the pre-fix fabricated
-    /// default) when the fader or its value is unreadable.
-    private static func extractTrackHeaderVolume(
-        from header: AXUIElement,
-        runtime: AXHelpers.Runtime,
-        observingExposure: AXTrackBinding.Exposure?
-    ) -> Double {
-        trackHeaderVolumeIfReadable(from: header, runtime: runtime, observingExposure: observingExposure) ?? 0.0
-    }
-
-    /// The header volume, or nil when the fader or its value does not read (#1687: a stack
-    /// flatten must not certify a fabricated 0.0 as preserved).
-    static func trackHeaderVolumeIfReadable(
+    /// The level the header's fader shows, or nil when the fader or its text does not read.
+    static func trackHeaderLevelDB(
         from header: AXUIElement, runtime: AXHelpers.Runtime, observingExposure: AXTrackBinding.Exposure? = nil
-    ) -> Double? {
-        guard let fader = AXLogicProElements.findVolumeFader(in: header, runtime: runtime, observingExposure: observingExposure) else { return nil }
-        return extractLogicMixerFaderValue(fader, runtime: runtime)
+    ) -> String? {
+        AXLogicProElements.findVolumeFader(in: header, runtime: runtime, observingExposure: observingExposure)
+            .flatMap { levelDB(of: $0, runtime: runtime) }
     }
 
     /// Real track-header pan as the public -1.0...1.0 contract (WS3 AC2). Uses
-    /// the same `headerPanContract` mapping as the #107 write-path readback.
+    /// the same `panValue` mapping as the write path.
     /// Returns `0.0` (center — the pre-fix fabricated default) when the pan
     /// slider, its range, or its value is unreadable.
     private static func extractTrackHeaderPan(
@@ -530,10 +364,8 @@ enum AXValueExtractors {
     static func trackHeaderPanIfReadable(
         from header: AXUIElement, runtime: AXHelpers.Runtime, observingExposure: AXTrackBinding.Exposure? = nil
     ) -> Double? {
-        guard let slider = AXLogicProElements.findPanControlInHeader(header, runtime: runtime, observingExposure: observingExposure),
-              let range = extractSliderRange(slider, runtime: runtime),
-              range.max > range.min else { return nil }
-        return headerPanContract(slider, range: range, runtime: runtime)
+        AXLogicProElements.findPanControlInHeader(header, runtime: runtime, observingExposure: observingExposure)
+            .flatMap { panValue(of: $0, runtime: runtime) }
     }
 
     static func extractTrackAutomationModeIfReadable(

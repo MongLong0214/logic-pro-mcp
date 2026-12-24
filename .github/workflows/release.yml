@@ -200,7 +200,7 @@ jobs:
           fi
           test "$("$LOGIC_PRO_MCP_INSTALL_DIR/LogicProMCP" --version)" = "${RELEASE_VERSION#v}"
           "$LOGIC_PRO_MCP_INSTALL_DIR/LogicProMCP" --help >/dev/null
-          test -f "$LOGIC_PRO_MCP_SHARE_DIR/logic_ui_jxa.py"
+          test -f "$LOGIC_PRO_MCP_SHARE_DIR/install-keycmds.sh"
 
   resolve-candidate:
     if: github.event_name == 'push'
@@ -216,6 +216,7 @@ jobs:
       artifact-digest: ${{ steps.binding.outputs.artifact-digest }}
       candidate-run-attempt: ${{ steps.binding.outputs.run-attempt }}
       manifest-sha256: ${{ steps.binding.outputs.manifest-sha256 }}
+      summary-sha256: ${{ steps.binding.outputs.summary-sha256 }}
       run-id: ${{ steps.binding.outputs.run-id }}
       source-sha: ${{ steps.binding.outputs.source-sha }}
       version: ${{ steps.binding.outputs.version }}
@@ -247,6 +248,7 @@ jobs:
               "artifact-digest": binding["artifact_digest"],
               "run-attempt": binding["run_attempt"],
               "manifest-sha256": binding["manifest_sha256"],
+              "summary-sha256": binding["summary_sha256"],
               "run-id": binding["run_id"],
               "source-sha": binding["source_sha"],
               "version": binding["version"],
@@ -376,7 +378,7 @@ jobs:
           fi
           test "$("$LOGIC_PRO_MCP_INSTALL_DIR/LogicProMCP" --version)" = "${VERSION#v}"
           "$LOGIC_PRO_MCP_INSTALL_DIR/LogicProMCP" --help >/dev/null
-          test -f "$LOGIC_PRO_MCP_SHARE_DIR/logic_ui_jxa.py"
+          test -f "$LOGIC_PRO_MCP_SHARE_DIR/install-keycmds.sh"
 
   publish:
     if: github.event_name == 'push'
@@ -401,6 +403,7 @@ jobs:
       - name: Preserve matching assets and publish only missing bytes
         env:
           GH_TOKEN: ${{ github.token }}
+          SUMMARY_SHA: ${{ needs.resolve-candidate.outputs.summary-sha256 }}
           MANIFEST_SHA: ${{ needs.resolve-candidate.outputs.manifest-sha256 }}
           SOURCE_SHA: ${{ needs.resolve-candidate.outputs.source-sha }}
           TAG: ${{ needs.resolve-candidate.outputs.version }}
@@ -436,6 +439,15 @@ jobs:
           if [ "$asset_count" -gt 0 ]; then
             gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir existing
           fi
+          # A retry may already have the native summary. Refuse a substitution before
+          # comparing the six original candidate assets.
+          check_summary() {
+            if [ -e "$1/QUALIFICATION-SUMMARY.json" ]; then
+              echo "$SUMMARY_SHA  $1/QUALIFICATION-SUMMARY.json" | sha256sum --check -
+              rm "$1/QUALIFICATION-SUMMARY.json"
+            fi
+          }
+          check_summary existing
           if ! python3 Scripts/release-verify-candidate.py assets \
               --expected-directory expected --actual-directory existing --allow-missing-actual; then
             echo "::error::unexpected release asset or existing release asset differs"
@@ -448,6 +460,7 @@ jobs:
           done
           mkdir published
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir published
+          check_summary published
           python3 Scripts/release-verify-candidate.py assets \
             --expected-directory expected --actual-directory published
 

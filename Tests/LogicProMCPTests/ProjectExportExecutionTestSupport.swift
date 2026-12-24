@@ -94,23 +94,6 @@ func plannedArtifactPath(outputRoot: URL, displayName: String, kind: String) -> 
         .standardizedFileURL.path
 }
 
-func withBounceHelperOverride<T>(
-    _ helperPath: String,
-    body: () async throws -> T
-) async rethrows -> T {
-    let key = "LOGIC_PRO_MCP_BOUNCE_HELPER"
-    let previous = getenv(key).map { String(cString: $0) }
-    setenv(key, helperPath, 1)
-    defer {
-        if let previous {
-            setenv(key, previous, 1)
-        } else {
-            unsetenv(key)
-        }
-    }
-    return try await body()
-}
-
 // MARK: - Configurable fake channel
 
 /// A router channel that records ops and (a) reports success/failure per op and
@@ -138,48 +121,41 @@ actor FakeExportChannel: Channel {
     func healthCheck() async -> ChannelHealth { .healthy(detail: "fake") }
 }
 
-/// Router wired so `project.open` (AppleScript) and `project.bounce`
-/// (MIDIKeyCommands) resolve to fakes. `bounceSideEffect` runs on each
-/// successful bounce - production-equivalent of Logic writing the file.
+/// Router whose `project.open` (AppleScript) is a fake.
 func makeExportRouter(
     openSucceeds: Bool = true,
-    bounceSucceeds: Bool = true,
-    openSideEffect: @escaping @Sendable () -> Void = {},
-    bounceSideEffect: @escaping @Sendable () -> Void = {}
+    openSideEffect: @escaping @Sendable () -> Void = {}
 ) async -> ChannelRouter {
     let router = ChannelRouter()
-    let appleScript = FakeExportChannel(id: .appleScript) { op, _ in
+    await router.register(FakeExportChannel(id: .appleScript) { op, _ in
         if op == "project.open" {
             openSideEffect()
         }
         return openSucceeds
             ? ChannelResult.success("opened via \(op)")
             : ChannelResult.error("open boom")
-    }
-    let keyCmd = FakeExportChannel(id: .midiKeyCommands) { op, _ in
-        if op == "project.bounce" {
-            guard bounceSucceeds else { return .error("bounce boom") }
-            bounceSideEffect()
-            return .success("bounced")
-        }
-        return .success("ok")
-    }
-    await router.register(appleScript)
-    await router.register(keyCmd)
+    })
     return router
 }
 
-/// Options that never sleep, poll quickly, and analyze with the real analyzer.
+/// What `ProjectBounce.perform` answers for the file that is at the request's path now.
+func bounceOutcome(_ request: ProjectBounce.Request) -> ProjectBounce.Outcome {
+    guard case .success(let header) = PCMFileHeader.read(path: request.finalPath) else {
+        return .init(state: .uncertain, stage: "result_incomplete", hint: "no file was written", fired: true, path: request.finalPath)
+    }
+    return .init(state: .verified, fired: true, path: request.finalPath, header: header)
+}
+
+/// Options that analyze with the real analyzer; a bounce or stem export makes nothing unless a test says so.
 func fastOptions(
     identity: @escaping @Sendable () async -> String?
 ) -> ProjectExportExecutor.Options {
     ProjectExportExecutor.Options(
-        identityReadback: identity,
+        identityReadback: { _ in await identity() },
         analyze: { path, policy in AudioAnalyzer.analyzeFile(path: path, policy: policy) },
         fileManager: .default,
-        pollAttempts: 5,
-        pollIntervalNanos: 1_000,
-        sleep: { _ in },
-        minimumDurationSeconds: 0.05
+        minimumDurationSeconds: 0.05,
+        bounce: { bounceOutcome($0) },
+        stems: { _, _, _ in .init(state: .refused, stage: "not_used", hint: "") }
     )
 }

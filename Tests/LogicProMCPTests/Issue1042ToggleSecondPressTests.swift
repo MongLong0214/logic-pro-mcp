@@ -12,13 +12,6 @@ import Testing
 // on a fake AX tree whose press is delivered and whose value never changes, and counts every press
 // that could reach Logic: the AX actions performed and each later rung's executes.
 
-private let issue1042NoMouseRuntime = AXMouseHelper.Runtime(
-    postMouseEvent: { _, _, _ in false },
-    postKeyEvent: { _ in false },
-    postUnicodeScalar: { _ in false },
-    sleepMicros: { _ in }
-)
-
 private final class Issue1042AXActions: @unchecked Sendable {
     private let lock = NSLock()
     private var names: [String] = []
@@ -46,14 +39,12 @@ private func issue1042Ladder(logicRuntime: AXLogicProElements.Runtime) async -> 
     let accessibility = AccessibilityChannel(runtime: .axBacked(
         isTrusted: { true },
         isLogicProRunning: { true },
-        logicRuntime: logicRuntime,
-        controlBarMouseRuntime: issue1042NoMouseRuntime
-    ))
+        logicRuntime: logicRuntime))
     let ladder = Issue1042Ladder(
         router: router,
         midiKeyCommands: MockChannel(id: .midiKeyCommands),
         cgEvent: MockChannel(id: .cgEvent),
-        mcu: MockChannel(id: .mcu, failWith: "declined")
+        mcu: MockChannel(id: .mcu, notSent: "declined")
     )
     await router.register(accessibility)
     await router.register(ladder.midiKeyCommands)
@@ -126,7 +117,6 @@ struct Issue1042ToggleSecondPressTests {
         #expect(try #require(envelope["state"] as? String) == "C")
         #expect(try #require(envelope["error"] as? String) == "readback_mismatch")
         #expect(try #require(envelope["write_attempted"] as? Bool))
-        #expect(try #require(envelope["fallback_unsafe"] as? Bool))
         #expect(!(try #require(envelope["safe_to_retry"] as? Bool)))
         #expect(try #require(envelope["action"] as? String) == "axpress")
         #expect(try #require(envelope["terminal"] as? Bool))
@@ -267,8 +257,8 @@ struct Issue1042ToggleSecondPressTests {
         #expect(envelope["human_dependent_transitions"] as? Int == 0)
     }
 
-    @Test("a legacy transport AXPress failure after a landed toggle terminates the routing ladder")
-    func failedLegacyTransportPressThatLandedIsNotPressedAgain() async throws {
+    @Test("a button outside the control bar is no transport control")
+    func aButtonOutsideTheControlBarIsNotPressed() async throws {
         let actions = Issue1042AXActions()
         let builder = FakeAXRuntimeBuilder()
         let app = builder.element(10_450)
@@ -282,40 +272,13 @@ struct Issue1042ToggleSecondPressTests {
         builder.setChildren(transport, [metronome])
         builder.setAttribute(metronome, kAXRoleAttribute as String, kAXButtonRole as String)
         builder.setAttribute(metronome, kAXDescriptionAttribute as String, "Metronome")
-        builder.setAttribute(metronome, kAXValueAttribute as String, NSNumber(value: false))
         let logicRuntime = builder.makeLogicRuntime(
             appElement: app,
             setAttributeHandler: nil,
-            performActionHandler: { element, action in
-                guard element == metronome else { return false }
-                actions.record(action)
-                builder.setAttribute(metronome, kAXValueAttribute as String, NSNumber(value: true))
-                return false
-            }
+            performActionHandler: { _, action in actions.record(action); return true }
         )
-        let ladder = await issue1042Ladder(logicRuntime: logicRuntime)
-
-        let result = await ladder.router.route(operation: "transport.toggle_metronome", params: [:])
-
-        #expect(actions.performed == [kAXPressAction as String])
-        let landed: NSNumber = try #require(AXHelpers.getAttribute(
-            metronome, kAXValueAttribute as String, runtime: logicRuntime.ax
-        ))
-        #expect(landed.boolValue, "a false AX return can follow a landed legacy transport press")
-        let later = await ladder.laterRungPresses()
-        #expect(later == 0, "no later rung may repeat a transport toggle after an attempted AXPress")
-        #expect(!result.isSuccess)
-        let envelope = try #require(issue1042Object(result.message))
-        #expect(envelope["state"] as? String == "C")
-        #expect(envelope["error"] as? String == "ax_write_failed")
-        #expect(try #require(envelope["write_attempted"] as? Bool))
-        #expect(try #require(envelope["fallback_unsafe"] as? Bool))
-        #expect(!(try #require(envelope["safe_to_retry"] as? Bool)))
-        #expect(envelope["action"] as? String == "axpress")
-        #expect(try #require(envelope["terminal"] as? Bool))
-        #expect(envelope["terminal_scope"] as? String == "mcp_request_only")
-        #expect(!(try #require(envelope["human_intervention_required"] as? Bool)))
-        #expect(envelope["human_intervention_requests"] as? Int == 0)
-        #expect(envelope["human_dependent_transitions"] as? Int == 0)
+        let result = AccessibilityChannel.defaultToggleTransportButton(named: "Metronome", runtime: logicRuntime)
+        #expect(actions.performed.isEmpty)
+        #expect(result.isNotSent)
     }
 }

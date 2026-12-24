@@ -147,9 +147,8 @@ func writeFile(_ url: URL, contents: String) throws {
 }
 
 func makeInstallerFixture(
-    includeProjectHelperScripts: Bool = true,
-    includeSharedJXAHelper: Bool = true,
-    symlinkedBounceHelper: Bool = false,
+    symlinkedHelper: Bool = false,
+    extraScripts: [String] = [],
     permissionExitCode: Int32 = 0,
     clientRegistrationExitCode: Int32 = 0
 ) throws -> InstallerFixture {
@@ -183,32 +182,14 @@ func makeInstallerFixture(
     try writeExecutable(scripts.appendingPathComponent("uninstall-keycmds.sh"), contents: "#!/bin/bash\nexit 0\n")
     try writeFile(scripts.appendingPathComponent("keycmd-preset.plist"), contents: "plist")
     try writeFile(scripts.appendingPathComponent("LogicProMCP-Scripter.js"), contents: "// scripter\n")
-    if includeProjectHelperScripts {
-        // #427: logic_bounce imports the shared logic_variants module; the fixture
-        // must mirror the real package (which now ships logic_variants.py) so the
-        // Formula-path check AND the import-closure check in
-        // release-verify-formula-install-paths.sh are exercised truthfully.
-        try writeExecutable(scripts.appendingPathComponent("logic_bounce.py"), contents: "#!/usr/bin/env python3\nfrom logic_variants import logic_process_osa\nprint('{}')\n")
-        try writeExecutable(scripts.appendingPathComponent("logic_bounce_ui.py"), contents: "#!/usr/bin/env python3\n")
-        if includeSharedJXAHelper {
-            try writeExecutable(scripts.appendingPathComponent("logic_ui_jxa.py"), contents: "#!/usr/bin/env python3\n")
-        }
-        try writeExecutable(scripts.appendingPathComponent("logic_input_source.py"), contents: "#!/usr/bin/env python3\n")
-        try writeExecutable(scripts.appendingPathComponent("logic_variants.py"), contents: "#!/usr/bin/env python3\ndef logic_process_osa():\n    pass\n")
-        // #919: `logic_bounce_ui.py` imports the generated label tables, and
-        // `release-verify-formula-install-paths.sh` verifies that import closure against what the
-        // Formula installs. The fixture mirrors the real package or it tests a package nobody
-        // ships -- the same reason `logic_variants.py` is here.
-        try writeExecutable(scripts.appendingPathComponent("logic_ui_labels.py"), contents: "#!/usr/bin/env python3\nfrom typing import Final\nBOUNCE_CONFIRM_BUTTONS: Final[tuple[str, ...]] = ('ok',)\n")
-        if symlinkedBounceHelper {
-            let target = sandbox.appendingPathComponent("outside-bounce-helper.py")
-            try writeFile(target, contents: "# outside\n")
-            try FileManager.default.removeItem(at: scripts.appendingPathComponent("logic_bounce.py"))
-            try FileManager.default.createSymbolicLink(
-                at: scripts.appendingPathComponent("logic_bounce.py"),
-                withDestinationURL: target
-            )
-        }
+    for name in extraScripts { try writeFile(scripts.appendingPathComponent(name), contents: "# helper\n") }
+    if symlinkedHelper {
+        let target = sandbox.appendingPathComponent("outside-helper.sh")
+        try writeFile(target, contents: "# outside\n")
+        try FileManager.default.removeItem(at: scripts.appendingPathComponent("install-keycmds.sh"))
+        try FileManager.default.createSymbolicLink(
+            at: scripts.appendingPathComponent("install-keycmds.sh"), withDestinationURL: target
+        )
     }
 
     let tarResult = try runProcess(

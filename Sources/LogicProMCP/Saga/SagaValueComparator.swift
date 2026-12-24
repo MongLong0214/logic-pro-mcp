@@ -3,13 +3,10 @@ import MCP
 
 /// How a saga decides that an observed value matches an expected one.
 ///
-/// LPMCP-PRD-004: saga classification used to be EXACT `==` on doubles that
-/// Logic only exposes to AX in quantized detents (the mixer fader moves in
-/// ~10-raw-unit steps). A verified write of `0.7` reads back as `0.699…`, and
-/// exact equality then called it `notApplied` — a false rollback of a write
-/// that actually landed. Comparison is therefore per-operation: exact where the
-/// domain is discrete (strings, bools), absolute-epsilon where the surface
-/// quantizes (volume, pan).
+/// LPMCP-PRD-004: a pan request lands on the nearest of Logic's steps, and exact equality then
+/// called it `notApplied` — a false rollback of a write that landed. Comparison is therefore
+/// per operation: exact where the domain is discrete (strings, bools, levels as Logic writes
+/// them), absolute epsilon where the surface quantizes (pan).
 enum SagaComparator: String, Codable, Equatable, Sendable {
     case exact
     case absoluteEpsilon = "abs_eps"
@@ -17,10 +14,8 @@ enum SagaComparator: String, Codable, Equatable, Sendable {
 
 /// The comparison contract for one operation.
 ///
-/// The epsilon is ABSOLUTE, never relative: both quantized fields are already
-/// normalized (volume 0...1, pan -1...1), so a relative epsilon would shrink to
-/// nothing near zero — exactly where a pan detent still spans 0.05 — and a
-/// centred pan could never verify.
+/// The epsilon is ABSOLUTE, never relative: pan is already normalized (-1...1), so a relative
+/// epsilon would shrink to nothing near zero and a centred pan could never verify.
 struct SagaTolerance: Codable, Equatable, Sendable {
     let comparator: SagaComparator
     let epsilon: Double?

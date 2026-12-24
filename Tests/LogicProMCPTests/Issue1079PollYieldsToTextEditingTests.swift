@@ -683,7 +683,7 @@ struct Issue1079PollYieldsToTextEditingTests {
             let reads = AttributeReads()
             let (axRuntime, element) = Self.countingAXRuntime(reads)
             let strip = String(decoding: (try? JSONEncoder().encode(
-                [ChannelStripState(trackIndex: 0, volume: -6, pan: 0)])) ?? Data(), as: UTF8.self)
+                [ChannelStripState(trackIndex: 0, levelDB: "-6.0", pan: 0)])) ?? Data(), as: UTF8.self)
             let cache = StateCache()
             let before = await cache.currentVersion(for: .mixer)
             let published = Published()

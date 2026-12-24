@@ -363,7 +363,8 @@ struct Issue1565AbandonedReadTests {
         let goodRoot = builder.element(156_701)
         builder.setRole(goodRoot, kAXGroupRole as String)
         builder.setChildren(goodRoot, [])
-        let isHung: @Sendable (AXUIElement) -> Bool = { builder.elementID($0) >= 156_800 || builder.elementID($0) == 156_700 }
+        let hungIDs = Set(([hungRoot] + leaves).map { builder.elementID($0) })
+        let isHung: @Sendable (AXUIElement) -> Bool = { hungIDs.contains(builder.elementID($0)) }
         let runtime = builder.makeAXRuntime(
             attributeValueHandler: { element, _ in
                 if isHung(element) { Thread.sleep(forTimeInterval: 0.02) }

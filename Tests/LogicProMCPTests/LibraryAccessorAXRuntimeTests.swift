@@ -938,3 +938,140 @@ private func makeLibraryPanelFixture(
     ))
     #expect(events.events().first == "click")
 }
+
+@Test func qualificationBrowserWaitsForRowsAndReadsOnlyTheFirstPage() throws {
+    let b = FakeAXRuntimeBuilder()
+    let app = b.element(1), window = b.element(2), pane = b.element(3)
+    let toggle = b.element(4), table = b.element(5), unrelated = b.element(6)
+    b.setAttribute(app, kAXMainWindowAttribute, window)
+    b.setChildren(window, [unrelated, pane])
+    b.setChildren(pane, [table, toggle])
+    b.setAttribute(toggle, kAXIdentifierAttribute, "replaceOnSelectionButton")
+    b.setAttribute(toggle, kAXParentAttribute, pane)
+    for element in [unrelated, table] { b.setAttribute(element, kAXRoleAttribute, kAXTableRole as String) }
+    let rows = (0..<201).map { i -> AXUIElement in
+        let row = b.element(100 + i), cell = b.element(400 + i), text = b.element(700 + i)
+        b.setChildren(row, [cell])
+        b.setChildren(cell, [text])
+        b.setAttribute(text, kAXRoleAttribute, kAXStaticTextRole as String)
+        b.setAttribute(text, kAXValueAttribute, "Patch \(i)")
+        return row
+    }
+    let polls = MutableBox(0), reads = MutableBox(0)
+    let events = LibraryEventRecorder()
+    let runtime = b.makeLogicRuntime(appElement: app, attributeValueHandler: { element, key in
+        if CFEqual(element, table), key == kAXRowsAttribute as String {
+            polls.value += 1
+            return (polls.value < 4 ? Array(rows.prefix(49)) : rows) as NSArray
+        }
+        if key == kAXValueAttribute as String { reads.value += 1 }
+        return nil
+    }, childrenResultHandler: { element in
+        if CFEqual(element, table) || CFEqual(element, unrelated) { events.record("entered table") }
+        return nil
+    }, setAttributeHandler: { _, _, _ in events.record("write"); return false },
+       performActionHandler: { _, _ in events.record("press"); return false })
+    do {
+        let held = QualificationLibraryPanelReader.browserOpen(runtime: runtime) == true
+        #expect(held)
+    }
+    let snapshot = try #require(QualificationLibraryPanelReader.snapshot(runtime: runtime))
+    #expect(snapshot.categories == ["Browser"])
+    #expect(snapshot.presetsByCategory["Browser"] == (0..<200).map { "Patch \($0)" })
+    do {
+        let held = snapshot.rows_shown == 201 && snapshot.complete == false
+        #expect(held)
+    }
+    #expect(reads.value == 200)
+    #expect(polls.value >= 5)
+    b.setChildren(window, [unrelated])
+    do {
+        let held = QualificationLibraryPanelReader.browserOpen(runtime: runtime) == false
+        #expect(held)
+    }
+    let absent = try QualificationLibraryPanelReader.read(runtime: runtime)
+    do {
+        let held = sharedJSONObject(String(decoding: absent, as: UTF8.self))?["available"] as? Bool == false
+        #expect(held)
+    }
+    #expect(events.events().isEmpty)
+}
+
+private let flatLibrary = #"{"categories":["Browser"],"presetsByCategory":{"Browser":["Bass","Keys"]},"complete":false,"rows_shown":5833,"names_read":2}"#
+
+@Test func qualificationBrowserOracleRequiresAValidExactPage() {
+    func accepted(_ text: String, _ read: String) -> Bool {
+        SemanticOracleTable.tracksListLibrary.evaluate(
+            responseData: Data(text.utf8), readbackData: Data(read.utf8)) == true
+    }
+    #expect(accepted(flatLibrary, flatLibrary))
+    let full = #"{"categories":["Browser"],"presetsByCategory":{"Browser":["Bass"]}}"#
+    #expect(accepted(full, full))
+    let missing = #"{"categories":["Browser"],"presetsByCategory":{}}"#
+    #expect(!accepted(missing, missing))
+    for (from, to) in [("Browser", "Library"), ("Bass", ""), ("5833", "2"), ("5833", "1"),
+                       ("false", "true"), (#""names_read":2"#, #""names_read":3"#),
+                       (#""Bass","Keys""#, ""), (#""rows_shown":5833,"#, "")] {
+        let mutant = flatLibrary.replacingOccurrences(of: from, with: to)
+        #expect(!accepted(mutant, mutant))
+    }
+    for mutant in [flatLibrary.replacingOccurrences(of: "5833", with: "5834"),
+                   flatLibrary.replacingOccurrences(of: "Bass", with: "Strings")] {
+        #expect(!accepted(flatLibrary, mutant))
+        #expect(!accepted(mutant, flatLibrary))
+    }
+}
+
+@Test(arguments: ["ok", "closed pane", "closed focus", "closed answer", "open pane", "open focus",
+                  "open answer", "open proof", "open readback", "open cleanup pane", "open cleanup focus"])
+func qualificationJudgesBothBrowserCallsBeforeRestoring(_ fault: String) throws {
+    let b = FakeAXRuntimeBuilder()
+    func observation(_ id: Int) -> QualificationUIObservation {
+        .init(focus: .init(element: b.element(id), window: nil, role: nil, subrole: nil,
+                           description: nil, windowTitle: nil))
+    }
+    let tracks = observation(1), browser = observation(2), moved = observation(3)
+    let ui = MutableBox(tracks), visible = MutableBox(false)
+    let focused = MutableBox(false)
+    var calls: [Bool] = []
+    let driver = QualificationTransport(
+        uiObserver: { ui.value },
+        // A group with the same name is not the element the focus was on.
+        elementFocuser: { element in
+            focused.value = tracks.focus.map { CFEqual($0.element, element) } ?? false
+            ui.value = fault == "open cleanup focus" ? moved : tracks
+        },
+        browserOpen: { _ in visible.value },
+        libraryPanelReadback: {
+            if fault == "open readback" { throw CocoaError(.fileReadUnknown) }
+            return Data(flatLibrary.utf8)
+        }, uiSettleSleep: { _ in })
+    let result = try driver.qualifyBrowser(before: tracks, list: {
+        let phase = calls.isEmpty ? "closed" : "open"
+        calls.append(visible.value)
+        if fault == phase + " pane" { visible.value.toggle() }
+        if fault == phase + " focus" { ui.value = moved }
+        return (fault == phase + " answer" ? "{}" : flatLibrary, false)
+    }, setVisible: { show in
+        if show { ui.value = browser }
+        if fault != "open proof" && (show || fault != "open cleanup pane") { visible.value = show }
+        return true
+    })
+    #expect(calls == (fault == "open proof" ? [false] : [false, true]))
+    #expect(focused.value)
+    #expect(ui.value == (fault == "open cleanup focus" ? moved : tracks))
+    do {
+        let held = visible.value == (fault == "open cleanup pane")
+        #expect(held)
+    }
+    if fault == "ok" {
+        #expect(result.failure == nil)
+        #expect(result.readback == Data(flatLibrary.utf8))
+    } else {
+        let phase = fault.hasPrefix("open cleanup") ? "open cleanup" : String(fault.prefix(while: { $0 != " " }))
+        do {
+            let held = result.failure?.hasPrefix(phase) == true
+            #expect(held)
+        }
+    }
+}

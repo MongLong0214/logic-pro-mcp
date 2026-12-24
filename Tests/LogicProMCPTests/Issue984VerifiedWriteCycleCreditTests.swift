@@ -129,18 +129,18 @@ struct Issue984VerifiedWriteCycleCreditTests {
         func record(_ restored: String) -> QualificationMutationRestoreRecord {
             QualificationMutationRestoreRecord(
                 operationID: OperationID.mixerSetVolume.rawValue,
-                preState: #"{"source":"ax_live","data":[{"track_ref":"track-1","volume":0.4}]}"#,
+                preState: #"{"source":"ax_live","data":[{"track_ref":"track-1","level_db":"-24.0"}]}"#,
                 mutation: #"{"state":"B","success":true}"#,
-                readback: #"{"source":"ax_live","data":[{"track_ref":"track-1","volume":0.5}]}"#,
+                readback: #"{"source":"ax_live","data":[{"track_ref":"track-1","level_db":"-20.0"}]}"#,
                 restore: #"{"state":"A","success":true}"#,
                 restoreReadback: restored
             )
         }
-        #expect(record(#"{"source":"ax_live","cache_age_sec":0,"data":[{"track_ref":"track-1","volume":0.4}]}"#)
+        #expect(record(#"{"source":"ax_live","cache_age_sec":0,"data":[{"track_ref":"track-1","level_db":"-24.0"}]}"#)
             .verifiedCycleShape)
-        #expect(!record(#"{"source":"ax_live","data":[{"track_ref":"track-1","volume":0.5}]}"#)
+        #expect(!record(#"{"source":"ax_live","data":[{"track_ref":"track-1","level_db":"-20.0"}]}"#)
             .verifiedCycleShape)
-        #expect(!record(#"{"source":"ax_live","data":[{"track_ref":"track-2","volume":0.4}]}"#)
+        #expect(!record(#"{"source":"ax_live","data":[{"track_ref":"track-2","level_db":"-24.0"}]}"#)
             .verifiedCycleShape)
     }
 
@@ -223,8 +223,10 @@ struct Issue984VerifiedWriteCycleCreditTests {
             selected: [false, true, true, false], changedRow: 2).verifiedCycleShape)
     }
 
-    @Test func historyRestoreMustReadBackTheSameTrack() {
-        #expect(Self.trackRecord(
+    @Test func runnerOnlyUndoCannotEarnRestoreCreditFromARename() {
+        #expect(QualificationRecipes.provedByRunner(.editUndo))
+        #expect(QualificationTransport.mutationRestorePolicy(for: .editUndo) == nil)
+        #expect(!Self.trackRecord(
             operation: .editUndo, field: "name", before: #""before""#,
             changed: #""after""#, restoredRef: "track-1"
         ).verifiedCycleShape)

@@ -4,8 +4,8 @@ import Testing
 @testable import LogicProMCP
 
 private actor StructuredContentJSONChannel: Channel {
-    // #1092: rewind routes to CGEvent alone, so the stub answers as CGEvent.
-    nonisolated let id: ChannelID = .cgEvent
+    // #1516: rewind routes to Accessibility alone, so the stub answers as Accessibility.
+    nonisolated let id: ChannelID = .accessibility
     private let response: String
     private(set) var executed: [String] = []
 
@@ -30,7 +30,7 @@ private actor StructuredContentJSONChannel: Channel {
 struct StructuredContentTests {
     @Test("tools_call_includes_structured_content_all_tools")
     func toolsCallIncludesStructuredContentAllTools() async throws {
-        let server = LogicProServer()
+        let server = LogicProServer(pollerRuntime: .fastTest)
         let handlers = await server.makeHandlers()
         let cases: [(tool: String, command: String, params: [String: Value])] = [
             ("logic_transport", "set_tempo", [:]),
@@ -78,7 +78,7 @@ struct StructuredContentTests {
 
     @Test("tools_call_probe_includes_structured_content", processInspectionUnavailableInSandbox)
     func toolsCallProbeIncludesStructuredContent() async throws {
-        let server = LogicProServer()
+        let server = LogicProServer(pollerRuntime: .fastTest)
         let transport = MCPProtocolProbeTransport()
         try await server.startProtocolProbe(transport: transport)
         defer { Task { await server.stopProtocolProbe() } }

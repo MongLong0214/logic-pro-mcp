@@ -518,7 +518,7 @@ struct SupportBundleTests {
             doctorReport: Self.doctorReport,
             metadata: .init(process: .init(uptimeSec: 1, memoryMb: 1), channels: [])
         )
-        let server = LogicProServer()
+        let server = LogicProServer(pollerRuntime: .fastTest)
         let handlers = await server.makeHandlers(supportBundleExporter: { directory, onFirstWrite in
             try await SupportBundleBuilder().build(input, at: directory, onFirstWrite: onFirstWrite)
         })

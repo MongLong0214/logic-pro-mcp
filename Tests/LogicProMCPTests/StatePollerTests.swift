@@ -454,14 +454,14 @@ private func makeStatePollerAccessibilityRuntime(
     """
     let tracksPayload = """
     [
-      {"id":0,"name":"Audio 1","type":"audio","isMuted":false,"isSoloed":false,"isArmed":false,"isSelected":true,"volume":0.82,"pan":-0.1,"automationMode":"off","color":null},
-      {"id":1,"name":"Synth 1","type":"software_instrument","isMuted":false,"isSoloed":false,"isArmed":false,"isSelected":false,"volume":0.74,"pan":0.2,"automationMode":"off","color":null}
+      {"id":0,"name":"Audio 1","type":"audio","isMuted":false,"isSoloed":false,"isArmed":false,"isSelected":true,"level_db":"-7.0","pan":-0.1,"automationMode":"off","color":null},
+      {"id":1,"name":"Synth 1","type":"software_instrument","isMuted":false,"isSoloed":false,"isArmed":false,"isSelected":false,"level_db":"-10.0","pan":0.2,"automationMode":"off","color":null}
     ]
     """
     let mixerPayload = """
     [
-      {"trackIndex":0,"volume":0.82,"pan":-0.1,"sends":[],"input":null,"output":null,"eqEnabled":false,"plugins":[]},
-      {"trackIndex":1,"volume":0.74,"pan":0.2,"sends":[],"input":null,"output":null,"eqEnabled":false,"plugins":[]}
+      {"trackIndex":0,"level_db":"-7.0","pan":-0.1,"sends":[],"input":null,"output":null,"eqEnabled":false,"plugins":[]},
+      {"trackIndex":1,"level_db":"-10.0","pan":0.2,"sends":[],"input":null,"output":null,"eqEnabled":false,"plugins":[]}
     ]
     """
     let channel = AccessibilityChannel(

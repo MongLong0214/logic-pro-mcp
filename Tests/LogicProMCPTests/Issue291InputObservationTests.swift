@@ -334,7 +334,7 @@ struct Issue291InputObservationTests {
 
     @Test func legacyCodableInputIsRetainedWithoutInventingObservation() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(false) {
-            let data = Data(#"{"trackIndex":0,"input":"Input 3","volume":0,"pan":0,"eqEnabled":false,"plugins":[]}"#.utf8)
+            let data = Data(#"{"trackIndex":0,"input":"Input 3","level_db":"0.0","pan":0,"eqEnabled":false,"plugins":[]}"#.utf8)
             let legacy = try JSONDecoder().decode(ChannelStripState.self, from: data)
             #expect(legacy.input == "Input 3")
             let wire = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(legacy)) as? [String: Any])

@@ -310,7 +310,7 @@ struct Issue1906OSCMeasuredSurfaceTests {
         #expect((json["hint"] as? String ?? "").contains("did not answer a track step"))
         let wrote = try #require(json["write_attempted"] as? Bool)
         #expect(!wrote)
-        #expect(!HonestContract.isTerminalStateC(result.message))
+        #expect(result.isNotSent)
         #expect(await link.bypassPresses().isEmpty)
         #expect(await link.arrangeSelection() == [2])
     }

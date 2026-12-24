@@ -355,8 +355,8 @@ extension LogicProjectData {
     }
 
     /// Makes a folder stack `name` of the tracks of channels `members`, all at the top level or all
-    /// direct members of one stack (`addFolderStack`). A summing stack also takes a bus, an aux and
-    /// every member's output: refused.
+    /// direct members of one stack (`addFolderStack`), or a summing stack of tracks at the
+    /// top level (`addSummingStack`).
     mutating func createTrackStack(name: String, members: [String], summing: Bool = false) throws {
         _ = try Self.trackNameBytes(name)
         guard !members.isEmpty else { throw Failure.outOfRange("a stack needs at least one member") }
@@ -390,7 +390,8 @@ extension LogicProjectData {
             throw Failure.outOfRange("Logic nests stacks two deep and makes no third level")
         }
         if summing {
-            throw Failure.outOfRange("a summing stack is not supported offline: it also takes a free bus and an aux and replaces every member's output (logicxkit `stack_summing`), which is not ported to this editor yet")
+            guard one.depth == 0 else { throw Failure.outOfRange("a summing stack inside another stack is not supported offline") }
+            return try addSummingStack(name: name, members: picked.map(\.objectID), rows: rows, stacks: stacks)
         }
         try addFolderStack(name: name, members: picked.map(\.objectID), depth: one.depth, rows: rows, stacks: stacks)
     }

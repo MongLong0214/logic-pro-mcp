@@ -75,11 +75,9 @@ private func envelope(_ raw: String) -> [String: Any]? {
 
 /// Every op `keyMap` posts as a letter with no Command, Control or Option. #1039's list names
 /// R, C, K, X, P, Y, A, Z, Q, N and I; I (view.toggle_inspector) and Q (edit.quantize, removed by
-/// #1029: a keystroke cannot carry the grid) have no entry, so they post nothing under any source.
+/// #1029: a keystroke cannot carry the grid) have no entry, nor have R, C and K, whose operations
+/// are pressed in the control bar, so they post nothing under any source.
 private let plainLetterOps = [
-    "transport.record",            // R
-    "transport.toggle_cycle",      // C
-    "transport.toggle_metronome",  // K
     "view.toggle_mixer",           // X
     "view.toggle_piano_roll",      // P
     "view.toggle_library",         // Y
@@ -95,14 +93,14 @@ private let modifiedLetterOps = [
 ]
 
 /// Plain keys that are not letters (keypad, Comma, Period): measured to run under 2-Set Korean.
-private let plainNonLetterOps = ["transport.play", "transport.pause", "transport.rewind", "transport.fast_forward"]
+private let plainNonLetterOps = ["transport.pause", "transport.rewind", "transport.fast_forward"]
 
 @Suite struct Issue1039PlainLetterInputSourceTests {
 
     /// Kills: dropping a letter from `Shortcut.letterKeyCodes` (the op drops out of this set), and
     /// a new plain-letter keyMap entry nobody listed as affected.
     @Test func thePlainLetterOpsAreExactlyTheListedOnes() {
-        let found = Set(CGEventChannel.keyMap.filter { $0.value.isPlainLetter }.keys)
+        let found = Set(keysOfEveryKind.filter { $0.value.isPlainLetter }.keys)
         #expect(found == Set(plainLetterOps), "plain-letter ops: \(found.sorted())")
     }
 
@@ -111,7 +109,7 @@ private let plainNonLetterOps = ["transport.play", "transport.pause", "transport
     @Test("a plain letter under a non-ASCII source with no layout to switch to is refused and nothing is posted", arguments: plainLetterOps)
     func plainLetterRefusedUnderKorean(_ operation: String) async throws {
         let recorder = CGEventRecorder()
-        let channel = CGEventChannel(runtime: runtime(recorder, source: korean))
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: runtime(recorder, source: korean))
 
         let result = await channel.execute(operation: operation, params: [:])
 
@@ -145,8 +143,8 @@ private let plainNonLetterOps = ["transport.play", "transport.pause", "transport
     @Test("a plain letter under ABC is posted", arguments: plainLetterOps)
     func plainLetterPostedUnderABC(_ operation: String) async throws {
         let recorder = CGEventRecorder()
-        let channel = CGEventChannel(runtime: runtime(recorder, source: abc))
-        let shortcut = try #require(CGEventChannel.keyMap[operation])
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: runtime(recorder, source: abc))
+        let shortcut = try #require(keysOfEveryKind[operation])
 
         let result = await channel.execute(operation: operation, params: [:])
 
@@ -161,8 +159,8 @@ private let plainNonLetterOps = ["transport.play", "transport.pause", "transport
     @Test("a letter with Command, Control or Option is never refused", arguments: modifiedLetterOps)
     func modifiedLetterPostedUnderKorean(_ operation: String) async throws {
         let recorder = CGEventRecorder()
-        let channel = CGEventChannel(runtime: runtime(recorder, source: korean))
-        let shortcut = try #require(CGEventChannel.keyMap[operation])
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: runtime(recorder, source: korean))
+        let shortcut = try #require(keysOfEveryKind[operation])
 
         let result = await channel.execute(operation: operation, params: [:])
 
@@ -175,8 +173,8 @@ private let plainNonLetterOps = ["transport.play", "transport.pause", "transport
     @Test("a plain key that is not a letter is never refused", arguments: plainNonLetterOps)
     func plainNonLetterPostedUnderKorean(_ operation: String) async throws {
         let recorder = CGEventRecorder()
-        let channel = CGEventChannel(runtime: runtime(recorder, source: korean))
-        let shortcut = try #require(CGEventChannel.keyMap[operation])
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: runtime(recorder, source: korean))
+        let shortcut = try #require(keysOfEveryKind[operation])
 
         let result = await channel.execute(operation: operation, params: [:])
 
@@ -192,7 +190,7 @@ private let plainNonLetterOps = ["transport.play", "transport.pause", "transport
     @Test("a plain letter under a source that does not read is refused and nothing is posted", arguments: plainLetterOps)
     func plainLetterRefusedWhenTheSourceDoesNotRead(_ operation: String) async throws {
         let recorder = CGEventRecorder()
-        let channel = CGEventChannel(runtime: runtime(recorder, source: nil))
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: runtime(recorder, source: nil))
 
         let result = await channel.execute(operation: operation, params: [:])
 
@@ -218,7 +216,7 @@ private let plainNonLetterOps = ["transport.play", "transport.pause", "transport
     func plainLetterRefusedWhenActivationSwitchesToKorean(_ operation: String) async throws {
         let recorder = CGEventRecorder()
         let focus = ActivationSwitchesSource(before: abc, after: korean)
-        let channel = CGEventChannel(runtime: focus.runtime(recorder))
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: focus.runtime(recorder))
 
         let result = await channel.execute(operation: operation, params: [:])
 
@@ -246,8 +244,8 @@ private let plainNonLetterOps = ["transport.play", "transport.pause", "transport
     func plainLetterPostedWhenActivationSwitchesToABC(_ operation: String) async throws {
         let recorder = CGEventRecorder()
         let focus = ActivationSwitchesSource(before: korean, after: abc)
-        let channel = CGEventChannel(runtime: focus.runtime(recorder))
-        let shortcut = try #require(CGEventChannel.keyMap[operation])
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: focus.runtime(recorder))
+        let shortcut = try #require(keysOfEveryKind[operation])
 
         let result = await channel.execute(operation: operation, params: [:])
 
@@ -260,10 +258,10 @@ private let plainNonLetterOps = ["transport.play", "transport.pause", "transport
     /// Kills: the unread check moved ahead of `shortcut.isPlainLetter`.
     @Test func plainNonLetterPostedWhenTheSourceDoesNotRead() async throws {
         let recorder = CGEventRecorder()
-        let channel = CGEventChannel(runtime: runtime(recorder, source: nil))
-        let shortcut = try #require(CGEventChannel.keyMap["transport.play"])
+        let channel = CGEventChannel(keys: keysOfEveryKind, runtime: runtime(recorder, source: nil))
+        let shortcut = try #require(keysOfEveryKind["transport.pause"])
 
-        let result = await channel.execute(operation: "transport.play", params: [:])
+        let result = await channel.execute(operation: "transport.pause", params: [:])
 
         #expect(result.isSuccess, "\(result.message)")
         #expect(recorder.snapshot().map(\.keyCode) == [shortcut.keyCode])
@@ -275,21 +273,5 @@ private let plainNonLetterOps = ["transport.play", "transport.pause", "transport
         #expect(CGEventChannel.Shortcut.shift(12).isPlainLetter)
         #expect(CGEventChannel.Shortcut.key(12).isPlainLetter)
         #expect(!CGEventChannel.Shortcut.control(11).isPlainLetter)
-    }
-
-    /// Through the real router: `view.toggle_mixer` (chain `[.midiKeyCommands, .cgEvent]`) with
-    /// only CGEvent registered, a non-ASCII source and no layout to switch to fails with the
-    /// refusal inside it, instead of a send-only success for a key that ran nothing.
-    /// Kills: removing the input-source check from `execute`.
-    @Test func routerFailsHonestlyWhenCGEventIsTheOnlyRungLeft() async {
-        let recorder = CGEventRecorder()
-        let router = ChannelRouter()
-        await router.register(CGEventChannel(runtime: runtime(recorder, source: korean)))
-
-        let result = await router.route(operation: "view.toggle_mixer")
-
-        #expect(!result.isSuccess, "\(result.message)")
-        #expect(result.message.contains("input_source_blocks_plain_letters"), "\(result.message)")
-        #expect(recorder.snapshot().isEmpty)
     }
 }

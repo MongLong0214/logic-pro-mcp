@@ -330,7 +330,7 @@ func test1655InventoryDoesNotExemptAReplacement(_ change: String) throws {
     let secretShareDir = "/tmp/private-share-\(UUID().uuidString)"
     var runtime = doctorV3Runtime()
     runtime.shareDirProbe = {
-        .missing(path: secretShareDir, source: "registered_env", files: ["logic_bounce.py"])
+        .missing(path: secretShareDir, source: "registered_env", files: ["install-keycmds.sh"])
     }
     let check = try doctorV3Check(doctorV3Report(runtime), "install.share_dir")
     #expect(check.status == .warn)

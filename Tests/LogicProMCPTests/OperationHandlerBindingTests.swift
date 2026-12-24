@@ -238,7 +238,7 @@ struct OperationHandlerBindingTests {
 
     @Test("known not-exposed commands reach typed stubs while truly unknown commands stay rejected")
     func knownNotExposedCommandsReachTypedStubsAndUnknownCommandsStayRejected() async throws {
-        let server = LogicProServer()
+        let server = LogicProServer(pollerRuntime: .fastTest)
         let handlers = await server.makeHandlers()
         let notExposedCases = [
             (ToolID.logicTracks.rawValue, "set_color"),
@@ -299,7 +299,7 @@ struct OperationHandlerBindingTests {
 
     @Test("MCP protocol preserves registered results and typed unregistered rejection")
     func protocolRoutePreservesDispatcherResults() async throws {
-        let server = LogicProServer()
+        let server = LogicProServer(pollerRuntime: .fastTest)
         let transport = MCPProtocolProbeTransport()
         try await server.startProtocolProbe(transport: transport)
         defer { Task { await server.stopProtocolProbe() } }

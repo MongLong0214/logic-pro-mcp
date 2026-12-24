@@ -10,7 +10,7 @@ struct MIDIDispatcher: OperationTraceDispatching {
 
     static let tool = commandTool(
         name: "logic_midi",
-        description: "MIDI operations in Logic Pro. Commands: send_note, send_chord, send_cc, send_program_change, send_pitch_bend, send_aftertouch, send_sysex, play_sequence, import_file, export_track_midi, read_track_notes, read_selected_region_events, list_ports, create_virtual_port, step_input, mmc_play, mmc_stop, mmc_record, mmc_locate. Params: send_note/send_chord -> MIDI note payloads; send_cc/program_change/pitch_bend/aftertouch -> controller payloads; send_sysex -> { bytes: [Int] } or { data: String } (≤1024 bytes); play_sequence -> { notes: \"pitch,offsetMs,durMs[,vel[,ch]];...\" } (≤256 events, tight server-side timing); import_file -> { path: server-managed LogicProMCP temp .mid } and wait for verified:true before issuing the next import; export_track_midi -> { project_ref: String, target_ref: track reference, path: absolute new .mid file, allow_temporary_track_rename?: Bool }; read_track_notes -> { project_ref: String, target_ref: track reference, allow_temporary_track_rename?: Bool }; read_selected_region_events -> {} returns State B with raw Event List rows for a stable selection in a saved project. Only a unique match on one non-scrollable Arrange page with hidden tracks revealed yields event_list_owner_proven and an observation-only region_ref. Canonical timing and note completeness remain unverified. Both native file operations require a complete fresh track namespace and original physical bindings, use no caller-prepared region selection, never overwrite a destination, and return SMF tick/PPQ facts, not project-relative or previous-import equivalence. Repeated target names report every colliding Arrange index and remain nonmutating unless allow_temporary_track_rename is explicitly true; that opt-in uses one verified temporary rename and requires verified restoration before success. Hidden/incomplete namespaces and unqualified export layouts refuse. list_ports -> {} (same data as logic://midi/ports; prefer the resource for polling); mmc_locate -> { bar: Int } or { time: \"HH:MM:SS:FF\" }; create_virtual_port -> { name: String }. The 7 send-style ops (send_note, send_chord, send_cc, send_program_change, send_pitch_bend, send_aftertouch, play_sequence) accept an optional { port: \"midi\"|\"keycmd\" } selector — default \"midi\" routes to the CoreMIDI virtual port; \"keycmd\" routes to the send-only MIDIKeyCommands virtual port. That path has no programmatic Logic binding or outcome readback and returns State B without requesting setup. Channel is 1-based (1..16). All other ops reject `port` with invalid_params.",
+        description: "MIDI operations in Logic Pro. Commands: send_note, send_chord, send_cc, send_program_change, send_pitch_bend, send_aftertouch, send_sysex, play_sequence, import_file, export_track_midi, read_track_notes, read_selected_region_events, list_ports, create_virtual_port, step_input, mmc_play, mmc_stop, mmc_record, mmc_locate. Params: send_note/send_chord -> MIDI note payloads; send_cc/program_change/pitch_bend/aftertouch -> controller payloads; send_sysex -> { bytes: [Int] } or { data: String } (≤1024 bytes); play_sequence -> { notes: \"pitch,offsetMs,durMs[,vel[,ch]];...\" } (≤256 events, tight server-side timing); import_file -> { path: absolute path of a .mid or .midi file, at most 10 MB; a private copy of it is imported } and wait for verified:true before issuing the next import; export_track_midi -> { project_ref: String, target_ref: track reference, path: absolute new .mid file, allow_temporary_track_rename?: Bool }; read_track_notes -> { project_ref: String, target_ref: track reference, allow_temporary_track_rename?: Bool }; read_selected_region_events -> {} returns State B with raw Event List rows for a stable selection in a saved project. Only a unique match on one non-scrollable Arrange page with hidden tracks revealed yields event_list_owner_proven and an observation-only region_ref. Canonical timing and note completeness remain unverified. Both native file operations require a complete fresh track namespace and original physical bindings, use no caller-prepared region selection, never overwrite a destination, and return SMF tick/PPQ facts, not project-relative or previous-import equivalence. Repeated target names report every colliding Arrange index and remain nonmutating unless allow_temporary_track_rename is explicitly true; that opt-in uses one verified temporary rename and requires verified restoration before success. Hidden/incomplete namespaces and unqualified export layouts refuse. list_ports -> {} (same data as logic://midi/ports; prefer the resource for polling); mmc_locate -> { bar: Int } or { time: \"HH:MM:SS:FF\" }; create_virtual_port -> { name: String }. The 7 send-style ops (send_note, send_chord, send_cc, send_program_change, send_pitch_bend, send_aftertouch, play_sequence) accept an optional { port: \"midi\"|\"keycmd\" } selector — default \"midi\" routes to the CoreMIDI virtual port; \"keycmd\" routes to the send-only MIDIKeyCommands virtual port. That path has no programmatic Logic binding or outcome readback and returns State B without requesting setup. Channel is 1-based (1..16). All other ops reject `port` with invalid_params.",
         commandDescription: "MIDI command to execute"
     )
 
@@ -216,18 +216,36 @@ struct MIDIDispatcher: OperationTraceDispatching {
             if let reject = rejectIfPortPresent(params, command: command) {
                 return reject
             }
-            let path: String
+            let path: String, file: CallerMIDIFile
             switch importFilePathParam(params) {
             case .success(let parsed): path = parsed
             case .failure(let msg): return toolInvalidParamsResult(msg.message)
             }
+            switch CallerMIDIFile.read(path) {
+            case .success(let read): file = read
+            case .failure(let refusal):
+                return toolInvalidParamsResult("import_file 'path' \(refusal.reason). Nothing was sent to Logic.",
+                                               extras: ["operation": "midi.import_file", "path": path, "write_attempted": false])
+            }
+            // The copy has a name made here, in the server's own folder; Logic's dialog is pointed at nothing else.
+            let copy: SMFWriter.TemporaryMIDIFile
+            do {
+                copy = try SMFWriter.temporaryMIDIFile()
+                try file.data.write(to: copy.fileURL, options: .atomic)
+            } catch {
+                return toolTextResult("import_file: the private copy could not be written: \(error)", isError: true)
+            }
+            defer { SMFWriter.cleanupTemporaryMIDIFile(copy) }
             let traceID = await startTraceIfEnabled(command: command)
             let result = await withWriteBoundaryArmed(traceID) {
-                await routedTextResult(router, operation: "midi.import_file", params: [
-                    "path": path,
+                await router.route(operation: "midi.import_file", params: [
+                    "path": copy.fileURL.resolvingSymlinksInPath().standardizedFileURL.path,
                 ])
             }
-            return await finalizeTrace(result, traceID: traceID)
+            // The notes are counted in the file; what Logic made of it are the tracks and regions the reply reads back.
+            return await finalizeTrace(toolTextResult(HonestContract.addExtras(
+                ["requested": path, "tracks_in_file": file.trackCount, "notes_in_file": file.noteCount],
+                into: result.message), isError: !result.isSuccess), traceID: traceID)
 
         case "create_virtual_port":
             if let reject = rejectIfPortPresent(params, command: command) {
@@ -702,10 +720,7 @@ struct MIDIDispatcher: OperationTraceDispatching {
             return .failure(ValidationFailure("import_file 'path' must not contain control characters"))
         }
 
-        guard let normalized = AccessibilityChannel.validatedMIDIImportPath(path) else {
-            return .failure(ValidationFailure("import_file 'path' must be a server-managed LogicProMCP temp .mid"))
-        }
-        return .success(normalized)
+        return .success(path)
     }
 
     /// Validates 1-based MIDI channel input and converts to wire byte (0..15).

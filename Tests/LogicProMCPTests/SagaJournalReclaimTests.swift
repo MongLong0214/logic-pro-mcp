@@ -27,11 +27,11 @@ private actor SagaReclaimWriteProbeChannel: Channel {
         }
         switch operation {
         case "mixer.set_volume":
-            guard let rawValue = params["volume"], let value = Double(rawValue) else {
+            guard let value = params["level_db"] else {
                 return .error(HonestContract.encodeStateC(error: .invalidParams))
             }
-            surface.update(index) { $0.volume = value }
-            await cache.updateTrack(at: index) { $0.volume = value }
+            surface.update(index) { $0.levelDB = value }
+            await cache.updateTrack(at: index) { $0.levelDB = value }
         default:
             return .error(HonestContract.encodeStateC(error: .commandNotExposed))
         }
@@ -95,7 +95,7 @@ struct SagaJournalReclaimTests {
 
     private func makeFixture(journal: SagaJournal) async -> Fixture {
         let cache = StateCache()
-        let tracks = [TrackState(id: 0, name: "Bass", type: .audio, volume: 0.25)]
+        let tracks = [TrackState(id: 0, name: "Bass", type: .audio, levelDB: "-30.0")]
         await cache.updateTracks(tracks)
         let surface = SagaLiveTrackSurface(tracks)
         let targetRegistry = TargetRegistry()
@@ -153,10 +153,10 @@ struct SagaJournalReclaimTests {
             "steps": .array([.object([
                 "operation_id": .string(OperationID.mixerSetVolume.rawValue),
                 "target_ref": .string(fixture.target.rawValue),
-                "params": .object(["value": .double(value)]),
+                "params": .object(["level_db": .string(AccessibilityChannel.levelText((value * 40 - 40).rounded()))]),
                 "expected_inverse": .object([
                     "operation_id": .string(OperationID.mixerSetVolume.rawValue),
-                    "value_parameter": .string("value"),
+                    "value_parameter": .string("level_db"),
                 ]),
             ])]),
         ]
@@ -551,7 +551,7 @@ struct SagaJournalReclaimTests {
                 descriptor: descriptor,
                 fingerprint: descriptor.fingerprint
             )
-            let executor = SagaReclaimCountingExecutor(states: [target: .double(0.25)])
+            let executor = SagaReclaimCountingExecutor(states: [target: .string("-30.0")])
             let saga = MutationSaga(
                 targetRegistry: registry,
                 enabled: true,
@@ -561,10 +561,10 @@ struct SagaJournalReclaimTests {
                 steps: [SagaStep(
                     operationID: .mixerSetVolume,
                     targetRef: target,
-                    params: ["value": .double(0.5)],
+                    params: ["level_db": .string("-20.0")],
                     expectedInverse: SagaExpectedInverse(
                         operationID: .mixerSetVolume,
-                        valueParameter: "value"
+                        valueParameter: "level_db"
                     )
                 )],
                 idempotencyKey: "instance-local"

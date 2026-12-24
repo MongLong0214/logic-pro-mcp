@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live proof that the eight plain-letter operations act under 2-Set Korean through CGEvent alone (#1039).
+"""Live proof that the plain-letter operations act under 2-Set Korean through CGEvent alone (#1039).
 
 Usage: LPM_LIVE_LOCK=<held lock> LPM_EVIDENCE_ROOT=<absolute dir> /usr/bin/python3 \
        Scripts/livekit/live_1039_plain_letters_under_2set_korean.py \
@@ -9,9 +9,10 @@ Usage: LPM_LIVE_LOCK=<held lock> LPM_EVIDENCE_ROOT=<absolute dir> /usr/bin/pytho
 WHAT IS ASKED
 -------------
 Under the 2-Set Korean input source a plain letter key reaches Logic as a Hangul character and runs
-no key command. Eight operations post one through CGEventChannel: record (R), toggle_cycle (C),
-toggle_metronome (K), toggle_mixer (X), toggle_piano_roll (P), toggle_library (Y), zoom_to_fit (Z) and
-automation toggle_view (A). The candidate selects the ASCII-capable layout for the key and selects
+no key command. These operations post one through CGEventChannel: toggle_mixer (X),
+toggle_piano_roll (P), toggle_library (Y), zoom_to_fit (Z) and automation toggle_view (A). Record,
+cycle and metronome (R, C, K) were driven here too until their keys were removed; the runs in
+docs/observations hold their rows. The candidate selects the ASCII-capable layout for the key and selects
 the user's source back; the control is the same build without that switch, which refuses the key.
 This asks whether each operation, driven through CGEventChannel alone, changes Logic's state under
 the candidate and not under the control, and whether the input source is 2-Set Korean again after it.
@@ -19,18 +20,17 @@ the candidate and not under the control, and whether the input source is 2-Set K
 HOW CGEVENT IS ISOLATED
 -----------------------
 Both servers are started with LOGIC_MCP_DEBUG_ONLY_CHANNEL=CGEvent, which keeps CGEvent alone in every
-chain (`ChannelRouter.debugOnlyChannel`). Record, cycle and metronome reach Accessibility first
-without it. The MIDI key-command channel's operator approval is also withdrawn for the run, and
-operator-approvals.json is put back byte for byte at the end. A candidate reply whose `method` is
-`cgevent` for an operation whose table chain starts with Accessibility is the restriction firing.
+chain (`ChannelRouter.debugOnlyChannel`). The MIDI key-command channel's operator approval is also withdrawn for the run, and
+operator-approvals.json is put back byte for byte at the end. Every candidate reply must say
+`method: cgevent`.
 
 HOW THE STATE IS READ
 ---------------------
 Through the Accessibility API from this process, not from the server's reply:
-  record, cycle, metronome, mixer, library  the value of the one control-bar checkbox whose
+  mixer, library  the value of the one control-bar checkbox whose
       description matches the operation's label in docs/locale/ui-labels.json, under that label's
       match mode; every other control-bar checkbox must keep its value.
-  piano roll   the one control-bar checkbox, other than the five above, that turns on after the
+  piano roll   the one control-bar checkbox, other than the named ones, that turns on after the
       first P and off after the second (the editors' checkbox; the canon has no label for it).
   automation   the counts of layout areas, pop-up buttons, menu buttons and groups at each depth
       within nine levels of the arrange window.
@@ -40,9 +40,7 @@ moves for some other reason has to move twice in step with the key to pass.
 
 Per language, on a fresh launch of the locale-campaign fixture: the control is called once per
 operation and nothing may change. Then the candidate is called twice per toggle and must change the
-reading and bring it back. Record is called once, its checkbox must turn on, and then
-`logic_transport stop` (keypad 0, not a plain letter) must turn it off; `logic_edit undo` (Command-Z)
-follows. The input source is read after every call and must be 2-Set Korean. Around the candidate's
+reading and bring it back. The input source is read after every call and must be 2-Set Korean. Around the candidate's
 first mixer call the control bar's mixer checkbox is photographed, and the region must change.
 
 A KEY LOGIC LEAVES UNBOUND
@@ -103,8 +101,6 @@ RECORDING_SECONDS_PER_LANGUAGE = 150
 TOGGLES = (
     ("automation.toggle_view", "logic_navigate", "toggle_view", {"view": "automation"}, "structure", None),
     ("nav.zoom_to_fit", "logic_navigate", "zoom_to_fit", {}, "sliders", None),
-    ("transport.toggle_cycle", "logic_transport", "toggle_cycle", {}, "box", "transportCycleControl"),
-    ("transport.toggle_metronome", "logic_transport", "toggle_metronome", {}, "box", "transportMetronomeControl"),
     ("view.toggle_library", "logic_navigate", "toggle_view", {"view": "library"}, "box", "libraryPanelLabel"),
     ("view.toggle_mixer", "logic_navigate", "toggle_view", {"view": "mixer"}, "box", "mixerNamedElement"),
     ("view.toggle_piano_roll", "logic_navigate", "toggle_view", {"view": "piano_roll"}, "unnamed_box", None),
@@ -115,14 +111,11 @@ NAMED_BOXES = ("transportCycleControl", "transportMetronomeControl", "libraryPan
 #: The roles whose per-depth counts make the structural reading.
 STRUCTURE_ROLES = ("AXLayoutArea", "AXPopUpButton", "AXMenuButton", "AXGroup")
 READY_WAIT = 40.0
-RECORD = ("transport.record", "logic_transport", "record", {}, "box", "transportRecordControl")
 #: The character each operation's key types under ABC (`CGEventChannel.keyMap`, Apple's U.S. preset).
 CHARACTERS = {"transport.record": "r", "transport.toggle_cycle": "c", "transport.toggle_metronome": "k",
               "view.toggle_mixer": "x", "view.toggle_library": "y", "view.toggle_piano_roll": "p",
               "nav.zoom_to_fit": "z", "automation.toggle_view": "a"}
 LOGIC_PREFERENCES = os.path.expanduser("~/Library/Preferences/com.apple.logic10.plist")
-#: The operations whose table chain starts with Accessibility: a cgevent reply is the restriction.
-ACCESSIBILITY_FIRST = ("transport.record", "transport.toggle_cycle", "transport.toggle_metronome")
 
 
 def arguments():
@@ -536,7 +529,7 @@ def wait_ready(ax):
 
 def run_control(driver, ax, source, lproj):
     rows = {}
-    for name, tool, command, params, kind, key in TOGGLES + (RECORD,):
+    for name, tool, command, params, kind, key in TOGGLES:
         before = reading(ax, kind, key)
         result = call(driver, source, tool, command, params, ax)
         after = reading(ax, kind, key)
@@ -584,23 +577,6 @@ def run_candidate(ev, driver, ax, source, lproj):
         print(json.dumps({"lproj": lproj, "role": "candidate", "op": name, "changed": rows[name]["changed"],
                           "came_back": rows[name]["came_back"], "replies": rows[name]["replies"]},
                          ensure_ascii=False), flush=True)
-    name, tool, command, params, kind, key = RECORD
-    before = reading(ax, kind, key)
-    started = call(driver, source, tool, command, params, ax)
-    recording = reading(ax, kind, key)
-    stopped = call(driver, source, "logic_transport", "stop", {}, ax)
-    after = reading(ax, kind, key)
-    undone = call(driver, source, "logic_edit", "undo", {}, ax)
-    rows[name] = {"kind": kind, "before": before, "middle": recording, "after": after,
-                  "changed": changed(kind, before, recording), "came_back": same(kind, before, after),
-                  "others_kept": True,
-                  "replies": [reply_summary(started["reply"]), reply_summary(stopped["reply"]),
-                              reply_summary(undone["reply"])],
-                  "sources_after": [started["source_after"], stopped["source_after"]],
-                  "ascii_histories": [started["ascii_history"]]}
-    print(json.dumps({"lproj": lproj, "role": "candidate", "op": name, "changed": rows[name]["changed"],
-                      "came_back": rows[name]["came_back"], "replies": rows[name]["replies"]},
-                     ensure_ascii=False), flush=True)
     return rows
 
 
@@ -632,13 +608,12 @@ def mixer_shot(ev, ax, tag, region=None):
 def candidate_switched(row):
     """The key went out under ABC through CGEvent alone, and 2-Set Korean read back after it."""
     replies, sources = row.get("replies") or [], row.get("sources_after") or []
-    # Record is one plain letter; the stop and the undo after it are not.
-    toggled = replies[:1] if row.get("op") == RECORD[0] else replies[:2]
+    toggled = replies[:2]
     switched = bool(toggled) and all(
         r.get("success") is True and r.get("input_source_switched") is True
         and r.get("input_source_before") == KOREAN_2SET and r.get("input_source_restored") is True
         for r in toggled)
-    routed = all(r.get("method") == "cgevent" for r in toggled) if row.get("accessibility_first") else True
+    routed = all(r.get("method") == "cgevent" for r in toggled)
     # Review R1 of #1085: the layout the key went out under is the one that types its letter.
     histories = (row.get("ascii_histories") or [])[:len(toggled)]
     if row.get("history_required"):
@@ -788,8 +763,8 @@ def main():
         row = runs.get(lproj) or {}
         candidate, control = row.get("candidate") or {}, row.get("control") or {}
         bound = row.get("plain_bindings")
-        for name, *_ in TOGGLES + (RECORD,):
-            c = dict(candidate.get(name) or {}, op=name, accessibility_first=name in ACCESSIBILITY_FIRST,
+        for name, *_ in TOGGLES:
+            c = dict(candidate.get(name) or {}, op=name,
                      key_bound=None if bound is None else CHARACTERS[name] in bound,
                      expect_switched_to=args.expect_switched_to,
                      history_required=bool(args.ascii_history_tool))

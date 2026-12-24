@@ -17,7 +17,7 @@
   "reverify": {
     "kind": "harness",
     "command": "python3 Scripts/livekit/live_973_header_mixer_fine_phase.py <worktree> <head> (with LPM_EVIDENCE_ROOT exported to a directory outside the worktree, and pyobjc-framework-Quartz installed)",
-    "expected": "every check passes: each measured write is State A with reached_exact true and observed_raw equal to the whole raw position nearest the request; the rail cases take nine fine steps; volume and pan are written back to their starting values",
+    "expected": "every check passes: each measured write is State A on exactly the step asked for, beside a rail too; volume and pan are written back to their starting values",
     "cost": "~3 min after `swift build -c release --product LogicProMCP`; needs Logic in front with a disposable project, playback stopped, track 0's automation off, and nobody using the Mac"
   },
   "depends": ["Sources/LogicProMCP/Channels/AccessibilityChannel+Mixer.swift:defaultSetMixerValue"],

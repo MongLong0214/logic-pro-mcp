@@ -18,7 +18,7 @@ import MCP
 struct BackwardCompatRegressionTests {
 
     @Test("send_cc {controller, value, channel} matches prior v3.1.4 wire + response")
-    func testBackwardCompatSendCCWithoutPortMatchesPriorBehavior() async {
+    func testBackwardCompatSendCCWithoutPortMatchesPriorBehavior() async throws {
         let router = ChannelRouter()
         let coreMidi = MockChannel(id: .coreMIDI)
         await router.register(coreMidi)
@@ -35,7 +35,7 @@ struct BackwardCompatRegressionTests {
         // (from MockChannel.execute). Either change is a breaking regression.
         #expect(!result.isError!)
         let ops = await coreMidi.executedOps
-        #expect(ops.count == 1)
+        try #require(ops.count == 1)
         #expect(ops[0].0 == "midi.send_cc")
         #expect(ops[0].1["controller"] == "74")
         #expect(ops[0].1["value"] == "127")

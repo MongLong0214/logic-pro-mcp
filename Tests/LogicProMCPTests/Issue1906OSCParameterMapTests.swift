@@ -171,6 +171,18 @@ struct Issue1906OSCParameterMapTests {
         #expect(map.lookup(["Freq"]) == .found(.init(page: 2, slot: 14)))
         #expect(map.parameterIndex(of: .init(page: 2, slot: 5)) == 9)
         #expect(map.parameterNames == page1 + ["Mode", "Freq", "Q", "Gain"])
+        #expect(!map.isLast(1))
+        #expect(map.isLast(2))
+        // Channel EQ, read live 2026-12-23: 42 parameters, the 39th blank; page 3 is parameters 27…42.
+        var equaliser = PluginParamIndexMap(pluginName: "Channel EQ")
+        let names = (1...42).map { $0 == 39 ? "" : "E\($0)" }
+        func page(_ start: Int) -> [Int: String] { slots((0..<16).map { names[start + $0] }) }
+        equaliser.record(page: 1, names: page(0)); equaliser.record(page: 2, names: page(16)); equaliser.record(page: 3, names: page(26))
+        #expect(equaliser.lookup(["E27"]) == .found(.init(page: 2, slot: 11)))
+        #expect(equaliser.lookup(["E32"]) == .found(.init(page: 2, slot: 16)))
+        #expect(equaliser.parameterIndex(of: .init(page: 3, slot: 16)) == 42)
+        #expect(equaliser.parameterNames.count == 41)
+        #expect(equaliser.isLast(3))
         // A page that does not repeat the previous one in order stays distinct parameters.
         var other = PluginParamIndexMap(pluginName: "X")
         other.record(page: 1, names: slots(page1))
@@ -276,7 +288,7 @@ struct Issue1906OSCParameterMapTests {
         let result = await mapChannel(fake, headers: { await fake.headerNames() })
             .execute(operation: "plugin.set_param_verified", params: paramRequest(param: "Sidechain Filter", value: 0.5))
         #expect(body(result)["error"] as? String == "surface_not_applicable")
-        #expect(!HonestContract.isTerminalStateC(result.message))
+        #expect(result.isNotSent)
         #expect(await fake.sends("/3/par").isEmpty)
         #expect(await fake.currentParameterPage() == 0, "the page walk was not walked back")
     }
@@ -676,14 +688,22 @@ struct Issue1906BlockingWorkTests {
         #expect(label == "logic-pro-mcp.blocking-process")
     }
 
+    @Test("the Accessibility channel's reads run on its own queue")
+    func accessibilityRunsOnItsOwnQueue() async {
+        func label(on _: isolated AccessibilityChannel) -> String { BlockingWork.currentQueueLabel() }
+        #expect(await label(on: AccessibilityChannel()) == "logic-pro-mcp.AccessibilityChannel")
+    }
+
+    /// Only the other async work lets the waits go, so waits that held the async threads would never
+    /// be let go. A clock cannot tell that apart from the rest of the suite using those threads.
     @Test("many blocked waits do not hold up other async work")
     func blockedWaitsDoNotStallThePool() async {
-        let blockers = (0..<32).map { _ in Task { await BlockingWork.run { Thread.sleep(forTimeInterval: 0.5); return true } } }
-        let started = Date()
-        let other = await Task { 1 + 1 }.value
-        #expect(other == 2)
-        #expect(Date().timeIntervalSince(started) < 0.4, "async work waited behind blocked threads")
-        for blocker in blockers { _ = await blocker.value }
+        let gate = DispatchSemaphore(value: 0)
+        let blockers = (0..<32).map { _ in
+            Task { await BlockingWork.run { gate.wait(timeout: .now() + 30) == .success } }
+        }
+        Task { for _ in blockers { gate.signal() } }
+        for blocker in blockers { #expect(await blocker.value) }
     }
 
     @Test("AppleScript with no Logic answers without spawning anything")

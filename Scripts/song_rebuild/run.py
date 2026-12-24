@@ -9,12 +9,18 @@ env=dict(os.environ,PYTHONPATH=f"{V}:{P}:{V}/Scripts",LPM_LOGIC_LANE='lane-1749'
          LOGIC_LOCK=str(C/'logic.lock'),LPM_LIVE_LOCK=str(C/'lpm-live.lock'),LPM_LOGIC_RUN=str(C/'logic-run.sh'),HEAVY_MAX_GB='8',LPM_OWNER_AWAY=os.environ.get('LPM_OWNER_AWAY','1'),OPENBLAS_NUM_THREADS='1')
 sys.path[:0]=env['PYTHONPATH'].split(':')  # this process imports the same modules as its children, whatever the caller's environment
 song,out=Path(sys.argv[1]).resolve(),Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True);env['PIPE_MIDI']=str(out/'MIDI')
+for k in ('LPM_MIDI_ASIS','LPM_MIDI_BANKS','LPM_MIDI_UNFITTED'):env.pop(k,None)  # this run's MIDI folder decides these, never the caller
 if len(sys.argv)>3:  # as-is MIDI input (e.g. note-fit output): imported unchanged, no refine/regularize/expression rewrite
     import shutil
     if not (out/'MIDI').exists():shutil.copytree(Path(sys.argv[3]).resolve(),out/'MIDI')
     env['LPM_MIDI_ASIS']='1'
     # The build whose banks the as-is notes were fitted on (<midi_dir>/banks-from, written by stage_notefit): render on those banks.
-    if (out/'MIDI'/'banks-from').exists():env['LPM_MIDI_BANKS']=(out/'MIDI'/'banks-from').read_text().strip()
+    # Bars are cut on that build's notes, so without a known original the run could not be judged: stop before Logic opens.
+    if not (out/'MIDI'/'banks-from').exists():raise SystemExit(f"as-is notes without a known original: {out/'MIDI'/'banks-from'} is missing")
+    env['LPM_MIDI_BANKS']=(out/'MIDI'/'banks-from').read_text().strip()
+    from common import made_as_is
+    if made_as_is(env['LPM_MIDI_BANKS']):raise SystemExit(f"original notes unknown: {env['LPM_MIDI_BANKS']} was itself made from as-is notes")
+    if (out/'MIDI'/'unfitted.json').exists():env['LPM_MIDI_UNFITTED']=','.join(json.loads((out/'MIDI'/'unfitted.json').read_text()))
 def sh(*a,check=True):
     print('$',' '.join(map(str,a)),flush=True);r=subprocess.run(list(map(str,a)),cwd=V,env=env)
     if check and r.returncode:raise SystemExit(f'stage failed {a[:3]} rc={r.returncode}')
@@ -40,6 +46,12 @@ if rel.exists():
         for r,v in json.loads(rel.read_text()).items():
             if r in p0:p0[r]['release']=float(v)
         (out/'plan-0.json').write_text(json.dumps(p0,indent=1))
+# A part the note fit skipped leaves the pipeline as the original: no action on it, whatever the steps above planned for it.
+if env.get('LPM_MIDI_UNFITTED') and env.get('LPM_MIDI_BANKS'):
+    from common import UNTOUCHED,untouched_parts
+    p0=json.loads((out/'plan-0.json').read_text());keep=untouched_parts(folder,Path(env['LPM_MIDI_BANKS']),env['LPM_MIDI_UNFITTED'].split(','))
+    print('unfitted parts left untouched:',keep,flush=True)
+    if any(p0[r]!=UNTOUCHED for r in keep if r in p0):(out/'plan-0.json').write_text(json.dumps({r:dict(UNTOUCHED) if r in keep else q for r,q in p0.items()},indent=1))
 # 3 live FX + automatic level/headroom convergence
 for i in range(8):
     plan=out/f'plan-{i}.json'
@@ -79,5 +91,7 @@ for i in range(8):
 sh(*HEAVY,SPY,'-B',P/'d11.py',folder,run,check=False)
 d11=json.loads((run/'d11.json').read_text()) if (run/'d11.json').exists() else None
 final=dict(d11=d11,song=str(song),folder=str(folder),iterations=i+1,plan=json.loads(plan.read_text()),result=res,
-           PASS=bool(res['AC']['passes'] and res['D']['passes']))
+           improved=bool(res['AC']['passes'] and res['D']['passes']), publish=False)
+metre=json.loads((folder/'summary.json').read_text()).get('metre') if (folder/'summary.json').exists() else None
+if metre:final['metre']=metre   # the user named the metres (metre.json): the report says so, and whether the recording confirms it
 (out/'report.json').write_text(json.dumps(final,indent=1));print(json.dumps(final)[:2000],flush=True)

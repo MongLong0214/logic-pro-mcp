@@ -107,7 +107,8 @@ struct TrackState: Sendable, Codable, Identifiable {
     var selectionReadback: Bool? = nil
     /// Fresh-request direct Hide checkbox read only; never imported from Codable/MCU.
     var hideButtonReadback: Bool? = nil
-    var volume: Double = 0.0   // dB, 0 = unity
+    /// What Logic writes on the fader, without `dB`: `-6.0`, `0.7`, `-∞`. Nil when it was not read.
+    var levelDB: String? = nil
     var pan: Double = 0.0      // -1.0 (L) to 1.0 (R)
     var automationMode: AutomationMode = .off
     /// Never populated. Logic exposes no colour observable to read it from: measured 2026-09-09
@@ -145,7 +146,8 @@ struct TrackState: Sendable, Codable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, type, isMuted, isSoloed, isArmed, isInputMonitoring, isSelected
-        case volume, pan, automationMode, color, placeholder
+        case levelDB = "level_db"
+        case pan, automationMode, color, placeholder
         case isStackHeader = "is_stack_header"
         case stackCollapsed = "stack_collapsed"
     }
@@ -163,7 +165,7 @@ extension TrackState {
         isArmed = try container.decodeIfPresent(Bool.self, forKey: .isArmed)
         isInputMonitoring = try container.decodeIfPresent(Bool.self, forKey: .isInputMonitoring)
         isSelected = try container.decode(Bool.self, forKey: .isSelected)
-        volume = try container.decode(Double.self, forKey: .volume)
+        levelDB = try container.decodeIfPresent(String.self, forKey: .levelDB)
         pan = try container.decode(Double.self, forKey: .pan)
         automationMode = try container.decode(AutomationMode.self, forKey: .automationMode)
         color = try container.decodeIfPresent(String.self, forKey: .color)
@@ -193,7 +195,8 @@ struct ChannelStripState: Sendable, Codable {
     var name: String?
     /// An attempted name read was unidentified, ambiguous, or failed; nil with no name is not read.
     var nameReadError: String?
-    var volume: Double = 0.0
+    /// As `TrackState.levelDB`.
+    var levelDB: String? = nil
     var pan: Double = 0.0
     /// Typed extraction results, never the legacy zero fallback. Retained only in process;
     /// decoded or unread scalar values cannot protect an approved routing footprint.
@@ -246,7 +249,8 @@ struct ChannelStripState: Sendable, Codable {
     var pluginsFullyObserved: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
-        case trackIndex, name, volume, pan, sends, input, output, eqEnabled, plugins
+        case trackIndex, name, pan, sends, input, output, eqEnabled, plugins
+        case levelDB = "level_db"
         case nameReadError = "name_read_error"
         case sendSlots = "send_slots"
         case inputObservation = "input_observation"
@@ -352,8 +356,13 @@ struct OutputSlotObservation: Sendable, Codable, Equatable {
 struct SendState: Sendable, Codable {
     var index: Int
     var destination: String
-    var level: Double
+    var levelDB: String?
     var isPreFader: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case index, destination, isPreFader
+        case levelDB = "level_db"
+    }
 }
 
 /// What one send slot was seen to be (#291, ADR-008 section 5's endpoint-and-edge-observations requirement).
@@ -383,6 +392,10 @@ struct SendSlotObservation: Sendable, Codable, Equatable {
     var state: SendSlotState
     var levelRaw: Double?
     var levelDescription: String?
+    /// Only the display establishes dB. The raw knob position is retained for change detection.
+    var levelDB: String? {
+        levelDescription.flatMap(AccessibilityChannel.level).map(AccessibilityChannel.levelText)
+    }
     /// The qualified assigned group's own binary checkbox, never an enabled default.
     /// Unknown/legacy slots carry no bypass observation and acquire no write authority.
     var bypassed: Bool? = nil
@@ -419,6 +432,28 @@ struct SendSlotObservation: Sendable, Codable, Equatable {
         case mode
         case independentPan = "independent_pan"
         case modeSource = "mode_source"
+    }
+
+    // Derive the public level on every encode, including after a cached slot is decoded or masked.
+    private enum DisplayKey: String, CodingKey { case levelDB = "level_db" }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(ordinal, forKey: .ordinal)
+        try c.encode(state, forKey: .state)
+        try c.encodeIfPresent(levelRaw, forKey: .levelRaw)
+        try c.encodeIfPresent(levelDescription, forKey: .levelDescription)
+        try c.encodeIfPresent(bypassed, forKey: .bypassed)
+        try c.encodeIfPresent(destinationDisplay, forKey: .destinationDisplay)
+        try c.encodeIfPresent(checkedDestination, forKey: .checkedDestination)
+        try c.encodeIfPresent(destinationSource, forKey: .destinationSource)
+        try c.encodeIfPresent(checkedNonRoutingTitles, forKey: .checkedNonRoutingTitles)
+        try c.encodeIfPresent(nonRoutingSource, forKey: .nonRoutingSource)
+        try c.encodeIfPresent(mode, forKey: .mode)
+        try c.encodeIfPresent(independentPan, forKey: .independentPan)
+        try c.encodeIfPresent(modeSource, forKey: .modeSource)
+        var display = encoder.container(keyedBy: DisplayKey.self)
+        try display.encodeIfPresent(levelDB, forKey: .levelDB)
     }
 }
 

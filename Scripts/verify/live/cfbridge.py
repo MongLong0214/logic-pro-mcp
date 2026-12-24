@@ -39,13 +39,46 @@ class _CGSize(ctypes.Structure):
     _fields_ = [("width", ctypes.c_double), ("height", ctypes.c_double)]
 
 
+_WRITES = {"AXUIElementPerformAction": b"i@@", "AXUIElementSetAttributeValue": b"i@@@"}
+
+
+class _Write:
+    """One AX write function. It goes through objc.loadBundleFunctions, where the runner that holds the Logic lock asks for it before every
+    call; the ctypes symbol of the same function is refused there. Arguments are CF references, as for ctypes. Loaded at the first write."""
+
+    def __init__(self, name):
+        self.name, self.function = name, None
+
+    def __call__(self, *refs):
+        import objc
+        if self.function is None:
+            table = {}
+            bundle = objc.loadBundle("ApplicationServices", {}, scan_classes=False,
+                                     bundle_path="/System/Library/Frameworks/ApplicationServices.framework")
+            objc.loadBundleFunctions(bundle, table, [(self.name, _WRITES[self.name])])
+            self.function = table[self.name]
+        return int(self.function(*(objc.objc_object(c_void_p=getattr(r, "value", r)) for r in refs)))
+
+
+class _Accessibility:
+    """ApplicationServices: reads through ctypes, the writes through _Write."""
+
+    def __init__(self, library):
+        self._library = library
+        for name in _WRITES:
+            setattr(self, name, _Write(name))
+
+    def __getattr__(self, name):
+        return getattr(self._library, name)
+
+
 def libs():
     """(cf, cg, ax) with their signatures declared; loaded once, on first call."""
     if _LIBS:
         return _LIBS["cf"], _LIBS["cg"], _LIBS["ax"]
     cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
     cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-    ax = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+    ax = _Accessibility(ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices"))
     vp, ul, lg = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_long
     sig = [
         (cf.CFGetTypeID, ul, (vp,)), (cf.CFRelease, None, (vp,)), (cf.CFRetain, vp, (vp,)),

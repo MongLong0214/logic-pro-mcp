@@ -2,28 +2,15 @@ import Foundation
 import Testing
 @testable import LogicProMCP
 
-// MARK: - Issue #460 — goto_position must fall through after an AX element miss
+// MARK: - Issue #460 — goto_position goes on after a lookup that sent nothing
 //
-// `transport.goto_position` declares four routing candidates
-// (Accessibility -> MCU -> CoreMIDI -> CGEvent), but an Accessibility
-// `element_not_found` stopped the chain before any later candidate ran. A real
-// default-install workflow whose first action was `goto_position` therefore
-// failed while three usable channels sat behind the miss (Discussion #455).
-//
-// `element_not_found` is a PRE-WRITE miss: the AX control was never located, so
-// nothing was actuated and no partial write can be stranded. The later channels
-// all position the playhead, so falling through cannot change what the caller
-// asked for. Those are the same conditions that already admitted the transport
-// toggles, which is why the fallback set is keyed on that predicate rather than
-// on "is a toggle".
-//
-// These tests lock both directions: the op falls through, and the fallthrough is
-// still gated — an unrelated error code must NOT resume the chain, or the set
-// would silently become "retry everything".
+// A real default-install workflow whose first action was `goto_position` failed while three
+// usable channels sat behind an Accessibility element miss (Discussion #455). These tests lock
+// both directions: a miss with nothing sent goes on, any other failure ends the request.
 
 @Suite("Issue #460 — goto_position AX fallback")
 struct Issue460GotoPositionFallbackTests {
-    /// The regression: a ruler-element miss must not strand three usable channels.
+    /// The regression: a ruler-element miss must not strand the usable channels after it.
     @Test("goto_position falls through to a later channel after AX element_not_found")
     func gotoPositionFallsThroughOnElementNotFound() async {
         let router = ChannelRouter()
@@ -33,19 +20,17 @@ struct Issue460GotoPositionFallbackTests {
                 error: .elementNotFound,
                 hint: "playhead position field not located in the visible Logic ruler",
                 extras: ["element": "playhead_position"]
-            )
+            ),
+            reachedLogic: false
         )
-        // #1906 WP1: MCU now goes before AX; CoreMIDI is the rung after it.
-        let mcu = MockChannel(id: .coreMIDI)
+        let mcu = MockChannel(id: .mcu)
         await router.register(ax)
         await router.register(mcu)
 
         let result = await router.route(operation: "transport.goto_position")
 
         #expect(result.isSuccess, "goto_position should fall through when the AX ruler lookup misses")
-        let executed = await mcu.executedOps
-        #expect(executed.count == 1)
-        #expect(executed[0].0 == "transport.goto_position")
+        #expect(await mcu.executedOps.map(\.0) == ["transport.goto_position"])
     }
 
     /// The gate must stay closed for anything that is not a pre-write miss,
@@ -61,8 +46,7 @@ struct Issue460GotoPositionFallbackTests {
                 extras: [:]
             )
         )
-        // #1906 WP1: MCU now goes before AX; CoreMIDI is the rung after it.
-        let mcu = MockChannel(id: .coreMIDI)
+        let mcu = MockChannel(id: .mcu)
         await router.register(ax)
         await router.register(mcu)
 
@@ -73,17 +57,14 @@ struct Issue460GotoPositionFallbackTests {
         #expect(executed.isEmpty, "no later channel may run after a non-pre-write failure")
     }
 
-    /// The toggles that already relied on this branch must keep working, so the
-    /// rename from a toggle-shaped set to a predicate-shaped one is behaviour-safe.
-    /// Each op is paired with a channel its own routing table actually lists —
-    /// `transport.play` reaches AppleScript, the toggles reach Key Commands — so a
-    /// failure here means the fallback broke, not that the candidate was wrong.
+    /// Each op is paired with a channel its own row lists after or before Accessibility, so a
+    /// failure here means the walk broke, not that the candidate was wrong.
     @Test("existing transport ops still fall through after an AX element miss")
     func togglesStillFallThrough() async {
         let cases: [(operation: String, fallback: ChannelID)] = [
-            ("transport.play", .appleScript),
+            ("transport.play", .mcu),
             ("transport.toggle_metronome", .midiKeyCommands),
-            ("transport.toggle_cycle", .midiKeyCommands),
+            ("transport.stop", .mcu),
         ]
         for testCase in cases {
             let router = ChannelRouter()
@@ -93,7 +74,8 @@ struct Issue460GotoPositionFallbackTests {
                     error: .elementNotFound,
                     hint: "control not located",
                     extras: [:]
-                )
+                ),
+                reachedLogic: false
             )
             let fallback = MockChannel(id: testCase.fallback)
             await router.register(ax)

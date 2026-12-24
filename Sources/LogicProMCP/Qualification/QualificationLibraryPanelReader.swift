@@ -9,6 +9,9 @@ enum QualificationLibraryPanelReader {
         let presetsByCategory: [String: [String]]
         let currentCategory: String?
         let currentPreset: String?
+        var complete: Bool?
+        var rows_shown: Int?
+        var names_read: Int?
     }
 
     private struct Unavailable: Encodable {
@@ -39,19 +42,88 @@ enum QualificationLibraryPanelReader {
         return try encoder.encode(snapshot)
     }
 
+    private static let leaves: Set<String> = [kAXTableRole, kAXOutlineRole, kAXListRole, kAXBrowserRole]
+
+    private static func switches(in window: AXUIElement, runtime: AXHelpers.Runtime) -> AXHelpers.Census? {
+        try? AXHelpers.censusDescendantResult(
+            of: window, identifier: "replaceOnSelectionButton", maxDepth: 12,
+            runtime: runtime, leafRoles: leaves
+        ).get()
+    }
+
+    /// A failed or ambiguous census cannot prove the pane closed.
+    static func browserOpen(
+        runtime: AXLogicProElements.Runtime = .production, waitForRows: Bool = false
+    ) -> Bool? {
+        guard let window = AXLogicProElements.mainWindow(runtime: runtime),
+              let census = switches(in: window, runtime: runtime.ax), census.candidates <= 1 else { return nil }
+        guard let toggle = census.element else { return false }
+        // The open-case baseline must not be taken while Logic is still filling
+        // the pane and moving focus. Only the later readback reads names.
+        if waitForRows, stableRows(toggle, runtime: runtime.ax) == nil { return nil }
+        return true
+    }
+
+    private static func stableRows(_ toggle: AXUIElement, runtime: AXHelpers.Runtime) -> [AXUIElement]? {
+        guard let pane: AXUIElement = AXHelpers.getAttribute(toggle, kAXParentAttribute, runtime: runtime),
+              let table = try? AXHelpers.censusDescendantResult(
+                of: pane, role: kAXTableRole, maxDepth: 12, runtime: runtime, leafRoles: leaves
+              ).get().element else { return nil }
+
+        // Logic publishes a short initial page. Wait for a sustained count before
+        // paying for the row texts, and never treat a timeout as a full census.
+        let deadline = ContinuousClock.now + .seconds(5)
+        var count = 0
+        var since = ContinuousClock.now
+        while ContinuousClock.now < deadline {
+            let rows: [AXUIElement] = AXHelpers.getAttribute(table, kAXRowsAttribute, runtime: runtime) ?? []
+            if rows.count != count {
+                count = rows.count
+                since = ContinuousClock.now
+            } else if count > 0, ContinuousClock.now - since >= .milliseconds(600) {
+                return rows
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        return nil
+    }
+
+    private static func flatInventory(_ toggle: AXUIElement, runtime: AXHelpers.Runtime) -> Snapshot? {
+        guard let rows = stableRows(toggle, runtime: runtime) else { return nil }
+        let count = rows.count
+        let names = rows.prefix(200).compactMap { row -> String? in
+            let texts = AXHelpers.censusDescendant(
+                of: row, role: kAXStaticTextRole, maxDepth: 2, runtime: runtime
+            ).matches
+            for text in texts {
+                if let name: String = AXHelpers.getAttribute(text, kAXValueAttribute, runtime: runtime),
+                   !name.isEmpty { return name }
+            }
+            return nil
+        }
+        // Logic shows a row without a name now and then (199 names in 200 rows on 13.0): the count says so.
+        guard !names.isEmpty else { return nil }
+        let truncated = count > names.count
+        return Snapshot(categories: [AXLocalePolicy.browserMenuItem.canonical], presetsByCategory: [AXLocalePolicy.browserMenuItem.canonical: names],
+                        currentCategory: nil, currentPreset: nil, complete: truncated ? false : nil,
+                        rows_shown: truncated ? count : nil, names_read: truncated ? names.count : nil)
+    }
+
     static func snapshot(
         runtime: AXLogicProElements.Runtime = .production
     ) -> Snapshot? {
         guard let window = AXLogicProElements.mainWindow(runtime: runtime) else { return nil }
-        let browser = AXLocalePolicy.censusDescendant(
-            of: window,
-            role: kAXBrowserRole,
-            matching: AXLocalePolicy.libraryPanelLabel,
-            mode: .exactStrict,
-            maxDepth: 10,
-            runtime: runtime.ax
-        ).element
-        guard let browser else { return nil }
+        guard let census = switches(in: window, runtime: runtime.ax) else { return nil }
+        if let toggle = census.element { return flatInventory(toggle, runtime: runtime.ax) }
+        guard census.candidates == 0,
+              let candidates = try? AXHelpers.censusDescendantResult(
+                of: window, role: kAXBrowserRole, maxDepth: 10, runtime: runtime.ax,
+                leafRoles: [kAXTableRole]
+              ).get().matches else { return nil }
+        let panels = candidates.filter {
+            AXLocalePolicy.elementMatches($0, AXLocalePolicy.libraryPanelLabel, mode: .exactStrict, runtime: runtime.ax)
+        }
+        guard panels.count == 1, let browser = panels.first else { return nil }
 
         let texts = AXHelpers.censusDescendant(
             of: browser,

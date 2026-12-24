@@ -244,15 +244,19 @@ import Testing
         #expect(ControlSurfaceSetup.openMenuItem(titled: label, runtime: runtime) == nil)
     }
 
-    @Test("both Korean 설정… items are returned, because only the window they open tells them apart")
-    func setupMenuCandidatesReturnsBoth() {
+    @Test("both Korean 설정… items are returned, because only the window they open tells them apart",
+          arguments: ["Logic Pro", "Logic Pro Creator Studio"])
+    func setupMenuCandidatesReturnsBoth(application: String) {
         let b = FakeAXRuntimeBuilder()
         let app = b.element(0), bar = b.element(1), logicMenu = b.element(2)
         let barMenu = b.element(3), surfaces = b.element(4), surfacesMenu = b.element(5)
         let setup = b.element(6), settings = b.element(7), rebuild = b.element(8)
         b.setAttribute(app, kAXMenuBarAttribute as String, bar)
-        b.setChildren(bar, [logicMenu])
-        b.setAttribute(logicMenu, kAXTitleAttribute as String, "Logic Pro")
+        let apple = b.element(10)
+        b.setRole(apple, kAXMenuBarItemRole as String)
+        b.setAttribute(apple, kAXTitleAttribute as String, "Apple")
+        b.setChildren(bar, [apple, logicMenu])
+        b.setAttribute(logicMenu, kAXTitleAttribute as String, application)
         b.setChildren(logicMenu, [barMenu])
         b.setChildren(barMenu, [surfaces])
         b.setAttribute(surfaces, kAXTitleAttribute as String, "컨트롤 서피스")

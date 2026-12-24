@@ -107,20 +107,11 @@ private struct Issue1059Bar {
     }
 }
 
-private let issue1059NoMouse = AXMouseHelper.Runtime(
-    postMouseEvent: { _, _, _ in false },
-    postKeyEvent: { _ in false },
-    postUnicodeScalar: { _ in false },
-    sleepMicros: { _ in }
-)
-
 private func issue1059Channel(_ bar: Issue1059Bar) -> AccessibilityChannel {
     AccessibilityChannel(runtime: .axBacked(
         isTrusted: { true },
         isLogicProRunning: { true },
-        logicRuntime: bar.runtime(),
-        controlBarMouseRuntime: issue1059NoMouse
-    ))
+        logicRuntime: bar.runtime()))
 }
 
 private func issue1059Object(_ raw: String) -> [String: Any]? {
@@ -155,15 +146,9 @@ struct Issue1059TransportFirstPressTests {
                                    readback: Issue1059Checkbox.Readback) async throws {
         let bar = Issue1059Bar(description: description, initial: false, readback: readback)
         let router = ChannelRouter()
-        // #1906: appleScript and MCU now sit BEFORE Accessibility for play/record, so they
-        // decline (non-terminal) to let the ladder reach AX; only the rungs after it must stay
-        // untouched once AX's press was delivered.
-        let before = [
-            MockChannel(id: .appleScript, failWith: "declined"), MockChannel(id: .mcu, failWith: "declined"),
-        ]
-        let fallbacks = [MockChannel(id: .coreMIDI), MockChannel(id: .cgEvent)]
+        let fallbacks = [MockChannel(id: .mcu)]
         await router.register(issue1059Channel(bar))
-        for channel in before + fallbacks { await router.register(channel) }
+        for channel in fallbacks { await router.register(channel) }
 
         let result = await router.route(operation: operation, params: [:])
 
@@ -171,15 +156,18 @@ struct Issue1059TransportFirstPressTests {
         for channel in fallbacks {
             #expect(await channel.executedOps.isEmpty)
         }
-        #expect(!result.isSuccess)
         let envelope = try #require(issue1059Object(result.message))
+        if readback == .arrivesAfterWait {
+            // The reading ends the wait, however many reads it takes within the bound.
+            #expect(envelope["state"] as? String == "A")
+            return
+        }
+        #expect(!result.isSuccess)
         #expect(envelope["state"] as? String == "C")
         #expect(envelope["error"] as? String == "readback_mismatch")
         #expect(try #require(envelope["write_attempted"] as? Bool))
         #expect(!(try #require(envelope["safe_to_retry"] as? Bool)))
-        #expect(try #require(envelope["fallback_unsafe"] as? Bool))
         #expect(envelope["action"] as? String == "axpress")
-        #expect(envelope["attempts"] as? [String] == ["axpress"])
         #expect(try #require(envelope["terminal"] as? Bool))
         #expect(try #require(envelope["terminal_scope"] as? String) == "mcp_request_only")
         #expect(try #require(envelope["automatic_read_attempts_exhausted"] as? Bool))
@@ -189,172 +177,7 @@ struct Issue1059TransportFirstPressTests {
         let hint = try #require(envelope["hint"] as? String)
         #expect(hint.localizedCaseInsensitiveContains("terminated"))
         #expect(!hint.localizedCaseInsensitiveContains("retry"))
-        if readback == .arrivesAfterWait {
-            #expect(try #require(envelope["observed"] as? Bool),
-                    "the mismatch receipt includes the fresh read after the wait")
-        } else {
-            #expect(envelope["observed"] is NSNull)
-        }
+        #expect(envelope["observed"] is NSNull)
     }
 
-    @Test("Stop clears Record at most once even when its result is discarded")
-    func stopRecordClearIsPressedOnce() async throws {
-        let bar = Issue1059Bar(description: "녹음", initial: true,
-                               readback: .staysAtInitial, includeStoppedPlay: true)
-        let result = await issue1059Channel(bar).execute(operation: "transport.stop", params: [:])
-
-        #expect(bar.checkbox.performed == [kAXPressAction as String])
-        #expect(result.isSuccess)
-    }
-
-    @Test("Stop cannot fall through after its Record clear may have landed")
-    func stopRecordClearForbidsFallbackWhenStopControlIsMissing() async throws {
-        let bar = Issue1059Bar(description: "녹음", initial: true, readback: .arrivesAfterWait)
-        let router = ChannelRouter()
-        // #1906: stop tries MCU then CGEvent before AX; both decline so AX is reached, and the
-        // rungs after it must stay untouched.
-        let fallbacks = [MockChannel(id: .coreMIDI), MockChannel(id: .appleScript)]
-        await router.register(MockChannel(id: .mcu, failWith: "declined"))
-        await router.register(MockChannel(id: .cgEvent, available: false))
-        await router.register(issue1059Channel(bar))
-        for channel in fallbacks { await router.register(channel) }
-
-        let result = await router.route(operation: "transport.stop", params: [:])
-
-        #expect(bar.checkbox.performed == [kAXPressAction as String])
-        for channel in fallbacks {
-            #expect(await channel.executedOps.isEmpty)
-        }
-        #expect(!result.isSuccess)
-        let envelope = try #require(issue1059Object(result.message))
-        #expect(envelope["state"] as? String == "C")
-        #expect(envelope["error"] as? String == "element_not_found")
-        #expect(try #require(envelope["write_attempted"] as? Bool))
-        #expect(!(try #require(envelope["safe_to_retry"] as? Bool)))
-        #expect(try #require(envelope["fallback_unsafe"] as? Bool))
-        #expect(envelope["record_clear_outcome"] as? String == "unconfirmed_after_write")
-        #expect(envelope["record_clear_applied"] == nil)
-        #expect(try #require(envelope["terminal"] as? Bool))
-        #expect(envelope["terminal_scope"] as? String == "mcp_request_only")
-        #expect(!(try #require(envelope["human_intervention_required"] as? Bool)))
-        #expect(envelope["human_intervention_requests"] as? Int == 0)
-        #expect(envelope["human_dependent_transitions"] as? Int == 0)
-    }
-
-    @Test(
-        "Stop preserves the preceding Record-clear receipt when its legacy press is uncertain",
-        arguments: [true, false]
-    )
-    func stopLegacyPressFailurePreservesRecordClearReceipt(recordClearApplied: Bool) async throws {
-        let record = Issue1059Checkbox(
-            initial: true,
-            readback: recordClearApplied ? .pressFailsThenConfirmChanges : .staysAtInitial
-        )
-        let stopActions = Issue1059ActionLog()
-        let builder = FakeAXRuntimeBuilder()
-        let app = builder.element(10_595)
-        let window = builder.element(10_596)
-        let controlBar = builder.element(10_597)
-        let recordCheckbox = builder.element(10_598)
-        let transport = builder.element(10_599)
-        let stopButton = builder.element(10_600)
-        builder.setAttribute(app, kAXMainWindowAttribute as String, window)
-        builder.setChildren(window, [controlBar, transport])
-        builder.setAttribute(controlBar, kAXRoleAttribute as String, kAXGroupRole as String)
-        builder.setAttribute(controlBar, kAXDescriptionAttribute as String, "컨트롤 막대")
-        builder.setChildren(controlBar, [recordCheckbox])
-        builder.setAttribute(recordCheckbox, kAXRoleAttribute as String, kAXCheckBoxRole as String)
-        builder.setAttribute(recordCheckbox, kAXDescriptionAttribute as String, "녹음")
-        builder.setAttribute(transport, kAXRoleAttribute as String, kAXGroupRole as String)
-        builder.setAttribute(transport, kAXIdentifierAttribute as String, "Transport")
-        builder.setChildren(transport, [stopButton])
-        builder.setAttribute(stopButton, kAXRoleAttribute as String, kAXButtonRole as String)
-        builder.setAttribute(stopButton, kAXDescriptionAttribute as String, "Stop")
-        let logicRuntime = builder.makeLogicRuntime(
-            appElement: app,
-            attributeValueHandler: { element, attribute in
-                guard element == recordCheckbox, attribute == kAXValueAttribute as String else { return nil }
-                return .some(record.value())
-            },
-            setAttributeHandler: nil,
-            performActionHandler: { element, action in
-                if element == recordCheckbox { return record.perform(action) }
-                guard element == stopButton else { return false }
-                stopActions.record(action)
-                return false
-            }
-        )
-        let router = ChannelRouter()
-        let accessibility = AccessibilityChannel(runtime: .axBacked(
-            isTrusted: { true },
-            isLogicProRunning: { true },
-            logicRuntime: logicRuntime,
-            controlBarMouseRuntime: issue1059NoMouse
-        ))
-        // #1906: stop tries MCU then CGEvent before AX; they decline so AX is reached, and the
-        // rungs after it (coreMIDI, appleScript) must stay untouched.
-        let later = MockChannel(id: .coreMIDI)
-        await router.register(accessibility)
-        await router.register(MockChannel(id: .mcu, failWith: "declined"))
-        await router.register(MockChannel(id: .cgEvent, failWith: "declined"))
-        await router.register(later)
-        await router.register(MockChannel(id: .appleScript))
-
-        let result = await router.route(operation: "transport.stop", params: [:])
-
-        #expect(record.performed == (recordClearApplied
-            ? [kAXPressAction as String, kAXConfirmAction as String]
-            : [kAXPressAction as String]))
-        #expect(stopActions.recorded == [kAXPressAction as String])
-        #expect(await later.executedOps.isEmpty)
-        #expect(!result.isSuccess)
-        let envelope = try #require(issue1059Object(result.message))
-        #expect(envelope["state"] as? String == "C")
-        #expect(envelope["error"] as? String == "ax_write_failed")
-        #expect(try #require(envelope["write_attempted"] as? Bool))
-        #expect(try #require(envelope["fallback_unsafe"] as? Bool))
-        #expect(envelope["record_clear_outcome"] as? String == (
-            recordClearApplied ? "applied" : "unconfirmed_after_write"
-        ))
-        if recordClearApplied {
-            #expect(try #require(envelope["record_clear_applied"] as? Bool))
-        } else {
-            #expect(envelope["record_clear_applied"] == nil)
-        }
-        #expect(try #require(envelope["terminal"] as? Bool))
-        #expect(envelope["terminal_scope"] as? String == "mcp_request_only")
-        #expect(envelope["human_intervention_requests"] as? Int == 0)
-        #expect(envelope["human_dependent_transitions"] as? Int == 0)
-    }
-
-    @Test("Stop may use automatic fallback when Record was already clear")
-    func stopNoOpRecordClearKeepsFallbackEligible() async {
-        let bar = Issue1059Bar(description: "녹음", initial: false, readback: .staysAtInitial)
-        let router = ChannelRouter()
-        let cgEvent = MockChannel(id: .cgEvent, available: false)
-        let mcu = MockChannel(id: .mcu)
-        await router.register(cgEvent)
-        await router.register(issue1059Channel(bar))
-        await router.register(mcu)
-
-        let result = await router.route(operation: "transport.stop", params: [:])
-
-        #expect(bar.checkbox.performed.isEmpty)
-        #expect(await cgEvent.executedOps.isEmpty)
-        #expect((await mcu.executedOps).count == 1)
-        #expect(result.isSuccess)
-    }
-
-    @Test("AXConfirm may follow an AXPress that reported no delivery")
-    func undeliveredPressAllowsNextStrategy() async throws {
-        let bar = Issue1059Bar(description: "재생", initial: false,
-                               readback: .pressFailsThenConfirmChanges)
-        let result = await issue1059Channel(bar).execute(operation: "transport.play", params: [:])
-
-        #expect(bar.checkbox.performed == [kAXPressAction as String, kAXConfirmAction as String])
-        #expect(result.isSuccess)
-        let envelope = try #require(issue1059Object(result.message))
-        #expect(envelope["state"] as? String == "A")
-        #expect(envelope["attempts"] as? [String] == ["axpress:failed", "axconfirm"])
-    }
 }

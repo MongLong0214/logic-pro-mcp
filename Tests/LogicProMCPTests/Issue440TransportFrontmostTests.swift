@@ -58,7 +58,7 @@ struct Issue440TransportFrontmostTests {
     private func envelope(_ result: ChannelResult) -> [String: Any]? {
         let payload: String
         switch result {
-        case let .error(text): payload = text
+        case let .error(text), let .notSent(text): payload = text
         case let .success(text): payload = text
         default: return nil
         }

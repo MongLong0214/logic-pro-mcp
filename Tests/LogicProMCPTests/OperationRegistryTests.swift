@@ -42,6 +42,10 @@ struct OperationRegistryTests {
         (.mixerSetSendBypassVerified, "set_send_bypass_verified"),
         (.mixerSetSendLevelVerified, "set_send_level_verified"),
         (.mixerSetSendModeVerified, "set_send_mode_verified"),
+        (.mixerEnsureAuxBusVerified, "ensure_aux_bus_verified"),
+        (.mixerRemoveAuxBusVerified, "remove_aux_bus_verified"),
+        (.mixerGetSideChainVerified, "get_side_chain_verified"),
+        (.mixerSetSideChainVerified, "set_side_chain_verified"),
     ]
 
     private static let navigateCommands: [(String, String)] = [
@@ -63,7 +67,8 @@ struct OperationRegistryTests {
     private static func mixerDeadline(_ id: OperationID) -> Double {
         if id == .mixerSetOutputVerified { return 300 }
         return [.mixerSetInputBusVerified, .mixerSetSendOutputVerified,
-                .mixerSetSendLevelVerified, .mixerSetSendModeVerified].contains(id) ? 90 : 25
+                .mixerSetSendLevelVerified, .mixerSetSendModeVerified, .mixerEnsureAuxBusVerified, .mixerRemoveAuxBusVerified,
+                .mixerGetSideChainVerified, .mixerSetSideChainVerified].contains(id) ? 90 : 25
     }
 
     private static let navigateAvailabilityOverrides: [String: AvailabilityPolicy] = [
@@ -184,7 +189,7 @@ struct OperationRegistryTests {
     @Test("all mixer metadata matches current runtime truth")
     func mixerMetadata() throws {
         let mixerSpecs = OperationRegistry.specs.filter { $0.tool == .logicMixer }
-        let targetBearingCommands: Set<String> = ["set_volume", "set_pan", "insert_plugin", "remove_plugin", "set_output_verified", "get_output_verified", "get_input_bus_verified", "set_input_bus_verified", "get_send_destination_verified", "set_send_output_verified", "get_send_bypass_verified", "set_send_bypass_verified", "set_send_level_verified", "set_send_mode_verified"]
+        let targetBearingCommands: Set<String> = ["set_volume", "set_pan", "insert_plugin", "remove_plugin", "set_output_verified", "get_output_verified", "get_input_bus_verified", "set_input_bus_verified", "get_send_destination_verified", "set_send_output_verified", "get_send_bypass_verified", "set_send_bypass_verified", "set_send_level_verified", "set_send_mode_verified", "ensure_aux_bus_verified", "get_side_chain_verified", "set_side_chain_verified"]
         #expect(Set(Self.mixerCommands.map(\.1)) == Set(mixerSpecs.map(\.command)))
 
         for (id, command) in Self.mixerCommands {
@@ -193,14 +198,15 @@ struct OperationRegistryTests {
             #expect(spec.tool == .logicMixer)
             #expect(spec.command == command)
             #expect(spec.mutability == (["get_output_verified", "get_input_bus_verified", "get_send_destination_verified", "get_send_bypass_verified"].contains(command) ? .readOnly : .mutating))
-            #expect(spec.confirmation == (["insert_plugin", "remove_plugin"].contains(command) ? .l2 : .none))
+            #expect(spec.confirmation == (["insert_plugin", "remove_plugin", "remove_aux_bus_verified"].contains(command) ? .l2 : .none))
             #expect(spec.target == (targetBearingCommands.contains(command) ? .acceptsStableTarget : .none))
             #expect(spec.verification == .readbackRequired)
             #expect(spec.retry == .neverAutomatic)
             let expectedDeadline: DeadlineClass = id == .mixerSetOutputVerified
                 ? .long
                 : [OperationID.mixerSetInputBusVerified, .mixerSetSendOutputVerified,
-                   .mixerSetSendLevelVerified, .mixerSetSendModeVerified].contains(id) ? .medium : .short
+                   .mixerSetSendLevelVerified, .mixerSetSendModeVerified, .mixerEnsureAuxBusVerified, .mixerRemoveAuxBusVerified,
+                   .mixerGetSideChainVerified, .mixerSetSideChainVerified].contains(id) ? .medium : .short
             #expect(spec.deadline == expectedDeadline)
             #expect(spec.availability == .defaultInstall)
             #expect(spec.capability.rawValue == id.rawValue)
@@ -214,7 +220,8 @@ struct OperationRegistryTests {
             let expectedDeadline = id == .mixerSetOutputVerified
                 ? 300.0
                 : [OperationID.mixerSetInputBusVerified, .mixerSetSendOutputVerified,
-                   .mixerSetSendLevelVerified, .mixerSetSendModeVerified].contains(id) ? 90.0 : 25.0
+                   .mixerSetSendLevelVerified, .mixerSetSendModeVerified, .mixerEnsureAuxBusVerified, .mixerRemoveAuxBusVerified,
+                   .mixerGetSideChainVerified, .mixerSetSideChainVerified].contains(id) ? 90.0 : 25.0
             #expect(OperationRegistry.deadlineSeconds(tool: ToolID.logicMixer.rawValue, command: command) == expectedDeadline)
             let isMutating = LogicProServer.isMutatingCommand(tool: ToolID.logicMixer.rawValue, command: command)
             if ["get_output_verified", "get_input_bus_verified", "get_send_destination_verified", "get_send_bypass_verified"].contains(command) { #expect(!isMutating) }
@@ -544,6 +551,7 @@ struct OperationRegistryTests {
         ("logic_audio", "audio.analyze_file", "analyze_file", .readOnly, .short, .none),
         ("logic_audio", "audio.analyze_spectrum", "analyze_spectrum", .readOnly, .short, .none),
         ("logic_audio", "audio.recommend_eq", "recommend_eq", .readOnly, .short, .none),
+        ("logic_audio", "audio.recommend_compressor", "recommend_compressor", .readOnly, .short, .none),
         ("logic_audio", "audio.compare_spectra", "compare_spectra", .readOnly, .short, .none),
         ("logic_system", "system.health", "health", .readOnly, .short, .none),
         ("logic_system", "system.permissions", "permissions", .readOnly, .short, .none),
@@ -567,6 +575,9 @@ struct OperationRegistryTests {
         ("logic_plugins", "plugins.get_param_verified", "get_param_verified", .readOnly, .medium, .readbackRequired),
         ("logic_plugins", "plugins.get_channel_eq_state_verified", "get_channel_eq_state_verified", .readOnly, .medium, .readbackRequired),
         ("logic_plugins", "plugins.plan_parameter_changes", "plan_parameter_changes", .readOnly, .medium, .readbackRequired),
+        ("logic_plugins", "plugins.get_parameters_verified", "get_parameters_verified", .readOnly, .long, .readbackRequired),
+        ("logic_plugins", "plugins.apply_parameters_verified", "apply_parameters_verified", .mutating, .long, .readbackRequired),
+        ("logic_plugins", "plugins.undo_parameters_verified", "undo_parameters_verified", .mutating, .long, .readbackRequired),
         ("logic_plugins", "plugins.set_param_verified", "set_param_verified", .mutating, .medium, .readbackRequired),
         ("logic_plugins", "plugins.set_eq_band_verified", "set_eq_band_verified", .mutating, .medium, .readbackRequired),
         ("logic_plugins", "plugins.insert_verified", "insert_verified", .mutating, .medium, .readbackRequired),
@@ -607,11 +618,12 @@ struct OperationRegistryTests {
             #expect(spec.tool == tool)
             #expect(spec.command == entry.command)
             #expect(spec.mutability == entry.mutability)
-            #expect(spec.confirmation == (id == .systemClearTraces ? .l2 : .none))
+            #expect(spec.confirmation == (id == .systemClearTraces || id == .pluginsApplyParametersVerified ? .l2 : .none))
             #expect(spec.target == (
                 id == .pluginsGetHostParameterManifest || id == .pluginsGetParamVerified
                     || id == .pluginsGetChannelEQStateVerified || id == .pluginsPlanParameterChanges
-                    || id == .pluginsSetParamVerified
+                    || id == .pluginsSetParamVerified || id == .pluginsGetParametersVerified
+                    || id == .pluginsApplyParametersVerified || id == .pluginsUndoParametersVerified
                     || id == .pluginsSetEQBandVerified || id == .pluginsInsertVerified || id == .pluginsSetBypassVerified
                     ? .acceptsStableTarget
                     : .none
@@ -699,14 +711,15 @@ struct OperationRegistryTests {
         ("edit.join", "join", .defaultInstall, .none),
         ("edit.quantize", "quantize", .defaultInstall, .none),
         ("edit.bounce_in_place", "bounce_in_place", .defaultInstall, .none),
-        ("edit.normalize", "normalize", .requiresKeyBinding, .none),
+        ("edit.normalize", "normalize", .defaultInstall, .none),
         ("edit.duplicate", "duplicate", .defaultInstall, .readbackRequired),
-        ("edit.toggle_step_input", "toggle_step_input", .requiresKeyBinding, .none),
+        ("edit.toggle_step_input", "toggle_step_input", .defaultInstall, .none),
         // #575: the one edit command that verifies. It re-reads the selected region and the
         // playhead after the menu click, so `.readbackRequired` here is a claim the channel has to
         // keep — the rest of this family cannot read back what they did.
         ("edit.move_to_playhead", "move_to_playhead", .defaultInstall, .readbackRequired),
         ("edit.rename_region", "rename_region", .defaultInstall, .readbackRequired),
+        ("edit.create_region", "create_region", .defaultInstall, .readbackRequired),
         ("edit.write_chord", "write_chord", .defaultInstall, .readbackRequired),
         ("edit.read_chords", "read_chords", .defaultInstall, .readbackRequired),
     ]
@@ -798,7 +811,7 @@ struct OperationRegistryTests {
         ("project.audit", "audit", .readOnly, .short, .none),
         ("project.cleanup_plan", "cleanup_plan", .readOnly, .short, .none),
         ("project.plan_session_repair", "plan_session_repair", .readOnly, .short, .none),
-        ("project.organize_plan", "organize_plan", .readOnly, .short, .none),
+        ("project.organize_plan", "organize_plan", .readOnly, .medium, .none),
         ("project.apply_session_repair", "apply_session_repair", .mutating, .saga, .readbackRequired),
         ("project.inspect_session", "inspect_session", .readOnly, .medium, .none),
         ("project.cleanup_apply", "cleanup_apply", .mutating, .medium, .readbackRequired),
@@ -822,8 +835,10 @@ struct OperationRegistryTests {
         ("logic_project", "export_resume", .l2),
         ("logic_mixer", "insert_plugin", .l2),
         ("logic_mixer", "remove_plugin", .l2),
+        ("logic_mixer", "remove_aux_bus_verified", .l2),
         ("logic_system", "clear_traces", .l2),
         ("logic_tracks", "sort_verified", .l2),
+        ("logic_plugins", "apply_parameters_verified", .l2),
         ("logic_project", "close", .l3),
         ("logic_project", "quit", .l3),
     ]
@@ -890,8 +905,8 @@ struct OperationRegistryTests {
 
     @Test("project deadlines exactly match registry short medium and long tiers")
     func projectDeadlineParity() {
-        #expect(Self.projectCommands.filter { $0.deadline == .short }.count == 9)
-        #expect(Self.projectCommands.filter { $0.deadline == .medium }.count == 6)
+        #expect(Self.projectCommands.filter { $0.deadline == .short }.count == 8)
+        #expect(Self.projectCommands.filter { $0.deadline == .medium }.count == 7)
         #expect(Self.projectCommands.filter { $0.deadline == .long }.count == 6)
         #expect(Self.projectCommands.filter { $0.deadline == .saga }.map(\.command) == ["apply_session_repair"])
 

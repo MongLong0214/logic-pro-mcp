@@ -181,7 +181,7 @@ Logic accepted the host write path but did not echo enough feedback for MCU veri
 
 ### Mixer values do not update
 
-Read `logic://mixer` after the write. `set_volume` and `set_pan` use visible-strip AX readback; `set_master_volume` depends on MCU feedback. A `verified` write with `reached_exact: false` landed within the detent tolerance but not on the raw position nearest the request: the `AXValue` fine phase was skipped, could not read the slider, was refused, stopped when a write did not bring the slider closer, or used all its writes. `fine_steps: 0` does not tell these apart, since it counts accepted write calls and a skipped phase, a failed first read or a first refused write all leave it at zero. State B `readback_mismatch` with a `reason_detail` about moving away means a fine write left the slider further from the target; it was not restored. `observed_raw` is where it stopped, or null when the read after the fine phase failed; the `reason_detail` then says so. `set_send` is not exposed (State C `command_not_exposed`), so there is no send write to verify.
+A verified `set_volume`, `set_pan` or `set_master_volume` was read off the control it moved. State B `readback_mismatch` means the control stands elsewhere; `level_db` or `observed` says where, and nothing was put back. `set_volume` refused with `neighbouring_levels`: Logic has no step at that level, use one of the two. `set_volume` refused because of `value`: levels are in dB since v3.23.0, `{"track": 0, "level_db": "-6.0"}`. `set_master_volume` refused: the Mixer has to show the Master strip.
 
 ## MIDI
 
@@ -276,7 +276,7 @@ For a reproducible bug, open a [GitHub Issue](https://github.com/MongLong0214/lo
 
 ## bounce/export fails with `ModuleNotFoundError: No module named 'logic_variants'`
 
-Your install is v3.11.0 from Homebrew or the pinned shell installer: that release packaged the bounce helpers without their shared `logic_variants.py` module ([#427](https://github.com/MongLong0214/logic-pro-mcp/issues/427)). Upgrade to v3.12.0 or later (`brew update && brew upgrade logic-pro-mcp`, or re-run the pinned installer with the v3.12.0 pins). (The v3.12.0 binary's `doctor` detects this state — it reports the share directory as incomplete when `logic_variants.py` is missing; the v3.11.0 binary predates that check.) The failure is fail-closed — no partial artifact is written and the project is untouched.
+Your install is v3.11.0 from Homebrew or the pinned shell installer: that release packaged the bounce helpers without their shared `logic_variants.py` module ([#427](https://github.com/MongLong0214/logic-pro-mcp/issues/427)). Upgrade to v3.12.0 or later (`brew update && brew upgrade logic-pro-mcp`, or re-run the pinned installer with the v3.12.0 pins). (The v3.12.0 binary's `doctor` detects this state — it reports the share directory as incomplete when `logic_variants.py` is missing; the v3.11.0 binary predates that check.) Releases after v3.22.1 bounce and export without Python helpers. The failure is fail-closed — no partial artifact is written and the project is untouched.
 
 ## `setup_arm_key` returns `consent_required`, `verify_environment_unavailable`, or `chord_conflict`
 

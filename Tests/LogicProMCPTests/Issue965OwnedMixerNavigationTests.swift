@@ -13,6 +13,12 @@ struct Issue965OwnedMixerNavigationTests {
         let rail: AXUIElement
         let menuBar: AXUIElement
         let view: AXUIElement
+        /// The menu itself. AXCancel goes here; on the title it answers 0 and leaves Logic in the menu (LB-155).
+        lazy var viewMenu: AXUIElement = {
+            let menu = builder.element(965_990)
+            builder.setRole(menu, kAXMenuRole as String)
+            return menu
+        }()
         let toggle: AXUIElement
         let mixer: AXUIElement
         let strip: AXUIElement
@@ -62,7 +68,7 @@ struct Issue965OwnedMixerNavigationTests {
             builder.setAttribute(toggle, kAXEnabledAttribute as String, true)
             builder.setActionNames(toggle, [kAXPressAction as String])
             builder.setChildren(menuBar, [view])
-            builder.setChildren(view, [toggle])
+            builder.setChildren(view, [viewMenu]); builder.setChildren(viewMenu, [toggle])
             builder.setRole(mixer, kAXGroupRole as String)
             builder.setAttribute(mixer, kAXIdentifierAttribute as String, "Mixer")
             builder.setRole(strip, kAXLayoutItemRole as String)
@@ -91,7 +97,8 @@ struct Issue965OwnedMixerNavigationTests {
                 },
                 setAttributeHandler: { _, _, _ in Issue.record("inspection must not set AX attributes"); return false },
                 performActionHandler: { [self] element, action in
-                    if CFEqual(element, view) {
+                    if CFEqual(element, view) && action == kAXPressAction as String
+                        || CFEqual(element, viewMenu) && action == kAXCancelAction as String {
                         pressed.append(action == kAXCancelAction as String ? "cancel_view" : "open_view")
                         if action == kAXPressAction as String {
                             builder.setAttribute(view, kAXSelectedAttribute as String, true)
@@ -145,7 +152,7 @@ struct Issue965OwnedMixerNavigationTests {
                 logicIsFrontmost: { true }, logicProBundleURL: { nil })
             return AccessibilityChannel(runtime: .axBacked(
                 isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true }, logicRuntime: logic,
-                controlBarMouseRuntime: deniedMouse, trackRenameMouseRuntime: deniedMouse,
+                trackRenameMouseRuntime: deniedMouse,
                 trackToggleKeyRuntime: deniedMouse, observationMouseRuntime: observationMouse,
                 processRuntime: process, confirmNewTrackDialog: { Issue.record("no Return") },
                 canPostEvents: { true }))
@@ -668,7 +675,7 @@ struct Issue965OwnedMixerNavigationTests {
         let competing = fixture.builder.element(965_960)
         fixture.builder.setRole(competing, atMenuBar ? kAXMenuBarItemRole as String : kAXMenuItemRole as String)
         fixture.unreadLabelElement = competing
-        fixture.builder.setChildren(atMenuBar ? fixture.menuBar : fixture.view,
+        fixture.builder.setChildren(atMenuBar ? fixture.menuBar : fixture.viewMenu,
                                     [atMenuBar ? fixture.view : fixture.toggle, competing])
         let body = try await inspect(fixture, navigation: true)
         #expect(fixture.pressed == (atMenuBar ? [] : ["open_view", "cancel_view"]))
@@ -705,7 +712,7 @@ struct Issue965OwnedMixerNavigationTests {
             let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { false })
             let result = await OperationTraceContext.$current.withValue(context) {
                 await ProjectDispatcher.handle(command: "inspect_session", params: [:], router: ChannelRouter(),
-                    cache: cache, cleanupAuditFileReader: .unavailable, acquireSessionPopulation: { _ in capture })
+                    cache: cache, projectFileReader: .unavailable, acquireSessionPopulation: { _ in capture })
             }
             let body = try #require(sharedJSONObject(sharedToolText(result)))
             #expect(body["error"] as? String == "readback_unavailable")
@@ -735,7 +742,7 @@ struct Issue965OwnedMixerNavigationTests {
             let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { true })
             let result = await OperationTraceContext.$current.withValue(context) {
                 await ProjectDispatcher.handle(command: "inspect_session", params: [:], router: ChannelRouter(),
-                    cache: cache, targetRegistry: registry, cleanupAuditFileReader: .unavailable,
+                    cache: cache, targetRegistry: registry, projectFileReader: .unavailable,
                     acquireSessionPopulation: { _ in capture })
             }
             let body = try #require(sharedJSONObject(sharedToolText(result)))
@@ -771,7 +778,7 @@ struct Issue965OwnedMixerNavigationTests {
         let result = await OperationTraceContext.$current.withValue(context) {
             await ProjectDispatcher.handle(command: "inspect_session",
                 params: ["domains": .array([.string("strips")]), "allow_ui_navigation": .bool(true)],
-                router: ChannelRouter(), cache: cache, cleanupAuditFileReader: .unavailable,
+                router: ChannelRouter(), cache: cache, projectFileReader: .unavailable,
                 acquireSessionPopulation: { request in
                     try await poller.acquireSessionPopulation(request: request, targetRegistry: nil)
                 })

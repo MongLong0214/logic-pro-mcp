@@ -188,8 +188,10 @@ def sample(ev, binary, track, tag, band, subject, photographed=True):
         if not fresh:
             return {"error": f"track {track} slot 0 was not read free before the request"}
         before_shot = ev.shot(f"{tag}-mixer-before", settle_region=band) if photographed else None
+        # `track` is the strip's Mixer position here; the request names the strip itself.
+        ref = next(row.get("mixer_strip_ref") for row in before["strips"] if row.get("trackIndex") == track)
         response = driver.tool("logic_mixer", "insert_plugin", {
-            "track": track, "slot": 0, "plugin_name": "Gain",
+            "target_ref": ref, "slot": 0, "plugin_name": "Gain",
             "configuration": CONFIGURATION, "confirmed": True}) or {}
         menus = open_logic_menus()
         # An unknown reading is read again by the clean-up, which sends Escape only for a counted menu.

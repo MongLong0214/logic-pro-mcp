@@ -28,13 +28,11 @@ import Testing
     builder.setChildren(panSlider, [panIndicator])
 
     // Volume fader: own description carries "Volume" so it is identified as the
-    // fader (not the pan slider). Range 0...1 is NOT a raw Logic fader range, so
-    // `extractLogicMixerFaderValue` returns the fader position directly (0.75).
+    // fader (not the pan slider). The level is what Logic writes on it.
     builder.setAttribute(volumeFader, kAXRoleAttribute as String, kAXSliderRole as String)
     builder.setAttribute(volumeFader, kAXDescriptionAttribute as String, "Volume")
     builder.setAttribute(volumeFader, kAXValueAttribute as String, 0.75)
-    builder.setAttribute(volumeFader, kAXMinValueAttribute as String, 0.0)
-    builder.setAttribute(volumeFader, kAXMaxValueAttribute as String, 1.0)
+    builder.setAttribute(volumeFader, kAXValueDescriptionAttribute as String, "+0.7dB")
 
     // Pan slider: identified by a child value-indicator described "Pan". Live
     // header pan range is 0...128 with electrical center at the midpoint, so
@@ -48,33 +46,10 @@ import Testing
     let runtime = builder.makeAXRuntime()
     let track = AXValueExtractors.extractTrackState(from: header, index: 2, runtime: runtime)
 
-    #expect(track.volume == 0.75)
+    #expect(track.levelDB == "0.7")
     #expect(track.pan == -0.5)
     // De-fabrication guard: the pre-fix code hard-coded both to 0.0.
-    #expect(track.volume != 0.0)
     #expect(track.pan != 0.0)
-}
-
-/// A raw Logic mixer fader range (0...233) is mapped through the mixer volume
-/// taper — the SAME contract the #107 write path and `logic://mixer` speak — so
-/// `logic://tracks` volume agrees with the mixer instead of reporting raw AX.
-@Test func testExtractTrackStateMapsRawFaderRangeThroughMixerTaper() {
-    let builder = FakeAXRuntimeBuilder()
-    let header = builder.element(1)
-    let volumeFader = builder.element(2)
-
-    builder.setChildren(header, [volumeFader])
-    builder.setAttribute(volumeFader, kAXRoleAttribute as String, kAXSliderRole as String)
-    builder.setAttribute(volumeFader, kAXDescriptionAttribute as String, "Volume")
-    builder.setAttribute(volumeFader, kAXValueAttribute as String, 70.0)
-    builder.setAttribute(volumeFader, kAXMinValueAttribute as String, 0.0)
-    builder.setAttribute(volumeFader, kAXMaxValueAttribute as String, 233.0)
-
-    let runtime = builder.makeAXRuntime()
-    let track = AXValueExtractors.extractTrackState(from: header, index: 0, runtime: runtime)
-
-    // 70/233 is a calibrated taper point that maps to the 0.4 contract value.
-    #expect(abs(track.volume - 0.4) < 1e-9)
 }
 
 /// When the header exposes no fader, pan slider, or automation control, each
@@ -93,7 +68,7 @@ import Testing
     let runtime = builder.makeAXRuntime()
     let track = AXValueExtractors.extractTrackState(from: header, index: 4, runtime: runtime)
 
-    #expect(track.volume == 0.0)
+    #expect(track.levelDB == nil)
     #expect(track.pan == 0.0)
     #expect(track.automationMode == .off)
     #expect(AXValueExtractors.extractTrackAutomationModeIfReadable(

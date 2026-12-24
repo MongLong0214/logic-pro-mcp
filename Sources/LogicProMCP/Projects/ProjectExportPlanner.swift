@@ -18,6 +18,11 @@ enum ProjectExportPlanner {
             throw ExportPlanError.invalid("collision_policy must be fail_if_exists or skip_existing")
         }
         let namingPolicy = try namingPolicy(from: params)
+        let settings: ProjectBounce.Settings
+        switch ProjectBounce.parseSettings(params) {
+        case .failure(let failure): throw ExportPlanError.invalid(failure.message)
+        case .success(let parsed): settings = parsed
+        }
         try validateStemRequest(
             projects: projects,
             artifactKinds: artifacts,
@@ -68,6 +73,7 @@ enum ProjectExportPlanner {
             outputRoot: outputRoot,
             collisionPolicy: collisionPolicy,
             namingPolicy: namingPolicy,
+            settings: settings,
             projectCount: resolvedProjectPlans.count,
             projects: resolvedProjectPlans,
             requiredConfirmations: requiredConfirmations(artifactKinds: artifacts),

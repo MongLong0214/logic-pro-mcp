@@ -324,19 +324,16 @@ ev.check("290/the-envelope-names-the-control-it-drove",
 
 # #685: the same write, asked whether it FINISHED. The loop used to abandon partway on a single
 # failed AX read and return success with the fader left short — measured 58% to 87% of the
-# requested travel, four runs of four. The counterexample is that state: a receipt that names the
-# distance it had to travel and a step count well under it.
+# requested travel, four runs of four. The counterexample is that state: a receipt of State A
+# whose control stands short of the target.
 ev.falsifiable(
     "685/the-write-reached-its-target",
-    lambda e: (isinstance(e, dict) and e.get("reached_target") is True
-               and isinstance(e.get("detents_to_target"), (int, float))
-               and isinstance(e.get("nudge_steps"), int)
-               and e["nudge_steps"] >= e["detents_to_target"] - 1),
+    lambda e: (isinstance(e, dict) and e.get("state") == "A"
+               and e.get("observed_raw") is not None and e["observed_raw"] == e.get("target_raw")),
     envelope,
-    {"reached_target": False, "detents_to_target": 7.76, "nudge_steps": 3},
-    "the fader reached the requested level, and the steps issued account for the distance",
-    mutation="restore `guard let next = extractSliderValue(...) else { break }`: one dropped read "
-             "ends the loop and the fader stops short")
+    {"state": "A", "target_raw": -45, "observed_raw": -26},
+    "the knob stands on the step nearest to the requested pan",
+    mutation="stop stepSlider after one move and still answer State A")
 
 after = ev.shot("290/after", settle_region=RAIL, window_title=arrange_title)
 ev.visual("290/the-pan-knob-moved-in-the-pixels",
@@ -353,14 +350,13 @@ ev.note("290/restore", {"envelope": restore if isinstance(restore, dict) else st
                         "final": final_pans})
 d.close()
 
-# One detent is ~10 raw units of 127, i.e. ~0.157 in contract units; the fader is not continuous,
-# so "back where it was" is the nearest representable level and not the exact float.
+# A pan value names one of Logic's 128 steps, so the same value comes back.
 back = (before_pans[0] is not None and final_pans and final_pans[0] is not None
-        and abs(final_pans[0] - before_pans[0]) <= 0.16)
+        and abs(final_pans[0] - before_pans[0]) <= 0.005)
 ev.restored("290/the-pan-is-back-where-it-started",
             back,
             f"track 0's pan was {before_pans[0]!r} at the start and is {final_pans[0] if final_pans else None!r} "
-            "now, within one AX detent")
+            "now")
 
 ev.stop_recording(rec)
 out = ev.write()

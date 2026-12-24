@@ -12,6 +12,7 @@ extension SetupDoctor {
         let runtime: Runtime
         let manualStoreHealth: ManualValidationStoreHealth
         let logicApps: [LogicAppInfo]
+        let logicTarget: String?
         let staticVersionForPath: (String) -> StaticVersionResult
     }
 
@@ -108,9 +109,9 @@ extension SetupDoctor {
         case .systemMacOSVersion:
             return macOSVersionCheck(runtime: context.runtime)
         case .logicInstallation:
-            return logicInstallationCheck(logicApps: context.logicApps)
+            return logicInstallationCheck(logicApps: context.logicApps, target: context.logicTarget)
         case .logicVersionSupport:
-            return logicVersionSupportCheck(logicApps: context.logicApps, checks: checks)
+            return logicVersionSupportCheck(logicApps: context.logicApps, checks: checks, target: context.logicTarget)
         case .logicApplicationState:
             return logicApplicationStateCheck(runtime: context.runtime)
         case .logicBlockingDialog:

@@ -70,7 +70,7 @@ struct ResourceProvider {
         Resource(
             name: AXLocalePolicy.controlBarMixerToggle.canonical,
             uri: "logic://mixer",
-            description: "All channel strips: volume, pan, plugins, sends",
+            description: "All channel strips: level in dB, pan, plugins, sends",
             mimeType: "application/json",
             annotations: annotations(priority: 0.8)
         ),
@@ -190,7 +190,7 @@ struct ResourceProvider {
         Resource.Template(
             uriTemplate: "logic://mixer/{strip}",
             name: "Channel Strip Detail",
-            description: "Single channel strip by index (volume, pan, plugin chain)",
+            description: "Single channel strip by index (level in dB, pan, plugin chain)",
             mimeType: "application/json"
         ),
         Resource.Template(

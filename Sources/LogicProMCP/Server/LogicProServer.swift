@@ -522,6 +522,8 @@ actor LogicProServer {
     private let cgEventChannel: CGEventChannel
     private let appleScriptChannel: AppleScriptChannel
     private let runtimeOverrides: LogicProServerRuntimeOverrides?
+    /// The poller's reader, also used by every tool and resource: one source for the front project.
+    private let projectFileReader: LogicProjectFileReader.Runtime
     /// #201: after the command deadline abandons a mutating op, the gate is
     /// reclaimable this many seconds later so one hung op cannot pin the whole
     /// write surface for the full stale-holder TTL. Single source of truth for
@@ -555,6 +557,8 @@ actor LogicProServer {
         let resourceNotifier = ResourceUpdateNotifier(registry: resourceSubscriptions)
 
         self.runtimeOverrides = runtimeOverrides
+        let projectFileReader = pollerRuntime.projectFileReader
+        self.projectFileReader = projectFileReader
         self.startupReadinessTimeout = startupReadinessTimeout
         self.server = server
         self.router = router
@@ -581,17 +585,6 @@ actor LogicProServer {
         // For production, we create a real CoreMIDI-backed transport in start()
         let mcuTransport = ProductionMCUTransport(portManager: portManager)
         let mcuAXReadback = MCUChannel.AXReadback(
-            readVolume: { track in
-                guard let fader = AXLogicProElements.findTrackHeaderVolumeFader(at: track) else { return nil }
-                return AXValueExtractors.extractLogicMixerFaderValue(fader)
-            },
-            readPan: { track in
-                // The public pan contract (what mixer.set_pan is asked for and what the
-                // qualification re-reads), not the centred -64...63 split, which reads +1 as 1/63.
-                guard let pan = AXLogicProElements.findTrackHeaderPanControl(at: track),
-                      let range = AXValueExtractors.extractSliderRange(pan) else { return nil }
-                return AXValueExtractors.headerPanContract(pan, range: range)
-            },
             readAutomationMode: { track in
                 guard let header = AXLogicProElements.findTrackHeader(at: track) else { return nil }
                 return AXValueExtractors.extractTrackAutomationModeIfReadable(
@@ -628,8 +621,7 @@ actor LogicProServer {
             },
             reconcileModal: AccessibilityChannel.automationModalReconciler(),
             // #1906 WP1: the header name the MCU LCD cell of the strip is compared with.
-            readTrackName: { track in AXLogicProElements.trackName(at: track) },
-            readStripFaders: { AXLogicProElements.stripFaders() }
+            readTrackName: { track in AXLogicProElements.trackName(at: track) }
         )
         // #1906 WP1: goto_position's MMC locates go out on the CoreMIDI output, where Logic listens
         // for MMC; the MCU port is its control-surface input.
@@ -644,7 +636,8 @@ actor LogicProServer {
         self.keyCommandsChannel = MIDIKeyCommandsChannel(
             transport: keyCmdTransport,
             approvalStore: manualValidationStore,
-            history: .standard
+            history: .standard,
+            logicPID: { LogicProTarget.runningApplication()?.processIdentifier }
         )
 
         let scripterTransport = ProductionKeyCmdTransport(portManager: portManager, portName: "LogicProMCP-Scripter-Internal")
@@ -688,7 +681,8 @@ actor LogicProServer {
                             uri: uri,
                             cache: cache,
                             router: router,
-                            targetRegistry: targetRegistry
+                            targetRegistry: targetRegistry,
+                            fileReader: projectFileReader
                         )
                     },
                     stopBeforeEachRead: stopBeforeNextRead
@@ -740,6 +734,7 @@ actor LogicProServer {
         let mutationGate = self.mutationGate
         let targetRegistry = self.targetRegistry
         let sagaJournal = self.sagaJournal
+        let projectFileReader = self.projectFileReader
         let handlerDependencies = HandlerDependencies(
             router: router,
             cache: cache,
@@ -748,7 +743,8 @@ actor LogicProServer {
             dialogPresent: dialogPresent,
             supportBundleExporter: supportBundleExporter,
             sagaJournal: sagaJournal,
-            mutationGate: mutationGate
+            mutationGate: mutationGate,
+            projectFileReader: projectFileReader
         )
 
         return LogicProServerHandlers(
@@ -963,6 +959,7 @@ actor LogicProServer {
                         cache: cache,
                         router: router,
                         targetRegistry: targetRegistry,
+                        fileReader: projectFileReader,
                         populateColdTracks: { [poller] in
                             // #1565: wake the guarded background loop and wait for its track
                             // commit; never an unguarded cycle, never one left queued.
@@ -1293,7 +1290,7 @@ actor LogicProServer {
         // exposure would retire, so it waits for Logic the same way.
         let ownedObservationRead = freshPopulationRead
             || selectedRegionEventRead
-            || (tool == "logic_project" && command == "organize_plan")
+            || (tool == "logic_project" && command == "organize_plan" && commandParams["path"] == nil)
             || (tool == "logic_mixer" && ["get_output_verified", "get_input_bus_verified",
                 "get_send_destination_verified", "get_send_bypass_verified"].contains(command))
         // #1692: a held note or chord is cancelled with its request, so its cleanup sends the
@@ -2138,6 +2135,7 @@ actor LogicProServer {
 
     func publishResourceChangesForTesting(_ cacheKeys: [ResourceCacheKey]) async {
         let targetRegistry = self.targetRegistry
+        let projectFileReader = self.projectFileReader
         await resourceNotifier.publishChangedResources(
             cacheKeys: cacheKeys,
             cache: cache,
@@ -2147,7 +2145,8 @@ actor LogicProServer {
                     uri: uri,
                     cache: cache,
                     router: router,
-                    targetRegistry: targetRegistry
+                    targetRegistry: targetRegistry,
+                    fileReader: projectFileReader
                 )
             }
         ) { uri in

@@ -118,11 +118,11 @@ extension AXLogicProElements {
         if let toolbar = AXHelpers.findChild(of: window, role: kAXToolbarRole, runtime: runtime.ax) {
             return toolbar
         }
-        if let toolbar = AXHelpers.findDescendant(of: window, role: kAXToolbarRole, maxDepth: 6, runtime: runtime.ax),
+        if let toolbar = AXHelpers.findDescendant(of: window, role: kAXToolbarRole, maxDepth: 6, outsideContentTables: true, runtime: runtime.ax),
            looksLikeTransportContainer(toolbar, runtime: runtime.ax) {
             return toolbar
         }
-        if let group = AXHelpers.findDescendant(of: window, role: kAXGroupRole, identifier: "Transport", runtime: runtime.ax) {
+        if let group = AXHelpers.findDescendant(of: window, role: kAXGroupRole, identifier: "Transport", outsideContentTables: true, runtime: runtime.ax) {
             return group
         }
 
@@ -160,7 +160,7 @@ extension AXLogicProElements {
             return identified
         }
 
-        let groups = AXHelpers.findAllDescendants(of: window, role: kAXGroupRole, maxDepth: 6, runtime: runtime.ax)
+        let groups = AXHelpers.findAllDescendants(of: window, role: kAXGroupRole, maxDepth: 6, outsideContentTables: true, runtime: runtime.ax)
         let survivors = transportContainerCandidates(among: groups, runtime: runtime)
         if let candidate = survivors.first {
             // Reached only when `getControlBar` could NOT identify one, so more than one survivor
@@ -344,25 +344,6 @@ extension AXLogicProElements {
         // order — the same last resort `getControlBar` takes before giving up.
         let named = labelled(survivors)
         return named.count == 1 ? named : []
-    }
-
-    /// Find a specific transport button by its title or description.
-    static func findTransportButton(named name: String, runtime: Runtime = .production) -> AXUIElement? {
-        guard let transport = getTransportBar(runtime: runtime) else { return nil }
-        // Try by title first
-        if let button = AXHelpers.findDescendant(
-            of: transport, role: kAXButtonRole, title: name, runtime: runtime.ax
-        ) {
-            return button
-        }
-        // Try by description (some buttons use AXDescription instead of AXTitle)
-        let buttons = AXHelpers.findAllDescendants(of: transport, role: kAXButtonRole, maxDepth: 4, runtime: runtime.ax)
-        for button in buttons {
-            if AXHelpers.getDescription(button, runtime: runtime.ax) == name {
-                return button
-            }
-        }
-        return nil
     }
 
     /// Locate Logic Pro's control bar (컨트롤 막대 / Control Bar) — the AXGroup/AXToolbar
@@ -588,9 +569,9 @@ extension AXLogicProElements {
             // Preserve the existing scalar discovery contract for runtimes
             // without batching; do not expand unrelated readers' failure scope.
             let candidates = AXHelpers.findAllDescendants(
-                of: window, role: kAXGroupRole, maxDepth: 8, runtime: runtime)
+                of: window, role: kAXGroupRole, maxDepth: 8, outsideContentTables: true, runtime: runtime)
                 + AXHelpers.findAllDescendants(
-                    of: window, role: kAXToolbarRole, maxDepth: 8, runtime: runtime)
+                    of: window, role: kAXToolbarRole, maxDepth: 8, outsideContentTables: true, runtime: runtime)
             labelled = candidates.filter { group in
                     AXLocalePolicy.controlBarGroupLabel.matches(
                         AXHelpers.getDescription(group, runtime: runtime) ?? "", mode: .exactStrict)
@@ -904,7 +885,7 @@ extension AXLogicProElements {
             return ReadbackPoll.until(bound: 600_000, confirm: false) { on(element) == desired }
         }
         func tabs() -> [AXUIElement] {
-            AXHelpers.findAllDescendants(of: window, role: kAXRadioButtonRole as String, maxDepth: 5, runtime: runtime.ax)
+            AXHelpers.findAllDescendants(of: window, role: kAXRadioButtonRole as String, maxDepth: 5, outsideContentTables: true, runtime: runtime.ax)
                 .first { AXLocalePolicy.elementMatches($0, AXLocalePolicy.eventListTab, runtime: runtime.ax) }
                 .flatMap { AXHelpers.getAttribute($0, kAXParentAttribute, runtime: runtime.ax) as AXUIElement? }
                 .map { AXHelpers.getChildren($0, runtime: runtime.ax) } ?? []
@@ -992,12 +973,14 @@ extension AXLogicProElements {
     /// `readControlBarCheckboxValue` — all of it in `getControlBar`'s
     /// `AXHelpers.collectDescendants`, none of it in the dialog the operation exists to drive.
     /// The route was diagnosed as a German locale failure twice before the stack said otherwise.
+    /// Not the open Customize popover: it hangs in the bar's own tree with a check box of the same
+    /// name for every control, and pressing that one hides or shows the control (Logic 13.0, 2026-12-23).
     static func controlBarCheckboxes(
         in controlBar: AXUIElement,
         runtime: Runtime = .production
     ) -> [AXUIElement] {
         AXHelpers.findAllDescendants(
-            of: controlBar, role: kAXCheckBoxRole, maxDepth: 4, runtime: runtime.ax
+            of: controlBar, role: kAXCheckBoxRole, maxDepth: 4, runtime: runtime.ax, notEntering: "AXPopover"
         )
     }
 
@@ -1058,6 +1041,19 @@ extension AXLogicProElements {
             matching: AXLocalePolicy.barSliderLabel,
             runtime: runtime
         )
+    }
+
+    /// The sliders of the control bar's position display, bar first: bar and beat, and division and tick when the
+    /// display shows them. Empty when the display shows no bars.
+    static func playheadPositionSliders(runtime: Runtime = .production) -> [AXUIElement] {
+        guard let controlBar = getControlBar(runtime: runtime),
+              let display = AXHelpers.findAllDescendants(of: controlBar, role: kAXGroupRole, maxDepth: 8, runtime: runtime.ax).first(where: {
+                  AXLocalePolicy.playheadPositionGroupLabel.matches(AXHelpers.getDescription($0, runtime: runtime.ax), mode: .exactStrict)
+              }) else { return [] }
+        let sliders = AXHelpers.findAllDescendants(of: display, role: kAXSliderRole, maxDepth: 8, runtime: runtime.ax)
+        guard let bar = sliders.first,
+              AXLocalePolicy.barSliderLabel.matches(AXHelpers.getDescription(bar, runtime: runtime.ax), mode: .exactStrict) else { return [] }
+        return sliders
     }
 
     /// Locate a component slider below the named Playhead Position group. Logic

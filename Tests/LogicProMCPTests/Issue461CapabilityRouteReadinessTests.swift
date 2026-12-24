@@ -215,9 +215,8 @@ struct Issue461CapabilityRouteReadinessTests {
     /// into a request for a person.
     @Test("an unavailable prerequisite terminates without requesting human setup")
     func unavailablePrerequisiteIsItsOwnStatus() {
-        // capture_recording routes only through Key Commands and CGEvent, so
-        // holding the keycmd staging check plus removing post-event access
-        // leaves nothing executable and nothing broken.
+        // capture_recording routes only through Key Commands, so holding the keycmd
+        // staging check leaves nothing executable and nothing broken.
         let plan = OperationCapabilityRegistry.plan(
             operation: "transport.capture_recording",
             health: snapshot(postEvent: false, keycmdStaged: nil)
@@ -231,10 +230,9 @@ struct Issue461CapabilityRouteReadinessTests {
     /// the Honest Contract line: CGEvent actuates without reading back.
     @Test("a send-only-only route is degraded, never verified-ready")
     func sendOnlyRouteIsNotVerified() {
-        // transport.stop routes CGEvent -> AX -> MCU -> CoreMIDI -> AppleScript.
-        // Removing both readback-capable channels leaves only send-only paths.
+        // track.create_audio routes Accessibility -> CGEvent. Without Accessibility only the send-only key is left.
         let plan = OperationCapabilityRegistry.plan(
-            operation: "transport.stop",
+            operation: "track.create_audio",
             health: snapshot(accessibility: false, automation: false)
         )
         #expect(plan.executableChannels.contains(.cgEvent))

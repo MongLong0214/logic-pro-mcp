@@ -9,6 +9,8 @@ struct ProjectExportPlan: Codable, Sendable, Equatable {
     let outputRoot: String
     let collisionPolicy: String
     let namingPolicy: String
+    /// The bounce settings the caller named; the others stay as Logic has them.
+    let settings: ProjectBounce.Settings
     let projectCount: Int
     let projects: [ProjectExportPlanProject]
     let requiredConfirmations: [ProjectExportConfirmation]
@@ -27,6 +29,7 @@ struct ProjectExportPlan: Codable, Sendable, Equatable {
         case outputRoot = "output_root"
         case collisionPolicy = "collision_policy"
         case namingPolicy = "naming_policy"
+        case settings
         case projectCount = "project_count"
         case projects
         case requiredConfirmations = "required_confirmations"

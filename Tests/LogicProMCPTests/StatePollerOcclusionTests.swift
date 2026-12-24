@@ -139,7 +139,7 @@ private func seedCache(_ cache: StateCache) async {
     {"name":"Live Session","sampleRate":48000,"bitDepth":24,"tempo":120,"timeSignature":"4/4","trackCount":4,"filePath":null,"lastUpdated":"2026-04-30T00:00:00Z"}
     """
     let recoveredTracksPayload = """
-    [{"id":0,"name":"Vox","type":"audio","isMuted":false,"isSoloed":false,"isArmed":false,"isSelected":false,"volume":0.8,"pan":0.0,"automationMode":"off","color":null}]
+    [{"id":0,"name":"Vox","type":"audio","isMuted":false,"isSoloed":false,"isArmed":false,"isSelected":false,"level_db":"-8.0","pan":0.0,"automationMode":"off","color":null}]
     """
     let recoveredChannel = AccessibilityChannel(runtime: .init(
         isTrusted: { true },

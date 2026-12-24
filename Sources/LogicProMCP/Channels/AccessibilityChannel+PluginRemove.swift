@@ -136,8 +136,9 @@ extension AccessibilityChannel {
             return refuse(.unsupportedState, "a plug-in menu is already open, so the menu this call "
                 + "opens could not be told apart from it")
         }
-        let stripName = AXHelpers.getDescription(strip, runtime: runtime.ax)
-        let stripNames = enumeration.strips.map { AXHelpers.getDescription($0, runtime: runtime.ax) }
+        let population = PluginDrawing.read(mixer, runtime: runtime)
+        let stripName = AXPluginInstanceIdentity.nameForComparison(strip, runtime: runtime.ax)
+        let stripNames = enumeration.strips.map { AXPluginInstanceIdentity.nameForComparison($0, runtime: runtime.ax) }
         // Measured live (Logic 13.0, ko): AXShowMenu on this control reports failure while the menu
         // it opened stays on screen, so its return value cannot say whether a menu is open. The
         // menu itself is looked for, and anything left open is cleaned up on refusal.
@@ -164,12 +165,27 @@ extension AccessibilityChannel {
         } while Date() < deadline
         // The readback is by ordinal; it speaks for the target only while the Mixer strip list reads
         // as it did at the press (review 1618-TARGET).
-        if outcome == .removed,
-           !stripStillTheTarget(position: position, name: stripName, names: stripNames, runtime: runtime) {
+        func removalIsBound() -> Bool {
+            guard let live = AXLogicProElements.getMixerArea(runtime: runtime), CFEqual(live, mixer),
+                  stripStillTheTarget(position: position, name: stripName, names: stripNames, runtime: runtime)
+            else { return false }
+            guard let population else {
+                return AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax)?
+                    .strips.elementsEqual(enumeration.strips, by: { CFEqual($0, $1) }) == true
+            }
+            guard population.drawing.elements.elementsEqual(enumeration.strips, by: { CFEqual($0, $1) }),
+                  population.chains[position][slotIndex]?.name == observedName,
+                  let next = population.after(position: position, slot: slotIndex, removing: true, runtime: runtime),
+                  let rows = verifiedInsertSlots(in: next.drawing.elements[position], runtime: runtime.ax)
+            else { return false }
+            return rows.map(InsertSlotSnapshot.init) == after
+        }
+        if outcome == .removed, !removalIsBound() {
             outcome = .unreadable
             base["chain_change_reason"] = "target_not_stable"
         }
         var extras = base
+        extras["write_attempted"] = true
         extras["removed_plugin_name"] = observedName
         extras["verify_source"] = "ax_plugin_slot"
         extras["slots_after"] = after.map { $0.map { $0.name.map { $0 as Any } ?? NSNull() } } ?? NSNull()
@@ -178,6 +194,7 @@ extension AccessibilityChannel {
         if outcome == .unchanged {
             extras.merge(pluginPopupMenuStateFields(livePluginPopupMenuCleaner(runtime))) { _, new in new }
         }
+        if outcome != .removed { extras["safe_to_retry"] = false }
         switch outcome {
         case .removed:
             // The inverse is insert_plugin of the same stock effect into the same slot. A plug-in

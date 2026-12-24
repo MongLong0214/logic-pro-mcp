@@ -79,10 +79,15 @@ struct OperationRegistryCoverageTests {
             .mixerSetSendBypassVerified,
             .mixerSetSendLevelVerified,
             .mixerSetSendModeVerified,
+            .mixerEnsureAuxBusVerified,
+            .mixerGetSideChainVerified,
+            .mixerSetSideChainVerified,
             .pluginsSetParamVerified,
             .pluginsSetEQBandVerified,
             .pluginsInsertVerified,
             .pluginsSetBypassVerified,
+            .pluginsApplyParametersVerified,
+            .pluginsUndoParametersVerified,
             .tracksSelect,
             .tracksDelete,
             .tracksDuplicate,
@@ -100,13 +105,13 @@ struct OperationRegistryCoverageTests {
 
         // Exact target membership below covers additions without a redundant global count.
         #expect(targetBearingIDs == expectedTargetBearingIDs)
-        #expect(targetless.count == 86)   // #971 internally binds a retained project approval; #1692 adds the two continuous winds; #1687 adds one; #1618 remove_plugin
+        #expect(targetless.count == 88)   // #971 internally binds a retained project approval; #1692 adds the two continuous winds; #1687 adds one; #1618 remove_plugin; #1588 create_region; #967 remove_aux_bus_verified, which takes a receipt
         #expect(targetBearingIDs.count + targetless.count == mutating.count)
         #expect(readOnly.count + mutating.count == OperationRegistry.specs.count)
         #expect(readOnly.contains { $0.id == .pluginsGetParamVerified })
         #expect(readOnly.allSatisfy {
             [.pluginsGetHostParameterManifest, .pluginsGetParamVerified,
-             .pluginsGetChannelEQStateVerified, .pluginsPlanParameterChanges,
+             .pluginsGetChannelEQStateVerified, .pluginsPlanParameterChanges, .pluginsGetParametersVerified,
              .mixerGetOutputVerified, .mixerGetInputBusVerified,
              .mixerGetSendDestinationVerified, .mixerGetSendBypassVerified].contains($0.id)
                 ? $0.target == .acceptsStableTarget : $0.target == .none

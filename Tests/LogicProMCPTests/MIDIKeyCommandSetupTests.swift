@@ -152,7 +152,7 @@ func midiSetupRejectsRegionMappingBeforeInspection(mode: MIDIKeyCommandSetup.Mod
 }
 
 @Test func midiSetupServerRefusesConsentBeforeStrictParameterValidation() async throws {
-    let server = LogicProServer()
+    let server = LogicProServer(pollerRuntime: .fastTest)
     let handlers = await server.makeHandlers()
     let result = await handlers.callTool(.init(
         name: "logic_system",
@@ -206,7 +206,7 @@ func midiSetupRejectsRegionMappingBeforeInspection(mode: MIDIKeyCommandSetup.Mod
             #expect(mode == .check)
             return .checked([
                 .init(operation: "transport.toggle_metronome", inspection: .matchingLabelUnverifiedSource),
-                .init(operation: "transport.toggle_cycle", inspection: .conflicting),
+                .init(operation: "edit.bounce_in_place", inspection: .conflicting),
                 .init(operation: "edit.undo", inspection: .missing),
             ])
         }
@@ -227,7 +227,8 @@ func midiSetupRejectsRegionMappingBeforeInspection(mode: MIDIKeyCommandSetup.Mod
     #expect(cleanupConfirmed)
     #expect(body["bound_operations"] as? [String] == [])
     #expect(body["catalog_count"] as? Int == 3)
-    #expect(body["conflicting_operations"] as? [String] == ["transport.toggle_cycle"])
+    #expect(body["inspection_only_operations"] as? [String] == ["edit.bounce_in_place", "edit.undo"])
+    #expect(body["conflicting_operations"] as? [String] == ["edit.bounce_in_place"])
     #expect(body["missing_operations"] as? [String] == ["edit.undo"])
     #expect((body["inspections"] as? [String: String])?["edit.undo"] == "missing")
     #expect(body["source_unverified_operations"] as? [String] == ["transport.toggle_metronome"])
@@ -703,6 +704,8 @@ func midiSetupApplyFunctionalReadback(check: SystemDispatcher.MetronomeFunctiona
         #expect(body["bound_operations"] as? [String] == ["transport.toggle_metronome"])
         let flag12 = try #require(body["metronome_restored"] as? Bool)
         #expect(flag12)
+    case .uncertain:
+        Issue.record("unexpected verification outcome")
     case .notFlipped:
         #expect(body["error"] as? String == "readback_mismatch")
         let flag13 = try #require(body["binding_learned"] as? Bool)
@@ -739,6 +742,110 @@ func midiSetupApplyFunctionalReadback(check: SystemDispatcher.MetronomeFunctiona
 }
 
 @Test func midiSetupProductionReadbackWithoutChannelsIsUnavailable() async {
-    #expect(await SystemDispatcher.productionMetronomeCheck(ChannelRouter(), settle: {})
+    #expect(await SystemDispatcher.productionMetronomeCheck(ChannelRouter(), learnedOn: nil, pid: nil, settle: {})
         == .unavailable("accessibility_unavailable"))
+}
+
+private actor MetronomeReadback: Channel {
+    nonisolated let id = ChannelID.accessibility
+    private var readings = [false, true, false]
+    func start() async throws {}
+    func stop() async {}
+    func healthCheck() async -> ChannelHealth { .healthy(detail: "fixture") }
+    func execute(operation: String, params: [String: String]) async -> ChannelResult {
+        guard operation == "transport.get_state", !readings.isEmpty else { return .error("unexpected read") }
+        return .success("{\"isMetronomeEnabled\":\(readings.removeFirst())}")
+    }
+}
+
+// Exercise the public apply path with only the Learn window and hardware replaced.
+@Test(arguments: [0, 2, 3, 4, 5])
+func midiSetupRecordsOnlyAfterBothCompletePressesAndRestoration(failure: Int) async throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let history = MIDIKeyCommandBindingHistory(url: url) {
+        .init(bundleID: "fixture", logicVersion: "13", presetSHA256: "preset")
+    }
+    let router = ChannelRouter()
+    let transport = MockKeyCmdTransport()
+    await transport.setFailOnSendAttempts([failure])
+    let channel = MIDIKeyCommandsChannel(transport: transport, history: history, logicPID: { 123 })
+    await router.register(channel)
+    await router.register(MetronomeReadback())
+    _ = await router.startAll(deferMIDIGroup: false)
+    let operation = "transport.toggle_metronome"
+    let result = await OperationTraceContext.$current.withValue(OperationTraceContext(mutationGateAcquired: true)) {
+        await SystemDispatcher.handle(
+            command: "setup_midi_key_commands", params: ["consent": .string("true"), "mode": .string("apply")],
+            router: router, cache: StateCache(),
+            midiKeyCommandApply: { _, entry in await MIDILearnFixture(.none).run(entry, channel: channel) }
+        )
+    }
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    #expect(body["state"] as? String == (failure == 0 ? "A" : "C"))
+    let ready = await channel.isReady(operation: operation)
+    if failure == 0 { #expect(ready) } else { #expect(!ready) }
+    #expect(!(await channel.isReady(operation: "edit.bounce_in_place")))
+    let expected: Set<String> = failure == 0 ? [operation] : []
+    #expect(history.operations == expected)
+    if failure == 0 {
+        let routed = await router.route(operation: operation)
+        #expect(routed.isSuccess)
+        let press: [[UInt8]] = [[0xBF, 98, 127], [0xBF, 98, 0]]
+        let expectedBytes = [press[0]] + press + press + press
+        #expect(await transport.sentBytes == expectedBytes)
+        _ = await SystemDispatcher.handle(
+            command: "setup_midi_key_commands", params: ["consent": .string("true"), "mode": .string("check")],
+            router: router, cache: StateCache(),
+            midiKeyCommandSetup: { _, _ in .checked([.init(operation: operation, inspection: .missing)]) }
+        )
+        #expect(!(await channel.isReady(operation: operation)))
+        #expect(await transport.sentBytes == expectedBytes)
+    } else {
+        let safeToRetry = try #require(body["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
+        #expect(await transport.sendAttempts == failure)
+    }
+}
+
+@Test func midiSetupDoesNotVerifyOnAReplacementPort() async throws {
+    let router = ChannelRouter()
+    let original = MockKeyCmdTransport()
+    let replacement = MockKeyCmdTransport()
+    let first = MIDIKeyCommandsChannel(transport: original)
+    let second = MIDIKeyCommandsChannel(transport: replacement)
+    await router.register(first)
+    await router.register(MetronomeReadback())
+    _ = await router.startAll(deferMIDIGroup: false)
+    try await second.start()
+    let result = await OperationTraceContext.$current.withValue(OperationTraceContext(mutationGateAcquired: true)) {
+        await SystemDispatcher.handle(
+            command: "setup_midi_key_commands", params: ["consent": .string("true"), "mode": .string("apply")],
+            router: router, cache: StateCache(),
+            midiKeyCommandApply: { router, entry in
+                let learned = await MIDILearnFixture().run(entry, channel: first)
+                await router.register(second)
+                return learned
+            }
+        )
+    }
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    #expect(body["state"] as? String == "B")
+    #expect(await original.sentBytes == [[0xBF, 98, 127]])
+    #expect(await replacement.sentBytes.isEmpty)
+    #expect(!(await second.isReady(operation: "transport.toggle_metronome")))
+}
+
+@Test func midiSetupReadinessExpiresWhenLogicRestarts() async throws {
+    let pid = MutableBox<pid_t>(123)
+    let channel = MIDIKeyCommandsChannel(transport: MockKeyCmdTransport(), logicPID: { pid.value })
+    try await channel.start()
+    let operation = "transport.toggle_metronome"
+    #expect(await channel.recordVerifiedBinding(operation: operation, pid: 123))
+    #expect(await channel.isReady(operation: operation))
+    pid.value = 456
+    #expect(!(await channel.isReady(operation: operation)))
+    #expect(!(await channel.recordVerifiedBinding(operation: operation, pid: 123)))
+    pid.value = 123
+    #expect(!(await channel.isReady(operation: operation)))
 }

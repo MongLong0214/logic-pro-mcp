@@ -42,7 +42,8 @@ private func sharedObject(_ result: ChannelResult) -> [String: Any]? {
     // With no channels registered the router returns channels_exhausted — which
     // proves the op IS in the table (it got past the routingTable lookup).
     let router = ChannelRouter()
-    for operation in ["plugin.get_inventory", "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.insert_verified"] {
+    for operation in ["plugin.get_inventory", "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.insert_verified",
+                      "plugin.get_parameters_verified", "plugin.apply_parameters_verified", "plugin.undo_parameters_verified"] {
         let result = await router.route(operation: operation, params: ["track": "0"])
         let msg = result.message
         #expect(!msg.contains("Unknown operation"), "\(operation): Plane 2 — not in routing table")
@@ -58,6 +59,9 @@ private func sharedObject(_ result: ChannelResult) -> [String: Any]? {
     }
     // #1906: the only rung allowed before Accessibility is the OSC surface, which verifies from
     // Logic's echo; no send-only channel may precede or follow it.
+    for operation in ["plugin.get_parameters_verified", "plugin.apply_parameters_verified", "plugin.undo_parameters_verified"] {
+        #expect(ChannelRouter.routingTable[operation] == [.osc], "\(operation)")
+    }
     for operation in ["plugin.get_inventory", "plugin.set_param_verified", "plugin.set_eq_band_verified",
                       "plugin.set_bypass_verified"] {
         #expect(ChannelRouter.routingTable[operation] == [.osc, .accessibility], "\(operation)")

@@ -308,7 +308,7 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     conn.registeredAsDevice = true
     await cache.updateMCUConnection(conn)
     var strip = ChannelStripState(trackIndex: 0)
-    strip.volume = 0.75
+    strip.levelDB = "-6.0"
     await cache.updateChannelStrips([strip])
     let router = ChannelRouter()
 
@@ -316,14 +316,17 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     let json = try! sharedParseJSON(resourceText(result)) as! [String: Any]
     #expect((json["mcu_connected"] as? Bool)!)
     #expect((json["registered"] as? Bool)!)
-    #expect((json["strips"] as? [[String: Any]])?.count == 1)
+    let strips = json["strips"] as? [[String: Any]]
+    #expect(strips?.count == 1)
+    #expect(strips?.first?["level_db"] as? String == "-6.0")
+    #expect(strips?.first?["volume"] == nil)
 }
 
 @Test func testTrackResourceReturnsRequestedIndex() async {
     let cache = StateCache()
     await cache.updateTracks([
         TrackState(id: 0, name: "Kick", type: .audio),
-        TrackState(id: 1, name: "Bass", type: .softwareInstrument),
+        TrackState(id: 1, name: "Bass", type: .softwareInstrument, levelDB: "-∞"),
     ])
     let router = ChannelRouter()
 
@@ -332,6 +335,8 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     #expect(json["id"] as? Int == 1)
     #expect(json["name"] as? String == "Bass")
     #expect(json["type"] as? String == "software_instrument")
+    #expect(json["level_db"] as? String == "-∞")
+    #expect(json["volume"] == nil)
 }
 
 @Test func testTrackResourceRejectsMissingIndex() async throws {
@@ -506,7 +511,7 @@ func testHealthResponseOmitsRemovedExternalClickDependencySection() async throws
     #expect(envelope["source"] != nil)
 }
 
-@Test func testMIDIPortsResourcePassesThroughRouterListing() async {
+@Test func testMIDIPortsResourcePassesThroughRouterListing() async throws {
     let cache = StateCache()
     let router = ChannelRouter()
     let coreMIDI = MockChannel(id: .coreMIDI)
@@ -517,7 +522,7 @@ func testHealthResponseOmitsRemovedExternalClickDependencySection() async throws
     let json = try! sharedParseJSON(resourceText(result)) as! [String: Any]
     #expect(json["message"] as? String == "Mock: midi.list_ports")
     let ops = await coreMIDI.executedOps
-    #expect(ops.count == 1)
+    try #require(ops.count == 1)
     #expect(ops[0].0 == "midi.list_ports")
 }
 

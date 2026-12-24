@@ -1,6 +1,10 @@
 """Estimate the conducting pulse from the mix. Note timing always stays in source seconds."""
+from __future__ import annotations
+
 from bisect import bisect_right
 from dataclasses import dataclass
+from functools import cached_property
+from itertools import accumulate
 
 import numpy as np
 from scipy.fft import irfft, rfft
@@ -14,43 +18,69 @@ HOPS = 200
 INPUT_RATE = 12000
 
 
+def quarters(meter):
+    """Quarter notes in one bar of [numerator, denominator]."""
+    over, under = meter
+    return over * 4 // under if over * 4 % under == 0 else over * 4 / under
+
+
 @dataclass(frozen=True)
 class Clock:
+    """One tempo (microseconds per quarter) per bar. meter: quarters in every bar, or (numerator, denominator) of each
+    bar; a pickup is a short first bar."""
     tempi: tuple
     starts: tuple
-    meter: int = 4
+    meter: int | tuple = 4
 
     @classmethod
     def make(cls, tempi, meter=4):
-        require(tempi and meter in (3, 4) and all(type(t) is int and 200000 <= t <= 2000000
-                                                   for t in tempi), "invalid_tempo")
+        require(tempi and all(type(t) is int and 200000 <= t <= 2000000 for t in tempi), "invalid_tempo")
+        if type(meter) is not int:
+            meter = tuple(tuple(m) for m in meter)
+            require(len(meter) == len(tempi) and all(
+                len(m) == 2 and all(type(v) is int for v in m) and 1 <= m[0] <= 16 and m[1] in (2, 4, 8) for m in meter),
+                "invalid_meter")
+            if set(meter) in ({(3, 4)}, {(4, 4)}):
+                meter = meter[0][0]
+        require(type(meter) is tuple or meter in (3, 4), "invalid_meter")
+        widths = [meter] * len(tempi) if type(meter) is int else map(quarters, meter)
         times = [0.]
-        for us in tempi:
-            times.append(times[-1] + us * meter * .000001)
+        for us, width in zip(tempi, widths):
+            times.append(times[-1] + us * width * .000001)
         return cls(tuple(tempi), tuple(times), meter)
+
+    @cached_property
+    def meters(self):
+        """(numerator, denominator) of each bar."""
+        return ((self.meter, 4),) * len(self.tempi) if type(self.meter) is int else self.meter
+
+    @cached_property
+    def bars(self):
+        """First tick of each bar, and the end."""
+        return tuple(accumulate((int(quarters(m) * PPQ) for m in self.meters), initial=0))
 
     @property
     def bpm(self):
-        return 60. * len(self.tempi) * self.meter / self.starts[-1]
-
-    @property
-    def bar(self):
-        return self.meter * PPQ
+        """Mean tempo in quarter notes per minute."""
+        return 60. * self.end / PPQ / self.starts[-1]
 
     @property
     def end(self):
-        return self.bar * len(self.tempi)
+        return self.bars[-1]
+
+    def bar_at(self, tick):
+        return min(bisect_right(self.bars, tick), len(self.tempi)) - 1
 
     def tick(self, seconds):
         require(0 <= seconds <= self.starts[-1] + 1e-6, "outside_recording")
         i = min(len(self.tempi) - 1, bisect_right(self.starts, seconds) - 1)
         frac = (seconds - self.starts[i]) * PPQ * 1e6 / self.tempi[i]
-        return i * self.bar + 2 * round(frac / 2)
+        return self.bars[i] + 2 * round(frac / 2)
 
     def seconds(self, tick):
         require(0 <= tick <= self.end, "outside_recording")
-        i = min(tick // self.bar, len(self.tempi) - 1)
-        return self.starts[i] + ((tick - i * self.bar) / PPQ) * self.tempi[i] * .000001
+        i = self.bar_at(tick)
+        return self.starts[i] + ((tick - self.bars[i]) / PPQ) * self.tempi[i] * .000001
 
 
 def novelty(x):

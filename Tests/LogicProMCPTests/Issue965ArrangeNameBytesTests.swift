@@ -29,6 +29,7 @@ struct Issue965ArrangeNameBytesTests {
         builder.setAttribute(slider, kAXMinValueAttribute as String, 0)
         builder.setAttribute(slider, kAXMaxValueAttribute as String, 233)
         builder.setAttribute(slider, kAXValueAttribute as String, 173)
+        builder.setAttribute(slider, kAXValueDescriptionAttribute as String, "0.0dB")
         builder.setChildren(slider, [])
         builder.setChildren(header, [field, slider])
         builder.setAttribute(app, kAXFocusedUIElementAttribute as String, workspace)
@@ -46,7 +47,7 @@ struct Issue965ArrangeNameBytesTests {
             stoppingWhen: { false }).states)
         #expect(states.count == 1)
         #expect(states[0].name == "Original")
-        #expect(states[0].volume > 0, "Description-backed scalar evidence must remain available")
+        #expect(states[0].levelDB != nil, "Description-backed scalar evidence must remain available")
         if readingTypeHelp {
             #expect(!reads.values.isEmpty, "The ordinary track reader retains its existing Help behavior")
         } else {

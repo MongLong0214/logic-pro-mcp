@@ -14,5 +14,4 @@ docs/locale/census-areas.json linguist-generated=true
 docs/canon/index/** linguist-generated=true
 docs/canon/ledger/** linguist-generated=true
 docs/canon/MANIFEST.json linguist-generated=true
-Scripts/logic_ui_labels.py linguist-generated=true
 Sources/LogicProMCP/Accessibility/AXLocaleValues.swift linguist-generated=true
