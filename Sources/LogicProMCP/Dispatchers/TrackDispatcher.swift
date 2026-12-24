@@ -852,8 +852,10 @@ struct TrackDispatcher: OperationTraceDispatching {
                 var unverifiedDisarm: [Int] = []
                 var failedDisarm: [Int] = []
                 func setArm(_ target: Int, enabled: Bool) async -> ChannelResult {
-                    await router.route(operation: "track.set_arm",
-                        params: ["index": String(target), "enabled": String(enabled)])
+                    await ControlSelection.$armSweep.withValue(true) {
+                        await router.route(operation: "track.set_arm",
+                            params: ["index": String(target), "enabled": String(enabled)])
+                    }
                 }
                 for t in tracks where t.id != index && t.isArmed != false {
                     // #1040: an arm the header read could not read may be on. It is not sent a

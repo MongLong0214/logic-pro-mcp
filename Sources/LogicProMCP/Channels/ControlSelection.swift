@@ -33,7 +33,10 @@ enum ControlSelection {
         CGEventSource.flagsState(.combinedSessionState).intersection([.maskShift, .maskControl, .maskAlternate, .maskCommand])
     }
 
-    /// The keyboard rung operates on the selection, never on an arbitrary named button.
+    /// Only the arm_only dispatcher owns a sweep. Ordinary arm writes retain isolation.
+    @TaskLocal static var armSweep = false
+    /// With unknown Mixer membership neither a key nor a surface may target its selection.
+    @TaskLocal static var headerOnly = false
     @TaskLocal static var directedToggle = false
     @TaskLocal static var covered: Field?
     @TaskLocal static var checkedSlider: (binding: AXMixerStripBinding.Binding, index: Int)?
@@ -58,7 +61,7 @@ enum ControlSelection {
     }
 
     static func keyTargets(_ index: Int, runtime: AXLogicProElements.Runtime) -> Bool {
-        guard let rail = AccessibilityChannel.ToggleSelection(runtime: runtime),
+        guard !headerOnly, let rail = AccessibilityChannel.ToggleSelection(runtime: runtime),
               rail.headers.indices.contains(index), rail.selected == rail.headers.indices.map({ $0 == index })
         else { return false }
         guard let mixer = Mixer.read(runtime), mixer.selected == [index] else { return false }
@@ -70,7 +73,7 @@ enum ControlSelection {
     // A key cannot address a track outside the selection. Use its own native button
     // when the Mixer proves the complete mapping. The header still supplies readback.
     static func directedButton(_ index: Int, name: String, runtime: AXLogicProElements.Runtime) -> AXUIElement? {
-        guard directedToggle, let mixer = Mixer.read(runtime), mixer.strips.indices.contains(index),
+        guard directedToggle, !headerOnly, let mixer = Mixer.read(runtime), mixer.strips.indices.contains(index),
               !mixer.selected.contains(index),
               AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips,
                   runtime: runtime, requireUniqueMapping: true, allowAll: true) == nil,
@@ -167,9 +170,9 @@ enum ControlSelection {
                 guard let rail, let current = Rail(runtime: runtime), CFEqual(rail.rail, current.rail),
                       rail.headers.elementsEqual(current.headers, by: { CFEqual($0, $1) }),
                       !checkSelection || current.selected == rail.selected else { return false }
-                if !field.toggle { return true }
+                if !field.toggle || mixer == nil { return true }
             }
-            guard let mixer else { return field.toggle && Mixer.read(runtime) == nil }
+            guard let mixer else { return false }
             guard let current = Mixer.read(runtime) else { return false }
             return CFEqual(mixer.window, current.window) && mixer.document == current.document &&
                 CFEqual(mixer.owner, current.owner) && mixer.strips.elementsEqual(current.strips, by: { CFEqual($0, $1) }) &&
@@ -274,6 +277,18 @@ enum ControlSelection {
         }
     }
 
+    // An incomplete rail cannot authorize a key. A directed header press is safe
+    // if the target is outside the selection or every other row is unselected.
+    static func headerWriteAllowed(_ index: Int, runtime: AXLogicProElements.Runtime) -> Bool {
+        guard let rail = TrackRailSession.fresh({ AXLogicProElements.getTrackHeaders(runtime: runtime) }),
+              case .success(let rows) = AXHelpers.childrenResult(rail, runtime: runtime.ax),
+              rows.indices.contains(index),
+              rows.allSatisfy({ AXHelpers.getRole($0, runtime: runtime.ax) == kAXLayoutItemRole as String })
+        else { return false }
+        return AXValueExtractors.extractSelectedState(rows[index], runtime: runtime.ax) == false ||
+            rows.indices.allSatisfy { $0 == index || AXValueExtractors.extractSelectedState(rows[$0], runtime: runtime.ax) == false }
+    }
+
     static func protect(
         _ field: Field, params: [String: String], runtime: AXLogicProElements.Runtime,
         binding: AXMixerStripBinding.Binding? = nil, reading: ((Int) -> String?)? = nil, surface: Bool = false,
@@ -283,6 +298,27 @@ enum ControlSelection {
         let held = binding ?? AXMixerStripBinding.current
         let ordinal = (params["track"] ?? params["track_index"] ?? params["index"]).flatMap(Int.init)
         guard !AXHelpers.controlLookupStopped else { return AccessibilityChannel.trackLookupInterrupted(operation ?? "control") }
+        if field.toggle, let ordinal, ordinal >= 0 {
+            // Reading a header can commit a pending edit. Preserve the toggle's focus gate.
+            if let refusal = AccessibilityChannel.textEditorFocusedRefusal(runtime: runtime) {
+                return .error(HonestContract.encodeStateC(error: refusal.error, hint: refusal.hint, extras: refusal.extras))
+            }
+            let (button, label): (AXUIElement?, String) = switch field {
+            case .mute: (AXLogicProElements.findTrackMuteButton(trackIndex: ordinal, runtime: runtime),
+                         AXLocalePolicy.trackMuteButton.canonical)
+            case .solo: (AXLogicProElements.findTrackSoloButton(trackIndex: ordinal, runtime: runtime),
+                         AXLocalePolicy.trackSoloButton.canonical)
+            default: (AXLogicProElements.findTrackArmButton(trackIndex: ordinal, runtime: runtime),
+                      AXLocalePolicy.trackRecordButton.canonical)
+            }
+            let desired = (params["enabled"] ?? "true") == "true"
+            if let button, AXValueExtractors.extractButtonState(button, runtime: runtime.ax) == desired {
+                return .success(HonestContract.encodeStateA(extras: [
+                    "track": ordinal, "button": label, "requested": desired, "observed": desired, "action": "no-op",
+                    "verification_source": "ax_value", "write_attempted": false
+                ]))
+            }
+        }
         // A person may be typing. Give the key a moment to come up; press nothing under it.
         if !modifiersDown().isEmpty, !ReadbackPoll.until(bound: 1_000_000, step: 20_000, confirm: false, check: { modifiersDown().isEmpty }) {
             return .error(HonestContract.encodeStateC(error: .unsupportedState,
@@ -308,10 +344,6 @@ enum ControlSelection {
                 return await write()
             }
         }
-        guard AccessibilityChannel.textEditorFocusedRefusal(runtime: runtime) == nil else {
-            return .error(HonestContract.encodeStateC(error: .unsafeFocusForSyntheticKey,
-                hint: "Selection could not be checked safely before the control write.", extras: ["write_attempted": false]))
-        }
         let initial = field.headerControl ? Snapshot.Rail(runtime: runtime) : nil
         let needsIsolation = initial.map { rail in
             guard let ordinal, rail.selected.indices.contains(ordinal) else { return false }
@@ -319,10 +351,31 @@ enum ControlSelection {
         } ?? false
         let needsMixer = !field.headerControl || field.toggle || needsIsolation
         let visible = needsMixer ? Mixer.read(runtime) : nil
+        if field.toggle, visible == nil, let initial, !needsIsolation,
+           let ordinal, initial.headers.indices.contains(ordinal) {
+            // Only the header is in use. Retain the rail peer audit even if the
+            // Mixer was hidden or its selected children did not read.
+            return await $headerOnly.withValue(true) {
+                await checked(field, ordinal: ordinal, runtime: runtime, held: held, reading: reading, surface: surface,
+                              rail: initial, mixer: nil, isolation: isolation, write: write)
+            }
+        }
+        if field.headerControl, initial == nil, field.toggle || field == .volume || field == .pan {
+            // Let the native writer diagnose bad parameters and missing controls.
+            // The final header gate still has to prove safety before any actuation.
+            return await $headerOnly.withValue(true) {
+                await $covered.withValue(field) {
+                    await $directedToggle.withValue(field.toggle) { await write() }
+                }
+            }
+        }
         if needsMixer, visible == nil,
            case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
            case .notFound = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime),
            !AXLogicProElements.dialogPresent(runtime: runtime) {
+            if let refusal = AccessibilityChannel.textEditorFocusedRefusal(runtime: runtime) {
+                return .error(HonestContract.encodeStateC(error: refusal.error, hint: refusal.hint, extras: refusal.extras))
+            }
             guard await OperationTraceWriteBoundaryArm.commitIfArmed() else {
                 return .error(HonestContract.encodeStateC(error: .cancelled, extras: ["write_attempted": false]))
             }
@@ -361,9 +414,15 @@ enum ControlSelection {
         }
         let source = Snapshot(runtime: runtime, rail: rail, mixer: mixer, index: index, field: field)
         let population = field.headerControl ? rail?.headers : mixer?.strips
-        guard !(surface || field.toggle) || (rail != nil && mixer != nil), let population, population.indices.contains(index),
+        guard !surface || headerOnly || (rail != nil && mixer != nil),
+              let population, population.indices.contains(index),
               held.map({ CFEqual($0.strip, population[index]) }) ?? true else {
             return source.refusal("The control's selection or target was unreadable. Nothing was changed.")
+        }
+        if field == .arm, armSweep, mixer != nil, rail != nil {
+            // arm_only owns the sequence of individual selections. Its channel already
+            // checks the Select probe or the key target and reports any lost selection.
+            return await $covered.withValue(.arm) { await write() }
         }
         let risk = source.atRisk
         var peers = Set(source.members + risk)
@@ -379,13 +438,14 @@ enum ControlSelection {
         let read = reading ?? source.value
         let before = checks.map(read)
         if !risk.isEmpty {
-            guard await OperationTraceWriteBoundaryArm.commitIfArmed(), source.isolate() else {
+            guard AccessibilityChannel.textEditorFocusedRefusal(runtime: runtime) == nil,
+                  await OperationTraceWriteBoundaryArm.commitIfArmed(), source.isolate() else {
                 return source.refusal("The target could not be isolated in both views. The control was not written.")
             }
         } else if (!checks.isEmpty && !source.sameRows(checkSelection: true)) || AXHelpers.controlLookupStopped {
             return source.refusal("The selection or rows changed during preflight. The control was not written.")
         }
-        let witness = surface ? Probe(source) : nil
+        let witness = surface && !headerOnly ? Probe(source) : nil
         let result = await $probe.withValue(witness) {
             await $covered.withValue(surface ? field : nil) {
                 await $directedToggle.withValue(field.toggle) { await write() }

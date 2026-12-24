@@ -195,6 +195,62 @@ struct ControlSelectionTests {
         #expect(f.events.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func missingMixerMembershipUsesOnlyTheHeader(visible: Bool) async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 0, withMixer: visible)
+        if let mixer = f.mixer { f.b.removeAttribute(mixer, kAXSelectedChildrenAttribute as String) }
+        let router = ChannelRouter()
+        let mcu = MockChannel(id: .mcu, successEnvelope: HonestContract.encodeStateA())
+        await router.register(mcu)
+        await router.register(AccessibilityChannel(runtime: f.toggleRuntime(plainSucceeds: true, guarded: true)))
+        let answer = await router.route(operation: "track.set_mute", params: ["index": "0", "enabled": "true"],
+                                        debugRestriction: .unrestricted)
+        #expect(channelResultIsVerified(answer))
+        let calls = await mcu.executedOps
+        #expect(calls.isEmpty)
+        #expect(f.events == ["toggle_hidden"])
+    }
+
+    @Test func noOpWithMultipleSelectedNeverIsolates() async throws {
+        let f = fixture(.both)
+        let button = f.b.element(1_605_001)
+        f.b.setRole(button, kAXCheckBoxRole as String)
+        f.b.setAttribute(button, kAXDescriptionAttribute as String, AXLocalePolicy.trackMuteButton.canonical)
+        f.b.setAttribute(button, kAXValueAttribute as String, NSNumber(value: 1))
+        f.b.setChildren(button, [])
+        f.b.setChildren(f.rows[0], [f.b.element(1_600_200), button])
+        let answer = await ControlSelection.protect(.mute, params: ["index": "0"], runtime: f.runtime) {
+            Issue.record("a verified no-op reached the writer")
+            return .error("unexpected")
+        }
+        let body = try #require(decodedJSONObject(answer.message))
+        #expect(body["action"] as? String == "no-op")
+        do {
+            let held = body["write_attempted"] as? Bool == false
+            #expect(held)
+        }
+        #expect(f.events.isEmpty)
+    }
+
+    @Test func armSweepOwnsPeerSelectionAcrossTheFallback() async throws {
+        let f = fixture(.undo)
+        let router = ChannelRouter()
+        let mcu = MockChannel(id: .mcu, notSent: "use header")
+        await router.register(mcu)
+        await router.register(AccessibilityChannel(runtime: f.toggleRuntime(plainSucceeds: true, guarded: true)))
+        for (index, enabled) in [(2, false), (0, true)] {
+            let answer = await ControlSelection.$armSweep.withValue(true) {
+                await router.route(operation: "track.set_arm", params: ["index": String(index), "enabled": String(enabled)],
+                                   debugRestriction: .unrestricted)
+            }
+            #expect(channelResultIsVerified(answer))
+            let body = try #require(decodedJSONObject(answer.message))
+            #expect(body["selection_restored"] == nil)
+        }
+        #expect(f.events == ["toggle_hidden", "toggle_hidden"])
+        #expect(ControlSelection.Mixer.read(f.runtime)?.selected == [0, 1, 2, 3])
+    }
+
     @Test func measuredHostSkipsInertRail() {
         let f = fixture(.undo)
         let runtime = AXLogicProElements.Runtime(logicProPID: { 1_600_900 }, ax: f.runtime.ax,

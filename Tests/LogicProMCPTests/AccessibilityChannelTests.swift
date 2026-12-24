@@ -3359,6 +3359,40 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
     #expect(muteNoopResult.isSuccess)
     #expect(muteNoopResult.message.contains("\"action\":\"no-op\""))
     #expect(!builder.actionCalls.contains { $0.elementID == builder.elementID(muteButton) && $0.action == kAXPressAction as String })
+    // With no Mixer the header press is the only authorized actuator. This
+    // fixture ignores the press, so a key must not rescue it or change the value.
+    let headerOnly = await channel.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "false"])
+    #expect(!headerOnly.isSuccess)
+    #expect(builder.actionCalls.contains { $0.elementID == builder.elementID(muteButton) && $0.action == kAXPressAction as String })
+    #expect(muteKeyRecorder.keyEvents.isEmpty)
+    do {
+        let held = (builder.attributeValue(muteButton, kAXValueAttribute as String) as? NSNumber)?.boolValue == true
+        #expect(held)
+    }
+
+    // The key rung requires a readable, matching Mixer. Model its folded toolbar
+    // for the key test, then return to the original static-text rename fixture.
+    let mixer = builder.element(2070), strip = builder.element(2071), stripName = builder.element(2072)
+    let toolbar = builder.element(2073), more = builder.element(2074)
+    builder.setRole(window, kAXWindowRole as String)
+    builder.setAttribute(window, kAXTitleAttribute as String, "Mute - Tracks")
+    builder.setAttribute(window, kAXDocumentAttribute as String, "file:///tmp/Mute.logicx")
+    builder.setAttribute(app, kAXWindowsAttribute as String, [window])
+    builder.setRole(mixer, kAXGroupRole as String)
+    builder.setAttribute(mixer, kAXIdentifierAttribute as String, "Mixer")
+    builder.setRole(toolbar, kAXGroupRole as String)
+    builder.setRole(more, kAXMenuButtonRole as String)
+    builder.setChildren(toolbar, [more])
+    builder.setRole(strip, kAXLayoutItemRole as String)
+    builder.setRole(stripName, kAXTextFieldRole as String)
+    builder.setAttribute(stripName, kAXValueAttribute as String, "Lead Vox")
+    builder.setChildren(strip, [stripName])
+    builder.setChildren(mixer, [strip])
+    builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [strip])
+    builder.setChildren(window, [trackList, mixer, toolbar])
+    builder.setRole(nameField, kAXTextFieldRole as String)
+    builder.setAttribute(nameField, kAXDescriptionAttribute as String, "Lead Vox")
+    let pressesBeforeKey = builder.actionCalls.count
     // Explicitly request disable (enabled=false) — current=true, desired=false.
     // AXPress runs first (natural primary; a no-op on the real control), then
     // the exclusive-select + key 'm' rung flips the value → verified State A.
@@ -3369,6 +3403,12 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
     // ADR-001: zero mouse/coordinate events — the actuator is keyboard-only.
     #expect(muteKeyRecorder.mouseEvents.isEmpty)
     #expect(builder.actionCalls.contains { $0.elementID == builder.elementID(muteButton) && $0.action == kAXPressAction as String })
+    #expect(builder.actionCalls.dropFirst(pressesBeforeKey).contains {
+        $0.elementID == builder.elementID(muteButton) && $0.action == kAXPressAction as String
+    })
+    builder.setChildren(window, [trackList])
+    builder.setRole(nameField, kAXStaticTextRole as String)
+    builder.removeAttribute(nameField, kAXDescriptionAttribute as String)
     let v1 = try #require((builder.attributeValue(muteButton, kAXValueAttribute as String) as? NSNumber)?.boolValue)
     #expect(!v1)
 
@@ -3878,11 +3918,14 @@ private final class LockedFlag: @unchecked Sendable {
     #expect(!missingMute.isSuccess)
     #expect(missingMute.message.contains("Cannot find Mute button"))
 
+    // The missing-menu case must pass rename's exclusive-selection gate.
+    builder.setAttribute(header, kAXSelectedAttribute as String, true)
     let missingRenameMenu = await channel.execute(operation: "track.rename", params: ["index": "0", "name": "Lead"])
     #expect(!missingRenameMenu.isSuccess)
     #expect(missingRenameMenu.message.contains("\"error\":\"element_not_found\""))
     #expect(missingRenameMenu.message.contains("Track > Rename Track menu item not found"))
 
+    builder.removeAttribute(header, kAXSelectedAttribute as String)
     let missingRenameParams = await channel.execute(operation: "track.rename", params: ["index": "0"])
     #expect(!missingRenameParams.isSuccess)
     #expect(missingRenameParams.message.contains("\"error\":\"invalid_params\""))

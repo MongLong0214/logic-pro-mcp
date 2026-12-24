@@ -3900,6 +3900,9 @@ extension AccessibilityChannel {
         onKeyPosting: ((KeyCommandInputSource.Posting) -> Void)? = nil
     ) -> [TrackToggleRung] {
         let pressRung: TrackToggleRung = ("press", 250, { _ in
+            if ControlSelection.headerOnly && !ControlSelection.headerWriteAllowed(index, runtime: runtime) {
+                return .refused(selectionNotExclusiveRefusal(index: index))
+            }
             let control = ControlSelection.directedButton(index, name: buttonName, runtime: runtime) ?? button
             _ = AXHelpers.performAction(control, kAXPressAction, runtime: runtime.ax)
             return .actuated

@@ -706,9 +706,21 @@ struct Issue965HeldSelectionAssociationTests {
         var zoomRoleReadsAfterSelection = 0
         var zoomRoleReadsAtFirstValue: Int?
         var zoomRoleFaultAtRead: Int?
-        var routingReplacement: AXUIElement?
+        // Logic redraws a selected strip with a new AX handle. Only transfer an
+        // existing singleton, leaving deliberately missing or divergent reads alone.
+        private func redrawSelection(from old: AXUIElement, to new: AXUIElement) {
+            let key = kAXSelectedChildrenAttribute as String
+            guard let children = builder.attributeValue(mixer, key) as? [AXUIElement],
+                  children.count == 1, CFEqual(children[0], old) else { return }
+            builder.setAttribute(mixer, key, [new])
+        }
+        var routingReplacement: AXUIElement? {
+            didSet { redrawSelection(from: oldValue ?? strips[1], to: routingReplacement ?? strips[1]) }
+        }
         var inputReadReplacementPeer: AXUIElement?
-        var routingOtherReplacement: AXUIElement?
+        var routingOtherReplacement: AXUIElement? {
+            didSet { redrawSelection(from: oldValue ?? strips[0], to: routingOtherReplacement ?? strips[0]) }
+        }
         var routingDelayedReceiverRedrawArmed = false
         var routingDelayedReceiverRenewalTriggered = false
         var routingDelayedReceiverCensusReads = 0
@@ -1055,6 +1067,9 @@ struct Issue965HeldSelectionAssociationTests {
             }
             builder.setChildren(rail, headers)
             builder.setChildren(mixer, strips)
+            // Logic publishes Mixer membership even with focus on a strip. In this
+            // non-positional fixture the initially selected header 0 owns strip 1.
+            builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [strips[1]])
             let bar = builder.element(1_965_720)
             let play = builder.element(1_965_721)
             let record = builder.element(1_965_722)
@@ -1449,20 +1464,18 @@ struct Issue965HeldSelectionAssociationTests {
                                 : index >= 4 ? recreatedStrips[index] ?? strips[index]
                                 : strips[index == 2 ? (thirdSharesOriginalStrip ? 1 : sharedThirdStrip ? 0 : 3) : 2]
                     builder.setAttribute(app, kAXFocusedUIElementAttribute as String, selectedStrip)
+                    builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [selectedStrip])
                     if selectionKeepsPassiveRailFocus {
-                        builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [selectedStrip])
                         if let previousFocus, CFEqual(previousFocus as AnyObject, rail) {
                             builder.setAttribute(app, kAXFocusedUIElementAttribute as String, rail)
                         }
                     }
                     if selectionKeepsPassiveMixerFocus {
-                        builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [selectedStrip])
                         if let previousFocus, CFEqual(previousFocus as AnyObject, mixer) {
                             builder.setAttribute(app, kAXFocusedUIElementAttribute as String, mixer)
                         }
                     }
                     if selectionKeepsPassiveWindowFocus {
-                        builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [selectedStrip])
                         if let previousFocus, CFEqual(previousFocus as AnyObject, window) {
                             builder.setAttribute(app, kAXFocusedUIElementAttribute as String, window)
                         }

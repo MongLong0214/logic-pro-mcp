@@ -495,6 +495,10 @@ extension AccessibilityChannel {
             ))
         }
 
+        if ControlSelection.headerOnly && !ControlSelection.headerWriteAllowed(index, runtime: runtime) {
+            return .error(HonestContract.encodeStateC(error: .selectionNotExclusive,
+                hint: "The header selection could not be verified.", extras: ["track": index, "write_attempted": false]))
+        }
         // A header element is a row, not a track (LB-81): while the slider moves, the row has to keep
         // showing the name it showed at the start.
         func name() -> String? {
