@@ -653,6 +653,15 @@ actor ChannelRouter {
                     "fallback_from_error": walkedPastRefusal.error,
                     "fallback_from_hint": walkedPastRefusal.hint,
                 ], into: message))
+            case .error(let msg) where channelID == .mcu && operation == "track.select"
+                && Self.restoredSelectProbe(msg):
+                // Select did reach Logic. The stale-bank probe has already put back the
+                // verified prior selection. Only this compensated press can fall through.
+                lastError = msg
+                if let typed = Self.typedRefusal(from: msg) {
+                    walkedPastRefusal = (channelID.rawValue, typed.error, typed.hint)
+                    typedReason = (channelID.rawValue, typed.error, typed.hint, msg)
+                }
             case .error(let msg):
                 // It may have reached Logic, so nothing is sent again (`ChannelResult`).
                 Log.debug("\(operation) failed via \(channelID.rawValue): \(msg)", subsystem: "router")
@@ -684,6 +693,16 @@ actor ChannelRouter {
             operation: operation, hint: typedReason?.hint ?? lastError,
             lastError: typedReason?.message ?? lastError, extras: extras
         ))
+    }
+
+    private static func restoredSelectProbe(_ message: String) -> Bool {
+        guard HonestContract.stateCErrorCode(message) == "bank_walk_unverified",
+              let fields = decodedJSONObject(message) else { return false }
+        return fields["operation"] as? String == "track.select"
+            && fields["write_attempted"] as? Bool == true
+            && fields["selection_probe_attempted"] as? Bool == true
+            && fields["selection_before"] as? Int != nil
+            && fields["selection_restored"] as? Bool == true
     }
 
     /// v3.4.5-rc5 (Issues #10/#11): an answer without a Honest Contract envelope gets one, so external

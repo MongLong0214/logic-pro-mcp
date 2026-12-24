@@ -2417,6 +2417,53 @@ extension AccessibilityChannel {
         return AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax) != nil
     }
 
+    /// Borrow the Mixer only for the operation that needs its strips. A button
+    /// press we issued owns the inverse even if the strips never finish loading.
+    private static func borrowingTrackMixer<Value>(
+        runtime: AXLogicProElements.Runtime, write: () async -> Value
+    ) async -> (value: Value?, hidden: Bool?, reason: Any?) {
+        if let shown = pressMixerButton(to: true, runtime: runtime) {
+            guard shown.pressed else { return (nil, nil, nil) }
+            var result: Value?
+            if shown.reached, await waitForEffect(2, { mixerIsReadable(runtime: runtime) }) {
+                result = await write()
+            }
+            return (result, pressMixerButton(to: false, runtime: runtime)?.reached ?? false, nil)
+        }
+        let shown = decodedJSONObject(await defaultSetMixerVisibility(params: ["visible": "true"], runtime: runtime).message)
+        guard shown?["before_visible"] as? Bool == false, shown?["after_visible"] as? Bool == true else {
+            return (nil, nil, shown?["navigation_reason"])
+        }
+        let result = await write()
+        let hidden = channelResultIsVerified(await defaultSetMixerVisibility(params: ["visible": "false"], runtime: runtime))
+        return (result, hidden, nil)
+    }
+
+    static func trackMixerWrite(
+        operation: String, runtime: AXLogicProElements.Runtime, write: () async -> ChannelResult
+    ) async -> ChannelResult {
+        guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
+              case .notFound = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime),
+              !AXLogicProElements.dialogPresent(runtime: runtime) else { return await write() }
+        let loan = await borrowingTrackMixer(runtime: runtime, write: write)
+        var facts: [String: Any] = [:]
+        if let hidden = loan.hidden { facts["mixer_shown_and_hidden_again"] = hidden }
+        if let reason = loan.reason { facts["mixer_show_error"] = reason }
+        guard let result = loan.value else {
+            facts["operation"] = operation
+            facts["write_attempted"] = false
+            return .error(HonestContract.encodeStateC(error: .elementNotFound,
+                hint: "The Mixer could not be shown with readable strips.", extras: facts))
+        }
+        guard var envelope = decodedJSONObject(result.message) else {
+            guard !result.isSuccess else { return result }
+            facts["operation"] = operation
+            return .error(HonestContract.encodeStateC(error: .axWriteFailed, hint: result.message, extras: facts))
+        }
+        envelope.merge(facts) { _, new in new }
+        return result.with(message: HonestContract.jsonString(envelope))
+    }
+
     static func defaultSelectTrack(
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
@@ -2483,20 +2530,10 @@ extension AccessibilityChannel {
         var mixerHidden: Bool?
         var mixerShowError: Any?
         if outcome == .mixerRefused("mixer_unavailable") {
-            if let shown = pressMixerButton(to: true, runtime: runtime) {
-                if shown.pressed {
-                    if shown.reached, await waitForEffect(2, { mixerIsReadable(runtime: runtime) }) { outcome = select() }
-                    mixerHidden = pressMixerButton(to: false, runtime: runtime)?.reached ?? false
-                }
-            } else {
-                // A control bar without the button. The View menu needs a focus it can give back, so it refuses
-                // while a region has the focus.
-                let shown = decodedJSONObject(await defaultSetMixerVisibility(params: ["visible": "true"], runtime: runtime).message)
-                if shown?["before_visible"] as? Bool == false, shown?["after_visible"] as? Bool == true {
-                    outcome = select()
-                    mixerHidden = channelResultIsVerified(await defaultSetMixerVisibility(params: ["visible": "false"], runtime: runtime))
-                } else { mixerShowError = shown?["navigation_reason"] }
-            }
+            let loan = await borrowingTrackMixer(runtime: runtime) { select() }
+            if let selected = loan.value { outcome = selected }
+            mixerHidden = loan.hidden
+            mixerShowError = loan.reason
         }
         if outcome == .mixerUnsettled {
             // A Mixer strip was written and the requested header did not settle as the only
@@ -5660,6 +5697,9 @@ extension AccessibilityChannel {
             "dialog_confirmation_attempted": dialogConfirmationAttempted,
             "verification_source": "track_count_delta"
         ]
+        if expectedTrackType == .drummer {
+            extras["region_note"] = "Logic can create and select a Session Player region on the new track."
+        }
         if let pressRefusal { extras["ax_status"] = pressRefusal }
         // #348: note any pre-create reconciliation (alert acknowledged / stray
         // menu escaped). No-op when nothing was blocking, so the clean create

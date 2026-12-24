@@ -409,6 +409,30 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(f.events.filter { $0.hasPrefix("mixer_") } == ["mixer_shown", "mixer_write:2", "mixer_hidden"])
     }
 
+    // The fixture has selection controls, but no arm button, automation group or
+    // stack sheet. Even those inner refusals must return the Mixer to its owner.
+    @Test(arguments: ["track.set_arm", "track.stack", "track.set_automation"])
+    func hiddenMixerIsBorrowedAndReturnedForTrackWrites(operation: String) async throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Stereo Out", nil)], selected: 2)
+        f.hideMixerWithRegionInFocus()
+        let runtime = AccessibilityChannel.Runtime.axBacked(
+            isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true },
+            logicRuntime: f.runtime, processRuntime: f.processRuntime, canPostEvents: { false })
+        let params: [String: String] = switch operation {
+        case "track.stack": ["action": "create", "kind": "folder", "indices": "0,1"]
+        case "track.set_arm": ["index": "3", "enabled": "true"]
+        default: ["index": "2", "mode": "touch"]
+        }
+        let channel = AccessibilityChannel(runtime: runtime)
+        let result = await AccessibilityChannel.$armingOnly.withValue(operation == "track.set_arm") {
+            await channel.execute(operation: operation, params: params)
+        }
+        let body = try #require(decodedJSONObject(result.message))
+        #expect(body["mixer_shown_and_hidden_again"] as? Bool == true)
+        #expect(f.events.filter { $0 == "mixer_shown" || $0 == "mixer_hidden" } == ["mixer_shown", "mixer_hidden"])
+        #expect(!f.mixerIsShown)
+    }
+
     @Test func defaultSelectTrackActivatesALogicThatIsNotFrontmost() async {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
         f.frontmost = false

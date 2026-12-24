@@ -161,8 +161,9 @@ struct Issue538TrackCreationObservationTests {
         }
     }
 
-    @Test("observed_track_type is read from the newly observed header rather than requested menu type")
-    func createPublishesObservedHeaderType() async throws {
+    @Test("observed_track_type is read from the newly observed header rather than requested menu type",
+          arguments: [TrackType.softwareInstrument, .drummer])
+    func createPublishesObservedHeaderType(requested: TrackType) async throws {
         let builder = FakeAXRuntimeBuilder()
         let app = builder.element(620)
         let window = builder.element(621)
@@ -214,7 +215,7 @@ struct Issue538TrackCreationObservationTests {
                 canonical: "Software Instrument",
                 variants: ["소프트웨어 악기"],
                 rationale: "fixture menu leaf"),
-            expectedTrackType: .softwareInstrument,
+            expectedTrackType: requested,
             runtime: runtime
         )
         try #require(result.isSuccess, "expected a verified creation envelope, got: \(result.message)")
@@ -231,6 +232,8 @@ struct Issue538TrackCreationObservationTests {
         let state = try #require(envelope["state"] as? String)
         #expect(verified)
         #expect(state == "A")
+        let note = envelope["region_note"] as? String
+        #expect(note == (requested == .drummer ? "Logic can create and select a Session Player region on the new track." : nil))
         #expect(observedType == "audio")
         #expect(typeSource == "observed_header")
         #expect(createPresses.current() == 1, "the count-increase seam must be caused by the requested menu press")

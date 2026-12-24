@@ -38,6 +38,7 @@ private final class Issue523MenuState: @unchecked Sendable {
     var postWriteAXRowsReadNil = false
     var postWriteAXRowsNilReadWasObserved = false
     var postWriteAXRowsNilReadCount = 0
+    var staleRowsOnce = false
     var postWriteRowsReadEmpty = false
     var postWriteRowsDropIndex: Int?
     var postWriteRowsSubstituteIndex: Int?
@@ -704,6 +705,11 @@ private func issue523MarkerDeleteFixture(
                     return .failure(AXHelpers.AXStatusError(
                         raw: menuState.postWriteAXRowsReadFailureStatus
                     ))
+                }
+                if menuState.staleRowsOnce, menuState.postWriteRowsReadEmpty,
+                   builder.elementID(element) == builder.elementID(table), attribute == "AXRows" {
+                    menuState.postWriteRowsReadEmpty = false
+                    return .success(rows as NSArray)
                 }
                 if menuState.postWriteAXRowsReadFailureCount > 0,
                    builder.elementID(element) == builder.elementID(table),
@@ -1424,6 +1430,31 @@ private func issue523Envelope(_ result: ChannelResult) throws -> [String: Any] {
     ) == 1)
     #expect(fixture.markerCount == 1)
     #expect(fixture.markerNames == ["Survivor"])
+}
+
+@Test func testIssue523ChangedRowsDuringScrollRetireOnlyThatPoll() {
+    let changed = AXLogicProElements.MarkerListReadFailure(
+        site: .axRows, status: .init(raw: AXError.cannotComplete.rawValue), origin: .corroboration)
+    #expect(AccessibilityChannel.isTransientMarkerReadbackFailure(changed, beforeCount: 15))
+    let substituted = AXLogicProElements.MarkerListReadFailure(
+        site: .structuralChildren, status: .init(raw: AXError.cannotComplete.rawValue),
+        origin: .corroboration, axRowsCount: 14, structuralChildrenCount: 14)
+    #expect(!AccessibilityChannel.isTransientMarkerReadbackFailure(substituted, beforeCount: 15))
+}
+
+@Test func testIssue523StaleRowsDuringDeletionRequireFreshAgreement() async throws {
+    let fixture = issue523MarkerDeleteFixture(
+        menuEntryTitle: "Delete", postWriteRowsReadEmpty: true,
+        markers: [("1 1 1 1", "Target"), ("5 1 1 1", "Survivor")]
+    )
+    fixture.menuState.staleRowsOnce = true
+    let result = await AccessibilityChannel.defaultDeleteMarker(
+        index: 0, runtime: fixture.runtime, mouse: fixture.mouse
+    )
+    let envelope = try issue523Envelope(result)
+    #expect(!fixture.menuState.postWriteRowsReadEmpty)
+    #expect(envelope["state"] as? String == "A")
+    #expect(envelope["marker_count_after"] as? Int == 1)
 }
 
 @Test func testIssue523TransientAXRowsReadFailureRetiresPollThenSettles() async throws {

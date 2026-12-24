@@ -97,13 +97,56 @@ extension AccessibilityChannel {
         return verdict(after, wrote: true)
     }
 
+    /// Session inspection probes Mixer selections. Those presses can also
+    /// deselect the Arrange region, even after the original track is back.
+    struct InspectionRegionSelection {
+        let window: AXUIElement
+        let document: String
+        let before: RegionSelectionReading<AXUIElement>
+
+        init?(runtime: AXLogicProElements.Runtime) {
+            guard let window = AXLogicProElements.mainWindow(runtime: runtime),
+                  case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
+                  !document.isEmpty, let before = AccessibilityChannel.regionSelectionReading(runtime: runtime),
+                  before.regions.contains(where: { $0.selected }) else { return nil }
+            self.window = window
+            self.document = document
+            self.before = before
+        }
+
+        @discardableResult
+        func restore(runtime: AXLogicProElements.Runtime, effects: inout SessionPopulationObservation.UIEffects) -> Bool {
+            guard effects.navigationPerformed else { return true }
+            func current() -> Bool {
+                guard let now = AXLogicProElements.mainWindow(runtime: runtime), CFEqual(now, window),
+                      case .success(.some(let live)) = AXLogicProElements.projectPickerDocumentRead(now, runtime: runtime)
+                else { return false }
+                return live.utf8.elementsEqual(document.utf8)
+            }
+            let result = AccessibilityChannel.restoreRegionSelection(
+                before: before, read: { current() ? AccessibilityChannel.regionSelectionReading(runtime: runtime) : nil },
+                select: { current() && AXHelpers.setAttribute($0, kAXSelectedAttribute, kCFBooleanTrue, runtime: runtime.ax) },
+                settle: { usleep(350_000) })
+            if result == .notRestored || result == .scopeIncomplete {
+                effects.restoration = "not_restored"
+                effects.reason = effects.reason ?? "region_selection_not_restored"
+            }
+            if result == .restored || result == .notRestored { effects.changed.append("region_selection") }
+            return result == .restored || result == .unchanged
+        }
+    }
+
     /// The production read: the product's region enumeration and each region's AXSelected. An
     /// AXSelected read that fails for any reason other than a definitive absence makes the whole
     /// read unreadable; an unread flag is not "not selected".
     static func regionSelectionReading(
         runtime: AXLogicProElements.Runtime
     ) -> RegionSelectionReading<AXUIElement>? {
-        guard case .success(let result) = enumerateRegionItems(runtime: runtime) else { return nil }
+        // Go To Position can scroll every selected region offscreen. Create Marker
+        // still clears that selection, so retain those elements on both reads.
+        guard case .success(let result) = enumerateRegionItems(
+            runtime: runtime, requiringCompleteTraversal: true, keepingOutOfView: true
+        ) else { return nil }
         var regions: [(item: AXUIElement, info: RegionInfo, selected: Bool)] = []
         for entry in result.regions {
             let read: Result<NSNumber?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
@@ -118,6 +161,6 @@ extension AccessibilityChannel {
                 return nil
             }
         }
-        return RegionSelectionReading(scopeComplete: result.coversWholeArrangement, regions: regions)
+        return RegionSelectionReading(scopeComplete: result.readsWholeTree, regions: regions)
     }
 }

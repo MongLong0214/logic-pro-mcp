@@ -54,6 +54,16 @@ private func makeAuditSnapshot(
     )
 }
 
+@Test func projectAuditDoesNotCountMCUBankPadding() async {
+    let cache = StateCache()
+    await cache.updateTracks((0..<4).map { TrackState(id: $0, name: "Audio \($0)", type: .audio) })
+    await cache.updateTrack(at: 7) { $0.isSelected = true }
+    let report = await ProjectSessionAudit.buildAudit(cache: cache, fileReader: .unavailable)
+    #expect(report.project.trackCount == 4)
+    #expect(report.evidence.tracks.total == 4)
+    #expect(report.evidence.tracks.selectedIndices.isEmpty)
+}
+
 @Test func testProjectAuditMarksPartialRegionInventoryWithoutEmptyTrackClaims() throws {
     let tracks = [
         TrackState(id: 0, name: "Top Lane", type: .softwareInstrument),

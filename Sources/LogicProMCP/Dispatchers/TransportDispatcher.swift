@@ -304,7 +304,8 @@ struct TransportDispatcher: OperationTraceDispatching {
 
     /// Measured on Logic 13.0 (2026-12-23), Record and Stop with nothing played: an audio track kept a new
     /// region and its audio file, an instrument track neither, and Undo named the recording on both.
-    static let recordingLeftBehind = "Stop keeps what was recorded: on an audio track a new region and an audio file "
+    static let recordingLeftBehind = "Logic may arm the selected track during recording. "
+        + "Stop keeps what was recorded: on an audio track a new region and an audio file "
         + "even when nothing was played, on an instrument track no region when no note was played. This answer does not "
         + "name them; Logic's Undo takes a recording back."
 

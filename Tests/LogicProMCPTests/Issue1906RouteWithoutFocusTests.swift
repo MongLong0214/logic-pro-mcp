@@ -88,6 +88,21 @@ private func bindingChannel(
     #expect(await transport.sentBytes.count == before)
 }
 
+@Test(arguments: [true, false])
+func onlyRestoredMCUSelectMayContinueToAX(restored: Bool) async {
+    let router = ChannelRouter()
+    let message = HonestContract.encodeStateC(error: .bankWalkUnverified, hint: "stale bank", extras: [
+        "operation": "track.select", "selection_probe_attempted": true,
+        "selection_before": 2, "selection_restored": restored, "write_attempted": true])
+    let ax = MockChannel(id: .accessibility)
+    await router.register(MockChannel(id: .mcu, failWith: message))
+    await router.register(ax)
+    let result = await router.route(operation: "track.select", params: ["index": "3"])
+    #expect(result.isSuccess == restored)
+    let calls = await ax.executedOps
+    #expect(calls.count == (restored ? 1 : 0))
+}
+
 @Test func issue1906MCUSelectConfirmedIsStateA() async throws {
     let (channel, _) = bindingChannel(WriteFollowingAXReadback())
 

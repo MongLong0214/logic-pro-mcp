@@ -845,6 +845,12 @@ struct TrackDispatcher: OperationTraceDispatching {
                 var disarmed: [Int] = []
                 var unverifiedDisarm: [Int] = []
                 var failedDisarm: [Int] = []
+                func setArm(_ target: Int, enabled: Bool) async -> ChannelResult {
+                    await AccessibilityChannel.$armingOnly.withValue(true) {
+                        await router.route(operation: "track.set_arm",
+                            params: ["index": String(target), "enabled": String(enabled)])
+                    }
+                }
                 for t in tracks where t.id != index && t.isArmed != false {
                     // #1040: an arm the header read could not read may be on. It is not sent a
                     // disarm, because with the checkbox unreadable the write ladder can only press
@@ -854,10 +860,7 @@ struct TrackDispatcher: OperationTraceDispatching {
                         unverifiedDisarm.append(t.id)
                         continue
                     }
-                    let r = await router.route(
-                        operation: "track.set_arm",
-                        params: ["index": String(t.id), "enabled": "false"]
-                    )
+                    let r = await setArm(t.id, enabled: false)
                     if !r.isSuccess {
                         failedDisarm.append(t.id)
                     } else if trackToggleResultIsVerified(r) {
@@ -869,10 +872,7 @@ struct TrackDispatcher: OperationTraceDispatching {
                         return (disarmed, unverifiedDisarm, failedDisarm, false, r)
                     }
                 }
-                let armResult = await router.route(
-                    operation: "track.set_arm",
-                    params: ["index": String(index), "enabled": "true"]
-                )
+                let armResult = await setArm(index, enabled: true)
                 return (disarmed, unverifiedDisarm, failedDisarm, true, armResult)
             }
             let disarmed = armSequence.disarmed
@@ -1642,6 +1642,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             "detail": armResult.message,
         ]
         if let envelope = trackArmEnvelope(armResult) {
+            response["mixer_shown_and_hidden_again"] = envelope["mixer_shown_and_hidden_again"]
             response["requested_enabled"] = envelope["requested"] ?? envelope["enabled"] ?? true
             response["observed_enabled"] = envelope["observed"] ?? NSNull()
             response["verification_source"] =

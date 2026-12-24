@@ -7048,7 +7048,10 @@ extension AccessibilityChannel {
             }
             return await insertDriver(track, insert, pluginID, searchQuery, runtime)
         }
-        let trace = result.selectTrace
+        var trace = result.selectTrace
+        if trace["track_select_verified"] as? Bool == true {
+            trace["selection_note"] = "Selecting the insert track can clear the previous region selection."
+        }
 
         switch result.outcome {
         case let .mounted(observedSlot, observedID, observedName):

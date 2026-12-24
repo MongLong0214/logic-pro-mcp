@@ -307,7 +307,9 @@ enum ProjectSessionAudit {
             project: s.project,
             projectFetchedAt: s.projectFetchedAt,
             transport: s.transport,
-            tracks: s.tracks,
+            // MCU feedback pads a bank to eight slots. Those synthetic rows
+            // cannot establish project tracks or supply cleanup targets.
+            tracks: s.tracks.filter(\.liveIdentityBacked),
             tracksFetchedAt: s.tracksFetchedAt,
             regions: s.regions,
             regionsFetchedAt: s.regionsFetchedAt,

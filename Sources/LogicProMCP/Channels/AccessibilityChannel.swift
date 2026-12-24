@@ -477,6 +477,8 @@ actor AccessibilityChannel: Channel {
     ) async throws -> SessionPopulationObservation.FreshPopulation {
         try SessionPopulationObservation.requireOwnedAcquisition()
         defer { readFocusScope?.retain(nil) }
+        let regionSelection = request.allowUINavigation && request.domains.contains(.associations)
+            ? InspectionRegionSelection(runtime: runtime.logicRuntime) : nil
         var navigation: OwnedMixerObservationNavigation?
         var stackNavigation: OwnedTrackStackObservationNavigation?
         var originalPresentation: SessionPopulationObservation.FreshPopulation?
@@ -1345,6 +1347,9 @@ actor AccessibilityChannel: Channel {
             if population.stable, stackEffects.restoration == "restored" {
                 population.disclosureExposures = disclosureExposures
             }
+            if regionSelection?.restore(runtime: runtime.logicRuntime, effects: &population.uiEffects) == false {
+                population.stable = false
+            }
             try SessionPopulationObservation.requireOwnedAcquisition()
             return population
         } catch {
@@ -1355,9 +1360,10 @@ actor AccessibilityChannel: Channel {
             }
             let stack = await stackNavigation?.restoreAfterInterruptedRead(stoppingWhen: stop) ?? .init()
             let mixer = await navigation?.restore(stoppingWhen: stop) ?? .init()
-            let effects = mergedEffects(routingEffects,
+            var effects = mergedEffects(routingEffects,
                 mergedEffects(exposedMixerEndEffects,
                     mergedEffects(association?.effects ?? .init(), mergedEffects(stack, mixer))))
+            regionSelection?.restore(runtime: runtime.logicRuntime, effects: &effects)
             throw SessionPopulationObservation.NavigationAcquisitionError(cause: error, effects: effects)
         }
     }
@@ -2103,6 +2109,25 @@ actor AccessibilityChannel: Channel {
         return result
     }
 
+    @TaskLocal static var armingOnly = false
+
+    static func performTrackWrite(operation: String, params: [String: String], runtime: Runtime) async -> ChannelResult {
+        func write() async -> ChannelResult {
+            switch operation {
+            case "track.set_arm": return runtime.setTrackToggle(params, AXLocalePolicy.trackRecordButton.canonical)
+            case "track.set_automation": return await setAutomationMode(params: params, runtime: runtime.logicRuntime)
+            default: return await trackStack(params: params, runtime: runtime.logicRuntime)
+            }
+        }
+        if operation == "track.set_arm" && (!armingOnly || textEditorFocusedRefusal(runtime: runtime.logicRuntime) != nil) {
+            return await write()
+        }
+        if operation == "track.stack" && params["action"] != "create" {
+            return await write()
+        }
+        return await trackMixerWrite(operation: operation, runtime: runtime.logicRuntime, write: write)
+    }
+
     private func executeIsolated(operation: String, params: [String: String]) async -> ChannelResult {
         switch operation {
         // MARK: - Transport reads
@@ -2255,10 +2280,9 @@ actor AccessibilityChannel: Channel {
             return runtime.setTrackToggle(params, AXLocalePolicy.trackMuteButton.canonical)
         case "track.set_solo":
             return runtime.setTrackToggle(params, AXLocalePolicy.trackSoloButton.canonical)
-        case "track.set_arm":
-            return runtime.setTrackToggle(params, AXLocalePolicy.trackRecordButton.canonical)
-        case "track.set_automation":
-            return await AccessibilityChannel.setAutomationMode(params: params, runtime: runtime.logicRuntime)
+        case "track.set_arm", "track.set_automation", "track.stack":
+            let runtime = self.runtime
+            return await Self.performTrackWrite(operation: operation, params: params, runtime: runtime)
 
         case "track.set_input_monitoring":
             return Self.defaultSetTrackInputMonitoring(params: params, runtime: runtime.logicRuntime)
@@ -2388,9 +2412,6 @@ actor AccessibilityChannel: Channel {
                 expectedTrackType: .externalMIDI,
                 runtime: runtime.logicRuntime
             )
-
-        case "track.stack":
-            return await AccessibilityChannel.trackStack(params: params, runtime: runtime.logicRuntime)
 
         case "track.delete":
             guard let index = params["index"].flatMap(Int.init), let name = params["name"] else {

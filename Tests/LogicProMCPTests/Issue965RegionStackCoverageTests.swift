@@ -16,6 +16,7 @@ struct Issue965RegionStackCoverageTests {
         let app: AXUIElement
         let window: AXUIElement
         let headers: [AXUIElement]
+        let region: AXUIElement
         let disclosure: AXUIElement
         var unreadChildren: AXUIElement?
         var unreadRole: AXUIElement?
@@ -27,7 +28,7 @@ struct Issue965RegionStackCoverageTests {
             let rail = builder.element(1_965_012)
             headers = [builder.element(1_965_013), builder.element(1_965_014)]
             let content = builder.element(1_965_015)
-            let region = builder.element(1_965_016)
+            region = builder.element(1_965_016)
             disclosure = builder.element(1_965_017)
 
             builder.setAttribute(app, kAXMainWindowAttribute as String, window)
@@ -59,6 +60,7 @@ struct Issue965RegionStackCoverageTests {
             builder.setAttribute(region, kAXSizeAttribute as String, axSize(320, 24))
         }
 
+        var allowSelectionRestore = false
         func runtime() -> AXLogicProElements.Runtime {
             builder.makeLogicRuntime(
                 appElement: app,
@@ -77,7 +79,14 @@ struct Issue965RegionStackCoverageTests {
                     }
                     return nil
                 },
-                setAttributeHandler: { _, _, _ in Issue.record("region inventory must not write AX attributes"); return false },
+                setAttributeHandler: { [self] element, attribute, value in
+                    if allowSelectionRestore, CFEqual(element, region), attribute == kAXSelectedAttribute as String {
+                        builder.setAttribute(region, attribute, value)
+                        return true
+                    }
+                    Issue.record("region inventory must not write AX attributes")
+                    return false
+                },
                 performActionHandler: { _, _ in Issue.record("region inventory must not perform AX actions"); return false },
                 executeAppleScript: { _ in Issue.record("region inventory must not run AppleScript"); return .error("forbidden") })
         }
@@ -113,6 +122,34 @@ struct Issue965RegionStackCoverageTests {
         let enumeration = try AccessibilityChannel.enumerateRegionItems(runtime: fixture.runtime()).get()
         #expect(enumeration.trackHeaderCount == 2)
         #expect(enumeration.trackHeadersWithinViewport == 2)
+    }
+
+    @Test func inspectionPutsBackTheSelectedRegionAfterMixerNavigation() throws {
+        let f = Fixture()
+        f.allowSelectionRestore = true
+        f.builder.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Recipes.logicx")
+        f.builder.setAttribute(f.region, kAXSelectedAttribute as String, NSNumber(value: true))
+        let runtime = f.runtime()
+        let selection = try #require(AccessibilityChannel.InspectionRegionSelection(runtime: runtime))
+        f.builder.setAttribute(f.region, kAXSelectedAttribute as String, NSNumber(value: false))
+        var effects = SessionPopulationObservation.UIEffects()
+        effects.navigationPerformed = true
+        selection.restore(runtime: runtime, effects: &effects)
+        let reading = try #require(AccessibilityChannel.regionSelectionReading(runtime: runtime))
+        #expect(reading.regions.first?.selected == true)
+        #expect(effects.changed.contains("region_selection"))
+    }
+
+    @Test func markerCreationKeepsScrolledOutSelectionInItsRestoreSet() throws {
+        let fixture = Fixture()
+        fixture.builder.setAttribute(fixture.region, kAXPositionAttribute as String, axPoint(-900, 108))
+        fixture.builder.setAttribute(fixture.region, kAXSelectedAttribute as String, NSNumber(value: true))
+        let runtime = fixture.runtime()
+        let visible = try AccessibilityChannel.enumerateRegionItems(runtime: runtime).get()
+        #expect(visible.regions.isEmpty)
+        let reading = try #require(AccessibilityChannel.regionSelectionReading(runtime: runtime))
+        #expect(reading.regions.count == 1)
+        #expect(reading.regions.first?.selected == true)
     }
 
     @Test(arguments: [false, true])

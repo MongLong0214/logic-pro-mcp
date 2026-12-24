@@ -290,7 +290,7 @@ extension AccessibilityChannel {
             case .success(let observedMarkers):
                 reading = observedMarkers
                 finalTransientReadbackFailure = nil
-            case .failure(let failure) where isTransientMarkerReadbackFailure(failure):
+            case .failure(let failure) where isTransientMarkerReadbackFailure(failure, beforeCount: before.count):
                 // Every loop turn reads AXRows, structural children, and row cells afresh from
                 // the already-bound table. Retiring this turn also retires the prior successful
                 // reading, so a later State A still requires two fresh agreeing observations.
@@ -767,12 +767,16 @@ extension AccessibilityChannel {
 
     /// A real AX failure during a rebuild makes this complete poll unreadable; the next poll must
     /// start over from the same bound table. The status classification intentionally lives on the
-    /// AX result, not on a named marker-list site. A reader-created corroboration mismatch uses
-    /// the same diagnostic status but is a failed observation, not an AX failure to retry.
-    private static func isTransientMarkerReadbackFailure(
-        _ failure: AXLogicProElements.MarkerListReadFailure
+    /// AX result. Discard a poll when AXRows changes mid-scroll or still shows the
+    /// pre-write count while the children show one fewer. Neither proves deletion.
+    static func isTransientMarkerReadbackFailure(
+        _ failure: AXLogicProElements.MarkerListReadFailure, beforeCount: Int
     ) -> Bool {
-        failure.origin == .axRead && failure.status.isTransientDuringRebuild
+        if failure.origin == .axRead { return failure.status.isTransientDuringRebuild }
+        guard failure.status.raw == AXError.cannotComplete.rawValue else { return false }
+        if failure.site == .axRows { return true }
+        return failure.site == .structuralChildren && failure.axRowsCount == beforeCount
+            && failure.structuralChildrenCount == beforeCount - 1
     }
 
     /// Adds diagnostic-only detail to a post-write State-B receipt. Every value comes from the
