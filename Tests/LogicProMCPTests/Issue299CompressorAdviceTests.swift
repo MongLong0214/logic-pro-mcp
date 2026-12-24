@@ -81,7 +81,7 @@ struct Issue299CompressorAdviceTests {
         #expect(abs((dynamics["levelRangeDb"] as? Double ?? 0) - 18) < 1)
         let changes = try #require(object["changes"] as? [[String: Any]])
         #expect(changes.count == 7)
-        #expect(changes.first { $0["param"] as? String == "auto_release" }?["value"] as? Bool == false)
+        do { let held = changes.first { $0["param"] as? String == "auto_release" }?["value"] as? Bool == false; #expect(held) }
         #expect(changes.first { $0["param"] as? String == "auto_gain" }?["value"] as? String == "Off")
         let missing = AudioDispatcher.handle(command: "recommend_compressor", params: [:])
         let missingFlagged = try #require(missing.isError)

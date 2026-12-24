@@ -280,11 +280,11 @@ struct Issue955ParameterListTests {
             params["project_epoch"] = epoch
             params["project_expected_path"] = path
             let apply = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: params))
-            #expect(apply["idempotency_conflict"] as? Bool == true)
-            #expect(apply["write_attempted"] as? Bool == false)
+            do { let held = apply["idempotency_conflict"] as? Bool == true; #expect(held) }
+            do { let held = apply["write_attempted"] as? Bool == false; #expect(held) }
             let undo = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: params))
             #expect(undo["error"] as? String == "stale_target_reference")
-            #expect(undo["write_attempted"] as? Bool == false)
+            do { let held = undo["write_attempted"] as? Bool == false; #expect(held) }
             #expect(await fake.writes.isEmpty)
         }
     }
