@@ -125,6 +125,23 @@ final class OperationTraceContext: @unchecked Sendable {
     let deadlineCap: ContinuousClock.Instant?
     /// The caller's remembered cancellation, independent of detached-task registration.
     let cancellationRequested: @Sendable () -> Bool
+
+    // A request to stop automation applies only to forward work. Feeding it
+    // into the general AX walk guard would also abort cleanup and readback.
+    enum AutomationStop: Sendable { case cancelled, deadline, gateLost }
+    let automationStop: (@Sendable () -> AutomationStop?)?
+    static var automationInterruption: AutomationStop? {
+        if let check = current?.automationStop { return check() }
+        if Task.isCancelled || current?.cancellationRequested() == true { return .cancelled }
+        if current?.ownsGate() == false { return .gateLost }
+        return nil
+    }
+
+    static func admitAutomation(_ stage: String) -> Bool {
+        if current?.automationStop == nil, automationInterruption != nil { return false }
+        return claimDeadlineEffect(stage, rejectTaskCancellationWithoutContext: true)
+    }
+
     /// #1551: atomically reserve an irreversible effect against the command
     /// deadline. Only operations that opt into the deadline/effect handshake
     /// install this closure; every existing context otherwise preserves its
@@ -161,6 +178,7 @@ final class OperationTraceContext: @unchecked Sendable {
         deadline: ContinuousClock.Instant? = nil,
         deadlineCap: ContinuousClock.Instant? = nil,
         cancellationRequested: @escaping @Sendable () -> Bool = { false },
+        automationStop: (@Sendable () -> AutomationStop?)? = nil,
         claimDeadlineEffect: (@Sendable (String) -> Bool)? = nil,
         allowRouteAfterDeadlineEffect: (@Sendable () -> Bool)? = nil,
         requiresAcknowledgedDelivery: Bool = false,
@@ -173,6 +191,7 @@ final class OperationTraceContext: @unchecked Sendable {
         self.currentDeadline = deadline
         self.deadlineCap = deadlineCap
         self.cancellationRequested = cancellationRequested
+        self.automationStop = automationStop ?? inherited?.automationStop
         self.claimDeadlineEffect = claimDeadlineEffect ?? inherited?.claimDeadlineEffect
         self.allowRouteAfterDeadlineEffect = allowRouteAfterDeadlineEffect
             ?? inherited?.allowRouteAfterDeadlineEffect

@@ -513,6 +513,10 @@ actor ChannelRouter {
         var executedChannelCount = 0
 
         for channelID in chain {
+            if operation == "track.set_automation", executedChannelCount > 0,
+               let stop = OperationTraceContext.automationInterruption {
+                return AutomationRefusal.result(stop, fields: decodedJSONObject(lastError) ?? [:])
+            }
             guard let channel = channels[channelID] else {
                 Log.debug("Channel \(channelID.rawValue) not registered, skipping", subsystem: "router")
                 continue

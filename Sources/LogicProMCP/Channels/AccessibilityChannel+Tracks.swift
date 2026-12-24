@@ -2659,6 +2659,19 @@ extension AccessibilityChannel {
         guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
               case .notFound = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime),
               !AXLogicProElements.dialogPresent(runtime: runtime) else { return await write() }
+        // Showing the Mixer can dismiss an unrelated popup before the strip
+        // gets a chance to establish its own empty baseline.
+        if operation == "track.set_automation", let pid = runtime.logicProPID(),
+           let windows = runtime.onScreenWindowList() {
+            let popups = LogicOnScreenWindows.logicOwned(windows, logicPID: pid)
+                .filter { $0.layer == LogicOnScreenWindows.popupMenuLevel }.map(\.number)
+            if !popups.isEmpty {
+                return .error(HonestContract.encodeStateC(error: .unsupportedState,
+                    hint: "An existing Logic popup was left alone. The Mixer was not opened.",
+                    extras: ["operation": operation, "write_attempted": false, "menu_closed": false,
+                             "popup_windows_left_open": popups]))
+            }
+        }
         let loan = await borrowingTrackMixer(runtime: runtime, matchingSelection: !["track.set_automation", "track.stack"].contains(operation),
                                              write: write)
         var facts: [String: Any] = [:]

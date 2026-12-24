@@ -31,7 +31,7 @@ class Probe(Live):
     def start(self):
         # Own both pipe ends without a background reader that could hold stdout
         # open after the client disconnects.
-        with (self.out / "server.stderr").open("wb") as log:
+        with (self.out / "server.stderr").open("ab") as log:
             self.server = subprocess.Popen([self.binary], stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE, stderr=log, text=True, bufsize=1)
         self.buffer = b""
@@ -82,22 +82,24 @@ def interrupt(host, pid, case):
     request = host.submit("tools/call", {"name": "logic_tracks", "arguments": {
         "command": "set_automation", "params": {"index": 2, "mode": "touch"}}})
     start = time.monotonic()
-    timed = case == "cancel_300ms"
+    ever_seen = False
+    delay = {"cancel_before": 0.03, "cancel_300ms": 0.300}.get(case)
     while True:
         seen = popup_ids(pid)
+        ever_seen |= bool(seen)
         elapsed = time.monotonic() - start
-        trigger = elapsed >= 0.300 if timed else bool(seen)
+        trigger = elapsed >= delay if delay is not None else bool(seen)
         if trigger or elapsed >= 6 or server.poll() is not None:
             break
         time.sleep(0.004)
     witnessed = len(seen) == 1
     fired = False
-    if case.startswith("cancel") and (timed or witnessed):
+    if case.startswith("cancel") and (delay is not None or witnessed):
         host.notify("notifications/cancelled", {"requestId": request, "reason": "automation popup probe"})
         fired = True
     elif case == "disconnect" and witnessed:
         server.stdin.close()
-        server.stdout.close()
+        # EOF on the request pipe. Keep reading the final receipt on stdout.
         fired = True
     elif case == "deadline" and witnessed:
         # tracks.set_automation uses DeadlineClass.short (25 s). Only stop our
@@ -114,28 +116,54 @@ def interrupt(host, pid, case):
             server.send_signal(signal.SIGCONT)
     emit(case=case, popup_ids=sorted(seen), observed_ms=round(1000 * elapsed),
          interrupted_while_open=fired and witnessed)
-    confirmed = False
     try:
+        reply = host.receive(request, 12)
+        emit(case=case, response=reply)
         if server.stdin.closed:
             emit(case=case, server_exit=server.wait(timeout=10))
-            confirmed = True
-        else:
-            reply = host.receive(request, 12)
-            emit(case=case, response=reply)
-            result = reply.get("result", {})
-            raw = (result.get("content") or [{}])[0].get("text", "{}")
-            try:
-                body = json.loads(raw)
-            except ValueError:
-                body = {}
-            error = body.get("error") if isinstance(body, dict) else None
-            if case == "deadline":
-                confirmed = error == "operation_timeout" and body.get("timeout_sec") == 25
-            else:
-                confirmed = reply.get("error", {}).get("code") == -32800 or error == "cancelled"
-    except (TimeoutError, EOFError, subprocess.TimeoutExpired) as exc:
+        raw = (reply.get("result", {}).get("content") or [{}])[0].get("text", "{}")
+        body = json.loads(raw)
+    except (TimeoutError, EOFError, ValueError, subprocess.TimeoutExpired) as exc:
         emit(case=case, response_error=str(exc))
-    return fired and witnessed and confirmed
+        return False, {}
+    timing = not ever_seen if case == "cancel_before" else (delay is not None or witnessed)
+    return fired and timing, body if isinstance(body, dict) else {}
+
+
+def judge(case, body, before, observed):
+    if before != "read" or body.get("mixer_shown_and_hidden_again", True) is not True:
+        return None
+    refused = body.get("state") == "C" and body.get("write_attempted") is False
+    if case == "deadline":
+        if (refused and body.get("error") == "operation_timeout"
+                and body.get("effect_unknown") is False and before == observed):
+            return "deadline_before_change"
+        return None
+    if body.get("menu_closed") is not True or body.get("mode_before") != before:
+        return None
+    if (refused and body.get("error") == "cancelled" and before == observed
+            and "observed_mode" in body and body["observed_mode"] in (observed, None)
+            and "cancel_received" not in body):
+        return "before_change"
+    if (case != "cancel_before" and body.get("cancel_received") == "after_change"
+            and body.get("error") != "cancelled"
+            and body.get("write_attempted") is True and body.get("observed_mode") == observed
+            and observed in ("read", "touch") and body.get("state") in ("A", "B")
+            and (body["state"] != "A" or (observed == "touch" and body.get("verified") is True))):
+        return "after_change"
+    return None
+
+
+def establish_read(host):
+    if host.server.stdin.closed or host.server.poll() is not None:
+        if host.server.poll() is None:
+            host.server.wait(timeout=10)
+        host.start()
+    reply, refused = host.call("tracks.set_automation", {"index": 2, "mode": "read"})
+    mode = host.read_strip(2, "automation")
+    if refused or reply.get("verified") is not True or reply.get("observed_mode") != mode or mode != "read":
+        raise RuntimeError(f"could not establish Read mode: {reply}, AX={mode}")
+    return mode
 
 
 def after(host, pid, case):
@@ -179,14 +207,28 @@ def run_case(binary, folder, case):
             raise RuntimeError("need only the stopped fixture")
         owned = True
         host.start()
-        before, refused = host.call("tracks.set_automation", {"index": 2, "mode": "read"})
-        if refused or before.get("verified") is not True or before.get("observed_mode") != "read":
-            raise RuntimeError(f"could not establish Read mode: {before}")
+        host.names["track2"] = host.read_tracks()[2]
+        before = establish_read(host)
+        mixer = host.read_mixer_visible()
+        clean = False
         try:
-            proved = interrupt(host, pid, case)
+            try:
+                fired, body = interrupt(host, pid, case)
+            finally:
+                clean = after(host, pid, case)
+            if not clean:
+                return None
+            restored = host.read_mixer_visible() == mixer
+            observed = host.read_strip(2, "automation")
+            order = judge(case, body, before, observed) if fired and restored else None
+            emit(case=case, before=before, after=observed, mixer_restored=restored, order=order)
+            return order
         finally:
-            clean = after(host, pid, case)
-        return clean and proved
+            # Never send another mode press into an unidentified popup.
+            if clean and not popup_ids(pid) and not host.overlays():
+                emit(case=case, reset=establish_read(host))
+            else:
+                raise RuntimeError("could not verify safe Read reset")
     finally:
         server = host.server
         if server and server.poll() is None:
@@ -213,14 +255,19 @@ def main():
     out = Path(tempfile.mkdtemp(prefix="automation-interruptions-")).resolve()
     emit(records=str(out))
     results = {}
-    for case in ("cancel_300ms", "cancel_open", "disconnect", "deadline"):
+    cases = ["cancel_before"] + ["cancel_open"] * 10 + ["cancel_300ms", "disconnect", "deadline"]
+    for n, case in enumerate(cases):
+        key = f"{n:02d}-{case}"
         try:
-            results[case] = run_case(binary, out / case, case)
+            results[key] = run_case(binary, out / key, case)
         except Exception as exc:
-            emit(case=case, failure=str(exc))
-            results[case] = False
-    emit(proved=results)
-    return 0 if (results["cancel_300ms"] or results["cancel_open"]) and results["disconnect"] and results["deadline"] else 1
+            emit(case=key, failure=str(exc))
+            results[key] = None
+    wins = [k for k, order in results.items() if "-cancel_" in k and order == "before_change"]
+    open_wins = sum(k.endswith("-cancel_open") for k in wins)
+    emit(results=results, cancels_before_change=len(wins), open_cancels_before_change=open_wins,
+         cancel_open="proved" if open_wins else "not proved")
+    return 0 if all(results.values()) and open_wins else 1
 
 
 if __name__ == "__main__":

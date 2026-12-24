@@ -429,6 +429,26 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(f.events.filter { $0.hasPrefix("mixer_") } == ["mixer_shown", "mixer_write:2", "mixer_hidden"])
     }
 
+    @Test func cancelledAutomationReturnsBorrowedMixer() async throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.hideMixerWithRegionInFocus()
+        let text = await automationCancellationReceipt(at: "borrowed") { fire in
+            await AccessibilityChannel.trackMixerWrite(operation: "track.set_automation", runtime: f.runtime) {
+                #expect(f.mixerIsShown)
+                fire("borrowed")
+                guard let stop = OperationTraceContext.automationInterruption else { return .error("missed cancel") }
+                return AutomationRefusal.result(stop, fields: ["mode_before": "read", "observed_mode": "read"])
+            }
+        }
+        let body = try #require(decodedJSONObject(text))
+        #expect(body["error"] as? String == "cancelled")
+        do {
+            let held = body["mixer_shown_and_hidden_again"] as? Bool == true
+            #expect(held)
+        }
+        #expect(!f.mixerIsShown)
+    }
+
     // The stack and automation fixtures lack the inner controls. Even an
     // inner refusal must return the Mixer to its owner.
     @Test(arguments: ["track.set_arm", "track.set_mute", "track.set_solo", "track.stack", "track.set_automation"])

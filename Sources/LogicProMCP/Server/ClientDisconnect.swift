@@ -14,6 +14,8 @@ enum ClientDisconnect {
     private final class Slot: @unchecked Sendable {
         let lock = NSLock()
         var handler: (@Sendable (String) -> Void)?
+        var disconnected = false
+        var automation: [UUID: @Sendable () -> Void] = [:]
     }
 
     private static let slot = Slot()
@@ -23,6 +25,7 @@ enum ClientDisconnect {
     static func install(_ handler: (@Sendable (String) -> Void)?) {
         slot.lock.lock()
         slot.handler = handler
+        slot.disconnected = false
         slot.lock.unlock()
     }
 
@@ -42,10 +45,32 @@ enum ClientDisconnect {
         while !Task.isCancelled { try? await Task.sleep(nanoseconds: 1_000_000_000) }
     }
 
+    // EOF ends the SDK receive loop without cancelling pending handlers.
+    // Deliver that request to the same race as notifications/cancelled.
+    static func observeAutomation(_ cancel: @escaping @Sendable () -> Void) -> UUID? {
+        let id = UUID()
+        slot.lock.lock()
+        guard slot.handler != nil else { slot.lock.unlock(); return nil }
+        let ended = slot.disconnected
+        slot.automation[id] = cancel
+        slot.lock.unlock()
+        if ended { cancel() }
+        return id
+    }
+
+    static func removeAutomation(_ id: UUID) {
+        slot.lock.lock()
+        slot.automation[id] = nil
+        slot.lock.unlock()
+    }
+
     static func report(_ reason: String) {
         slot.lock.lock()
         let handler = slot.handler
+        slot.disconnected = true
+        let cancellations = Array(slot.automation.values)
         slot.lock.unlock()
+        for cancel in cancellations { cancel() }
         handler?(reason)
     }
 

@@ -1,6 +1,33 @@
 import ApplicationServices
 import Foundation
 
+enum AutomationRefusal {
+    static func result(_ stop: OperationTraceContext.AutomationStop, fields: [String: Any]) -> ChannelResult {
+        var facts = fields
+        for key in ["state", "success", "verified", "error", "reason", "hint"] { facts.removeValue(forKey: key) }
+        facts["operation"] = "track.set_automation"
+        facts["write_attempted"] = false
+        facts["automation_write_attempted"] = false
+        facts["mode_before"] = facts["mode_before"] ?? NSNull()
+        facts["observed_mode"] = facts["observed_mode"] ?? NSNull()
+        facts["menu_closed"] = facts["menu_closed"] ?? true
+        if stop == .deadline { facts["effect_unknown"] = false }
+        let unchanged = (facts["mode_before"] as? String).map { $0 == (facts["observed_mode"] as? String) } == true
+        let error: HonestContract.FailureError = switch stop {
+        case .cancelled: .cancelled
+        case .gateLost: .mutationGateNotOwned
+        case .deadline: .operationTimeout
+        }
+        let reason: String = switch stop {
+        case .cancelled: "Cancelled before the automation mode press."
+        case .gateLost: "Mutation gate ownership was lost before the automation mode press."
+        case .deadline: "The deadline expired before the automation mode press."
+        }
+        return .error(HonestContract.encodeStateC(error: error,
+            hint: reason + (unchanged ? " The mode is unchanged." : ""), extras: facts))
+    }
+}
+
 /// `track.set_automation`: the automation menu of the track's own Mixer strip.
 ///
 /// The strip carries a group described "Read, automation enabled" with a list button. Pressing it opens the mode
@@ -24,18 +51,10 @@ extension AccessibilityChannel {
 
     static func setAutomationMode(
         params: [String: String], runtime: AXLogicProElements.Runtime,
-        escape: (pid_t) -> Void = PopupWatch.escape,
+        escape: ((pid_t) -> Void)? = nil,
         wait: (Double, () -> Bool) -> Bool = {
             ReadbackPoll.until(bound: UInt32($0 * 1_000_000), step: 50_000, confirm: false, check: $1)
         }
-    ) async -> ChannelResult {
-        let watch = PopupWatch(runtime)
-        let result = await runAutomationMode(params: params, runtime: runtime, wait: wait)
-        return watch?.finishing(result, runtime: runtime, escape: escape) ?? result
-    }
-
-    private static func runAutomationMode(
-        params: [String: String], runtime: AXLogicProElements.Runtime, wait: (Double, () -> Bool) -> Bool
     ) async -> ChannelResult {
         let ax = runtime.ax, operation = "track.set_automation"
         func refuse(_ error: HonestContract.FailureError, _ hint: String) -> ChannelResult {
@@ -104,59 +123,136 @@ extension AccessibilityChannel {
         }
         var extras: [String: Any] = ["operation": operation, "track": track, "track_name": rows[track].name, "mode": requested.rawValue,
                                      "mode_before": before.rawValue, "via": "mixer_strip_menu"]
-        func finish(_ written: Bool) -> ChannelResult {
-            let now = observed()
+        func interrupted(_ stop: OperationTraceContext.AutomationStop) -> ChannelResult {
+            extras["observed_mode"] = observed()?.rawValue ?? NSNull()
+            return AutomationRefusal.result(stop, fields: extras)
+        }
+        func finish(_ written: Bool, _ now: AutomationMode?) -> ChannelResult {
             extras["observed_mode"] = now?.rawValue ?? NSNull()
             extras["write_attempted"] = written
             if now == requested { return .success(HonestContract.encodeStateA(extras: extras)) }
             return .success(HonestContract.encodeStateB(reason: now == nil ? .readbackUnavailable : .readbackMismatch, extras: extras))
         }
-        if before == requested { return finish(false) }
+        func popupNumbers() -> [Int]? {
+            guard let pid = runtime.logicProPID(), let windows = runtime.onScreenWindowList() else { return nil }
+            return LogicOnScreenWindows.logicOwned(windows, logicPID: pid)
+                .filter { $0.layer == LogicOnScreenWindows.popupMenuLevel }.map(\.number)
+        }
+        func foreign(_ open: [AXUIElement]) {
+            extras["menu_closed"] = false
+            extras["menus_left_open"] = open.map {
+                AXHelpers.getTitle($0, runtime: ax) ?? AXHelpers.getIdentifier($0, runtime: ax) ?? "unidentified AXMenu"
+            }
+            if let numbers = popupNumbers() { extras["popup_windows_left_open"] = numbers }
+        }
         let lists = AXHelpers.getChildren(control, runtime: ax).filter { AXHelpers.getRole($0, runtime: ax) == (kAXButtonRole as String) }
-        guard lists.count == 1, menus().isEmpty else { return refuse(.elementNotFound, "The automation menu cannot be opened") }
-        guard PopupWatch(runtime) != nil else {
-            return refuse(.unsupportedState, "Logic's popup layer is occupied or unreadable")
+        extras["menu_closed"] = true
+        let preexisting = menus()
+        guard preexisting.isEmpty, let watch = PopupWatch(runtime) else {
+            foreign(preexisting)
+            if let stop = OperationTraceContext.automationInterruption { return interrupted(stop) }
+            extras["write_attempted"] = false
+            return .error(HonestContract.encodeStateC(error: .unsupportedState,
+                hint: "Logic's existing or unreadable popup was left alone.", extras: extras))
         }
-        guard AXTrackStackSurface.actuate({ Press.once(lists[0], runtime: ax); return true }) else {
-            return refuse(.elementNotFound, "The automation menu could not be pressed")
+        if let stop = OperationTraceContext.automationInterruption { return interrupted(stop) }
+        if before == requested { return finish(false, before) }
+        guard lists.count == 1 else { return refuse(.elementNotFound, "The automation menu cannot be opened") }
+        guard OperationTraceContext.admitAutomation("automation_menu") else {
+            return interrupted(OperationTraceContext.automationInterruption ?? .gateLost)
         }
-        func closing(_ result: ChannelResult) -> ChannelResult {
-            let remaining = menus()
-            guard !remaining.isEmpty else { return result }
-            for menu in remaining { _ = AXHelpers.performAction(menu, kAXCancelAction as String, runtime: ax) }
-            let cleared = wait(1) { menus().isEmpty }
-            guard var fields = decodedJSONObject(result.message) else { return result }
-            fields["popup_ax_cancel_attempted"] = true
-            fields["popup_ax_absence_observed"] = cleared
-            if !cleared && result.isSuccess {
-                fields["state"] = "B"
-                fields["verified"] = false
-                fields["reason"] = "popup_cleanup_unconfirmed"
-            }
-            return result.with(message: HonestContract.jsonString(fields))
-        }
+        Press.once(lists[0], runtime: ax)
+        // Pin both witnesses. A replacement menu never inherits the opening
+        // press, even if it offers the same mode or has the same parent.
         var owned: AXUIElement?
+        var number: Int?
+        var ambiguous = false
         var choice: AXUIElement?
-        _ = wait(2, {
+        func capture() -> Bool {
             let open = menus()
-            guard open.count == 1 else { return false }
-            owned = open[0]
-            let items = AXHelpers.getChildren(open[0], runtime: ax).filter {
-                label.containsNormalized(AXHelpers.getTitle($0, runtime: ax))
+            let numbers = popupNumbers() ?? []
+            if numbers.count > 1 || open.count > 1 { ambiguous = true; return true }
+            if let first = numbers.first {
+                if let number, number != first { ambiguous = true; return true }
+                number = first
             }
-            guard items.count == 1 else { return false }
-            choice = items[0]
+            guard let menu = open.first else { return false }
+            if let owned, !CFEqual(menu, owned) { ambiguous = true; return true }
+            let items = AXHelpers.getChildren(menu, runtime: ax)
+            guard items.contains(where: { automationMode(named: AXHelpers.getTitle($0, runtime: ax)) == before }) else {
+                // Never fall back to Escape for an identifiable foreign menu.
+                if !items.isEmpty { ambiguous = true; return true }
+                return false
+            }
+            owned = menu
+            let matches = items.filter { label.containsNormalized(AXHelpers.getTitle($0, runtime: ax)) }
+            guard matches.count == 1 else { return false }
+            choice = matches[0]
             return true
-        })
-        guard let menu = owned, let item = choice, menus().count == 1,
-              menus().contains(where: { CFEqual($0, menu) }),
+        }
+        _ = wait(2) { capture() || OperationTraceContext.automationInterruption != nil }
+        // AX may still be publishing our popup at the cancellation boundary.
+        // Only wait for ownership evidence here, never for a selectable item.
+        if owned == nil && !ambiguous && OperationTraceContext.automationInterruption != nil {
+            _ = wait(0.3) {
+                _ = capture()
+                return owned != nil || ambiguous
+            }
+        }
+        func closeOwned() {
+            var open = menus()
+            let numbers = popupNumbers()
+            if !open.isEmpty {
+                guard !ambiguous, open.count == 1, let owned, CFEqual(open[0], owned),
+                      numbers?.isEmpty == true || number.map({ numbers == [$0] }) == true else {
+                    foreign(open)
+                    return
+                }
+                extras["popup_ax_cancel_attempted"] = true
+                _ = AXHelpers.performAction(owned, kAXCancelAction as String, runtime: ax)
+                extras["popup_ax_absence_observed"] = wait(1) { menus().isEmpty }
+                open = menus()
+            }
+            if let number, !ambiguous, popupNumbers() == [number],
+               (open.isEmpty || (open.count == 1 && owned.map { CFEqual(open[0], $0) } == true)),
+               watch.held(runtime, popupNumber: number) {
+                if let escape { escape(watch.pid) } else { PopupWatch.escape(watch.pid, popupNumber: number) }
+                extras["popup_cleanup_action"] = "pid_escape"
+                _ = wait(1) { popupNumbers()?.isEmpty == true }
+            }
+            let remaining = popupNumbers()
+            open = menus()
+            let closed = open.isEmpty && remaining?.isEmpty == true
+            extras["menu_closed"] = closed
+            if !closed { foreign(open) }
+            if number != nil || !closed {
+                extras["popup_menu_state"] = closed ? "dismissed" : "could_not_be_dismissed"
+                extras["popup_menu_remaining_window_count"] = remaining.map { $0.count as Any } ?? NSNull()
+            }
+        }
+        func stopBeforePress(_ stop: OperationTraceContext.AutomationStop) -> ChannelResult {
+            closeOwned()
+            return interrupted(stop)
+        }
+        if let stop = OperationTraceContext.automationInterruption { return stopBeforePress(stop) }
+        let current = menus()
+        guard !ambiguous, let menu = owned, let item = choice, current.count == 1, CFEqual(current[0], menu),
+              popupNumbers() == (number.map { [$0] } ?? []),
               AXHelpers.getChildren(menu, runtime: ax).contains(where: { CFEqual($0, item) }),
               label.containsNormalized(AXHelpers.getTitle(item, runtime: ax)) else {
-            return closing(refuse(.elementNotFound, owned == nil ? "The automation menu was not readable through Accessibility"
-                : "The automation menu does not offer a unique \(requested.rawValue)"))
+            closeOwned()
+            if let stop = OperationTraceContext.automationInterruption { return interrupted(stop) }
+            extras["write_attempted"] = false
+            return .error(HonestContract.encodeStateC(error: .elementNotFound,
+                hint: "The automation menu did not offer a verified, unique \(requested.rawValue) item.", extras: extras))
+        }
+        guard OperationTraceContext.admitAutomation("automation_change") else {
+            return stopBeforePress(OperationTraceContext.automationInterruption ?? .gateLost)
         }
         Press.once(item, runtime: ax)
+        extras["write_attempted"] = true
         _ = wait(2) { observed() == requested && menus().isEmpty }
+        closeOwned()
         // Two clean reads after the mode: the warning can come a moment later than the mode does.
         var modal = AutomationModalWatch()
         let reconcileModal = automationModalReconciler(runtime: runtime)
@@ -165,10 +261,15 @@ extension AccessibilityChannel {
             _ = wait(0.05) { false }
         }
         modal.apply(to: &extras)
+        let finalMode = observed()
+        extras["observed_mode"] = finalMode?.rawValue ?? NSNull()
+        if extras["menu_closed"] as? Bool != true {
+            return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+        }
         switch modal.lastRead {
-        case .open: return closing(.success(HonestContract.encodeStateB(reason: .modalLeftOpen, extras: extras)))
-        case .unreadable: return closing(.success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras)))
-        case .clear: return closing(finish(true))
+        case .open: return .success(HonestContract.encodeStateB(reason: .modalLeftOpen, extras: extras))
+        case .unreadable: return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+        case .clear: return finish(true, finalMode)
         }
     }
 }

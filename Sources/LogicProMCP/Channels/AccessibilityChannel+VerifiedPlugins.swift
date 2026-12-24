@@ -6256,6 +6256,10 @@ extension AccessibilityChannel {
         }
 
         static func escape(_ pid: pid_t) {
+            escape(pid, popupNumber: nil)
+        }
+
+        static func escape(_ pid: pid_t, popupNumber: Int?) {
             guard let down = LayoutKeyResolver.keyEvent(source: nil, usKeyCode: 53, keyDown: true),
                   let up = LayoutKeyResolver.keyEvent(source: nil, usKeyCode: 53, keyDown: false) else { return }
             _ = InputGuard.production.postingKey {
@@ -6264,6 +6268,11 @@ extension AccessibilityChannel {
                       LogicOnScreenWindows.keyboardOwnerIsLogic(windows, logicPID: pid, focusedApplicationPID: pid) == true,
                       LogicOnScreenWindows.keyboardWindow(windows)?[kCGWindowLayer as String] as? Int == 0,
                       LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 1 else { return false }
+                if let popupNumber {
+                    guard LogicOnScreenWindows.logicOwned(windows, logicPID: pid).contains(where: {
+                        $0.layer == LogicOnScreenWindows.popupMenuLevel && $0.number == popupNumber
+                    }) else { return false }
+                }
                 down.postToPid(pid)
                 up.postToPid(pid)
                 return true

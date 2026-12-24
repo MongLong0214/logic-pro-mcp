@@ -1120,7 +1120,11 @@ actor LogicProServer {
             if let lastStage = deadlineEffect.lastStage {
                 extras["last_write_boundary"] = lastStage
             }
-            if tool == ToolID.logicTracks.rawValue, command == "record_sequence" {
+            if tool == ToolID.logicTracks.rawValue, command == "set_automation", !deadlineEffect.writeAttempted {
+                extras["effect_unknown"] = false
+                extras["automation_write_attempted"] = false
+                timeoutHint = "The deadline won before the automation mode press. This command did not change the mode. UI cleanup may still be running."
+            } else if tool == ToolID.logicTracks.rawValue, command == "record_sequence" {
                 extras["import_started"] = deadlineEffect.importStarted
                 if deadlineEffect.importStarted {
                     extras["safe_to_retry"] = false
@@ -1156,6 +1160,16 @@ actor LogicProServer {
             extras["safe_to_retry"] = true
         }
         extras.merge(liveness.fields) { _, new in new }
+        // Even a cancelled request has a finite bound if cleanup wedges.
+        // No completed worker means no evidence of dismissal or readback.
+        if deadlineEffect?.automationCancelled == true {
+            if deadlineEffect?.writeAttempted == false {
+                extras["menu_closed"] = NSNull()
+                extras["cleanup_pending"] = true
+                return toolTextResult(AutomationRefusal.result(.cancelled, fields: extras))
+            }
+            extras["cancel_received"] = "after_change"
+        }
         if deadlineEffect?.writeAttempted == true {
             // #1565: a write was attempted and may still land, so this is not State C (a clean
             // failure). It is State B with the outcome unknown; the caller re-verifies with a read.
@@ -1282,6 +1296,7 @@ actor LogicProServer {
     ) async -> CallTool.Result {
         let deadline = deadlineOverride ?? commandDeadlineSeconds(tool: tool, command: command)
         let singleStep = isSingleStepMutation(tool: tool, command: command)
+        let automation = OperationRegistry.spec(tool: tool, command: command)?.id == .tracksSetAutomation
         let requestStart = deadlineClock.now()
         let operationDeadline = outerAbsoluteDeadline ?? requestStart.advanced(by: .seconds(deadline))
         let operation = operationName(tool: tool, command: command)
@@ -1326,7 +1341,7 @@ actor LogicProServer {
             // A single-step mutation that has started a physical effect drains under its own
             // claim: no TTL or grace reclaim may hand Logic to a successor meanwhile.
             switch mutationGate.acquire(operation: operation,
-                                        reclaimPolicy: singleStep ? .releaseOnly : .automatic) {
+                                        reclaimPolicy: singleStep || automation ? .releaseOnly : .automatic) {
             case .contended(let contention):
                 return mutationInProgressResult(
                     tool: tool,
@@ -1342,17 +1357,25 @@ actor LogicProServer {
             heldMutationGate = nil
             heldClaim = nil
         }
+        let ownsGate: @Sendable () -> Bool = { [heldMutationGate, heldClaim] in
+            guard let heldMutationGate, let heldClaim else { return true }
+            return heldMutationGate.stillOwns(heldClaim)
+        }
+        let race = DeadlineRace(singleStep: singleStep, automation: automation, ownsGate: ownsGate,
+                                admissionDeadline: singleStep || automation ? operationDeadline : nil,
+                                now: deadlineClock.now)
+        let disconnect = automation ? ClientDisconnect.observeAutomation { race.cancelAutomation() } : nil
+        defer { if let disconnect { ClientDisconnect.removeAutomation(disconnect) } }
         let callerCancellation = PopulationCancellationHandle()
         return await withTaskCancellationHandler { () async -> CallTool.Result in
             await withCheckedContinuation { (continuation: CheckedContinuation<CallTool.Result, Never>) -> Void in
-                let race = DeadlineRace(singleStep: singleStep,
-                                        admissionDeadline: singleStep ? operationDeadline : nil,
-                                        now: deadlineClock.now)
                 let timeoutHandle = DeadlineTimeoutHandle()
                 var physicalEffectAdmission: (@Sendable () -> Bool)?
                 if singleStep {
                     physicalEffectAdmission = { race.admitPhysicalEffect() }
                 }
+                let automationStop: (@Sendable () -> OperationTraceContext.AutomationStop?)?
+                if automation { automationStop = { race.automationStop() } } else { automationStop = nil }
                 let deadlineEffectClaim: (@Sendable (String) -> Bool)?
                 let deadlineRoutePermission: (@Sendable () -> Bool)?
                 if mutatingCommand {
@@ -1373,13 +1396,11 @@ actor LogicProServer {
                     // grace before any successor can acquire — so this is the explicit
                     // ownership invariant and an independently testable seam, not a
                     // behavior change. Returns true when no gate is held.
-                    ownsGate: { [heldMutationGate, heldClaim] in
-                        guard let heldMutationGate, let heldClaim else { return true }
-                        return heldMutationGate.stillOwns(heldClaim)
-                    },
+                    ownsGate: ownsGate,
                     deadline: operationDeadline,
                     deadlineCap: deadlineCap,
                     cancellationRequested: { ownedObservationRead && callerCancellation.isCancelled },
+                    automationStop: automationStop,
                     claimDeadlineEffect: deadlineEffectClaim,
                     allowRouteAfterDeadlineEffect: deadlineRoutePermission,
                     admitPhysicalEffect: physicalEffectAdmission
@@ -1450,7 +1471,7 @@ actor LogicProServer {
                             singleStep: singleStep
                         )
                         continuation.resume(returning: result)
-                        workTask.cancel()
+                        if !automation { workTask.cancel() }
                         // #201: the deadline has abandoned this op. Start the gate's
                         // bounded reclaim grace so a successor mutation recovers
                         // without waiting for the (possibly wedged) work to return or
@@ -1460,7 +1481,7 @@ actor LogicProServer {
                             // A single-step timeout wins only before any physical effect, and
                             // every later effect is refused, so the abandoned worker can no
                             // longer write; its claim may be reclaimed after the grace.
-                            heldMutationGate.markTimedOut(heldClaim, force: singleStep)
+                            heldMutationGate.markTimedOut(heldClaim, force: singleStep || automation)
                         }
                     }
                     timeoutHandle.set(timeoutTask)
@@ -1470,6 +1491,7 @@ actor LogicProServer {
             }
         } onCancel: {
             // Other commands retain their existing mutation/deadline semantics.
+            if automation { race.cancelAutomation() }
             if forwardsCallerCancellation { callerCancellation.cancel() }
         }
     }
@@ -1611,6 +1633,7 @@ actor LogicProServer {
         var writeAttempted = false
         var importStarted = false
         var lastStage: String?
+        var automationCancelled = false
     }
 
     private final class DeadlineRace: @unchecked Sendable {
@@ -1625,9 +1648,15 @@ actor LogicProServer {
         private let admissionDeadline: ContinuousClock.Instant?
         private let now: @Sendable () -> ContinuousClock.Instant
 
-        init(singleStep: Bool = false, admissionDeadline: ContinuousClock.Instant? = nil,
+        private let automation: Bool
+        private let ownsGate: @Sendable () -> Bool
+
+        init(singleStep: Bool = false, automation: Bool = false, ownsGate: @escaping @Sendable () -> Bool = { true },
+             admissionDeadline: ContinuousClock.Instant? = nil,
              now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
             self.singleStep = singleStep
+            self.automation = automation
+            self.ownsGate = ownsGate
             self.admissionDeadline = admissionDeadline
             self.now = now
         }
@@ -1647,11 +1676,38 @@ actor LogicProServer {
             return true
         }
 
+        func cancelAutomation() {
+            lock.withLock {
+                guard !resumed, effect.writeAttempted || admissionDeadline.map({ now() < $0 }) != false else { return }
+                effect.automationCancelled = true
+            }
+        }
+
+        private func automationStopLocked() -> OperationTraceContext.AutomationStop? {
+            if effect.writeAttempted { return nil }
+            if effect.automationCancelled { return .cancelled }
+            if resumed || admissionDeadline.map({ now() >= $0 }) == true { return .deadline }
+            return ownsGate() ? nil : .gateLost
+        }
+
+        func automationStop() -> OperationTraceContext.AutomationStop? {
+            lock.withLock { automationStopLocked() }
+        }
+
         func claimEffect(_ stage: String) -> Bool {
             lock.lock()
             defer { lock.unlock() }
             guard !resumed else { return false }
             if singleStep { return true }
+            if automation {
+                // Channel routing and opening the list are preparation. Only
+                // the mode press competes with cancellation for the change.
+                guard !effect.writeAttempted else { return false }
+                if stage != "automation_change" {
+                    return stage != "automation_menu" || automationStopLocked() == nil
+                }
+                guard automationStopLocked() == nil else { return false }
+            }
             effect.writeAttempted = true
             effect.importStarted = effect.importStarted || stage == "midi_import_script"
             effect.lastStage = stage
@@ -1664,7 +1720,7 @@ actor LogicProServer {
         func allowsRouteAfterEffect() -> Bool {
             lock.lock()
             defer { lock.unlock() }
-            return !(resumed && effect.writeAttempted)
+            return automation ? !resumed && !effect.writeAttempted : !(resumed && effect.writeAttempted)
         }
 
         func claimTimeout() -> (didWin: Bool, effect: DeadlineEffectSnapshot) {
@@ -1686,8 +1742,20 @@ actor LogicProServer {
                 return false
             }
             resumed = true
+            let cancelled = effect.automationCancelled
+            let changed = effect.writeAttempted
             lock.unlock()
-            continuation.resume(returning: result)
+            if cancelled, case .text(let text, _, _)? = result.content.first,
+               var fields = decodedJSONObject(text) {
+                if changed {
+                    fields["cancel_received"] = "after_change"
+                    continuation.resume(returning: toolTextResult(HonestContract.jsonString(fields), isError: result.isError == true))
+                } else {
+                    continuation.resume(returning: toolTextResult(AutomationRefusal.result(.cancelled, fields: fields)))
+                }
+            } else {
+                continuation.resume(returning: result)
+            }
             return true
         }
     }

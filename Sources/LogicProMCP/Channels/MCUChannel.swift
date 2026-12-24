@@ -626,8 +626,10 @@ actor MCUChannel: Channel {
     /// One admission covers the press AND its release: a press without its release is a held
     /// button (#862), so once the press is admitted the release always follows.
     @discardableResult
-    private func pressButton(_ function: MCUProtocol.ButtonFunction, strip: Int = 0) async -> Bool {
+    private func pressButton(_ function: MCUProtocol.ButtonFunction, strip: Int = 0,
+                             automationChange: Bool = false) async -> Bool {
         guard OperationTraceContext.admitPhysicalEffect() else { return false }
+        if automationChange, !OperationTraceContext.admitAutomation("automation_change") { return false }
         await transport.send(MCUProtocol.encodeButton(function, strip: strip, on: true))
         await transport.send(MCUProtocol.encodeButton(function, strip: strip, on: false))
         return true
@@ -1240,6 +1242,12 @@ actor MCUChannel: Channel {
             "mode": mode,
         ]
         var observedMode = await axReadback?.readAutomationMode(track)
+        extras["mode_before"] = observedMode?.rawValue ?? NSNull()
+        extras["menu_closed"] = true
+        if let stop = OperationTraceContext.automationInterruption {
+            extras["observed_mode"] = observedMode?.rawValue ?? NSNull()
+            return AutomationRefusal.result(stop, fields: extras)
+        }
         if observedMode == requestedMode {
             extras["observed_mode"] = observedMode?.rawValue
             extras["write_attempted"] = false
@@ -1247,12 +1255,17 @@ actor MCUChannel: Channel {
         }
 
         return await withBanking(targetTrack: track, operation: operation) { strip in
+            if let stop = OperationTraceContext.automationInterruption {
+                extras["observed_mode"] = await self.axReadback?.readAutomationMode(track)?.rawValue ?? NSNull()
+                return AutomationRefusal.result(stop, fields: extras)
+            }
             await self.pressButton(.select, strip: strip)
+            extras["selection_write_attempted"] = true
             var observedSelectedTrack: Int?
             if let axReadback = self.axReadback {
                 for attempt in 0..<10 {
                     observedSelectedTrack = await axReadback.readSelectedTrack()
-                    if observedSelectedTrack == track { break }
+                    if observedSelectedTrack == track || OperationTraceContext.automationInterruption != nil { break }
                     if attempt < 9 { try? await Task.sleep(nanoseconds: 50_000_000) }
                 }
             }
@@ -1261,6 +1274,10 @@ actor MCUChannel: Channel {
             if let observedSelectedTrack {
                 extras["observed_selected_track"] = observedSelectedTrack
             }
+            if let stop = OperationTraceContext.automationInterruption {
+                extras["observed_mode"] = await self.axReadback?.readAutomationMode(track)?.rawValue ?? NSNull()
+                return AutomationRefusal.result(stop, fields: extras)
+            }
             guard observedSelectedTrack == track else {
                 return .success(HonestContract.encodeStateB(
                     reason: observedSelectedTrack == nil ? .readbackUnavailable : .readbackMismatch,
@@ -1268,7 +1285,10 @@ actor MCUChannel: Channel {
                 ))
             }
 
-            await self.pressButton(function)
+            guard await self.pressButton(function, automationChange: true) else {
+                extras["observed_mode"] = await self.axReadback?.readAutomationMode(track)?.rawValue ?? NSNull()
+                return AutomationRefusal.result(OperationTraceContext.automationInterruption ?? .gateLost, fields: extras)
+            }
             extras["automation_write_attempted"] = true
             let reconcileModal = self.axReadback?.reconcileModal
             var modal = AutomationModalWatch()

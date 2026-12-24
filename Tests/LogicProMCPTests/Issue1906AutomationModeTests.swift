@@ -3,12 +3,47 @@ import Foundation
 import Testing
 @testable import LogicProMCP
 
+// Cancel the actual SDK-facing task synchronously from a deterministic
+// worker checkpoint. Forward the real admission closure on both sides of
+// the lock. No sleep, task cancellation of the worker, or release switch.
+func automationCancellationReceipt(
+    at point: String,
+    work: @escaping @Sendable (@escaping @Sendable (String) -> Void) async -> ChannelResult
+) async -> String {
+    let (stream, ready) = AsyncStream<@Sendable () -> Void>.makeStream()
+    let caller = Task {
+        await LogicProServer.runWithDeadline(tool: "logic_tracks", command: "set_automation",
+                                             mutationGate: LogicMutationGate(staleHolderTTL: 60)) {
+            var iterator = stream.makeAsyncIterator()
+            guard let cancel = await iterator.next(), let claim = OperationTraceContext.current?.claimDeadlineEffect else {
+                return toolTextResult("missing admission")
+            }
+            let fire: @Sendable (String) -> Void = { if point == $0 { cancel() } }
+            let context = OperationTraceContext(mutationGateAcquired: true, claimDeadlineEffect: { stage in
+                fire("before_" + stage)
+                let admitted = claim(stage)
+                if admitted { fire("after_" + stage) }
+                return admitted
+            })
+            return await OperationTraceContext.$current.withValue(context) {
+                let answer = await work(fire)
+                #expect(!Task.isCancelled)
+                return toolTextResult(answer)
+            }
+        }
+    }
+    ready.yield { caller.cancel() }
+    ready.finish()
+    return sharedToolText(await caller.value)
+}
+
 /// `tracks.set_automation` through the strip's own menu: a Mixer with two strips, each with the automation group
 /// Logic 13.0 shows ("읽기, 오토메이션이 활성화됨", a checkbox and a list button whose menu hangs under the Mixer).
 @Suite("#1906 automation mode by the strip's menu")
 struct Issue1906AutomationModeTests {
     private final class Fixture: @unchecked Sendable {
         let b = FakeAXRuntimeBuilder(), app: AXUIElement, mixer: AXUIElement, popUp: AXUIElement, strips: [AXUIElement]
+        var checkpoint: @Sendable (String) -> Void = { _ in }
         var acts = true, cancelled = 0, directMenu = false
         var windowOnly = false, systemAlert = false, escapes = 0, focusedPID: pid_t = 4242
 
@@ -63,11 +98,13 @@ struct Issue1906AutomationModeTests {
                 for strip in 0..<2 where CFEqual(element, b.element(9204 + strip * 10)) {
                     opened = strip
                     if !windowOnly { b.setChildren(mixer, strips + [directMenu ? b.element(9300) : popUp]) }
+                    checkpoint("menu_open")
                     return false   // Logic answers -25204 although its menu is open
                 }
                 if let title = b.attributeValue(element, kAXTitleAttribute as String) as? String, let opened {
                     if acts { b.setAttribute(b.element(9202 + opened * 10), kAXDescriptionAttribute as String, "\(["Read": "읽기", "Touch": "터치", "Latch": "래치", "Write": "쓰기"][title] ?? title), 오토메이션이 활성화됨") }
                     b.setChildren(mixer, strips)
+                    checkpoint("pressed")
                 }
                 return true
             }), onScreenWindowList: { [self] in
@@ -94,6 +131,159 @@ struct Issue1906AutomationModeTests {
                     opened = nil
                 }, wait: { _, check in check() }).message) ?? [:]
         }
+    }
+
+    @Test(arguments: ["before_automation_menu", "menu_open", "before_automation_change",
+                      "after_automation_change", "pressed", "unreadable", "unreadable_after_press"])
+    func cancelAtBoundary(point: String) async throws {
+        let f = Fixture()
+        let committed = ["after_automation_change", "pressed", "unreadable_after_press"].contains(point)
+        let text = await automationCancellationReceipt(at: point) { fire in
+            f.checkpoint = { stage in
+                if (stage == "menu_open" && point == "unreadable") ||
+                   (stage == "pressed" && point == "unreadable_after_press") {
+                    f.b.setAttribute(f.b.element(9212), kAXDescriptionAttribute as String, "unknown")
+                    fire(point)
+                } else {
+                    fire(stage)
+                }
+            }
+            return await AccessibilityChannel.setAutomationMode(params: ["index": "1", "mode": "touch"],
+                runtime: f.runtime, wait: { _, check in check() })
+        }
+        f.checkpoint = { _ in }
+        let body = try #require(decodedJSONObject(text))
+        #expect(body["mode_before"] as? String == "read")
+        do {
+            let held = body["menu_closed"] as? Bool == true
+            #expect(held)
+        }
+        do {
+            let held = body["write_attempted"] as? Bool == committed
+            #expect(held)
+        }
+        if point.hasPrefix("unreadable") {
+            #expect(body["observed_mode"] is NSNull)
+            #expect(!(body["hint"] as? String ?? "").contains("unchanged"))
+        } else {
+            #expect(body["observed_mode"] as? String == (committed ? "touch" : "read"))
+        }
+        if committed {
+            #expect(body["state"] as? String == (point == "unreadable_after_press" ? "B" : "A"))
+            #expect(body["cancel_received"] as? String == "after_change")
+            #expect(f.cancelled == 0)
+        } else {
+            #expect(body["state"] as? String == "C")
+            #expect(body["error"] as? String == "cancelled")
+            #expect(body["cancel_received"] == nil)
+            if point == "before_automation_menu" {
+                #expect(f.b.allActionCalls.isEmpty)
+            } else {
+                #expect(f.cancelled == 1)
+            }
+        }
+    }
+
+    @Test func existingUserMenuIsNamedAndNeverDismissed() async {
+        let f = Fixture()
+        let foreign = f.b.element(9411)
+        f.b.setAttribute(foreign, kAXRoleAttribute as String, kAXMenuRole as String)
+        f.b.setAttribute(foreign, kAXTitleAttribute as String, "User menu")
+        f.b.setChildren(f.mixer, f.strips + [foreign])
+        let body = await f.set(1, "touch")
+        #expect(body["menus_left_open"] as? [String] == ["User menu"])
+        do {
+            let held = body["menu_closed"] as? Bool == false
+            #expect(held)
+        }
+        #expect(f.b.allActionCalls.isEmpty)
+        #expect(f.escapes == 0)
+    }
+
+    @Test func userMenuReplacingOurMenuSurvivesCancellation() async throws {
+        let f = Fixture()
+        let text = await automationCancellationReceipt(at: "replace") { fire in
+            await AccessibilityChannel.setAutomationMode(params: ["index": "1", "mode": "touch"],
+                runtime: f.runtime, escape: { _ in f.escapes += 1 }, wait: { _, check in
+                    let ready = check()
+                    let foreign = f.b.element(9411)
+                    f.b.setAttribute(foreign, kAXRoleAttribute as String, kAXMenuRole as String)
+                    f.b.setAttribute(foreign, kAXTitleAttribute as String, "Replacement")
+                    f.b.setChildren(f.mixer, f.strips + [foreign])
+                    fire("replace")
+                    return ready
+                })
+        }
+        let body = try #require(decodedJSONObject(text))
+        #expect(body["error"] as? String == "cancelled")
+        #expect(body["menus_left_open"] as? [String] == ["Replacement"])
+        do {
+            let held = body["menu_closed"] as? Bool == false
+            #expect(held)
+        }
+        #expect(f.escapes == 0 && f.cancelled == 0)
+        #expect(f.mode(1) == "읽기, 오토메이션이 활성화됨")
+    }
+
+    @Test func gateLostAfterOpeningRefusesTheItem() async {
+        let f = Fixture()
+        let context = OperationTraceContext(ownsGate: { f.b.allActionCalls.isEmpty })
+        let body = await OperationTraceContext.$current.withValue(context) { await f.set(1, "touch") }
+        #expect(body["error"] as? String == "mutation_gate_not_owned")
+        do {
+            let held = body["write_attempted"] as? Bool == false
+            #expect(held)
+        }
+        #expect(f.cancelled == 1)
+        #expect(f.mode(1) == "읽기, 오토메이션이 활성화됨")
+    }
+
+    @Test(arguments: [true, false])
+    func overdueWorkerCannotChooseEvenBeforeTimerDelivery(deliverTimer: Bool) async throws {
+        final class Clock: @unchecked Sendable {
+            let lock = NSLock()
+            var time = ContinuousClock.now
+            var timer: DispatchWorkItem?
+            func advance(deliver: Bool) {
+                let item = lock.withLock {
+                    time = time.advanced(by: .seconds(10))
+                    defer { timer = nil }
+                    return timer
+                }
+                if deliver { item?.perform() }
+            }
+        }
+        let clock = Clock(), f = Fixture()
+        let (installed, signal) = AsyncStream<Void>.makeStream()
+        let (drained, finish) = AsyncStream<Void>.makeStream()
+        f.checkpoint = { if $0 == "menu_open" { clock.advance(deliver: deliverTimer) } }
+        let deadline = LogicProServer.DeadlineClock(now: { clock.lock.withLock { clock.time } },
+            schedule: { _, item in
+                clock.lock.withLock { clock.timer = item }
+                signal.finish()
+            })
+        let reply = await LogicProServer.runWithDeadline(tool: "logic_tracks", command: "set_automation",
+            deadlineOverride: 1, deadlineClock: deadline) {
+            defer { finish.finish() }
+            for await _ in installed {}
+            #expect(OperationTraceContext.claimDeadlineEffect("write_boundary"))
+            return toolTextResult(await AccessibilityChannel.setAutomationMode(params: ["index": "1", "mode": "touch"],
+                runtime: f.runtime, wait: { _, check in check() }))
+        }
+        for await _ in drained {}
+        let body = try #require(decodedJSONObject(sharedToolText(reply)))
+        #expect(body["error"] as? String == "operation_timeout")
+        #expect(body["state"] as? String == "C")
+        do {
+            let held = body["write_attempted"] as? Bool == false
+            #expect(held)
+        }
+        do {
+            let held = body["effect_unknown"] as? Bool == false
+            #expect(held)
+        }
+        #expect(f.cancelled == 1)
+        #expect(f.mode(1) == "읽기, 오토메이션이 활성화됨")
     }
 
     @Test("the asked track's strip changes, no other, and the strip says it")
