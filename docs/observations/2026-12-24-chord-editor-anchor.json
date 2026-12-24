@@ -1,0 +1,83 @@
+{
+  "schema": 3,
+  "id": "2026-12-24-chord-editor-anchor",
+  "date": "2026-12-24",
+  "subject": "Chord editor placement on wide items",
+  "question": "Where is the editor relative to a wide chord when anchor verification fails?",
+  "verdict": "partial",
+  "issues": [],
+  "surface": "arrange.chord_track",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "Write C major at bars 3 and 7 in a scratch project. Repeat with a fitted view and wide items. Read the chord, popover and text field frames before dismissing any open editor.",
+    "expected": "The popover center falls near the visible chord start. An open editor can block the next write.",
+    "cost": "Requires a disposable project and live AX access. Allow a few minutes."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Channels/AccessibilityChannel+ChordTrack.swift:AccessibilityChannel.defaultWriteChord"
+  ],
+  "evidence": [
+    "evidence/2026-12-24-chord-editor-anchor.trace.json"
+  ],
+  "method": "Compared ordinary write receipts with AX frames from the fitted and track3 trials. Frames are x, y, width, height.",
+  "observations": [
+    {
+      "first_run_bars": [
+        3,
+        7
+      ],
+      "observed": "c major",
+      "verified": true,
+      "editor_closed": true
+    },
+    {
+      "wide_bars": [
+        3,
+        7
+      ],
+      "item": [
+        580,
+        199,
+        862,
+        24
+      ],
+      "popover": [
+        472,
+        224,
+        316,
+        551
+      ],
+      "field": "C",
+      "editor_readback": "unique_anchor_unverified",
+      "editor_closed": false,
+      "derived_from_frames": {
+        "popover_center_x": 630,
+        "distance_from_start": 50,
+        "item_center_x": 1011
+      }
+    },
+    {
+      "blocked_bars": [
+        5,
+        9
+      ],
+      "error": "unsupported_state"
+    }
+  ],
+  "conclusion": "The popover center was at x=630, just 50 points from the chord start and well left of its center at x=1011. Both wide trials left the editor open.",
+  "limits": [
+    "Both measured items had the same width and screen position. The ordinary receipts contain no editor geometry.",
+    "One project fixture, one Logic host and one language (ko-KR)."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "The claim concerns screen coordinates and editor state."
+  }
+}

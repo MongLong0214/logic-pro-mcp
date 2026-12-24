@@ -15,12 +15,14 @@ harder question, **"what have we never measured?"**
 | `arrange.regions` | regions in the arrangement area |
 | `arrange.area_controls` | the arrangement area's own controls: snap, drag mode, zoom sliders, catch playhead, folder navigation |
 | `arrange.track_creation` | the New Tracks sheet: track types, counts, the Create button |
+| `arrange.chord_track` | Chord Track items and their editor popovers |
 | `arrange.locators` | the Go To Position dialog and the other locator dialogs |
 | `arrange.menus` | Track / Edit / Navigate menus acting on the arrangement |
 | `arrange.transport` | transport bar, playhead, tempo/key display |
 | `mixer.channel_strips` | strips, their controls, ordering |
 | `mixer.inserts` | insert slots, the plug-in popup, insert state |
 | `mixer.routing` | inputs, outputs, sends, busses |
+| `inspector.region` | Region Inspector disclosure, sections and parameter menus |
 | `inspector.channel_strip` | the left/right channel strips the Inspector shows for the selected track, in the main window with the Mixer closed |
 | `plugin.window` | the editor window frame, view switcher, presets |
 | `plugin.controls_view` | Logic's host-provided Controls table |

@@ -1,0 +1,60 @@
+{
+  "schema": 3,
+  "id": "2026-12-24-wind-offset",
+  "date": "2026-12-24",
+  "subject": "Playhead offset after continuous winding",
+  "question": "Which tested steps restore an exact Go To Position landing after winding?",
+  "verdict": "partial",
+  "issues": [],
+  "surface": "arrange.transport",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "Go to 20.1.1.1, rewind continuously via MCU and stop. Request bars 20 and 5. Repeat after continuous fast forward. Reopen Go To Position after each request and compare both musical groups. On fresh winds try Stop twice or Play then Stop before requesting 5.1.1.1.",
+    "expected": "The current group ends in 231 and a dot on early landings. After Play and Stop it reads 5.1.1.1.",
+    "cost": "Requires a disposable project and live AX access. Allow a few minutes."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Dispatchers/TransportDispatcher.swift:TransportDispatcher.finalizeGotoPositionResult"
+  ],
+  "evidence": [
+    "evidence/2026-12-24-wind-offset.trace.json"
+  ],
+  "method": "Compared the first musical AXGroup with the second in the dialog and checked CURRENT in the separate recovery trials.",
+  "observations": [
+    {
+      "start": "20.1.1.1",
+      "rewind_stop": "18.3.4.231 .",
+      "goto20": "19.4.4.231 .",
+      "goto5": "4.4.4.231 ."
+    },
+    {
+      "forward_stop": "6.2.1.231 .",
+      "goto20": "19.4.4.231 .",
+      "goto5": "4.4.4.231 .",
+      "goto9": "8.4.4.231 .",
+      "second_group": "9.1.1.1"
+    },
+    {
+      "target": "5.1.1.1",
+      "plain": "4.4.4.231",
+      "stop_twice": "4.4.4.231",
+      "play_stop": "5.1.1.1"
+    }
+  ],
+  "conclusion": "After winding in either direction the same sub-grid offset persisted across jumps. The requested bar appeared in the second group while the current position fell just short. Only Play followed by Stop restored the exact landing among the trials.",
+  "limits": [
+    "The readings do not calibrate the trailing dot or establish a universal tick correction.",
+    "One project fixture, one Logic host and one language (ko-KR)."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "Position fields and transport effects are runtime readings."
+  }
+}

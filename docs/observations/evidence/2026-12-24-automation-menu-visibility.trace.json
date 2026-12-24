@@ -1,0 +1,92 @@
+{
+ "record": "2026-12-24-automation-menu-visibility",
+ "note": "Selected readings in source order within each run. Paths and identifying fields omitted or shortened.",
+ "runs": [
+  {
+   "source": "automation-menu-open.png",
+   "readings": "The Mixer is visible below the arrangement. An open menu over the strips shows a check beside Read, with Touch, Latch and Write below it."
+  },
+  {
+   "source": "rows-more.md",
+   "readings": "MORE EVIDENCE for the row worker (15:12): tracks.set_automation {index 2, touch} with a hidden Mixer answered element_not_found \"The automation menu did not open; the mode was not changed\" after 3.8 s. The menu HAD opened and stayed open (picture: automation-menu-open.png); it blocked Logic's main thread for 10 minutes, every later row timed out. While it was open a walk over the whole AX tree (depth 16) found no AXMenu anywhere, and the application's children were only the window and the menu bar."
+  },
+  {
+   "source": "auto-int.log",
+   "readings": [
+    {
+     "case": "cancel_300ms",
+     "observed_ms": 302,
+     "interrupted_while_open": true,
+     "popup_count": 1
+    },
+    {
+     "case": "cancel_300ms",
+     "observed_mode": "touch"
+    },
+    {
+     "case": "cancel_300ms",
+     "popup_count": 0,
+     "popup_count_after_ping": 0,
+     "responsive": true
+    },
+    {
+     "case": "cancel_open",
+     "observed_ms": 272,
+     "interrupted_while_open": true,
+     "popup_count": 1
+    },
+    {
+     "case": "cancel_open",
+     "observed_mode": "touch"
+    },
+    {
+     "case": "cancel_open",
+     "popup_count": 0,
+     "popup_count_after_ping": 0,
+     "responsive": true
+    },
+    {
+     "case": "disconnect",
+     "observed_ms": 267,
+     "interrupted_while_open": true,
+     "popup_count": 1
+    },
+    {
+     "case": "disconnect",
+     "server_exit": 1
+    },
+    {
+     "case": "disconnect",
+     "popup_count": 0,
+     "popup_count_after_ping": 0,
+     "responsive": true
+    },
+    {
+     "case": "deadline",
+     "observed_ms": 302,
+     "interrupted_while_open": true,
+     "popup_count": 1
+    },
+    {
+     "case": "deadline",
+     "effect_unknown": true,
+     "error": "operation_timeout"
+    },
+    {
+     "case": "deadline",
+     "popup_count": 0,
+     "popup_count_after_ping": 0,
+     "responsive": true
+    },
+    {
+     "proved": {
+      "cancel_300ms": false,
+      "cancel_open": false,
+      "disconnect": true,
+      "deadline": true
+     }
+    }
+   ]
+  }
+ ]
+}
