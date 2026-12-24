@@ -2164,6 +2164,13 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             result = await ControlSelection.protect(field, params: params, runtime: runtime.logicRuntime, operation: operation) {
                 await self.executeIsolated(operation: operation, params: params)
             }
+            // A refusal of the guard keeps the form these commands promise for their own answers.
+            if operation.hasPrefix("plugin."), operation.hasSuffix("_verified"),
+               var body = decodedJSONObject(result.message), body["hc_schema"] == nil {
+                body["hc_schema"] = HonestContract.schemaVersionV2
+                body["operation"] = "logic_plugins." + operation.dropFirst("plugin.".count)
+                result = result.with(message: HonestContract.jsonString(body))
+            }
         } else {
             result = await executeIsolated(operation: operation, params: params)
         }
