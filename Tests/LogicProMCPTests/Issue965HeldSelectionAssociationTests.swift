@@ -706,6 +706,14 @@ struct Issue965HeldSelectionAssociationTests {
         var zoomRoleReadsAfterSelection = 0
         var zoomRoleReadsAtFirstValue: Int?
         var zoomRoleFaultAtRead: Int?
+        // Association-only cases intentionally have focus but no selected child.
+        // Control writers need the actual selection: header zero owns strip one.
+        private var publishesMixerSelection = false
+        func enableControlSelection() {
+            publishesMixerSelection = true
+            builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [routingReplacement ?? strips[1]])
+        }
+
         // Logic redraws a selected strip with a new AX handle. Only transfer an
         // existing singleton, leaving deliberately missing or divergent reads alone.
         private func redrawSelection(from old: AXUIElement, to new: AXUIElement) {
@@ -1067,9 +1075,6 @@ struct Issue965HeldSelectionAssociationTests {
             }
             builder.setChildren(rail, headers)
             builder.setChildren(mixer, strips)
-            // Logic publishes Mixer membership even with focus on a strip. In this
-            // non-positional fixture the initially selected header 0 owns strip 1.
-            builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [strips[1]])
             let bar = builder.element(1_965_720)
             let play = builder.element(1_965_721)
             let record = builder.element(1_965_722)
@@ -1464,7 +1469,10 @@ struct Issue965HeldSelectionAssociationTests {
                                 : index >= 4 ? recreatedStrips[index] ?? strips[index]
                                 : strips[index == 2 ? (thirdSharesOriginalStrip ? 1 : sharedThirdStrip ? 0 : 3) : 2]
                     builder.setAttribute(app, kAXFocusedUIElementAttribute as String, selectedStrip)
-                    builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [selectedStrip])
+                    if publishesMixerSelection || selectionKeepsPassiveRailFocus ||
+                        selectionKeepsPassiveMixerFocus || selectionKeepsPassiveWindowFocus {
+                        builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [selectedStrip])
+                    }
                     if selectionKeepsPassiveRailFocus {
                         if let previousFocus, CFEqual(previousFocus as AnyObject, rail) {
                             builder.setAttribute(app, kAXFocusedUIElementAttribute as String, rail)

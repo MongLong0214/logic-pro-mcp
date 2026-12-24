@@ -69,8 +69,8 @@ extension ChannelRouter {
         "track.get_selected":         [.accessibility],
 
         // Track mutation — MCU for mute/solo/arm/select, the Track menu for creation
-        // #1906 phase 1: MCU Select first; the MCU handler reads the selected track before and
-        // after the press and refuses, sending nothing, when it cannot, so AX takes over.
+        // A singleton rail can hide a Mixer group after Undo. MCU Select collapses
+        // both views, and the resulting singleton rail verifies the press.
         "track.select":               [.mcu, .accessibility],
         "track.create_audio":         [.accessibility, .cgEvent],
         "track.create_instrument":    [.accessibility, .cgEvent],

@@ -6,7 +6,7 @@ import Foundation
 enum ControlSelection {
     enum Field: Sendable {
         case volume, master, stripName, pan, mute, solo, arm, monitoring, automation, input, output
-        case sends, sendLevel, sendBypass, sendMode, inserts, sideChain
+        case sends, sendLevel, sendBypass, sendMode, inserts, insertState, sideChain
 
         var toggle: Bool { self == .mute || self == .solo || self == .arm }
         var headerControl: Bool {
@@ -21,8 +21,8 @@ enum ControlSelection {
         "mixer.set_output_verified": .output, "mixer.set_input_bus_verified": .input,
         "mixer.set_send_output_verified": .sends, "mixer.set_send_level_verified": .sendLevel,
         "mixer.set_send_mode_verified": .sendMode, "mixer.set_send_bypass_verified": .sendBypass,
-        "plugin.insert": .inserts, "plugin.remove": .inserts,
-        "plugin.insert_verified": .inserts, "plugin.set_bypass_verified": .inserts,
+        "plugin.insert": .inserts, "plugin.remove": .insertState,
+        "plugin.insert_verified": .inserts, "plugin.set_bypass_verified": .insertState,
         "mixer.set_side_chain_verified": .sideChain
     ]
 
@@ -85,6 +85,9 @@ enum ControlSelection {
     }
     /// With unknown Mixer membership neither a key nor a surface may target its selection.
     @TaskLocal static var headerOnly = false
+    @TaskLocal static var selectRuntime: AXLogicProElements.Runtime?
+    @TaskLocal static var pressedTrack: Int?
+    @TaskLocal static var toggleRouter: ChannelRouter?
     @TaskLocal static var directedToggle = false
     @TaskLocal static var covered: Field?
     @TaskLocal static var checkedSlider: (binding: AXMixerStripBinding.Binding, index: Int)?
@@ -100,18 +103,18 @@ enum ControlSelection {
         var attempted: Bool { lock.withLock { sent } }
         func landed(_ target: Int) -> Bool {
             guard source.index == target else { return false }
-            // A rail update can precede the Mixer after Select. Poll only on disagreement.
-            return ReadbackPoll.until(bound: 150_000, step: 10_000, confirm: false) {
-                guard let now = source.live() else { return false }
-                return now.rail == [target] && now.mixer == [target]
-            }
+            guard let rail = Snapshot.Rail(runtime: source.runtime), let original = source.rail,
+                  CFEqual(rail.rail, original.rail), rail.headers.elementsEqual(original.headers, by: { CFEqual($0, $1) })
+            else { return false }
+            return rail.selected == rail.headers.indices.map { $0 == target }
         }
     }
 
     static func keyTargets(_ index: Int, runtime: AXLogicProElements.Runtime) -> Bool {
-        guard !headerOnly, let rail = AccessibilityChannel.ToggleSelection(runtime: runtime),
-              rail.headers.indices.contains(index), rail.selected == rail.headers.indices.map({ $0 == index })
-        else { return false }
+        !headerOnly && AccessibilityChannel.selectionIsExclusive(index: index, runtime: runtime)
+    }
+
+    static func mixerTargets(_ index: Int, runtime: AXLogicProElements.Runtime) -> Bool {
         guard let mixer = Mixer.read(runtime), mixer.selected == [index] else { return false }
         return AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips,
             runtime: runtime, requireUniqueMapping: true, allowAll: true) == nil ||
@@ -227,6 +230,42 @@ enum ControlSelection {
                 (!checkSelection || current.selected == mixer.selected)
         }
 
+        // Inserting a plug-in can rebuild the whole strip population. Capture
+        // names before the write, while the old handles can still answer.
+        struct InsertRows: Equatable {
+            let headers: [Data]
+            let strips: [Data]
+
+            init?(_ source: Snapshot) {
+                guard let mixer = source.mixer, let rail = source.rail else { return nil }
+                let ax = source.runtime.ax
+                let tracks = rail.headers.compactMap { try? AXValueExtractors.extractTrackNameResult(from: $0, runtime: ax).get() }
+                // A master identified by its Dim control may have no Name
+                // field. Keep its position distinct from every user name.
+                let names = mixer.strips.compactMap { strip -> String? in
+                    if let name = AXPluginInstanceIdentity.stripName(strip, runtime: ax) { return name }
+                    return AXLogicProElements.isMasterStrip(strip, runtime: ax) ? "" : nil
+                }
+                guard tracks.count == rail.headers.count, names.count == mixer.strips.count,
+                      Set(tracks).count == tracks.count, Set(names).count == names.count,
+                      !tracks.contains(""), names.indices.contains(source.index), !names[source.index].isEmpty else { return nil }
+                headers = tracks.map { Data($0.utf8) }
+                strips = names.map { Data($0.utf8) }
+            }
+        }
+
+        func afterInsert(_ before: InsertRows?) -> Snapshot? {
+            guard let mixer, let document = mixer.document, !document.isEmpty, let fresh = Mixer.read(runtime),
+                  CFEqual(mixer.window, fresh.window), fresh.document == document else { return nil }
+            let current = Snapshot(runtime: runtime, rail: Rail(runtime: runtime), mixer: fresh, index: index, field: field)
+            if CFEqual(mixer.owner, fresh.owner), mixer.strips.elementsEqual(fresh.strips, by: { CFEqual($0, $1) }),
+               let rail, let now = current.rail, CFEqual(rail.rail, now.rail),
+               rail.headers.elementsEqual(now.headers, by: { CFEqual($0, $1) }) { return current }
+            // Full order includes both neighbours, even for a rebuilt Mixer.
+            guard let before, InsertRows(current) == before, current.live() != nil else { return nil }
+            return current
+        }
+
         func set(_ rows: [Int], expectingRail: [Int]? = nil) -> Bool {
             guard let mixer, !rows.isEmpty, rows.allSatisfy(mixer.strips.indices.contains) else { return false }
             _ = AXHelpers.setAttribute(mixer.owner, kAXSelectedChildrenAttribute,
@@ -249,8 +288,9 @@ enum ControlSelection {
             return set([index])
         }
 
-        func restore(probed: Bool) -> Bool {
-            guard let mixer, let now = live() else { return false }
+        func restore(probed: Bool, original: Snapshot? = nil) -> Bool {
+            let tracks = (original ?? self).tracks
+            guard let mixer = (original ?? self).mixer, let now = live() else { return false }
             if now.rail == tracks && now.mixer == mixer.selected { return true }
             // MCU may already have put just the original rail row back. Only repair a
             // known probe state, never an unrelated selection made during the operation.
@@ -314,11 +354,15 @@ enum ControlSelection {
                       })
                 else { return nil }
                 return String(describing: slots)
-            case .inserts:
+            case .inserts, .insertState:
                 var complete = false
                 guard let slots = AXLogicProElements.pluginSlots(in: row, runtime: ax, observingSlots: { rows in
-                    complete = rows.allSatisfy { $0.readStatus == .empty || ($0.readStatus == .occupiedReadable && $0.isBypassed != nil) }
+                    complete = rows.allSatisfy { $0.readStatus == .empty || ($0.readStatus == .occupiedReadable &&
+                        $0.name != nil && (field != .insertState || $0.isBypassed != nil)) }
                 }), complete else { return nil }
+                // The insert contract compares occupied slots by position and
+                // name. Removal and bypass retain the full state comparison.
+                if field == .inserts { return String(reflecting: slots.map { ($0.index, $0.name) }) }
                 return String(describing: slots)
             case .sideChain: return nil // Only the plug-in's own open menu exposes this reading.
             }
@@ -387,7 +431,7 @@ enum ControlSelection {
                 if let index = AXHelpers.deadlineSearch({ held.currentIndex(runtime: live) }), soleTarget() {
                     return await $checkedSlider.withValue((held, index)) { await write() }
                 }
-            } else if case .found(let owner) = AXMixerStripBinding.currentMixerLookup(in: held.window, runtime: runtime),
+            } else if field != .inserts, case .found(let owner) = AXMixerStripBinding.currentMixerLookup(in: held.window, runtime: runtime),
                       CFEqual(held.mixer, owner), soleTarget() {
                 return await write()
             }
@@ -404,21 +448,32 @@ enum ControlSelection {
         }
         if field.toggle, visible == nil, let initial, !needsIsolation,
            let ordinal, initial.headers.indices.contains(ordinal) {
-            // Only the header is in use. Retain the rail peer audit even if the
-            // Mixer was hidden or its selected children did not read.
-            return await $headerOnly.withValue(true) {
-                await checked(field, ordinal: ordinal, runtime: runtime, held: held, reading: reading, surface: surface,
-                              rail: initial, mixer: nil, isolation: isolation, write: write)
+            // A hidden Mixer does not block the normal MCU / header / key chain.
+            // Select collapses both views. With a visible but unreadable Mixer
+            // the AX fallback can still use the directed header.
+            if case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
+               case .found = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime) {
+                return await $headerOnly.withValue(true) {
+                    await checked(field, ordinal: ordinal, runtime: runtime, held: held, reading: reading, surface: surface,
+                                  rail: initial, mixer: nil, isolation: isolation, write: write)
+                }
             }
+            return await $covered.withValue(field) { await write() }
         }
         if field.headerControl, initial == nil, field.toggle || field == .volume || field == .pan {
             // Let the native writer diagnose bad parameters and missing controls.
             // The final header gate still has to prove safety before any actuation.
             return await $headerOnly.withValue(true) {
                 await $covered.withValue(field) {
-                    await $directedToggle.withValue(field.toggle) { await write() }
+                    await write()
                 }
             }
+        }
+        if field.toggle, needsIsolation, visible == nil, toggleRouter != nil {
+            // A hidden group can be collapsed through Select. Without a visible
+            // Mixer we cannot prove that the two original groups were shared.
+            return await checked(field, ordinal: ordinal, runtime: runtime, held: held, reading: reading, surface: surface,
+                                 rail: initial, mixer: nil, isolation: isolation, write: write)
         }
         if needsMixer, visible == nil,
            case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
@@ -454,7 +509,7 @@ enum ControlSelection {
             target = matches.count == 1 ? matches.first : nil
         } else if let held {
             target = held.currentIndex(runtime: runtime)
-        } else if let mixer, let ordinal, [.output, .inserts, .sideChain].contains(field) {
+        } else if let mixer, let ordinal, [.output, .inserts, .insertState, .sideChain].contains(field) {
             // The plug-in and routing writers bind a track by name. All view can put
             // non-track strips between two tracks, so their ordinals can differ.
             target = AXPluginTrackBinding.requestedStrip(track: ordinal, mixer: mixer.owner, runtime: runtime)?.index
@@ -465,7 +520,8 @@ enum ControlSelection {
         }
         let source = Snapshot(runtime: runtime, rail: rail, mixer: mixer, index: index, field: field)
         let population = field.headerControl ? rail?.headers : mixer?.strips
-        guard !surface || headerOnly || (rail != nil && mixer != nil),
+        let selectGroup = field.toggle && mixer == nil && !source.atRisk.isEmpty ? toggleRouter : nil
+        guard !surface || headerOnly || selectGroup != nil || (rail != nil && mixer != nil),
               let population, population.indices.contains(index),
               held.map({ CFEqual($0.strip, population[index]) }) ?? true else {
             return source.refusal("The control's selection or target was unreadable. Nothing was changed.")
@@ -482,22 +538,36 @@ enum ControlSelection {
                 await $directedToggle.withValue(sweep.ownsSelection) { await write() }
             }
         }
+        let ordinaryToggle = field.toggle && !headerOnly && source.tracks.count <= 1 &&
+            mixer.map { $0.selected.count <= 1 } == true
+        if ordinaryToggle && !surface { return await write() }
         let risk = source.atRisk
         var peers = Set(source.members + risk)
         if field.toggle, let mixer { peers.formUnion(mixer.selected) }
         // The measured automation menu can also change strips outside both selections.
         if field == .automation { peers.formUnion(population.indices) }
         peers.remove(index)
+        if ordinaryToggle { peers.removeAll() }
         let checks = peers.sorted().filter { i in
             guard field == .automation, let mixer, !source.members.contains(i) else { return true }
             return !AXLogicProElements.isMasterStrip(mixer.strips[i], runtime: runtime.ax)
         }
+        let insertRows = field == .inserts ? Snapshot.InsertRows(source) : nil
         let names = checks.map(source.name)
         let read = reading ?? source.value
         let before = checks.map(read)
         if !risk.isEmpty {
             guard AccessibilityChannel.textEditorFocusedRefusal(runtime: runtime) == nil,
-                  await OperationTraceWriteBoundaryArm.commitIfArmed(), source.isolate() else {
+                  await OperationTraceWriteBoundaryArm.commitIfArmed() else {
+                return source.refusal("The target could not be isolated. The control was not written.")
+            }
+            if let selectGroup {
+                guard source.sameRows(checkSelection: true),
+                      channelResultIsVerified(await selectGroup.route(operation: "track.select", params: ["index": String(index)])),
+                      let rail, rail.current(runtime: runtime) == rail.headers.indices.map({ $0 == index }) else {
+                    return source.refusal("Select did not isolate the target. The control was not written.")
+                }
+            } else if !source.isolate() {
                 return source.refusal("The target could not be isolated in both views. The control was not written.")
             }
         } else if (!checks.isEmpty && !source.sameRows(checkSelection: true)) || AXHelpers.controlLookupStopped {
@@ -506,16 +576,20 @@ enum ControlSelection {
         let witness = surface && !headerOnly ? Probe(source) : nil
         let result = await $probe.withValue(witness) {
             await $covered.withValue(surface ? field : nil) {
-                await $directedToggle.withValue(field.toggle) { await write() }
+                await $pressedTrack.withValue(selectGroup == nil ? nil : index) {
+                    await $directedToggle.withValue(field.toggle && !ordinaryToggle) { await write() }
+                }
             }
         }
-        let current = checks.isEmpty || source.sameRows(checkSelection: false)
-        let after = checks.map { current ? read($0) : nil }
+        let renewed = field == .inserts ? source.afterInsert(insertRows) : source
+        let current = renewed.map { checks.isEmpty || $0.sameRows(checkSelection: false) } ?? false
+        let freshRead = reading ?? (renewed ?? source).value
+        let after = checks.map { current ? freshRead($0) : nil }
         var facts = decodedJSONObject(result.message) ?? [:]
         var moved: [String] = [], unread: [String] = []
         for i in checks.indices {
             guard let old = before[i], let new = after[i],
-                  field == .stripName || source.name(checks[i]) == names[i] else {
+                  field == .stripName || renewed?.name(checks[i]) == names[i] else {
                 unread.append(names[i])
                 continue
             }
@@ -524,14 +598,15 @@ enum ControlSelection {
         let probed = witness?.attempted == true
         if !risk.isEmpty || probed {
             if facts.isEmpty { facts["control_result"] = result.message }
-            facts["selection_restored"] = source.restore(probed: probed)
-            if let end = source.live() {
+            facts["selection_restored"] = renewed?.restore(probed: probed, original: source) ?? false
+            if let end = renewed?.live() {
                 facts["target_left_selected"] = end.rail == [index] && end.mixer == [index]
                 facts["rail_selected_after"] = end.rail
                 facts["mixer_selected_after"] = end.mixer
             }
         }
-        if !moved.isEmpty || (!unread.isEmpty && result.isSuccess && facts["write_attempted"] as? Bool != false) {
+        if renewed == nil { facts["insert_rows_unproved"] = true }
+        if !moved.isEmpty || ((renewed == nil || !unread.isEmpty) && result.isSuccess && facts["write_attempted"] as? Bool != false) {
             facts["changed_peers"] = moved
             facts["unreadable_peers"] = unread
             facts["safe_to_retry"] = false

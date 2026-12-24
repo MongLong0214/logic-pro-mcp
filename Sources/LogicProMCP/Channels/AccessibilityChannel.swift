@@ -2139,6 +2139,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         return await admitted { await $0.executeIsolatedTimed(operation: operation, params: params, waitID: waitID) }
     }
 
+    nonisolated var selectionRuntime: AXLogicProElements.Runtime? {
+        guardsControlWrites ? runtime.logicRuntime : nil
+    }
+
     func protectSurfaceChain(_ field: ControlSelection.Field, operation: String, params: [String: String],
                              write: @Sendable () async -> ChannelResult) async -> ChannelResult {
         await ControlSelection.protect(field, params: params, runtime: runtime.logicRuntime, surface: true, operation: operation, write: write)
@@ -2326,6 +2330,26 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                   case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime.logicRuntime),
                   case .notFound = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime.logicRuntime)
             else { return first }
+            if let router = ControlSelection.toggleRouter, let index = params["index"].flatMap(Int.init),
+               let prior = ToggleSelection(runtime: runtime.logicRuntime), prior.headers.indices.contains(index),
+               let original = prior.selected.firstIndex(of: true), prior.selected.lastIndex(of: true) == original {
+                func select(_ row: Int) async -> ChannelResult {
+                    await router.route(operation: "track.select", params: ["index": String(row)])
+                }
+                let selected = await select(index)
+                let temporary = prior.headers.indices.map { $0 == index }
+                guard channelResultIsVerified(selected), prior.current(runtime: runtime.logicRuntime) == temporary
+                else { return first }
+                let result = await ControlSelection.$pressedTrack.withValue(index) { await write() }
+                guard original != index else { return result }
+                var restored = false
+                if prior.current(runtime: runtime.logicRuntime) == temporary,
+                   textEditorFocusedRefusal(runtime: runtime.logicRuntime) == nil {
+                    restored = channelResultIsVerified(await select(original))
+                }
+                return result.with(message: MCUChannel.withProbeSelection(result.message,
+                    probeExtras: ["selection_before": original, "selection_restored": restored], restored: restored))
+            }
             let second = await trackMixerWrite(operation: operation, runtime: runtime.logicRuntime, write: write)
             // The Mixer could not be shown: the first refusal names the real obstacle.
             return HonestContract.stateCErrorCode(second.message) == "element_not_found" ? first : second

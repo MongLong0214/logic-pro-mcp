@@ -82,6 +82,7 @@ extension Issue965HeldSelectionAssociationTests {
         }
         func run() async throws {
             let f = try Fixture(fourTracks: measureInverseAssociations || measureForwardAssociations), b = f.builder
+            f.enableControlSelection()
             let hydrationPeer = peerDisplayHydration ? b.element(1_971_800) : nil
             let hydrationInput = b.element(1_971_801), hydrationOutput = b.element(1_971_802)
             defer {

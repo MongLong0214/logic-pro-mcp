@@ -41,6 +41,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
     var revokeOnStripRead = false
     /// Replace this row's header element with a new one when a write selects it.
     var recycleRowOnSelect: Int?
+    var renamePeers: [Int]?
     /// Refuse every Mixer write after this many, without moving anything.
     var mixerWritesAccepted: Int?
     var restoresMultiple = false
@@ -175,6 +176,21 @@ final class Logic13SelectFixture: @unchecked Sendable {
         }
     }
 
+    func redrawStrips() {
+        guard let mixer, let selection = ControlSelection.Mixer.read(runtime)?.selected else { return }
+        strips = strips.enumerated().map { i, old in
+            let strip = b.element(1_609_000 + i)
+            b.setAttribute(strip, kAXRoleAttribute, kAXLayoutItemRole)
+            b.setAttribute(strip, kAXParentAttribute, mixer)
+            b.setAttribute(strip, kAXDescriptionAttribute, AXHelpers.getDescription(old, runtime: runtime.ax) ?? "")
+            b.setChildren(strip, AXHelpers.getChildren(old, runtime: runtime.ax))
+            b.setChildren(old, [])
+            return strip
+        }
+        b.setChildren(mixer, strips)
+        b.setAttribute(mixer, kAXSelectedChildrenAttribute, selection.map { strips[$0] })
+    }
+
     /// Add a second selected row without changing the Mixer.
     func alsoSelect(_ row: Int) {
         b.setAttribute(rows[row], kAXSelectedAttribute as String, NSNumber(value: 1))
@@ -300,6 +316,16 @@ final class Logic13SelectFixture: @unchecked Sendable {
             childrenHandler: { [self] element in countProbe(element); return nil },
             childrenResultHandler: { [self] element in countProbe(element); return nil },
             setAttributeHandler: { [self] element, attribute, value in
+                if let renamePeers, let index = fields.firstIndex(where: { CFEqual($0, element) }),
+                   attribute == kAXValueAttribute as String, let name = value as? String {
+                    events.append("rename:\(index)")
+                    guard mixerSelectedStrip == index else { return false }
+                    for i in [index] + renamePeers {
+                        b.setAttribute(fields[i], kAXDescriptionAttribute, name)
+                        b.setAttribute(b.element(1_600_400 + i), kAXValueAttribute, name)
+                    }
+                    return true
+                }
                 if CFEqual(element, rail), attribute == kAXSelectedChildrenAttribute as String {
                     events.append("rail_write")
                     if railWriteMoves, let row = (value as? [AXUIElement])?.first,

@@ -2846,6 +2846,9 @@ extension AccessibilityChannel {
         if let mixerShowError { base["mixer_show_error"] = mixerShowError }
         switch verification {
         case .verified:
+            if case .mixerRefused = outcome {
+                return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: base))
+            }
             return .success(HonestContract.encodeStateA(extras: base.merging([
                 "observed": index
             ]) { _, new in new }))
@@ -3253,7 +3256,7 @@ extension AccessibilityChannel {
             selected = states
         }
 
-        private func current(on discovered: AXUIElement? = nil, runtime: AXLogicProElements.Runtime) -> [Bool]? {
+        func current(on discovered: AXUIElement? = nil, runtime: AXLogicProElements.Runtime) -> [Bool]? {
             guard let live = ToggleSelection(on: discovered, runtime: runtime), CFEqual(rail, live.rail),
                   headers.elementsEqual(live.headers, by: { CFEqual($0, $1) }) else { return nil }
             return live.selected
@@ -3901,7 +3904,8 @@ extension AccessibilityChannel {
     ) -> [TrackToggleRung] {
         let pressRung: TrackToggleRung = ("press", 250, { _ in
             if ControlSelection.headerOnly && !ControlSelection.headerWriteAllowed(index, runtime: runtime) {
-                return .refused(selectionNotExclusiveRefusal(index: index))
+                return .refused(ToggleSelection(runtime: runtime) == nil
+                    ? unreadableSelectionRefusal() : selectionNotExclusiveRefusal(index: index))
             }
             let control = ControlSelection.directedButton(index, name: buttonName, runtime: runtime) ?? button
             _ = AXHelpers.performAction(control, kAXPressAction, runtime: runtime.ax)
@@ -3944,7 +3948,8 @@ extension AccessibilityChannel {
             /// control the result is read from, the focus, and last whether Logic owns the keyboard.
             func gates() -> KeyAttempt? {
                 if readValue() == desired { return .alreadyDesired }
-                guard !ControlSelection.directedToggle || ControlSelection.Mixer.read(runtime)?.selected == [index],
+                guard !ControlSelection.directedToggle || ControlSelection.pressedTrack == index
+                        || ControlSelection.Mixer.read(runtime)?.selected == [index],
                       TrackRailSession.fresh({
                     selectionIsExclusive(index: index, runtime: runtime, owning: button)
                 }) else {
@@ -4071,6 +4076,11 @@ extension AccessibilityChannel {
         willWrite: (() -> Void)? = nil,
         validateSelection: AXLogicProElements.SelectionWriteGuard? = nil
     ) -> Bool {
+        if ControlSelection.pressedTrack == index, heldHeader == nil,
+           let rail = ToggleSelection(runtime: runtime), rail.headers.indices.contains(index) {
+            return rail.selected == rail.headers.indices.map { $0 == index }
+                && (permittingWrite?() ?? true) && (validateSelection?(rail.rail, rail.headers[index]) ?? true)
+        }
         // A Mixer write that did not settle on the held header is not a selection to confirm by
         // ordinal: the row may now hold another header.
         // A write the guard refused means the selection it was checked against changed: refuse.
@@ -4088,6 +4098,7 @@ extension AccessibilityChannel {
             heldHeader: heldHeader, permittingWrite: permittingWrite, willWrite: willWrite,
             validateSelection: guarded)
         guard outcome != .mixerUnsettled, !guardRefused else { return false }
+        if case .mixerRefused = outcome { return false }
         var permitted = true
         let exclusive = ReadbackPoll.until(bound: 240_000, step: 8_000, confirm: false) {
             guard permittingWrite?() ?? true else { permitted = false; return true }
@@ -4119,12 +4130,11 @@ extension AccessibilityChannel {
         return selectionStatesAreExclusive(states, index: index)
     }
 
-    /// Whether `header` reads unselected, or another track reads selected. What does not read says neither.
+    /// Skipping Select requires a visible singleton in both views.
     static func isNotSelectedAlone(_ header: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
-        if AXValueExtractors.extractSelectedState(header, runtime: runtime.ax) == false { return true }
-        return AXLogicProElements.allTrackHeaders(runtime: runtime).contains {
-            !CFEqual($0, header) && AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) == true
-        }
+        guard let rail = ToggleSelection(runtime: runtime),
+              let index = rail.headers.firstIndex(where: { CFEqual($0, header) }) else { return true }
+        return !selectionStatesAreExclusive(rail.selected, index: index) || !ControlSelection.mixerTargets(index, runtime: runtime)
     }
 
     /// The same predicate over states already read: the target reads `true` and every other row
@@ -4202,13 +4212,7 @@ extension AccessibilityChannel {
             if let refusal = syntheticKeyFocusRefusal(runtime: runtime) { return refusal }
             guard let snapshot = ToggleSelection(runtime: runtime), snapshot.headers.indices.contains(index)
             else {
-                return RungRefusal(
-                    error: .selectionNotExclusive,
-                    hint: "The original track selection could not be read completely. No selection or key was sent.",
-                    extras: terminalNoHumanExtras([
-                        "selection_error": "selection_snapshot_unreadable", "fallback_unsafe": true
-                    ])
-                )
+                return unreadableSelectionRefusal()
             }
             captureSelection(snapshot)
             prior = snapshot
@@ -4593,6 +4597,16 @@ extension AccessibilityChannel {
             + "(no State A); the invocation terminated without posting another key."
     }
 
+    private static func unreadableSelectionRefusal() -> RungRefusal {
+        return RungRefusal(
+            error: .selectionNotExclusive,
+            hint: "The original track selection could not be read completely. No selection or key was sent.",
+            extras: terminalNoHumanExtras([
+                "selection_error": "selection_snapshot_unreadable", "fallback_unsafe": true
+            ])
+        )
+    }
+
     /// #5/#9 — fail closed when exclusive selection cannot be proven.
     static func selectionNotExclusiveRefusal(index: Int) -> RungRefusal {
         RungRefusal(
@@ -4762,6 +4776,41 @@ extension AccessibilityChannel {
         processRuntime: ProcessUtils.Runtime = .production
     ) -> ChannelResult {
         guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.rename") }
+        func names() -> [String?]? {
+            guard let rail = TrackRailSession.fresh({ AXLogicProElements.getTrackHeaders(runtime: runtime) }),
+                  case .success(let rows) = AXHelpers.childrenResult(rail, runtime: runtime.ax) else { return nil }
+            return rows.map { try? AXValueExtractors.extractTrackNameResult(from: $0, runtime: runtime.ax).get() }
+        }
+        let before = AXHelpers.deadlineSearch { names() }
+        let result = performRenameTrack(params: params, runtime: runtime, mouseRuntime: mouseRuntime,
+                                        processRuntime: processRuntime)
+        guard let index = params["index"].flatMap(Int.init), var facts = decodedJSONObject(result.message),
+              facts["write_attempted"] as? Bool != false
+        else { return result }
+        let after = AXHelpers.deadlineSearch { names() }
+        var changed: [String] = [], observed: [String] = []
+        var complete = false
+        if let before, let after, before.count == after.count, before.indices.contains(index) {
+            complete = true
+            for i in before.indices where i != index {
+                guard let old = before[i], let new = after[i] else { complete = false; continue }
+                if !old.utf8.elementsEqual(new.utf8) { changed.append(old); observed.append(new) }
+            }
+        }
+        guard !changed.isEmpty || (!complete && result.isSuccess) else { return result }
+        facts["changed_peers"] = changed
+        facts["peer_names_after"] = observed
+        facts["safe_to_retry"] = false
+        for key in ["state", "success", "verified", "reason", "error"] { facts.removeValue(forKey: key) }
+        return .success(HonestContract.encodeStateB(
+            reason: changed.isEmpty ? .readbackUnavailable : .readbackMismatch, extras: facts))
+    }
+
+    private static func performRenameTrack(
+        params: [String: String], runtime: AXLogicProElements.Runtime,
+        mouseRuntime: AXMouseHelper.Runtime, processRuntime: ProcessUtils.Runtime
+    ) -> ChannelResult {
+        guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.rename") }
         // #968: the exact-local adapter is additive; the legacy scalar/menu route below
         // retains its existing behavior. Never retry an attempted exact write via a menu.
         if params["expected_name"] != nil {
@@ -4851,7 +4900,8 @@ extension AccessibilityChannel {
                 .map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }
         }
         guard !AXHelpers.controlLookupStopped else { return interrupted() }
-        if !selectionStatesAreExclusive(selectionStates, index: index) {
+        if !selectionStatesAreExclusive(selectionStates, index: index) ||
+            (ControlSelection.pressedTrack != index && !ControlSelection.mixerTargets(index, runtime: runtime)) {
             let hasSelectionMetadata = selectionStates.contains(where: { $0 != nil })
             if hasSelectionMetadata { _ = ProcessUtils.activateLogicPro(runtime: processRuntime) }
             guard hasSelectionMetadata, confirmExclusiveSelection(index: index, runtime: runtime,

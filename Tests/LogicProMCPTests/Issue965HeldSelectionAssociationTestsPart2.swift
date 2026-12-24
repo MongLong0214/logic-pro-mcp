@@ -271,6 +271,7 @@ extension Issue965HeldSelectionAssociationTests {
             : outputMode.hasPrefix("return_late_") ? String(outputMode.dropFirst("return_".count)) : outputMode
         let destinationLeafLabel = noOutput ? "No Output" : "Output 3-4"
                 let f = try fixture ?? Fixture(fourTracks: busReplacement), cache = StateCache(), registry = TargetRegistry()
+                f.enableControlSelection()
                 @Sendable func mixerRows() -> [AXUIElement] {
                     [f.routingOtherReplacement ?? f.strips[0], f.routingReplacement ?? f.strips[1]]
                         + Array(f.strips.dropFirst(2))

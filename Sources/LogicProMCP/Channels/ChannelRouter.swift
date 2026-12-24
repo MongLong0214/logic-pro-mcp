@@ -497,9 +497,12 @@ actor ChannelRouter {
         if chain.contains(.mcu), let field = ControlSelection.fields[operation],
            let ax = channels[.accessibility] as? AccessibilityChannel, ax.guardsControlWrites {
             let ready = operationReadyChannels
-            return await ax.admitted { actor in
-                await actor.protectSurfaceChain(field, operation: operation, params: params) {
-                    await self.executeChain(chain, operation: operation, params: params, operationReadyChannels: ready)
+            let selector = field.toggle && channels[.mcu] != nil ? self : nil
+            return await ControlSelection.$toggleRouter.withValue(selector) {
+                await ax.admitted { actor in
+                    await actor.protectSurfaceChain(field, operation: operation, params: params) {
+                        await self.executeChain(chain, operation: operation, params: params, operationReadyChannels: ready)
+                    }
                 }
             }
         }
@@ -529,7 +532,6 @@ actor ChannelRouter {
         var executedChannelCount = 0
 
         for channelID in chain {
-            if ControlSelection.headerOnly, ControlSelection.fields[operation]?.toggle == true, channelID != .accessibility { continue }
             if operation == "track.set_automation", executedChannelCount > 0,
                let stop = OperationTraceContext.automationInterruption {
                 return AutomationRefusal.result(stop, fields: decodedJSONObject(lastError) ?? [:])
@@ -664,7 +666,14 @@ actor ChannelRouter {
                     ))
                 }
                 if channelID == .mcu, let refusal = mcuRefusal(operation) { return refusal }
-                result = await channel.execute(operation: operation, params: params)
+                if channelID == .mcu, operation == "track.select" {
+                    let ax = channels[.accessibility] as? AccessibilityChannel
+                    result = await ControlSelection.$selectRuntime.withValue(ax?.selectionRuntime) {
+                        await channel.execute(operation: operation, params: params)
+                    }
+                } else {
+                    result = await channel.execute(operation: operation, params: params)
+                }
             }
             executedChannelCount += 1
             var completedAttributes = [

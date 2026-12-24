@@ -645,8 +645,8 @@ extension AXLogicProElements {
         if getTrackHeaders(runtime: runtime) != nil {
             // Where this process and document were already seen to acknowledge the rail write and
             // not move the selection (`TrackRungMemory`), the Mixer's setter goes first and the
-            // rail write is the fallback. A header that already is the only selected row needs no
-            // write at all. The Mixer route settles on the same retained header it always did.
+            // rail write is the fallback. Only a visible singleton in both views
+            // lets us omit the write. After it, the retained header proves selection.
             let rungScope = trackRungScope(runtime: runtime)
             let mixerOnly = runtime.logicProPID().flatMap(runtime.observeHost)?.logicVersion == "13.0"
             let railIsInert = mixerOnly || runtime.rungMemory.isInert(.railSelectionWrite, in: rungScope)
@@ -654,7 +654,7 @@ extension AXLogicProElements {
             var mixerUnchanged = false
             if railIsInert {
                 if let row = exclusivelySelectedRow(runtime: runtime), row.index == index,
-                   CFEqual(row.header, header) {
+                   CFEqual(row.header, header), ControlSelection.mixerTargets(index, runtime: runtime) {
                     // No write is needed, but the caller's custody is asked as the write would
                     // have asked it: a caller that lost permission is never told `.selected`.
                     return permitted() ? .selected : .failed
@@ -853,7 +853,7 @@ extension AXLogicProElements {
     ///
     /// At the write it renews the strip, both retained headers and the caller's permission, with
     /// no AX read in between. Afterwards the retained header must be the only selected row.
-    /// An initially aligned Mixer must also confirm the selected strip. Anything
+    /// A strip write selects both views even when the Mixer highlight lags. Anything
     /// else is `.unsettled`, a failure the caller keeps; the original strips are written back once.
     ///
     /// The route runs with AXHelp reads disabled: a Help read in the tracks area ends an inline
@@ -876,7 +876,6 @@ extension AXLogicProElements {
         guard let original = selectedRows(runtime: runtime), !original.isEmpty else {
             return .refused("selection_unreadable")
         }
-        guard original.map(\.index) != [index] else { return .refused("target_already_selected_row") }
         guard case .found(let window) = arrangeWindowRead(runtime: runtime),
               case .success(.some(let document)) = projectPickerDocumentRead(window, runtime: runtime),
               case .found(let mixer) = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime),
@@ -900,6 +899,7 @@ extension AXLogicProElements {
             return strips.allSatisfy { strip in now.contains { CFEqual($0, strip) } }
         }
         let aligned = mixerHolds(originalChildren)
+        if aligned && original.map(\.index) == [index] { return .refused("target_already_selected_row") }
         if let layout = mixerTrackLayoutRefusal(mixer: mixer, census: census, runtime: runtime,
                                                 requireUniqueMapping: !aligned) {
             return .refused(layout)
@@ -917,7 +917,7 @@ extension AXLogicProElements {
                 rows.indices.contains(check.row) && CFEqual(rows[check.row], check.element)
             }
         }
-        func settled(_ rows: [(index: Int, header: AXUIElement)], children: [AXUIElement]) -> Bool {
+        func settled(_ rows: [(index: Int, header: AXUIElement)]) -> Bool {
             // Undo can leave the Mixer highlight stale. Require the unfiltered rail here
             // so a peer whose role stopped reading cannot disappear from the proof.
             if !aligned {
@@ -933,7 +933,7 @@ extension AXLogicProElements {
             guard let selected = TrackRailSession.fresh({ selectedRows(runtime: runtime) }),
                   selected.count == rows.count,
                   zip(selected, rows).allSatisfy({ $0.index == $1.index && CFEqual($0.header, $1.header) }) else { return false }
-            return mixerHolds(children)
+            return true
         }
         // The last AX reads before the setter renew every custody the write depends on. The
         // caller's permission is asked after them, with no read in between.
@@ -944,15 +944,17 @@ extension AXLogicProElements {
         }
         guard permitted() else { return .custodyLost }
         willWrite?()
-        _ = AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute, [candidate.strip] as CFArray,
-                                   runtime: runtime.ax)
+        let accepted = AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute, [candidate.strip] as CFArray,
+                                              runtime: runtime.ax)
+        // An unchanged rail can only attest to an actual same-strip write.
+        if original.map(\.index) == [index], !accepted && !mixerHolds([candidate.strip]) { return .unsettled }
         var unchanged = false
         // Any sample that shows the selection anywhere but where it started, or that does not read,
         // is movement: a selection that went to a third row and came back is not "nothing moved".
         var sawMovement = false
         let landed = ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
-            if settled([(index, header)], children: [candidate.strip]) { return true }
-            unchanged = settled(original, children: originalChildren)
+            if settled([(index, header)]) { return true }
+            unchanged = settled(original)
             if !unchanged { sawMovement = true }
             return false
         }
@@ -970,7 +972,7 @@ extension AXLogicProElements {
         _ = AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute, originalChildren as CFArray,
                                    runtime: runtime.ax)
         _ = ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
-            settled(original, children: originalChildren)
+            settled(original)
         }
         return .unsettled
     }

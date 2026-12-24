@@ -196,7 +196,7 @@ struct ControlSelectionTests {
     }
 
     @Test(arguments: [false, true])
-    func missingMixerMembershipUsesOnlyTheHeader(visible: Bool) async {
+    func unknownMixerDoesNotSkipSurface(visible: Bool) async {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 0, withMixer: visible)
         if let mixer = f.mixer { f.b.removeAttribute(mixer, kAXSelectedChildrenAttribute as String) }
         let router = ChannelRouter()
@@ -207,8 +207,17 @@ struct ControlSelectionTests {
                                         debugRestriction: .unrestricted)
         #expect(channelResultIsVerified(answer))
         let calls = await mcu.executedOps
-        #expect(calls.isEmpty)
-        #expect(f.events == ["toggle_hidden"])
+        #expect(calls.map { $0.0 } == ["track.set_mute"])
+        #expect(f.events.isEmpty)
+        if visible {
+            let direct = AccessibilityChannel(runtime: f.toggleRuntime(guarded: true) { _ in
+                #expect(ControlSelection.headerOnly)
+                return .success(HonestContract.encodeStateA())
+            })
+            let header = await direct.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
+            #expect(channelResultIsVerified(header))
+            #expect(f.events == ["toggle_hidden"])
+        }
     }
 
     @Test func noOpWithMultipleSelectedNeverIsolates() async throws {
@@ -292,6 +301,137 @@ struct ControlSelectionTests {
             let selected = AccessibilityChannel.ToggleSelection(runtime: f.runtime)?.selected
             #expect(selected == labels.indices.map { group.contains($0) })
         }
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func selectCannotCreditARailOnlyNoOp(hidden: Bool, divergent: Bool) async throws {
+        let f = fixture(divergent ? .undo : .single)
+        if hidden { f.hideMixerWithRegionInFocus() }
+        let router = ChannelRouter()
+        let transport = MockMCUTransport()
+        let cache = StateCache()
+        await cache.updateMCUConnection { $0.isConnected = true }
+        let mcu = MCUChannel(transport: transport, cache: cache,
+                             axReadback: .init(readSelectedTrack: { 0 }))
+        await router.register(mcu)
+        await router.register(AccessibilityChannel(runtime: f.toggleRuntime(plainSucceeds: true, guarded: true)))
+        let result = await router.route(operation: "track.select", params: ["index": "0"], debugRestriction: .unrestricted)
+        #expect(channelResultIsVerified(result))
+        let press = [MCUProtocol.encodeButton(.select, strip: 0, on: true),
+                     MCUProtocol.encodeButton(.select, strip: 0, on: false)]
+        #expect(await transport.sentBytes == (hidden || divergent ? press : []))
+        #expect(f.events.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func hiddenArmUsesSelectForTheKeyWhenMCUDeclinesTheToggle(group: Bool) async throws {
+        let f = fixture(.single)
+        f.selectTogether(group ? [2, 3] : [2])
+        f.hideMixerWithRegionInFocus()
+        let router = ChannelRouter(), cache = StateCache()
+        let transport = MockMCUTransport()
+        await cache.updateMCUConnection { $0.isConnected = true }
+        let mcu = MCUChannel(transport: transport, cache: cache, axReadback: .init(readSelectedTrack: {
+            let packets = await transport.sentBytes
+            if packets.isEmpty { return group ? nil : 2 }
+            let index = packets.count == 2 ? 3 : 2
+            f.selectTogether([index])
+            return index
+        }))
+        await router.register(mcu)
+        let runtime = f.toggleRuntime(guarded: true) { _ in
+            guard ControlSelection.pressedTrack == 3 else { return .error(Logic13SelectFixture.firstRefusal) }
+            #expect(AccessibilityChannel.selectionIsExclusive(index: 3, runtime: f.runtime))
+            return .success(HonestContract.encodeStateA(extras: ["write_attempted": true]))
+        }
+        await router.register(AccessibilityChannel(runtime: runtime))
+        let answer = await router.route(operation: "track.set_arm", params: ["index": "3", "enabled": "false"],
+                                        debugRestriction: .unrestricted)
+        let body = try #require(decodedJSONObject(answer.message))
+        // This fixture has no peer arm button, so the group audit stays unverified.
+        #expect(body["state"] as? String == (group ? "B" : "A"))
+        do {
+            let held = body["selection_restored"] as? Bool == !group
+            #expect(held)
+        }
+        #expect(f.events == (group ? ["toggle_hidden"] : ["toggle_hidden", "toggle_hidden"]))
+        let rows = group ? [3] : [3, 2]
+        let presses = rows.flatMap { row in [MCUProtocol.encodeButton(.select, strip: row, on: true),
+                                             MCUProtocol.encodeButton(.select, strip: row, on: false)] }
+        #expect(await transport.sentBytes == presses)
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func renameChecksUndoSelectionAndAuditsEveryPeer(hidden: Bool, peerMoved: Bool) async throws {
+        let f = fixture(.undo)
+        if hidden { f.hideMixerWithRegionInFocus() }
+        f.renamePeers = peerMoved ? [2] : []
+        let logic = AXLogicProElements.Runtime(logicProPID: { 1_600_900 }, ax: f.runtime.ax,
+            observeHost: { _ in .init(logicVersion: "13.0", logicBuild: "7801") })
+        let channel = AccessibilityChannel(runtime: .axBacked(isTrusted: { true }, isLogicProRunning: { true },
+            hasVisibleWindow: { true }, logicRuntime: logic,
+            trackRenameMouseRuntime: .init(postMouseEvent: { _, _, _ in false }, postKeyEvent: { _ in false },
+                postUnicodeScalar: { _ in false }, sleepMicros: { _ in }, canPost: { false }),
+            processRuntime: f.processRuntime, canPostEvents: { false }))
+        let router = ChannelRouter()
+        await router.register(channel)
+        let answer = await TrackDispatcher.handle(command: "rename", params: ["index": .int(0), "name": .string("TrialName")],
+            router: router, cache: StateCache())
+        let body = try #require(decodedJSONObject(sharedToolText(answer)))
+        #expect(body["state"] as? String == (peerMoved ? "B" : "A"))
+        #expect(f.events.filter { $0.hasPrefix("mixer_") || $0.hasPrefix("rename:") } ==
+            (hidden ? ["mixer_shown", "mixer_write:0", "mixer_hidden", "rename:0"] : ["mixer_write:0", "rename:0"]))
+        if peerMoved {
+            #expect(body["changed_peers"] as? [String] == ["Keys"])
+            #expect(body["peer_names_after"] as? [String] == ["TrialName"])
+        }
+    }
+
+    @Test(arguments: ["plugin.insert", "plugin.insert_verified"], [false, true])
+    func insertRebindsOnlyUnambiguousRedrawnStrips(operation: String, ambiguous: Bool) async throws {
+        let labels = ambiguous ? ["Kick", "Bass", "Keys", "Pad", "Pad"] : names
+        let f = Logic13SelectFixture(headers: labels, strips: inOrder(labels), selected: 0)
+        f.restoresMultiple = true
+        f.selectTogether([0, 1, 2, 4])
+        let binding = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer!, strip: f.strips[0],
+            document: "file:///tmp/Fix1600.logicx")
+        let result = await ControlSelection.protect(.inserts, params: ["track": "0"], runtime: f.runtime,
+                                                    binding: binding, operation: operation) {
+            #expect(f.mixerSelectedStrip == 0)
+            f.redrawStrips()
+            return .success(HonestContract.encodeStateA(extras: ["write_attempted": true]))
+        }
+        let body = try #require(decodedJSONObject(result.message))
+        #expect(body["state"] as? String == (ambiguous ? "B" : "A"))
+        do {
+            let held = body["selection_restored"] as? Bool == !ambiguous
+            #expect(held)
+        }
+        let expected = ambiguous ? [0] : [0, 1, 2, 4]
+        #expect(ControlSelection.Mixer.read(f.runtime)?.selected == expected)
+        #expect(AccessibilityChannel.ToggleSelection(runtime: f.runtime)?.selected == labels.indices.map { expected.contains($0) })
+    }
+
+    @Test func insertCanAuditANamedSlotWithoutABypassValue() throws {
+        let f = fixture(.both)
+        let slot = f.b.element(1_612_000), bypass = f.b.element(1_612_001), open = f.b.element(1_612_002)
+        f.b.setAttribute(slot, kAXRoleAttribute, kAXGroupRole)
+        f.b.setAttribute(slot, kAXDescriptionAttribute, "Compressor")
+        f.b.setAttribute(bypass, kAXRoleAttribute, kAXCheckBoxRole)
+        f.b.setAttribute(bypass, kAXDescriptionAttribute, AXLocalePolicy.pluginBypassControl.canonical)
+        f.b.setAttribute(open, kAXRoleAttribute, kAXButtonRole)
+        f.b.setAttribute(open, kAXDescriptionAttribute, AXLocalePolicy.pluginSlotOpenControl.canonical)
+        f.b.setChildren(slot, [bypass, open])
+        f.b.setChildren(f.strips[1], [f.b.element(1_600_401), slot])
+        let mixer = try #require(ControlSelection.Mixer.read(f.runtime))
+        func peer(_ field: ControlSelection.Field) -> String? {
+            ControlSelection.Snapshot(runtime: f.runtime, rail: nil, mixer: mixer, index: 0, field: field).value(1)
+        }
+        do {
+            let held = peer(.inserts)?.contains("Compressor") == true
+            #expect(held)
+        }
+        #expect(peer(.insertState) == nil)
     }
 
     @Test func measuredHostSkipsInertRail() {

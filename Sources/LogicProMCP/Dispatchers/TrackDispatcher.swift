@@ -511,7 +511,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             }
             let traceID = await startTraceIfEnabled(command: command)
             let routedParams = channelParams
-            func rename() async -> ChannelResult { await withWriteBoundaryArmed(traceID) {
+            func rename(selected: Bool = false) async -> ChannelResult { await withWriteBoundaryArmed(traceID) {
                 await AXTrackBinding.$current.withValue(physical) {
                     await AXTrackBinding.$corroboratedIndex.withValue(
                         ["index", "track"].contains(where: { params[$0] != nil }) ? index : nil
@@ -519,29 +519,35 @@ struct TrackDispatcher: OperationTraceDispatching {
                         await AXTrackBinding.$ordinaryRenameAcquisition.withValue(
                             physical != nil && params["expected_name"] == nil
                         ) {
-                            await router.route(operation: "track.rename", params: routedParams)
+                            await ControlSelection.$pressedTrack.withValue(selected ? index : nil) {
+                                await router.route(operation: "track.rename", params: routedParams)
+                            }
                         }
                     }
                 }
             } }
-            // track.select has routes to a selection that the rename itself does not (the control surface, and
-            // showing a hidden Mixer). A referenced track that is not the only selected one is selected through it
-            // first; an index the rename refused before any write because another track is selected gets one more try.
-            if let physical, params["expected_name"] == nil,
-               AccessibilityChannel.isNotSelectedAlone(physical.header, runtime: physical.runtime) {
-                _ = await withWriteBoundaryArmed(traceID) {
+            // Select is the proof for this rename only. Even a singleton rail
+            // can hide a group in the Mixer after Undo.
+            let ax = await router.channel(.accessibility) as? AccessibilityChannel
+            let logic = physical?.runtime ?? ax?.selectionRuntime
+            var selected = false
+            // The exact adapter cannot acquire a different row. It can
+            // reassert the same one before opening its name editor.
+            if let logic, params["expected_name"] == nil ||
+                (ax?.selectionRuntime != nil && AccessibilityChannel.selectionIsExclusive(index: index, runtime: logic)),
+               let header = physical?.header ?? AXLogicProElements.findTrackHeader(at: index, runtime: logic),
+               AccessibilityChannel.isNotSelectedAlone(header, runtime: logic) {
+                let selection = await withWriteBoundaryArmed(traceID) {
                     await router.route(operation: "track.select", params: ["index": String(index)])
                 }
-            }
-            var result = await rename()
-            if !result.isSuccess, let refusal = decodedJSONObject(result.message),
-               refusal["error"] as? String == HonestContract.FailureError.selectionNotExclusive.rawValue,
-               refusal["write_attempted"] as? Bool == false {
-                let selected = await withWriteBoundaryArmed(traceID) {
-                    await router.route(operation: "track.select", params: ["index": String(index)])
+                guard channelResultIsVerified(selection) else {
+                    return await finalizeTrace(toolStateCResult(.trackSelectionFailed,
+                        hint: "The track could not be selected for rename. No name was written.",
+                        extras: ["select_response": selection.message, "write_attempted": false]), traceID: traceID)
                 }
-                if channelResultIsVerified(selected) { result = await rename() }
+                selected = true
             }
+            let result = await rename(selected: selected)
             guard result.isSuccess else {
                 return await finalizeTrace(
                     toolTextResult(result.message, isError: true),

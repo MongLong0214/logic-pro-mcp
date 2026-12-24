@@ -1617,6 +1617,7 @@ extension Issue965HeldSelectionAssociationTests {
         let composedNameExecution = outcome.hasPrefix("composed_name_execution") || outcome.hasPrefix("composed_name_matching_input")
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let f = try Fixture(), b = f.builder, cache = StateCache(), registry = TargetRegistry()
+            f.enableControlSelection()
             if capturedSoloPresentation {
                 for (index, header) in f.headers.enumerated() {
                     let mute = b.element(1_291_500 + index * 2)
