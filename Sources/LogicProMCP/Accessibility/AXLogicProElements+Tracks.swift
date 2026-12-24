@@ -640,17 +640,16 @@ extension AXLogicProElements {
             return validateSelection(current, header)
         }
 
-        // Step 1 (v3.0.9 primary path) — AXSelectedChildren on parent group.
-        // This is the one mechanism that ACTUALLY moves Logic's track selection
-        // (live-verified: 10/10 indices on a 10-track project). Every other AX
-        // action on the track header is a no-op for selection purposes.
+        // Logic 13.0 acknowledges rail writes without moving the selection. Older hosts
+        // and hosts of unknown version retain the measured per-document rung order.
         if getTrackHeaders(runtime: runtime) != nil {
             // Where this process and document were already seen to acknowledge the rail write and
             // not move the selection (`TrackRungMemory`), the Mixer's setter goes first and the
             // rail write is the fallback. A header that already is the only selected row needs no
             // write at all. The Mixer route settles on the same retained header it always did.
             let rungScope = trackRungScope(runtime: runtime)
-            let railIsInert = runtime.rungMemory.isInert(.railSelectionWrite, in: rungScope)
+            let mixerOnly = runtime.logicProPID().flatMap(runtime.observeHost)?.logicVersion == "13.0"
+            let railIsInert = mixerOnly || runtime.rungMemory.isInert(.railSelectionWrite, in: rungScope)
             var mixerRefusal: String?
             var mixerUnchanged = false
             if railIsInert {
@@ -669,13 +668,16 @@ extension AXLogicProElements {
                     runtime.rungMemory.forget(.railSelectionWrite)
                     return .mixerUnsettled
                 case .unsettledUnchanged:
+                    if mixerOnly { return .mixerUnsettled }
                     // The Mixer write did nothing. What was remembered is an order, so the rail
                     // write is still tried below, as it would have been first.
                     runtime.rungMemory.forget(.railSelectionWrite)
                     mixerUnchanged = true
                 // The Mixer route cannot be used for this layout: the rail write below is the
                 // only rung left, as it was before anything was remembered.
-                case .refused(let reason): mixerRefusal = reason
+                case .refused(let reason):
+                    if mixerOnly { return .mixerRefused(reason) }
+                    mixerRefusal = reason
                 }
             }
             let arr = [header] as CFArray
@@ -846,8 +848,8 @@ extension AXLogicProElements {
     /// - The strips at the header rows are the tracks' own: every header's name equals the name
     ///   field of the strip at its row, for every row. This counts the track strips; it is not a
     ///   lookup by name, and a single disagreement anywhere refuses.
-    /// - Normally the selected strips match the selected headers. After undo one stale strip
-    ///   can disagree with one selected header. Only a complete unique mapping substitutes then.
+    /// - Normally the selected strips match the selected headers. Undo can restore a different
+    ///   set of strips. Only a complete unique mapping substitutes then.
     ///
     /// At the write it renews the strip, both retained headers and the caller's permission, with
     /// no AX read in between. Afterwards the retained header must be the only selected row.
@@ -898,7 +900,6 @@ extension AXLogicProElements {
             return strips.allSatisfy { strip in now.contains { CFEqual($0, strip) } }
         }
         let aligned = mixerHolds(originalChildren)
-        guard aligned || original.count == 1 else { return .refused("mixer_selected_child_not_at_selected_row") }
         if let layout = mixerTrackLayoutRefusal(mixer: mixer, census: census, runtime: runtime,
                                                 requireUniqueMapping: !aligned) {
             return .refused(layout)
@@ -922,11 +923,11 @@ extension AXLogicProElements {
             if !aligned {
                 guard let rail = TrackRailSession.fresh({ getTrackHeaders(runtime: runtime) }),
                       case .success(let peers) = AXHelpers.childrenResult(rail, runtime: runtime.ax),
-                      let only = rows.first, peers.indices.contains(only.index), CFEqual(peers[only.index], only.header)
+                      rows.allSatisfy({ peers.indices.contains($0.index) && CFEqual(peers[$0.index], $0.header) })
                 else { return false }
                 return peers.enumerated().allSatisfy { offset, peer in
                     AXHelpers.getRole(peer, runtime: runtime.ax) == kAXLayoutItemRole as String &&
-                    AXValueExtractors.extractSelectedState(peer, runtime: runtime.ax) == (offset == only.index)
+                    AXValueExtractors.extractSelectedState(peer, runtime: runtime.ax) == rows.contains(where: { $0.index == offset })
                 }
             }
             guard let selected = TrackRailSession.fresh({ selectedRows(runtime: runtime) }),
@@ -978,7 +979,7 @@ extension AXLogicProElements {
     /// otherwise the reason it does not. Read by role, position and state; a title is only a
     /// cross-check against the shipped ten-locale labels.
     static func mixerTrackLayoutRefusal(
-        mixer: AXUIElement, census: [AXUIElement], runtime: Runtime, requireUniqueMapping: Bool = false
+        mixer: AXUIElement, census: [AXUIElement], runtime: Runtime, requireUniqueMapping: Bool = false, allowAll: Bool = false
     ) -> String? {
         let ax = runtime.ax
         func string(_ element: AXUIElement, _ attribute: String) -> String? {
@@ -1037,7 +1038,8 @@ extension AXLogicProElements {
             guard selected.allSatisfy({ $0 != nil }), selected.filter({ $0 == true }).count == 1,
                   zip(modes, modeLabels).allSatisfy({ $1.containsNormalized(string($0, kAXDescriptionAttribute as String)) })
             else { return "mixer_view_unread" }
-            guard selected[1] == true else { return "mixer_not_in_tracks_view" }
+            guard selected[1] == true || (allowAll && requireUniqueMapping && selected[2] == true)
+            else { return "mixer_not_in_tracks_view" }
             guard filterGroups.count == 1, let filters = filterGroups.first else { return "mixer_type_filters_unread" }
             let filterValues = filters.map(flag)
             guard filterValues.allSatisfy({ $0 != nil }) else { return "mixer_type_filters_unread" }

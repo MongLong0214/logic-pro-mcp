@@ -1,0 +1,287 @@
+@preconcurrency import ApplicationServices
+import Foundation
+import Testing
+@testable import LogicProMCP
+
+@Suite("Logic 13 control writes respect the owning selection")
+struct ControlSelectionTests {
+    enum Shape: CaseIterable, Sendable { case undo, both, outside, single }
+    let names = ["Kick", "Bass", "Keys", "Pad", "Lead"]
+
+    func fixture(_ shape: Shape) -> Logic13SelectFixture {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 0)
+        f.restoresMultiple = true
+        switch shape {
+        case .undo: f.b.setAttribute(f.mixer!, kAXSelectedChildrenAttribute as String, Array(f.strips.prefix(4)))
+        case .both: f.selectTogether([0, 1, 2, 3])
+        case .outside: f.selectTogether([1, 2, 3, 4])
+        case .single: break
+        }
+        return f
+    }
+
+    @Test("A held modifier key stops the write; a key that comes up in time does not", arguments: [true, false])
+    func modifierHeld(stays: Bool) async throws {
+        let f = fixture(.single)
+        let reads = MutableBox(0), wrote = MutableBox(false)
+        let answer = await ControlSelection.$modifiersDown.withValue({
+            reads.value += 1
+            return stays || reads.value < 4 ? .maskCommand : []
+        }) {
+            await ControlSelection.protect(.automation, params: ["index": "0"], runtime: f.runtime, reading: { _ in "same" }) {
+                wrote.value = true
+                return .success(HonestContract.encodeStateA(extras: [:]))
+            }
+        }
+        #expect(wrote.value == !stays)
+        let body = try #require(sharedJSONObject(answer.message))
+        #expect(body["state"] as? String == (stays ? "C" : "A"))
+        if stays { do {
+            let held = body["modifier_key_held"] as? Bool == true && body["write_attempted"] as? Bool == false
+            #expect(held)
+        } }
+    }
+
+    @Test(arguments: Array(ControlSelection.fields.keys) + ["strip.volume", "strip.pan"], Shape.allCases)
+    func membership(operation: String, shape: Shape) async throws {
+        let f = fixture(shape)
+        let physical = operation == "mixer.rename_exact" || operation.hasPrefix("strip.") || operation.hasPrefix("plugin.") ||
+            (operation.hasSuffix("_verified") && operation.hasPrefix("mixer."))
+        let binding = physical ? AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer!, strip: f.strips[0],
+            document: "file:///tmp/Fix1600.logicx") : nil
+        let field = try #require(ControlSelection.fields[operation.replacingOccurrences(of: "strip.", with: "mixer.set_")])
+        if field == .master {
+            let slider = f.b.element(1_602_000)
+            let dim = f.b.element(1_602_001)
+            f.b.setAttribute(slider, kAXRoleAttribute as String, kAXSliderRole as String)
+            f.b.setAttribute(dim, kAXRoleAttribute as String, kAXButtonRole as String)
+            f.b.setAttribute(dim, kAXDescriptionAttribute as String, AXLocalePolicy.masterStripDimButton.canonical)
+            f.b.setChildren(f.strips[0], [f.b.element(1_600_400), slider, dim])
+        }
+        let headerOnly = ["mixer.set_volume", "mixer.set_pan", "track.set_input_monitoring"].contains(operation)
+        let isolate = shape == .both || (shape == .undo && !headerOnly)
+        let answer = await AXMixerStripBinding.$current.withValue(binding) {
+            await ControlSelection.protect(field, params: ["index": "0"], runtime: f.runtime, reading: { _ in "same" }) {
+                if isolate {
+                    #expect(f.mixerSelectedStrip == 0)
+                    #expect(await f.verify(0) == .verified)
+                } else {
+                    #expect(f.events.isEmpty)
+                }
+                return .success(HonestContract.encodeStateA())
+            }
+        }
+        let body = try #require(decodedJSONObject(answer.message))
+        if isolate && field == .master {
+            #expect(body["error"] as? String == "selection_not_exclusive")
+            #expect(f.events.isEmpty)
+            return
+        }
+        #expect(channelResultIsVerified(answer))
+        if isolate {
+            do {
+                let held = body["selection_restored"] as? Bool == (shape == .both)
+                #expect(held)
+            }
+            if shape == .both {
+                #expect(ControlSelection.Mixer.read(f.runtime)?.selected == [0, 1, 2, 3])
+                #expect(AccessibilityChannel.ToggleSelection(runtime: f.runtime)?.selected == [true, true, true, true, false])
+            }
+        } else { #expect(f.events.isEmpty) }
+    }
+
+    @Test(arguments: ["track.set_mute", "track.set_solo", "track.set_arm"], Shape.allCases)
+    func channelGuardsToggleBeforeCallingItsWriter(operation: String, shape: Shape) async throws {
+        let f = fixture(shape)
+        let channel = AccessibilityChannel(runtime: f.toggleRuntime(plainSucceeds: true, guarded: true))
+        let answer = await channel.execute(operation: operation, params: ["index": "0", "enabled": "true"])
+        let body = try #require(decodedJSONObject(answer.message))
+        if shape == .undo || shape == .both {
+            #expect(f.events.first == "mixer_write:0")
+            #expect(f.events.dropFirst().first == "toggle_hidden")
+        } else {
+            #expect(f.events == ["toggle_hidden"])
+        }
+        // This fixture has names but no peer checkboxes. An unverifiable peer
+        // must keep a writer's claimed success out of State A.
+        let expected = shape == .single ? "A" : "B"
+        #expect(body["state"] as? String == expected)
+    }
+
+    @Test(arguments: ["track.set_mute", "track.set_solo", "track.set_arm"])
+    func surfaceStillLeadsWithPostEventDenied(operation: String) async {
+        let f = fixture(.single)
+        let router = ChannelRouter()
+        let mcu = MockChannel(id: .mcu, successEnvelope: HonestContract.encodeStateA())
+        await router.register(mcu)
+        await router.register(AccessibilityChannel(runtime: f.toggleRuntime(plainSucceeds: true, guarded: true)))
+        let answer = await router.route(operation: operation, params: ["index": "0", "enabled": "true"],
+                                        debugRestriction: .unrestricted)
+        #expect(channelResultIsVerified(answer))
+        let calls = await mcu.executedOps
+        #expect(calls.map { $0.0 } == [operation])
+        #expect(f.events.isEmpty)
+    }
+
+    @Test(arguments: [Shape.outside, .single])
+    func surfaceProbeRestoresMembershipEvenAfterFallback(shape: Shape) async throws {
+        let f = fixture(shape)
+        if shape == .single { f.selectTogether([2]) }
+        let original = try #require(ControlSelection.Mixer.read(f.runtime)?.selected)
+        let answer = await ControlSelection.protect(.mute, params: ["index": "0"], runtime: f.runtime,
+                                                    reading: { _ in "0" }, surface: true) {
+            ControlSelection.probe?.mark()
+            f.selectTogether([0])
+            do {
+                let held = ControlSelection.probe?.landed(0) == true
+                #expect(held)
+            }
+            // The fallback's receipt contains no evidence of the preceding probe.
+            return .success(HonestContract.encodeStateA())
+        }
+        let body = try #require(decodedJSONObject(answer.message))
+        do {
+            let held = body["selection_restored"] as? Bool == true
+            #expect(held)
+        }
+        #expect(ControlSelection.Mixer.read(f.runtime)?.selected == original)
+    }
+
+    @Test(arguments: ["plugin.insert", "plugin.insert_verified", "plugin.remove", "plugin.set_bypass_verified",
+                      "mixer.set_send_level_verified", "mixer.set_send_output_verified", "mixer.set_send_mode_verified",
+                      "mixer.set_send_bypass_verified", "mixer.set_output_verified", "mixer.set_side_chain_verified",
+                      "mixer.set_volume", "mixer.set_pan"], [Shape.undo, .single])
+    func hiddenSelectionIsReadInsideLoan(operation: String, shape: Shape) async throws {
+        let f = fixture(shape)
+        f.hideMixerWithRegionInFocus()
+        let binding = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer!, strip: f.strips[0],
+                                                  document: "file:///tmp/Fix1600.logicx")
+        let field = try #require(ControlSelection.fields[operation])
+        let answer = await AXMixerStripBinding.$current.withValue(binding) {
+            await ControlSelection.protect(field, params: ["index": "0"], runtime: f.runtime,
+                                           reading: { _ in "same" }, operation: operation) {
+                #expect(f.mixerIsShown)
+                #expect(f.mixerSelectedStrip == 0)
+                return .success(HonestContract.encodeStateA())
+            }
+        }
+        #expect(channelResultIsVerified(answer))
+        #expect(f.events.first == "mixer_shown")
+        do {
+            let held = f.events.contains("mixer_write:0") == (shape == .undo)
+            #expect(held)
+        }
+        #expect(f.events.last == "mixer_hidden")
+        #expect(!f.mixerIsShown)
+    }
+
+    @Test func singletonSliderAddsOneMembershipRead() async {
+        let f = fixture(.single)
+        let binding = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer!, strip: f.strips[0],
+                                                  document: "file:///tmp/Fix1600.logicx")
+        var reads = 0
+        f.onAttributeRead = { _, _ in reads += 1 }
+        let runtime = f.runtime
+        _ = binding.currentIndex(runtime: runtime)
+        let baseline = reads
+        reads = 0
+        _ = await AXMixerStripBinding.$current.withValue(binding) {
+            await ControlSelection.protect(.volume, params: ["index": "0"], runtime: runtime) {
+                #expect(ControlSelection.checkedSlider?.index == 0)
+                return .success(HonestContract.encodeStateA())
+            }
+        }
+        #expect(reads == baseline + 1)
+        #expect(f.events.isEmpty)
+    }
+
+    @Test func measuredHostSkipsInertRail() {
+        let f = fixture(.undo)
+        let runtime = AXLogicProElements.Runtime(logicProPID: { 1_600_900 }, ax: f.runtime.ax,
+            observeHost: { _ in .init(logicVersion: "13.0", logicBuild: "7801") })
+        #expect(AXLogicProElements.selectTrackOutcome(at: 2, runtime: runtime) == .selected)
+        #expect(f.events == ["mixer_write:2"])
+    }
+
+    @Test func outsideToggleUsesTheNamedStripButtonWithoutRetargetingKeys() async {
+        let f = fixture(.outside)
+        let button = f.b.element(1_603_000)
+        f.b.setAttribute(button, kAXRoleAttribute as String, kAXButtonRole as String)
+        f.b.setAttribute(button, kAXDescriptionAttribute as String, "mute")
+        f.b.setAttribute(button, kAXValueAttribute as String, "off")
+        f.b.setChildren(f.strips[0], [f.b.element(1_600_400), button])
+        let result = await ControlSelection.protect(.mute, params: ["index": "0"], runtime: f.runtime,
+                                                    reading: { _ in "0" }) {
+            let target = ControlSelection.directedButton(0, name: AXLocalePolicy.trackMuteButton.canonical, runtime: f.runtime)
+            do {
+                let held = target.map { CFEqual($0, button) } == true
+                #expect(held)
+            }
+            #expect(!ControlSelection.keyTargets(0, runtime: f.runtime))
+            return .success(HonestContract.encodeStateA())
+        }
+        #expect(channelResultIsVerified(result))
+        #expect(f.events.isEmpty)
+    }
+
+    @Test func missingMixerStopsBeforeTheControl() async throws {
+        let f = Logic13SelectFixture(headers: names, strips: [], selected: 0, withMixer: false)
+        f.alsoSelect(1)
+        let answer = await ControlSelection.protect(.pan, params: ["index": "0"], runtime: f.runtime) {
+            Issue.record("missing Mixer reached the setter")
+            return .success("")
+        }
+        let body = try #require(decodedJSONObject(answer.message))
+        #expect(body["at_risk_tracks"] as? [String] == ["Bass"])
+    }
+
+    @Test func sharedChannelStopsBeforeTheControl() async throws {
+        let f = fixture(.both)
+        f.sharedChannelPeer = 1
+        let result = await ControlSelection.protect(.volume, params: ["index": "0"], runtime: f.runtime) {
+            Issue.record("shared channel reached the setter")
+            return .success("")
+        }
+        let body = try #require(decodedJSONObject(result.message))
+        #expect(body["error"] as? String == "selection_not_exclusive")
+        #expect(body["at_risk_tracks"] as? [String] == ["Bass", "Keys", "Pad"])
+    }
+
+    @Test func ignoredMultipleRestoreLeavesOnlyTargetAndReportsIt() async throws {
+        let f = fixture(.both)
+        f.mixerWritesAccepted = 1
+        let result = await ControlSelection.protect(.pan, params: ["index": "0"], runtime: f.runtime, reading: { _ in "0" }) {
+            .success(HonestContract.encodeStateA())
+        }
+        let body = try #require(decodedJSONObject(result.message))
+        do {
+            let held = body["selection_restored"] as? Bool == false
+            #expect(held)
+        }
+        #expect(body["rail_selected_after"] as? [Int] == [0])
+        #expect(body["mixer_selected_after"] as? [Int] == [0])
+    }
+
+    @Test(arguments: [Shape.both, .outside])
+    func peerChangeOverridesVerifiedTarget(shape: Shape) async throws {
+        let f = fixture(shape)
+        let groups = f.strips.indices.map { i -> AXUIElement in
+            let group = f.b.element(1_602_100 + i)
+            f.b.setAttribute(group, kAXRoleAttribute as String, kAXGroupRole as String)
+            f.b.setAttribute(group, kAXDescriptionAttribute as String, "Read, automation enabled")
+            f.b.setChildren(f.strips[i], [f.b.element(1_600_400 + i), group])
+            return group
+        }
+        let answer = await ControlSelection.protect(.automation, params: ["index": "0"], runtime: f.runtime) {
+            f.b.setAttribute(groups[1], kAXDescriptionAttribute as String, "Touch, automation enabled")
+            return .success(HonestContract.encodeStateA(extras: ["verified": true]))
+        }
+        let body = try #require(decodedJSONObject(answer.message))
+        #expect(body["state"] as? String == "B")
+        do {
+            let held = body["verified"] as? Bool == false
+            #expect(held)
+        }
+        #expect(body["changed_peers"] as? [String] == ["Bass"])
+    }
+}

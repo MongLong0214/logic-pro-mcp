@@ -492,6 +492,22 @@ actor ChannelRouter {
             "chain": chain.map(\.rawValue).joined(separator: ","),
         ])
 
+        // A Select probe can replace both memberships even if MCU declines and AX answers.
+        // Keep a single snapshot across the configured chain, including compensation.
+        if chain.contains(.mcu), let field = ControlSelection.fields[operation],
+           let ax = channels[.accessibility] as? AccessibilityChannel, ax.guardsControlWrites {
+            let ready = operationReadyChannels
+            return await ax.admitted { actor in
+                await actor.protectSurfaceChain(field, operation: operation, params: params) {
+                    await self.executeChain(chain, operation: operation, params: params, operationReadyChannels: ready)
+                }
+            }
+        }
+        return await executeChain(chain, operation: operation, params: params, operationReadyChannels: operationReadyChannels)
+    }
+
+    private func executeChain(_ chain: [ChannelID], operation: String, params: [String: String],
+                              operationReadyChannels: Set<ChannelID>) async -> ChannelResult {
         // Bracket the entire Select chain, including any compensated MCU probe.
         let observesSelection = AccessibilityChannel.ObservedRegions.watches(operation)
         let observer = observesSelection ? channels[.accessibility] as? AccessibilityChannel : nil

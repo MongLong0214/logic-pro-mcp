@@ -22,7 +22,10 @@ private func wp1Decode(_ s: String) -> [String: Any] {
     let result = await channel.execute(operation: "track.select", params: ["index": "2"])
     let body = wp1Decode(result.message)
     #expect(result.isNotSent)
-    #expect(body["selection_probe_attempted"] as? Bool == false)
+    do {
+        let held = body["selection_probe_attempted"] as? Bool == false
+        #expect(held)
+    }
     #expect(body["observed_selected_track"] as? Int == 3)
     #expect(try #require(body["hint"] as? String).contains("002Rec"))
     #expect(await transport.sentBytes.isEmpty)

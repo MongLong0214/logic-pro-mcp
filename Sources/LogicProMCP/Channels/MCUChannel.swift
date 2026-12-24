@@ -750,9 +750,8 @@ actor MCUChannel: Channel {
                 return .success(HonestContract.encodeStateA(extras: extras))
             }
             if let lcdMismatch {
-                // Undo can leave the old name on the LCD. No Select was sent, so go
-                // straight to AX. Only a witnessed anchor can restore bank trust.
-                self.bankPositionUntrusted = true
+                // Undo leaves the old names and order on the LCD. Skip this press,
+                // but only an observed wrong selection invalidates the bank.
                 return await self.stripBindingRefusal(
                     operation: operation, track: track, strip: lcdMismatch.strip,
                     selectionProbeAttempted: false, observedSelectedTrack: before,
@@ -824,7 +823,7 @@ actor MCUChannel: Channel {
                 probeObserved = track
                 return await write(strip)
             }
-            if mismatch != nil || lcdMismatch != nil { self.bankPositionUntrusted = true }
+            if mismatch != nil { self.bankPositionUntrusted = true }
             let restored = await self.restoreStripProbeSelection(
                 originalTrack: original, operation: operation,
                 bankWasBound: mismatch == nil && lcdMismatch == nil && (result.isSuccess || probeObserved != nil)
@@ -835,7 +834,7 @@ actor MCUChannel: Channel {
                     selectionProbeAttempted: false, observedSelectedTrack: original,
                     selectionBefore: original, selectionRestored: restored,
                     reason: "the MCU LCD cell of strip \(lcdMismatch.strip) shows '\(lcdMismatch.observed)', "
-                        + "which cannot be track \(track)'s name; the bank position is stale"
+                        + "which differs from track \(track)'s current name; the LCD or bank may be stale"
                 )
             }
             if let mismatch {
@@ -993,6 +992,7 @@ actor MCUChannel: Channel {
                         return .success(HonestContract.encodeStateA(extras: ["write_attempted": false]))
                     }
                     selectionProbeAttempted = true
+                    ControlSelection.probe?.mark()
                     await self.pressButton(.select, strip: strip)
                     for attempt in 0..<Self.stripButtonReadbackPollBudget {
                         observedSelectedTrack = await self.axReadback?.readSelectedTrack()
@@ -1020,6 +1020,10 @@ actor MCUChannel: Channel {
                     }
                 }
 
+                if let probe = ControlSelection.probe, !probe.landed(track) {
+                    return .success(HonestContract.encodeStateB(reason: .readbackMismatch,
+                        extras: ["track": track, "write_attempted": false, "selection_not_exclusive": true]))
+                }
                 guard await self.pressButton(function, strip: strip) else {
                     return Self.admissionRefusal(operation: operation, track: track)
                 }
@@ -1052,7 +1056,7 @@ actor MCUChannel: Channel {
             }
 
             var selectionRestored: Bool?
-            if bindingRefusal != nil { self.bankPositionUntrusted = true }
+            if bindingRefusal != nil && selectionProbeAttempted { self.bankPositionUntrusted = true }
             if selectionProbeAttempted, let originalSelectedTrack {
                 selectionRestored = await self.restoreStripProbeSelection(
                     originalTrack: originalSelectedTrack,
@@ -1261,6 +1265,7 @@ actor MCUChannel: Channel {
                 extras["observed_mode"] = await self.axReadback?.readAutomationMode(track)?.rawValue ?? NSNull()
                 return AutomationRefusal.result(stop, fields: extras)
             }
+            ControlSelection.probe?.mark()
             await self.pressButton(.select, strip: strip)
             extras["selection_write_attempted"] = true
             var observedSelectedTrack: Int?
@@ -1280,7 +1285,7 @@ actor MCUChannel: Channel {
                 extras["observed_mode"] = await self.axReadback?.readAutomationMode(track)?.rawValue ?? NSNull()
                 return AutomationRefusal.result(stop, fields: extras)
             }
-            guard observedSelectedTrack == track else {
+            guard observedSelectedTrack == track, ControlSelection.probe?.landed(track) != false else {
                 return .success(HonestContract.encodeStateB(
                     reason: observedSelectedTrack == nil ? .readbackUnavailable : .readbackMismatch,
                     extras: extras

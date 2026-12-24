@@ -175,7 +175,10 @@ struct Issue965RenameByteProofTests {
         f.loseSelectionOnPress = true
         let body = try #require(sharedJSONObject(f.rename(["index": "0", "name": "Changed"]).message))
         #expect(body["error"] as? String == "selection_not_exclusive")
-        #expect(body["write_attempted"] as? Bool == false)
+        do {
+            let held = body["write_attempted"] as? Bool == false
+            #expect(held)
+        }
         #expect(!f.events.contains("set_name"))
         f.expectNoFallbackInput()
     }
