@@ -611,7 +611,7 @@ extension AccessibilityChannel {
             maxEnabledRetries: 2,
             focusBetweenAttempts: false,
             actuators: actuators,
-            permittingActuation: windowCurrent
+            permittingActuation: { windowCurrent() && OperationTraceContext.admitMenuChoice() }
         )
         var itemFound = menuAttempt.itemFound
         var menuClicked = menuAttempt.clicked
@@ -650,11 +650,11 @@ extension AccessibilityChannel {
 
         // Strategy 2 (fallback): cgevent key-7 (View > Show Mixer default key).
         var keySent = false
-        if windowCurrent(), let pid = runtime.logicProPID() {
+        if windowCurrent(), OperationTraceContext.admitMenuChoice(), let pid = runtime.logicProPID() {
             // X is a plain letter: it goes out through the shared layout switch, and the window is
             // read again inside it, directly in front of the post (2026-12-08 review IME-01).
             switch actuators.keyInputSource.withKeyCommandLayout(keyCode: 7, flags: [], settleAfter: { $0 }, {
-                guard windowCurrent() else { return false }
+                guard windowCurrent(), OperationTraceContext.admitMenuChoice() else { return false }
                 return actuators.postKeyEvent(7, [], pid)
             }) {
             case let .posted(sent, posting):
@@ -704,7 +704,7 @@ extension AccessibilityChannel {
             maxEnabledRetries: 1,
             focusBetweenAttempts: true,
             actuators: actuators,
-            permittingActuation: windowCurrent
+            permittingActuation: { windowCurrent() && OperationTraceContext.admitMenuChoice() }
         )
         itemFound = itemFound || menuRetry.itemFound
         if menuRetry.menuLeftOpen { return leftOpen(keySent: keySent) }
@@ -7754,8 +7754,10 @@ extension AccessibilityChannel {
                 guard permittingActuation() else { return (itemFound,false,attempt,false) }
                 // Logic can answer an error to a press that opened the menu, so the menu decides. From here
                 // on every way out closes it, also when the window it was opened for is no longer in front.
+                let alreadyOpen = menuIsShown(of: barItem, runtime: runtime)
                 func leftOpen() async -> Bool {
                     if menuIsGone(of: barItem, runtime: runtime) { return false }
+                    if alreadyOpen && !OperationTraceContext.admitMenuChoice() { return true }
                     return await !closeMenu(of: barItem, runtime: runtime)
                 }
                 let accepted = openMenuBarItem(barItem, runtime: runtime.ax)

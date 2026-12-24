@@ -186,6 +186,18 @@ extension AccessibilityChannel {
             runtime: runtime.ax,
             mouse: mouse
         ) {
+        case .stopped(let closed):
+            extras["write_attempted"] = false
+            extras["menu_closed"] = closed
+            if closed, selection.changedSelection == true, let rows = selection.originalRows,
+               rows.allSatisfy({ old in inventory.rows.contains { CFEqual(old, $0) } }),
+               case .success(true) = markerListTargetRowIsSelected(targetRow, in: inventory.table, runtime: runtime.ax) {
+                _ = AXHelpers.setAttribute(inventory.table, "AXSelectedRows", rows as CFArray, runtime: runtime.ax)
+                let restored: [AXUIElement]? = AXHelpers.getAttribute(inventory.table, "AXSelectedRows", runtime: runtime.ax)
+                extras["selection_restored"] = restored?.elementsEqual(rows, by: { CFEqual($0, $1) }) == true
+            }
+            return .error(HonestContract.encodeStateC(error: .operationTimeout,
+                hint: "Stopped before picking Delete. No marker was deleted.", extras: extras))
         case .pickIssued(let menuCloseWasNotObserved):
             // `AXPick` status codes are not evidence of whether the menu action took effect. Once
             // issued, proceed directly to readback regardless of the return value.
@@ -827,6 +839,7 @@ extension AccessibilityChannel {
         let confirmed: Bool
         let changedSelection: Bool?
         let confirmationError: AXHelpers.AXStatusError?
+        var originalRows: [AXUIElement]?
     }
 
     /// Selects the row and confirms the table agrees, since a write that reports success without
@@ -843,13 +856,16 @@ extension AccessibilityChannel {
             table, "AXSelectedRows", runtime: runtime
         )
         let wasAlreadyExactlyTheTarget: Bool?
+        let originalRows: [AXUIElement]?
         switch before {
         case .success(let selectedRows):
             let selectedRows = selectedRows ?? []
+            originalRows = selectedRows
             wasAlreadyExactlyTheTarget = selectedRows.count == 1
                 && CFEqual(selectedRows[0], targetRow)
         case .failure:
             // A failed read cannot establish whether selecting this row altered anything.
+            originalRows = nil
             wasAlreadyExactlyTheTarget = nil
         }
         _ = AXHelpers.setAttribute(
@@ -872,7 +888,7 @@ extension AccessibilityChannel {
                 writeAttempted: true,
                 confirmed: true,
                 changedSelection: wasAlreadyExactlyTheTarget.map { !$0 },
-                confirmationError: nil
+                confirmationError: nil, originalRows: originalRows
             )
         case .failure(let error):
             // A failed post-write read is not an empty successful selection. The destructive
@@ -936,6 +952,7 @@ extension AccessibilityChannel {
         /// `AXPick` was sent to the exact enabled Delete menu item, whatever AX returned. The
         /// associated Boolean is true when this call could not prove the menu later closed.
         case pickIssued(menuCloseWasNotObserved: Bool)
+        case stopped(closed: Bool)
         case routeUnavailable(
             MarkerListEditMenuRouteFailure,
             axStatus: Int32? = nil,
@@ -1085,6 +1102,9 @@ extension AccessibilityChannel {
                 )
             }
 
+            guard OperationTraceContext.admitMenuChoice() else {
+                return .stopped(closed: dismissMarkerListEditMenu(menu, from: control, runtime: runtime, mouse: mouse))
+            }
             // Do not use the return value to select another actuator. This one call is the write.
             _ = AXHelpers.performAction(entry, kAXPickAction as String, runtime: runtime)
             // AXPick normally closes a menu itself. Only a successful read that finds no menu is

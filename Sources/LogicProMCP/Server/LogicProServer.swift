@@ -1403,6 +1403,7 @@ actor LogicProServer {
                     automationStop: automationStop,
                     claimDeadlineEffect: deadlineEffectClaim,
                     allowRouteAfterDeadlineEffect: deadlineRoutePermission,
+                    admitMenuChoice: { race.admitMenuChoice(before: $0 ?? operationDeadline) },
                     admitPhysicalEffect: physicalEffectAdmission
                 )
                 // #1565: observed before the work touches Logic, completed when the work returns,
@@ -1674,6 +1675,12 @@ actor LogicProServer {
             effect.writeAttempted = true
             effect.lastStage = "physical_effect"
             return true
+        }
+
+        // The reservation competes with claimTimeout, without moving the routed
+        // write boundary or holding a lock across a potentially blocking AX call.
+        func admitMenuChoice(before deadline: ContinuousClock.Instant) -> Bool {
+            lock.withLock { !resumed && ownsGate() && now() < deadline }
         }
 
         func cancelAutomation() {

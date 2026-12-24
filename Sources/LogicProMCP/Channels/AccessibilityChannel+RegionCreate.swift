@@ -151,6 +151,7 @@ extension AccessibilityChannel {
             return result(extras)
         }
         // The Tracks area can answer a selection and keep the old one, so only a selection read back counts.
+        let originalSelection = ToggleSelection(runtime: runtime)
         let selection = await selectTrack(track, runtime)
         let selectionAnswer = decodedJSONObject(selection.message)
         if let hidden = selectionAnswer?["mixer_shown_and_hidden_again"] { extras["mixer_shown_and_hidden_again"] = hidden }
@@ -199,10 +200,11 @@ extension AccessibilityChannel {
         }
         /// Cancels the menu this request opened, on the menu, and reads for some seconds that none is open and
         /// that Logic has answered the request for it. Where none was seen yet, one can still come.
-        func closeMenu(seen: Bool) async -> Bool {
+        func closeMenu(seen: Bool, owned: AXUIElement? = nil) async -> Bool {
             var seen = seen, cancelled: [AXUIElement] = [], quiet = 0
             for _ in 1...80 {
                 if let menu = newMenus().first {
+                    if let owned, !CFEqual(owned, menu) { return false }
                     seen = true
                     quiet = 0
                     if !cancelled.contains(where: { CFEqual($0, menu) }) {
@@ -226,8 +228,26 @@ extension AccessibilityChannel {
                 : "The shortcut menu of track \(track) did not open.")
                 + (menuIsOpen ? " It could not be read as closed, so the playhead was left where it is." : "")) }
         }
-        extras["write_attempted"] = true
+        func restoreSelection() {
+            if !menuIsOpen, let originalSelection {
+                extras["selection_restored"] = originalSelection.restore(afterSelecting: track, runtime: runtime,
+                                                                        processRuntime: .production)
+            }
+        }
+        guard OperationTraceContext.admitMenuChoice() else {
+            if let owned = menus.first(where: { menu in
+                createItem(in: [menu]).map { CFEqual($0, item) } == true
+            }) {
+                menuIsOpen = await !closeMenu(seen: true, owned: owned)
+            } else {
+                menuIsOpen = !newMenus().isEmpty
+            }
+            extras["menu_closed"] = !menuIsOpen
+            restoreSelection()
+            return await finish { _ in refused(.operationTimeout, "Stopped before Create MIDI Region.") }
+        }
         _ = AXHelpers.performAction(item, kAXPressAction, runtime: ax)
+        extras["write_attempted"] = true
         for _ in 1...40 where !newMenus().isEmpty { await pause(50_000_000) }
         menuIsOpen = await !closeMenu(seen: true)
 
@@ -252,6 +272,17 @@ extension AccessibilityChannel {
         extras["region_may_exist"] = true
         // The new region is in view here, at the playhead, and that is what naming it needs.
         if !menuIsOpen, let name = params["name"], let first = made, first.trackIndex == track, first.startBar == startBar {
+            guard OperationTraceContext.admitMenuChoice() else {
+                restoreSelection()
+                extras["observed_track"] = first.trackIndex
+                extras["observed_start_bar"] = first.startBar
+                extras["name_applied"] = false
+                extras["requested_name"] = name
+                extras["name"] = first.name
+                extras["safe_to_retry"] = false
+                extras["hint"] = "The region was created. Naming was not started."
+                return await finish { .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: $0)) }
+            }
             let named = await defaultRenameRegion(params: [
                 "track": String(track), "start_bar": String(startBar), "current_name": first.name, "name": name,
                 "replace_existing": "true", // Initial name of the sole new region verified above.
