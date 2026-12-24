@@ -852,6 +852,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     private let registryProjectEpoch: UInt64
     private let receiverKeeps: [ReceiverKeep]
     private var ran = false
+    private var unresolvedViewMenu = false
     private var ownedVisibility: Bool?
     private var ownedMixer: AXUIElement?
 
@@ -2286,7 +2287,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 observed: .string(name), sampledAt: ISO8601DateFormatter.cacheFormatter.string(from: Date()))
             return .init(value: .string(name), evidence: evidence.summary, read: evidence)
         }
-        guard supports(step), let (value, _) = await reading() else { return nil }
+        // Seeing the original visibility cannot prove that our View menu
+        // was restored when cancellation interrupted navigation before the leaf.
+        guard !unresolvedViewMenu, supports(step), let (value, _) = await reading() else { return nil }
         let evidence = SagaReadEvidence(readSource: .axProjectMixerVisibility, provenance: .liveIndependent,
             trackIndex: nil, projectReference: (sortProject ?? projectRef).rawValue, field: "mixer_visible",
             observed: .bool(value), sampledAt: ISO8601DateFormatter.cacheFormatter.string(from: Date()))
@@ -4042,16 +4045,21 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 return true
             }, stoppingWhen: { [self] in stop(runtime: runtime) })
         ran = true
-        if case .success(let text) = result, let body = decodedJSONObject(text), body["state"] as? String == "A",
-           body["write_attempted"] as? Bool == true, body["before_visible"] as? Bool != desired,
-           body["after_visible"] as? Bool == desired,
-           let observed = await navigation.approvedVisibility(expectedTransport: binding.transport,
-               stoppingWhen: { [self] in stop(runtime: runtime) }), observed.0 == desired {
+        unresolvedViewMenu = navigation.menuOpen
+        guard case .success(let text) = result, let body = decodedJSONObject(text), body["state"] as? String == "A",
+              body["write_attempted"] as? Bool == true, body["before_visible"] as? Bool != desired,
+              body["after_visible"] as? Bool == desired else { return result }
+        // Retain inverse authority only after independently corroborating the
+        // exact Mixer and transport under the original project and gate.
+        await SessionPopulationObservation.$provingApprovedMixerPress.withValue(true) {
+            guard let observed = await navigation.approvedVisibility(expectedTransport: binding.transport,
+                stoppingWhen: { [self] in stop(runtime: runtime) }), observed.0 == desired else { return }
             if desired {
                 guard let mixer = observed.1, let verifiedMixer = navigation.revealedMixer,
-                      CFEqual(mixer, verifiedMixer) else { return result }
+                      CFEqual(mixer, verifiedMixer) else { return }
             }
-            ownedVisibility = desired; ownedMixer = observed.1
+            ownedVisibility = desired
+            ownedMixer = observed.1
         }
         return result
     }

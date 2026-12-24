@@ -2749,15 +2749,48 @@ struct Issue971ApprovedMixerSagaTests {
                 let outcome = try await f.call("apply_session_repair", params: f.applyParameters(plan, key: "cancel-approved-view"))
                 #expect(await channel.verifiedForwards == 1)
                 #expect(await channel.cancelResult == .requested)
-                #expect(f.view.events == ["open_view", "show_mixer"])
                 #expect(outcome["state"] as? String != "A")
-                if kind == "external_visibility" { #expect(!f.view.showing) }
-                else { #expect(f.view.showing) }
+                if kind == "task_cancel" {
+                    // Cancellation alone leaves the verified native receipt intact.
+                    #expect(f.view.events == ["open_view", "show_mixer", "open_view", "hide_mixer"])
+                    #expect(!f.view.showing)
+                    #expect(outcome["saga_state"] as? String == "fullyCompensated")
+                    guard case .cancelled(_, verified: true)? = await f.journal.record(for: "cancel-approved-view") else {
+                        Issue.record("task cancellation must retain verified compensation")
+                        return
+                    }
+                } else {
+                    #expect(f.view.events == ["open_view", "show_mixer"])
+                    if kind == "external_visibility" { #expect(!f.view.showing) }
+                    else { #expect(f.view.showing) }
+                }
                 if kind == "replacement_mixer" {
                     let children = try AXHelpers.childrenResult(f.view.window, runtime: f.view.builder.makeAXRuntime()).get()
                     #expect(children.contains { CFEqual($0, replacement) })
                     #expect(!children.contains { CFEqual($0, f.view.mixer) })
                 }
+            }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func taskCancellationDuringMixerPressStillProvesAndRestoresTheChange(initial: Bool) async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            try await FeatureFlags.withAdr004MutationSagaForTests(true) {
+                let f = try Fixture(showing: initial)
+                defer { f.removeBundle() }
+                await f.router.register(f.view.channel())
+                let plan = try await f.plan(desired: !initial)
+                f.view.afterVisibilityChange = {
+                    f.view.afterVisibilityChange = nil
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+                let outcome = try await f.call("apply_session_repair",
+                    params: f.applyParameters(plan, key: "task-cancel-at-mixer-press"))
+                #expect(outcome["saga_state"] as? String == "fullyCompensated")
+                #expect(f.view.showing == initial)
+                #expect(f.view.events == ["open_view", initial ? "hide_mixer" : "show_mixer",
+                                          "open_view", initial ? "show_mixer" : "hide_mixer"])
             }
         }
     }

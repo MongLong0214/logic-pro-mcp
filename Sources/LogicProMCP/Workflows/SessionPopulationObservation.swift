@@ -241,9 +241,14 @@ enum SessionPopulationObservation {
         let effects: UIEffects
     }
 
+    // Only the post-press proof and owned UI cleanup of an approved Mixer
+    // change may finish after cancellation. Gate and deadline still apply.
+    @TaskLocal static var provingApprovedMixerPress = false
+
     static func requireOwnedAcquisition() throws {
         let context = OperationTraceContext.current
         if (Task.isCancelled || context?.cancellationRequested() == true)
+            && !provingApprovedMixerPress
             && !AccessibilityChannel.OwnedTrackStackObservationNavigation.restoringInterruptedAcquisition
             && !AccessibilityChannel.restoringInterruptedOutputPopup
             && !ExactTrackNameAdapter.restoringOwnedTemporaryName {
