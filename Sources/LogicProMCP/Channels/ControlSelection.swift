@@ -26,13 +26,6 @@ enum ControlSelection {
         "mixer.set_side_chain_verified": .sideChain
     ]
 
-    /// Logic reads the keys that are down also when it is driven through Accessibility. Measured on 13.0:
-    /// an automation mode chosen with Shift, Option or Command held goes to every track, and Shift
-    /// turns the selection of one strip into a range.
-    @TaskLocal static var modifiersDown: @Sendable () -> CGEventFlags = {
-        CGEventSource.flagsState(.combinedSessionState).intersection([.maskShift, .maskControl, .maskAlternate, .maskCommand])
-    }
-
     /// Only the arm_only dispatcher owns a sweep. Ordinary arm writes retain isolation.
     @TaskLocal static var armSweep = false
     /// With unknown Mixer membership neither a key nor a surface may target its selection.
@@ -320,7 +313,7 @@ enum ControlSelection {
             }
         }
         // A person may be typing. Give the key a moment to come up; press nothing under it.
-        if !modifiersDown().isEmpty, !ReadbackPoll.until(bound: 1_000_000, step: 20_000, confirm: false, check: { modifiersDown().isEmpty }) {
+        if !runtime.modifiersDown().isEmpty, !ReadbackPoll.until(bound: 1_000_000, step: 20_000, confirm: false, check: { runtime.modifiersDown().isEmpty }) {
             return .error(HonestContract.encodeStateC(error: .unsupportedState,
                 hint: "Shift, Control, Option or Command is held down, and Logic would apply the change to other tracks as well. "
                     + "Release the key and try again. If no key is held, press and release each of them once. Nothing was changed.",

@@ -24,14 +24,14 @@ struct ControlSelectionTests {
     func modifierHeld(stays: Bool) async throws {
         let f = fixture(.single)
         let reads = MutableBox(0), wrote = MutableBox(false)
-        let answer = await ControlSelection.$modifiersDown.withValue({
+        var runtime = f.runtime
+        runtime.modifiersDown = {
             reads.value += 1
             return stays || reads.value < 4 ? .maskCommand : []
-        }) {
-            await ControlSelection.protect(.automation, params: ["index": "0"], runtime: f.runtime, reading: { _ in "same" }) {
-                wrote.value = true
-                return .success(HonestContract.encodeStateA(extras: [:]))
-            }
+        }
+        let answer = await ControlSelection.protect(.automation, params: ["index": "0"], runtime: runtime, reading: { _ in "same" }) {
+            wrote.value = true
+            return .success(HonestContract.encodeStateA(extras: [:]))
         }
         #expect(wrote.value == !stays)
         let body = try #require(sharedJSONObject(answer.message))

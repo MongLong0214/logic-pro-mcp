@@ -34,6 +34,8 @@ enum AXLogicProElements {
         /// Which actuation rungs this process and document were observed to ignore. Production
         /// shares one; every other runtime starts with its own empty one.
         let rungMemory: TrackRungMemory
+        /// The modifier keys that are down now. Only the live runtime looks at the real keyboard.
+        var modifiersDown: @Sendable () -> CGEventFlags = { [] }
 
         init(
             logicProPID: @escaping @Sendable () -> pid_t?,
@@ -70,13 +72,26 @@ enum AXLogicProElements {
         func stopping(when stop: @escaping @Sendable () -> Bool) -> Runtime { withAX(ax.stopping(when: stop)) }
 
         private func withAX(_ ax: AXHelpers.Runtime) -> Runtime {
-            Runtime(
+            var copy = Runtime(
                 logicProPID: logicProPID, ax: ax,
                 executeAppleScript: executeAppleScript,
                 executeAppleScriptWithTimeout: executeAppleScriptWithTimeout,
                 onScreenWindowList: onScreenWindowList, postPopupMenuEscape: postPopupMenuEscape,
                 focusedApplicationPID: focusedApplicationPID, observeFrontmost: observeFrontmost,
                 observeHost: observeHost, rungMemory: rungMemory)
+            copy.modifiersDown = modifiersDown
+            return copy
+        }
+
+        /// Logic reads the keys that are down also when it is driven through Accessibility. Measured on 13.0:
+        /// an automation mode chosen with Shift, Option or Command held goes to every track, and Shift
+        /// turns the selection of one strip into a range.
+        private func readingKeyboard() -> Runtime {
+            var live = self
+            live.modifiersDown = {
+                CGEventSource.flagsState(.combinedSessionState).intersection([.maskShift, .maskControl, .maskAlternate, .maskCommand])
+            }
+            return live
         }
 
         static let liveOnScreenWindowList: @Sendable () -> [[String: Any]]? = {
@@ -107,7 +122,7 @@ enum AXLogicProElements {
             observeFrontmost: { ProcessUtils.keyboardOwnershipObservation() },
             observeHost: { ProcessUtils.logicHostObservation(pid: $0) },
             rungMemory: .shared
-        )
+        ).readingKeyboard()
     }
 
     /// A status-preserving arrange-window resolution for safety-critical reads.
