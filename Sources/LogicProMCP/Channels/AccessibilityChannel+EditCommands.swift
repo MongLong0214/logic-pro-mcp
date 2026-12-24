@@ -169,8 +169,13 @@ extension AccessibilityChannel {
     static func waitForEffect(_ seconds: Double, _ check: () -> Bool) async -> Bool {
         let end = ContinuousClock.now + .seconds(seconds)
         while !AXHelpers.walkStopped, !check() {
-            guard ContinuousClock.now < end, !Task.isCancelled else { return false }
-            try? await Task.sleep(for: .milliseconds(50))
+            guard ContinuousClock.now < end else { return false }
+            if Task.isCancelled {
+                guard AXHelpers.cleanupDeadline != nil else { return false }
+                _ = await Task { try? await Task.sleep(for: .milliseconds(50)) }.value
+            } else {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
         }
         return !AXHelpers.walkStopped
     }
@@ -445,7 +450,13 @@ extension AccessibilityChannel {
         }
         // With nothing left to undo since the project was opened, Logic asks whether to undo work from before
         // that (measured on 13.0). The caller did not ask for that, and the open question blocks Logic.
-        if asked, await cancelDialog(runtime) {
+        // The forward poll can stop before its first dialog read.
+        if !landed, AXHelpers.walkStopped, OperationTraceContext.current?.ownsGate() != false {
+            asked = AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
+                AXLogicProElements.dialogPresent(runtime: runtime)
+            }
+        }
+        if asked, OperationTraceContext.current?.ownsGate() != false, await cancelDialog(runtime) {
             return .error(HonestContract.encodeStateC(
                 error: .unsupportedState,
                 hint: "\(operation): there was nothing to undo since the project was opened. Logic asked whether to take back "

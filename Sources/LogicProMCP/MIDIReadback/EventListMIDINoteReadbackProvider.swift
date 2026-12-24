@@ -60,6 +60,7 @@ struct EventListMIDINoteReadbackProvider: MIDINoteReadbackProvider {
 enum EventListMIDINoteReadbackProviderError: Error, Equatable, Sendable {
     case mainWindowUnavailable
     case contextChanged
+    case interrupted
     case eventTabNotFound
     case eventTabAmbiguous(count: Int)
     case eventTabStateUnavailable
@@ -91,6 +92,8 @@ enum EventListMIDINoteReadbackProviderError: Error, Equatable, Sendable {
         switch collectorError {
         case .mainWindowUnavailable:
             self = .mainWindowUnavailable
+        case .interrupted:
+            self = .interrupted
         case .contextChanged:
             self = .contextChanged
         case .eventTabNotFound:

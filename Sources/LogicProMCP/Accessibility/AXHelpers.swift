@@ -731,12 +731,18 @@ enum AXHelpers {
         return min(cleanupDeadline ?? end, end)
     }
 
+    // A selection probe needs the first missing row to report a refused write. Keep
+    // the request deadline live and bound even a cancelled, deadline-free probe.
+    @TaskLocal static var selectionReadLimit: ContinuousClock.Instant?
+
     // Read the current deadline at each boundary because an operation may extend it.
     static var walkStopped: Bool {
         if let cleanupDeadline { return ContinuousClock.now >= cleanupDeadline }
-        if Task.isCancelled { return true }
-        guard let request = OperationTraceContext.current else { return false }
-        return request.cancellationRequested() || (request.deadline.map { ContinuousClock.now >= $0 } ?? false)
+        let request = OperationTraceContext.current
+        if Task.isCancelled || request?.cancellationRequested() == true {
+            guard let selectionReadLimit, ContinuousClock.now < selectionReadLimit else { return true }
+        }
+        return request?.deadline.map { ContinuousClock.now >= $0 } ?? false
     }
 
     /// Find a child element matching optional criteria.

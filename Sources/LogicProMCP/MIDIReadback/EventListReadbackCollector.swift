@@ -83,7 +83,9 @@ enum EventListReadbackCollector {
         }
 
         mutating func contextHolds() -> Bool {
-            guard !lostAuthority, isCurrent() else {
+            // An interrupted pane walk would permanently forfeit an owned inverse.
+            let limit = writeAttempted ? AXHelpers.cleanupLimit() : AXHelpers.cleanupDeadline
+            guard !lostAuthority, AXHelpers.$cleanupDeadline.withValue(limit, operation: isCurrent) else {
                 lostAuthority = true
                 return false
             }
@@ -184,6 +186,12 @@ enum EventListReadbackCollector {
         runtime: AXLogicProElements.Runtime = .production,
         target: SelectedMIDIRegion? = nil
     ) -> PartialProbeAttempt {
+        AXHelpers.$selectionReadLimit.withValue(AXHelpers.cleanupLimit()) {
+            observeRows(runtime: runtime, target: target)
+        }
+    }
+
+    private static func observeRows(runtime: AXLogicProElements.Runtime, target: SelectedMIDIRegion?) -> PartialProbeAttempt {
         func refusal(_ error: Error) -> PartialProbeAttempt {
             PartialProbeAttempt(
                 result: .failure(error),
@@ -881,7 +889,7 @@ enum EventListReadbackCollector {
             guard descriptionKnown else { throw EventListReadbackCollectorError.eventTabStateUnavailable }
             return true
         }
-        guard !AXHelpers.walkStopped else { throw EventListReadbackCollectorError.contextChanged }
+        guard !AXHelpers.walkStopped else { throw EventListReadbackCollectorError.interrupted }
         guard tabs.count == 1, let tab = tabs.first else {
             if tabs.isEmpty {
                 throw EventListReadbackCollectorError.eventTabNotFound
@@ -1021,7 +1029,7 @@ enum EventListReadbackCollector {
         let tables = AXHelpers.findAllDescendants(
             of: pane, role: kAXTableRole as String, maxDepth: 12, runtime: runtime
         )
-        guard !AXHelpers.walkStopped else { throw EventListReadbackCollectorError.contextChanged }
+        guard !AXHelpers.walkStopped else { throw EventListReadbackCollectorError.interrupted }
         guard !tables.isEmpty else { throw EventListReadbackCollectorError.eventTableNotFound }
         let matching: [AXUIElement]
         do {
@@ -1211,7 +1219,7 @@ enum EventListReadbackCollector {
             maxDepth: 16,
             runtime: runtime
         )
-        guard !AXHelpers.walkStopped else { throw EventListReadbackCollectorError.contextChanged }
+        guard !AXHelpers.walkStopped else { throw EventListReadbackCollectorError.interrupted }
         // Resolve all roles from one title sample per control. Re-reading a
         // changing title per role can make one checkbox stand in for two.
         let labeled = controls.map { (element: $0, title: AXHelpers.getTitle($0, runtime: runtime)) }
@@ -1259,7 +1267,7 @@ enum EventListReadbackCollector {
             default: throw missing
             }
         }
-        guard !AXHelpers.walkStopped else { throw EventListReadbackCollectorError.contextChanged }
+        guard !AXHelpers.walkStopped else { throw EventListReadbackCollectorError.interrupted }
         // A title can remain readable after a failed value read. Only use
         // it when the static text has no value attribute or reports no value.
         func metadataValue(_ text: AXUIElement) -> String? {
@@ -1796,6 +1804,7 @@ enum EventListProbeRefusal: Error, Equatable, Sendable, CustomStringConvertible 
 enum EventListReadbackCollectorError: Error, Equatable, Sendable, CustomStringConvertible {
     case mainWindowUnavailable
     case contextChanged
+    case interrupted
     case eventTabNotFound
     case eventTabAmbiguous(count: Int)
     case eventTabStateUnavailable
@@ -1826,6 +1835,7 @@ enum EventListReadbackCollectorError: Error, Equatable, Sendable, CustomStringCo
     var description: String {
         switch self {
         case .mainWindowUnavailable: return "Logic Pro main window is unavailable."
+        case .interrupted: return "Event List search was interrupted."
         case .contextChanged: return "Event List context changed during collection."
         case .eventTabNotFound:
             // The labels the lookup ACTUALLY used, not a literal it stopped using. The message said

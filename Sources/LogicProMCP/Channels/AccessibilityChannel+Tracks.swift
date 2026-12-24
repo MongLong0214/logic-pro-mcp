@@ -14,7 +14,7 @@ extension AccessibilityChannel {
     static func trackLookupTimeout(_ operation: String) -> ChannelResult {
         .error(HonestContract.encodeStateC(
             error: .operationTimeout,
-            hint: "Time ran out before the track control could be located. Retry once Logic has settled.",
+            hint: "Track lookup was interrupted before a write. Retry once Logic has settled.",
             extras: ["operation": operation, "write_attempted": false, "safe_to_retry": true]
         ))
     }
@@ -5810,7 +5810,10 @@ extension AccessibilityChannel {
         // The verdict below still keys on `lastModal`: a residual observed modal terminates the
         // request even when the pre-write track-count baseline was unreadable.
         var cleanup: NewTrackSheetCleanup?
-        if newTrackSheetIsOwned, lastModal.kind == .mandatoryNewTrack {
+        // An interrupted button search cannot establish that the owned sheet is gone.
+        // Dismissal classifies the sheet afresh inside its cleanup deadline.
+        if newTrackSheetIsOwned, OperationTraceContext.current?.ownsGate() != false,
+           lastModal.kind == .mandatoryNewTrack || lastModal.unreadableReason == .deadlineReached {
             let result = await dismissOwnedNewTrackSheet(
                 runtime: runtime,
                 observationAttempts: newTrackSheetCleanupAttempts,
