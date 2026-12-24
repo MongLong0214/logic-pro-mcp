@@ -24,6 +24,7 @@ A refuse.report probe requires a non-error report with those exact JSON fields.
 An unknown-key probe only reaches the parser. Its best verdict is "parser only".
 """
 from collections import Counter
+from contextlib import contextmanager
 import argparse, hashlib, json, os, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time, wave
 from pathlib import Path
 
@@ -978,21 +979,29 @@ RunLoop.main.run()
             return {"kind": "bus", "number": int(number.group())}
         return {"text": text}
 
-    def read_strip(self, index, field):
-        # The automation reader needs the strip, but the operation must see
-        # the user's original Mixer visibility, including when it was hidden.
-        borrow = field == "automation" and not self.read_mixer_visible()
+    @contextmanager
+    def mixer_for_read(self, needed=True):
+        # Borrow for the independent measurement only. The command must still
+        # encounter the original pane state, even when the Mixer was hidden.
+        if not needed or self.read_mixer_visible():
+            yield
+            return
+        button = self.pane("mixer")
+        if self.get(button, "AXValue") != 0:
+            raise RuntimeError("cannot confirm hidden Mixer")
+        self.owned_mixer = True
         try:
-            if borrow:
-                self.owned_mixer = True
-                self.ax.perform(self.pane("mixer"), "AXPress")
-                if not self.settle("mixer_visible", bool):
-                    raise RuntimeError("cannot observe automation")
+            self.ax.perform(button, "AXPress")
+            if not self.settle("mixer_visible", bool):
+                raise RuntimeError("cannot show Mixer for measurement")
+            yield
+        finally:
+            self.restore_mixer()
+
+    def read_strip(self, index, field):
+        with self.mixer_for_read(field == "automation"):
             strip, = [s for s in self.strips() if s["name"] == self.names[f"track{index}"]]
             return strip[field]
-        finally:
-            if borrow:
-                self.restore_mixer()
 
     def read_threshold(self):
         """Read the native Compressor slider without using either parameter command."""
@@ -1114,7 +1123,8 @@ RunLoop.main.run()
             raise RuntimeError("Bus 5 input did not settle")
 
     def read_master(self):
-        return float(next(s for s in self.strips() if s["sliders"] == 1 and s["output"] is None)["volume"].split()[0].replace("-\u221e", "-inf"))
+        with self.mixer_for_read():
+            return float(next(s for s in self.strips() if s["sliders"] == 1 and s["output"] is None)["volume"].split()[0].replace("-\u221e", "-inf"))
 
     def reference(self, index, *, require_header=True):
         """The strip's reference, new for each use: a write to a strip ends the one before."""
@@ -1764,6 +1774,19 @@ RunLoop.main.run()
         self.names.update(free_bar=free, free_position=f"{free}.1.1.1")
         self.names.update(region_track=regions[0]["trackIndex"], region_name=regions[0]["name"], region_count=len(regions))
 
+    def restore_sort_selection(self, start, end, states):
+        # Undoing the setup renames can leave the last renamed header selected.
+        # Only restore on the original rail, after checking the sort itself.
+        if any(end[k] != start[k] for k in ("tracks", "regions", "mixer")):
+            raise RuntimeError("sort cleanup changed the project or Mixer")
+        if end["tracks_selected"] != start["tracks_selected"]:
+            if len(start["tracks_selected"]) != 1:
+                raise RuntimeError("cannot restore original sort selection")
+            self.steps([{"call": "tracks.select", "params": {"index": start["tracks_selected"][0]}}], states)
+        self.restore_selection(start)
+        if self.whole() != start:
+            raise RuntimeError("sort selection not restored")
+
     def restore_selection(self, view):
         if self.read_regions() != view["regions"]:
             raise RuntimeError("regions changed before restoring selection")
@@ -1898,7 +1921,11 @@ RunLoop.main.run()
                 self.restore_selection(view)
         lost = [] if back else ["not undone"]
         restored = self.whole()
-        if self.pinned_document and restored["mixer"] != view["mixer"]:
+        if "mixer" in view and (r["op"] == "tracks.create_drummer" or
+                                view["mixer"] != observed.get("mixer") or view["mixer"] != restored.get("mixer")):
+            self.note(mixer_probe=r["op"], before=view["mixer"], after=observed.get("mixer"),
+                      restored=restored.get("mixer"))
+        if "mixer" not in r.get("moves", []) and restored.get("mixer") != view.get("mixer"):
             lost.append("original Mixer not restored")
         for key in ("tracks_selected", "regions_selected"):
             if key not in r.get("moves", []) and restored.get(key) != view.get(key):
@@ -1931,6 +1958,8 @@ RunLoop.main.run()
         if "clean" in r and not self.edit_undo(r["clean"], clean, limit=9 if r.get("state") == "event_sequence" else 8 if r.get("state") == "sequence" or r["op"] == "tracks.sort_verified" else 4):
             lost.append("preparation not undone")
         end_view = self.whole()
+        if not lost and r["op"] == "tracks.sort_verified":
+            self.restore_sort_selection(start_view, end_view, states)
         # Setup itself can select a different track or region. Compare selection around
         # each command above, and the project contents across the entire recipe.
         lost += [k for k in ("tracks", "regions") if end_view.get(k) != start_view.get(k)]

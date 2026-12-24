@@ -101,6 +101,47 @@ class Recipes(unittest.TestCase):
         self.assertFalse(reader.input_bus_leaf("Bus 5  (버스 6)", 5))
         self.assertFalse(reader.input_bus_leaf("Bus 15", 5))
 
+    def test_master_measurement_returns_only_a_borrowed_mixer_even_on_error(self):
+        for visible in (False, True):
+            live = R.Live.__new__(R.Live)
+            live.ax, live.owned_mixer = Mock(), False
+            live.pane = Mock(return_value="button")
+            live.get = Mock(return_value=0)
+            live.read_mixer_visible = Mock(side_effect=lambda: visible or live.owned_mixer)
+            live.settle = Mock(side_effect=[True, False, True, False])
+            live.strips = Mock(side_effect=[[dict(sliders=1, output=None, volume="-6.0 dB")], RuntimeError("AX")])
+            self.assertEqual(live.read_master(), -6.0)
+            self.assertFalse(live.owned_mixer)
+            with self.assertRaisesRegex(RuntimeError, "AX"):
+                live.read_master()
+            self.assertFalse(live.owned_mixer)
+            self.assertEqual(live.ax.perform.call_count, 0 if visible else 4)
+
+    def test_sort_cleanup_restores_original_selection_only_on_the_original_rail(self):
+        start = dict(tracks=["a", "b", "c", "d"], regions=["r"], mixer=True,
+                     tracks_selected=[2], regions_selected=[0])
+        end = dict(start, tracks_selected=[3], regions_selected=[])
+        live = Mock()
+        live.whole.return_value = start
+        R.Live.restore_sort_selection(live, start, end, {})
+        live.steps.assert_called_once_with([{"call": "tracks.select", "params": {"index": 2}}], {})
+        live.restore_selection.assert_called_once_with(start)
+        live.reset_mock()
+        for changed in (dict(tracks=list("dcba")), dict(mixer=False), dict(regions=[])):
+            with self.assertRaises(RuntimeError):
+                R.Live.restore_sort_selection(live, start, dict(end, **changed), {})
+        live.steps.assert_not_called()
+        live.whole.return_value = end
+        with self.assertRaisesRegex(RuntimeError, "selection not restored"):
+            R.Live.restore_sort_selection(live, start, end, {})
+
+    def test_unproved_pair_never_uses_matching_name_and_ordinal(self):
+        live = Mock(names={"track0": "오디오 1"})
+        live.call.return_value = ({"strips": {"rows": [{"name": "오디오 1", "mixer_strip_ref": "mix"}]},
+                                   "associations": {"coverage": "unavailable", "rows": []}}, False)
+        with patch.object(R.time, "sleep"), self.assertRaisesRegex(RuntimeError, "no uniquely associated"):
+            R.Live.reference(live, 0)
+
     def test_reference_uses_assignment_and_ordinal_from_the_same_read(self):
         live = Mock(names={"track0": "Audio 1"})
         strips = {"rows": [{"name": "Audio 1", "mixer_strip_ref": "mix_1",
