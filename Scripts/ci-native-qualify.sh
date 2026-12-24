@@ -70,7 +70,7 @@ git -C "$TRUSTED_ROOT" fetch --quiet origin main
 require_clean() {
   local root="$1" changes
   changes="$(git -C "$root" status --porcelain)" || return 1
-  test -z "$changes"
+  [ -z "$changes" ] || { printf 'not clean: %s\n%s\n' "$root" "$changes" >&2; return 1; }
 }
 trusted_sha="$(git -C "$TRUSTED_ROOT" rev-parse origin/main)"
 [[ "$trusted_sha" =~ ^[0-9a-f]{40}$ ]]
