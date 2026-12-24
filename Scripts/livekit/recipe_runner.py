@@ -275,7 +275,8 @@ def unmet(expect, before, after, reply):
             "below": lambda: all(dig(reply, path) < value for path, value in want.items()),
             "reply_lines": lambda: bool(after) and all(x in reply["text"].splitlines() for x in after),
             "reply_notes": lambda: bool(after) and sorted([round(n["start_tick"] / reply["ppq"], 3), n["pitch"], n["velocity"], round(n["duration_ticks"] / reply["ppq"], 3)] for n in reply["notes"]) == after,
-            "reply_pitches": lambda: bool(after) and sorted(int(r["Num"]["slider_value"]) for r in reply["raw_rows"]) == sorted(n[1] for n in after),
+            "reply_pitches": lambda: bool(after) and sorted(int(r["Num"]["slider_value"]) for r in reply["raw_rows"]
+                                                           if r["Length/Info"].get("group_slider_values")) == sorted(n[1] for n in after),
             "agrees": lambda: all(same(dig(reply, path), after) for path in ([want] if isinstance(want, str) else want)),
             "reply_says": lambda: all(same(dig(reply, path), value) for path, value in want.items()),
             "reply_has_all": lambda: bool(after) and all(json.dumps(x, ensure_ascii=False) in json.dumps(reply, ensure_ascii=False) for x in after),

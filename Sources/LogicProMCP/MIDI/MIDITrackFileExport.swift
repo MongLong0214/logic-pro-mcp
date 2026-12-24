@@ -281,7 +281,7 @@ enum MIDITrackFileExport {
         }
     }
 
-    private static func readRegularArtifact(_ url: URL) throws -> Data {
+    static func readRegularArtifact(_ url: URL) throws -> Data {
         // Bind the read to the opened regular file; a metadata check followed
         // by Data(contentsOf:) would still follow a raced symlink.
         let descriptor = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)

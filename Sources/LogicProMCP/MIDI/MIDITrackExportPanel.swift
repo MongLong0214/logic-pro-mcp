@@ -66,13 +66,27 @@ final class MIDITrackExportPanel {
     private let permittingAction: @MainActor () -> Bool
     private let sleep: @MainActor (UInt64) async throws -> Void
     private let permittingCleanup: @MainActor () -> Bool
+    private let now: @MainActor () -> ContinuousClock.Instant
+    private let fallbackDeadline: ContinuousClock.Instant
+    // Leave three seconds for Cancel, then five for track revalidation,
+    // temporary-name restoration, publication and the terminal response.
+    private var requestDeadline: ContinuousClock.Instant {
+        OperationTraceContext.current?.deadline ?? fallbackDeadline
+    }
+    private var cutoff: ContinuousClock.Instant {
+        requestDeadline.advanced(by: closing ? .seconds(-5) : .seconds(-8))
+    }
     private var closing = false
     private var started = false
 
     init(window: AXUIElement, document: String, runtime: AXLogicProElements.Runtime = .production,
          keyboard: Keyboard = .production, permittingAction: @escaping @MainActor () -> Bool,
          permittingCleanup: (@MainActor () -> Bool)? = nil,
+         now: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
+         deadline: ContinuousClock.Instant? = nil,
          sleep: @escaping @MainActor (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) }) {
+        self.now = now
+        self.fallbackDeadline = deadline ?? now().advanced(by: .seconds(DeadlineClass.long.seconds))
         self.window = window; self.document = document; self.runtime = runtime
         self.permittingCleanup = permittingCleanup ?? permittingAction
         self.keyboard = keyboard; self.permittingAction = permittingAction; self.sleep = sleep
@@ -103,6 +117,7 @@ final class MIDITrackExportPanel {
         var ownedPanel: AXUIElement?
         var ownedSheet: AXUIElement?
         var pressed = false
+        var cleanupAttempted = false
         var stage = "open_save_panel"
         do {
             // A descendant census of AXMenuBar visits unrelated commands and
@@ -119,8 +134,8 @@ final class MIDITrackExportPanel {
                     try self.string(kAXTitleAttribute as String, of: leaf), mode: .exactStrict),
                     try self.mainWindow(in: app).map({ CFEqual($0, self.window) }) == true,
                     try self.sameWindows(app, originalWindows) else { throw Failure.unavailable("menu_scope_changed") }
-                pressed = true
             })
+            pressed = true
             let panel = try await wait("save_panel") {
                 let candidates = try self.windows(app).filter { candidate in
                     !originalWindows.contains(where: { CFEqual($0, candidate) })
@@ -134,6 +149,7 @@ final class MIDITrackExportPanel {
                 return panel
             }
             ownedPanel = panel
+            MIDIExportContext.ui?.panel = "unconfirmed"
             stage = "save_panel_ready"
             try assertOwned(panel, app: app)
             guard try sheet(in: panel) == nil else { throw Failure.unavailable("unexpected_sheet") }
@@ -173,7 +189,7 @@ final class MIDITrackExportPanel {
                   CFEqual(try required(identifier: "PathTextField", role: "AXTextField", in: go), path),
                   try string("AXValue", of: path)?.utf8.elementsEqual((directory + "/").utf8) == true,
                   PanelKey.hasFocus(path, runtime: runtime) else { throw Failure.unavailable("owned_folder_field_lost") }
-            guard keyboard.post(36, []) else { throw Failure.unavailable("go_to_folder_return_refused") }
+            guard now() < cutoff, keyboard.post(36, []) else { throw Failure.unavailable("go_to_folder_return_refused") }
             stage = "directory_navigation"
             _ = try await wait("directory_navigation", allowingRetiringElement: true) { () throws -> AXUIElement? in
                 try self.assertOwned(panel, app: app)
@@ -222,22 +238,57 @@ final class MIDITrackExportPanel {
                 try self.assertOwned(panel, app: app)
             })
             stage = "save_panel_closed"
-            _ = try await wait("save_panel_closed", allowingRetiringElement: true) {
-                if try self.sameWindows(app, originalWindows) {
-                    return try self.mainWindow(in: app).map { CFEqual($0, self.window) } == true ? self.window : nil
+            var artifact = Artifact()
+            while now() < cutoff {
+                try Task.checkCancellation()
+                _ = try currentApp()
+                let ready = try artifact.observe(destination)
+                let current = try windows(app)
+                let visible = current.contains { CFEqual($0, panel) }
+                MIDIExportContext.ui?.panel = visible ? "still_open" : "closed"
+                if let alert = current.first(where: { candidate in
+                    !CFEqual(candidate, panel) && !originalWindows.contains { CFEqual($0, candidate) }
+                }) {
+                    throw Failure.unavailable("new_window:" + message(alert))
                 }
-                if try self.windows(app).contains(where: { CFEqual($0, panel) }),
-                   let choice = try self.sheet(in: panel) {
-                    ownedSheet = choice
-                    throw Failure.unavailable("save_confirmation_refused")
+                // The subsequent physical track binding needs the original
+                // main window. It can lag behind removal of the panel.
+                if !visible, ready, let main = try? mainWindow(in: app), CFEqual(main, window) { return }
+                if visible {
+                    do {
+                        if let choice = try sheet(in: panel) {
+                            ownedSheet = choice
+                            throw Failure.unavailable("save_sheet:" + message(choice))
+                        }
+                    } catch let error as AttributeReadError where AXHelpers.AXStatusError(raw: error.status).isTransientDuringRebuild {
+                        // The sheet or panel retired between AX reads. Recheck
+                        // the window set before treating the next read as final.
+                        MIDIExportContext.ui?.panel = "unconfirmed"
+                    }
                 }
-                return nil
+                try await pause()
             }
+            // A completed SMF can outlive the UI transition. Only cancel the
+            // original panel, then retain the file for the normal binding checks.
+            guard artifact.complete else {
+                if !FileManager.default.fileExists(atPath: destination.path) {
+                    throw Failure.unavailable("destination_file_missing")
+                }
+                throw MIDITrackFileExport.Failure.unreadableArtifact
+            }
+            try Task.checkCancellation()
             _ = try currentApp()
-            MIDIExportContext.ui?.panel = "closed"
-            // The shared file flow separately opens, validates and binds the SMF.
+            cleanupAttempted = true
+            do {
+                closing = true
+                defer { closing = false }
+                try? await close(panel, sheet: nil, app: app, original: originalWindows)
+            }
+            try Task.checkCancellation()
+            _ = try currentApp()
+            guard try artifact.observe(destination) else { throw MIDITrackFileExport.Failure.unreadableArtifact }
         } catch {
-            if pressed {
+            if pressed && !cleanupAttempted {
                 await Task { @MainActor [ownedPanel, ownedSheet, stage] in
                     self.closing = true
                     defer { self.closing = false }
@@ -264,7 +315,7 @@ final class MIDITrackExportPanel {
                     }
                     try? await self.close(panel, sheet: sheet, app: app, original: originalWindows)
                 }.value
-            } else if let current = try? currentApp(), CFEqual(current, app),
+            } else if !pressed, let current = try? currentApp(), CFEqual(current, app),
                       (try? sameWindows(app, originalWindows)) == true {
                 MIDIExportContext.ui?.panel = "not_opened"
             }
@@ -278,9 +329,72 @@ final class MIDITrackExportPanel {
         }
     }
 
+    private func pause() async throws {
+        let remaining = now().duration(to: cutoff)
+        guard remaining > .zero else { return }
+        let interval = min(remaining, .milliseconds(100))
+        try await sleep(UInt64(interval.components.attoseconds / 1_000_000_000))
+    }
+
+    // Validate once per stable file revision. A writer may pause even in
+    // the middle of a declared MTrk. Size alone never authorizes success.
+    private struct Artifact {
+        private struct Revision: Equatable {
+            let inode: ino_t
+            let size: off_t
+            let seconds: time_t
+            let nanoseconds: Int
+        }
+        private var previous: Revision?
+        private var parsed = false
+        private(set) var complete = false
+
+        @MainActor mutating func observe(_ url: URL) throws -> Bool {
+            var info = stat()
+            guard lstat(url.path, &info) == 0 else {
+                self = Artifact()
+                return false
+            }
+            guard info.st_mode & S_IFMT == S_IFREG else { throw MIDITrackFileExport.Failure.unreadableArtifact }
+            let current = Revision(inode: info.st_ino, size: info.st_size,
+                                   seconds: info.st_mtimespec.tv_sec, nanoseconds: info.st_mtimespec.tv_nsec)
+            guard current == previous else {
+                previous = current
+                parsed = false
+                complete = false
+                return false
+            }
+            if !parsed, current.size > 0 {
+                let data = try MIDITrackFileExport.readRegularArtifact(url)
+                guard data.count == current.size else { return false }
+                complete = ((try? SMFReader.parseDocument(data).trackCount) ?? 0) > 0
+                parsed = true
+            }
+            return complete
+        }
+    }
+
+    private func message(_ surface: AXUIElement) -> String {
+        var parts: [String] = []
+        func collect(_ node: AXUIElement, _ depth: Int) {
+            guard depth < 5, parts.count < 6, now() < cutoff else { return }
+            let role = AXHelpers.getRole(node, runtime: runtime.ax)
+            if let title = AXHelpers.getTitle(node, runtime: runtime.ax), !title.isEmpty { parts.append(title) }
+            if role == "AXStaticText", let value: String = AXHelpers.getAttribute(node, "AXValue", runtime: runtime.ax) {
+                parts.append(value)
+            }
+            if depth == 0 || role == "AXGroup" || role == "AXScrollArea" {
+                for child in ((try? children(node)) ?? []).prefix(16) { collect(child, depth + 1) }
+            }
+        }
+        collect(surface, 0)
+        if parts.isEmpty { return AXHelpers.getIdentifier(surface, runtime: runtime.ax) ?? "unlabelled_alert" }
+        return String(parts.joined(separator: " | ").prefix(400))
+    }
+
     private func currentApp() throws -> AXUIElement {
         let permitted = closing ? permittingCleanup : permittingAction
-        guard permitted(), let app = AXLogicProElements.appRoot(runtime: runtime),
+        guard now() < requestDeadline, permitted(), let app = AXLogicProElements.appRoot(runtime: runtime),
               try windows(app).filter({ CFEqual($0, window) }).count == 1,
               case .success(.some(let current)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
               document.utf8.elementsEqual(current.utf8), permitted() else {
@@ -332,19 +446,34 @@ final class MIDITrackExportPanel {
         switch AXHelpers.childrenResult(element, runtime: runtime.ax) {
         case .success(let values): return values
         case .failure(let error) where error.isDefinitiveAbsence: return []
-        case .failure(let error): throw Failure.unavailable("panel_tree_unreadable:\(error.raw)")
+        case .failure(let error): throw AttributeReadError(attribute: "AXChildren", status: error.raw)
         }
     }
 
     private func close(_ panel: AXUIElement, sheet owned: AXUIElement?, app: AXUIElement,
                        original: [AXUIElement]) async throws {
+        defer {
+            if let current = try? windows(app) {
+                if current.contains(where: { CFEqual($0, panel) }) {
+                    MIDIExportContext.ui?.panel = "still_open"
+                } else if current.count == original.count && original.allSatisfy({ old in
+                    current.contains { CFEqual($0, old) }
+                }) {
+                    MIDIExportContext.ui?.panel = "closed"
+                } else {
+                    MIDIExportContext.ui?.panel = "unconfirmed"
+                }
+            } else {
+                MIDIExportContext.ui?.panel = "unconfirmed"
+            }
+        }
         @MainActor func check() throws {
+            guard now() < cutoff else { throw Failure.unavailable("cleanup_deadline") }
             try assertOwned(panel, app: app)
             guard try sameWindows(app, original + [panel]) else { throw Failure.unavailable("windows_changed") }
         }
         if try sameWindows(app, original),
            try mainWindow(in: app).map({ CFEqual($0, window) }) == true {
-            MIDIExportContext.ui?.panel = "closed"
             return
         }
         try check()
@@ -377,16 +506,14 @@ final class MIDITrackExportPanel {
                   try self.mainWindow(in: app).map({ CFEqual($0, self.window) }) == true else { return nil }
             return self.window
         }
-        MIDIExportContext.ui?.panel = "closed"
     }
 
     private func descendants(_ root: AXUIElement, stopAtLists: Bool = false) throws -> [AXUIElement] {
         var nodes: [AXUIElement] = []
         var seen: [CFHashCode: [AXUIElement]] = [:]
-        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
         func visit(_ element: AXUIElement, depth: Int) throws {
             try Task.checkCancellation()
-            guard depth < 24, nodes.count < 10_000, ContinuousClock.now < deadline else {
+            guard depth < 24, nodes.count < 10_000, now() < cutoff else {
                 throw Failure.unavailable("panel_tree_limit:\(nodes.count):\(depth)")
             }
             if !CFEqual(element, root) {
@@ -432,7 +559,40 @@ final class MIDITrackExportPanel {
     private static let listingRoles: Set<String> = ["AXList", "AXOutline", "AXTable", "AXGrid", "AXCollection"]
     private var destinationGap = "browser_unavailable"
 
+    // The save panel's "where popup" names the current directory even when
+    // its listing is empty. This basename witness is specific to exportAll:
+    // the registered mkdtemp directory was just entered by its absolute path.
+    // An explicit different location vetoes a stale browser listing.
+    private func locationMatches(_ directory: URL, in panel: AXUIElement) throws -> Bool? {
+        guard let popup = try unique(identifier: "where popup", role: "AXPopUpButton", in: panel, optional: true)
+        else { return nil }
+        let name = try string("AXValue", of: popup)
+        if let name, !name.isEmpty, !name.utf8.elementsEqual(directory.lastPathComponent.utf8) { return false }
+
+        let read: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+            popup, kAXURLAttribute as String, runtime: runtime.ax)
+        switch read {
+        case .success(.some(let raw)):
+            let url = (raw as? URL) ?? (raw as? String).flatMap { URL(string: $0) }
+            guard let url, url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else { return false }
+            var relationship = FileManager.URLRelationship.other
+            do {
+                try FileManager.default.getRelationship(&relationship, ofDirectoryAt: url, toItemAt: directory)
+                return relationship == .same
+            } catch { return false }
+        case .failure(let error) where !error.isDefinitiveAbsence:
+            throw AttributeReadError(attribute: "AXURL", status: error.raw)
+        default:
+            return name?.isEmpty == false ? true : nil
+        }
+    }
+
     private func directorySelected(_ marker: URL, in panel: AXUIElement) throws -> Bool {
+        let destination = marker.deletingLastPathComponent()
+        if let matches = try locationMatches(destination, in: panel) {
+            destinationGap = "destination_location_conflict"
+            return matches && FileManager.default.fileExists(atPath: marker.path)
+        }
         let direct = try children(panel)
         destinationGap = "browser_unavailable"
         var browsers: [AXUIElement] = []
@@ -489,7 +649,6 @@ final class MIDITrackExportPanel {
         // Ask the filesystem about the actual selected directories, including
         // AppKit's file-reference URLs. Every selected column must remain an
         // ancestor or the destination itself; a deeper selection refuses.
-        let destination = marker.deletingLastPathComponent()
         var sawDestination = false
         destinationGap = "selected_directory_conflict"
         for selected in selectedDirectories {
@@ -564,13 +723,13 @@ final class MIDITrackExportPanel {
         if let panel, let app { try assertOwned(panel, app: app) }
         else { _ = try currentApp() }
         try beforeAction?()
+        guard now() < cutoff else { throw Failure.unavailable("request_deadline_reserve") }
         _ = AXHelpers.performAction(element, action, runtime: runtime.ax)
     }
 
     private func wait(_ stage: String, allowingRetiringElement: Bool = false,
                       _ read: @MainActor () throws -> AXUIElement?) async throws -> AXUIElement {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
-        for attempt in 0..<100 {
+        while now() < cutoff {
             try Task.checkCancellation(); _ = try currentApp()
             do {
                 if let found = try read() { return found }
@@ -580,8 +739,7 @@ final class MIDITrackExportPanel {
                 // AppKit retires it. Reacquire read-only under the same custody;
                 // never repeat Return, Save, or another action.
             }
-            if ContinuousClock.now >= deadline { break }
-            if attempt < 99 { try await sleep(100_000_000) }
+            try await pause()
         }
         if stage == "destination_selection" { throw Failure.unavailable(destinationGap) }
         throw Failure.unavailable("panel_transition_not_observed:\(stage)")
