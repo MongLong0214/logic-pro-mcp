@@ -6265,6 +6265,22 @@ extension AccessibilityChannel {
             }
         }
 
+        func held(_ runtime: AXLogicProElements.Runtime, popupNumber: Int?) -> Bool {
+            guard runtime.logicProPID() == pid, let windows = runtime.onScreenWindowList(),
+                  runtime.focusedApplicationPID() == pid,
+                  LogicOnScreenWindows.keyboardWindow(windows)?[kCGWindowLayer as String] as? Int == 0,
+                  LogicOnScreenWindows.keyboardOwnerIsLogic(windows, logicPID: pid, focusedApplicationPID: pid) == true,
+                  LogicOnScreenWindows.appearedSince(baseline: owners, in: windows, logicPID: pid).isEmpty,
+                  LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) > 0 else { return false }
+            if let popupNumber {
+                let popups = LogicOnScreenWindows.logicOwned(windows, logicPID: pid).filter {
+                    $0.layer == LogicOnScreenWindows.popupMenuLevel
+                }
+                return popups.count == 1 && popups[0].number == popupNumber
+            }
+            return true
+        }
+
         func finishing(_ result: ChannelResult, runtime: AXLogicProElements.Runtime,
                        escape: (pid_t) -> Void = PopupWatch.escape) -> ChannelResult {
             func count() -> Int? {
@@ -6272,17 +6288,16 @@ extension AccessibilityChannel {
                 return LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid)
             }
             guard let initial = count(), initial > 0 else { return result }
+            let payload = decodedJSONObject(result.message)
+            let quantize = payload?["operation"] as? String == "edit.quantize"
+            let number = payload?["quantize_popup_window"] as? Int
+            // Quantize already attempted AXCancel on its retained menu. A later
+            // user popup must never inherit the earlier empty-window baseline.
             func held() -> Bool {
-                guard runtime.logicProPID() == pid, let windows = runtime.onScreenWindowList(),
-                      runtime.focusedApplicationPID() == pid,
-                      LogicOnScreenWindows.keyboardWindow(windows)?[kCGWindowLayer as String] as? Int == 0,
-                      LogicOnScreenWindows.keyboardOwnerIsLogic(windows, logicPID: pid, focusedApplicationPID: pid) == true,
-                      LogicOnScreenWindows.appearedSince(baseline: owners, in: windows, logicPID: pid).isEmpty,
-                      LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) > 0 else { return false }
-                return true
+                (!quantize || number != nil) && self.held(runtime, popupNumber: number)
             }
             var action = "none"
-            if held(), AccessibilityChannel.cancelVisibleLogicPopupMenusViaAX(runtime: runtime) > 0 {
+            if !quantize, held(), AccessibilityChannel.cancelVisibleLogicPopupMenusViaAX(runtime: runtime) > 0 {
                 action = "ax_cancel"
                 for _ in 0..<6 where count() != 0 { Thread.sleep(forTimeInterval: 0.05) }
             }
