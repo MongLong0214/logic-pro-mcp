@@ -376,6 +376,56 @@ func inOrder(_ names: [String]) -> [Logic13SelectFixture.Strip] {
 struct Issue1600TrackSelectLogic13Tests {
     private let names = ["Audio 1", "Audio 2", "Deluxe Classic", "Studio Grand"]
 
+    @Test(arguments: [false, true])
+    func afterUndoUniqueRowsSelectDespiteAStaleMixerChild(hidden: Bool) async throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Stereo Out", nil)], selected: 3)
+        if hidden { f.hideMixerWithRegionInFocus() }
+        let mixer = try #require(f.mixer)
+        f.b.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
+        // Even after the write only the track list catches up.
+        f.onAttributeRead = { [weak f] element, key in
+            guard let f, f.events.contains("mixer_write:2"), CFEqual(element, mixer),
+                  key == kAXSelectedChildrenAttribute as String else { return }
+            f.b.setAttribute(mixer, key, [f.strips[1]])
+        }
+        let answer = await f.publicSelect(2)
+        #expect(channelResultIsVerified(answer))
+        #expect(await f.verify(2) == .verified)
+        #expect(f.events.filter { $0.hasPrefix("mixer_write:") } == ["mixer_write:2"])
+        if hidden { #expect(!f.mixerIsShown) }
+    }
+
+    @Test func staleMixerChildCannotBindDuplicateNamesOrIncompleteLists() throws {
+        let repeated = ["Keys", "Keys", "Bass", "Drums"]
+        for f in [
+            Logic13SelectFixture(headers: repeated, strips: inOrder(repeated), selected: 3),
+            Logic13SelectFixture(headers: names, strips: inOrder(Array(names.prefix(3))), selected: 1),
+            Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Extra", nil)], selected: 3)
+        ] {
+            let mixer = try #require(f.mixer)
+            f.b.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [f.strips[0]])
+            guard case .mixerRefused = f.outcome(2) else { Issue.record("expected refusal"); continue }
+            #expect(f.events == ["rail_write"])
+        }
+    }
+
+    @Test func alignedMixerStillUsesTheSelectedChildWithDuplicateNames() {
+        let repeated = ["Keys", "Keys", "Bass", "Drums"]
+        let f = Logic13SelectFixture(headers: repeated, strips: inOrder(repeated), selected: 3)
+        #expect(f.outcome(2) == .selected)
+        #expect(f.events == ["rail_write", "mixer_write:2"])
+    }
+
+    @Test func staleMixerChildWithAnIgnoredSetterNeverProvesSelection() throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 3)
+        let mixer = try #require(f.mixer)
+        f.b.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
+        f.mixerWritesAccepted = 0
+        #expect(f.outcome(2) == .mixerUnsettled)
+        #expect(f.events == ["rail_write", "mixer_write:2"])
+        #expect(f.selectedRow == 3)
+    }
+
     @Test func selectMovesSelectionThroughTheMixerRelationshipWhenRailWriteIsAckedWithoutEffect() async {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Stereo Out", nil)], selected: 2)
         #expect(f.select(0))

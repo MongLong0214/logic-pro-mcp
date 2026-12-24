@@ -750,13 +750,15 @@ actor MCUChannel: Channel {
                 return .success(HonestContract.encodeStateA(extras: extras))
             }
             if let lcdMismatch {
+                // Undo can leave the old name on the LCD. No Select was sent, so go
+                // straight to AX. Only a witnessed anchor can restore bank trust.
                 self.bankPositionUntrusted = true
                 return await self.stripBindingRefusal(
                     operation: operation, track: track, strip: lcdMismatch.strip,
                     selectionProbeAttempted: false, observedSelectedTrack: before,
                     selectionBefore: before, selectionRestored: true,
                     reason: "the MCU LCD cell of strip \(lcdMismatch.strip) shows '\(lcdMismatch.observed)', "
-                        + "which cannot be track \(track)'s name; the bank position is stale"
+                        + "which differs from track \(track)'s current name; the LCD or bank may be stale"
                 )
             }
             guard let mismatch else { return result }
@@ -986,7 +988,7 @@ actor MCUChannel: Channel {
                         bindingRefusal = (
                             strip: strip, observed: originalSelectedTrack,
                             reason: "the MCU LCD cell of strip \(strip) shows '\(observed)', which cannot be "
-                                + "track \(track)'s name; currentBank is stale"
+                                + "track \(track)'s current name; the LCD or bank may be stale"
                         )
                         return .success(HonestContract.encodeStateA(extras: ["write_attempted": false]))
                     }
@@ -1064,7 +1066,7 @@ actor MCUChannel: Channel {
                     operation: operation,
                     track: track,
                     strip: bindingRefusal.strip,
-                    selectionProbeAttempted: true,
+                    selectionProbeAttempted: selectionProbeAttempted,
                     observedSelectedTrack: bindingRefusal.observed,
                     selectionBefore: originalSelectedTrack,
                     selectionRestored: selectionRestored,

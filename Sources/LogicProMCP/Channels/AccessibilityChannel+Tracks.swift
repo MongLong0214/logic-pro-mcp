@@ -2601,14 +2601,14 @@ extension AccessibilityChannel {
               case .found(let mixer) = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime) else { return false }
         guard let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax)?.strips else { return false }
         guard let rows = ToggleSelection(runtime: runtime) else { return false }
-        // The strip census loads before its selected children. Wait for the same
-        // reciprocal membership selectViaMixerStrip requires, without pressing.
+        // Use the same two proofs as selectViaMixerStrip before a borrowed Mixer is ready.
         let selected = rows.selected.indices.filter { rows.selected[$0] }
         guard !selected.isEmpty, selected.allSatisfy({ strips.indices.contains($0) }) else { return false }
         if selected.count == 1 {
-            guard case .observed(let child) = AXMixerStripBinding.selectedChildRead(
-                of: mixer, census: strips, runtime: runtime.ax) else { return false }
-            return CFEqual(child, strips[selected[0]])
+            if case .observed(let child) = AXMixerStripBinding.selectedChildRead(
+                of: mixer, census: strips, runtime: runtime.ax), CFEqual(child, strips[selected[0]]) { return true }
+            return AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer, census: strips, runtime: runtime,
+                                                              requireUniqueMapping: true) == nil
         }
         guard let children: [AXUIElement] = AXHelpers.getAttribute(
             mixer, kAXSelectedChildrenAttribute as String, runtime: runtime.ax),
@@ -4828,9 +4828,7 @@ extension AccessibilityChannel {
                 .map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }
         }
         guard !AXHelpers.controlLookupStopped else { return interrupted() }
-        let otherRowsNotUnselected = selectionStates.enumerated()
-            .contains { $0.offset != index && $0.element != false }
-        if otherRowsNotUnselected {
+        if !selectionStatesAreExclusive(selectionStates, index: index) {
             let hasSelectionMetadata = selectionStates.contains(where: { $0 != nil })
             if hasSelectionMetadata { _ = ProcessUtils.activateLogicPro(runtime: processRuntime) }
             guard hasSelectionMetadata, confirmExclusiveSelection(index: index, runtime: runtime,
@@ -4858,9 +4856,22 @@ extension AccessibilityChannel {
 
         let nameField = AXHelpers.deadlineSearch { AXLogicProElements.findTrackNameField(trackIndex: index, runtime: runtime) }
         guard !AXHelpers.controlLookupStopped else { return interrupted() }
+        func exclusive() -> Bool {
+            AXHelpers.HelpReadGuard.$current.withValue(.init(allowHelpReads: false, stop: { false })) {
+                guard !AXHelpers.controlLookupStopped, let live = ToggleSelection(runtime: runtime),
+                      live.headers.indices.contains(index), CFEqual(live.headers[index], renameHeader) else { return false }
+                return live.selected == live.headers.indices.map { $0 == index }
+            }
+        }
+        func lostSelection(wrote: Bool) -> ChannelResult {
+            .error(HonestContract.encodeStateC(error: .selectionNotExclusive,
+                hint: "The retained track is no longer the only selected track. Rename stopped.",
+                extras: baseExtras.merging(["write_attempted": wrote]) { _, new in new }))
+        }
         if let field = nameField {
             attempted = true
             AXHelpers.performAction(field, kAXPressAction, runtime: runtime.ax)
+            guard exclusive() else { return lostSelection(wrote: false) }
             AXHelpers.setAttribute(field, kAXValueAttribute, name as CFTypeRef, runtime: runtime.ax)
             AXHelpers.performAction(field, kAXConfirmAction, runtime: runtime.ax)
             usleep(50_000)
@@ -4911,6 +4922,7 @@ extension AccessibilityChannel {
         raiseTrackWindowForRename(index: index, runtime: runtime)
 
         guard !AXHelpers.controlLookupStopped else { return interrupted() }
+        guard exclusive() else { return lostSelection(wrote: nameField != nil) }
         let click = clickTrackMenu(
             AXLocalePolicy.renameTrackMenuItem.labels,
             runtime: runtime
@@ -4928,7 +4940,8 @@ extension AccessibilityChannel {
         let typing = typeRenameName(
             name,
             focus: { readLogicKeyboardFocus(runtime: runtime) },
-            mouseRuntime: mouseRuntime
+            mouseRuntime: mouseRuntime,
+            permittingPost: exclusive
         )
         if typing != .typed {
             return renameTypingFailure(typing, baseExtras: baseExtras, observed: observedTrackName())
