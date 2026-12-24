@@ -153,6 +153,27 @@ struct Issue105GotoNoteTests {
         #expect(resultIsError)
     }
 
+    @Test("a late LCD update needs two matching observations and one dialog submission",
+          arguments: [["5.1.1.1", "5.1.1.1"], ["4.4.4.240"], ["5.1.1.1", "4.4.4.240"]])
+    func delayedPosition(samples: [String]) async throws {
+        let router = ChannelRouter()
+        let channel = StubTransportChannel(
+            gotoResult: .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [
+                "dialog_submission_attempted": true, "dialog_cleanup": "closed"])),
+            readbackPosition: "4.4.4.240", readbackPositions: ["19.4.4.240", "4.4.4.240"] + samples)
+        await router.register(channel)
+        let result = await TransportDispatcher.handle(
+            command: "goto_position", params: ["bar": .int(5)], router: router, cache: StateCache())
+        let body = try #require(obj(result))
+        let settled = samples.last == "5.1.1.1"
+        do {
+            let held = body["verified"] as? Bool == settled
+            #expect(held)
+        }
+        #expect(body["observed"] as? String == (settled ? "5.1.1.1" : "4.4.4.240"))
+        #expect(await channel.gotoExecutionCount() == 1)
+    }
+
     @Test("an unreadable suffix from real AX extraction cannot verify a four-component request")
     func partialAXPositionReadbackCannotReachStateA() async throws {
         // Source mutations: restore the historical four-level slider scan, restore the bar/beat

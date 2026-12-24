@@ -2169,14 +2169,14 @@ actor AccessibilityChannel: Channel {
 
     func observedArm() -> ObservedArm? {
         let logic = runtime.logicRuntime
+        // A checkbox read requires neither edit focus nor a second discovery
+        // of the rail. Keep the selected header and its button on one read.
         guard runtime.observesWriteEffects, runtime.isLogicProRunning(),
-              Self.textEditorFocusedRefusal(runtime: logic) == nil,
               let window = AXLogicProElements.mainWindow(runtime: logic),
               case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: logic),
               !document.isEmpty, let rows = ToggleSelection(runtime: logic),
               rows.selected.filter({ $0 }).count == 1, let index = rows.selected.firstIndex(of: true),
-              let button = AXLogicProElements.findTrackArmButton(trackIndex: index, runtime: logic),
-              AXLogicProElements.isElement(button, within: rows.headers[index], runtime: logic),
+              let button = AXLogicProElements.trackArmControl(in: rows.headers[index], ax: logic.ax),
               let armed = AXValueExtractors.extractButtonState(button, runtime: logic.ax) else { return nil }
         return ObservedArm(document: document, index: index, armed: armed)
     }

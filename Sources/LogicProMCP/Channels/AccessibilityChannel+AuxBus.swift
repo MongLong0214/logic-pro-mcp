@@ -165,6 +165,41 @@ extension AccessibilityChannel {
             && AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportRecordControl, runtime: runtime) == false
     }
 
+    // During confirmation the slot's open AXMenu hangs off the Mixer. A
+    // transport census must not descend into that menu's transient submenu
+    // tree. Keep the normal Control Bar resolver and every other child read.
+    static func auxStopped(in window: AXUIElement, excluding popup: MixerPopup,
+                           runtime: AXLogicProElements.Runtime) -> Bool {
+        struct OwnedMenu: @unchecked Sendable { let element: AXUIElement }
+        let owned = OwnedMenu(element: popup.menu)
+        let ax = runtime.ax
+        guard AXHelpers.getRole(owned.element, runtime: ax) == kAXMenuRole as String else { return false }
+        let batch: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXHelpers.AXStatusError>)?
+        if let read = ax.attributeValuesResult {
+            batch = { element, keys in
+                read(element, keys).map { values in
+                    guard CFEqual(element, owned.element), values.count == keys.count,
+                          let index = keys.firstIndex(of: kAXChildrenAttribute as String) else { return values }
+                    var chrome = values
+                    chrome[index] = NSArray()
+                    return chrome
+                }
+            }
+        } else { batch = nil }
+        let chrome = AXHelpers.Runtime(
+            axApp: ax.axApp, attributeValue: ax.attributeValue, setAttributeValue: ax.setAttributeValue,
+            children: { CFEqual($0, owned.element) ? [] : ax.children($0) },
+            performAction: ax.performAction, childCount: ax.childCount,
+            childrenResult: { CFEqual($0, owned.element) ? .success([]) : AXHelpers.childrenResult($0, runtime: ax) },
+            attributeValueResult: ax.attributeValueResult,
+            attributeValuesResult: batch,
+            helpReadsAreGuarded: ax.helpReadsAreGuarded)
+        guard let bar = AXLogicProElements.getControlBar(in: window, runtime: chrome) else { return false }
+        let boxes = AXLogicProElements.controlBarCheckboxes(in: bar, runtime: runtime)
+        return AXLogicProElements.readControlBarCheckboxValue(among: boxes, matching: AXLocalePolicy.transportPlayControl, runtime: runtime) == false
+            && AXLogicProElements.readControlBarCheckboxValue(among: boxes, matching: AXLocalePolicy.transportRecordControl, runtime: runtime) == false
+    }
+
     static func document(of window: AXUIElement, runtime: AXLogicProElements.Runtime) -> String? {
         guard case .found(let front) = AXLogicProElements.arrangeWindowRead(runtime: runtime), CFEqual(front, window),
               case .success(let document?) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime) else { return nil }
@@ -296,14 +331,14 @@ extension AccessibilityChannel {
             guard headers.count == tracks.count else { return refuse(.staleSnapshot, "The Arrange headers changed.") }
             extras["idempotency_key"] = execution.key
 
-            func current() -> Bool {
-                (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil && auxStopped(runtime) && document(of: whole.window, runtime: runtime) == project
+            func current(stopped: Bool? = nil) -> Bool {
+                (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil && (stopped ?? auxStopped(runtime)) && document(of: whole.window, runtime: runtime) == project
                     && AXLogicProElements.trackNames(runtime: runtime) == tracks
                     && AXLogicProElements.allTrackHeaders(runtime: runtime).elementsEqual(headers, by: { CFEqual($0, $1) })
                     && !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked
             }
-            func unchanged() -> Bool {
-                guard current(), let fresh = whole.strips(runtime: ax),
+            func unchanged(stopped: Bool? = nil) -> Bool {
+                guard current(stopped: stopped), let fresh = whole.strips(runtime: ax),
                       fresh.elementsEqual(elements, by: { CFEqual($0, $1) }) else { return false }
                 return whole.routing(runtime: ax) == before
             }
@@ -439,8 +474,15 @@ extension AccessibilityChannel {
                 return await leave(.staleSnapshot, "Preview again and approve that exact allocation with confirmed:true and allow_create_aux:true for creation.")
             }
             let knobsBefore = sendKnobs(of: strip, runtime: ax).map(\.level)
-            guard unchanged(), popup.isOpen(runtime: ax) else {
-                return await leave(.staleSnapshot, "The Mixer changed while the menu was open.")
+            let stopped = auxStopped(in: whole.window, excluding: popup, runtime: runtime)
+            guard stopped else {
+                return await leave(.unsupportedState, "Stopped transport could not be verified while the slot menu was open.")
+            }
+            guard unchanged(stopped: stopped) else {
+                return await leave(.staleSnapshot, "The project, track headers or Mixer routing could not be revalidated.")
+            }
+            guard popup.isOpen(runtime: ax) else {
+                return await leave(.staleSnapshot, "The original slot menu is no longer open.")
             }
             extras["write_attempted"] = true
             extras["menu_path"] = path

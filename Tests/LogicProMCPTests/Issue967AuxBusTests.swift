@@ -56,6 +56,8 @@ private final class FakeMixer: @unchecked Sendable {
     var redrawRestoredOutput = false
     var replaceOnUnlink = false
     var replaceOnCancel = false
+    var menuChromeDecoy = false
+    var playOnMenuOpen = false
     private(set) var pressed: [String] = []
     private(set) var asked = false
     private var actions: [Int: (String) -> Void] = [:]
@@ -334,6 +336,14 @@ private final class FakeMixer: @unchecked Sendable {
             guard action == kAXCancelAction as String else { return }
             close()
             if replaceOnCancel, CFEqual(host, area) { strips[0].identity = UUID() }
+        }
+        if CFEqual(host, area) {
+            if playOnMenuOpen { b.setAttribute(play, kAXValueAttribute as String, 1) }
+            if menuChromeDecoy, let item = b.makeAXRuntime().children(menu).first {
+                let decoy = make(kAXGroupRole as String, "컨트롤 막대")
+                b.setChildren(decoy, [make(kAXCheckBoxRole as String, "재생")])
+                b.setChildren(item, b.makeAXRuntime().children(item) + [decoy])
+            }
         }
         b.setChildren(host, old + [menu])
     }
@@ -1046,6 +1056,22 @@ struct Issue967AuxBusTests {
         let r = try await ensure(f, kept, ["name": "Reverb"])
         #expect(r["state"] as? String == "B")
         #expect(r["not_done"] as? [String] == ["name", "not_read_back"])
+    }
+
+    @Test func slotMenuCannotSupplyTransportChromeOrConcealPlayback() async throws {
+        let f = FakeMixer(), kept = SagaJournal()
+        f.menuChromeDecoy = true
+        #expect(try await ensure(f, kept)["state"] as? String == "A")
+        let other = FakeMixer(), journal = SagaJournal()
+        let args = ["track": Value.string("0")]
+        let preview = try await request(other, journal, args)
+        other.playOnMenuOpen = true
+        let denied = try await request(other, journal, approve(preview, args))
+        do {
+            let held = denied["write_attempted"] as? Bool == false
+            #expect(held)
+        }
+        #expect(other.openMenus == 0)
     }
 
     @Test func nothingHappensWhileLogicPlays() async throws {

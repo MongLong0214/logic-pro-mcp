@@ -226,12 +226,32 @@ final class Logic13SelectFixture: @unchecked Sendable {
         b.setChildren(window, [rail, bar])
     }
 
+    var mixerCanOpen = true
     private func pressMixerButton() {
+        guard mixerCanOpen else { events.append("show_blocked"); return }
         let shows = !mixerIsShown
         b.setAttribute(mixerButton!, kAXValueAttribute as String, NSNumber(value: shows ? 1 : 0))
         b.setChildren(window, [rail, b.element(1_600_060)] + (shows ? mixerPane : []))
         events.append(shows ? "mixer_shown" : "mixer_hidden")
     }
+
+    func toggleRuntime(plainSucceeds: Bool = false) -> AccessibilityChannel.Runtime {
+        AccessibilityChannel.Runtime(
+            isTrusted: { true }, isLogicProRunning: { true }, appRoot: { [self] in app },
+            transportState: { .error("unused") }, toggleTransportButton: { _ in .error("unused") },
+            setTempo: { _ in .error("unused") }, setCycleRange: { _ in .error("unused") },
+            tracks: { .error("unused") }, selectedTrack: { .error("unused") }, selectTrack: { _ in .error("unused") },
+            setTrackToggle: { [self] _, _ in
+                events.append(mixerIsShown ? "toggle_visible" : "toggle_hidden")
+                if plainSucceeds || mixerIsShown { return .success(HonestContract.encodeStateA(extras: ["observed": true])) }
+                return .error(Self.firstRefusal)
+            }, renameTrack: { _ in .error("unused") }, mixerState: { .error("unused") },
+            channelStrip: { _ in .error("unused") }, setMixerValue: { _, _ in .error("unused") },
+            projectInfo: { .error("unused") }, canPostEvents: { false }, logicRuntime: runtime)
+    }
+
+    static let firstRefusal = HonestContract.encodeStateC(error: .unsupportedState, hint: "first toggle",
+        extras: ["selection_error": "selection_not_exclusive", "write_attempted": false])
 
     func foldMixerToolbar() {
         let more = b.element(1_600_070)
@@ -409,13 +429,14 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(f.events.filter { $0.hasPrefix("mixer_") } == ["mixer_shown", "mixer_write:2", "mixer_hidden"])
     }
 
-    // The fixture has selection controls, but no arm button, automation group or
-    // stack sheet. Even those inner refusals must return the Mixer to its owner.
+    // The stack and automation fixtures lack the inner controls. Even an
+    // inner refusal must return the Mixer to its owner.
     @Test(arguments: ["track.set_arm", "track.set_mute", "track.set_solo", "track.stack", "track.set_automation"])
     func hiddenMixerIsBorrowedAndReturnedForTrackWrites(operation: String) async throws {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Stereo Out", nil)], selected: 2)
         f.hideMixerWithRegionInFocus()
-        let runtime = AccessibilityChannel.Runtime.axBacked(
+        let toggle = ["track.set_arm", "track.set_mute", "track.set_solo"].contains(operation)
+        let runtime = toggle ? f.toggleRuntime() : AccessibilityChannel.Runtime.axBacked(
             isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true },
             logicRuntime: f.runtime, processRuntime: f.processRuntime, canPostEvents: { false })
         let params: [String: String] = switch operation {
@@ -425,6 +446,10 @@ struct Issue1600TrackSelectLogic13Tests {
         }
         let channel = AccessibilityChannel(runtime: runtime)
         let result = await channel.execute(operation: operation, params: params)
+        if toggle {
+            #expect(channelResultIsVerified(result))
+            #expect(f.events == ["toggle_hidden", "mixer_shown", "toggle_visible", "mixer_hidden"])
+        }
         let body = try #require(decodedJSONObject(result.message))
         do {
             let held = body["mixer_shown_and_hidden_again"] as? Bool == true
@@ -432,6 +457,27 @@ struct Issue1600TrackSelectLogic13Tests {
         }
         #expect(f.events.filter { $0 == "mixer_shown" || $0 == "mixer_hidden" } == ["mixer_shown", "mixer_hidden"])
         #expect(!f.mixerIsShown)
+    }
+
+    @Test(arguments: ["track.set_arm", "track.set_mute", "track.set_solo"])
+    func plainToggleNeverOpensMixer(operation: String) async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.hideMixerWithRegionInFocus()
+        let result = await AccessibilityChannel.performTrackWrite(operation: operation,
+            params: ["index": "3", "enabled": "true"], runtime: f.toggleRuntime(plainSucceeds: true))
+        #expect(channelResultIsVerified(result))
+        #expect(f.events == ["toggle_hidden"])
+    }
+
+    @Test func failedMixerLoanPreservesFirstToggleRefusal() async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.hideMixerWithRegionInFocus()
+        f.mixerCanOpen = false
+        let result = await AccessibilityChannel.performTrackWrite(operation: "track.set_arm",
+            params: ["index": "3", "enabled": "true"], runtime: f.toggleRuntime())
+        #expect(!result.isSuccess)
+        #expect(result.message == Logic13SelectFixture.firstRefusal)
+        #expect(f.events == ["toggle_hidden", "show_blocked"])
     }
 
     @Test func freshlyShownMixerWaitsForItsSelectedChildBeforeTheOnlyWrite() async throws {

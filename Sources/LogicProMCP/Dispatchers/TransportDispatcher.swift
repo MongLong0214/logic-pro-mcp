@@ -1062,7 +1062,7 @@ struct TransportDispatcher: OperationTraceDispatching {
         guard channelResultIsUnverified(result) || channelResultIsVerified(result) else {
             return toolTextResult(result)
         }
-        guard let observedTransport = await liveTransportState(router: router, cache: cache) else {
+        guard var observedTransport = await liveTransportState(router: router, cache: cache) else {
             // `post_write_readback` is additive evidence that THIS read, the one after the write,
             // is what failed. A failed pre-write read with a good post-write read takes the path
             // below and never carries it.
@@ -1076,6 +1076,33 @@ struct TransportDispatcher: OperationTraceDispatching {
         }
 
         var extras = honestContractExtras(from: result.message)
+        // A closed dialog can precede the LCD update. Never send another key or
+        // round up the preceding beat. Require two matching stopped samples at
+        // the original precision before replacing a contradictory first read.
+        if extras["dialog_submission_attempted"] as? Bool == true,
+           extras["dialog_cleanup"] as? String == "closed",
+           beforeTransport?.isPlaying == false, !observedTransport.isPlaying, !observedTransport.isRecording,
+           musicalPrefixMatch(beforeTransport?.positionReadback, requested: requestedPosition) == false,
+           let initial = observedTransport.positionReadback,
+           musicalPrefixMatch(initial, requested: requestedPosition) == false {
+            var matching = false
+            for _ in 0..<4 {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard !Task.isCancelled, let next = await liveTransportState(router: router, cache: cache),
+                      !next.isPlaying, !next.isRecording, let read = next.positionReadback,
+                      read.observedComponents == initial.observedComponents else { break }
+                if musicalPrefixMatch(read, requested: requestedPosition) == true {
+                    if matching {
+                        extras["first_observed"] = initial.value
+                        observedTransport = next
+                        break
+                    }
+                    matching = true
+                } else if read.value != initial.value || matching {
+                    break
+                }
+            }
+        }
         // #105: drop any channel-level "keystroke sent; not read back" note —
         // this finalize step IS the authoritative read-back, so carrying that
         // note forward would contradict the verified verdict below.
@@ -1293,6 +1320,23 @@ struct TransportDispatcher: OperationTraceDispatching {
         )
     }
 
+    /// Logic's Record light can precede the header's Record Enable light.
+    /// Poll only the observation. A changed selection or project ends the comparison.
+    static func recordArmChange(
+        from before: AccessibilityChannel.ObservedArm,
+        read: () async -> AccessibilityChannel.ObservedArm?,
+        sleep: (UInt64) async -> Void
+    ) async -> AccessibilityChannel.ObservedArm? {
+        for attempt in 0...10 {
+            if attempt > 0 { await sleep(50_000_000) }
+            guard !Task.isCancelled else { return nil }
+            guard let now = await read() else { continue }
+            guard before.index == now.index, before.document.utf8.elementsEqual(now.document.utf8) else { return nil }
+            if now.armed != before.armed { return now }
+        }
+        return nil
+    }
+
     /// The write half of `handleVerifiedTransportCommand`: route the action, then poll until the
     /// transport matches it. `beforeState` is the reading the caller already took, so no second
     /// pre-read consumes a reading the caller did not intend.
@@ -1327,9 +1371,9 @@ struct TransportDispatcher: OperationTraceDispatching {
                     if let beforeState {
                         extras["observed_before"] = transportStateSummary(beforeState)
                     }
-                    if let armBefore, let armAfter = await observer?.observedArm(),
-                       armBefore.document.utf8.elementsEqual(armAfter.document.utf8),
-                       armBefore.index == armAfter.index, armBefore.armed != armAfter.armed {
+                    if action == .record { extras["recording_note"] = recordingLeftBehind }
+                    if let armBefore, let observer,
+                       let armAfter = await recordArmChange(from: armBefore, read: { await observer.observedArm() }, sleep: sleep) {
                         extras["observed_record_arm"] = ["track": armBefore.index, "before": armBefore.armed,
                                                          "after": armAfter.armed] as [String: Any]
                     }

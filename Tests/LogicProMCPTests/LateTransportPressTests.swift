@@ -68,8 +68,27 @@ struct LateTransportPressTests {
         let channel = LateChannel(before: TransportState(), after: Self.recording, landsAfterReads: 0)
         let (body, isError) = try await Self.send("record", to: channel)
         #expect(!isError)
-        #expect(body["recording_note"] == nil)
+        #expect(body["recording_note"] as? String == TransportDispatcher.recordingLeftBehind)
         #expect(body["observed_record_arm"] == nil)
+    }
+
+    @Test func recordArmCanSettleAfterTheTransportAndAnUnreadableHeader() async {
+        typealias Arm = AccessibilityChannel.ObservedArm
+        let before = Arm(document: "a", index: 3, armed: false)
+        let after = Arm(document: "a", index: 3, armed: true)
+        var readings: [Arm?] = [before, nil, after]
+        let changed = await TransportDispatcher.recordArmChange(from: before, read: { readings.removeFirst() }, sleep: { _ in })
+        do {
+            let held = changed?.armed == true
+            #expect(held)
+        }
+        #expect(readings.isEmpty)
+        for other in [Arm(document: "b", index: 3, armed: true), Arm(document: "a", index: 2, armed: true)] {
+            readings = [other, after]
+            let refused = await TransportDispatcher.recordArmChange(from: before, read: { readings.removeFirst() }, sleep: { _ in })
+            #expect(refused == nil)
+            #expect(readings.count == 1)
+        }
     }
 
     @Test func aStopThatNeverLandsKeepsTheChannelsError() async throws {

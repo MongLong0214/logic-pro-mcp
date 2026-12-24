@@ -485,6 +485,31 @@ struct Issue538ModalWitnessTests {
         #expect(presses.current() == 0, "an incomplete no-sheet search must not authorize an action")
     }
 
+    @Test("project.new sees past AXChildren -25200 only on a known text field",
+          arguments: ["AXTextField", "AXGroup"])
+    func creationSheetScanAfterDismissal(role: String) {
+        let b = FakeAXRuntimeBuilder()
+        let app = b.element(40), window = b.element(41), child = b.element(42)
+        b.setAttribute(app, kAXMainWindowAttribute as String, window)
+        b.setAttribute(app, kAXWindowsAttribute as String, [window])
+        b.setAttribute(window, kAXModalAttribute as String, false)
+        b.setAttribute(child, kAXRoleAttribute as String, role)
+        b.setChildren(window, [child])
+        let runtime = b.makeLogicRuntime(
+            appElement: app, attributeValueResultHandler: { e, key in
+                guard CFEqual(e, window), key == "AXSheets" else { return nil }
+                return .failure(.init(raw: AXError.attributeUnsupported.rawValue))
+            }, childrenResultHandler: { e in
+                guard CFEqual(e, child) else { return nil }
+                return .failure(.init(raw: AXError.failure.rawValue))
+            }, setAttributeHandler: nil, performActionHandler: nil)
+        let read = AccessibilityChannel.readModalSignalsAndAlertTarget(runtime: runtime)
+        do {
+            let held = (read.unreadableReason == nil) == (role == "AXTextField")
+            #expect(held)
+        }
+    }
+
     @Test("an AXSheets-unsupported host with no AXSheet child is absent, not unreadable")
     func measuredAXSheetsUnsupportedWithoutChildSheetIsAbsent() {
         let builder = FakeAXRuntimeBuilder()

@@ -11,6 +11,54 @@ import logic_live_ax as L
 DUMPS = R.REPO / "docs/observations/evidence/2026-09-27-send-slot-strip-dumps-ko-KR-en-US.json"
 
 
+class PinnedMixerTests(unittest.TestCase):
+    def test_inspector_and_repeated_paths_are_not_second_mixers(self):
+        live = R.Live.__new__(R.Live)
+        live.pinned_document, live.window = "copy", Mock(return_value="window")
+        live.ax, live.L = Mock(), Mock()
+        live.get = lambda e, k: "AXLayoutItem" if isinstance(e, int) else "AXLayoutArea"
+        live.ax.children.side_effect = lambda e: list(range(2 if e == "inspector" else 5))
+        live.ax.walk.return_value = [("inspector", 1), ("area", 2), ("area", 3)]
+        self.assertTrue(live.read_mixer_visible())
+        live.ax.walk.return_value = [("inspector", 1)]
+        self.assertFalse(live.read_mixer_visible())
+        live.ax.walk.return_value = [("area", 1), ("other", 2)]
+        with self.assertRaisesRegex(RuntimeError, "ambiguous Mixer"):
+            live.read_mixer_visible()
+
+
+class SagaCancellationTests(unittest.TestCase):
+    def test_execution_reply_survives_cancel_receiving_first(self):
+        live = R.Live.__new__(R.Live)
+        live.pending, live.lines = {}, Mock()
+        live.lines.get.side_effect = ['{"id":1}', '{"id":2}']
+        self.assertEqual(live.receive(2), {"id": 2})
+        self.assertEqual(live.receive(1), {"id": 1})
+
+
+class SortPreparationTests(unittest.TestCase):
+    def test_learn_sort_maps_native_collation_after_undo(self):
+        live = Mock(names={})
+        original = ["오디오 1", "오디오 2", "Deluxe", "오디오 3"]
+        before = original[:3] + ["000 Recipe sort"]
+        live.read_tracks.side_effect = [original, before]
+        live.call.return_value = ({"verified": True}, False)
+        live.settle.side_effect = [before, before[-1:] + before[:3]]
+        live.resource.return_value = {"data": [{"name": n, "track_ref": str(i)} for i, n in enumerate(before)]}
+        R.Live.learn_sort(live, original)
+        live.edit_undo.assert_called_once_with("tracks", before, limit=1)
+        self.assertEqual(live.names["sorted_refs"], ["3", "0", "1", "2"])
+
+    def test_unchanged_sort_cannot_be_learned(self):
+        live = Mock()
+        original = list("ABCD")
+        live.read_tracks.return_value = original
+        live.call.return_value = ({"verified": True}, False)
+        live.settle.return_value = original[:3] + ["000 Recipe sort"]
+        with self.assertRaisesRegex(RuntimeError, "learn and undo"):
+            R.Live.learn_sort(live, original)
+
+
 class Dumped(R.Live):
     """The reader over one recorded Mixer strip."""
     def __init__(self, elements):
@@ -100,6 +148,18 @@ class Recipes(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             R.Live.whole(live)
         self.assertEqual([c.args for c in live.vertical_zoom.call_args_list], [(0.8,), (0.0,)])
+
+    def test_pending_creation_needs_single_matching_path_for_cleanup(self):
+        live = Mock(created_document=None)
+        live.read_document_count.return_value = 1
+        reply = dict(phase="created_project_window_pending", state="B", operation="project.new",
+                     write_attempted=True, observed_document_path="/Music/Untitled.logicx")
+        live.osa.return_value = "/Music/Other.logicx"
+        R.Live.remember_created_document(live, reply, True)
+        self.assertIsNone(live.created_document)
+        live.osa.return_value = reply["observed_document_path"]
+        R.Live.remember_created_document(live, reply, True)
+        self.assertEqual(live.created_document, live.osa.return_value)
 
     def test_external_document_must_be_exact_created_project_and_alone(self):
         live = Mock(out=Path("/tmp/run"), created_document="/Music/Untitled.logicx")

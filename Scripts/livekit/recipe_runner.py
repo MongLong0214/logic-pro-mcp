@@ -421,6 +421,7 @@ class Live:
         self.server = subprocess.Popen([self.binary], env={**os.environ, "LOGIC_MCP_ADR003_STRICT_PARAMS": "1", "LOGIC_MCP_ADR004_MUTATION_SAGA": "1"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=open(self.out / "server.stderr", "w"), text=True, bufsize=1)
         self.lines = queue.Queue()
+        self.pending = {}
         threading.Thread(target=lambda: [self.lines.put(x) for x in self.server.stdout], daemon=True).start()
         self.send("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
                                  "clientInfo": {"name": "recipes", "version": "1"}})
@@ -428,20 +429,31 @@ class Live:
         self.server.stdin.flush()
 
     def send(self, method, params, limit=90):
+        return self.receive(self.submit(method, params), limit)
+
+    def submit(self, method, params):
         self.number += 1
         self.server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.number, "method": method, "params": params}) + "\n")
         self.server.stdin.flush()
+        return self.number
+
+    def receive(self, request, limit=90):
+        # A cancellation and its execution may answer in either order.
         end = time.monotonic() + limit
-        while True:
+        while request not in self.pending:
             message = json.loads(self.lines.get(timeout=max(0.1, end - time.monotonic())))
-            if message.get("id") == self.number:
-                return message
+            if "id" in message:
+                self.pending[message["id"]] = message
+        return self.pending.pop(request)
 
     def call(self, op, params=None):
         tool, command = op.split(".")
         front, start = self.front(), time.monotonic()
         result = self.send("tools/call", {"name": f"logic_{tool}", "arguments": {
             "command": command, "params": params or {}}}).get("result", {})
+        return self.record_reply(op, params, front, start, result)
+
+    def record_reply(self, op, params, front, start, result):
         text = (result.get("content") or [{}])[0].get("text", "")
         try:
             reply = json.loads(text)
@@ -460,6 +472,33 @@ class Live:
         self.note(call=op, params=params, seconds=round(time.monotonic() - start, 2), refused=refused,
                   front_before=front, front_after=self.front(), reply=reply)
         return reply, refused
+
+    def cancel_running_saga(self, params):
+        # Hold the checkbox before dispatch. A whole-project read here can
+        # outlast the execution and make the cancellation race unwinnable.
+        boxes = [self.mute_box(i) for i in range(len(self.headers()))]
+        execution = dict(params, steps=self.names["saga_steps"]())
+        front, start = self.front(), time.monotonic()
+        request = self.submit("tools/call", {"name": "logic_system", "arguments": {
+            "command": "saga_execute", "params": execution}})
+        try:
+            while self.get(boxes[1], "AXValue") != 1:
+                if time.monotonic() - start >= 30:
+                    raise RuntimeError("saga mute never observed")
+                time.sleep(0.01)
+            values = [self.get(box, "AXValue") for box in boxes]
+            muted = [i for i, v in enumerate(values) if v]
+            if None in values or muted != [1]:
+                raise RuntimeError("unexpected saga mute state")
+            pending, refused = self.call("system.saga_cancel", params)
+        finally:
+            result = self.receive(request)["result"]
+            self.record_reply("system.saga_execute", execution, front, start, result)
+        if (refused or pending.get("state") != "B" or pending.get("reason") != "saga_cancellation_pending"
+                or pending.get("status") != "cancellation_requested"
+                or pending.get("idempotency_key") != params["idempotency_key"]):
+            raise RuntimeError("saga cancellation was not acknowledged")
+        return muted, self.call("system.saga_cancel", params)
 
     def recipe_call(self, op, params):
         if op != "mixer.ensure_aux_bus_verified" or params != {"track": 0, "via": "send", "name": "Recipe return"}:
@@ -705,9 +744,11 @@ class Live:
         if self.pinned_document:
             # The inactive project's control-bar toggle follows the front
             # document. Inspect the pinned window's actual Mixer on both reads.
-            panes = [e for e, _ in self.ax.walk(self.window(), 9)
-                     if self.get(e, "AXRole") == "AXLayoutArea"
-                     and self.L.matches(self.get(e, "AXDescription"), "mixerNamedElement")]
+            # The Inspector also has a Mixer-labelled two-strip area.
+            panes = []
+            for area in self.project_mixers(self.window()):
+                if area not in panes:
+                    panes.append(area)
             if len(panes) > 1:
                 raise RuntimeError("ambiguous Mixer in original project")
             return bool(panes)
@@ -827,10 +868,14 @@ RunLoop.main.run()
             time.sleep(0.2)
 
     # Mixer strips, by Logic's own labels in whatever language it has
+    def project_mixers(self, window):
+        for e, _ in self.ax.walk(window, 9):
+            if (self.get(e, "AXRole") == "AXLayoutArea" and self.L.matches(self.get(e, "AXDescription"), "mixerNamedElement")
+                    and sum(self.get(k, "AXRole") == "AXLayoutItem" for k in self.ax.children(e)) > 2):
+                yield e
+
     def mixer_area(self):
-        area = next((e for w in self.get(self.app(), "AXWindows") or [] for e, _ in self.ax.walk(w, 9)
-                     if self.get(e, "AXRole") == "AXLayoutArea" and self.L.matches(self.get(e, "AXDescription"), "mixerNamedElement")
-                     and sum(self.get(k, "AXRole") == "AXLayoutItem" for k in self.ax.children(e)) > 2), None)
+        area = next((e for w in self.get(self.app(), "AXWindows") or [] for e in self.project_mixers(w)), None)
         if area is None:
             raise RuntimeError("no Mixer to read")
         return area
@@ -884,7 +929,8 @@ RunLoop.main.run()
                 self.ax.perform(self.pane("mixer"), "AXPress")
                 if not self.settle("mixer_visible", bool):
                     raise RuntimeError("cannot observe automation")
-            return next(s for s in self.strips() if s["name"] == self.names[f"track{index}"])[field]
+            strip, = [s for s in self.strips() if s["name"] == self.names[f"track{index}"]]
+            return strip[field]
         finally:
             if borrow:
                 self.restore_mixer()
@@ -1025,7 +1071,7 @@ RunLoop.main.run()
                 ref = found[0]["mixer_strip_ref"]
                 associations = report.get("associations") or {}
                 bound = [a["track_index"] for a in associations.get("rows", []) if a.get("mixer_strip_ref") == ref]
-                if not require_header or (associations.get("coverage") in ("partial", "complete") and bound == [index]):
+                if (not require_header and not bound) or (associations.get("coverage") in ("partial", "complete") and bound == [index]):
                     self.send_slots = found[0].get("send_slots", [])
                     return ref
             time.sleep(0.5)
@@ -1294,6 +1340,20 @@ RunLoop.main.run()
     def read_documents(self):
         return sorted(filter(None, self.osa("get name of every document").split(", ")))
 
+    def remember_created_document(self, reply, refused):
+        # This is custody for cleanup only. A pending creation still fails.
+        phase = reply.get("phase")
+        if phase == "created_project_window_observed" and not refused and reply.get("verified") is True:
+            path = reply.get("document_path")
+        elif (phase == "created_project_window_pending" and reply.get("operation") == "project.new"
+              and reply.get("write_attempted") is True and reply.get("state") == "B"):
+            path = reply.get("observed_document_path")
+        else:
+            return
+        if (path and Path(path).is_absolute() and Path(path).suffix == ".logicx"
+                and self.read_document_count() == 1 and self.osa("get path of every document") == path):
+            self.created_document = path
+
     def close_own(self):
         """Close every document unsaved: only copies this run made, and new ones that were never saved."""
         paths = list(filter(None, self.osa("get path of every document").split(", ")))
@@ -1519,14 +1579,17 @@ RunLoop.main.run()
                 if step["call"] == "tracks.record_sequence":
                     self.sequence_before = self.read_regions()
                 reply, refused = self.recipe_call(step["call"], params)
-                if step["call"] == "transport.goto_position" and refused:
-                    # A stopped playhead can still report the preceding beat while settling.
-                    target = params["position"].split(".")[:2]
-                    refused = self.settle("bar_beat", lambda v: v == target, 2) != target
-                    if (refused and reply.get("reason") == "readback_mismatch"
-                            and reply.get("dialog_cleanup") == "closed" and not self.read_playing()):
-                        self.recipe_call(step["call"], params)
-                        refused = self.settle("bar_beat", lambda v: v == target) != target
+                if refused and step["call"] == "transport.goto_position":
+                    # Setup needs a stopped beat. A documented unchanged prefix
+                    # proves no move, so require the same independent reading too.
+                    target = params["position"].split(".")
+                    beat = ".".join(target[:2])
+                    if (target[2:] == ["1", "1"] and reply.get("state") == "B"
+                            and reply.get("verification_withheld") == "observed_effect_unavailable"
+                            and reply.get("dialog_cleanup") == "closed"
+                            and reply.get("observed_before") == reply.get("observed") == beat
+                            and not self.read_playing() and self.read_bar_beat() == target[:2]):
+                        continue
                 if refused:
                     raise RuntimeError(f"preparing with {step['call']} was refused")
 
@@ -1537,6 +1600,32 @@ RunLoop.main.run()
                 return True
             self.call("edit.undo")
         return self.settle(what, lambda x: x == first) == first
+
+    def learn_sort(self, original):
+        # Logic's collation depends on its language. Exercise the native menu on
+        # the disposable project, then undo before obtaining any target refs.
+        first = "000 Recipe sort"
+        if len(original) != 4 or not all(original) or len(set(original)) != 4 or first in original or self.read_tracks() != original:
+            raise RuntimeError("ambiguous sort fixture")
+        before = original[:3] + [first]
+        reply, refused = self.call("tracks.rename", {"index": 3, "name": first})
+        if refused or not reply.get("verified") or self.settle("tracks", lambda v: v == before) != before:
+            raise RuntimeError("sort fixture rename failed")
+        self.press_menu(["trackMenuBar", "sortTracksByMenuItem", "sortTracksByTrackNameMenuItem"])
+
+        def reordered(v):
+            return len(v) == len(before) and v[0] == first and set(v) == set(before)
+
+        order = self.settle("tracks", reordered)
+        if not reordered(order) or not self.edit_undo("tracks", before, limit=1):
+            raise RuntimeError("could not learn and undo Logic's track order")
+        self.save_rail(force=True)
+        rows = self.resource("logic://tracks")["data"]
+        refs = {t["name"]: t["track_ref"] for t in rows}
+        if ([t["name"] for t in rows] != before or not all(refs.values())
+                or len(set(refs.values())) != len(before) or self.read_tracks() != before):
+            raise RuntimeError("sort references do not match the restored rail")
+        self.names.update(sorted_names=order, sorted_refs=[refs[name] for name in order])
 
     def learn(self):
         lists = self.pane("listEditors")   # beside them the server cannot tie a strip to its track
@@ -1555,7 +1644,6 @@ RunLoop.main.run()
                           send0=self.send_ordinal, send0_level=self.read_send0_level, trace=lambda: self.trace[0],
                           insert0=lambda: self.call("plugins.get_inventory", {"track": 0})[0]["plugins"][0]["plugin_insert_ref"], receipt=lambda: self.last["mixer.ensure_aux_bus_verified"]["receipt"],
                           insert1=lambda: self.call("plugins.get_inventory", {"track": 0})[0]["plugins"][1]["plugin_insert_ref"],
-                          sorted_refs=lambda: [t["track_ref"] for t in sorted(self.resource("logic://tracks")["data"], key=lambda t: t["name"])],
                           dialog=lambda: self.call("system.dialog_state")[0]["dialog_ref"], saga_key=saga_key, saga_last=lambda: key[-1],
                           saga_steps=lambda: [{"operation_id": "tracks.mute", "target_ref": self.track_field(1, "track_ref"), "params": {"enabled": True},
                                                "expected_inverse": {"operation_id": "tracks.mute", "value_parameter": "enabled"}}])
@@ -1612,7 +1700,10 @@ RunLoop.main.run()
         if r["op"] in ("midi.export_track_midi", "midi.read_track_notes", "midi.read_selected_region_events", "tracks.sort_verified"):
             self.fit_rail()
             self.fit_notes()
-            self.save_rail(force=r["op"] == "tracks.sort_verified")
+            if r["op"] == "tracks.sort_verified":
+                self.learn_sort(clean)
+            else:
+                self.save_rail()
         if "$marker_new" in json.dumps(r):
             self.names["marker_new"] = self.last["navigate.create_marker"]["observed_marker_id"]
         if r["op"] == "project.export_resume":
@@ -1625,13 +1716,20 @@ RunLoop.main.run()
             self.names.update(mode_before=mode["mode"], mode_after=other, checked_after=dict(mode, mode=other))
         params = fill(r.get("params", {}), self.names)
         before, view = self.read(what), self.whole()
+        if r["op"] == "plugins.set_param_verified":
+            # Logic's edit undo removes the insert itself on this path.
+            self.names["threshold_before"] = before
         if self.behind:
             self.other()
-        reply, refused = self.type_while(lambda: self.recipe_call(r["op"], params)) if self.typing else self.recipe_call(r["op"], params)
-        if (r["op"] == "project.new" and before == 0 and not refused and reply.get("verified") is True
-                and reply.get("phase") == "created_project_window_observed" and reply.get("document_path")
-                and self.osa("get path of every document") == reply["document_path"] and self.read_document_count() == 1):
-            self.created_document = reply["document_path"]
+        if r["op"] == "system.saga_cancel":
+            if before != []:
+                raise RuntimeError("saga requires an unmuted fixture")
+            before, (reply, refused) = (self.type_while(lambda: self.cancel_running_saga(params))
+                                       if self.typing else self.cancel_running_saga(params))
+        else:
+            reply, refused = self.type_while(lambda: self.recipe_call(r["op"], params)) if self.typing else self.recipe_call(r["op"], params)
+        if r["op"] == "project.new" and before == 0:
+            self.remember_created_document(reply, refused)
         stayed = not self.behind or self.stayed()
         arrived = not self.typing or self.arrived()
         expect = fill(r["expect"], self.names)

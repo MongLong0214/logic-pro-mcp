@@ -1460,9 +1460,13 @@ extension AccessibilityChannel {
             //
             // The exclusion is by ROLE, not by depth. "A sheet is a direct child of its window" is an
             // observation from one measurement that a future Logic layout change would silently break;
-            // "an AXCell cannot host a sheet" is true independent of tree shape. The set is deliberately
-            // one role — the one that was measured. Adding to it requires its own live measurement, and
-            // excluding a node that COULD host a sheet would trade a withheld State A for a false one.
+            // "an AXCell cannot host a sheet" is independent of tree shape.
+            // Logic 13 ko-KR project.new also returns -25200 on AXChildren
+            // of an AXTextField after the mandatory sheet has gone. The field
+            // cannot host a sheet. Keep failures on its group and siblings.
+            if elementRole == kAXTextFieldRole as String, error.raw == AXError.failure.rawValue {
+                return .absent
+            }
             if let elementRole, rolesThatCannotHostASheet.contains(elementRole) {
                 return .absent
             }

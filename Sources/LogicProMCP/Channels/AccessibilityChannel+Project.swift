@@ -564,6 +564,7 @@ extension AccessibilityChannel {
         mandatoryTrackCreated: Bool,
         observedWindowTitles: [String]?,
         observationBudgetMs: Int,
+        observedDocumentPath: String? = nil,
         witnessSummary: ModalReconcileWitnessSummary? = nil,
         modalUnreadableReason: ModalReadFailure? = nil,
         modalSheetScanFailureDetail: ModalSheetScanFailureDetail? = nil,
@@ -579,6 +580,7 @@ extension AccessibilityChannel {
             "write_attempted": true,
             "safe_to_retry": false,
         ]
+        if let observedDocumentPath { extras["observed_document_path"] = observedDocumentPath }
         if let observedWindowTitles {
             extras["observed_window_titles"] = observedWindowTitles
         } else {
@@ -956,6 +958,9 @@ extension AccessibilityChannel {
             mandatoryTrackCreated: createdTrack,
             observedWindowTitles: observedWindowTitles(runtime: runtime),
             observationBudgetMs: attempts * Int(observationDelayNanoseconds / 1_000_000),
+            observedDocumentPath: exactCreatedProjectWindow(runtime: runtime).flatMap {
+                projectPath(of: $0, runtime: runtime)
+            },
             witnessSummary: witnessSummary,
             modalUnreadableReason: lastModalUnreadableReason,
             modalSheetScanFailureDetail: lastModalSheetScanFailureDetail,
