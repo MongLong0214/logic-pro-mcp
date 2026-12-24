@@ -98,7 +98,7 @@ enum ControlSelection {
     }
     @TaskLocal static var selectionLoan: SelectionLoan?
 
-    static func withSelectionLoan<T>(enabled: Bool = true, isolation: isolated (any Actor)? = #isolation,
+    static func withSelectionLoan<T: Sendable>(enabled: Bool = true, isolation: isolated (any Actor)? = #isolation,
                                      _ body: () async -> T) async -> T {
         if !enabled || selectionLoan != nil { return await body() }
         let loan = SelectionLoan()
