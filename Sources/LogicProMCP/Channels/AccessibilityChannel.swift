@@ -1044,6 +1044,7 @@ actor AccessibilityChannel: Channel {
                     allHeldHeaders: request.scope == .wholeProject,
                     narrowChallengeHeaders: (population.tracks ?? []).filter { $0.isStackHeader == false }
                         .compactMap(\.physicalBinding),
+                    challengePopulation: population,
                     populationReadDuration: populationReadDuration)
                 population.uiEffects = association.effects
                 if association.effects.reason != nil { population.stable = false }
@@ -1062,11 +1063,21 @@ actor AccessibilityChannel: Channel {
                         guard let a = try? encoder.encode(lhs), let b = try? encoder.encode(rhs) else { return false }
                         return a == b
                     }
-                    if current?.stable != true || !sameValues(population.project, current?.project)
-                        || !sameValues(population.tracks, current?.tracks)
-                        || population.tracks?.map(\.selectionReadback) != current?.tracks?.map(\.selectionReadback)
-                        || population.tracks?.map(\.hideButtonReadback) != current?.tracks?.map(\.hideButtonReadback)
-                        || !sameValues(population.strips, current?.strips) {
+                    func difference() -> String? {
+                        guard let current, current.stable else { return "restored_read" }
+                        if association.hasPassiveMixerGroup {
+                            return association.restoredIdentityDifference(population, current)
+                        }
+                        guard sameValues(population.project, current.project) else { return "project" }
+                        guard sameValues(population.tracks, current.tracks) else { return "track_values" }
+                        guard population.tracks?.map(\.selectionReadback) == current.tracks?.map(\.selectionReadback)
+                        else { return "track_selection" }
+                        guard population.tracks?.map(\.hideButtonReadback) == current.tracks?.map(\.hideButtonReadback)
+                        else { return "track_hide" }
+                        return sameValues(population.strips, current.strips) ? nil : "strip_values"
+                    }
+                    if let field = difference() {
+                        Log.info("Association population refused: field=\(field)", subsystem: "ax")
                         population.selectionAssociations = []
                         population.stable = false
                         population.uiEffects.reason = "association_population_moved"
