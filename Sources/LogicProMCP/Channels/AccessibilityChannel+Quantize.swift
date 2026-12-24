@@ -41,12 +41,13 @@ extension AccessibilityChannel {
 
     private struct QuantizeTarget {
         let scope: QuantizeScope
+        let inRegionSection: Bool
         let row: AXUIElement
         let mode: AXUIElement
         let value: AXUIElement
 
         func matches(_ other: QuantizeTarget) -> Bool {
-            scope.matches(other.scope) && CFEqual(row, other.row)
+            scope.matches(other.scope) && inRegionSection == other.inRegionSection && CFEqual(row, other.row)
                 && CFEqual(mode, other.mode) && CFEqual(value, other.value)
         }
     }
@@ -64,11 +65,11 @@ extension AccessibilityChannel {
         var cleanupNeeded = false
         var ownedPopup: AXUIElement?
         var ownedMenu: AXUIElement?
-        var opened: (window: AXUIElement, control: AXUIElement)?
+        var opened: AXUIElement?
         func restoreSection() async -> Bool {
             guard let held = opened else { return true }
             opened = nil
-            let restored = await restoreQuantizeSection(held.window, held.control, runtime, timing)
+            let restored = await restoreQuantizeSection(held, runtime, timing)
             extras["region_inspector_restored"] = restored
             return restored
         }
@@ -149,23 +150,28 @@ extension AccessibilityChannel {
             extras["selection_source"] = "AXSelectedChildren_and_complete_region_census"
             guard !initial.scope.selected.isEmpty else { return await refusal(.elementNotFound, "selection_empty") }
             let target: QuantizeTarget
-            if let visible = try quantizeRow(initial, runtime.ax) {
+            let section = try regionSection(initial.nodes, runtime.ax)
+            if let visible = try quantizeRow(initial, section, runtime.ax) {
                 target = visible
             } else {
-                guard let control = try regionDisclosure(initial.nodes, runtime.ax),
-                      disclosureOpen(control, runtime.ax) == false, noLogicPopup(runtime),
-                      AXHelpers.getAttribute(control, "AXEnabled", runtime: runtime.ax) == true,
-                      !Task.isCancelled else { return await refusal(.readbackUnavailable, "region_inspector_unavailable") }
-                opened = (initial.scope.window, control)
-                extras["region_inspector_press_returned"] = AXHelpers.performAction(control, kAXPressAction as String, runtime: runtime.ax)
+                guard let section, section.collapsed, noLogicPopup(runtime),
+                      try canPressRegionButton(section.button, runtime.ax),
+                      !Task.isCancelled else {
+                    return await refusal(.readbackUnavailable, "region_inspector_unavailable")
+                }
+                opened = initial.scope.window
+                extras["region_inspector_press_returned"] = AXHelpers.performAction(
+                    section.button, kAXPressAction as String, runtime: runtime.ax)
                 let deadline = Date().addingTimeInterval(Double(timing.menuOpenTimeoutMs) / 1000)
                 var found: QuantizeTarget?
                 repeat {
                     guard !Task.isCancelled else { return await refusal(.readbackUnavailable, "cancelled") }
                     let fresh = try quantizeInventory(runtime)
                     guard initial.scope.matches(fresh.scope) else { return await refusal(.readbackUnavailable, "target_changed") }
-                    if disclosureOpen(control, runtime.ax) == true, let row = try quantizeRow(fresh, runtime.ax),
-                       let current = try regionDisclosure(fresh.nodes, runtime.ax), CFEqual(current, control) {
+                    // A redraw may briefly detach the old header. Retry only
+                    // the read, never the opening action or a changed selection.
+                    if let current = try? regionSection(fresh.nodes, runtime.ax),
+                       let row = try quantizeRow(fresh, current, runtime.ax) {
                         found = row
                         break
                     }
@@ -376,12 +382,23 @@ extension AccessibilityChannel {
     }
 
     private static func quantizeTarget(_ runtime: AXLogicProElements.Runtime) throws -> QuantizeTarget {
-        guard let target = try quantizeRow(quantizeInventory(runtime), runtime.ax) else { throw quantizeFailure("quantize_row") }
+        let inventory = try quantizeInventory(runtime)
+        let section = try regionSection(inventory.nodes, runtime.ax)
+        guard let target = try quantizeRow(inventory, section, runtime.ax) else { throw quantizeFailure("quantize_row") }
         return target
     }
 
-    private static func quantizeRow(_ inventory: QuantizeInventory, _ ax: AXHelpers.Runtime) throws -> QuantizeTarget? {
-        let nodes = inventory.nodes
+    private static func quantizeRow(_ inventory: QuantizeInventory, _ section: RegionSection?,
+                                    _ ax: AXHelpers.Runtime) throws -> QuantizeTarget? {
+        guard section?.collapsed != true else { return nil }
+        let nodes = try section.map { try quantizeWalk($0.group, ax) } ?? inventory.nodes
+        guard let row = try quantizeControls(nodes, ax) else { return nil }
+        return QuantizeTarget(scope: inventory.scope, inRegionSection: section != nil,
+                              row: row.0, mode: row.1, value: row.2)
+    }
+
+    private static func quantizeControls(_ nodes: [AXUIElement], _ ax: AXHelpers.Runtime) throws
+        -> (AXUIElement, AXUIElement, AXUIElement)? {
         var rows: [(AXUIElement, AXUIElement, AXUIElement)] = []
         for node in nodes {
             guard try quantizeString(node, kAXRoleAttribute as String, ax, stage: "row_role") == kAXRowRole as String else { continue }
@@ -400,44 +417,60 @@ extension AccessibilityChannel {
         }
         guard !rows.isEmpty else { return nil }
         guard rows.count == 1, let row = rows.first else { throw quantizeFailure("quantize_row", status: "ambiguous") }
-        return QuantizeTarget(scope: inventory.scope, row: row.0, mode: row.1, value: row.2)
+        return row
     }
 
-    // Never use the triangle's position. The Track section and track stacks
-    // also have disclosures. Only accept a Region heading on the control or
-    // in a single-disclosure header group.
-    private static func regionDisclosure(_ nodes: [AXUIElement], _ ax: AXHelpers.Runtime) throws -> AXUIElement? {
-        func heading(_ element: AXUIElement) throws -> Bool {
-            let keys = AXHelpers.getRole(element, runtime: ax) == "AXStaticText"
-                ? ["AXTitle", "AXDescription", "AXValue"] : ["AXTitle", "AXDescription"]
-            for key in keys {
-                guard let text = try quantizeString(element, key, ax, stage: "inspector_heading") else { continue }
-                let title = text.prefix { $0 != ":" && $0 != "：" }.trimmingCharacters(in: .whitespacesAndNewlines)
-                if AXLocalePolicy.regionHelpKeyword.matches(title) { return true }
+    private struct RegionSection {
+        let group: AXUIElement
+        let button: AXUIElement
+        let collapsed: Bool
+    }
+
+    // Logic 13 redraws the header. Rebind by the two localized labels
+    // inside this window's Inspector list, never by button identity or index.
+    private static func regionSection(_ nodes: [AXUIElement], _ ax: AXHelpers.Runtime) throws -> RegionSection? {
+        func role(_ node: AXUIElement) throws -> String? {
+            try quantizeString(node, "AXRole", ax, stage: "inspector_role")
+        }
+        func children(_ node: AXUIElement, _ wanted: String) throws -> [AXUIElement] {
+            try quantizeChildren(node, ax).filter { try role($0) == wanted }
+        }
+        let inspectors = try nodes.filter {
+            try role($0) == "AXGroup" && AXLocalePolicy.mixerInspectorContext.matches(
+                quantizeString($0, "AXDescription", ax, stage: "inspector_description"))
+        }
+        guard !inspectors.isEmpty else { return nil }
+        guard inspectors.count == 1 else { throw quantizeFailure("inspector", status: "ambiguous") }
+        let lists = try children(inspectors[0], "AXList")
+        guard lists.count == 1 else { throw quantizeFailure("inspector_list", status: "count_\(lists.count)") }
+        var matches: [RegionSection] = []
+        for group in try children(lists[0], "AXGroup") {
+            for header in try children(group, "AXGroup") {
+                for button in try children(header, "AXButton") {
+                    guard let label = try quantizeString(button, "AXDescription", ax, stage: "region_button"),
+                          AXLocalePolicy.regionHelpKeyword.matches(label) else { continue }
+                    let texts = try children(header, "AXStaticText")
+                    guard try texts.contains(where: { text in
+                        guard let value = try quantizeString(text, "AXValue", ax, stage: "region_heading") else { return false }
+                        return value.trimmingCharacters(in: .whitespacesAndNewlines)
+                            .range(of: label, options: [.anchored, .caseInsensitive]) != nil
+                    }) else { continue }
+                    let identifier = try quantizeString(button, "AXIdentifier", ax, stage: "region_chevron")
+                    matches.append(RegionSection(group: group, button: button, collapsed: identifier == "chevron.right"))
+                }
             }
-            return false
         }
-        var matches: [AXUIElement] = []
-        for node in nodes where try quantizeString(node, "AXRole", ax, stage: "disclosure_role") == "AXDisclosureTriangle" {
-            let container: AXUIElement? = AXHelpers.getAttribute(node, "AXParent", runtime: ax)
-            if let container, AXHelpers.getRole(container, runtime: ax) == "AXLayoutItem" { continue }
-            if try heading(node) { matches.append(node); continue }
-            guard let parent = container,
-                  nodes.contains(where: { CFEqual($0, parent) }),
-                  AXHelpers.getRole(parent, runtime: ax) == "AXGroup" else { continue }
-            let children = try quantizeChildren(parent, ax)
-            let controls = children.filter { AXHelpers.getRole($0, runtime: ax) == "AXDisclosureTriangle" }
-            guard controls.count == 1, CFEqual(controls[0], node) else { continue }
-            let labels = children.filter { AXHelpers.getRole($0, runtime: ax) == "AXStaticText" }
-            if try heading(parent) || labels.contains(where: heading) { matches.append(node) }
+        guard matches.count == 1 else {
+            throw QuantizeReadFailure(reason: "region_inspector_unavailable", stage: "region_header",
+                                      status: "count_\(matches.count)")
         }
-        return matches.count == 1 ? matches.first : nil
+        return matches.first
     }
 
-    private static func disclosureOpen(_ node: AXUIElement, _ ax: AXHelpers.Runtime) -> Bool? {
-        guard let value: NSNumber = AXHelpers.getAttribute(node, "AXValue", runtime: ax),
-              value == 0 || value == 1 else { return nil }
-        return value.boolValue
+    private static func canPressRegionButton(_ button: AXUIElement, _ ax: AXHelpers.Runtime) throws -> Bool {
+        // The measured header omits AXEnabled. Respect an explicit disabled state.
+        guard let raw = try quantizeRaw(button, "AXEnabled", ax, stage: "region_enabled") else { return true }
+        return CFGetTypeID(raw) == CFBooleanGetTypeID() && (raw as? Bool) == true
     }
 
     private static func noLogicPopup(_ runtime: AXLogicProElements.Runtime) -> Bool {
@@ -445,22 +478,24 @@ extension AccessibilityChannel {
         return LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0
     }
 
-    private static func restoreQuantizeSection(_ window: AXUIElement, _ control: AXUIElement,
-                                               _ runtime: AXLogicProElements.Runtime, _ timing: QuantizeTiming) async -> Bool {
-        func state() -> Bool? {
+    private static func restoreQuantizeSection(_ window: AXUIElement, _ runtime: AXLogicProElements.Runtime,
+                                               _ timing: QuantizeTiming) async -> Bool {
+        func current() -> RegionSection? {
             guard let app = AXLogicProElements.appRoot(runtime: runtime),
                   let main: AXUIElement = AXHelpers.getAttribute(app, "AXMainWindow", runtime: runtime.ax),
-                  CFEqual(main, window), noLogicPopup(runtime),
-                  let retained = try? regionDisclosure(quantizeWalk(window, runtime.ax), runtime.ax),
-                  CFEqual(retained, control) else { return nil }
-            return disclosureOpen(control, runtime.ax)
+                  CFEqual(main, window), noLogicPopup(runtime) else { return nil }
+            return try? regionSection(quantizeWalk(window, runtime.ax), runtime.ax)
         }
-        guard let open = state() else { return false }
-        if !open { return true }
-        _ = AXHelpers.performAction(control, kAXPressAction as String, runtime: runtime.ax)
+        guard let section = current() else { return false }
+        if section.collapsed { return true }
+        // No open identifier has been measured. A different identifier
+        // alone cannot authorize a second press.
+        guard (try? quantizeControls(quantizeWalk(section.group, runtime.ax), runtime.ax)) != nil,
+              (try? canPressRegionButton(section.button, runtime.ax)) == true else { return false }
+        _ = AXHelpers.performAction(section.button, kAXPressAction as String, runtime: runtime.ax)
         let deadline = Date().addingTimeInterval(Double(timing.menuCloseTimeoutMs) / 1000)
         repeat {
-            if state() == false { return true }
+            if current()?.collapsed == true { return true }
             if Task.isCancelled { break }
             await quantizePause(timing)
         } while Date() < deadline

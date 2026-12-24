@@ -160,41 +160,76 @@ private func expectQuantizeRefusal(_ result: ChannelResult, written: Bool, reaso
 
 @Suite("#1094 retained quantize target and fail-closed census")
 struct Issue1094QuantizeSafetyRegressionTests {
-    @Test(arguments: ["ok", "changed", "disabled", "stuck"])
+    @Test(arguments: ["ok", "changed", "disabled", "stuck", "wrong_heading", "wrong_inspector",
+                      "duplicate", "no_row", "still_folded", "already_open"])
     func foldedRegionInspectorIsRestoredWithoutTouchingTrack(_ fault: String) async throws {
         let f = QuantizeSafetyFixture()
-        let b = f.b, region = b.element(109_450), track = b.element(109_451)
-        for (node, name) in [(region, "리전: MIDI 리전"), (track, "트랙: Deluxe Classic")] {
-            b.setRole(node, "AXDisclosureTriangle")
-            b.setAttribute(node, "AXTitle", name)
-            b.setAttribute(node, "AXValue", 0)
-            b.setAttribute(node, "AXEnabled", true)
+        let b = f.b
+        func node(_ id: Int, _ role: String) -> AXUIElement {
+            let result = b.element(109_450 + id)
+            b.setRole(result, role)
+            return result
         }
-        let base = [b.element(109_430), f.content, region, track]
-        b.setChildren(f.window, base)
+        let inspector = node(0, "AXGroup"), list = node(1, "AXList")
+        b.setAttribute(inspector, "AXDescription", fault == "wrong_inspector" ? "믹서" : "인스펙터")
+        b.setChildren(f.window, [b.element(109_430), f.content, inspector])
+        b.setChildren(inspector, [list])
+        func section(_ id: Int, _ label: String, _ name: String) -> AXUIElement {
+            let group = node(id, "AXGroup"), header = node(id + 1, "AXGroup")
+            let title = node(id + 2, "AXStaticText"), text = node(id + 3, "AXStaticText")
+            let button = node(id + 4, "AXButton")
+            b.setAttribute(title, "AXValue", label + ":")
+            b.setAttribute(text, "AXValue", name)
+            b.setAttribute(button, "AXDescription", label)
+            b.setAttribute(button, "AXIdentifier", "chevron.right")
+            b.setAttribute(button, "AXValue", "축소됨")
+            b.setChildren(header, [title, text, button])
+            b.setChildren(group, [header])
+            return group
+        }
+        let region = section(10, "리전", "MIDI 리전"), track = section(20, "트랙", "Deluxe Classic")
+        b.setChildren(list, [region, track])
+        if fault == "duplicate" { b.setChildren(list, [region, track, section(30, "리전", "Other")]) }
+        if fault == "wrong_heading" { b.setAttribute(node(12, "AXStaticText"), "AXValue", "트랙:") }
         if fault == "disabled" { b.setAttribute(f.items[2], "AXEnabled", false) }
+        // The open identifier is deliberately unspecified. Redraw the button on both transitions.
+        let first = node(14, "AXButton"), next = node(40, "AXButton"), last = node(41, "AXButton")
+        func draw(_ button: AXUIElement, open: Bool) {
+            b.setAttribute(button, "AXDescription", "리전")
+            if !open || fault == "still_folded" { b.setAttribute(button, "AXIdentifier", "chevron.right") }
+            let header = node(11, "AXGroup")
+            b.setChildren(header, [node(12, "AXStaticText"), node(13, "AXStaticText"), button])
+            b.setChildren(region, open && fault != "no_row" ? [header, f.row] : [header])
+        }
+        if fault == "already_open" { draw(next, open: true) }
         var presses = 0
-        f.onDisclosure = { [unowned f] element in
-            guard CFEqual(element, region) else { return false }
+        f.onDisclosure = { element in
+            guard CFEqual(element, first) || CFEqual(element, next) else { return false }
             presses += 1
-            let open = presses == 1 || fault == "stuck"
-            b.setAttribute(region, "AXValue", open ? 1 : 0)
-            b.setChildren(f.window, base + (open ? [f.row] : []))
+            if presses == 1 { draw(next, open: true) }
+            else if CFEqual(element, next), fault != "stuck" { draw(last, open: false) }
             if fault == "changed" { f.select([f.regions[1]]) }
             return true
         }
         let result = await f.run()
+        f.onDisclosure = nil
         let body = try #require(sharedJSONObject(result.message))
+        let succeeded = fault == "ok" || fault == "already_open"
         do {
-            let held = result.isSuccess == (fault == "ok")
+            let held = result.isSuccess == succeeded
             #expect(held)
         }
-        #expect(presses == 2)
-        do {
-            let held = body["region_inspector_restored"] as? Bool == (fault != "stuck")
-            #expect(held)
+        let untouched = ["wrong_heading", "wrong_inspector", "duplicate", "already_open"].contains(fault)
+        let onePress = fault == "no_row" || fault == "still_folded"
+        #expect(presses == (untouched ? 0 : onePress ? 1 : 2))
+        if !untouched {
+            let restored = try #require(body["region_inspector_restored"] as? Bool)
+            do {
+                let held = restored == (fault != "stuck" && fault != "no_row")
+                #expect(held)
+            }
         }
-        #expect(f.leafPresses == (fault == "ok" || fault == "stuck" ? 1 : 0))
+        #expect(f.leafPresses == (succeeded || fault == "stuck" ? 1 : 0))
     }
 
     @Test func popupMenuAliasesAreNotArrangementCensusNodes() async throws {
