@@ -12,6 +12,7 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
     var leafPresses = 0
     var cleanups = 0
     var popupValueReads = 0
+    var onDisclosure: ((AXUIElement) -> Bool)?
     var onBefore: (() -> Void)?
     var onOpen: (() -> Void)?
     var onChoice: (() -> Void)?
@@ -109,6 +110,7 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
             setAttributeHandler: nil,
             performActionHandler: { [self] element, action in
                 guard action == kAXPressAction as String else { Issue.record("unexpected AX action"); return false }
+                if onDisclosure?(element) == true { return true }
                 if CFEqual(element, value) {
                     popupPresses += 1; b.setChildren(value, [menu]); onOpen?()
                 } else if items.contains(where: { CFEqual($0, element) }) {
@@ -158,6 +160,43 @@ private func expectQuantizeRefusal(_ result: ChannelResult, written: Bool, reaso
 
 @Suite("#1094 retained quantize target and fail-closed census")
 struct Issue1094QuantizeSafetyRegressionTests {
+    @Test(arguments: ["ok", "changed", "disabled", "stuck"])
+    func foldedRegionInspectorIsRestoredWithoutTouchingTrack(_ fault: String) async throws {
+        let f = QuantizeSafetyFixture()
+        let b = f.b, region = b.element(109_450), track = b.element(109_451)
+        for (node, name) in [(region, "리전: MIDI 리전"), (track, "트랙: Deluxe Classic")] {
+            b.setRole(node, "AXDisclosureTriangle")
+            b.setAttribute(node, "AXTitle", name)
+            b.setAttribute(node, "AXValue", 0)
+            b.setAttribute(node, "AXEnabled", true)
+        }
+        let base = [b.element(109_430), f.content, region, track]
+        b.setChildren(f.window, base)
+        if fault == "disabled" { b.setAttribute(f.items[2], "AXEnabled", false) }
+        var presses = 0
+        f.onDisclosure = { [unowned f] element in
+            guard CFEqual(element, region) else { return false }
+            presses += 1
+            let open = presses == 1 || fault == "stuck"
+            b.setAttribute(region, "AXValue", open ? 1 : 0)
+            b.setChildren(f.window, base + (open ? [f.row] : []))
+            if fault == "changed" { f.select([f.regions[1]]) }
+            return true
+        }
+        let result = await f.run()
+        let body = try #require(sharedJSONObject(result.message))
+        do {
+            let held = result.isSuccess == (fault == "ok")
+            #expect(held)
+        }
+        #expect(presses == 2)
+        do {
+            let held = body["region_inspector_restored"] as? Bool == (fault != "stuck")
+            #expect(held)
+        }
+        #expect(f.leafPresses == (fault == "ok" || fault == "stuck" ? 1 : 0))
+    }
+
     @Test func popupMenuAliasesAreNotArrangementCensusNodes() async throws {
         let f = QuantizeSafetyFixture()
         f.b.setChildren(f.menu, [f.items[0], f.items[0], f.items[1], f.items[2]])

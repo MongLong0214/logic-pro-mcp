@@ -273,13 +273,7 @@ struct MIDIDispatcher: OperationTraceDispatching {
                 let read = try selectedRegionEventRead?() ?? SelectedRegionEventListReader.readProduction()
                 return toolTextResult(SelectedRegionEventListReader.responseJSON(read))
             } catch {
-                let refusal = SelectedRegionEventListReader.refusalJSON(error)
-                guard var body = decodedJSONObject(refusal),
-                      body["reason"] as? String == "selection_scope_incomplete" else {
-                    return toolTextResult(refusal, isError: true)
-                }
-                body["next_step"] = "Save the project, show hidden tracks and expand stacks. Fit all tracks and the whole timeline in view, then select exactly one MIDI region."
-                return toolTextResult(HonestContract.jsonString(body), isError: true)
+                return toolTextResult(SelectedRegionEventListReader.refusalJSON(error), isError: true)
             }
 
         case "mmc_play":

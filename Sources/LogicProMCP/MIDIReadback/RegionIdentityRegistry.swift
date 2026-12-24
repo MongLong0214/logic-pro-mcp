@@ -71,8 +71,8 @@ struct SelectedMIDIRegion {
 
     // One observation, three rules. Every list a claim rests on is read again after the last
     // sample of its members. The selection is the exact set of elements, and the closing lane read
-    // must name the same elements the opening inventory read. "None selected" and "this region
-    // owns the Event List" are both claims about the whole population and need the same proof.
+    // must name the same elements the opening inventory read. A positive
+    // selection has an AX item. Proving absence requires broader coverage.
     private static func observe(runtime: AXLogicProElements.Runtime) throws -> (Reader.SelectionObservation, Self?) {
         let ax = runtime.ax
         guard case .found(let window) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
@@ -89,6 +89,9 @@ struct SelectedMIDIRegion {
         )
         // The lane aggregate includes offscreen children. Retain and verify those too.
         if inventory.hasClosedStack { throw Reader.Refusal.selectionGap(.closedStack) }
+        if inventory.trackHeaderCount == 0 { throw Reader.Refusal.selectionEvidence(.headers) }
+        if inventory.trackHeadersWithStackVisibilityGaps > 0 { throw Reader.Refusal.selectionEvidence(.stackState) }
+        if inventory.layoutItemsWithUnreadableHelp > 0 { throw Reader.Refusal.selectionEvidence(.regionDetails) }
         guard selection.scopeComplete else { throw Reader.Refusal.selectionScopeIncomplete }
         guard case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(
                 in: window, runtime: runtime, eventRows: eventRows, insideTables: true),
@@ -101,7 +104,7 @@ struct SelectedMIDIRegion {
         }
         let rail = headers.compactMap { AXHelpers.getDescription($0, runtime: ax) }
         let binding = selected.count == 1
-            ? bind(region: selected[0].identity, inventory: inventory, headers: headers, rail: rail,
+            ? bind(item: selected[0].item, region: selected[0].identity, inventory: inventory, headers: headers, rail: rail,
                    lanes: lanes, window: window, content: content, runtime: runtime)
             : nil
         let hidden = AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)
@@ -120,14 +123,20 @@ struct SelectedMIDIRegion {
         } else { savedOrder = false }
         var timelineScrollable = false
         let completeWorkspace = workspaceCoverage(content: content, headers: headers, window: window, runtime: runtime,
-            eventRows: eventRows, savedOrder: savedOrder, timelineScrollable: &timelineScrollable, sampled: &sampled)
+            eventRows: eventRows, savedOrder: savedOrder, hasSelection: !selected.isEmpty,
+            timelineScrollable: &timelineScrollable, sampled: &sampled)
         func scopeFailure() -> Reader.Refusal {
             if savedOrder && timelineScrollable { return .selectionGap(.timeline) }
             if hidden?.shown == false { return .selectionGap(.hidden) }
             if !savedOrder, SavedTrackRail.edited(window, ax) == true { return .selectionGap(.save) }
             return .selectionScopeIncomplete
         }
-        guard inventory.coversWholePopulation || (savedOrder && completeWorkspace) else { throw scopeFailure() }
+        // Logic exposes offscreen AX items in lane children and selected
+        // children. Compare both sets before deciding whether a viewport
+        // limit matters. Never use the absence of visible flags alone.
+        if selected.isEmpty && !inventory.coversWholePopulation && !(savedOrder && completeWorkspace) {
+            throw scopeFailure()
+        }
         let aligned = try laneCoverage(lanes, rail: rail, inventory: inventory,
                                        selected: selected.map { $0.item }, binding: binding,
                                        sampled: &sampled, ax: ax)
@@ -140,8 +149,9 @@ struct SelectedMIDIRegion {
             else { throw Reader.Refusal.selectionUnreadable }
         }
         if savedOrder {
-            guard AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)?.shown != false,
-                  SavedTrackRail.edited(window, ax) == false else { throw Reader.Refusal.selectionScopeIncomplete }
+            guard AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)?.shown != false
+            else { throw Reader.Refusal.selectionGap(.hidden) }
+            guard SavedTrackRail.edited(window, ax) == false else { throw Reader.Refusal.selectionGap(.save) }
             allTracksAccountedFor = true
         }
         // Nothing is sampled after this point. A detached element can keep answering for its old
@@ -160,7 +170,11 @@ struct SelectedMIDIRegion {
         }
         guard selected.count == 1 else { return (selection, nil) }
         guard var target = binding?.target else { throw Reader.Refusal.regionBindingUnavailable }
-        target.populationProven = populationProven
+        // A name-only Event List path cannot distinguish two lanes with
+        // equally named regions. Allow an unbound read of existing rows,
+        // never a minted owner or row materialization on that evidence.
+        let uniquePath = inventory.regions.filter { $0.info.name == target.region.name }.count == 1
+        target.populationProven = uniquePath && populationProven
         return (selection, target)
     }
 
@@ -293,7 +307,7 @@ struct SelectedMIDIRegion {
     // still omit a region sharing the displayed path on another horizontal page.
     private static func workspaceCoverage(
         content: AXUIElement, headers: [AXUIElement], window: AXUIElement, runtime: AXLogicProElements.Runtime,
-        eventRows: EventListReadbackCollector.CensusRows?, savedOrder: Bool,
+        eventRows: EventListReadbackCollector.CensusRows?, savedOrder: Bool, hasSelection: Bool,
         timelineScrollable: inout Bool, sampled: inout [SampledList]
     ) -> Bool {
         let ax = runtime.ax
@@ -327,6 +341,7 @@ struct SelectedMIDIRegion {
                     SampledList(right, kAXChildrenAttribute, controls),
                     SampledList(rail, kAXChildrenAttribute, rows)]
         var axes = Set<String>()
+        var horizontalEnabled = false
         for bar in controls where !CFEqual(bar, content) {
             guard let role = AXHelpers.getRole(bar, runtime: ax) else { return false }
             guard role == kAXScrollBarRole as String else { continue }
@@ -338,8 +353,8 @@ struct SelectedMIDIRegion {
             if savedOrder, orientation == kAXHorizontalOrientationValue as String,
                let enabled: NSNumber = AXHelpers.getAttribute(bar, kAXEnabledAttribute, runtime: ax),
                CFGetTypeID(enabled) == CFBooleanGetTypeID(), enabled.boolValue {
-                timelineScrollable = true
-                return false
+                horizontalEnabled = true
+                continue
             }
             guard disabled(bar),
                   let value: NSNumber = AXHelpers.getAttribute(bar, kAXValueAttribute, runtime: ax),
@@ -347,14 +362,16 @@ struct SelectedMIDIRegion {
                   // The deciding state again after the value read; the lists are renewed later.
                   disabled(bar) else { return false }
         }
-        return axes == [kAXHorizontalOrientationValue as String, kAXVerticalOrientationValue as String]
+        let validAxes = axes == [kAXHorizontalOrientationValue as String, kAXVerticalOrientationValue as String]
             || (savedOrder && axes == [kAXHorizontalOrientationValue as String])
+        timelineScrollable = validAxes && horizontalEnabled
+        return validAxes && (hasSelection || !horizontalEnabled)
     }
 
     // A selected track can differ from the region's track. Follow the region's owner and
     // corroborate its complete track description against the rail, independently of geometry.
     private static func bind(
-        region: Reader.RegionIdentity, inventory: AccessibilityChannel.RegionEnumerationResult,
+        item: AXUIElement, region: Reader.RegionIdentity, inventory: AccessibilityChannel.RegionEnumerationResult,
         headers: [AXUIElement], rail: [String], lanes: [AXUIElement],
         window: AXUIElement, content: AXUIElement, runtime: AXLogicProElements.Runtime
     ) -> (target: Self, children: [AXUIElement])? {
@@ -372,8 +389,8 @@ struct SelectedMIDIRegion {
               region.kind == "midi", region.startBar > 0, region.endBar >= region.startBar,
               inventory.regions.allSatisfy({ !$0.info.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
         else { return nil }
-        let candidates = inventory.regions.filter { $0.info.name == region.name }
-        guard candidates.count == 1, let entry = candidates.first,
+        let candidates = inventory.regions.filter { $0.info.trackIndex == region.trackIndex && $0.info.name == region.name }
+        guard candidates.count == 1, let entry = candidates.first, CFEqual(entry.item, item),
               AXLocalePolicy.regionKindMidi.containsAny(in: (entry.info.rawHelp ?? "").lowercased()),
               let area: AXUIElement = AXHelpers.getAttribute(entry.item, kAXParentAttribute, runtime: ax),
               AXHelpers.getRole(area, runtime: ax) == kAXLayoutAreaRole as String,

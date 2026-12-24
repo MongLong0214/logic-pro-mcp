@@ -14,6 +14,7 @@ private struct MIDIExportPanelFixture {
 
     init(destination: URL, fault: String = "") {
         let b = builder
+        let splitLayout = ["split", "marker", "icons", "outline"].contains(fault)
         app = b.element(0); window = b.element(1); panel = b.element(8)
         let app = app, window = window, panel = panel
         let bar = b.element(2), file = b.element(3), menu = b.element(4)
@@ -71,17 +72,26 @@ private struct MIDIExportPanelFixture {
         }
         b.setAttribute(list, kAXSelectedChildrenAttribute as String, [group])
         b.setAttribute(folder, kAXURLAttribute as String, (fault == "wrong_folder" ? URL(fileURLWithPath: "/other") : destination.deletingLastPathComponent()) as NSURL)
-        if fault == "split" || fault == "marker" {
+        if splitLayout {
             let split = b.element(37)
             b.setRole(split, "AXSplitGroup"); b.setRole(browser, "AXSplitGroup")
             b.setChildren(split, [name, save, cancel, browser])
             b.setChildren(panel, [split])
-            b.setAttribute(list, "AXSelectedChildren", fault == "marker" ? [] : [folder])
+            b.setAttribute(list, "AXSelectedChildren", fault == "split" ? [folder] : [])
             b.setChildren(list, [folder])
+            if fault == "icons" || fault == "outline" {
+                b.setRole(list, fault == "icons" ? "AXGrid" : "AXOutline")
+                b.setRole(folder, "AXCell")
+            }
         }
         b.setAttribute(name, kAXValueAttribute as String, "initial.mid")
         b.setAttribute(path, kAXValueAttribute as String, "")
         runtime = b.makeLogicRuntime(appElement: app, attributeValueHandler: { element, attribute in
+            if fault == "cold", CFEqual(element, folder), attribute == "AXURL",
+               b.attributeValue(app, "folder_ready") == nil {
+                b.setAttribute(app, "folder_ready", true)
+                return URL(fileURLWithPath: "/previous") as NSURL
+            }
             if fault == "replaced_go", CFEqual(element, path), attribute == kAXValueAttribute as String,
                (b.attributeValue(path, attribute) as? String ?? "") != "" {
                 let replacement = b.element(23), replacementPath = b.element(24)
@@ -122,9 +132,13 @@ private struct MIDIExportPanelFixture {
             }
             return nil
         }, setAttributeHandler: { element, attribute, value in
+            if fault == "cold", CFEqual(element, name), attribute == "AXValue",
+               b.attributeValue(app, "folder_ready") == nil {
+                b.setAttribute(save, "AXEnabled", false)
+            }
             b.setAttribute(element, attribute, value)
             if CFEqual(element, name), attribute == "AXSelectedText", value as? String == "/" {
-                b.setChildren(panel, (fault == "split" || fault == "marker") ? [b.element(37), go] : [name, save, cancel, browser, go])
+                b.setChildren(panel, splitLayout ? [b.element(37), go] : [name, save, cancel, browser, go])
                 b.setAttribute(app, "AXFocusedUIElement", fault == "lost_field" ? name : path)
                 let close = b.element(33)
                 b.setRole(close, "AXButton")
@@ -161,14 +175,14 @@ private struct MIDIExportPanelFixture {
         keyboard = .init(post: { key, _ in
             let extras = fault == "unreadable_identifier" ? [b.element(18)] : []
             guard key == 36, fault != "keyboard_refused" else { return false }
-            if fault == "marker",
+            if splitLayout, fault != "split",
                let files = try? FileManager.default.contentsOfDirectory(at: destination.deletingLastPathComponent(), includingPropertiesForKeys: nil),
-               let marker = files.first(where: { $0.pathExtension == "txt" }) {
+               let marker = files.first {
                 b.setAttribute(folder, "AXURL", marker as NSURL)
             }
             if key == 36 {
                 b.setAttribute(app, "returns", (b.attributeValue(app, "returns") as? Int ?? 0) + 1)
-                b.setChildren(panel, (fault == "split" || fault == "marker") ? [b.element(37)] : [name, save, cancel, browser] + extras)
+                b.setChildren(panel, splitLayout ? [b.element(37)] : [name, save, cancel, browser] + extras)
                 if fault == "retiring_go" || fault == "persistent_retiring_go" { b.setChildren(panel, [name, save, cancel, browser, go]) }
                 if fault == "replaced_panel" { b.setAttribute(app, kAXWindowsAttribute as String, [window, b.element(20)]) }
                 if fault == "other_focused_window" {
@@ -204,7 +218,7 @@ private struct MIDIExportPanelFixture {
     #expect(f.builder.attributeValue(f.app, "returns") as? Int == 1)
 }
 
-@MainActor @Test(arguments: ["", "split", "marker"]) func midiExportPanelUsesFolderThenBasenameAndSavesOnlyOnce(layout: String) async throws {
+@MainActor @Test(arguments: ["", "split", "marker", "cold", "icons", "outline"]) func midiExportPanelUsesFolderThenBasenameAndSavesOnlyOnce(layout: String) async throws {
     let temporary = try ExportTemporaryFiles.temporaryExportFile()
     defer { ExportTemporaryFiles.cleanupTemporaryExportFile(temporary) }
     let f = MIDIExportPanelFixture(destination: temporary.fileURL, fault: layout)
@@ -273,5 +287,18 @@ func midiExportCancelsOnlyOwnedSurfaces(fault: String) async throws {
         #expect(ui.panel == (fault == "duplicate" ? "not_opened" : "closed"))
         let actions = f.pressed
         #expect(actions == (fault == "duplicate" ? [] : fault == "replace" ? [7, 10, 35, 11] : [7, 33, 11]))
+    }
+}
+
+@MainActor @Test func midiDestinationFailureReportsTheContradictoryFolder() async throws {
+    let temporary = try ExportTemporaryFiles.temporaryExportFile()
+    defer { ExportTemporaryFiles.cleanupTemporaryExportFile(temporary) }
+    let f = MIDIExportPanelFixture(destination: temporary.fileURL, fault: "wrong_folder")
+    do {
+        try await f.driver().exportAll(to: temporary.fileURL)
+        Issue.record("Saved to another folder")
+    } catch {
+        #expect(String(describing: error).contains("selected_directory_conflict"))
+        #expect(f.cancelPresses == 1 && f.savePresses == 0)
     }
 }
