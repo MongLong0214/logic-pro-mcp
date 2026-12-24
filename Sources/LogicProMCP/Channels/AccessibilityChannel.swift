@@ -476,6 +476,7 @@ actor AccessibilityChannel: Channel {
         stoppingWhen stop: @escaping @Sendable () -> Bool
     ) async throws -> SessionPopulationObservation.FreshPopulation {
         try SessionPopulationObservation.requireOwnedAcquisition()
+        let inspectionEnd = ContinuousClock.now.advanced(by: .seconds(25))
         defer { readFocusScope?.retain(nil) }
         var navigation: OwnedMixerObservationNavigation?
         var stackNavigation: OwnedTrackStackObservationNavigation?
@@ -625,6 +626,10 @@ actor AccessibilityChannel: Channel {
             let prepare: (Duration, @escaping (Bool) throws -> SessionPopulationObservation.FreshPopulation) -> Void = { duration, finish in
                 firstReadDuration = duration; finishBookend = finish
             }
+            let prepareMixerWalk = association?.hasPassiveMixerGroup == true && request.scope == .wholeProject
+                && request.allowUINavigation && request.domains.contains(.associations)
+                && !request.domains.contains(.routing) && !hiddenViewAssociationCaptureAttempted
+                && stackNavigation?.effects.navigationPerformed != true && navigation?.effects.navigationPerformed != true
             let canPrepare = request.allowUINavigation && request.scope == .wholeProject
                 && Set(request.domains) == Set([.tracks, .hierarchy, .strips, .associations])
                 && association != nil && navigation != nil
@@ -632,7 +637,7 @@ actor AccessibilityChannel: Channel {
             var population: SessionPopulationObservation.FreshPopulation = try await readExposedSessionPopulation(
                 request: request, fileReader: fileReader,
                 exposure: stackNavigation?.effects.navigationPerformed == true ? stackNavigation?.exposure : nil,
-                preparingBookend: canPrepare ? prepare : nil,
+                prepareMixerWalk: prepareMixerWalk, preparingBookend: (prepareMixerWalk || canPrepare) ? prepare : nil,
                 stoppingBeforeAXRead: stopBeforeAXRead ?? stop, stoppingWhen: stop
             )
             if hiddenViewAssociationCaptureAttempted, let association {
@@ -647,7 +652,15 @@ actor AccessibilityChannel: Channel {
                 }
             }
             if let finishBookend {
-                if let association, let navigation,
+                // Put the excursion between the same two full reads. The first
+                // sample alone is never published or used as association proof.
+                if prepareMixerWalk, let association, association.holdsWalkPopulation(population),
+                   association.permitsRead(), await navigationReferenceIsCurrent(), !stop() {
+                    sharedAcquisitionPerformed = true
+                    sharedPairs = await association.observe(referenceIsCurrent: navigationReferenceIsCurrent,
+                        stoppingWhen: stop, allHeldHeaders: true, challengePopulation: population,
+                        inspectionEnd: inspectionEnd, populationReadDuration: firstReadDuration)
+                } else if canPrepare, let association, let navigation,
                    population.hiddenTracksShown == true,
                    population.mixerPresentation?.mode == "all", population.mixerPresentation?.typeFilters.count == 8,
                    population.mixerPresentation?.typeFilters.values.allSatisfy({ $0 == true }) == true,
@@ -681,6 +694,7 @@ actor AccessibilityChannel: Channel {
                 population = try finishBookend(sharedAcquisitionPerformed)
             }
             if sharedAcquisitionPerformed {
+                population.associationCollectionTimedOut = association?.collectionTimedOut == true
                 population.uiEffects = association?.effects ?? .init()
                 if let effects = navigation?.effects, effects.navigationPerformed {
                     population.uiEffects = mergedEffects(population.uiEffects, effects)
@@ -1044,9 +1058,10 @@ actor AccessibilityChannel: Channel {
                     allHeldHeaders: request.scope == .wholeProject,
                     narrowChallengeHeaders: (population.tracks ?? []).filter { $0.isStackHeader == false }
                         .compactMap(\.physicalBinding),
-                    challengePopulation: population,
+                    challengePopulation: population, inspectionEnd: inspectionEnd,
                     populationReadDuration: populationReadDuration)
                 population.uiEffects = association.effects
+                population.associationCollectionTimedOut = association.collectionTimedOut
                 if association.effects.reason != nil { population.stable = false }
                 // A refused association is already unstable and cannot publish
                 // any rows. Its own cleanup has run; reacquire a population only
@@ -1086,6 +1101,7 @@ actor AccessibilityChannel: Channel {
                         // Return the new native rows, not the earlier observation
                         // accepted against a later cache boundary. All physical
                         // owners must still be the original held objects.
+                        restoredPopulation.associationCollectionTimedOut = association.collectionTimedOut
                         restoredPopulation.selectionAssociations = population.selectionAssociations
                         restoredPopulation.uiEffects = population.uiEffects
                         restoredPopulation.associationReadbackBoundary = boundary
@@ -1577,6 +1593,7 @@ actor AccessibilityChannel: Channel {
         request: SessionPopulationObservation.Request,
         fileReader: LogicProjectFileReader.Runtime,
         exposure: AXTrackBinding.Exposure? = nil,
+        prepareMixerWalk: Bool = false,
         preparingBookend: ((Duration, @escaping (Bool) throws -> SessionPopulationObservation.FreshPopulation) -> Void)? = nil,
         stoppingBeforeAXRead stopBeforeAXRead: @escaping @Sendable () -> Bool,
         stoppingWhen stop: @escaping @Sendable () -> Bool
@@ -1916,8 +1933,22 @@ actor AccessibilityChannel: Channel {
                         default: return false
                         }
                     }
-                let trackValuesStable = sameValues(beforeTracks, afterTracks)
-                let stripValuesStable = sameValues(beforeStrips, afterStrips)
+                // The restored sample supplies all reported scalar values.
+                // The ordered AX owners, document and selection are checked below.
+                let trackValuesStable: Bool
+                let stripValuesStable: Bool
+                if sharedRead && prepareMixerWalk, let beforeTracks, let afterTracks, let beforeStrips, let afterStrips {
+                    trackValuesStable = beforeTracks.count == afterTracks.count && zip(beforeTracks, afterTracks).allSatisfy {
+                        $0.id == $1.id && sameBytes($0.name, $1.name) && $0.isStackHeader == $1.isStackHeader
+                            && $0.stackCollapsed == $1.stackCollapsed && $0.isSelected == $1.isSelected
+                    }
+                    stripValuesStable = beforeStrips.count == afterStrips.count && zip(beforeStrips, afterStrips).allSatisfy {
+                        sameBytes($0.name, $1.name)
+                    }
+                } else {
+                    trackValuesStable = sameValues(beforeTracks, afterTracks)
+                    stripValuesStable = sameValues(beforeStrips, afterStrips)
+                }
                 let stabilityChecks: [(String, Bool)] = [
                     ("acquisition", exposure?.hasEnded != true),
                     ("window", sameWindow),
@@ -2005,10 +2036,11 @@ actor AccessibilityChannel: Channel {
                 )
                 return candidate
             }
-            if let preparingBookend, first.hiddenTracksShown == true,
-               first.mixerPresentation?.mode == "all", first.mixerPresentation?.typeFilters.count == 8,
-               first.mixerPresentation?.typeFilters.values.allSatisfy({ $0 == true }) == true,
-               let tracks = first.tracks, !tracks.isEmpty, tracks.allSatisfy({ $0.isStackHeader == false }),
+            if let preparingBookend, let tracks = first.tracks, !tracks.isEmpty,
+               prepareMixerWalk || (first.hiddenTracksShown == true && first.mixerPresentation?.mode == "all"
+                   && first.mixerPresentation?.typeFilters.count == 8
+                   && first.mixerPresentation?.typeFilters.values.allSatisfy({ $0 == true }) == true
+                   && tracks.allSatisfy({ $0.isStackHeader == false })),
                let strips = first.strips, !strips.isEmpty, strips.allSatisfy({ $0.physicalBinding != nil }),
                tracks.allSatisfy({ $0.physicalBinding != nil }) {
                 preparingBookend(firstReadStarted.duration(to: .now), finishBookend)

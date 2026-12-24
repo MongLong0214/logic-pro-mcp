@@ -133,10 +133,8 @@ extension Issue965HeldSelectionAssociationTests {
                     allHeldHeaders: true, challengePopulation: before)
                 #expect(held.effects.reason == nil)
                 #expect(held.effects.restoration == "restored")
-                if profile == "duplicate" {
-                    #expect(pairs.isEmpty && f.mixerSelectionWrites.isEmpty)
-                    return
-                }
+                #expect(f.selections.isEmpty)
+                #expect(f.mixerSelectionWrites.count == 2)
                 #expect(pairs.count == 2)
                 #expect(pairs.contains { CFEqual($0.track.header, f.headers[0]) && CFEqual($0.strip.strip, f.strips[1]) })
                 #expect(f.scrollWrites == [0.8])
@@ -172,6 +170,117 @@ extension Issue965HeldSelectionAssociationTests {
             }
             #expect(!held.permitsRead())
             #expect(f.selections.isEmpty)
+        }
+    }
+
+    @Test("A passive Mixer walk follows physical transitions across eight open stacks",
+          arguments: ["tracks", "all", "timeout", "user"])
+    func mixerWalkAcrossStacks(profile: String) async throws {
+        let f = try Fixture(withViewport: true, trackCount: 38)
+        defer { f.removeBundle() }
+        let b = f.builder
+        let pane = b.element(1_965_881)
+        b.setRole(pane, kAXGroupRole as String)
+        b.setRole(f.mixer, kAXLayoutAreaRole as String)
+        for element in [pane, f.mixer] { b.setAttribute(element, kAXDescriptionAttribute as String, "믹서") }
+        b.setChildren(f.window, [f.rail, pane, b.element(1_965_720), f.scroll])
+        b.setChildren(pane, [f.mixer])
+        b.setAttributeSettable(pane, kAXValueAttribute as String, false)
+        b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, pane)
+        f.routingReadResult = { element, attribute in
+            if CFEqual(element, pane), ["AXValue", "AXSelectedText", "AXNumberOfCharacters",
+                                       "AXInsertionPointLineNumber"].contains(attribute) {
+                return .failure(.init(raw: AXError.attributeUnsupported.rawValue))
+            }
+            return nil
+        }
+        let stacks: Set<Int> = [0, 7, 15, 19, 24, 28, 31, 35]
+        for i in f.headers.indices {
+            b.setAttribute(f.headers[i], kAXSelectedAttribute as String, i == 35)
+            if stacks.contains(i) {
+                let arrow = b.element(2_001_000 + i)
+                b.setRole(arrow, kAXDisclosureTriangleRole as String)
+                b.setAttribute(arrow, kAXValueAttribute as String, NSNumber(value: 1))
+                b.setChildren(arrow, [])
+                b.setChildren(f.headers[i], [arrow])
+            }
+        }
+        var order = profile == "tracks" ? f.strips : Array(f.strips.reversed())
+        for i in 0..<(profile == "tracks" ? 5 : 7) {
+            let extra = b.element(2_002_000 + i)
+            b.setRole(extra, kAXLayoutItemRole as String)
+            b.setAttribute(extra, kAXDescriptionAttribute as String, i == 0 ? "Master" : i == 1 ? "Stereo Out" : "Aux")
+            b.setChildren(extra, [])
+            order.insert(extra, at: 3 + i * 4)
+        }
+        b.setChildren(f.mixer, order)
+        b.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
+        b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[35]])
+        f.mixerSelection = { strip in
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [strip])
+            if let selected = f.strips.firstIndex(where: { CFEqual($0, strip) }) {
+                for i in f.headers.indices {
+                    f.builder.setAttribute(f.headers[i], kAXSelectedAttribute as String, i == selected)
+                }
+            }
+            f.builder.setAttribute(f.scroll, kAXValueAttribute as String, NSNumber(value: 0.3))
+            return true
+        }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { gate.stillOwns(claim) })
+        try await OperationTraceContext.$current.withValue(context) {
+            let held = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window, logic: f.logic(),
+                expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
+                allowsMixerGroupEntry: true))
+            let tracks = f.headers.indices.map { i -> TrackState in
+                var row = TrackState(id: i, name: "Duplicate", type: .audio, isSelected: i == 35,
+                    isStackHeader: stacks.contains(i), stackCollapsed: stacks.contains(i) ? false : nil)
+                row.physicalBinding = .init(window: f.window, header: f.headers[i], document: held.document,
+                    runtime: f.logic(), observedStackHeader: stacks.contains(i), observedHeaders: f.headers)
+                return row
+            }
+            let strips = order.enumerated().map { i, strip -> ChannelStripState in
+                var row = ChannelStripState(trackIndex: i)
+                row.name = "Duplicate"
+                row.physicalBinding = .init(window: f.window, mixer: f.mixer, strip: strip, document: held.document)
+                return row
+            }
+            let population = SessionPopulationObservation.FreshPopulation(project: .init(name: "Session"),
+                tracks: tracks, strips: strips, fileTrackCount: 38, beganAt: Date(), endedAt: Date(), stable: true)
+            let start = ContinuousClock.now
+            let pairs = await held.observe(referenceIsCurrent: {
+                if profile == "user", f.mixerSelectionWrites.count == 3 {
+                    f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[22]])
+                    for i in f.headers.indices {
+                        f.builder.setAttribute(f.headers[i], kAXSelectedAttribute as String, i == 22)
+                    }
+                }
+                return true
+            }, stoppingWhen: { false }, allHeldHeaders: true, challengePopulation: population,
+                inspectionEnd: start.advanced(by: .seconds(25)), populationReadDuration: .seconds(4),
+                collectionNow: {
+                    start.advanced(by: profile == "timeout" && f.mixerSelectionWrites.count >= 3 ? .seconds(20) : .zero)
+                })
+            #expect(f.selections.isEmpty)
+            if profile == "user" {
+                #expect(pairs.isEmpty && f.mixerSelectionWrites.count == 3)
+                #expect(held.effects.restoration != "restored")
+                return
+            }
+            #expect(held.effects.restoration == "restored")
+            #expect(f.scrollWrites == [0.8])
+            do {
+                let held = held.collectionTimedOut == (profile == "timeout")
+                #expect(held)
+            }
+            #expect(pairs.count == (profile == "timeout" ? 4 : 38))
+            #expect(f.mixerSelectionWrites.count == (profile == "timeout" ? 4 : order.count))
+            for pair in pairs {
+                let i = try #require(f.headers.firstIndex { CFEqual($0, pair.track.header) })
+                #expect(CFEqual(f.strips[i], pair.strip.strip))
+            }
         }
     }
 
