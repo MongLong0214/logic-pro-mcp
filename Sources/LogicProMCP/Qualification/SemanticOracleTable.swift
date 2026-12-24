@@ -2022,8 +2022,8 @@ enum SemanticOracleTable {
                   snapshot.presetsByCategory.keys.allSatisfy({ !$0.isEmpty }),
                   snapshot.presetsByCategory.values.flatMap({ $0 }).allSatisfy({ !$0.isEmpty })
             else { return false }
-            if snapshot.categories == ["Browser"], snapshot.currentCategory == nil {
-                guard let names = snapshot.presetsByCategory["Browser"],
+            if snapshot.categories == [AXLocalePolicy.browserMenuItem.canonical], snapshot.currentCategory == nil {
+                guard let names = snapshot.presetsByCategory[AXLocalePolicy.browserMenuItem.canonical],
                       snapshot.currentPreset == nil, snapshot.presetsByCategory.count == 1,
                       !names.isEmpty, names.count <= 200,
                       names.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),

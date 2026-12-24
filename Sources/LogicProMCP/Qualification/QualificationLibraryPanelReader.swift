@@ -104,7 +104,7 @@ enum QualificationLibraryPanelReader {
         // Logic shows a row without a name now and then (199 names in 200 rows on 13.0): the count says so.
         guard !names.isEmpty else { return nil }
         let truncated = count > names.count
-        return Snapshot(categories: ["Browser"], presetsByCategory: ["Browser": names],
+        return Snapshot(categories: [AXLocalePolicy.browserMenuItem.canonical], presetsByCategory: [AXLocalePolicy.browserMenuItem.canonical: names],
                         currentCategory: nil, currentPreset: nil, complete: truncated ? false : nil,
                         rows_shown: truncated ? count : nil, names_read: truncated ? names.count : nil)
     }
