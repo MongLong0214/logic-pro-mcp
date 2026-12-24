@@ -20,6 +20,7 @@ A step or row may say "answers": "B" where the command can only say that it was 
 
 A row passes when the reading by another path moved as expected, nothing else moved, the undo
 brought the first reading back, and the operation refused the wrong call without changing anything.
+A refuse.reply_says probe requires a non-error report with those exact JSON fields.
 An unknown-key probe only reaches the parser. Its best verdict is "parser only".
 """
 from collections import Counter
@@ -1107,7 +1108,15 @@ RunLoop.main.run()
                   fill(negative.get("params", r.get("params", {})), self.names))
         still, prior = self.read(what), self.whole()
         refusal, refused = self.call(r["op"], params)
-        if not refused:
+        if "reply_says" in negative:
+            # A validation report is a successful tool call. Compare the specified fields
+            # exactly (Python equality alone would accept 0 for false).
+            fields = negative["reply_says"]
+            if refused or not fields or any(
+                    key not in refusal or type(refusal[key]) is not type(value) or refusal[key] != value
+                    for key, value in fields.items()):
+                wrong.append("wrong validation report")
+        elif not refused:
             wrong.append("the wrong call was not refused")
         if negative.get("unknown") and (refusal.get("unknown_params") != ["recipe_unknown"]
                                         or refusal.get("write_attempted") is not False):

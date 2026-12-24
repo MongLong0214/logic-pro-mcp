@@ -472,17 +472,19 @@ actor MutationSaga {
         )
     }
 
+    // Scope the journal stop signal to forward dispatch. Reconciliation and
+    // inverse writes must still run after saga_cancel.
+    @TaskLocal static var forwardCancellation: SagaAbandonFlag?
+
     func execute<Executor: SagaStepExecutor>(
         _ plan: SagaPlan,
         executor: Executor,
+        forwardCancellation: SagaAbandonFlag? = nil,
         cancellationRequested: @Sendable () async -> Bool = { false },
-        // #412: the lifecycle deadline threads through execute -> the private
-        // cancel() -> compensate() so the compensation-abandon checkpoint is
-        // reachable on the main deadline-trip route (the trip enters cancel()
-        // via the forward cancellation checkpoints). Forward is unchanged: the
-        // dispatcher folds deadlineReached into `cancellationRequested`, so the
-        // forward checkpoints need no new branch.
-        deadlineReached: @Sendable () -> Bool = { false }
+        // The compensation checkpoint also supports simulated expiry in tests.
+        // Forward admission uses the context's absolute deadline. A later check
+        // for cancellation must not undo an already verified final step on time alone.
+        deadlineReached: @escaping @Sendable () -> Bool = { false }
     ) async -> SagaOutcome {
         let result = await preflight(plan)
         switch result.status {
@@ -515,7 +517,7 @@ actor MutationSaga {
 
         var appliedIndices: [Int] = []
         for (index, step) in plan.steps.enumerated() {
-            if await cancellationRequested() {
+            if await cancellationRequested() || !Self.gateAndDeadlinePermitWork {
                 return await cancel(
                     appliedIndices: appliedIndices,
                     executor: executor,
@@ -568,7 +570,7 @@ actor MutationSaga {
             ))
             sessions[plan.idempotencyKey] = outcome
 
-            if await cancellationRequested() {
+            if await cancellationRequested() || !Self.gateAndDeadlinePermitWork {
                 return await cancel(
                     appliedIndices: appliedIndices,
                     executor: executor,
@@ -576,14 +578,16 @@ actor MutationSaga {
                     deadlineReached: deadlineReached
                 )
             }
-            let executionResult = await executor.run(step)
+            let executionResult = await Self.$forwardCancellation.withValue(forwardCancellation) {
+                await executor.run(step)
+            }
             outcome.journal[index].writeBoundaryCrossed = executionResult.writeBoundaryCrossed
             outcome.journal[index].executionResult = executionResult
             sessions[plan.idempotencyKey] = outcome
 
             switch executionResult.state {
             case .stateA:
-                let readback = await executor.readState(step)
+                let readback = await Self.readAfterWrite(step, executor: executor)
                 let disposition = classifyVerifiedWrite(
                     readback,
                     desiredValue: desiredValue,
@@ -628,7 +632,7 @@ actor MutationSaga {
 
             case .stateB:
                 markReconciliation(outcome: &outcome)
-                let readback = await executor.readState(step)
+                let readback = await Self.readAfterWrite(step, executor: executor)
                 let disposition = classify(
                     readback,
                     desiredValue: desiredValue,
@@ -664,7 +668,7 @@ actor MutationSaga {
             case .stateC:
                 if executionResult.writeBoundaryCrossed {
                     markReconciliation(outcome: &outcome)
-                    let readback = await executor.readState(step)
+                    let readback = await Self.readAfterWrite(step, executor: executor)
                     let disposition = classify(
                         readback,
                         desiredValue: desiredValue,
@@ -734,7 +738,7 @@ actor MutationSaga {
     func cancel<Executor: SagaStepExecutor>(
         outcome: SagaOutcome,
         executor: Executor,
-        deadlineReached: @Sendable () -> Bool = { false }
+        deadlineReached: @escaping @Sendable () -> Bool = { false }
     ) async -> SagaOutcome {
         let appliedIndices = outcome.journal.indices.filter {
             outcome.journal[$0].verificationEvidence?.disposition == .applied
@@ -751,7 +755,7 @@ actor MutationSaga {
         appliedIndices: [Int],
         executor: Executor,
         outcome: SagaOutcome,
-        deadlineReached: @Sendable () -> Bool
+        deadlineReached: @escaping @Sendable () -> Bool
     ) async -> SagaOutcome {
         guard !appliedIndices.isEmpty else {
             var cancelled = outcome
@@ -767,16 +771,53 @@ actor MutationSaga {
         )
     }
 
+    // Swift task cancellation is sticky. An awaited, unstructured task keeps the
+    // trace, lease and other task locals but starts with a clean cancellation bit.
+    // Drop the request stop signal too, retaining the live claim and absolute cutoff.
+    private static func recovering<T: Sendable>(
+        _ body: @escaping @Sendable () async -> T
+    ) async -> T {
+        await Task {
+            guard let parent = OperationTraceContext.current else { return await body() }
+            let recovery = OperationTraceContext(parentTraceID: parent.parentTraceID,
+                mutationGateAcquired: parent.mutationGateAcquired, ownsGate: parent.ownsGate,
+                deadline: parent.deadline)
+            if let id = parent.traceID { recovery.register(id) }
+            return await OperationTraceContext.$current.withValue(recovery) { await body() }
+        }.value
+    }
+
+    private static var gateAndDeadlinePermitWork: Bool {
+        guard let context = OperationTraceContext.current else { return true }
+        return (!context.mutationGateAcquired || context.ownsGate())
+            && (context.deadline.map { ContinuousClock.now < $0 } ?? true)
+    }
+
+    private static func readAfterWrite<Executor: SagaStepExecutor>(
+        _ step: SagaStep, executor: Executor
+    ) async -> ObservedState? {
+        await recovering {
+            guard gateAndDeadlinePermitWork else { return nil }
+            let state = await executor.readState(step)
+            return gateAndDeadlinePermitWork ? state : nil
+        }
+    }
+
     private func compensate<Executor: SagaStepExecutor>(
         appliedIndices: [Int],
         rollbackIsUncertain: Bool,
         executor: Executor,
         outcome initialOutcome: SagaOutcome,
-        deadlineReached: @Sendable () -> Bool
+        deadlineReached: @escaping @Sendable () -> Bool
     ) async -> SagaOutcome {
-        await AXHelpers.$cleanupDeadline.withValue(AXHelpers.cleanupLimit()) {
-            await compensateWithinBudget(appliedIndices: appliedIndices, rollbackIsUncertain: rollbackIsUncertain,
-                                         executor: executor, outcome: initialOutcome, deadlineReached: deadlineReached)
+        await Self.recovering {
+            let limit = AXHelpers.cleanupLimit()
+            let cutoff = min(limit, OperationTraceContext.current?.deadline ?? limit)
+            return await AXHelpers.$cleanupDeadline.withValue(cutoff) {
+                await self.compensateWithinBudget(appliedIndices: appliedIndices,
+                    rollbackIsUncertain: rollbackIsUncertain, executor: executor,
+                    outcome: initialOutcome, deadlineReached: deadlineReached)
+            }
         }
     }
 
@@ -785,7 +826,7 @@ actor MutationSaga {
         rollbackIsUncertain: Bool,
         executor: Executor,
         outcome initialOutcome: SagaOutcome,
-        deadlineReached: @Sendable () -> Bool
+        deadlineReached: @escaping @Sendable () -> Bool
     ) async -> SagaOutcome {
         // ADR-005: compensation begin is visible on the PARENT saga trace
         // (the step scopes below carry parent_trace_id for the inverse
@@ -816,7 +857,7 @@ actor MutationSaga {
             // `uncertain` then drives the honest `rollbackUncertain` terminal.
             // There is no reserved compensation budget: a full-budget forward
             // legitimately leaves all inverses abandoned as uncertain.
-            if deadlineReached() || AXHelpers.walkStopped {
+            if deadlineReached() || !Self.gateAndDeadlinePermitWork || AXHelpers.walkStopped {
                 markRemainingUncertain(appliedIndices, from: index, outcome: &outcome)
                 uncertain = true
                 break
@@ -837,7 +878,7 @@ actor MutationSaga {
             let ownedAfterState = outcome.journal[index].verificationEvidence?.readback
             let currentState = await executor.readState(inverse)
             // A live read can consume the remaining lifecycle allowance.
-            if deadlineReached() || AXHelpers.walkStopped {
+            if deadlineReached() || !Self.gateAndDeadlinePermitWork || AXHelpers.walkStopped {
                 markRemainingUncertain(appliedIndices, from: index, outcome: &outcome)
                 uncertain = true
                 break
@@ -866,7 +907,8 @@ actor MutationSaga {
                     params: params, expectedInverse: inverse.expectedInverse)
             }
             let compensationResult = await executor.run(ownedInverse)
-            let readback = await executor.readState(inverse)
+            let readback = Self.gateAndDeadlinePermitWork && !AXHelpers.walkStopped
+                ? await executor.readState(inverse) : nil
             // LPMCP-PRD-004: the restore target is the LIVE before-state
             // captured at step time, and the proof is an independent live
             // readback compared within the operation's epsilon — a quantized
