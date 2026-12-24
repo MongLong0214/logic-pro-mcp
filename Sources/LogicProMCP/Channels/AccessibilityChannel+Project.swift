@@ -336,14 +336,21 @@ extension AccessibilityChannel {
         // Press the bar item first so the menu materialises, then the entry. The return codes are
         // not consulted: on Logic 12.3 a press that works can still report failure, so the observed
         // window below is the only thing that decides.
+        let alreadyOpen = menuIsShown(of: fileItem, runtime: runtime)
         _ = AXHelpers.performAction(fileItem, kAXPressAction as String, runtime: runtime.ax)
         try? await Task.sleep(nanoseconds: 400_000_000)
+        guard !Task.isCancelled, OperationTraceContext.admitMenuChoice() else {
+            var facts: [String: Any] = ["operation": "project.new", "write_attempted": false]
+            if !alreadyOpen { facts["menu_closed"] = await closeMenu(of: fileItem, runtime: runtime) }
+            return .error(HonestContract.encodeStateC(error: .operationTimeout,
+                hint: "Stopped before picking New.", extras: facts))
+        }
         _ = AXHelpers.performAction(newItem, kAXPickAction as String, runtime: runtime.ax)
 
         for _ in 0..<40 {
             try? await Task.sleep(nanoseconds: 250_000_000)
             if exactEmptyProjectChooserIsVisible(runtime: runtime) {
-                return await createEmptyProjectFromChooser(runtime: runtime)
+                return await createEmptyProjectFromChooser(runtime: runtime, openedHere: true)
             }
             // Logic does not always answer File > New with the chooser. Where the chooser is skipped
             // it creates the untitled project immediately and presents only the mandatory New Track
@@ -600,6 +607,7 @@ extension AccessibilityChannel {
 
     static func createEmptyProjectFromChooser(
         runtime: AXLogicProElements.Runtime = .production,
+        openedHere: Bool = false,
         observationAttempts: Int = 80,
         observationDelayNanoseconds: UInt64 = 250_000_000
     ) async -> ChannelResult {
@@ -615,6 +623,27 @@ extension AccessibilityChannel {
 
         guard chooseButtons.count == 1, chooseEnabled, let chooseButton = chooseButtons.first else {
             return .error("Logic's project chooser is not the exact enabled Empty Project selection")
+        }
+        guard !Task.isCancelled, OperationTraceContext.admitMenuChoice() else {
+            var facts: [String: Any] = ["operation": "project.new", "write_attempted": openedHere,
+                                        "new_picked": openedHere, "choose_pressed": false]
+            if openedHere, let held = exactEmptyProjectChooserWindow(runtime: runtime), CFEqual(held, window) {
+                let cancel = AXHelpers.findAllDescendants(of: held, role: kAXButtonRole as String, maxDepth: 12,
+                    outsideContentTables: true, runtime: runtime.ax).filter {
+                    AXLocalePolicy.elementMatches($0, AXLocalePolicy.cancelButton, mode: .exactStrict, runtime: runtime.ax)
+                }
+                if cancel.count == 1, AXHelpers.getAttribute(cancel[0], kAXEnabledAttribute, runtime: runtime.ax) as Bool? == true {
+                    Press.once(cancel[0], runtime: runtime.ax)
+                } else {
+                    _ = AXHelpers.performAction(held, kAXCancelAction as String, runtime: runtime.ax)
+                }
+                if let app = AXLogicProElements.appRoot(runtime: runtime),
+                   let windows: [AXUIElement] = AXHelpers.getAttribute(app, kAXWindowsAttribute, runtime: runtime.ax) {
+                    facts["chooser_closed"] = !windows.contains { CFEqual($0, held) }
+                }
+            }
+            return .error(HonestContract.encodeStateC(error: .operationTimeout,
+                hint: "Stopped before choosing the Empty Project template.", extras: facts))
         }
         // The answer is not consulted, as for File > New: the project window decides (#1991).
         _ = AXHelpers.performAction(chooseButton, kAXPressAction as String, runtime: runtime.ax)

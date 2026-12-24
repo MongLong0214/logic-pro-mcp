@@ -152,6 +152,16 @@ final class OperationTraceContext: @unchecked Sendable {
     /// external effect. This is separate from the once-only trace arm: fallback
     /// and multi-route operations may reach more than one channel execution.
     let allowRouteAfterDeadlineEffect: (@Sendable () -> Bool)?
+    private let menuChoiceAdmission: (@Sendable (ContinuousClock.Instant?) -> Bool)?
+
+    /// Only forward choices use this. Dismissal, restoration and readback stay available.
+    static func admitMenuChoice() -> Bool {
+        guard let context = current else { return !Task.isCancelled }
+        // An operation may have extended its own deadline: ask with the present one.
+        if let admit = context.menuChoiceAdmission { return admit(context.deadline) }
+        return context.ownsGate() && (context.deadline.map { ContinuousClock.now < $0 } ?? true)
+    }
+
     /// Single-step mutations (tempo, volume, pan, mute, solo, arm, rename): every physical effect
     /// (an AX write or action, a posted event, an MCU packet) asks this first. It answers false
     /// once the deadline has replied, so nothing starts after the response; once it has answered
@@ -182,6 +192,7 @@ final class OperationTraceContext: @unchecked Sendable {
         claimDeadlineEffect: (@Sendable (String) -> Bool)? = nil,
         allowRouteAfterDeadlineEffect: (@Sendable () -> Bool)? = nil,
         requiresAcknowledgedDelivery: Bool = false,
+        admitMenuChoice: (@Sendable (ContinuousClock.Instant?) -> Bool)? = nil,
         admitPhysicalEffect: (@Sendable () -> Bool)? = nil
     ) {
         let inherited = OperationTraceContext.current
@@ -195,6 +206,7 @@ final class OperationTraceContext: @unchecked Sendable {
         self.claimDeadlineEffect = claimDeadlineEffect ?? inherited?.claimDeadlineEffect
         self.allowRouteAfterDeadlineEffect = allowRouteAfterDeadlineEffect
             ?? inherited?.allowRouteAfterDeadlineEffect
+        self.menuChoiceAdmission = admitMenuChoice ?? inherited?.menuChoiceAdmission
         self.physicalEffectAdmission = admitPhysicalEffect ?? inherited?.physicalEffectAdmission
         self.requiresAcknowledgedDelivery = requiresAcknowledgedDelivery || self.physicalEffectAdmission != nil
             || inherited?.requiresAcknowledgedDelivery == true

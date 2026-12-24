@@ -517,9 +517,15 @@ extension AccessibilityChannel {
             }
         }
 
+        if physical == nil, !OperationTraceContext.admitMenuChoice() {
+            let menu = MixerPopup(menu: root, hosts: [mixer])
+            let closed = await menu.close(timing: .live, runtime: runtime.ax)
+            return refusal(.operationTimeout, "Stopped before selecting the output.",
+                           ["popup_menu_state": closed ? "closed" : "not_restored"])
+        }
+        _ = AXHelpers.performAction(item, kAXPressAction, runtime: runtime.ax)
         extras["write_attempted"] = true
         extras["menu_path"] = path
-        _ = AXHelpers.performAction(item, kAXPressAction, runtime: runtime.ax)
         let closed = await closeOutputPopup(runtime: runtime, timing: timing, waitForSelfClose: true,
                                             cleaner: acquiredPopupCleaner(), permittingCleanup: popupSourceStillCurrent)
         extras.merge(closed) { _, new in new }

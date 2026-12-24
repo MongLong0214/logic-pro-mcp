@@ -575,7 +575,8 @@ extension AccessibilityChannel {
 
         // Logic may report a failed press after opening View or showing the Library.
         // The caller reads the panel. Only dismiss a View menu still observed open.
-        if !menuIsShown(of: viewMenu, runtime: runtime) {
+        let openedHere = !menuIsShown(of: viewMenu, runtime: runtime)
+        if openedHere {
             Press.once(viewMenu, runtime: runtime.ax)
             try? await Task.sleep(nanoseconds: 120_000_000)
         }
@@ -583,6 +584,10 @@ extension AccessibilityChannel {
             guard let item = AXLocalePolicy.findMenuItem(under: viewMenu, matching: label, mode: .exactStrict,
                                                         runtime: runtime.ax) else { continue }
             if AXHelpers.getAttribute(item, kAXEnabledAttribute, runtime: runtime.ax) as Bool? != false {
+                guard OperationTraceContext.admitMenuChoice() else {
+                    if openedHere { _ = await closeMenu(of: viewMenu, runtime: runtime) }
+                    return
+                }
                 Press.once(item, runtime: runtime.ax)
             }
             break

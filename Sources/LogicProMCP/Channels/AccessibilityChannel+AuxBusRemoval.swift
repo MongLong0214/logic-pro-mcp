@@ -164,8 +164,12 @@ extension AccessibilityChannel {
                 if !start.held(in: whole, runtime: ax) { return changed(["identity"]) }
                 return changed([check], at: source)
             }
-            extras["write_attempted"] = true
+            guard OperationTraceContext.admitMenuChoice() else {
+                extras["menu_closed"] = await popup.close(timing: timing, runtime: ax)
+                return refuse(.operationTimeout, "Stopped before disconnecting the bus.")
+            }
             _ = AXHelpers.performAction(item, kAXPressAction as String, runtime: ax)
+            extras["write_attempted"] = true
             extras["menu_closed"] = await popup.close(chosen: true, timing: timing, runtime: ax)
             // Keep the actual failed reads, including uneven padding. A later
             // census can lose the very difference that stopped the operation.
@@ -266,6 +270,10 @@ extension AccessibilityChannel {
                   isSelectedOnly(target, in: active.mixer, runtime: ax) else {
                 _ = await menu.close(timing: timing, runtime: ax)
                 return unsure(.readbackUnavailable, "The connection is gone, but the Mixer's Edit menu offers no Delete for just the Aux. It stays.", failure ?? "delete_precondition")
+            }
+            guard OperationTraceContext.admitMenuChoice() else {
+                extras["menu_closed"] = await menu.close(timing: timing, runtime: ax)
+                return unsure(.readbackUnavailable, "The connection is gone. The Aux was not deleted.", "delete_stopped")
             }
             _ = AXHelpers.performAction(deletes[0], kAXPressAction as String, runtime: ax)
             _ = await menu.close(chosen: true, timing: timing, runtime: ax)

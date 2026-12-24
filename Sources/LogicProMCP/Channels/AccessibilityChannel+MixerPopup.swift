@@ -200,7 +200,7 @@ extension AccessibilityChannel {
         }
 
         /// Presses one entry, a mode to choose it or a type to turn it over, and waits until it shows.
-        func press(_ key: String) async -> State? {
+        func press(_ key: String, restoring: Bool) async -> State? {
             guard let binding = binding(), let label = (MixerView.modes + MixerView.types).first(where: { $0.key == key })?.label else { return nil }
             let isMode = MixerView.modes.contains { $0.key == key }
             func took(_ now: State, _ old: State) -> Bool { isMode ? now.mode == key : now.types[key] != old.types[key] }
@@ -216,7 +216,8 @@ extension AccessibilityChannel {
             }
             guard let folded = foldedButton(binding),
                   let popup = await MixerPopup.open(folded.button, in: folded.hosts, timing: timing, runtime: ax) else { return nil }
-            guard let (old, items) = read(popup.menu), let item = items[key] else {
+            guard let (old, items) = read(popup.menu), let item = items[key],
+                  restoring || OperationTraceContext.admitMenuChoice() else {
                 _ = await popup.close(timing: timing, runtime: ax)
                 return nil
             }
@@ -226,13 +227,13 @@ extension AccessibilityChannel {
         }
 
         /// Puts the view into `target`; true when it reads so.
-        func reach(_ target: State) async -> Bool {
+        func reach(_ target: State, restoring: Bool = false) async -> Bool {
             guard var now = await state() else { return false }
             for _ in 0...MixerView.types.count {
                 guard now != target else { return true }
                 let key = now.mode != target.mode ? target.mode
                     : MixerView.types.map(\.key).first { now.types[$0] != target.types[$0] }
-                guard let key, let next = await press(key) else { return false }
+                guard let key, let next = await press(key, restoring: restoring) else { return false }
                 now = next
             }
             return now == target
@@ -301,7 +302,7 @@ extension AccessibilityChannel {
             let answer = SagaWire.jsonObject(result.message) as? [String: Any]
             let deletedBus: Int? = answer?["aux_removed"] as? Bool == true ? (answer?["bus"] as? Int) : nil
             let restored = await Task {
-                if !(await view.reach(before)) { _ = await view.reach(before) }
+                if !(await view.reach(before, restoring: true)) { _ = await view.reach(before, restoring: true) }
                 let selected = await whole.restoreSelection(deletedBus: deletedBus)
                 let verified = await view.state() == before
                 let visibility = shown.restore(runtime: runtime)

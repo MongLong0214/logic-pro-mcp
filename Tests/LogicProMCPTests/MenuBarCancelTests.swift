@@ -15,6 +15,8 @@ struct MenuBarCancelTests {
         let app: AXUIElement, view: AXUIElement, menu: AXUIElement, item: AXUIElement
         let session = MutableBox(false), opens = MutableBox(0), keys = MutableBox(0)
         var menuTakesCancel = true
+        var menuClock: LateMenuClock?
+        var cancelSleep = false
         /// Logic answers an error to the press on the title and opens the menu; or another window comes to the front.
         var titleAnswersError = false, windowGoesAway = false
         let keysIntoMenu = MutableBox(0)
@@ -37,10 +39,12 @@ struct MenuBarCancelTests {
             b.setChildren(bar, [view]); b.setChildren(view, [menu]); b.setChildren(menu, [item])
         }
 
-        func reveal() async -> AccessibilityChannel.MixerRevealResult {
+        func runtime() -> AXLogicProElements.Runtime {
             let ax = b.makeAXRuntime(appElement: app, setAttributeHandler: nil, performActionHandler: { [self] element, action in
                 if CFEqual(element, view), action == kAXPressAction as String {
                     opens.value += 1; session.value = true
+                    menuClock?.expire()
+                    if cancelSleep { withUnsafeCurrentTask { $0?.cancel() } }
                     b.setAttribute(menu, kAXSizeAttribute as String, axSize(313, 436))
                     b.setAttribute(view, kAXSelectedAttribute as String, true)
                     if windowGoesAway { b.setAttribute(app, kAXWindowsAttribute as String, [AXUIElement]()) }
@@ -57,7 +61,11 @@ struct MenuBarCancelTests {
                 }
                 return false
             })
-            let runtime = AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: ax, executeAppleScript: { _ in .error("unused") })
+            return AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: ax, executeAppleScript: { _ in .error("unused") })
+        }
+
+        func reveal() async -> AccessibilityChannel.MixerRevealResult {
+            let runtime = runtime()
             let actuators = AccessibilityChannel.MenuClickActuators(
                 activateLogic: { true }, postKeyEvent: { [self] _, _, _ in
                     keys.value += 1
@@ -66,6 +74,40 @@ struct MenuBarCancelTests {
                 }, raiseMixerWindow: { true })
             return await AccessibilityChannel.ensureMixerAreaVisibleForInventory(runtime: runtime, actuators: actuators).result
         }
+    }
+
+    @Test(arguments: ["mixer", "library", "project", "cancelled_sleep"])
+    func expiryClosesOnlyTheOpenedMenu(path: String) async {
+        let f = Fixture(.pressFails), clock = LateMenuClock()
+        f.cancelSleep = path == "cancelled_sleep"
+        if !f.cancelSleep { f.menuClock = clock }
+        let task = Task {
+            await OperationTraceContext.$current.withValue(clock.context) {
+                switch path {
+                case "mixer":
+                    _ = await f.reveal()
+                case "library":
+                    f.b.setAttribute(f.item, kAXTitleAttribute as String, "Show Library")
+                    await AccessibilityChannel.openLibraryPanelViaKeyCommand(runtime: f.runtime())
+                default:
+                    f.b.setAttribute(f.app, kAXWindowsAttribute as String, [AXUIElement]())
+                    f.b.setAttribute(f.view, kAXTitleAttribute as String, "File")
+                    f.b.setAttribute(f.item, kAXTitleAttribute as String, "New")
+                    let result = await AccessibilityChannel.createEmptyProjectFromQualifiedState(runtime: f.runtime())
+                    do {
+                        let held = sharedJSONObject(result.message)?["write_attempted"] as? Bool == false
+                        #expect(held)
+                    }
+                }
+            }
+        }
+        await task.value
+        do {
+            let held = f.opens.value == 1 && !f.session.value
+            #expect(held)
+        }
+        #expect(f.keys.value == 0)
+        #expect(f.b.allActionCalls.map { $0.elementID } == [f.b.elementID(f.view), f.b.elementID(f.menu)])
     }
 
     @Test(arguments: Fixture.Item.allCases)

@@ -117,6 +117,7 @@ private final class R2Fixture: @unchecked Sendable {
     let b = FakeAXRuntimeBuilder()
     private let lock = NSLock()
     private var nextID = 291_20_000
+    var menuClock: LateMenuClock?
     private var menuOpen = false
     private var pressLog: [Int] = []
     private var cancels = 0
@@ -413,6 +414,7 @@ private final class R2Fixture: @unchecked Sendable {
             pressLog.append(pressed)
             if pressed == id(outputButton) {
                 menuOpen = true
+                menuClock?.expire()
                 if let drift = options.sourceDriftWhilePopupOpen { driftSourceAtOpener(drift) }
                 if let input = options.auxInputWhilePopupOpen { reassignAuxInput(to: input) }
                 if options.stripAddedWhilePopupOpen { strips.append(make(role: kAXLayoutItemRole as String)) }
@@ -526,6 +528,20 @@ func outputAssignmentReadsSlotDescriptions(_ language: R2PopupLanguage) {
 }
 
 // MARK: - State A
+
+@Test func outputAssignmentStopsAtTheLegacyLeaf() async throws {
+    let fixture = R2Fixture(), clock = LateMenuClock()
+    fixture.menuClock = clock
+    let body = try await OperationTraceContext.$current.withValue(clock.context) {
+        try await runChannel(fixture, destination: .bus(1))
+    }
+    do {
+        let held = body["write_attempted"] as? Bool == false
+        #expect(held)
+    }
+    #expect(body["popup_menu_state"] as? String == "closed")
+    #expect(fixture.presses.count == 1 && fixture.cancelCount == 1)
+}
 
 /// Kills M03 (red-on-revert): removing the entry press. The slot then never changes and the
 /// after-read says so, State B. And M21: re-reading the slot element held from before the press,

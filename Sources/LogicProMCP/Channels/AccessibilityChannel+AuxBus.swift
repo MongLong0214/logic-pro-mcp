@@ -484,9 +484,12 @@ extension AccessibilityChannel {
             guard popup.isOpen(runtime: ax) else {
                 return await leave(.staleSnapshot, "The original slot menu is no longer open.")
             }
+            guard OperationTraceContext.admitMenuChoice() else {
+                return await leave(.operationTimeout, "Stopped before connecting the bus.")
+            }
+            _ = AXHelpers.performAction(item, kAXPressAction as String, runtime: ax)
             extras["write_attempted"] = true
             extras["menu_path"] = path
-            _ = AXHelpers.performAction(item, kAXPressAction as String, runtime: ax)
             extras["menu_closed"] = await popup.close(chosen: true, timing: timing, runtime: ax)
 
             // Two equal readings: Logic rebuilds the strips when it makes one.
@@ -728,6 +731,10 @@ extension AccessibilityChannel {
                                            isCurrent: { current() && drawing.held(in: whole, runtime: ax)
                                                && auxFace(of: aux, runtime: runtime) == live })) {
                         missed.append("output")
+                        extras["not_done"] = missed
+                        if !OperationTraceContext.admitMenuChoice() {
+                            return unsure(.readbackUnavailable, "The Aux was created. Its output was not verified.")
+                        }
                     }
                     guard await journal.owns(claim), refresh(output: output) else {
                         return unsure(.readbackMismatch, "The Mixer changed outside the approved output assignment.")
@@ -823,7 +830,7 @@ extension AccessibilityChannel {
               let popup = await MixerPopup.open(slot, in: [whole.mixer], timing: timing, runtime: runtime) else { return false }
         guard case .item(let item, _) = outputMenuChoice(for: output, in: popup.menu, runtime: runtime),
               let strips = whole.strips(runtime: runtime), strips.indices.contains(index),
-              CFEqual(strip, strips[index]), isCurrent() else {
+              CFEqual(strip, strips[index]), isCurrent(), OperationTraceContext.admitMenuChoice() else {
             _ = await popup.close(timing: timing, runtime: runtime)
             return false
         }

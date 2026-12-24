@@ -58,6 +58,7 @@ private final class FakeMixer: @unchecked Sendable {
     var replaceOnCancel = false
     var menuChromeDecoy = false
     var playOnMenuOpen = false
+    var deadlineAtMenu: (LateMenuClock, String)?
     private(set) var pressed: [String] = []
     private(set) var asked = false
     private var actions: [Int: (String) -> Void] = [:]
@@ -275,6 +276,7 @@ private final class FakeMixer: @unchecked Sendable {
         let echo = items.flatMap { $0.1 }.first { $0.components(separatedBy: " → ")[0] == label } ?? "Stereo Output"
         items.insert((echo, []), at: 0)
         openMenu(under: area, items, mark: hideCheck ? nil : echo) { self.route(index, send: send, to: $0) }
+        if index == 2, send == nil, let (clock, stage) = deadlineAtMenu, stage == "configure" { clock.expire() }
     }
 
     private func slotMenu(send: Bool) -> [(String, [String])] {
@@ -346,6 +348,10 @@ private final class FakeMixer: @unchecked Sendable {
             }
         }
         b.setChildren(host, old + [menu])
+        if let (clock, stage) = deadlineAtMenu {
+            if stage == "delete" && identifier == "delete:" { clock.expire() }
+            if ["connect", "disconnect"].contains(stage), CFEqual(host, area) { clock.expire() }
+        }
     }
 
     private func openEditor(_ plugin: String, on track: String) {
@@ -499,6 +505,61 @@ struct Issue967AuxBusTests {
         #expect(f.strips[0].sends.isEmpty)
         #expect(f.strips[1].sends.count == (changed ? 0 : 1))
         #expect(f.mode == "트랙")
+    }
+
+    @Test func deadlineAfterAuxCreationLeavesItsOriginalOutput() async throws {
+        let f = FakeMixer(), journal = SagaJournal(), clock = LateMenuClock()
+        f.strips[1].input = "버스 8"
+        f.deadlineAtMenu = (clock, "configure")
+        let result = try await OperationTraceContext.$current.withValue(clock.context) {
+            try await ensure(f, journal, ["output": "bus:8"])
+        }
+        #expect(result["outcome"] as? String == "configuration_partial")
+        #expect(result["created_aux"] != nil)
+        #expect(f.strips[2].output == "스테레오 출력")
+        #expect(f.openMenus == 0 && f.pressed.count == 1)
+    }
+
+    @Test(arguments: ["connect", "disconnect", "delete"])
+    func expiryWhileAuxMenuIsOpen(stage: String) async throws {
+        let f = FakeMixer(), journal = SagaJournal(), clock = LateMenuClock()
+        let args: [String: Value] = ["track": .string("0")]
+        let approved = try approve(await request(f, journal, args), args)
+        let made = stage == "connect" ? nil : try await request(f, journal, approved)
+        let before = f.pressed.count
+        f.select(1)
+        f.hidden = true
+        f.deadlineAtMenu = (clock, stage)
+        let result = try await OperationTraceContext.$current.withValue(clock.context) {
+            if let made { return try await remove(f, journal, made) }
+            return try await request(f, journal, approved)
+        }
+        #expect(f.pressed.count == before + (stage == "delete" ? 1 : 0))
+        #expect(f.hidden && f.selection == [1])
+        do {
+            let held = result["mixer_view_restored"] as? Bool == true
+            #expect(held)
+        }
+        #expect(AccessibilityChannel.MixerPopup.menus(in: [f.area, f.editButton], runtime: f.runtime.ax).isEmpty)
+        if stage == "delete" {
+            do {
+                let held = result["connection_removed"] as? Bool == true
+                #expect(held)
+            }
+            do {
+                let held = result["aux_removed"] as? Bool == false
+                #expect(held)
+            }
+        } else {
+            do {
+                let held = result["write_attempted"] as? Bool == false
+                #expect(held)
+            }
+            do {
+                let held = result["menu_closed"] as? Bool == true
+                #expect(held)
+            }
+        }
     }
 
     @Test func previewAndApprovalAreBoundToTheExactNamespace() async throws {
