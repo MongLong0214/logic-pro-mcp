@@ -78,6 +78,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Mixer and plug-ins
 
+- Adding the first send to a track is confirmed on every track. On tracks further down it worked and was still reported as unconfirmed.
 - Read and change a send’s Pre or Post mode and remove a send in all ten Logic languages. It worked only in English and Korean (#1697).
 - Breaking change — Track, master and send levels now use `level_db`, including in `logic://tracks` and `logic://mixer`. Use `"-6.0"` or `"-∞"`. The old 0–1 values are refused (#1988).
 - Faders and send knobs are checked against Logic’s display. For a level between steps you get both nearby choices. `set_send_level_verified` addresses the chosen send even when two sends have the same level (#1988).

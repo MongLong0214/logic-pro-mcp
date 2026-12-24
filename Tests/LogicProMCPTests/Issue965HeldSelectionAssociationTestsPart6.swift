@@ -1489,6 +1489,56 @@ extension Issue965HeldSelectionAssociationTests {
         }
     }
 
+    @Test("First Send aims the Mixer fallback at the redrawn source and still requires its exact header",
+          arguments: [false, true])
+    func freshSendChallengesRedrawnSource(wrongHeader: Bool) async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "mixer.set_send_output_verified"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let initial = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            let pairs = await initial.observe(referenceIsCurrent: { true }, stoppingWhen: { false }, allHeldHeaders: true)
+            let source = try #require(pairs.first { CFEqual($0.track.header, f.headers[3]) })
+            #expect(CFEqual(source.strip.strip, f.strips[2]))
+            let replacement = f.builder.element(1_965_899)
+            f.builder.setRole(replacement, kAXLayoutItemRole as String)
+            f.builder.setChildren(replacement, [])
+            let current = [f.strips[0], f.strips[1], replacement, f.strips[3]]
+            f.builder.setChildren(f.mixer, current)
+            f.fault = "no_op"
+            f.builder.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [current[1]])
+            f.mixerSelection = { candidate in
+                let i = f.strips.firstIndex { CFEqual($0, candidate) } ?? 2 // replacement
+                let landed = [1, 0, wrongHeader ? 2 : 3, 2][i]
+                for (row, header) in f.headers.enumerated() {
+                    f.builder.setAttribute(header, kAXSelectedAttribute as String, row == landed)
+                }
+                f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [candidate])
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, candidate)
+                return true
+            }
+            // No occupied control: only a proved renewal can reach that next refusal.
+            let result = await AXMixerStripBinding.$outputAssociation.withValue(source) {
+                await AccessibilityChannel.finishFreshSendCreation(original: source.strip,
+                    population: f.strips, peerSlots: Array(repeating: [], count: 4),
+                    extras: [:], runtime: f.logic(), timing: nil)
+            }
+            let writes = f.mixerSelectionWrites.map { item in current.firstIndex { CFEqual($0, item) } ?? -1 }
+            #expect(writes == (wrongHeader ? [2, 1] : [2, 0, 3, 1]))
+            guard case .success(let json) = result.result else { Issue.record("Expected State B"); return }
+            let body = try #require(sharedJSONObject(json))
+            #expect(body["state"] as? String == "B")
+            let effects = try #require(body["ui_effects"] as? [String: Any])
+            #expect(effects["restoration"] as? String == "restored")
+            #expect((effects["reason"] as? String) == (wrongHeader ? "association_selection_unverified" : nil))
+            if !wrongHeader { #expect((body["hint"] as? String)?.hasPrefix("Fresh occupied control") == true) }
+        }
+    }
+
     @Test("Original-header renewal actually challenges its retained native source before optional peers")
     func sourceRenewalPrioritizesItsActualNativeHeader() async throws {
         let f = try Fixture(withViewport: true, fourTracks: true)

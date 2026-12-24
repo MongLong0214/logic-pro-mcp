@@ -820,6 +820,7 @@ extension AccessibilityChannel {
         observingReadFocus: @Sendable (HeldSelectionAssociation) -> Void = { _ in },
         observingPeerHeaders: [AXTrackBinding.Binding]? = nil,
         observingPeerStrips: [AXMixerStripBinding.Binding]? = nil,
+        prioritizingMixerStrip: AXMixerStripBinding.Binding? = nil,
         recoveringRetiredFocusFrom focusBaseline: HeldSelectionAssociation.OriginalHeaderFocusBaseline? = nil
     ) async -> (source: OriginalHeaderSourceRenewal?, effects: SessionPopulationObservation.UIEffects) {
         if let focusBaseline {
@@ -839,6 +840,7 @@ extension AccessibilityChannel {
                 observingReadFocus: observingReadFocus,
                 observingPeerHeaders: observingPeerHeaders,
                 observingPeerStrips: observingPeerStrips,
+                prioritizingMixerStrip: prioritizingMixerStrip,
                 recoveringRetiredFocusFrom: nil)
             var effects = observed.effects
             effects.navigationPerformed = effects.navigationPerformed || prepared.effects.navigationPerformed
@@ -890,6 +892,7 @@ extension AccessibilityChannel {
                 && (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
         }, stoppingWhen: { (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil },
             allHeldHeaders: true, prioritizingHeader: originalPair.track,
+            prioritizingMixerStrip: prioritizingMixerStrip,
             observingPeerHeaders: observingPeerHeaders, observingPeerStrips: observingPeerStrips)
         // With strips added, frames necessarily moved: the caller compares the layout once it has verified
         // which strip is new (`hasSameScrollPosition(as:insertedAt:)`), and this recovery would try to undo it.

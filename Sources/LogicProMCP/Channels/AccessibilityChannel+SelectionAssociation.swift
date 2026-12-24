@@ -2516,7 +2516,8 @@ extension AccessibilityChannel {
             // Order only: there is still one write, and only the verified
             // header/selected-child transition below can make a pair.
             let claimed = mixerSelectionByHeader.filter { $0.key != index }.map(\.value)
-            strips.filter({ strip in !claimed.contains(where: { CFEqual($0, strip) }) }).forEach(appendUnique)
+            let unclaimed = strips.filter { strip in !claimed.contains(where: { CFEqual($0, strip) }) }
+            unclaimed.forEach(appendUnique)
             strips.forEach(appendUnique)
             guard let heldCandidate = candidates.first else { return false }
             var candidate: AXUIElement { renewed(heldCandidate) }
@@ -2598,6 +2599,11 @@ extension AccessibilityChannel {
                     if !effects.changed.contains("mixer_selection") { effects.changed.append("mixer_selection") }
                     guard retainMixerViewportAfterOwnedAction() else { return false }
                     let current = permitsRead() && !stop()
+                    if Log.minLevel == .debug {
+                        let written = strips.firstIndex { CFEqual($0, candidate) }
+                        let first = unclaimed.first.flatMap { item in strips.firstIndex { CFEqual($0, renewed(item)) } }
+                        Log.debug("association_mixer requested=\(index) first_unclaimed=\(first ?? -1) written=\(written ?? -1) landed=\(selectedIndex) ack=\(accepted) current=\(current)", subsystem: "ax")
+                    }
                     if selectedIndex == index, accepted, current {
                         mixerSelectionByHeader[index] = candidate
                         return true
@@ -3012,6 +3018,7 @@ extension AccessibilityChannel {
                      allHeldHeaders: Bool = false,
                      narrowChallengeHeaders: [AXTrackBinding.Binding] = [],
                      prioritizingHeader: AXTrackBinding.Binding? = nil,
+                     prioritizingMixerStrip: AXMixerStripBinding.Binding? = nil,
                      observingPeerHeaders: [AXTrackBinding.Binding]? = nil,
                      observingPeerStrips: [AXMixerStripBinding.Binding]? = nil,
                      challengePopulation: SessionPopulationObservation.FreshPopulation? = nil,
@@ -3188,10 +3195,18 @@ extension AccessibilityChannel {
                 // before that probe so the original inverse still owns the viewport.
                 if allHeldHeaders, railSelectionProvenNoEffect, !canExploreFromSelectedHeader() { break }
                 let precedingStrip = associationStrip
+                // Order the one fallback write for this header only. Keep the
+                // full peer walk and reciprocal proof even when the hint lands.
+                var candidates = requestedMixerCandidates
+                if challenge == preferredIndex, let hint = prioritizingMixerStrip,
+                   CFEqual(hint.window, window), CFEqual(hint.mixer, mixer),
+                   hint.document.utf8.elementsEqual(document.utf8) {
+                    candidates.insert(hint.strip, at: 0)
+                }
                 let advanced = await select(challenge, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop,
                     requiresNonStackHeader: !allHeldHeaders,
                     earlierStackStrip: earlierStack?.index == challenge ? earlierStack?.strip : nil,
-                    requestedMixerCandidates: requestedMixerCandidates)
+                    requestedMixerCandidates: candidates)
                 let challengeStrip = associationStrip
                 if allHeldHeaders {
                     guard advanced else { selectionsVerified = false; break }
@@ -3336,10 +3351,12 @@ extension AccessibilityChannel {
                     .contains(where: { railRole == $0 as String }),
                   case .read(let publicationHeaders) = AXLogicProElements.enumerateTrackHeaderRows(in: rail,
                     runtime: logic.ax) else {
+                Log.debug("association_publication refused=publication_rail", subsystem: "ax")
                 lost = true; effects.reason = "association_selection_unverified"; return []
             }
             retainedTrackBindings?.forEach { $0.exposure?.observeHeaders(publicationHeaders) }
             guard Self.same(headers, publicationHeaders), await referenceIsCurrent(), permitsRead(), !stop() else {
+                Log.debug("association_publication refused=publication_headers", subsystem: "ax")
                 effects.reason = "association_selection_unverified"; return []
             }
             // A narrow challenge corroborates the requested selection; it does
@@ -3357,6 +3374,7 @@ extension AccessibilityChannel {
                   let finalHeaders = readOriginalHeaderPopulation(for: first.track, observingPopulation: { _ in }),
                   Self.same(publicationHeaders, finalHeaders), permitsRead(),
                   await referenceIsCurrent(), !stop() else {
+                Log.debug("association_publication refused=final_headers", subsystem: "ax")
                 effects.reason = "association_selection_unverified"; return []
             }
             // Reference/stop callbacks and binding construction above can read
