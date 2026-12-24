@@ -432,7 +432,40 @@ final class MIDITrackExportPanel {
     private static let listingRoles: Set<String> = ["AXList", "AXOutline", "AXTable", "AXGrid", "AXCollection"]
     private var destinationGap = "browser_unavailable"
 
+    // The save panel's "where popup" names the current directory even when
+    // its listing is empty. This basename witness is specific to exportAll:
+    // the registered mkdtemp directory was just entered by its absolute path.
+    // An explicit different location vetoes a stale browser listing.
+    private func locationMatches(_ directory: URL, in panel: AXUIElement) throws -> Bool? {
+        guard let popup = try unique(identifier: "where popup", role: "AXPopUpButton", in: panel, optional: true)
+        else { return nil }
+        let name = try string("AXValue", of: popup)
+        if let name, !name.isEmpty, !name.utf8.elementsEqual(directory.lastPathComponent.utf8) { return false }
+
+        let read: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+            popup, kAXURLAttribute as String, runtime: runtime.ax)
+        switch read {
+        case .success(.some(let raw)):
+            let url = (raw as? URL) ?? (raw as? String).flatMap { URL(string: $0) }
+            guard let url, url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else { return false }
+            var relationship = FileManager.URLRelationship.other
+            do {
+                try FileManager.default.getRelationship(&relationship, ofDirectoryAt: url, toItemAt: directory)
+                return relationship == .same
+            } catch { return false }
+        case .failure(let error) where !error.isDefinitiveAbsence:
+            throw AttributeReadError(attribute: "AXURL", status: error.raw)
+        default:
+            return name?.isEmpty == false ? true : nil
+        }
+    }
+
     private func directorySelected(_ marker: URL, in panel: AXUIElement) throws -> Bool {
+        let destination = marker.deletingLastPathComponent()
+        if let matches = try locationMatches(destination, in: panel) {
+            destinationGap = "destination_location_conflict"
+            return matches && FileManager.default.fileExists(atPath: marker.path)
+        }
         let direct = try children(panel)
         destinationGap = "browser_unavailable"
         var browsers: [AXUIElement] = []
@@ -489,7 +522,6 @@ final class MIDITrackExportPanel {
         // Ask the filesystem about the actual selected directories, including
         // AppKit's file-reference URLs. Every selected column must remain an
         // ancestor or the destination itself; a deeper selection refuses.
-        let destination = marker.deletingLastPathComponent()
         var sawDestination = false
         destinationGap = "selected_directory_conflict"
         for selected in selectedDirectories {

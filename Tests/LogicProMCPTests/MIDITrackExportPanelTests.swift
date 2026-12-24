@@ -14,7 +14,7 @@ private struct MIDIExportPanelFixture {
 
     init(destination: URL, fault: String = "") {
         let b = builder
-        let splitLayout = ["split", "marker", "icons", "outline"].contains(fault)
+        let splitLayout = fault.hasPrefix("where_") || ["split", "marker", "icons", "outline"].contains(fault)
         app = b.element(0); window = b.element(1); panel = b.element(8)
         let app = app, window = window, panel = panel
         let bar = b.element(2), file = b.element(3), menu = b.element(4)
@@ -84,6 +84,22 @@ private struct MIDIExportPanelFixture {
                 b.setRole(folder, "AXCell")
             }
         }
+        if fault.hasPrefix("where_") {
+            let popup = b.element(38), directory = destination.deletingLastPathComponent()
+            b.setRole(popup, "AXPopUpButton")
+            b.setAttribute(popup, "AXIdentifier", "where popup")
+            b.setAttribute(popup, "AXValue", directory.lastPathComponent + (fault == "where_prefix" ? "-other" : ""))
+            if fault == "where_url" {
+                b.removeAttribute(popup, "AXValue")
+                b.setAttribute(popup, "AXURL", directory as NSURL)
+            }
+            if fault == "where_conflict" {
+                b.setAttribute(popup, "AXURL", directory.deletingLastPathComponent() as NSURL)
+            }
+            if fault == "where_fallback" { b.removeAttribute(popup, "AXValue") }
+            else { b.setChildren(list, []) }
+            b.setChildren(b.element(37), [name, save, cancel, popup, browser])
+        }
         b.setAttribute(name, kAXValueAttribute as String, "initial.mid")
         b.setAttribute(path, kAXValueAttribute as String, "")
         runtime = b.makeLogicRuntime(appElement: app, attributeValueHandler: { element, attribute in
@@ -103,6 +119,9 @@ private struct MIDIExportPanelFixture {
             }
             if fault == "late_panel_replaced", CFEqual(element, save), attribute == kAXEnabledAttribute as String {
                 b.setAttribute(app, kAXWindowsAttribute as String, [window, b.element(25)])
+            }
+            if fault == "where_drift", CFEqual(element, save), attribute == "AXEnabled" {
+                b.setAttribute(b.element(38), "AXValue", "another folder")
             }
             if fault == "late_folder", CFEqual(element, save), attribute == kAXEnabledAttribute as String {
                 b.setAttribute(app, "late_destination_changed", true)
@@ -218,7 +237,7 @@ private struct MIDIExportPanelFixture {
     #expect(f.builder.attributeValue(f.app, "returns") as? Int == 1)
 }
 
-@MainActor @Test(arguments: ["", "split", "marker", "cold", "icons", "outline"]) func midiExportPanelUsesFolderThenBasenameAndSavesOnlyOnce(layout: String) async throws {
+@MainActor @Test(arguments: ["", "split", "marker", "cold", "icons", "outline", "where_name", "where_url", "where_fallback"]) func midiExportPanelUsesFolderThenBasenameAndSavesOnlyOnce(layout: String) async throws {
     let temporary = try ExportTemporaryFiles.temporaryExportFile()
     defer { ExportTemporaryFiles.cleanupTemporaryExportFile(temporary) }
     let f = MIDIExportPanelFixture(destination: temporary.fileURL, fault: layout)
@@ -234,7 +253,7 @@ private struct MIDIExportPanelFixture {
     #expect(f.pressed == [7, 10])
 }
 
-@MainActor @Test(arguments: ["lost_field", "preexisting", "wrong_folder", "changed_document", "replaced_panel", "keyboard_refused", "unreadable_identifier", "unreadable_role", "persistent_retiring_go", "deeper_selected", "other_focused_window", "replaced_go", "late_panel_replaced", "late_folder", "late_name"])
+@MainActor @Test(arguments: ["lost_field", "preexisting", "wrong_folder", "changed_document", "replaced_panel", "keyboard_refused", "unreadable_identifier", "unreadable_role", "persistent_retiring_go", "deeper_selected", "other_focused_window", "replaced_go", "late_panel_replaced", "late_folder", "late_name", "where_prefix", "where_conflict", "where_drift"])
 func midiExportPanelRefusesWrongOwnershipAndDestination(fault: String) async throws {
     let temporary = try ExportTemporaryFiles.temporaryExportFile()
     defer { ExportTemporaryFiles.cleanupTemporaryExportFile(temporary) }
