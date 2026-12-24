@@ -396,7 +396,7 @@ enum ControlSelection {
 
         /// Both views already showed the target alone before the write. This passive second look opens no menu and
         /// no plug-in window, so a send mode is compared by its other facts and a side chain not at all.
-        func audit(_ checks: [Int], reading: ((Int) -> String?)?) -> [String?] {
+        func audit(_ checks: [Int], reading: (@Sendable (Int) -> String?)?) -> [String?] {
             checks.map(reading ?? value)
         }
 
@@ -491,7 +491,7 @@ enum ControlSelection {
 
     static func protect(
         _ field: Field, params: [String: String], runtime: AXLogicProElements.Runtime,
-        binding: AXMixerStripBinding.Binding? = nil, reading: ((Int) -> String?)? = nil, surface: Bool = false,
+        binding: AXMixerStripBinding.Binding? = nil, reading: (@Sendable (Int) -> String?)? = nil, surface: Bool = false,
         operation: String? = nil,
         isolation: isolated (any Actor)? = #isolation, write: () async -> ChannelResult
     ) async -> ChannelResult {
@@ -615,7 +615,7 @@ enum ControlSelection {
 
     private static func checked(
         _ field: Field, params: [String: String], ordinal: Int?, runtime: AXLogicProElements.Runtime, held: AXMixerStripBinding.Binding?,
-        reading: ((Int) -> String?)?, surface: Bool, rail: Snapshot.Rail?, mixer: Mixer?,
+        reading: (@Sendable (Int) -> String?)?, surface: Bool, rail: Snapshot.Rail?, mixer: Mixer?,
         isolation: isolated (any Actor)?, write: () async -> ChannelResult
     ) async -> ChannelResult {
         let target: Int?
