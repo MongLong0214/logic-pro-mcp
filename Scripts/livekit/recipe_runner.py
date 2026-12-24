@@ -1924,7 +1924,8 @@ RunLoop.main.run()
             self.restore_selection(prior)
             if self.whole() != prior:
                 return wrong, ["refusal selection not restored"], before, after
-        if "clean" in r and not self.edit_undo(r["clean"], clean, limit=9 if r.get("state") == "event_sequence" else 8 if r.get("state") == "sequence" else 4):
+        # Four renames before the sort can leave a fifth, unseen step in Logic's Undo list.
+        if "clean" in r and not self.edit_undo(r["clean"], clean, limit=9 if r.get("state") == "event_sequence" else 8 if r.get("state") == "sequence" or r["op"] == "tracks.sort_verified" else 4):
             lost.append("preparation not undone")
         end_view = self.whole()
         # Setup itself can select a different track or region. Compare selection around
