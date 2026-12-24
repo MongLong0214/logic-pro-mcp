@@ -19,6 +19,23 @@ private actor MIDIExportCallRecorder {
 // trace suite rather than racing tests that clear or count that store.
 extension OperationTraceTests {
 @Suite struct MIDITrackCommandsTests {
+@Test func midiVerifiedArtifactDoesNotCertifyAnOpenPanel() async throws {
+    let result = await MIDIDispatcher.handle(command: "read_track_notes",
+        params: ["project_ref": .string(midiCommandProject), "target_ref": .string(midiCommandTrack)],
+        router: ChannelRouter(), cache: StateCache(), trackFileExport: { _, _, _, _ in
+            await MainActor.run { MIDIExportContext.ui?.panel = "still_open" }
+            return .init(document: try SMFReader.parseDocument(midiCommandSMF))
+        })
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    #expect(body["state"] as? String == "A")
+    let effects = try #require(body["ui_effects"] as? [String: Any])
+    #expect(effects["export_panel"] as? String == "still_open")
+    do {
+        let held = effects["restoration"] as? Bool == false
+        #expect(held)
+    }
+}
+
 @Test(arguments: ["export_track_midi", "read_track_notes"])
 func midiTrackCommandsWireExactReferencesAndReturnFileTimelineFacts(command: String) async throws {
     let recorder = MIDIExportCallRecorder()
@@ -27,6 +44,7 @@ func midiTrackCommandsWireExactReferencesAndReturnFileTimelineFacts(command: Str
     let result = await MIDIDispatcher.handle(command: command, params: params, router: ChannelRouter(), cache: StateCache(),
         trackFileExport: { project, track, path, allowRename in
             await recorder.record(project, track, path, allowRename)
+            await MainActor.run { MIDIExportContext.ui?.panel = "closed" }
             return .init(document: try SMFReader.parseDocument(midiCommandSMF))
         })
     let failed = try #require(result.isError)

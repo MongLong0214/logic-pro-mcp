@@ -46,6 +46,11 @@ extension MIDIDispatcher {
                 try await export(project, track, path, allowTemporaryRename)
             }
             let document = exported.document
+            let panel = await ui.panel ?? "unconfirmed"
+            var effects: [String: Any] = [
+                "restoration": panel == "closed", "export_panel": panel,
+                "selection_cycle": "not_changed_by_provider", "last_export_folder": "not_restored",
+            ]
             var payload: [String: Any] = [
                 "success": true, "state": "A", "operation": "midi.\(command)",
                 "verified": true, "project_ref": project, "target_ref": track,
@@ -60,7 +65,6 @@ extension MIDIDispatcher {
                     "end_tick": $0.endTick, "duration_ticks": $0.durationTicks] },
                 "tempo_changes": document.tempoChanges.map { ["tick": $0.tick, "microseconds_per_quarter": $0.microsecondsPerQuarter] },
                 "time_signatures": document.timeSignatures.map { ["tick": $0.tick, "numerator": $0.signature.numerator, "denominator": $0.signature.denominator] },
-                "ui_effects": ["restoration": true, "export_panel": "closed", "selection_cycle": "not_changed_by_provider", "last_export_folder": "not_restored"],
             ]
             if let rename = exported.temporaryRename {
                 payload["temporary_track_rename"] = [
@@ -68,11 +72,9 @@ extension MIDIDispatcher {
                     "temporary_name": rename.temporaryName,
                     "restoration": rename.restoration,
                 ]
-                payload["ui_effects"] = [
-                    "restoration": true, "export_panel": "closed", "selection_cycle": "not_changed_by_provider",
-                    "last_export_folder": "not_restored", "temporary_track_name": rename.restoration,
-                ]
+                effects["temporary_track_name"] = rename.restoration
             }
+            payload["ui_effects"] = effects
             if let path { payload["path"] = path }
             result = midiFilePayload(payload)
         } catch {
@@ -142,7 +144,8 @@ extension MIDIDispatcher {
             }
             if let panel = await ui.panel {
                 uiEffects["export_panel"] = panel
-                uiEffects["restoration"] = uiEffects["temporary_track_name"] as? String != "unconfirmed"
+                uiEffects["restoration"] = (panel == "closed" || panel == "not_opened")
+                    && uiEffects["temporary_track_name"] as? String != "unconfirmed"
                 if panel == "closed" { uiEffects["last_export_folder"] = "not_restored" }
             }
             let terminalHint: String

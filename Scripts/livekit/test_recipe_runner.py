@@ -461,6 +461,15 @@ class Recipes(unittest.TestCase):
             path.write_bytes(data)
             self.assertEqual(R.smf(path), [[0.0, 60, 100, 1.0], [1.0, 64, 80, 0.5]])
 
+    def test_reply_pitches_uses_length_not_controller_number_or_localized_status(self):
+        rows = [{"Num": {"slider_value": 110}, "Length/Info": {}, "Status": {"value_description": "컨트롤"}},
+                *[{"Num": {"slider_value": pitch}, "Length/Info": {"group_slider_values": [0, 0, 3, 48]}}
+                  for pitch in (64, 60)]]
+        after = [[0, 60, 100, 1], [1, 64, 90, 1]]
+        self.assertEqual(R.unmet({"reply_pitches": True}, None, after, {"raw_rows": rows}), [])
+        rows[1]["Length/Info"] = {}
+        self.assertEqual(R.unmet({"reply_pitches": True}, None, after, {"raw_rows": rows}), ["reply_pitches"])
+
     def test_an_answer_that_says_something_else_than_the_reading_is_no_proof(self):
         bus = {"kind": "bus", "number": 5}
         self.assertEqual(R.unmet({"agrees": "current"}, None, bus, {"current": {**bus, "name": "Bus 5"}}), [])

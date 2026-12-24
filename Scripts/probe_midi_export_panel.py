@@ -1,5 +1,4 @@
 """Compare cold and warm MIDI Save panels on a fresh Logic launch. Never press Save."""
-import ctypes
 import json
 import os
 from pathlib import Path
@@ -31,31 +30,23 @@ def wait(read, what, seconds=12):
         time.sleep(0.1)
 
 
-def hid_return(check):
-    # System Python need not have Quartz. As in the product, use the HID stream
-    # only after verifying the foreground GoToWindow, its field and the path.
-    cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-    cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
-    ptr = ctypes.c_void_p
-    cg.CGEventCreateKeyboardEvent.argtypes = [ptr, ctypes.c_uint16, ctypes.c_bool]
-    cg.CGEventCreateKeyboardEvent.restype = ptr
-    cg.CGEventSetFlags.argtypes = [ptr, ctypes.c_uint64]
-    cg.CGEventSetFlags.restype = None
-    cg.CGEventPost.argtypes = [ctypes.c_uint32, ptr]
-    cg.CGEventPost.restype = None
-    cf.CFRelease.argtypes = [ptr]
-    cf.CFRelease.restype = None
-    events = [cg.CGEventCreateKeyboardEvent(None, 36, down) for down in (True, False)]
-    try:
-        if not all(events) or not check():
-            raise RuntimeError("Withholding Return")
-        for event in events:
-            cg.CGEventSetFlags(event, 0)
-            cg.CGEventPost(0, event)
-    finally:
-        for event in events:
-            if event:
-                cf.CFRelease(event)
+def sheet_key(code, check):
+    # Use the same guarded PyObjC boundary as logic_live_ax, including
+    # the live harness's lock and system-dialog checks on each post.
+    import objc
+    from Foundation import NSBundle
+    cg = {}
+    objc.loadBundleFunctions(NSBundle.bundleWithPath_("/System/Library/Frameworks/CoreGraphics.framework"), cg, [
+        ("CGEventCreateKeyboardEvent", b"@@SZ"),
+        ("CGEventSetFlags", b"v@Q"),
+        ("CGEventPost", b"vI@"),
+    ])
+    events = [cg["CGEventCreateKeyboardEvent"](None, code, down) for down in (True, False)]
+    if code not in (36, 53) or not all(events) or not check():
+        raise RuntimeError("Withholding sheet key")
+    for event in events:
+        cg["CGEventSetFlags"](event, 0)
+        cg["CGEventPost"](0, event)
 
 
 def snapshot(ax, panel, start, target):
@@ -202,7 +193,7 @@ def run(project):
                         and get(app, "AXFocusedUIElement") == path
                         and get(path, "AXValue") == wanted)
             wait(ready, "owned path and focus")
-            hid_return(ready)
+            sheet_key(36, ready)
             start = time.monotonic()
             wait(lambda: sheet(panel) is None, "Go sheet to close")
             print("sheet closed after", round(time.monotonic() - start, 3))
@@ -213,8 +204,16 @@ def run(project):
                 snapshot(ax, panel, start, target)
         finally:
             if owned(panel) and go is not None and sheet(panel) == go:
-                close = only([e for e, _ in ax.walk(go, 6) if get(e, "AXIdentifier") == "CloseButton"], "Go close")
-                ax.perform(close, "AXPress")
+                def go_focused():
+                    return (owned(panel) and sheet(panel) == go
+                            and get(app, "AXFocusedWindow") in (panel, go)
+                            and field(go) is not None and get(app, "AXFocusedUIElement") == field(go))
+                if go_focused():
+                    sheet_key(53, go_focused)
+                else:
+                    close = only([e for e, _ in ax.walk(go, 6)
+                                  if get(e, "AXIdentifier") == "CloseButton"], "Go close")
+                    ax.perform(close, "AXPress")
                 wait(lambda: sheet(panel) is None, "Go cancel")
             if not owned(panel) or sheet(panel) is not None:
                 raise RuntimeError("Cannot confirm panel for Cancel")
