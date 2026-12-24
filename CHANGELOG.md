@@ -110,6 +110,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Markers, transport and views
 
+- Create, rename, delete, list and go to markers in German, Spanish, Italian and Portuguese. The Marker List window was not recognised there (#1697).
 - `capture_markers` works with the List Editors open. It can bring Logic forward to read the list. `rename_marker` works when the List Editors or Browser have focus.
 - Long Marker Lists scroll back to their original position after a read. The list can be read even with Marker Text open.
 - On Logic 13, `create_marker` and `rename_marker` can write names while preserving marker notes. Stop playback and close Marker Text before naming. If naming moves the playhead, the reply says whether it returned.

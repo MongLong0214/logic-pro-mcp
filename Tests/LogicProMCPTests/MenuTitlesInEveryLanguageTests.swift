@@ -2,8 +2,9 @@ import Testing
 @testable import LogicProMCP
 
 /// Whole menu titles a write depends on, as Logic 13.0 (7801) ships them. Until 2026-12-25 the Send
-/// menu was known in English and Korean only, and Beats was missing in ja, de and zh-CN.
-@Suite("Send and display-mode menu titles in all ten languages")
+/// menu was known in English and Korean only, Beats was missing in ja, de and zh-CN, and the Marker List
+/// window in de, es, it and pt.
+@Suite("Menu and window titles in all ten languages")
 struct MenuTitlesInEveryLanguageTests {
     typealias Channel = AccessibilityChannel
 
@@ -26,6 +27,12 @@ struct MenuTitlesInEveryLanguageTests {
         #expect(Channel.SendMode.isIndependentPanTitle(row.4), "\(row.0)")
         #expect(Channel.isSendRemovalTitle(row.5), "\(row.0)")
         #expect(Channel.SendMode.fromMenuTitle(row.5) == nil, "\(row.0)")
+    }
+
+    @Test(arguments: ["Marker List", "마커 목록", "マーカーリスト", "Marker-Liste", "Lista de marcadores", "Lista marcadores",
+                      "Liste des marqueurs", "Elenco marcatori", "Lista de Marcadores", "标记列表", "標記列表"])
+    func markerListWindow(_ title: String) {
+        #expect(AXLocalePolicy.markerListWindowSuffixes.contains { "Song.logicx - \(title)".hasSuffix($0) })
     }
 
     @Test(arguments: [

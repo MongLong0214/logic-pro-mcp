@@ -2748,48 +2748,28 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrTabBtnLabel%7C%7C%7CMarker#value"
     )
 
-    /// Title-suffix patterns for the Logic Marker List window across the
-    /// localisations Apple ships. Relocated from AXLogicProElements (round-1 #7)
-    /// so the localized token tables live in one audited place. The window title
-    /// is `"<project name> - <localized 'Marker List'>"`, so the caller matches
-    /// by `hasSuffix` (a diacritic-sensitive, case-sensitive scalar comparison —
-    /// NOT a LabelSet match mode). Extending this array is the safe path when a
-    /// new locale surfaces.
-    static let markerListWindowSuffixes: [String] = [
-        "- 마커 목록",          // Korean
-        "- Marker List",         // English
-        "- マーカーリスト",      // Japanese
-        "- マーカー一覧",        // Japanese (alt — older Logic)
-        "- Liste des marqueurs", // French
-        "- Markerliste",         // German
-        "- Lista de marcadores", // Spanish
-        "- Elenco marker",       // Italian
-        "- 标记列表",            // Chinese (Simplified)
-        "- 標記列表",            // Chinese (Traditional)
-        "- Список меток",        // Russian
-        "- Lista de marcadores", // Portuguese (PT/BR same form)
-        "- Lijst met markers"    // Dutch
-    ]
+    /// The Marker List window is titled `<project> - <Marker List>`, matched by `hasSuffix`, so case and
+    /// accents count. The list was typed by hand until 2026-12-25 and wrong in German (Markerliste for
+    /// Marker-Liste), Italian, Spanish and Portuguese: markers failed there. Spanish has two rows.
+    static let markerListWindowTitle = LabelSet(
+        canonical: "Marker List",
+        variants: ["마커 목록", "マーカーリスト", "Marker-Liste", "Lista de marcadores", "Lista marcadores", "Liste des marqueurs",
+                   "Elenco marcatori", "Lista de Marcadores", "标记列表", "標記列表"],
+        rationale: "The part of the Marker List window's title after the project name; read-only window identification.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrTabBtnLabel%7C%7C%7CMarker%20List#value",
+        alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Marker%20List#value"]
+    )
+    static let markerListWindowSuffixes = markerListWindowTitle.labels.map { "- " + $0 }
 
-    /// Localized placeholder AXDescription that Logic's Marker List `AXCell`s
-    /// carry by default (the localized word for "cell"). Relocated from
-    /// AXLogicProElements (round-1 #7). The caller skips these via `Set.contains`
-    /// (a diacritic-sensitive, case-sensitive exact match — NOT a LabelSet match
-    /// mode) when extracting meaningful cell content.
-    static let markerCellPlaceholders: Set<String> = [
-        "셀",       // Korean
-        "Cell",     // English
-        "セル",     // Japanese
-        "Cellule",  // French
-        "Zelle",    // German
-        "Celda",    // Spanish (also "Célula" in some locales)
-        "Cella",    // Italian
-        "单元格",   // Chinese (Simplified)
-        "儲存格",   // Chinese (Traditional)
-        "Ячейка",   // Russian
-        "Célula",   // Portuguese
-        "Cel"       // Dutch
-    ]
+    /// The description Logic's Marker List cells carry when they have none of their own (the word
+    /// for "cell"); skipped by an exact comparison when a cell's content is read.
+    static let markerCellPlaceholder = LabelSet(
+        canonical: "Cell",
+        variants: ["셀", "セル", "Zelle", "Celda", "Cellule", "Cella", "Célula", "单元格", "輸入格", "儲存格"],
+        rationale: "Placeholder description of a Marker List cell, skipped when its content is read. The last one is macOS's own word in Traditional Chinese, kept as a tolerance.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Cell#value"
+    )
+    static let markerCellPlaceholders = Set(markerCellPlaceholder.labels)
 
     /// View > Browser, the panel that holds the patches since Logic 13.
     static let browserMenuItem = LabelSet(
@@ -4586,6 +4566,8 @@ enum AXLocalePolicy {
         sendLevelKnobHelpKeyword,
         stereoOutputLabel,
         noOutputLabel,
+        markerListWindowTitle,
+        markerCellPlaceholder,
         noSendMenuItem,
         postPanMenuItem,
         preFaderMenuItem,
