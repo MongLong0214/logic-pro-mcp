@@ -107,7 +107,7 @@ private struct MIDIExportPanelFixture {
         b.setAttribute(path, kAXValueAttribute as String, "")
         runtime = b.makeLogicRuntime(appElement: app, attributeValueHandler: { element, attribute in
             if fault == "where_delayed", CFEqual(element, b.element(38)), attribute == "AXValue",
-               b.attributeValue(app, "folder_ready") == nil { return "previous" }
+               b.attributeValue(app, "folder_ready") == nil { return "previous" as NSString }
             if fault == "cold", CFEqual(element, folder), attribute == "AXURL",
                b.attributeValue(app, "folder_ready") == nil {
                 b.setAttribute(app, "folder_ready", true)
