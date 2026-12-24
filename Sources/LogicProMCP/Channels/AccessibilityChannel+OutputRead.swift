@@ -2015,7 +2015,7 @@ extension AccessibilityChannel {
             }
             extras["popup_menu_state"] = checkedOutputPopupMenus(in: physical.mixer, runtime: runtime.ax)?.isEmpty == true
                 && runtime.onScreenWindowList().map { LogicOnScreenWindows.popupMenuCount($0, logicPID: pid) == 0 } == true ? "closed" : "not_restored"
-            return refuse(.operationTimeout, "Stopped before selecting the send item.")
+            return refuse(OperationTraceContext.menuChoiceError, "Stopped before selecting the send item.")
         }
         func cancelledReading(priorCancelSucceeded: Bool = false) async -> CheckedOutputReading {
             if let stopped = stopSendIfExpired() { return stopped }

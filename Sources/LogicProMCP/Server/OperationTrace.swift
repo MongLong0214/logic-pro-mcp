@@ -154,6 +154,11 @@ final class OperationTraceContext: @unchecked Sendable {
     let allowRouteAfterDeadlineEffect: (@Sendable () -> Bool)?
     private let menuChoiceAdmission: (@Sendable (ContinuousClock.Instant?) -> Bool)?
 
+    /// Why a forward choice was refused: a lost gate is not a timeout.
+    static var menuChoiceError: HonestContract.FailureError {
+        current.map { $0.ownsGate() } == false ? .staleSnapshot : .operationTimeout
+    }
+
     /// Only forward choices use this. Dismissal, restoration and readback stay available.
     static func admitMenuChoice() -> Bool {
         guard let context = current else { return !Task.isCancelled }

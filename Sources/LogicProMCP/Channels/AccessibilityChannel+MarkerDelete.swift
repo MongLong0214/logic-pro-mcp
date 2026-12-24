@@ -196,7 +196,7 @@ extension AccessibilityChannel {
                 let restored: [AXUIElement]? = AXHelpers.getAttribute(inventory.table, "AXSelectedRows", runtime: runtime.ax)
                 extras["selection_restored"] = restored?.elementsEqual(rows, by: { CFEqual($0, $1) }) == true
             }
-            return .error(HonestContract.encodeStateC(error: .operationTimeout,
+            return .error(HonestContract.encodeStateC(error: OperationTraceContext.menuChoiceError,
                 hint: "Stopped before picking Delete. No marker was deleted.", extras: extras))
         case .pickIssued(let menuCloseWasNotObserved):
             // `AXPick` status codes are not evidence of whether the menu action took effect. Once

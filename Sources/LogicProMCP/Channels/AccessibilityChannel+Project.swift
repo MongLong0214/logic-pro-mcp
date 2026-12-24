@@ -342,7 +342,7 @@ extension AccessibilityChannel {
         guard !Task.isCancelled, OperationTraceContext.admitMenuChoice() else {
             var facts: [String: Any] = ["operation": "project.new", "write_attempted": false]
             if !alreadyOpen { facts["menu_closed"] = await closeMenu(of: fileItem, runtime: runtime) }
-            return .error(HonestContract.encodeStateC(error: .operationTimeout,
+            return .error(HonestContract.encodeStateC(error: OperationTraceContext.menuChoiceError,
                 hint: "Stopped before picking New.", extras: facts))
         }
         _ = AXHelpers.performAction(newItem, kAXPickAction as String, runtime: runtime.ax)
@@ -642,7 +642,7 @@ extension AccessibilityChannel {
                     facts["chooser_closed"] = !windows.contains { CFEqual($0, held) }
                 }
             }
-            return .error(HonestContract.encodeStateC(error: .operationTimeout,
+            return .error(HonestContract.encodeStateC(error: OperationTraceContext.menuChoiceError,
                 hint: "Stopped before choosing the Empty Project template.", extras: facts))
         }
         // The answer is not consulted, as for File > New: the project window decides (#1991).

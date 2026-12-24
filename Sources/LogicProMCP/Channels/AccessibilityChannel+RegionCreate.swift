@@ -244,7 +244,7 @@ extension AccessibilityChannel {
             }
             extras["menu_closed"] = !menuIsOpen
             restoreSelection()
-            return await finish { _ in refused(.operationTimeout, "Stopped before Create MIDI Region.") }
+            return await finish { _ in refused(OperationTraceContext.menuChoiceError, "Stopped before Create MIDI Region.") }
         }
         _ = AXHelpers.performAction(item, kAXPressAction, runtime: ax)
         extras["write_attempted"] = true

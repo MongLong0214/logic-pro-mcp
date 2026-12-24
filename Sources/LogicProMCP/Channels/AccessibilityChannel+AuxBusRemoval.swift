@@ -166,7 +166,7 @@ extension AccessibilityChannel {
             }
             guard OperationTraceContext.admitMenuChoice() else {
                 extras["menu_closed"] = await popup.close(timing: timing, runtime: ax)
-                return refuse(.operationTimeout, "Stopped before disconnecting the bus.")
+                return refuse(OperationTraceContext.menuChoiceError, "Stopped before disconnecting the bus.")
             }
             _ = AXHelpers.performAction(item, kAXPressAction as String, runtime: ax)
             extras["write_attempted"] = true

@@ -520,7 +520,7 @@ extension AccessibilityChannel {
         if physical == nil, !OperationTraceContext.admitMenuChoice() {
             let menu = MixerPopup(menu: root, hosts: [mixer])
             let closed = await menu.close(timing: .live, runtime: runtime.ax)
-            return refusal(.operationTimeout, "Stopped before selecting the output.",
+            return refusal(OperationTraceContext.menuChoiceError, "Stopped before selecting the output.",
                            ["popup_menu_state": closed ? "closed" : "not_restored"])
         }
         _ = AXHelpers.performAction(item, kAXPressAction, runtime: runtime.ax)

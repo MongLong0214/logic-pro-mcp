@@ -485,7 +485,7 @@ extension AccessibilityChannel {
                 return await leave(.staleSnapshot, "The original slot menu is no longer open.")
             }
             guard OperationTraceContext.admitMenuChoice() else {
-                return await leave(.operationTimeout, "Stopped before connecting the bus.")
+                return await leave(OperationTraceContext.menuChoiceError, "Stopped before connecting the bus.")
             }
             _ = AXHelpers.performAction(item, kAXPressAction as String, runtime: ax)
             extras["write_attempted"] = true

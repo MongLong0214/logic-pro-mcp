@@ -144,7 +144,7 @@ extension AccessibilityChannel {
         // menu itself is looked for, and anything left open is cleaned up on refusal.
         let menuActionReported = openMenu(menuButton, runtime.ax)
         guard let picked = await pressNoPlugin(AXLogicProElements.appRoot(runtime: runtime) ?? mixer, runtime.ax) else {
-            return refuse(.operationTimeout, "Stopped before picking No Plug-in.")
+            return refuse(OperationTraceContext.menuChoiceError, "Stopped before picking No Plug-in.")
         }
         guard picked else {
             let cleanup = livePluginPopupMenuCleaner(runtime)
