@@ -197,7 +197,8 @@ actor SagaJournal {
 
     func auxPreview(for claim: Claim) -> AuxBus.ReferencePreview? {
         guard owns(claim), let i = auxPreviews.firstIndex(where: { $0.key == claim.idempotencyKey }) else { return nil }
-        return auxPreviews.remove(at: i).proof
+        // A refused selection gate leaves the approved preview available.
+        return auxPreviews[i].proof
     }
 
     func owns(_ claim: Claim) -> Bool {
@@ -514,6 +515,7 @@ actor SagaJournal {
     /// occupancy is unchanged (one entry out, one body in), so terminating a
     /// saga never triggers eviction — only admitting a NEW key does.
     private func finalize(_ key: String, record: TerminalRecord, sequence: UInt64) {
+        auxPreviews.removeAll { $0.key == key }
         entries.removeValue(forKey: key)
         idempotencySet[key]?.terminal = record.kind
         outcomeBodies[key] = TerminalBody(record: record, sequence: sequence)

@@ -87,6 +87,7 @@ private final class FakeMixer: @unchecked Sendable {
             b.setRole(element, role)
             if let description { b.setAttribute(element, kAXDescriptionAttribute as String, description) }
         }
+        b.setAttributeSettable(area, kAXSelectedChildrenAttribute as String, true)
         put(area, kAXLayoutAreaRole as String, "믹서"); put(rail, kAXGroupRole as String, "트랙 헤더")
         put(editButton, kAXMenuButtonRole as String); b.setAttribute(editButton, kAXTitleAttribute as String, "편집")
         actions[b.elementID(editButton)] = { [unowned self] _ in
@@ -157,7 +158,38 @@ private final class FakeMixer: @unchecked Sendable {
         return element
     }
     private func on(_ element: AXUIElement, _ act: @escaping (String) -> Void) { actions[b.elementID(element)] = act }
-    private func drawTracks() { b.setChildren(rail, tracks.map { make(kAXLayoutItemRole as String, "1개의 ‘\($0)’ 트랙") }) }
+    private func drawTracks() {
+        b.setChildren(rail, tracks.map { make(kAXLayoutItemRole as String, "1개의 ‘\($0)’ 트랙") })
+        setRail([])
+    }
+
+    var unreadableSelection = false
+    var refuseIsolation = false
+    var changePeerInsert = false
+    private(set) var selectionWrites: [[Int]] = []
+    private(set) var routingSelections: [[Int]] = []
+    private(set) var menuSelections: [[Int]] = []
+    private var selectedOwners: Set<UUID> = []
+
+    private func setRail(_ indices: [Int]) {
+        for (i, header) in b.makeAXRuntime().children(rail).enumerated() {
+            b.setAttribute(header, kAXSelectedAttribute as String, indices.contains(i))
+        }
+    }
+
+    var railSelection: [Int] {
+        b.makeAXRuntime().children(rail).enumerated().compactMap { i, header in
+            b.attributeValue(header, kAXSelectedAttribute as String) as? Bool == true ? i : nil
+        }
+    }
+
+    func select(_ indices: [Int], rail: [Int]? = nil) {
+        selectedOwners = Set(indices.map { strips[$0].identity })
+        b.setAttribute(area, kAXSelectedChildrenAttribute as String, indices.map { elements[$0] })
+        let headers = indices.compactMap { tracks.firstIndex(of: strips[$0].name) }
+        if let rail { setRail(rail) }
+        else if !headers.isEmpty || indices.isEmpty { setRail(headers) }
+    }
     private func drawView() {
         for (label, radio) in modes { b.setAttribute(radio, kAXValueAttribute as String, label == mode ? 1 : 0) }
         for (label, box) in filters { b.setAttribute(box, kAXValueAttribute as String, offFilters.contains(label) ? 0 : 1) }
@@ -185,7 +217,7 @@ private final class FakeMixer: @unchecked Sendable {
     }
 
     func select(_ index: Int) {
-        b.setAttribute(area, kAXSelectedChildrenAttribute as String, [elements[index]])
+        select([index])
     }
 
     var selection: [Int] {
@@ -262,7 +294,9 @@ private final class FakeMixer: @unchecked Sendable {
             return item
         }
         b.setChildren(area, redrawOnViewChange && mode == "트랙" ? Array(elements.dropFirst()) : elements)
-        b.setAttribute(area, kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        // Redraw replaces handles, not the user's selection.
+        let held = strips.indices.filter { selectedOwners.contains(strips[$0].identity) }
+        b.setAttribute(area, kAXSelectedChildrenAttribute as String, held.map { elements[$0] })
     }
     private var levelOf: [Int: (Int, Int)] = [:]
     private func setLevel(_ knob: AXUIElement, _ level: Int) {
@@ -287,6 +321,7 @@ private final class FakeMixer: @unchecked Sendable {
         return (send ? [("센드 없음", [])] : [("출력 없음", [])]) + [("출력", ["Stereo Output"]), ("버스", busses)]
     }
     private func route(_ index: Int, send: Int?, to title: String) {
+        routingSelections.append(selection)
         if deaf { return }
         let label = title.components(separatedBy: " → ")[0]
         var now = strips
@@ -301,6 +336,7 @@ private final class FakeMixer: @unchecked Sendable {
             let end = now.firstIndex { !$0.slots } ?? now.endIndex
             now.insert(.init(name: "Aux \(count + 1)", input: label, output: "스테레오 출력"), at: end)
         }
+        if changePeerInsert { now[1].plugins = ["Compressor"] }
         if redrawRestoredOutput && label == "Stereo Output" {
             for i in strips.indices where i == index || !strips[i].slots { redrawPeer(i) }
         } else if rebuildOnWrite && !replaceOnUnlink { retireDrawing() }
@@ -319,6 +355,7 @@ private final class FakeMixer: @unchecked Sendable {
 
     private func openMenu(under host: AXUIElement, _ content: [(String, [String])], identifier: String? = nil, mark: String? = nil, marks: Set<String> = [],
                           _ choose: @escaping (String) -> Void) {
+        if CFEqual(host, area) { menuSelections.append(selection) }
         let menu = make(kAXMenuRole as String), old = b.makeAXRuntime().children(host)
         func close() { b.setChildren(host, b.makeAXRuntime().children(host).filter { !CFEqual($0, menu) }) }
         func item(_ title: String) -> AXUIElement {
@@ -376,6 +413,9 @@ private final class FakeMixer: @unchecked Sendable {
 
     var runtime: AXLogicProElements.Runtime {
         b.makeLogicRuntime(appElement: app, attributeValueResultHandler: { [self] element, key in
+            if unreadableSelection, CFEqual(element, area), key == kAXSelectedChildrenAttribute as String {
+                return .failure(.init(raw: AXError.cannotComplete.rawValue))
+            }
             // Reproduce focus.log: a census while the name editor is open
             // transfers focus to the header controls before the setter runs.
             if editingName && (CFEqual(element, window) || CFEqual(element, play)) {
@@ -415,7 +455,12 @@ private final class FakeMixer: @unchecked Sendable {
                 b.setAttribute(app, kAXFocusedUIElementAttribute as String, element)
                 return true
             }
-            if attribute == kAXSelectedChildrenAttribute as String { b.setAttribute(element, attribute, value as? [AXUIElement] ?? []); return true }
+            if attribute == kAXSelectedChildrenAttribute as String, CFEqual(element, area) {
+                let rows = (value as? [AXUIElement] ?? []).compactMap { child in elements.firstIndex { CFEqual(child, $0) } }
+                selectionWrites.append(rows)
+                if !refuseIsolation { select(rows) }
+                return true
+            }
             if !renameWorks, b.attributeValue(element, kAXRoleAttribute as String) as? String == kAXTextFieldRole as String {
                 return acknowledgeIgnoredName
             }
@@ -505,6 +550,75 @@ struct Issue967AuxBusTests {
         #expect(f.strips[0].sends.isEmpty)
         #expect(f.strips[1].sends.count == (changed ? 0 : 1))
         #expect(f.mode == "트랙")
+    }
+
+    @Test(arguments: [false, true])
+    func isolateOnceAcrossAuxCreationAndRemoval(divergent: Bool) async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        let group = [0, 1], original = divergent ? [0] : group
+        f.hidden = true
+        f.select(group, rail: original)
+        let args: [String: Value] = ["track": .string("0"), "name": .string("Hall"), "level_db": .string("-6.0")]
+        let preview = try await request(f, journal, args)
+        #expect(f.selectionWrites.isEmpty && f.routingSelections.isEmpty)
+        #expect(f.menuSelections == [group])
+        let made = try await request(f, journal, approve(preview, args))
+        #expect(made["state"] as? String == "A", "\(made)")
+        #expect(f.selectionWrites == (divergent ? [[0]] : [[0], group]))
+        #expect(f.hidden && f.selection == original && f.railSelection == original)
+        do {
+            let held = (made["selection_restored"] as? Bool) == !divergent
+            #expect(held)
+        }
+        f.select(group, rail: original)
+        let gone = try await remove(f, journal, made)
+        #expect(gone["state"] as? String == "A", "\(gone)")
+        #expect(f.routingSelections == [[0], [0]])
+        #expect(f.menuSelections.dropFirst().allSatisfy { $0 == [0] })
+        do {
+            let held = (gone["selection_restored"] as? Bool) == !divergent
+            #expect(held)
+        }
+        #expect(f.hidden && f.selection == original && f.railSelection == original)
+    }
+
+    @Test(arguments: [false, true])
+    func auxIsolationRefusalKeepsApprovalAndReceipt(unreadable: Bool) async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.select([0, 1])
+        let args: [String: Value] = ["track": .string("0"), "via": .string("output")]
+        let approved = try approve(await request(f, journal, args), args)
+        let previews = f.menuSelections
+        f.unreadableSelection = unreadable
+        f.refuseIsolation = !unreadable
+        let refused = try await request(f, journal, approved)
+        #expect(refused["state"] as? String == "C")
+        do {
+            let held = refused["write_attempted"] as? Bool == false
+            #expect(held)
+        }
+        #expect(f.pressed.isEmpty && f.routingSelections.isEmpty && f.menuSelections == previews)
+        f.unreadableSelection = false
+        f.refuseIsolation = false
+        let made = try await request(f, journal, approved)
+        #expect(made["state"] as? String == "A", "\(made)")
+        let prior = f.pressed, menus = f.menuSelections
+        f.refuseIsolation = true
+        let blocked = try await remove(f, journal, made)
+        #expect(blocked["state"] as? String == "C")
+        #expect(f.pressed == prior && f.routingSelections == [[0]] && f.menuSelections == menus)
+        f.refuseIsolation = false
+        #expect(try await remove(f, journal, made)["state"] as? String == "A")
+    }
+
+    @Test func auxAuditDetectsPeerInsertAcrossRedraw() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.select([0, 1])
+        f.changePeerInsert = true
+        let result = try await ensure(f, journal)
+        #expect(result["state"] as? String == "B")
+        #expect(result["changed_peers"] as? [String] == [f.tracks[1]])
+        #expect(f.selection == [0, 1] && f.railSelection == [0, 1])
     }
 
     @Test func deadlineAfterAuxCreationLeavesItsOriginalOutput() async throws {
@@ -775,11 +889,14 @@ struct Issue967AuxBusTests {
         #expect(f.strips[0].sends.count == 1)
     }
 
-    @Test func aRedrawDoesNotHideAPeerEditDuringDeletion() async throws {
+    @Test(arguments: [false, true])
+    func aRedrawDoesNotHideAPeerEditDuringDeletion(shared: Bool) async throws {
         let f = FakeMixer(), journal = SagaJournal()
         let made = try await ensure(f, journal)
+        if shared { f.select([0, 1]) }
         f.changePeerOnDelete = true
         let gone = try await remove(f, journal, made)
+        if shared { #expect(gone["changed_peers"] as? [String] == [f.tracks[1]]) }
         #expect(gone["landing_failure"] as? String == "source_or_peer_mismatch")
         let landingStable = try #require(gone["landing_stable"] as? Bool)
         #expect(landingStable)

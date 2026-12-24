@@ -551,6 +551,17 @@ struct ControlSelectionTests {
         #expect(ControlSelection.Mixer.read(f.runtime)?.selected == [0, 2])
     }
 
+    @Test func paddingDoesNotChangePeerSends() {
+        let empty = SendSlotObservation(ordinal: 0, state: .observedEmpty)
+        var occupied = SendSlotObservation(ordinal: 0, state: .occupiedKnownDestination, levelRaw: 0.5,
+                                           bypassed: false, destinationDisplay: "Bus 7")
+        let before = ControlSelection.Snapshot.sendFacts(.init(slots: [occupied], clusters: []))
+        occupied.ordinal = 1
+        #expect(ControlSelection.Snapshot.sendFacts(.init(slots: [empty, occupied], clusters: [])) == before)
+        occupied.bypassed = true
+        #expect(ControlSelection.Snapshot.sendFacts(.init(slots: [empty, occupied], clusters: [])) != before)
+    }
+
     @Test func sendFactsIgnorePresentationAndDetectModeChanges() {
         var slot = SendSlotObservation(ordinal: 1, state: .occupiedUnknownDestination, levelRaw: 0.5,
                                        levelDescription: "-6 dB", bypassed: false, destinationDisplay: "Bus 7")
@@ -608,6 +619,32 @@ struct ControlSelectionTests {
             #expect(held)
         }
         #expect(peer(.insertState) == nil)
+    }
+
+    @Test func stackSelectionDoesNotTrustAnExclusiveRailAfterUndo() {
+        let f = fixture(.undo)
+        let surface = AXTrackStackSurface(runtime: f.runtime)
+        #expect(surface.select(rows: [0]))
+        #expect(f.events == ["mixer_write:0"])
+        #expect(ControlSelection.Mixer.read(f.runtime)?.selected == [0])
+    }
+
+    @Test func sharedChannelStopsBeforeOSCorAXBypass() async throws {
+        let f = fixture(.both)
+        f.sharedChannelPeer = 1
+        let binding = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer!, strip: f.strips[0],
+                                                 document: "file:///tmp/Fix1600.logicx")
+        let router = ChannelRouter(), osc = MockChannel(id: .osc, successEnvelope: HonestContract.encodeStateA())
+        await router.register(osc)
+        await router.register(AccessibilityChannel(runtime: f.toggleRuntime(guarded: true)))
+        let result = await AXMixerStripBinding.$current.withValue(binding) {
+            await router.route(operation: "plugin.set_bypass_verified", params: ["slot": "0", "bypassed": "true"],
+                               debugRestriction: .unrestricted)
+        }
+        let body = try #require(decodedJSONObject(result.message))
+        #expect(body["error"] as? String == "selection_not_exclusive")
+        #expect(body["hc_schema"] as? Int == 2)
+        #expect(await osc.executedOps.isEmpty)
     }
 
     @Test func measuredHostSkipsInertRail() {

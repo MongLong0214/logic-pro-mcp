@@ -114,7 +114,7 @@ actor OSCChannel: Channel {
             },
             trackNames: { AXLogicProElements.trackNames() },
             boundStrip: {
-                guard let binding = AXMixerStripBinding.current,
+                guard ControlSelection.covered == .insertState, let binding = AXMixerStripBinding.current,
                       let name = AXPluginInstanceIdentity.stripName(binding.strip, runtime: .production),
                       let slots = AXLogicProElements.pluginSlots(in: binding.strip) else { return nil }
                 return (name, Dictionary(slots.map { ($0.index, $0.name) }) { first, _ in first })

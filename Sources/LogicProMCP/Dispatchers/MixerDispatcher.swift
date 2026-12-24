@@ -199,7 +199,8 @@ struct MixerDispatcher: OperationTraceDispatching {
             return result
         }
         let outcome = SagaJournal.StoredOutcome(body: body, isError: result.isError ?? false)
-        if removing, let fields = SagaWire.jsonObject(body) as? [String: Any],
+        if let fields = SagaWire.jsonObject(body) as? [String: Any],
+           removing || fields["aux_selection_refused"] as? Bool == true,
            fields["state"] as? String == "C", fields["write_attempted"] as? Bool == false {
             await journal.finishGateRefusal(claim, cancellationOutcome: outcome)
             return result

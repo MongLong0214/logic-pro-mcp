@@ -739,15 +739,22 @@ struct AXTrackStackSurface: TrackStackSurface {
         guard let rows = rows(), wanted.allSatisfy(rows.indices.contains), let mixer = mixerStrips(matching: rows),
               AXHelpers.isAttributeSettable(mixer.mixer, kAXSelectedChildrenAttribute, runtime: ax) == true else { return false }
         let target = Set(wanted)
-        if rows.indices.allSatisfy({ (rows[$0].selected == true) == target.contains($0) }) { return true }
-        // What the write answered is not what it did: the track headers say it (#1991).
+        func exact(_ current: [TrackStackRow]) -> Bool {
+            guard current.count == rows.count,
+                  current.indices.allSatisfy({ current[$0].selected == target.contains($0) }),
+                  let live = ControlSelection.Mixer.read(runtime), CFEqual(live.owner, mixer.mixer),
+                  live.strips.elementsEqual(mixer.strips, by: { CFEqual($0, $1) }) else { return false }
+            return Set(live.selected) == target
+        }
+        if exact(rows) { return true }
+        // Undo can leave extra selected strips behind the exact requested rail.
         guard permittingWrite(), Self.actuate({
             _ = AXHelpers.setAttribute(mixer.mixer, kAXSelectedChildrenAttribute, wanted.map { mixer.strips[$0] } as CFArray, runtime: ax)
             return true
         }) else { return false }
         return wait(1.5) {
             guard let now = self.rows(), now.count == rows.count else { return false }
-            return now.indices.allSatisfy { (now[$0].selected == true) == target.contains($0) }
+            return exact(now)
         }
     }
 

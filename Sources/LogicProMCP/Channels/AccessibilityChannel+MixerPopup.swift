@@ -249,6 +249,7 @@ extension AccessibilityChannel {
         let pane: AXUIElement
         private let view: MixerView
         private let selection: [SelectedStrip]?
+        let divergent: Bool
 
         private struct SelectedStrip: Sendable {
             let name: String
@@ -268,7 +269,7 @@ extension AccessibilityChannel {
         // A mode or topology change may retire the area and its menu hosts too.
         func rebound() -> WholeMixer? {
             guard let binding = view.binding(), let pane = binding.owners.last else { return nil }
-            return WholeMixer(window: window, mixer: binding.mixer, pane: pane, view: view, selection: selection)
+            return WholeMixer(window: window, mixer: binding.mixer, pane: pane, view: view, selection: selection, divergent: divergent)
         }
 
         var canRestoreSelection: Bool { selection != nil }
@@ -287,10 +288,21 @@ extension AccessibilityChannel {
                 _ = shown.restore(runtime: runtime)
                 return refusing("The Mixer's original view did not read.", false)
             }
+            let rail = ToggleSelection(runtime: runtime)
             let selected: [AXUIElement]? = AXHelpers.getAttribute(binding.mixer, kAXSelectedChildrenAttribute as String, runtime: runtime.ax)
             let saved = selected?.compactMap { SelectedStrip($0, runtime: runtime.ax) }
+            // Replaying a divergent Undo group would add tracks to the rail.
+            // Capture both sides before All view can replace the AX objects.
+            let selectedNames = rail.map { state in
+                state.headers.indices.filter { state.selected[$0] }.compactMap {
+                    try? AXValueExtractors.extractTrackNameResult(from: state.headers[$0], runtime: runtime.ax).get()
+                }
+            } ?? []
+            let stripNames = saved?.map(\.name) ?? []
+            let divergent = stripNames.count > 1 && (selectedNames.count != stripNames.count ||
+                Set(stripNames).count != stripNames.count || Set(selectedNames) != Set(stripNames))
             let whole = WholeMixer(window: window, mixer: binding.mixer, pane: pane, view: view,
-                                   selection: saved?.count == selected?.count ? saved : nil)
+                                   selection: saved?.count == selected?.count ? saved : nil, divergent: divergent)
             let all = MixerView.State(mode: "all", types: Dictionary(uniqueKeysWithValues: MixerView.types.map { ($0.key, true) }))
             // Even a failed transition may already have changed the mode or some filters.
             let result: ChannelResult
@@ -301,20 +313,26 @@ extension AccessibilityChannel {
             }
             let answer = SagaWire.jsonObject(result.message) as? [String: Any]
             let deletedBus: Int? = answer?["aux_removed"] as? Bool == true ? (answer?["bus"] as? Int) : nil
+            let preview = AuxBus.execution?.claim == nil
             let restored = await Task {
                 if !(await view.reach(before, restoring: true)) { _ = await view.reach(before, restoring: true) }
-                let selected = await whole.restoreSelection(deletedBus: deletedBus)
+                let selected = await whole.restoreSelection(deletedBus: deletedBus, allowWrite: !preview && !divergent)
+                let both = selected && (rail.map { original in
+                    ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
+                        original.current(on: original.rail, runtime: runtime) == original.selected
+                    }
+                } ?? false)
                 let verified = await view.state() == before
                 let visibility = shown.restore(runtime: runtime)
-                return (verified, selected, visibility)
+                return (verified, selected, visibility, both)
             }.value
-            return mergingInventoryExtras(["mixer_view_restored": restored.0 && restored.1 && restored.2,
+            return mergingInventoryExtras(["selection_restored": restored.3, "mixer_view_restored": restored.0 && restored.1 && restored.2,
                                            "mixer_filters_restored": restored.0, "mixer_selection_restored": restored.1,
                                            "mixer_visibility_restored": restored.2], into: result)
         }
 
         // Never turn an expired AX handle into an instruction to clear the selection.
-        private func restoreSelection(deletedBus: Int?) async -> Bool {
+        private func restoreSelection(deletedBus: Int?, allowWrite: Bool) async -> Bool {
             guard let selection else { return false }
             let ax = view.runtime.ax
             var attempted = false
@@ -332,6 +350,7 @@ extension AccessibilityChannel {
                     wanted.append(matches[0])
                 }
                 if now.count == wanted.count && wanted.allSatisfy({ item in now.contains { CFEqual(item, $0) } }) { return true }
+                guard allowWrite else { return false }
                 if !attempted {
                     attempted = true
                     _ = AXHelpers.setAttribute(current.mixer, kAXSelectedChildrenAttribute as String, wanted as CFArray, runtime: ax)

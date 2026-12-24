@@ -285,7 +285,7 @@ extension AccessibilityChannel {
             AXHelpers.getAttribute($0, kAXFocusedUIElementAttribute as String, runtime: ax)
         }
         return await WholeMixer.withView(runtime: runtime, timing: timing, refusing: { hint, restored in
-            refuse(.elementNotFound, hint, ["mixer_view_restored": restored])
+            refuse(.elementNotFound, hint, ["mixer_view_restored": restored, "aux_selection_refused": true])
         }, body: connect)
 
         func connect(_ whole: WholeMixer) async -> ChannelResult {
@@ -400,6 +400,10 @@ extension AccessibilityChannel {
             guard let slot else {
                 return refuse(.elementNotFound, via == .send ? "This strip has no empty send slot. Nothing was changed." : "This strip has no output slot. Nothing was changed.")
             }
+            return await ControlSelection.protectAux(in: whole, drawing: original, source: source,
+                runtime: runtime, write: perform)
+
+            func perform(_ alone: (AXUIElement, AXUIElement) -> Bool) async -> ChannelResult {
             guard let popup = await MixerPopup.open(slot, in: [whole.mixer], timing: timing, runtime: ax) else {
                 return refuse(.elementNotFound, "The slot opened no menu. Nothing was changed.")
             }
@@ -480,6 +484,10 @@ extension AccessibilityChannel {
             }
             guard unchanged(stopped: stopped) else {
                 return await leave(.staleSnapshot, "The project, track headers or Mixer routing could not be revalidated.")
+            }
+            guard alone(strip, whole.mixer) else {
+                return await leave(.selectionNotExclusive, "The source selection changed before connection.",
+                                   ["aux_selection_refused": true])
             }
             guard popup.isOpen(runtime: ax) else {
                 return await leave(.staleSnapshot, "The original slot menu is no longer open.")
@@ -611,7 +619,7 @@ extension AccessibilityChannel {
                     func knobHeld() -> Bool {
                         do { try SessionPopulationObservation.requireOwnedAcquisition() }
                         catch { stop = "session_" + String(describing: error); return false }
-                        guard let position, let parent: AXUIElement = AXHelpers.getAttribute(knob, kAXParentAttribute as String, runtime: ax),
+                        guard alone(linked, connected.mixer), let position, let parent: AXUIElement = AXHelpers.getAttribute(knob, kAXParentAttribute as String, runtime: ax),
                               CFEqual(parent, linked) else { stop = "knob_detached"; return false }
                         let live = AXHelpers.getChildren(linked, runtime: ax)
                         guard live.indices.contains(position), CFEqual(live[position], knob)
@@ -711,7 +719,7 @@ extension AccessibilityChannel {
                     guard let active = whole.rebound() else { return unsure(.readbackUnavailable, "The Mixer disappeared.") }
                     if let failure = await renameStrip(
                         drawing.elements[created], at: created, to: wantedName, in: active, timing: timing,
-                        beforePopups: beforePopups, runtime: runtime, isCurrent: { current() && drawing.held(in: whole, runtime: ax) }
+                        beforePopups: beforePopups, runtime: runtime, isCurrent: { current() && drawing.held(in: whole, runtime: ax) && alone(drawing.elements[landed.source], active.mixer) }
                     ) {
                         missed += ["name", failure.rawValue]
                         extras["not_done"] = missed
@@ -728,7 +736,7 @@ extension AccessibilityChannel {
                     }
                     let aux = drawing.elements[created]
                     if !(await chooseOutput(output, of: aux, at: created, in: active, timing: timing, runtime: ax,
-                                           isCurrent: { current() && drawing.held(in: whole, runtime: ax)
+                                           isCurrent: { current() && drawing.held(in: whole, runtime: ax) && alone(drawing.elements[landed.source], active.mixer)
                                                && auxFace(of: aux, runtime: runtime) == live })) {
                         missed.append("output")
                         extras["not_done"] = missed
@@ -789,6 +797,7 @@ extension AccessibilityChannel {
                 return unsure(.readbackMismatch, "The connection stands, but this did not take: " + missed.joined(separator: ", ") + ".")
             }
             return .success(HonestContract.encodeStateA(extras: extras))
+            }
         }
     }
 

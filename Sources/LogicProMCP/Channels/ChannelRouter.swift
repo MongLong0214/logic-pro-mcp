@@ -494,17 +494,26 @@ actor ChannelRouter {
 
         // A Select probe can replace both memberships even if MCU declines and AX answers.
         // Keep a single snapshot across the configured chain, including compensation.
-        if chain.contains(.mcu), let field = ControlSelection.fields[operation],
+        // OSC insert bypass addresses a slot on the selected strip. Guard
+        // that whole chain too, before OSC can move the surface selection.
+        let oscBypass = operation == "plugin.set_bypass_verified" && chain.contains(.osc) && channels[.osc] != nil
+        if chain.contains(.mcu) || oscBypass, let field = ControlSelection.fields[operation],
            let ax = channels[.accessibility] as? AccessibilityChannel, ax.guardsControlWrites {
             let ready = operationReadyChannels
             let selector = field.toggle && channels[.mcu] != nil ? self : nil
-            return await ControlSelection.$toggleRouter.withValue(selector) {
+            let result = await ControlSelection.$toggleRouter.withValue(selector) {
                 await ControlSelection.withSelectionLoan(enabled: selector != nil) {
                     await ax.protectSurfaceChain(field, operation: operation, params: params) {
                         await self.executeChain(chain, operation: operation, params: params, operationReadyChannels: ready)
                     }
                 }
             }
+            if oscBypass, var body = decodedJSONObject(result.message), body["hc_schema"] == nil {
+                body["hc_schema"] = HonestContract.schemaVersionV2
+                body["operation"] = "logic_plugins.set_bypass_verified"
+                return result.with(message: HonestContract.jsonString(body))
+            }
+            return result
         }
         return await executeChain(chain, operation: operation, params: params, operationReadyChannels: operationReadyChannels)
     }

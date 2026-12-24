@@ -5,7 +5,7 @@ import Foundation
 /// A rename undo can restore Mixer membership without moving a single track header.
 enum ControlSelection {
     enum Field: Sendable {
-        case volume, master, stripName, pan, mute, solo, arm, monitoring, automation, input, output
+        case aux, volume, master, stripName, pan, mute, solo, arm, monitoring, automation, input, output
         case sends, sendLevel, sendBypass, sendMode, inserts, insertState, sideChain
 
         var toggle: Bool { self == .mute || self == .solo || self == .arm }
@@ -18,6 +18,7 @@ enum ControlSelection {
         "mixer.rename_exact": .stripName, "mixer.set_volume": .volume, "mixer.set_master_volume": .master, "mixer.set_pan": .pan,
         "track.set_mute": .mute, "track.set_solo": .solo, "track.set_arm": .arm,
         "track.set_input_monitoring": .monitoring, "track.set_automation": .automation,
+        "mixer.ensure_aux_bus_verified": .aux, "mixer.remove_aux_bus_verified": .aux,
         "mixer.set_output_verified": .output, "mixer.set_input_bus_verified": .input,
         "mixer.set_send_output_verified": .sends, "mixer.set_send_level_verified": .sendLevel,
         "mixer.set_send_mode_verified": .sendMode, "mixer.set_send_bypass_verified": .sendBypass,
@@ -322,16 +323,27 @@ enum ControlSelection {
             }
         }
 
-        func isolate() -> Bool {
-            guard field != .master, let mixer, let rail, rail.headers.indices.contains(index), mixer.strips.indices.contains(index),
-                  (AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips,
-                      runtime: runtime, requireUniqueMapping: true, allowAll: true) == nil ||
-                   (tracks == mixer.selected && AXLogicProElements.mixerTrackLayoutRefusal(
-                      mixer: mixer.owner, census: mixer.strips, runtime: runtime) == nil)),
-                  AXHelpers.isAttributeSettable(mixer.owner, kAXSelectedChildrenAttribute, runtime: runtime.ax) == true,
+        func isolate(association: AXPluginTrackBinding.Binding? = nil) -> Bool {
+            guard field != .master, let mixer, let rail, mixer.strips.indices.contains(index) else { return false }
+            let track = association?.trackIndex ?? index
+            guard rail.headers.indices.contains(track) else { return false }
+            if let association {
+                // All view can put an Aux before the track. Use the proved
+                // header and strip, never the strip ordinal as a rail index.
+                guard CFEqual(association.window, mixer.window), CFEqual(association.mixer, mixer.owner),
+                      CFEqual(association.header, rail.headers[track]), CFEqual(association.strip, mixer.strips[index])
+                else { return false }
+            } else if AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips,
+                runtime: runtime, requireUniqueMapping: true, allowAll: true) != nil {
+                guard tracks == mixer.selected, AXLogicProElements.mixerTrackLayoutRefusal(
+                    mixer: mixer.owner, census: mixer.strips, runtime: runtime) == nil else { return false }
+            }
+            let alreadyAlone = tracks == [track] && mixer.selected == [index]
+            guard alreadyAlone || AXHelpers.isAttributeSettable(mixer.owner, kAXSelectedChildrenAttribute, runtime: runtime.ax) == true,
                   let before = live(), before.rail == tracks, before.mixer == mixer.selected,
                   !AXHelpers.controlLookupStopped else { return false }
-            return set([index])
+            if alreadyAlone { return true }
+            return set([index], expectingRail: [track])
         }
 
         func restore(probed: Bool, original: Snapshot? = nil) -> Bool {
@@ -395,8 +407,9 @@ enum ControlSelection {
             let levels: [[Double?]]
         }
 
-        private static func sendFacts(_ slots: [SendSlotObservation], _ evidence: AccessibilityChannel.SendEvidence) -> String? {
-            encoded(SendFacts(slots: slots.map(SendFact.init), groups: evidence.clusters.map(\.ordinals),
+        static func sendFacts(_ sample: AccessibilityChannel.SendEvidence) -> String? {
+            let evidence = AuxBus.Strip.occupiedEvidence(sample.slots, knobs: sample.clusters)
+            return encoded(SendFacts(slots: evidence.slots.map(SendFact.init), groups: evidence.clusters.map(\.ordinals),
                               levels: evidence.clusters.map(\.knobLevels)))
         }
 
@@ -447,8 +460,8 @@ enum ControlSelection {
             case .sends, .sendLevel, .sendBypass, .sendMode:
                 guard let evidence = AccessibilityChannel.sendEvidence(of: row, runtime: ax),
                       evidence.isComplete else { return nil }
-                return Self.sendFacts(evidence.slots, evidence)
-            case .inserts, .insertState:
+                return Self.sendFacts(evidence)
+            case .aux, .inserts, .insertState:
                 var complete = false
                 guard let slots = AXLogicProElements.pluginSlots(in: row, runtime: ax, observingSlots: { rows in
                     complete = rows.allSatisfy { $0.readStatus == .empty || ($0.readStatus == .occupiedReadable &&
@@ -718,5 +731,81 @@ enum ControlSelection {
                 reason: moved.isEmpty ? .readbackUnavailable : .readbackMismatch, extras: facts))
         }
         return result.with(message: HonestContract.jsonString(facts))
+    }
+
+    /// Aux operations acquire their source only inside WholeMixer's All view.
+    /// Its loan owns restoration, including the return to the original filters.
+    /// Reuse the native selection write and passive slot reader here. A fixed
+    /// row census cannot span the insertion or deletion of a return strip.
+    static func protectAux(
+        in whole: AccessibilityChannel.WholeMixer, drawing: AuxBus.Drawing, source: Int,
+        deleting: Int? = nil, runtime: AXLogicProElements.Runtime,
+        write: (_ alone: (AXUIElement, AXUIElement) -> Bool) async -> ChannelResult
+    ) async -> ChannelResult {
+        guard AuxBus.execution?.claim != nil else { return await write { _, _ in true } }
+        let rail = Snapshot.Rail(runtime: runtime)
+        let mixer = Mixer.read(runtime)
+        let start = Snapshot(runtime: runtime, rail: rail, mixer: mixer, index: source, field: .aux)
+        func refuse() -> ChannelResult {
+            AccessibilityChannel.mergingInventoryExtras(["aux_selection_refused": true],
+                into: start.refusal("The Aux source could not be verified alone in the track list and Mixer. No routing menu was opened."))
+        }
+        guard whole.canRestoreSelection, let rail, let mixer, CFEqual(mixer.owner, whole.mixer),
+              CFEqual(mixer.window, whole.window), drawing.elements.elementsEqual(mixer.strips, by: { CFEqual($0, $1) }),
+              let name = drawing.routes[source].name,
+              let track = rail.headers.firstIndex(where: {
+                  (try? AXValueExtractors.extractTrackNameResult(from: $0, runtime: runtime.ax).get())?.utf8.elementsEqual(name.utf8) == true
+              }), let binding = AXPluginTrackBinding.resolve(track: track, mixer: mixer.owner, runtime: runtime)
+        else { return refuse() }
+        let peers = mixer.selected.filter { $0 != source && $0 != deleting }
+        let inserts = start.audit(peers, reading: nil)
+        let expected = rail.headers.indices.map { $0 == track }
+        func alone(_ strip: AXUIElement, _ owner: AXUIElement) -> Bool {
+            runtime.modifiersDown().isEmpty && !AXHelpers.controlLookupStopped &&
+                rail.current(on: rail.rail, runtime: runtime) == expected &&
+                AccessibilityChannel.isSelectedOnly(strip, in: owner, runtime: runtime.ax)
+        }
+        guard runtime.modifiersDown().isEmpty, !AXHelpers.controlLookupStopped,
+              AccessibilityChannel.textEditorFocusedRefusal(runtime: runtime) == nil,
+              await OperationTraceWriteBoundaryArm.commitIfArmed(),
+              start.isolate(association: binding), alone(binding.strip, mixer.owner),
+              drawing.held(in: whole, runtime: runtime.ax) else { return refuse() }
+        let result = await write(alone)
+        guard !peers.isEmpty, var facts = decodedJSONObject(result.message), facts["write_attempted"] as? Bool == true else {
+            return result
+        }
+
+        // Drawing equality includes name, input, output, occupied sends and
+        // level clusters, ignoring only Logic's newly padded empty send rows.
+        let names = peers.map { drawing.routes[$0].name ?? "row \($0)" }
+        var moved: [String] = [], unread = names
+        if let end = Mixer.read(runtime), CFEqual(mixer.window, end.window), end.document == mixer.document,
+           let next = AccessibilityChannel.auxDrawing(whole, runtime: runtime.ax),
+           next.elements.elementsEqual(end.strips, by: { CFEqual($0, $1) }) {
+            let delta = next.elements.count - drawing.elements.count
+            let removed = delta == -1 ? deleting : nil
+            let receivers = (facts["bus"] as? Int).map { AuxBus.receivers(of: $0, in: next.routes) } ?? []
+            let added = delta == 1 && receivers.count == 1 ? receivers.first : nil
+            if next.follows(drawing, inserted: added, deleted: removed) {
+                let current = Snapshot(runtime: runtime, rail: rail, mixer: end, index: source, field: .aux)
+                let prior = drawing.elements.indices.filter { $0 != removed }
+                let now = next.elements.indices.filter { $0 != added }
+                let mapped = Dictionary(uniqueKeysWithValues: zip(prior, now))
+                unread = []
+                for (offset, i) in peers.enumerated() {
+                    guard let j = mapped[i] else { unread.append(names[offset]); continue }
+                    if drawing.routes[i] != next.routes[j] { moved.append(names[offset]); continue }
+                    guard let old = inserts[offset], let new = current.value(j) else { unread.append(names[offset]); continue }
+                    if !old.utf8.elementsEqual(new.utf8) { moved.append(names[offset]) }
+                }
+            }
+        }
+        guard !moved.isEmpty || !unread.isEmpty else { return result }
+        facts["changed_peers"] = moved
+        facts["unreadable_peers"] = unread
+        facts["safe_to_retry"] = false
+        for key in ["success", "verified", "state", "reason"] { facts.removeValue(forKey: key) }
+        return .success(HonestContract.encodeStateB(
+            reason: moved.isEmpty ? .readbackUnavailable : .readbackMismatch, extras: facts))
     }
 }

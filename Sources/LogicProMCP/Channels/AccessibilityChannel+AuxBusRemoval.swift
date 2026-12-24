@@ -132,6 +132,10 @@ extension AccessibilityChannel {
                 return refuse(.staleSnapshot, "Restoring the original bus is no longer safe. Nothing was removed.")
             }
 
+            return await ControlSelection.protectAux(in: whole, drawing: start, source: source, deleting: aux,
+                runtime: runtime, write: perform)
+
+            func perform(_ alone: (AXUIElement, AXUIElement) -> Bool) async -> ChannelResult {
             // The connection.
             let slot = auxConnectionSlot(receipt.via, bus: receipt.bus, strip: elements[source], route: before[source], runtime: ax)
             guard let slot, let popup = await MixerPopup.open(slot, in: [whole.mixer], timing: timing, runtime: ax) else {
@@ -151,6 +155,7 @@ extension AccessibilityChannel {
             if item == nil { restoreFailure = "restoration_menu_choice" }
             else if !(await journal.owns(claim)) { restoreFailure = "journal_ownership" }
             else if let check = drawingFailure(start, excluding: popup) { restoreFailure = check }
+            else if !alone(elements[source], whole.mixer) { restoreFailure = "source_selection" }
             else if !popup.isOpen(runtime: ax) { restoreFailure = "restoration_menu_closed" }
             else if let item, AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: ax) as Bool? == true {
                 restoreFailure = nil
@@ -300,7 +305,15 @@ extension AccessibilityChannel {
                     gone == false ? "dialog_or_project" : (gone == nil ? "source_or_peer_mismatch" : "ownership_after_delete"))
             }
             extras["aux_removed"] = true
+            // Delete consumed the exclusively selected Aux. A divergent group
+            // cannot be replayed, so leave the surviving source selected.
+            if whole.divergent, let active = whole.rebound(), survivors.held(in: active, runtime: ax) {
+                let survivor = survivors.elements[source > aux ? source - 1 : source]
+                let selected = await selectOnly(survivor, in: active, timing: timing, runtime: ax)
+                extras["target_left_selected"] = selected && alone(survivor, active.mixer)
+            }
             return .success(HonestContract.encodeStateA(extras: extras))
+            }
         }
     }
 

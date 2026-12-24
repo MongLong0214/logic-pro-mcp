@@ -2160,7 +2160,9 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         if let cancelled = Self.transportReadCancellation(operation: operation) { return cancelled }
         let watch = runtime.observesWriteEffects && PopupWatch.covers(operation) ? PopupWatch(runtime.logicRuntime) : nil
         var result: ChannelResult
-        if guardsControlWrites, let field = ControlSelection.fields[operation], ControlSelection.covered != field, field != .automation {
+        // Automation and Aux acquire their targets inside their own Mixer loans.
+        if guardsControlWrites, let field = ControlSelection.fields[operation], ControlSelection.covered != field,
+           field != .automation, field != .aux {
             result = await ControlSelection.protect(field, params: params, runtime: runtime.logicRuntime, operation: operation) {
                 await self.executeIsolated(operation: operation, params: params)
             }
