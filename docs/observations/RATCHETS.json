@@ -262,7 +262,13 @@
       "2026-12-24-midi-save-location",
       "2026-12-24-record-enable-description",
       "2026-12-24-region-quantize-grid",
-      "2026-12-24-wind-offset"
+      "2026-12-24-wind-offset",
+      "2026-12-25-control-selection-scope",
+      "2026-12-25-held-modifiers",
+      "2026-12-25-help-tag-windows",
+      "2026-12-25-undo-mackie-lcd",
+      "2026-12-25-undo-mixer-selection",
+      "2026-12-25-undo-region-focus"
     ],
     "records_without_evidence": [
       "2026-09-03-sort-settle-witness-accepts-prescroll-order",
@@ -2530,16 +2536,22 @@
       "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign."
     },
     "manual_reverify": {
-      "date": "2026-12-24",
+      "date": "2026-12-25",
       "members": [
         "2026-12-24-automation-menu-visibility",
         "2026-12-24-chord-editor-anchor",
         "2026-12-24-midi-save-location",
         "2026-12-24-record-enable-description",
         "2026-12-24-region-quantize-grid",
-        "2026-12-24-wind-offset"
+        "2026-12-24-wind-offset",
+        "2026-12-25-control-selection-scope",
+        "2026-12-25-held-modifiers",
+        "2026-12-25-help-tag-windows",
+        "2026-12-25-undo-mackie-lcd",
+        "2026-12-25-undo-mixer-selection",
+        "2026-12-25-undo-region-focus"
       ],
-      "reason": "These six measurements require live transport, inspector, recording, export, chord and popup interaction. The retained logs provide manual replay steps but no automated verifier."
+      "reason": "The December 24 measurements require live transport, inspector, recording, export, chord and popup interaction. The retained logs provide manual replay steps but no automated verifier. The December 25 comparisons require live selections, Undo history, Mackie feedback, held keys or a visible help tag. The retained traces have no repository replay script."
     },
     "undocumented_variants": {
       "date": "2026-12-23",

@@ -1,0 +1,46 @@
+{
+  "schema": 3,
+  "id": "2026-12-25-help-tag-windows",
+  "date": "2026-12-25",
+  "subject": "Help tag membership in the application window list",
+  "question": "Does a visible help tag appear in AXWindows?",
+  "verdict": "works",
+  "issues": [
+    2007
+  ],
+  "surface": "system.accessibility",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "Open the Tracks window and marker list. Rest the pointer over a control until help appears. Read application AXWindows roles, titles and children with and without the tag.",
+    "expected": "A help tag appears alongside the standard windows.",
+    "cost": "Requires a disposable Logic project and live Accessibility access."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Accessibility/AXHelpers.swift:AXHelpers.productWindows"
+  ],
+  "evidence": [
+    "evidence/2026-12-25-help-tag-windows.trace.json"
+  ],
+  "method": "Compared consecutive Korean UI window lists from t7q-wins.log. Standard window titles were omitted.",
+  "observations": [
+    {"source":"t7q-wins.log:1-4","time":"21:13:43","roles":["AXHelpTag","AXWindow","AXWindow"],"helpTags":[{"title":"","bounds":[550.0,230.0,108.0,18.0],"children":[]}]},
+    {"source":"t7q-wins.log:5-7","time":"21:13:51","roles":["AXWindow","AXWindow"],"helpTags":[]},
+    {"source":"t7q-wins.log:8-11","time":"21:13:51","roles":["AXHelpTag","AXWindow","AXWindow"],"helpTags":[{"title":"","bounds":[550.0,230.0,98.0,18.0],"children":[]}]}
+  ],
+  "conclusion": "The list included an untitled AXHelpTag with no children alongside the standard windows. The intervening list contained only standard windows.",
+  "limits": [
+    "One host and one fixture. Sends and outputs were not measured.",
+    "These snapshots do not establish tag lifetime or the role of other overlays."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "The readings concern help tag membership in the application window list. They do not establish the wording of a Logic label."
+  }
+}

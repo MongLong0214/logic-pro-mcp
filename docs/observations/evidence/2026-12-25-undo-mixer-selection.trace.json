@@ -1,0 +1,19 @@
+{
+  "record": "2026-12-25-undo-mixer-selection",
+  "fixture": "<fixture>",
+  "directory": "<tmp>",
+  "indices": "zero-based",
+  "samples": [
+    {"source":"mech-run.log:95","step":"t9/four/undo1","rail":[3],"mix":[3]},
+    {"source":"mech-run.log:106","step":"t9/four/undo2","rail":[3],"mix":[2,3]},
+    {"source":"mech-run.log:117","step":"t9/four/undo3","rail":[3],"mix":[1,2,3]},
+    {"source":"mech-run.log:128","step":"t9/four/undo4","rail":[3],"mix":[0,1,2,3]},
+    {"source":"same.log:12","result":"mackie same track","hiddenMixer":false,"before":{"rail":[3],"mix":[0,1,2,3]},"after":{"rail":[3],"mix":[3]}},
+    {"source":"same.log:13","result":"mackie other track","hiddenMixer":false,"before":{"rail":[3],"mix":[0,1,2,3]},"after":{"rail":[0],"mix":[0]}},
+    {"source":"same.log:14","result":"mixer write same strip","hiddenMixer":false,"before":{"rail":[3],"mix":[0,1,2,3]},"after":{"rail":[3],"mix":[3]}},
+    {"source":"same.log:15","result":"nothing","hiddenMixer":false,"before":{"rail":[3],"mix":[0,1,2,3]},"after":{"rail":[3],"mix":[0,1,2,3]}},
+    {"source":"same.log:16","result":"mackie same track","hiddenMixer":true,"before":{"rail":[3],"mix":"hidden"},"after":{"rail":[3],"mix":[3]}},
+    {"source":"same.log:17","result":"mackie other track","hiddenMixer":true,"before":{"rail":[3],"mix":"hidden"},"after":{"rail":[0],"mix":[0]}},
+    {"source":"same.log:18","result":"nothing","hiddenMixer":true,"before":{"rail":[3],"mix":"hidden"},"after":{"rail":[3],"mix":[0,1,2,3]}}
+  ]
+}

@@ -23,7 +23,7 @@
     "cost": "needs a running Logic with a project open, a tooltip that stays up, and this shell's Accessibility grant; starts one server per call; creates one track per call"
   },
   "depends": [
-    "Sources/LogicProMCP/Channels/AccessibilityChannel+ModalReconcile.swift:windowRoleReadsAsHelpTag",
+    "Sources/LogicProMCP/Accessibility/AXHelpers.swift:windowRoleReadsAsHelpTag",
     "Sources/LogicProMCP/Channels/AccessibilityChannel+ModalReconcile.swift:topLevelDialogRead"
   ],
   "evidence": [

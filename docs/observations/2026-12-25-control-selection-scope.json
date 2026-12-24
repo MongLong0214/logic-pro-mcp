@@ -1,0 +1,58 @@
+{
+  "schema": 3,
+  "id": "2026-12-25-control-selection-scope",
+  "date": "2026-12-25",
+  "subject": "Selection scope of track and Mixer edits",
+  "question": "Which selected rows change when the track list and Mixer disagree?",
+  "verdict": "partial",
+  "issues": [
+    2008
+  ],
+  "surface": "mixer.channel_strips",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "Compare a four-track selection with one left by undoing renames. Reset before each edit. Move the first header fader, its Mixer fader and a Mixer fader by mouse. Test pan and automation on the first strip. Repeat the fader move outside the group. Invoke Track > Rename Track and compare every name. Repeat with the repaired commands.",
+    "expected": "The unguarded edit follows the selection in its own view. The repaired commands change only the target.",
+    "cost": "Requires a disposable Logic project and live Accessibility access."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Channels/ControlSelection.swift:ControlSelection",
+    "Sources/LogicProMCP/Channels/AccessibilityChannel+Tracks.swift:AccessibilityChannel.defaultRenameTrack"
+  ],
+  "evidence": [
+    "evidence/2026-12-25-control-selection-scope.trace.json"
+  ],
+  "method": "Track names use stable fixture aliases. Compared multi-run.log (f59ee52e3, mostly English UI) with multi12.log (28d7ad716, Korean UI). multi11.log captures the earlier rename in Korean. Selection pairs are [track list, Mixer] before and after. Changes give strip values before and after as levels, pan positions, modes or names, keyed by zero-based row.",
+  "observations": [
+    {"source":"multi-run.log:3","case":"undo4-in-controls","op":"mixer.set_volume","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0,1,2,3]]],"changes":{"0":["0.0 dB","-6.0 dB"]}},
+    {"source":"multi-run.log:5","case":"undo4-in-controls","op":"mixer.set_volume@strip","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0,1,2,3]]],"changes":{"0":["-6.0 dB","-12.0 dB"],"1":["-3.0 dB","-9.0 dB"],"2":["-5.0 dB","-11.0 dB"],"3":["-7.0 dB","-13.0 dB"]}},
+    {"source":"multi-run.log:6","case":"undo4-in-controls","op":"mixer.set_pan@strip","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0,1,2,3]]],"changes":{"0":["22","-29"],"1":["3","-48"],"2":["6","-45"],"3":["9","-42"]}},
+    {"source":"multi-run.log:8","case":"undo4-in-controls","op":"tracks.set_automation","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0,1,2,3]]],"changes":{"0":["read","touch"],"1":["read","touch"],"2":["read","touch"],"3":["read","touch"]}},
+    {"source":"multi-run.log:15","case":"undo4-out-controls","op":"mixer.set_volume@strip","target":0,"selection":[[[1],[1,2,3,4]],[[1],[1,2,3,4]]],"changes":{"0":["-6.0 dB","-12.0 dB"]}},
+    {"source":"multi-run.log:23","case":"cmd4-in-controls","op":"mixer.set_volume","target":0,"selection":[[[0,1,2,3],[0,1,2,3]],[[0,1,2,3],[0,1,2,3]]],"changes":{"0":["0.0 dB","-6.0 dB"],"1":["-3.0 dB","-9.0 dB"],"2":["-5.0 dB","-11.0 dB"],"3":["-7.0 dB","-13.0 dB"]}},
+    {"source":"multi11.log:107","case":"undo4-in-rename","op":"tracks.rename","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0,1,2,3]]],"changes":{"0":["<fixture>-0","<fixture>-renamed"],"1":["<fixture>-1","<fixture>-renamed"],"2":["<fixture>-2","<fixture>-renamed"],"3":["<fixture>-3","<fixture>-renamed"]}},
+    {"source":"multi12.log:5","case":"undo4-in-controls","op":"mixer.set_volume@strip","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0]]],"changes":{"0":["-6.0 dB","-12.0 dB"]}},
+    {"source":"multi12.log:6","case":"undo4-in-controls","op":"mixer.set_pan@strip","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0]]],"changes":{"0":["22","-29"]}},
+    {"source":"multi12.log:8","case":"undo4-in-controls","op":"tracks.set_automation","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0]]],"changes":{"0":["read","touch"]}},
+    {"source":"multi12.log:7","case":"undo4-in-controls","op":"mouse","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0,1,2,3]]],"changes":{"0":["-12.0 dB","-6.4 dB"],"1":["-3.0 dB","2.6 dB"],"2":["-5.0 dB","0.6 dB"],"3":["-7.0 dB","-1.4 dB"]}},
+    {"source":"multi12.log:23","case":"cmd4-in-controls","op":"mixer.set_volume","target":0,"selection":[[[0,1,2,3],[0,1,2,3]],[[0,1,2,3],[0,1,2,3]]],"changes":{"0":["0.0 dB","-6.0 dB"]}},
+    {"source":"multi12.log:107","case":"undo4-in-rename","op":"tracks.rename","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0]]],"changes":{"0":["<fixture>-0","<fixture>-renamed"]}},
+    {"source":"multi12.log:109","case":"cmd4-in-rename","op":"tracks.rename","target":0,"selection":[[[0,1,2,3],[0,1,2,3]],[[0],[0]]],"changes":{"0":["<fixture>-0","<fixture>-renamed"]}}
+  ],
+  "conclusion": "The header fader followed the track list. The Mixer fader moved the selected strips together when the target belonged to the group and only the target outside it. Pan, automation and rename followed the Mixer. The repaired fader, pan, automation and rename commands changed only the target. A mouse drag still moved the group.",
+  "limits": [
+    "One host and one fixture. Sends and outputs were not measured.",
+    "The repaired grouped fader trial retained the selection. The grouped rename trial ended with only the target selected. These samples do not establish universal restoration."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "The readings concern selection scope of track and mixer edits. They do not establish the wording of a Logic label."
+  }
+}

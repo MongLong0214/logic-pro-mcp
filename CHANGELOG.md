@@ -16,7 +16,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - `audit` and `cleanup_plan` no longer count empty Mackie channels as extra tracks (#2005).
 - A mute in `saga_execute` now works like a mute sent on its own. If you do cancel a group of changes, the assistant checks the current step and tries to undo changes it verified (#2002).
 - Sort by the names shown in track headers with `sort_verified` and `criterion: "track_name"`. Supply the expected order using current track references. If Track Name leaves the list unchanged, Logic’s Instrument Name sort can put the displayed names in order. Check the result and refresh references after a move (#448, #969).
-- Select or rename one track when several are selected or a region has focus. With the Browser open, use a unique track name (#1939).
+- With several tracks selected, you can change the level, pan, mute, solo, automation mode or plug-ins of just the track you named, even after Undo. The assistant puts your track selection back. Renaming also affects only the named track (#2008).
+- If you keep a modifier key held down, the assistant stops the change before Logic can apply it to every track. Release the key and try again (#2008).
+- After you undo a region edit, you can select its track even if the Inspector already shows it (#2008).
+- If a command times out with a menu open, it won’t choose a menu item later.
+- Cancel `set_automation` before Logic chooses a mode to leave it unchanged. If the choice already went through, the assistant reports the mode it can read back.
+- With the Browser open, use a unique track name to select or rename a track (#1939).
 - `select` checks names against the current track headers. If another track has moved into the row, `delete` and `duplicate` stop before acting.
 - You can arm one track, mute, solo or work with a stack while the Mixer is hidden. This also works for `rename` and `set_automation`. The Mixer opens only as needed and closes again (#2004, #1939).
 - After a failed Mackie Control selection, you can select a track again without getting stuck on the old bank (#2004).
@@ -34,6 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ### MIDI, regions and chords
 
 - Import your own drum pattern with `logic_midi import_file`. Give the full path to a .mid or .midi file up to 10 MB (#1697).
+- `import_file` and `record_sequence` can confirm a MIDI import even when the new regions are outside the visible part of the project (#1697).
 - `export_track_midi` and `read_track_notes` wait for the first export folder and check the finished MIDI file even if the Save panel closes late (#2003).
 - A tooltip under the pointer no longer counts as another window during MIDI export (#2007).
 - `read_selected_region_events` can show events from one selected region even when other regions are offscreen. Timing and completeness remain unverified (#302).
@@ -73,7 +79,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 - Breaking change — Track, master and send levels now use `level_db`, including in `logic://tracks` and `logic://mixer`. Use `"-6.0"` or `"-∞"`. The old 0–1 values are refused (#1988).
 - Faders and send knobs are checked against Logic’s display. For a level between steps you get both nearby choices. `set_send_level_verified` addresses the chosen send even when two sends have the same level (#1988).
-- Pan moves to the nearest of Logic’s 128 steps without changing track selection (#1988).
+- Pan moves to the nearest of Logic’s 128 steps (#1988).
 - Show the Master strip to use `set_master_volume`. A track named Master won’t be mistaken for it.
 - Breaking change — `insert_plugin`, `remove_plugin` and `set_output_verified` use the track number in `logic://tracks`. Ambiguous names are refused. For an Aux or Stereo Out plug-in use the strip’s `mix_` reference.
 - Preview the exact bus before approving a send or output with `ensure_aux_bus_verified`. You can name a new return and retry the same approved request after a lost reply (#967, #291).

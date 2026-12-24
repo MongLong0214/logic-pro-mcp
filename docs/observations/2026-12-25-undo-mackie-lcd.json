@@ -1,0 +1,48 @@
+{
+  "schema": 3,
+  "id": "2026-12-25-undo-mackie-lcd",
+  "date": "2026-12-25",
+  "subject": "Mackie display refresh after Undo",
+  "question": "Does the Mackie LCD follow the restored track order and names?",
+  "verdict": "wall",
+  "issues": [
+    2008
+  ],
+  "surface": "system.midi",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "en-US",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "Rename and sort four tracks with Mackie feedback active. Undo the sort and then each rename. Compare header names with the first four LCD cells after each wait and press Select on strip index 2.",
+    "expected": "Old LCD cells persist even after the header names change.",
+    "cost": "Requires a disposable Logic project and live Accessibility access."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Channels/MCUChannel.swift:MCUChannel.executeSelect"
+  ],
+  "evidence": [
+    "evidence/2026-12-25-undo-mackie-lcd.trace.json"
+  ],
+  "method": "Track names use stable fixture aliases. Sampled row names, selection and Mackie upper-row cells in the English UI portion of mech-run.log (t9). Times are relative to each action.",
+  "observations": [
+    {"source":"mech-run.log:73","action":"t9/sort","elapsed_ms":8008.2,"rows":["000 <fixture>","001 <fixture>","002 <fixture>","003 <fixture>"],"rail":[0],"lcd":["000Rec","001Rec","002Rec","003Rec"]},
+    {"source":"mech-run.log:84","action":"t9/undoSort","elapsed_ms":8007.7,"rows":["003 <fixture>","002 <fixture>","001 <fixture>","000 <fixture>"],"rail":[3],"lcd":["000Rec","001Rec","002Rec","003Rec"]},
+    {"source":"mech-run.log:128","action":"t9/four/undo4","elapsed_ms":8006.9,"rows":["<fixture>-0","<fixture>-1","<fixture>-2","<fixture>-3"],"rail":[3],"lcd":["000Rec","001Rec","002Rec","003Rec"]},
+    {"source":"mech-run.log:139","action":"t9/idle","elapsed_ms":8005.6,"rows":["<fixture>-0","<fixture>-1","<fixture>-2","<fixture>-3"],"rail":[3],"lcd":["000Rec","001Rec","002Rec","003Rec"]},
+    {"source":"mech-run.log:157","action":"t9/directAfterRouter/button2","elapsed_ms":8009.4,"rows":["<fixture>-0","<fixture>-1","<fixture>-2","<fixture>-3"],"rail":[2],"lcd":["StdGrn","DelCls","002Rec","003Rec"]}
+  ],
+  "conclusion": "Undo restored the row order and names while the LCD retained the sorted names through the idle sample. The later Select press selected the current row despite stale cells.",
+  "limits": [
+    "One host and one fixture. Sends and outputs were not measured.",
+    "The samples do not bound the full delay or identify the bank from the display alone."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "The readings concern mackie display refresh after undo. They do not establish the wording of a Logic label."
+  }
+}
