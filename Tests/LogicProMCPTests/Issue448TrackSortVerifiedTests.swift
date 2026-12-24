@@ -1336,7 +1336,7 @@ struct Issue448TrackSortVerifiedTests {
         #expect(refusedWithoutAXPress)
     }
 
-    @Test(arguments: ["clean", "dirty", "renamed"])
+    @Test(arguments: ["clean", "dirty", "renamed", "scrolled"])
     func savedOrderSortRequiresTheOriginalHeadersAfterPress(mode: String) throws {
         let fixture = TrackSortAXFixture(orderAfterPress: [1, 0], names: ["Track 1", "Track 2"],
             namesAfterPress: mode == "renamed" ? ["Track 2", "Track 1"] : nil)
@@ -1348,13 +1348,17 @@ struct Issue448TrackSortVerifiedTests {
         builder.setAttribute(fixture.arrangeWindow, kAXDocumentAttribute as String, bundle.absoluteString)
         builder.setAttribute(fixture.arrangeWindow, kAXCloseButtonAttribute as String, close)
         builder.setAttribute(close, kAXEditedAttribute as String, NSNumber(value: mode == "dirty"))
+        if mode == "scrolled" {
+            builder.setFrame(builder.element(969_020), x: 0, y: 0, width: 220, height: 40)
+            builder.setAttribute(builder.element(969_052), kAXEnabledAttribute as String, true)
+        }
         let result = AccessibilityChannel.defaultSortTracks(params: [
             "criterion": "track_name", "expected_order_json": fixture.expectedOrderJSON
         ], runtime: fixture.runtime)
         do {
             // A renamed row after the press is uncertain (B), never verified (A). Before a press it is a refusal (C).
             let state = try #require(sharedJSONObject(result.message))["state"] as? String
-            #expect(state == ["clean": "A", "renamed": "B", "dirty": "C"][mode])
+            #expect(state == ["clean": "A", "scrolled": "A", "renamed": "B", "dirty": "C"][mode])
         }
         if mode == "dirty" {
             let body = try #require(sharedJSONObject(result.message))
@@ -1362,6 +1366,14 @@ struct Issue448TrackSortVerifiedTests {
             #expect(step.contains("Save the project") && step.contains("all tracks in view"))
         }
         #expect(fixture.actionProbe.pressCount == (mode == "dirty" ? 0 : 1))
+        if mode == "scrolled" { #expect(fixture.actionProbe.scrollWrites == 0) }
+        if mode == "dirty" {
+            let body = try #require(sharedJSONObject(result.message))
+            do {
+                let held = (body["next_step"] as? String)?.contains("Save") == true
+                #expect(held)
+            }
+        }
     }
 
     @Test("State A carries the exact pressed leaf and its measured criterion")

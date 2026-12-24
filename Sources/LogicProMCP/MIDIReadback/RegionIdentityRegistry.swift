@@ -80,14 +80,15 @@ struct SelectedMIDIRegion {
         else { throw Reader.Refusal.selectionUnreadable }
         let eventRows = EventListReadbackCollector.censusRows(in: window, runtime: ax)
         guard case .success(let inventory) = AccessibilityChannel.enumerateRegionItems(
-                in: window, content: content, requiringCompleteTraversal: true, eventRows: eventRows, insideTables: true, runtime: runtime
+                in: window, content: content, requiringCompleteTraversal: true, keepingOutOfView: true, eventRows: eventRows, insideTables: true, runtime: runtime
               ),
               let selected = AccessibilityChannel.selectedRegionEntries(from: inventory, runtime: ax)
         else { throw Reader.Refusal.selectionUnreadable }
         let selection = Reader.SelectionObservation(
-            scopeComplete: inventory.coversWholePopulation, selected: selected.map { $0.identity }
+            scopeComplete: inventory.readsWholeTree, selected: selected.map { $0.identity }
         )
-        // The lane aggregate includes offscreen children that the visible inventory omits.
+        // The lane aggregate includes offscreen children. Retain and verify those too.
+        if inventory.hasClosedStack { throw Reader.Refusal.selectionGap(.closedStack) }
         guard selection.scopeComplete else { throw Reader.Refusal.selectionScopeIncomplete }
         guard case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(
                 in: window, runtime: runtime, eventRows: eventRows, insideTables: true),
@@ -112,8 +113,21 @@ struct SelectedMIDIRegion {
             sampled.append(SampledList(legend, kAXChildrenAttribute, controls))
             allTracksAccountedFor = hidden.shown
         }
-        let onePage = singlePage(content: content, headers: headers, window: window, runtime: runtime,
-                                 eventRows: eventRows, sampled: &sampled)
+        let savedOrder: Bool
+        if hidden?.shown != false, headers.count == inventory.trackHeaderCount,
+           case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime) {
+            savedOrder = SavedTrackRail.matchesRail(headers, in: window, document: document, runtime: runtime)
+        } else { savedOrder = false }
+        var timelineScrollable = false
+        let completeWorkspace = workspaceCoverage(content: content, headers: headers, window: window, runtime: runtime,
+            eventRows: eventRows, savedOrder: savedOrder, timelineScrollable: &timelineScrollable, sampled: &sampled)
+        func scopeFailure() -> Reader.Refusal {
+            if savedOrder && timelineScrollable { return .selectionGap(.timeline) }
+            if hidden?.shown == false { return .selectionGap(.hidden) }
+            if !savedOrder, SavedTrackRail.edited(window, ax) == true { return .selectionGap(.save) }
+            return .selectionScopeIncomplete
+        }
+        guard inventory.coversWholePopulation || (savedOrder && completeWorkspace) else { throw scopeFailure() }
         let aligned = try laneCoverage(lanes, rail: rail, inventory: inventory,
                                        selected: selected.map { $0.item }, binding: binding,
                                        sampled: &sampled, ax: ax)
@@ -125,10 +139,9 @@ struct SelectedMIDIRegion {
                   CFEqual(current.control, hidden.control), current.shown
             else { throw Reader.Refusal.selectionUnreadable }
         }
-        if hidden == nil, onePage, aligned, headers.count == inventory.trackHeaderCount,
-           case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
-           SavedTrackRail.matchesPage(headers, in: window, document: document, runtime: runtime),
-           AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime) == nil {
+        if savedOrder {
+            guard AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)?.shown != false,
+                  SavedTrackRail.edited(window, ax) == false else { throw Reader.Refusal.selectionScopeIncomplete }
             allTracksAccountedFor = true
         }
         // Nothing is sampled after this point. A detached element can keep answering for its old
@@ -140,9 +153,9 @@ struct SelectedMIDIRegion {
             if selected.isEmpty { throw Reader.Refusal.selectionScopeIncomplete }
             throw Reader.Refusal.regionBindingUnavailable
         }
-        let populationProven = allTracksAccountedFor && onePage
+        let populationProven = allTracksAccountedFor && completeWorkspace
         if selected.isEmpty {
-            guard populationProven else { throw Reader.Refusal.selectionScopeIncomplete }
+            guard populationProven else { throw scopeFailure() }
             return (selection, nil)
         }
         guard selected.count == 1 else { return (selection, nil) }
@@ -276,11 +289,12 @@ struct SelectedMIDIRegion {
         return matches
     }
 
-    // Only a single page on both axes rules out another virtualized row
-    // or region sharing the displayed path. Scrollable views stay unbound.
-    private static func singlePage(
+    // The saved order accounts for vertical rows only. The timeline can
+    // still omit a region sharing the displayed path on another horizontal page.
+    private static func workspaceCoverage(
         content: AXUIElement, headers: [AXUIElement], window: AXUIElement, runtime: AXLogicProElements.Runtime,
-        eventRows: EventListReadbackCollector.CensusRows?, sampled: inout [SampledList]
+        eventRows: EventListReadbackCollector.CensusRows?, savedOrder: Bool,
+        timelineScrollable: inout Bool, sampled: inout [SampledList]
     ) -> Bool {
         let ax = runtime.ax
         func parent(_ element: AXUIElement) -> AXUIElement? {
@@ -319,13 +333,22 @@ struct SelectedMIDIRegion {
             guard let owner: AXUIElement = AXHelpers.getAttribute(bar, kAXWindowAttribute, runtime: ax),
                   CFEqual(owner, window), let container = parent(bar), CFEqual(container, right),
                   let orientation: String = AXHelpers.getAttribute(bar, kAXOrientationAttribute, runtime: ax),
-                  axes.insert(orientation).inserted, disabled(bar),
+                  axes.insert(orientation).inserted else { return false }
+            if savedOrder && orientation == kAXVerticalOrientationValue as String { continue }
+            if savedOrder, orientation == kAXHorizontalOrientationValue as String,
+               let enabled: NSNumber = AXHelpers.getAttribute(bar, kAXEnabledAttribute, runtime: ax),
+               CFGetTypeID(enabled) == CFBooleanGetTypeID(), enabled.boolValue {
+                timelineScrollable = true
+                return false
+            }
+            guard disabled(bar),
                   let value: NSNumber = AXHelpers.getAttribute(bar, kAXValueAttribute, runtime: ax),
                   CFGetTypeID(value) == CFNumberGetTypeID(), value == 0 || value == 1,
                   // The deciding state again after the value read; the lists are renewed later.
                   disabled(bar) else { return false }
         }
         return axes == [kAXHorizontalOrientationValue as String, kAXVerticalOrientationValue as String]
+            || (savedOrder && axes == [kAXHorizontalOrientationValue as String])
     }
 
     // A selected track can differ from the region's track. Follow the region's owner and
@@ -340,7 +363,7 @@ struct SelectedMIDIRegion {
               let url = URL(string: document), url.isFileURL,
               url.host == nil || url.host == "" || url.host == "localhost",
               url.path.hasPrefix("/"), url.path != "/",
-              inventory.coversWholePopulation, inventory.nonRegionCount == 0,
+              inventory.readsWholeTree, inventory.nonRegionCount == 0,
               inventory.layoutItemCount == inventory.regions.count,
               // A missing description shortens the rail and shifts later track indices.
               headers.count == inventory.trackHeaderCount, rail.count == headers.count,

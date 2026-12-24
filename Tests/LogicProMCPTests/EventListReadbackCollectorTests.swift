@@ -1851,11 +1851,31 @@ import Testing
         b.setAttribute(b.element(5040), kAXTitleAttribute as String, "Track 2")
         b.setAttribute(b.element(5004), kAXSelectedAttribute as String, false)
         b.setAttribute(b.element(5003), kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        b.setAttribute(b.element(5013), kAXEnabledAttribute as String, true)
+        b.setAttribute(b.element(5013), kAXValueAttribute as String, 0.5)
+        for id in [5040, 5041, 5042] {
+            b.setFrame(b.element(id), x: 10, y: 520, width: 80, height: 40)
+        }
+        let path = try #require(b.makeAXRuntime().children(b.element(3)).first {
+            b.attributeValue($0, kAXHelpAttribute as String) as? String == "Region Path"
+        })
+        b.setAttribute(path, kAXValueAttribute as String, "Region 2")
+        b.setAttribute(b.element(5042), kAXSelectedAttribute as String, true)
+        b.setAttribute(b.element(5041), kAXSelectedChildrenAttribute as String, [b.element(5042)])
+        let selected = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        #expect(selected.selectedRegionObservation.trackIndex == 1)
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(selected)))
+        do {
+            let held = body["event_list_owner_proven"] as? Bool == true
+            #expect(held)
+        }
+        b.setAttribute(b.element(5042), kAXSelectedAttribute as String, false)
+        b.setAttribute(b.element(5041), kAXSelectedChildrenAttribute as String, [AXUIElement]())
         #expect(throws: SelectedRegionEventListReader.Refusal.noRegionSelected) {
             _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
         }
         b.setAttribute(b.element(5014), kAXEnabledAttribute as String, true)
-        #expect(throws: SelectedRegionEventListReader.Refusal.selectionScopeIncomplete) {
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionGap(.timeline)) {
             _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
         }
         #expect(b.setCalls.isEmpty)
@@ -1880,7 +1900,8 @@ import Testing
         default:
             b.setAttribute(b.element(5013), kAXEnabledAttribute as String, true)
         }
-        #expect(throws: SelectedRegionEventListReader.Refusal.selectionScopeIncomplete) {
+        let expected: SelectedRegionEventListReader.Refusal = gap == "hiddenTracks" ? .selectionGap(.hidden) : .selectionScopeIncomplete
+        #expect(throws: expected) {
             _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
         }
         #expect(b.setCalls.isEmpty)

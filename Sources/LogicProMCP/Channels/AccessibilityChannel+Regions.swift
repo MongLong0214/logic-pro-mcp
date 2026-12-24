@@ -85,7 +85,7 @@ extension AccessibilityChannel {
         /// about the tracks above it.
         let trackHeadersWithinViewport: Int
 
-        /// Region layout items the traversal found and then DROPPED for lying outside the window.
+        /// Region layout items outside the window, dropped unless keepingOutOfView is requested.
         ///
         /// This is the horizontal axis, and it is not implied by the header count: a region at bar 33
         /// sits far to the right of a window whose every track header is visible. An early version of
@@ -97,6 +97,7 @@ extension AccessibilityChannel {
         /// Exposed headers whose stack state is unreadable or whose descendants are collapsed.
         /// Computed from those same AX headers, never from cache counts or guessed metadata.
         let trackHeadersWithStackVisibilityGaps: Int
+        var hasClosedStack = false
 
         /// #1692: layout items whose AXHelp read FAILED (not absent). Such an item may be a region,
         /// and it is dropped from `regions`, so a read with any of these is not a full population.
@@ -381,8 +382,10 @@ extension AccessibilityChannel {
         } else {
             headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
         }
+        var hasClosedStack = false
         let stackVisibilityGaps = headers.filter { header in
             let stack = AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.ax)
+            if stack.collapsed == true { hasClosedStack = true }
             if stack.isStackHeader == false { return false }
             return !(stack.isStackHeader == true && stack.collapsed == false)
         }.count
@@ -437,9 +440,9 @@ extension AccessibilityChannel {
             let help = (try? helpRead.get()) ?? ""
             let isRegion = AXLocalePolicy.regionHelpKeyword.containsAny(in: help)
             guard isRegion else { nonRegionCount += 1; continue }
-            guard keepingOutOfView || isVisibleArrangeRegion(item, within: window, runtime: runtime.ax) else {
+            if !isVisibleArrangeRegion(item, within: window, runtime: runtime.ax) {
                 regionItemsOutsideViewport += 1
-                continue
+                if !keepingOutOfView { continue }
             }
 
             let name = AXHelpers.getDescription(item, runtime: runtime.ax) ?? ""
@@ -490,7 +493,7 @@ extension AccessibilityChannel {
                 headerIsWithinViewport($0, within: window, runtime: runtime.ax)
             }.count,
             regionItemsOutsideViewport: regionItemsOutsideViewport,
-            trackHeadersWithStackVisibilityGaps: stackVisibilityGaps,
+            trackHeadersWithStackVisibilityGaps: stackVisibilityGaps, hasClosedStack: hasClosedStack,
             layoutItemsWithUnreadableHelp: layoutItemsWithUnreadableHelp,
             layoutTraversalIncomplete: layoutTraversalIncomplete,
             visibleFrame: visibleFrame

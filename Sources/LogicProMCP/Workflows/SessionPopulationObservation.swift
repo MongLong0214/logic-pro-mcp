@@ -33,9 +33,10 @@ enum SessionPopulationObservation {
         var restoredTracks: [TrackState]? = nil
         /// The live held view control, not a claim about saved/live population equivalence.
         var hiddenTracksShown: Bool? = nil
-        /// The held page corroborated by the live Hide control or the clean saved order.
+        /// A held all-shown page or the clean saved order of the entire rail.
         /// Requires an independent bound count for complete whole-population coverage.
         var populationEndSource: String? = nil
+        var trackGap: SavedTrackRail.Gap? = nil
         /// Strict selected-child membership corroborated against physical headers
         /// throughout the fresh read. Never an end witness for the whole project.
         var selectedTrackMembershipObserved = false
@@ -878,6 +879,7 @@ enum SessionPopulationObservation {
         var rows: [TrackRow]
         let ambiguousTrackIndices: [Int]
         let collapsedStackRows: [Int]
+        var nextStep: String? = nil
 
         enum CodingKeys: String, CodingKey {
             case coverage
@@ -886,6 +888,7 @@ enum SessionPopulationObservation {
             case rows
             case ambiguousTrackIndices = "ambiguous_track_indices"
             case collapsedStackRows = "collapsed_stack_rows"
+            case nextStep = "next_step"
         }
     }
 
@@ -1370,7 +1373,8 @@ enum SessionPopulationObservation {
             ),
             rows: rows,
             ambiguousTrackIndices: ambiguousTrackIndices,
-            collapsedStackRows: collapsedStackRows
+            collapsedStackRows: collapsedStackRows,
+            nextStep: tracksCoverage == .partial ? capture.freshPopulation?.trackGap?.rawValue : nil
         )
 
         // `mixerDataSource` is the sole producer of these three labels, and `logic://mixer`

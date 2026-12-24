@@ -417,8 +417,8 @@ struct Issue965FreshPopulationAcquisitionTests {
         return fixture
     }
 
-    @Test("Whole population needs a real all-shown single-page end, not merely saved count agreement",
-          arguments: ["saved", "saved_dirty", "saved_unknown", "saved_late_edit", "saved_reordered",
+    @Test("Whole population requires the saved order or an all-shown page with a matching count",
+          arguments: ["saved", "saved_scrolled", "saved_missing", "saved_dirty", "saved_unknown", "saved_late_edit", "saved_reordered",
                       "complete", "complete_bottom", "flat_hierarchy", "flat_hierarchy_no_navigation", "flat_hierarchy_bottom",
                       "flat_hierarchy_hidden", "flat_hierarchy_count_gap", "flat_hierarchy_open_stack",
                       "hidden", "scrollable", "scrolled", "negative_scroll", "out_of_range_scroll", "nonfinite_scroll", "infinite_scroll", "offscreen", "missing_row",
@@ -435,15 +435,18 @@ struct Issue965FreshPopulationAcquisitionTests {
         let f = hiddenViewFixture(shown: fault != "hidden" && fault != "flat_hierarchy_hidden")
         let second = f.builder.element(965_990), workspace = f.builder.element(965_991)
         let content = f.builder.element(965_992), vertical = f.builder.element(965_993)
-        for (i, header) in [f.header, second].enumerated() {
+        let large = fault == "saved_scrolled" || fault == "saved_missing"
+        let titles = (0..<(large ? 100 : 2)).map { "Track \($0 % 7 + 1)" }
+        let headers = [f.header, second] + (2..<titles.count).map { f.builder.element(968_100 + $0) }
+        for (i, header) in headers.enumerated() {
             f.builder.setRole(header, kAXLayoutItemRole as String)
-            f.builder.setAttribute(header, kAXTitleAttribute as String, "Track \(i + 1)")
-            f.builder.setAttribute(header, kAXDescriptionAttribute as String, "Track \(i + 1) “Track \(i + 1)”")
+            f.builder.setAttribute(header, kAXTitleAttribute as String, titles[i])
+            f.builder.setAttribute(header, kAXDescriptionAttribute as String, "Track \(i + 1) “\(titles[i])”")
             f.builder.setAttribute(header, kAXSelectedAttribute as String, false)
             f.builder.setFrame(header, x: 0, y: CGFloat(i * 40), width: 200, height: 40)
             f.builder.setChildren(header, [])
         }
-        f.builder.setChildren(f.rail, fault == "missing_row" ? [f.header] : [f.header, second])
+        f.builder.setChildren(f.rail, fault == "missing_row" ? [f.header] : headers)
         if fault == "flat_hierarchy_open_stack" {
             let disclosure = f.builder.element(965_996)
             f.builder.setRole(disclosure, kAXDisclosureTriangleRole as String)
@@ -497,7 +500,13 @@ struct Issue965FreshPopulationAcquisitionTests {
             readPlistData: { _ in metadata }, mtime: { _ in Date(timeIntervalSince1970: 0) }, sleep: { _ in })
         let close = f.builder.element(965_997)
         if fault.hasPrefix("saved") {
-            try SavedTrackRailTests.writeBundle(at: bundle)
+            try SavedTrackRailTests.writeBundle(at: bundle, names: titles)
+            if large {
+                f.builder.setFrame(headerScroll, x: 0, y: 0, width: 200, height: 30)
+                f.builder.setAttribute(vertical, kAXEnabledAttribute as String, true)
+                f.builder.setAttribute(vertical, kAXValueAttribute as String, 0.5)
+                if fault == "saved_missing" { f.builder.setChildren(f.rail, Array(headers.dropLast())) }
+            }
             reader = .production
             f.builder.setChildren(f.builder.element(965_972), [])
             f.builder.setAttribute(f.window, kAXCloseButtonAttribute as String, close)
@@ -557,9 +566,13 @@ struct Issue965FreshPopulationAcquisitionTests {
         let tracks = try #require(body["tracks"] as? [String: Any])
         let witnesses = try #require(tracks["witnesses"] as? [String: Any])
         let completeFlat = fault == "flat_hierarchy" || fault == "flat_hierarchy_no_navigation" || fault == "flat_hierarchy_bottom"
-        if fault == "saved" {
+        if fault == "saved_dirty" {
+            #expect(tracks["next_step"] as? String == "Save the project.")
+        }
+        if fault == "saved" || fault == "saved_scrolled" {
             #expect(tracks["coverage"] as? String == "complete")
             #expect(witnesses["population_end_source"] as? String == "saved_arrange_order")
+            #expect(witnesses["count"] as? Int == titles.count)
             #expect(witnesses["hidden_tracks_shown"] == nil)
         } else if fault == "complete" || fault == "complete_bottom" || completeFlat || fault == "flat_hierarchy_open_stack" {
             #expect(tracks["coverage"] as? String == "complete", "A real one-page end must be usable, not unconditional count-only partial coverage")

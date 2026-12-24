@@ -90,17 +90,24 @@ extension MIDIDispatcher {
             switch classifiedError {
             case MIDITrackFileExport.Failure.invalidDestination: code = "invalid_destination"
             case MIDITrackFileExport.Failure.destinationExists: code = "destination_exists"
-            case MIDITrackFileExport.Failure.unboundProject: code = "unbound_project"
-            case MIDITrackFileExport.Failure.incompleteTrackPopulation: code = "incomplete_track_population"
-                fields["next_step"] = "Save the project, show hidden tracks, open every stack and let all tracks and the whole timeline fit in view: "
-                    + "navigate.zoom_to_fit with no region selected does the last. Then ask again."
+            case MIDITrackFileExport.Failure.unboundProject:
+                code = "unbound_project"
+                fields["next_step"] = "Check that the project reference identifies the open saved project."
+            case let gap as SavedTrackRail.Gap:
+                code = "incomplete_track_population"
+                fields["next_step"] = gap.rawValue
+            case MIDITrackFileExport.Failure.incompleteTrackPopulation:
+                code = "incomplete_track_population"
+                fields["next_step"] = SavedTrackRail.Gap.order.rawValue
             case MIDITrackFileExport.Failure.ambiguousTarget(let indices):
                 code = "ambiguous_target"
+                fields["next_step"] = SavedTrackRail.Gap.duplicates.rawValue
                 fields["colliding_track_indices"] = indices
                 fields["temporary_rename_available"] = true
                 uiEffects = ["temporary_track_name": "not_changed"]
             case MIDITrackFileExport.Failure.temporaryRenameUnavailable(let indices):
                 code = "temporary_rename_unavailable"
+                fields["next_step"] = SavedTrackRail.Gap.duplicates.rawValue
                 fields["colliding_track_indices"] = indices
                 uiEffects = ["temporary_track_name": "not_changed"]
             case MIDITrackFileExport.Failure.temporaryRenamePreparationUnconfirmed(

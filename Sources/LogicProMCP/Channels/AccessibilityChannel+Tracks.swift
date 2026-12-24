@@ -1570,6 +1570,10 @@ extension AccessibilityChannel {
         switch strictTrackSortStateRead(runtime: runtime) {
         case .read(let read):
             beforeRead = read
+        case .populationGap(let gap):
+            return trackSortStateC(.readbackUnavailable, criterion: criterion.rawValue,
+                reason: "before_order_unreadable", hint: "The full track order could not be verified before sorting.",
+                extras: ["next_step": gap.rawValue])
         case .unavailable:
             return trackSortStateC(
                 .readbackUnavailable,
@@ -1788,6 +1792,7 @@ extension AccessibilityChannel {
 
     private enum StrictTrackSortStateRead {
         case read(TrackSortStateRead)
+        case populationGap(SavedTrackRail.Gap)
         case unavailable
         case unreadable(stage: String, status: String)
         case stackStateUnreadable(index: Int, name: String)
@@ -1820,39 +1825,68 @@ extension AccessibilityChannel {
         }
         let names: [String]
         var savedHeaders: [AXUIElement]?
-        if let page = singlePageEnd(headers, in: window, runtime: runtime, checking: {}, permittingRead: { !Task.isCancelled }) {
+        let page = singlePageEnd(headers, in: window, runtime: runtime, checking: {}, permittingRead: { !Task.isCancelled })
+        let edited = original == nil ? SavedTrackRail.edited(window, runtime.ax) : nil
+        let verifySaved = original?.savedHeaders != nil || edited == false
+        func missingOrder(_ shown: Bool?) -> StrictTrackSortStateRead {
+            if shown == false { return .populationGap(.hidden) }
+            if edited == true { return .populationGap(.save) }
+            for header in headers {
+                guard !Task.isCancelled else { return .unavailable }
+                if AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.ax).isStackHeader == true {
+                    return .populationGap(.flat)
+                }
+                if readTrackHideButton(header, in: window, runtime: runtime) == true { return .populationGap(.hidden) }
+            }
+            return .populationGap(.order)
+        }
+        if page != nil || verifySaved {
+            var observedView: Bool?
             let result = trackSortPage(headers, visible: headers, window: window, document: document, runtime: runtime,
-                missingControl: { observed in
-                    if let original {
-                        // A sort can dirty the document. Verify a permutation of
-                        // the held targets only, without consulting the old save.
-                        guard let held = original.savedHeaders, held.count == headers.count,
-                              CFEqual(original.window, window), original.document.utf8.elementsEqual(document.utf8)
-                        else { return false }
+                verifyOrder: { observed, shown in
+                    observedView = shown
+                    guard shown != false else { return false }
+                    if let held = original?.savedHeaders, let original {
+                        // The menu can dirty the project. Verify the exact original
+                        // headers and names after the press, never the old disk order.
+                        guard held.count == headers.count, CFEqual(original.window, window),
+                              original.document.utf8.elementsEqual(document.utf8) else { return false }
                         for (i, header) in held.enumerated() {
                             guard let j = headers.firstIndex(where: { CFEqual($0, header) }),
                                   observed[j].utf8.elementsEqual(original.tracks[i].name.utf8),
                                   readTrackHideButton(header, in: window, runtime: runtime) != true else { return false }
                         }
                     } else {
-                        guard SavedTrackRail.matchesPage(headers, in: window, document: document, runtime: runtime,
-                                                         expectedNames: observed) else { return false }
+                        if page != nil && shown == true { return true }
+                        guard verifySaved, SavedTrackRail.matchesRail(headers, in: window, document: document,
+                            runtime: runtime, expectedNames: observed) else { return false }
                     }
                     savedHeaders = headers
                     return true
                 })
             switch result {
             case .success(let values): names = values
-            case .failure(let failure): return failure.read
+            case .failure(let failure):
+                guard case .unavailable = failure.read else { return failure.read }
+                guard observedView == true, page == nil, original?.savedHeaders == nil else { return missingOrder(observedView) }
+                switch scrolledTrackSortCensus(headers, window: window, document: document, runtime: runtime) {
+                case .success(let census): names = census
+                case .failure(let failure): return failure.read
+                }
             }
             if savedHeaders != nil {
-                guard page.matches(singlePageEnd(headers, in: window, runtime: runtime, checking: {}, permittingRead: { !Task.isCancelled })),
-                      AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime) == nil,
+                guard case .success(let current) = trackSortRail(in: window, runtime: runtime),
+                      current.elementsEqual(headers, by: { CFEqual($0, $1) }),
+                      let first = headers.first,
+                      let rail: AXUIElement = AXHelpers.getAttribute(first, kAXParentAttribute as String, runtime: runtime.ax),
+                      SavedTrackRail.holds(headers, on: rail, ax: runtime.ax),
+                      AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)?.shown != false,
                       original != nil || SavedTrackRail.edited(window, runtime.ax) == false
                 else { return .unavailable }
-            } else if original?.savedHeaders != nil { return .unavailable }
+            }
         } else {
-            guard original?.savedHeaders == nil else { return .unavailable }
+            let shown = AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)?.shown
+            guard shown == true else { return missingOrder(shown) }
             switch scrolledTrackSortCensus(headers, window: window, document: document, runtime: runtime) {
             case .success(let census): names = census
             case .failure(let failure): return failure.read
@@ -1885,11 +1919,11 @@ extension AccessibilityChannel {
     }
 
     /// Names and flat shapes of the `visible` rows of one fully read rail page,
-    /// with hidden tracks shown or independent single-page membership proof.
+    /// with hidden tracks shown or an independently verified complete rail.
     private static func trackSortPage(_ headers: [AXUIElement], visible: [AXUIElement], window: AXUIElement,
                                       document: String,
                                       runtime: AXLogicProElements.Runtime,
-                                      missingControl: ([String]) -> Bool = { _ in false }) -> TrackSortStep<[String]> {
+                                      verifyOrder: ([String], Bool?) -> Bool = { _, shown in shown == true }) -> TrackSortStep<[String]> {
         // Read each name once. The page witness compares the raw children to
         // these handles, so filtered or virtualized rows cannot form a census.
         var names: [String] = []
@@ -1903,7 +1937,7 @@ extension AccessibilityChannel {
         }
         names.reverse()
         let view = AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)
-        guard view?.shown ?? missingControl(names) else {
+        guard verifyOrder(names, view?.shown) else {
             return .failure(.init(read: .unavailable))
         }
         var page: [String] = []
@@ -2287,6 +2321,12 @@ extension AccessibilityChannel {
         extras: [String: Any] = [:]
     ) -> ChannelResult {
         var details = extras
+        switch reason {
+        case "duplicate_name_reference_identity_unprovable": details["next_step"] = "Give duplicate tracks unique names."
+        case "collapsed_track_stack", "expanded_track_stack": details["next_step"] = SavedTrackRail.Gap.flat.rawValue
+        case "before_order_unreadable" where details["next_step"] == nil: details["next_step"] = SavedTrackRail.Gap.order.rawValue
+        default: break
+        }
         details["operation"] = "track.sort_verified"
         if reason == "before_order_unreadable" {
             details["next_step"] = "Save the project, show hidden tracks and expand stacks. Fit all tracks in view before sorting."
