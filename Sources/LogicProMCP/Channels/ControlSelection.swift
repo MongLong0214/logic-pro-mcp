@@ -27,7 +27,62 @@ enum ControlSelection {
     ]
 
     /// Only the arm_only dispatcher owns a sweep. Ordinary arm writes retain isolation.
-    @TaskLocal static var armSweep = false
+    @TaskLocal static var armSweep: ArmSweep?
+
+    /// Shared selections belong to the whole sweep. A temporary singleton is
+    /// valid only on the retained document, rail, Mixer and ordered rows.
+    final class ArmSweep: @unchecked Sendable {
+        private let lock = NSLock()
+        private var original: Snapshot?
+        private var temporary: Int?
+
+        private func stillOwned(_ start: Snapshot) -> Bool {
+            guard let temporary, let now = start.live() else { return false }
+            return now.rail == [temporary] && now.mixer == [temporary]
+        }
+
+        var selectionLost: Bool {
+            lock.withLock { original.map { !stillOwned($0) } ?? false }
+        }
+
+        func refusal(index: Int) -> ChannelResult {
+            return .error(HonestContract.encodeStateC(error: .trackSelectionFailed,
+                hint: "The arm sweep could not prove its next selection.",
+                extras: ["track": index, "selection_error": "arm_sweep_selection_lost",
+                         "write_attempted": false, "fallback_unsafe": true]))
+        }
+
+        func prepare(_ step: Snapshot) -> Bool {
+            lock.withLock {
+                if let original {
+                    guard stillOwned(original), let temporary,
+                          step.tracks == [temporary], step.mixer?.selected == [temporary] else { return false }
+                    if step.index == temporary { return true }
+                } else {
+                    guard step.tracks.count > 1, step.tracks == step.mixer?.selected else { return true }
+                    original = step
+                }
+                guard step.isolate() else { return false }
+                temporary = step.index
+                return true
+            }
+        }
+
+        var ownsSelection: Bool { lock.withLock { original != nil } }
+
+        func finish() -> Bool? {
+            lock.withLock {
+                guard let original else { return nil }
+                guard let now = original.live() else { return false }
+                if now.rail == original.tracks && now.mixer == original.tracks { return true }
+                guard let temporary, now.rail == [temporary], now.mixer == [temporary],
+                      original.runtime.modifiersDown().isEmpty,
+                      AccessibilityChannel.textEditorFocusedRefusal(runtime: original.runtime) == nil,
+                      !AXHelpers.controlLookupStopped else { return false }
+                return original.set(original.tracks)
+            }
+        }
+    }
     /// With unknown Mixer membership neither a key nor a surface may target its selection.
     @TaskLocal static var headerOnly = false
     @TaskLocal static var directedToggle = false
@@ -344,6 +399,9 @@ enum ControlSelection {
         } ?? false
         let needsMixer = !field.headerControl || field.toggle || needsIsolation
         let visible = needsMixer ? Mixer.read(runtime) : nil
+        if field == .arm, let sweep = armSweep, sweep.ownsSelection, visible == nil || initial == nil {
+            return sweep.refusal(index: ordinal ?? -1)
+        }
         if field.toggle, visible == nil, let initial, !needsIsolation,
            let ordinal, initial.headers.indices.contains(ordinal) {
             // Only the header is in use. Retain the rail peer audit even if the
@@ -412,10 +470,17 @@ enum ControlSelection {
               held.map({ CFEqual($0.strip, population[index]) }) ?? true else {
             return source.refusal("The control's selection or target was unreadable. Nothing was changed.")
         }
-        if field == .arm, armSweep, mixer != nil, rail != nil {
-            // arm_only owns the sequence of individual selections. Its channel already
-            // checks the Select probe or the key target and reports any lost selection.
-            return await $covered.withValue(.arm) { await write() }
+        if field == .arm, let sweep = armSweep, mixer != nil, rail != nil {
+            if sweep.ownsSelection || (source.tracks.count > 1 && source.tracks == mixer?.selected) {
+                guard await OperationTraceWriteBoundaryArm.commitIfArmed(), sweep.prepare(source) else {
+                    return sweep.refusal(index: index)
+                }
+            }
+            // Do not let the keyboard rung try to restore the original group
+            // through the inert rail setters between a disarm and the target arm.
+            return await $covered.withValue(.arm) {
+                await $directedToggle.withValue(sweep.ownsSelection) { await write() }
+            }
         }
         let risk = source.atRisk
         var peers = Set(source.members + risk)

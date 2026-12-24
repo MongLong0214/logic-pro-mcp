@@ -238,14 +238,16 @@ final class Logic13SelectFixture: @unchecked Sendable {
         events.append(shows ? "mixer_shown" : "mixer_hidden")
     }
 
-    func toggleRuntime(plainSucceeds: Bool = false, guarded: Bool = false) -> AccessibilityChannel.Runtime {
+    func toggleRuntime(plainSucceeds: Bool = false, guarded: Bool = false,
+                       onToggle: (@Sendable ([String: String]) -> ChannelResult)? = nil) -> AccessibilityChannel.Runtime {
         AccessibilityChannel.Runtime(
             isTrusted: { true }, isLogicProRunning: { true }, appRoot: { [self] in app },
             transportState: { .error("unused") }, toggleTransportButton: { _ in .error("unused") },
             setTempo: { _ in .error("unused") }, setCycleRange: { _ in .error("unused") },
             tracks: { .error("unused") }, selectedTrack: { .error("unused") }, selectTrack: { _ in .error("unused") },
-            setTrackToggle: { [self] _, _ in
+            setTrackToggle: { [self] params, _ in
                 events.append(mixerIsShown ? "toggle_visible" : "toggle_hidden")
+                if let onToggle { return onToggle(params) }
                 if plainSucceeds || mixerIsShown { return .success(HonestContract.encodeStateA(extras: ["observed": true])) }
                 return .error(Self.firstRefusal)
             }, renameTrack: { _ in .error("unused") }, mixerState: { .error("unused") },

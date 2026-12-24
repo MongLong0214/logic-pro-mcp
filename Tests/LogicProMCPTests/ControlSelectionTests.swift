@@ -238,8 +238,9 @@ struct ControlSelectionTests {
         let mcu = MockChannel(id: .mcu, notSent: "use header")
         await router.register(mcu)
         await router.register(AccessibilityChannel(runtime: f.toggleRuntime(plainSucceeds: true, guarded: true)))
+        let sweep = ControlSelection.ArmSweep()
         for (index, enabled) in [(2, false), (0, true)] {
-            let answer = await ControlSelection.$armSweep.withValue(true) {
+            let answer = await ControlSelection.$armSweep.withValue(sweep) {
                 await router.route(operation: "track.set_arm", params: ["index": String(index), "enabled": String(enabled)],
                                    debugRestriction: .unrestricted)
             }
@@ -249,6 +250,48 @@ struct ControlSelectionTests {
         }
         #expect(f.events == ["toggle_hidden", "toggle_hidden"])
         #expect(ControlSelection.Mixer.read(f.runtime)?.selected == [0, 1, 2, 3])
+    }
+
+    @Test(arguments: [[0, 2], [1, 2], [0, 1, 2, 3], [1, 2, 3, 4]], [false, true])
+    func armOnlyRestoresSharedSelectionOnceOrReportsLiveArms(group: [Int], loseSelection: Bool) async throws {
+        let f = fixture(.single)
+        f.selectTogether(group)
+        let armed = MutableBox(Set(loseSelection ? [2, 3] : [2]))
+        let labels = names
+        let router = ChannelRouter()
+        await router.register(MockChannel(id: .mcu, notSent: "no single original row"))
+        let runtime = f.toggleRuntime(guarded: true) { params in
+            guard let index = params["index"].flatMap(Int.init) else { return .error("missing index") }
+            #expect(f.mixerSelectedStrip == index)
+            #expect(ControlSelection.keyTargets(index, runtime: f.runtime))
+            let enable = params["enabled"] == "true"
+            if enable { armed.value.insert(index) } else { armed.value.remove(index) }
+            if loseSelection { f.selectTogether([4]) }
+            return .success(HonestContract.encodeStateA(extras: ["observed": enable, "write_attempted": true]))
+        }
+        await router.register(AccessibilityChannel(runtime: runtime))
+        let result = await TrackDispatcher.handle(command: "arm_only", params: ["index": .int(0)],
+            router: router, cache: StateCache(), liveTrackArms: {
+                labels.indices.map { .init(name: labels[$0], isArmed: armed.value.contains($0)) }
+            })
+        let body = try #require(decodedJSONObject(sharedToolText(result)))
+        let restored = try #require(body["selection_restored"] as? Bool)
+        #expect(restored == !loseSelection)
+        if loseSelection {
+            #expect(body["error"] as? String == "track_selection_failed")
+            #expect(body["armed_now"] as? [Int] == [3])
+            #expect(body["armed_track_names"] as? [String] == [labels[3]])
+            #expect(f.events == ["mixer_write:2", "toggle_hidden"])
+            #expect(f.mixerSelectedStrip == 4)
+        } else {
+            #expect(body["state"] as? String == "A")
+            #expect(armed.value == Set([0]))
+            #expect(f.events == ["mixer_write:2", "toggle_hidden", "mixer_write:0", "toggle_hidden",
+                                 "mixer_write:\(group[0])"])
+            #expect(ControlSelection.Mixer.read(f.runtime)?.selected == group)
+            let selected = AccessibilityChannel.ToggleSelection(runtime: f.runtime)?.selected
+            #expect(selected == labels.indices.map { group.contains($0) })
+        }
     }
 
     @Test func measuredHostSkipsInertRail() {

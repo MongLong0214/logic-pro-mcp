@@ -845,6 +845,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             // sequence, so ONE arm scope spans it — the once-commit bit puts the
             // boundary on whichever of those routes dispatches a channel first
             // (a disarm hop when other tracks are armed, else the target arm).
+            let sweep = ControlSelection.ArmSweep()
             let armSequence = await withWriteBoundaryArmed(traceID) {
                 () async -> (disarmed: [Int], unverified: [Int], failed: [Int],
                              targetAttempted: Bool, armResult: ChannelResult) in
@@ -852,10 +853,14 @@ struct TrackDispatcher: OperationTraceDispatching {
                 var unverifiedDisarm: [Int] = []
                 var failedDisarm: [Int] = []
                 func setArm(_ target: Int, enabled: Bool) async -> ChannelResult {
-                    await ControlSelection.$armSweep.withValue(true) {
+                    let result = await ControlSelection.$armSweep.withValue(sweep) {
                         await router.route(operation: "track.set_arm",
                             params: ["index": String(target), "enabled": String(enabled)])
                     }
+                    guard sweep.selectionLost else { return result }
+                    var facts = trackArmEnvelope(result) ?? [:]
+                    facts["selection_error"] = "arm_sweep_selection_lost"
+                    return result.with(message: HonestContract.jsonString(facts))
                 }
                 for t in tracks where t.id != index && t.isArmed != false {
                     // #1040: an arm the header read could not read may be on. It is not sent a
@@ -884,7 +889,30 @@ struct TrackDispatcher: OperationTraceDispatching {
             let disarmed = armSequence.disarmed
             let unverifiedDisarm = armSequence.unverified
             let failedDisarm = armSequence.failed
-            let armResult = armSequence.armResult
+            // Both the normal exit and a stopped peer pass through this one restoration.
+            let restored = sweep.finish()
+            var armResult = armSequence.armResult
+            var observations: [String: Any] = [:]
+            if let restored { observations["selection_restored"] = restored }
+            if restored == false || armSelectionFailure(armResult) != nil || !trackToggleResultIsVerified(armResult)
+                || !failedDisarm.isEmpty || !unverifiedDisarm.isEmpty {
+                // A checkbox can have changed even when the channel could not
+                // prove restoration. Never infer this list from the attempted steps.
+                if let rows = AXHelpers.deadlineSearch({ liveTrackArms?() }), !rows.isEmpty {
+                    let armed = rows.indices.filter { rows[$0].isArmed == true }
+                    observations["armed_now"] = armed
+                    observations["armed_track_names"] = armed.map { rows[$0].name ?? "Track \($0)" }
+                    observations["arm_state_unreadable"] = rows.indices.filter { rows[$0].isArmed == nil }
+                } else {
+                    observations["armed_now"] = NSNull()
+                }
+            }
+            if !observations.isEmpty {
+                var body = trackArmEnvelope(armResult) ?? ["detail": armResult.message,
+                                                            "verified": trackToggleResultIsVerified(armResult)]
+                body.merge(observations) { _, live in live }
+                armResult = armResult.with(message: HonestContract.jsonString(body))
+            }
             // A channel can verify its own checkbox and still lose selection. That does
             // not verify arm_only, especially when a peer disarm stopped the whole sweep.
             if let evidence = armSelectionFailure(armResult) {
@@ -895,6 +923,7 @@ struct TrackDispatcher: OperationTraceDispatching {
                     "disarmed": disarmed, "unverifiedDisarm": unverifiedDisarm,
                     "failedDisarm": failedDisarm, "channel_result": evidence,
                 ]
+                failure.merge(observations) { _, live in live }
                 for field in ["selection_restored", "selection_error", "write_attempted"] {
                     failure[field] = evidence[field]
                 }
@@ -1610,6 +1639,7 @@ struct TrackDispatcher: OperationTraceDispatching {
     private static func armSelectionFailure(_ result: ChannelResult) -> [String: Any]? {
         guard let body = trackArmEnvelope(result),
               body["selection_restored"] as? Bool == false ||
+              body["selection_error"] as? String == "arm_sweep_selection_lost" ||
               body["selection_error"] as? String == "selection_snapshot_unreadable" else { return nil }
         return body
     }
@@ -1653,6 +1683,9 @@ struct TrackDispatcher: OperationTraceDispatching {
             "detail": armResult.message,
         ]
         if let envelope = trackArmEnvelope(armResult) {
+            for key in ["selection_restored", "armed_now", "armed_track_names", "arm_state_unreadable"] {
+                response[key] = envelope[key]
+            }
             response["mixer_shown_and_hidden_again"] = envelope["mixer_shown_and_hidden_again"]
             response["requested_enabled"] = envelope["requested"] ?? envelope["enabled"] ?? true
             response["observed_enabled"] = envelope["observed"] ?? NSNull()
