@@ -54,6 +54,11 @@ struct Issue1906AutomationModeTests {
 
         var runtime: AXLogicProElements.Runtime {
             .init(logicProPID: { 4242 }, ax: b.makeAXRuntime(appElement: app, setAttributeHandler: nil, performActionHandler: { [self] element, action in
+                if action == kAXCancelAction as String, CFEqual(element, b.element(9400)) {
+                    cancelled += 1
+                    b.setChildren(b.element(9003), [b.element(9001), mixer])
+                    return true
+                }
                 if action == kAXCancelAction as String { cancelled += 1; b.setChildren(mixer, strips); return true }
                 for strip in 0..<2 where CFEqual(element, b.element(9204 + strip * 10)) {
                     opened = strip
@@ -120,9 +125,29 @@ struct Issue1906AutomationModeTests {
     }
 
     @Test(arguments: ["mixer.set_send_mode_verified", "mixer.set_output_verified", "mixer.set_input_bus_verified",
-                      "mixer.get_input_bus_verified", "mixer.set_send_output_verified", "plugin.insert_verified"])
+                      "mixer.get_input_bus_verified", "mixer.set_send_output_verified", "plugin.insert_verified",
+                      "plugin.scan_presets", "chord.write", "region.create", "nav.delete_marker",
+                      "edit.normalize", "edit.bounce_in_place", "track.duplicate", "track.delete", "edit.undo"])
     func popupGuardCoversOtherMixerOpeners(operation: String) {
         #expect(AccessibilityChannel.PopupWatch.covers(operation))
+    }
+
+    @Test func cleanupNeedsOneNewSheetAndNeverAcceptsAReplacement() throws {
+        let f = Fixture(), b = f.b
+        let window = b.element(9003), rail = b.element(9001), sheet = b.element(9400), other = b.element(9401)
+        let watch = try #require(AccessibilityChannel.PanelWatch(owner: window, runtime: f.runtime))
+        for item in [sheet, other] {
+            b.setRole(item, kAXSheetRole as String)
+            b.setChildren(item, [])
+        }
+        b.setChildren(window, [rail, f.mixer, sheet, other])
+        #expect(!watch.close(sheet: true))
+        b.setChildren(window, [rail, f.mixer, sheet])
+        #expect(AccessibilityChannel.PanelWatch(owner: window, runtime: f.runtime) == nil)
+        #expect(!watch.close(sheet: true, matching: other))
+        #expect(f.cancelled == 0)
+        #expect(watch.close(sheet: true))
+        #expect(f.cancelled == 1)
     }
 
     @Test func directMixerMenuIsUsedAndClosed() async {

@@ -40,6 +40,7 @@ struct Issue291PhysicalStripReferenceTests {
         var onChildrenResultRead: (@Sendable (AXUIElement) -> Void)?
         var onActionNamesRead: (@Sendable (AXUIElement) -> Void)?
         var outputPressFailure: AXHelpers.AXStatusError?
+        var redrawOnOutput = false
         var outputPressOpensMenu = true
         var outputLeafLabel = "Output 3-4"
         var outputMenuWrapper: AXUIElement?
@@ -189,6 +190,12 @@ struct Issue291PhysicalStripReferenceTests {
                 }
                 if CFEqual(element, pair), let slot = openedSlot {
                     b.setAttribute(slot, kAXDescriptionAttribute as String, outputLeafLabel)
+                    if redrawOnOutput {
+                        let replacement = b.element(2910991)
+                        b.setRole(replacement, kAXLayoutItemRole as String)
+                        b.setChildren(replacement, [b.element(2_910_104), slot, volumes[0], pans[0]])
+                        currentStrips[0] = replacement
+                    }
                     openedSlot = nil; b.setChildren(mixer, currentStrips); return true
                 }
             }
@@ -2287,6 +2294,23 @@ struct Issue291PhysicalStripReferenceTests {
             #expect(fixture.mutations.contains { CFEqual($0.0, fixture.outputs[0]) && $0.1 == kAXPressAction as String })
             #expect(!fixture.mutations.contains { CFEqual($0.0, fixture.outputs[1]) })
         }
+    }
+
+    @Test(arguments: [false, true])
+    func outputRedrawRequiresUniqueContent(duplicate: Bool) async throws {
+        let fixture = try Fixture(duplicateNames: duplicate)
+        defer { fixture.removeBundle() }
+        fixture.redrawOnOutput = true
+        let original = AXMixerStripBinding.Binding(window: fixture.window, mixer: fixture.mixer,
+            strip: fixture.strips[0], document: fixture.bundle.absoluteString)
+        let result = await AXMixerStripBinding.$current.withValue(original) {
+            await AccessibilityChannel.setOutputVerified(params: ["index": "0", "destination": "physical:3-4"],
+                runtime: fixture.logic, timing: .immediate)
+        }
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["state"] as? String == (duplicate ? "B" : "A"))
+        #expect(body["output_readback_stage"] as? String == (duplicate ? "strip_identity" : "destination"))
+        #expect(original.currentIndex(runtime: fixture.logic) == nil)
     }
 
     @Test(arguments: ["slot_help", "mixer_membership"])

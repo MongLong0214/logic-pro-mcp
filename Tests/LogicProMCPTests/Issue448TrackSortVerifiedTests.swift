@@ -135,6 +135,8 @@ private struct TrackSortAXFixture: @unchecked Sendable {
 
     init(
         orderAfterPress: [Int],
+        instrumentOrder: [Int]? = nil,
+        offersSortUndo: Bool = false,
         expectedReferenceOrder: [Int]? = nil,
         names: [String] = ["Kick", "Bass", "Piano"],
         observedNames: [String]? = nil,
@@ -269,7 +271,20 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         for item in [sortBy, sortByName, sortByCreation] { builder.setRole(item, kAXMenuItemRole as String) }
         builder.setChildren(menuBar, [file, edit, track])
         builder.setChildren(track, [sortBy])
-        builder.setChildren(sortBy, [sortByName, sortByCreation])
+        let undo = builder.element(448_997)
+        if offersSortUndo {
+            builder.setRole(undo, kAXMenuItemRole as String)
+            builder.setAttribute(undo, kAXIdentifierAttribute, "undo:")
+            builder.setAttribute(undo, kAXTitleAttribute, "Undo Rename")
+            builder.setAttribute(undo, kAXEnabledAttribute, true)
+            builder.setChildren(undo, [])
+            builder.setChildren(edit, [undo])
+        }
+        let instrument = builder.element(448_998)
+        builder.setRole(instrument, kAXMenuItemRole as String)
+        builder.setAttribute(instrument, kAXTitleAttribute, "악기 이름")
+        builder.setAttribute(instrument, kAXEnabledAttribute, true)
+        builder.setChildren(sortBy, [sortByName, sortByCreation] + (instrumentOrder == nil ? [] : [instrument]))
         if includingMixerView {
             builder.setAttribute(app, kAXFrontmostAttribute as String, true)
             builder.setRole(arrange, kAXWindowRole as String)
@@ -522,6 +537,18 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                     builder.setChildren(arrange, children.filter { !CFEqual($0, mixer) } + (probe.mixerShowing ? [mixer] : []))
                     builder.setAttribute(mixerToggle, kAXTitleAttribute as String, probe.mixerShowing ? "믹서 가리기" : "믹서 보기")
                     builder.setAttribute(view, kAXSelectedAttribute as String, false)
+                    return true
+                }
+                if offersSortUndo, CFEqual(element, undo), action == kAXPressAction as String {
+                    display(headers)
+                    return true
+                }
+                if let instrumentOrder, CFEqual(element, instrument), action == kAXPressAction as String {
+                    if offersSortUndo, let title = AXLocalePolicy.sortUndoTitle("ko-KR") {
+                        builder.setAttribute(undo, kAXTitleAttribute, title)
+                    }
+                    probe.recordPress()
+                    display(instrumentOrder.map { headers[$0] })
                     return true
                 }
                 guard action == kAXPressAction as String,
@@ -2223,6 +2250,59 @@ struct Issue969TrackSortCancellationTests {
         let written = try #require(body["write_attempted"] as? Bool)
         #expect(!written)
         try assertRailOrder(fixture, indices: [0, 1, 2])
+    }
+
+    @Test func nameSortIdentifiesTheTwoExactLeavesInEveryShippedLocale() throws {
+        #expect(AXLocalePolicy.sortNameTitles.count == 10)
+        for (locale, titles) in AXLocalePolicy.sortNameTitles {
+            #expect(TrackSortCriterion.measuredCriterion(forObservedMenuItemLabel: titles.track, localeIdentifier: locale) == .trackName)
+            #expect(TrackSortCriterion.measuredCriterion(forObservedMenuItemLabel: titles.instrument, localeIdentifier: locale) == .instrumentName)
+            do {
+                let held = AXLocalePolicy.sortUndoTitle(locale)?.contains(titles.action) == true
+                #expect(held)
+            }
+        }
+    }
+
+    @Test func aDifferentPermutationNeverTriggersInstrumentSort() throws {
+        let fixture = TrackSortAXFixture(orderAfterPress: [2, 1, 0], instrumentOrder: [1, 0, 2],
+                                         expectedReferenceOrder: [1, 0, 2])
+        let result = AccessibilityChannel.defaultSortTracks(
+            params: ["criterion": "track_name", "expected_order_json": fixture.expectedOrderJSON], runtime: fixture.runtime)
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(fixture.actionProbe.pressCount == 1)
+        #expect(body["state"] as? String == "B")
+        do {
+            let held = body["order_restored"] as? Bool == false
+            #expect(held)
+        }
+    }
+
+    @Test func wrongInstrumentOrderIsUndoneAndRemainsUnverified() throws {
+        let fixture = TrackSortAXFixture(orderAfterPress: [0, 1, 2], instrumentOrder: [2, 0, 1],
+                                         offersSortUndo: true, expectedReferenceOrder: [1, 0, 2])
+        let result = AccessibilityChannel.defaultSortTracks(
+            params: ["criterion": "track_name", "expected_order_json": fixture.expectedOrderJSON], runtime: fixture.runtime)
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(fixture.actionProbe.pressCount == 2)
+        #expect(body["state"] as? String == "B")
+        do {
+            let held = body["order_restored"] as? Bool == true
+            #expect(held)
+        }
+        try assertRailOrder(fixture, indices: [0, 1, 2])
+    }
+
+    @Test func unchangedNameSortUsesOneInstrumentPress() throws {
+        let fixture = TrackSortAXFixture(orderAfterPress: [0, 1, 2], instrumentOrder: [1, 0, 2],
+                                         expectedReferenceOrder: [1, 0, 2])
+        let result = AccessibilityChannel.defaultSortTracks(
+            params: ["criterion": "track_name", "expected_order_json": fixture.expectedOrderJSON], runtime: fixture.runtime)
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(fixture.actionProbe.pressCount == 2)
+        #expect(body["state"] as? String == "A")
+        #expect(body["actuated_criterion"] as? String == "instrument_name")
+        #expect(body["criteria_pressed"] as? [String] == ["track_name", "instrument_name"])
     }
 
     @Test("uncancelled unique-name sort presses the measured leaf once and reads Bass Kick Piano")

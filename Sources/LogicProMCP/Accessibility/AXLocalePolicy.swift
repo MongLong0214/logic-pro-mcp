@@ -1057,6 +1057,29 @@ enum AXLocalePolicy {
         .creationDate: "Creation Date",
     ]
 
+    // Logic.framework Localizable.strings, singular menu rows Track Name and
+    // Instrument Name, plus Undo %@ applied to Sort Tracks#und. The #acc
+    // plurals name other controls. Verify the actual leaf before every press.
+    static let sortNameTitles: [String: (track: String, instrument: String, action: String)] = [
+        "en-US": ("Track Name", "Instrument Name", "Sort Tracks"),
+        "ko-KR": ("트랙 이름", "악기 이름", "트랙 정렬"),
+        "ja-JP": ("トラック名", "音源名", "トラックを並べ替え"),
+        "de-DE": ("Spurname", "Instrumentname", "Spuren sortieren"),
+        "es-ES": ("Nombre de pista", "Nombre de instrumento", "ordenación de pistas"),
+        "fr-FR": ("Nom de la piste", "Nom d’instrument", "Trier les pistes"),
+        "it-IT": ("Nome traccia", "Nome strumento", "Ordina tracce"),
+        "pt-BR": ("Nome da Pista", "Nome do instrumento", "Ordenar Pistas"),
+        "zh-CN": ("轨道名称", "乐器名称", "对轨道排序"),
+        "zh-TW": ("音軌名稱", "樂器名稱", "排序音軌"),
+    ]
+
+    static func sortUndoTitle(_ locale: String) -> String? {
+        guard let names = sortNameTitles[locale],
+              let index = topLevelMenuTitlesByLocale.firstIndex(where: { $0.locale == locale }),
+              undoMenuItemPrefix.labels.indices.contains(index) else { return nil }
+        return undoMenuItemPrefix.labels[index].replacingOccurrences(of: "%@", with: names.action)
+    }
+
     static let sortTracksByMIDIChannelMenuItem = LabelSet(
         canonical: "MIDI 채널",
         variants: ["MIDI Channel", "MIDI Channels", "MIDIチャンネル", "MIDI-Kanäle", "Canales MIDI", "Canaux MIDI", "Canali MIDI", "Canais de MIDI", "MIDI 通道", "MIDI 聲道", "MIDI-Kanal", "Canal MIDI", "Canale MIDI", "Canal de MIDI"],

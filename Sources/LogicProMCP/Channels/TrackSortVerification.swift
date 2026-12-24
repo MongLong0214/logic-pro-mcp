@@ -41,6 +41,16 @@ enum TrackSortCriterion: String, CaseIterable, Sendable, Hashable {
         }
     }
 
+    func menuTitle(for locale: String?) -> String? {
+        if let measured = measuredLabel(for: locale) { return measured }
+        guard let locale, let names = AXLocalePolicy.sortNameTitles[locale] else { return nil }
+        switch self {
+        case .trackName: return names.track
+        case .instrumentName: return names.instrument
+        default: return nil
+        }
+    }
+
     /// Maps the title read from the menu leaf itself back to its stable API
     /// identity. The sort transaction uses this after locating the leaf: the
     /// request tells us what to look for, while this value tells us what was
@@ -49,7 +59,7 @@ enum TrackSortCriterion: String, CaseIterable, Sendable, Hashable {
         forObservedMenuItemLabel label: String,
         localeIdentifier: String?
     ) -> TrackSortCriterion? {
-        let matches = allCases.filter { $0.measuredLabel(for: localeIdentifier) == label }
+        let matches = allCases.filter { $0.menuTitle(for: localeIdentifier) == label }
         return matches.count == 1 ? matches[0] : nil
     }
 }

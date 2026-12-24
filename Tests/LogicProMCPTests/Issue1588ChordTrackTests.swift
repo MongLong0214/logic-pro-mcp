@@ -44,6 +44,8 @@ private final class ChordFake: @unchecked Sendable {
     var notePressAnswered = true
     var loseSecondHit = false
     var replaceEditor = false
+    var wide = false
+    var wrongField = false
     var wrongAnchor = false
     var foreignPopoverWindow = false
     var unreadableAfterEscape = false
@@ -176,8 +178,8 @@ private final class ChordFake: @unchecked Sendable {
         b.setChildren(menuBar, [trackMenu]); b.setChildren(trackMenu, [trackSub]); b.setChildren(trackSub, [global])
         b.setChildren(global, [globalSub]); b.setChildren(globalSub, [chordItem])
         b.setAttribute(lane, kAXRoleAttribute as String, kAXLayoutAreaRole as String)
-        b.setAttribute(lane, kAXPositionAttribute as String, axPoint(562, 198))
-        b.setAttribute(lane, kAXSizeAttribute as String, axSize(1000, 26))
+        b.setAttribute(lane, kAXPositionAttribute as String, axPoint(-1152, 198))
+        b.setAttribute(lane, kAXSizeAttribute as String, axSize(9000, 26))
         b.setAttribute(lane, kAXDescriptionAttribute as String, "코드 트랙")
         b.setAttribute(create, kAXRoleAttribute as String, kAXButtonRole as String)
         b.setAttribute(create, kAXDescriptionAttribute as String, "코드 생성")
@@ -231,11 +233,14 @@ private final class ChordFake: @unchecked Sendable {
         editing = g
         let pop = b.element(id()), content = b.element(id())
         b.setAttribute(pop, kAXRoleAttribute as String, "AXPopover")
-        // The editor is centred below its chord.
+        if wide {
+            b.setAttribute(g, kAXPositionAttribute, axPoint(580, 199))
+            b.setAttribute(g, kAXSizeAttribute, axSize(862, 24))
+        }
         var at = CGPoint.zero, size = CGSize(width: 40, height: 24)
         if let place = b.attributeValue(g, kAXPositionAttribute as String) { AXValueGetValue(place as! AXValue, .cgPoint, &at) }
         if let own = b.attributeValue(g, kAXSizeAttribute as String) { AXValueGetValue(own as! AXValue, .cgSize, &size) }
-        b.setAttribute(pop, kAXPositionAttribute as String, axPoint(at.x + size.width / 2 - 158 + (wrongAnchor ? 400 : 0), 225))
+        b.setAttribute(pop, kAXPositionAttribute as String, wide ? axPoint(472, 224) : axPoint(at.x + size.width / 2 - 158 + (wrongAnchor ? 400 : 0), 225))
         b.setAttribute(pop, kAXSizeAttribute as String, axSize(316, 551))
         let rootBtn = b.element(id()), bassBtn = b.element(id()), types = b.element(id()), extGrid = b.element(id())
         for (el, d) in [(rootBtn, "근음, \(notes[root])"), (bassBtn, "베이스 음, 없음")] {
@@ -261,12 +266,11 @@ private final class ChordFake: @unchecked Sendable {
         let extLabels = ["♭5", "♯5", "6", "7", "메이저 7", "♭9", "9", "♯9", "11", "♯11", "♭13", "13"]
         b.setChildren(extGrid, extLabels.enumerated().map { mk($1, 600 + CGFloat($0) * 60, 400) })
         var controls = [rootBtn, types, extGrid, bassBtn]
-        if editorHasLeafTextField {
-            let field = b.element(id())
-            b.setRole(field, "AXTextField")
-            controls.append(field)
-            unreadableCell = field
-        }
+        let field = b.element(id())
+        b.setRole(field, "AXTextField")
+        b.setAttribute(field, kAXValueAttribute, wrongField ? "c minor" : (name == "c major" ? "C" : name))
+        controls.append(field)
+        if editorHasLeafTextField { unreadableCell = field }
         b.setChildren(content, controls)
         b.setChildren(pop, [content])
         popover = pop
@@ -720,6 +724,7 @@ struct Issue1588ChordTrackTests {
         #expect(decode(result.message)["state"] as? String == "B")
         #expect(fake.itemPresses == 0)
         #expect(fake.keys.isEmpty)
+        #expect(fake.popover == nil)
         #expect(fake.clicks.count == (replace ? 2 : 1))
     }
 
@@ -927,6 +932,19 @@ struct Issue1588ChordTrackTests {
         let restored = try #require(decode(failed.message)["chord_track_restored"] as? Bool)
         #expect(restored)
         #expect(fake.shown)
+    }
+
+    @Test(arguments: [false, true])
+    func fittedChordUsesTheAnchorAndChecksTheField(wrongField: Bool) async throws {
+        let fake = ChordFake()
+        fake.wide = true
+        fake.wrongField = wrongField
+        let result = await write(fake, ["bar": "3", "root": "D", "quality": "major"])
+        let body = decode(result.message)
+        #expect(body["state"] as? String == (wrongField ? "B" : "A"))
+        #expect(fake.itemPresses == (wrongField ? 0 : 2))
+        #expect(fake.popover == nil)
+        #expect(try #require(body["editor_closed"] as? Bool))
     }
 
     @Test func aTextFieldRejectingChildrenCannotStrandTheChordEditor() async throws {

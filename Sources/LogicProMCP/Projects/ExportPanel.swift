@@ -19,7 +19,10 @@ struct ExportPanel: @unchecked Sendable {
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
     /// How to tell the windows this run opened from the user's: one rule per press that opens a window.
-    private final class Opened { var rules: [(AXUIElement) -> Bool] = [] }
+    private final class Opened {
+        var rules: [(AXUIElement) -> Bool] = []
+        var cancelOnly: AXUIElement?
+    }
     private let opened = Opened()
 
     /// AppKit's identifiers, the same in every language.
@@ -143,6 +146,8 @@ struct ExportPanel: @unchecked Sendable {
                 in: bar, matching: AXLocalePolicy.fileMenuBar, runtime: runtime.ax
             ) else { throw Refusal(stage: "menu_item_missing", hint: "Logic's File menu was not found.") }
             func isOpen() -> Bool { AXHelpers.getAttribute(menu, kAXSelectedAttribute as String, runtime: runtime.ax) == true }
+            let watch = AccessibilityChannel.PopupWatch(runtime)
+            defer { if let watch { _ = watch.finishing(.success("{}"), runtime: runtime) } }
             AXHelpers.performAction(menu, kAXPressAction as String, runtime: runtime.ax)
             _ = wait(3) { isOpen() && isOn() }
             if let list = children(menu).first(where: { role($0) == kAXMenuRole as String }) {
@@ -174,8 +179,27 @@ struct ExportPanel: @unchecked Sendable {
             found = windows()?.first { document($0) == nil && isNew($0) }
             return found != nil
         }
-        guard let found else { throw Refusal(stage: stage, hint: hint) }
+        guard let found else {
+            // An AppKit panel can lack the expected title, or Bounce its destination
+            // list. Retain a separate witness for cancellation only.
+            if let current = windows() {
+                let added = current.filter { w in !before.contains { CFEqual($0, w) } }
+                if added.count == 1, let panel = added.first, recognizableForCancel(panel),
+                   document(panel) == nil, let dialogs = openDialogs(), dialogs.count == 1,
+                   CFEqual(dialogs[0], panel) {
+                    opened.cancelOnly = panel
+                }
+            }
+            throw Refusal(stage: stage, hint: hint)
+        }
         return found
+    }
+
+    private func recognizableForCancel(_ window: AXUIElement) -> Bool {
+        if isFilePanel(window) { return true }
+        let controls = descendants(of: window, depth: 6)
+        return controls.contains { AXLocalePolicy.elementMatches($0, AXLocalePolicy.bounceAddToProjectSetting, runtime: runtime.ax) }
+            && controls.contains { AXLocalePolicy.elementMatches($0, AXLocalePolicy.bounceFileTypeLabel, runtime: runtime.ax) }
     }
 
     func isFilePanel(_ window: AXUIElement) -> Bool {
@@ -308,7 +332,10 @@ struct ExportPanel: @unchecked Sendable {
                 continue
             }
             if open.isEmpty { return nil }
-            let ours = open.filter(isOurs), names = AccessibilityChannel.titles(open, runtime: runtime)
+            let ours = open.filter { w in
+                isOurs(w) || (open.count == 1 && opened.cancelOnly.map { CFEqual($0, w) } == true && document(w) == nil && recognizableForCancel(w))
+            }
+            let names = AccessibilityChannel.titles(open, runtime: runtime)
             guard ours.count == open.count else {
                 return ours.isEmpty ? "Logic's dialog \(names.joined(separator: ", ")) is not of this export and was left open."
                     : AccessibilityChannel.leftSideBySide(names)
@@ -317,6 +344,8 @@ struct ExportPanel: @unchecked Sendable {
                 let sheet = children(window).first { role($0) == kAXSheetRole as String }
                 if let button = sheet.flatMap(closeButton) ?? cancelButton(in: window) {
                     AXHelpers.performAction(button, kAXPressAction as String, runtime: runtime.ax)
+                } else if open.count == 1 && recognizableForCancel(window) {
+                    AXHelpers.performAction(sheet ?? window, kAXCancelAction, runtime: runtime.ax)
                 }
             }
             _ = wait(3) { openDialogs()?.isEmpty == true }

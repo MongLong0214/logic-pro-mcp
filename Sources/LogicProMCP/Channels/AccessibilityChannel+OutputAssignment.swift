@@ -182,6 +182,9 @@ extension AccessibilityChannel {
             strip = target.strip
         }
 
+        // A redraw retires the native token. Only the independent content
+        // proof used by liveStrip can then qualify a read, never another write.
+        let sourceNames: [String?] = physical == nil ? [] : strips.map { AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }
         // The current output, read by R1's reader. Unreadable is not absent, and a label this
         // cannot classify cannot be compared with anything, so both refuse.
         guard let beforeLabel = AXLogicProElements.outputSlotDestination(in: strip, runtime: runtime.ax) else {
@@ -533,23 +536,56 @@ extension AccessibilityChannel {
         var populationAfter: [AXUIElement]?
         var changedRenewal: OriginalHeaderSourceRenewal?
         var attemptedAssociation = false
+        var stage = "strips"
+        func slotLabel(_ source: AXUIElement) -> String? {
+            switch AXLogicProElements.outputSlotReading(in: source, runtime: runtime.ax) {
+            case .destination(let label): stage = "path_legend"; return label
+            case .noSlot: stage = "slot_missing"
+            case .unreadable: stage = "slot_unreadable"
+            }
+            return nil
+        }
         let deadline = Date().addingTimeInterval(Double(timing.readbackTimeoutMs) / 1000.0)
         repeat {
-            let enumeration = (physical?.mixer ?? AXLogicProElements.getMixerArea(runtime: runtime))
-                .flatMap { AXLogicProElements.stripEnumeration(in: $0, runtime: runtime.ax) }
-                .flatMap { $0.unreadableChildren == 0 ? $0 : nil }
+            stage = "strips"
+            let area: AXUIElement?
+            if let physical {
+                area = AXMixerStripBinding.currentMixerLookup(in: physical.window, runtime: runtime).mixer
+            } else {
+                area = AXLogicProElements.getMixerArea(runtime: runtime)
+            }
+            let enumeration = area.flatMap { AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: $0, runtime: runtime.ax) }
             countAfter = enumeration?.strips.count
             populationAfter = enumeration?.strips
             afterLabel = nil
-            if let enumeration, enumeration.strips.count == strips.count,
-               physical == nil || physical?.currentIndex(runtime: runtime) == index {
+            if let enumeration, enumeration.strips.count == strips.count {
+                stage = "strip_identity"
                 if let physical {
-                    if CFEqual(enumeration.strips[index], physical.strip) {
-                        afterLabel = AXLogicProElements.outputSlotDestination(in: physical.strip, runtime: runtime.ax)
-                        if physical.currentIndex(runtime: runtime) != index { afterLabel = nil }
+                    var source: AXMixerStripBinding.Binding?
+                    switch physical.liveIndex(runtime: runtime) {
+                    case .index(let position):
+                        if position == index { source = physical }
+                    case .refused(let check, _):
+                        extras["original_strip_check"] = check
+                        if ["strip_not_in_mixer", "mixer_changed"].contains(check),
+                           outputChangeObserver == nil, !noOutputChange,
+                           let name = sourceNames[index],
+                           sourceNames.filter({ $0 == name }).count == 1,
+                           enumeration.strips.map({ AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }) == sourceNames,
+                           case .bound(let renewed) = AXMixerStripBinding.liveStrip(index: index, name: name, runtime: runtime,
+                               acceptingDocument: { physical.document.utf8.elementsEqual($0.utf8) }),
+                           CFEqual(renewed.window, physical.window) {
+                            source = renewed
+                            extras["source_renewal"] = "unique_strip_name_and_position"
+                            extras["reference_reread_required"] = true
+                        }
+                    }
+                    if let source, CFEqual(enumeration.strips[index], source.strip) {
+                        afterLabel = slotLabel(enumeration.strips[index])
+                        if source.currentIndex(runtime: runtime) != index { afterLabel = nil; stage = "strip_identity" }
                     }
                 } else if let current = AXPluginTrackBinding.requestedStrip(track: requestedIndex, mixer: mixer, runtime: runtime) {
-                    afterLabel = AXLogicProElements.outputSlotDestination(in: current.strip, runtime: runtime.ax)
+                    afterLabel = slotLabel(current.strip)
                 }
             }
             after = afterLabel.flatMap(OutputAssignment.observed(slotLabel:))
@@ -569,6 +605,7 @@ extension AccessibilityChannel {
                     extras["ui_effects"] = ["navigation_performed": observed.effects.navigationPerformed,
                         "attempted": observed.effects.attempted, "changed": observed.effects.changed,
                         "restoration": observed.effects.restoration, "reason": observed.effects.reason as Any? ?? NSNull()]
+                    extras["association_readback_stage"] = observed.stage
                     if let label = observed.label, let renewedIndex = observed.index,
                        let renewal = observed.renewal {
                         afterLabel = label
@@ -584,6 +621,7 @@ extension AccessibilityChannel {
             if after == destination { break }
             if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
         } while Date() < deadline
+        extras["output_readback_stage"] = after != nil ? "destination" : stage
         extras["after"] = after?.json ?? NSNull()
         extras["verify_source"] = "ax_output_slot"
         extras["changed"] = after.map { $0 != before } ?? NSNull()
@@ -631,13 +669,17 @@ extension AccessibilityChannel {
         sourceDisposition: OriginalHeaderSourceDisposition = .retiredOriginal,
         restoringMixerGeometry: HeldSelectionAssociation.MixerViewportGeometry? = nil
     ) async -> (label: String?, index: Int?, source: String?, renewal: OriginalHeaderSourceRenewal?,
-        effects: SessionPopulationObservation.UIEffects) {
+        effects: SessionPopulationObservation.UIEffects, stage: String) {
         let observed = await renewSourceThroughOriginalHeader(originalPair, original: original, runtime: runtime,
             sourceDisposition: sourceDisposition, restoringMixerGeometry: restoringMixerGeometry)
-        guard let source = observed.source,
-              let label = AXLogicProElements.outputSlotDestination(in: source.pair.strip.strip, runtime: runtime.ax),
-              source.permits(runtime: runtime) else { return (nil, nil, nil, nil, observed.effects) }
-        return (label, source.index, source.pair.source, source, observed.effects)
+        guard let source = observed.source else { return (nil, nil, nil, nil, observed.effects, "association") }
+        switch AXLogicProElements.outputSlotReading(in: source.pair.strip.strip, runtime: runtime.ax) {
+        case .noSlot: return (nil, nil, nil, nil, observed.effects, "slot_missing")
+        case .unreadable: return (nil, nil, nil, nil, observed.effects, "slot_unreadable")
+        case .destination(let label):
+            guard source.permits(runtime: runtime) else { return (nil, nil, nil, nil, observed.effects, "strip_identity") }
+            return (label, source.index, source.pair.source, source, observed.effects, "path_legend")
+        }
     }
 
     /// Immutable, and a class only for its size: as a value it is about 950 bytes and most routing

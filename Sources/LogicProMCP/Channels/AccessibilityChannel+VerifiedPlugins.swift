@@ -6240,7 +6240,12 @@ extension AccessibilityChannel {
         static func covers(_ operation: String) -> Bool {
             (operation.hasPrefix("mixer.") && operation.hasSuffix("_verified"))
                 || (operation.hasPrefix("plugin.") && operation != "plugin.get_inventory")
-                || operation == "edit.quantize"
+                || ["edit.quantize", "chord.write", "region.create", "nav.delete_marker",
+                    "edit.normalize", "edit.bounce_in_place", "track.duplicate", "track.delete",
+                    "track.stack", "track.sort_verified", "midi.import_file",
+                    "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete",
+                    "edit.select_all", "edit.split", "edit.join", "edit.duplicate", "edit.move_to_focused_track",
+                    "library.list", "library.scan_all", "track.set_instrument"].contains(operation)
         }
 
         init?(_ runtime: AXLogicProElements.Runtime) {

@@ -12,6 +12,19 @@ DUMPS = R.REPO / "docs/observations/evidence/2026-09-27-send-slot-strip-dumps-ko
 
 
 class PinnedMixerTests(unittest.TestCase):
+    @patch.object(R.subprocess, "run")
+    def test_only_an_exact_native_open_and_close_pair_explains_the_change(self, run):
+        for opened, closed in [(False, False), (True, False), (False, True)]:
+            live = Mock(out=Path("/tmp"), copy=Path("/tmp/Recipes.logicx"))
+            one, both = ["Recipes.logicx"], ["Recipes.logicx", "Second.logicx"]
+            live.read_documents.side_effect = [one, both, one]
+            live.read_mixer_visible.side_effect = [True, False, False, False]
+            live.settle.side_effect = [both, one, True]
+            live.osa.return_value = "/tmp/Recipes.logicx, /tmp/Second.logicx"
+            self.assertEqual(R.Live.compare_open_mixer(live, True, opened, closed), not opened and not closed)
+            live.ax.perform.assert_called_once()
+            live.osa.assert_called_with('close document "Second.logicx" saving no')
+
     def test_inspector_and_repeated_paths_are_not_second_mixers(self):
         live = R.Live.__new__(R.Live)
         live.pinned_document, live.window = "copy", Mock(return_value="window")
@@ -102,12 +115,23 @@ class Recipes(unittest.TestCase):
         self.assertEqual([c.args[0] for c in live.call.call_args_list], ["project.inspect_session"] * 2)
 
     def test_threshold_requires_both_selection_samples(self):
-        before = dict(tracks_selected=[3])
-        after = dict(tracks_selected=[0])
+        before = dict(tracks_selected=[3], regions_selected=[])
+        after = dict(tracks_selected=[0], regions_selected=[])
         reply = dict(target_identity=dict(track_index=0), observed_track_selection=dict(before=[3], after=[0]))
         self.assertEqual(R.effect_view(before, after, "threshold_selects_audio_1", reply), after)
         reply["observed_track_selection"]["before"] = [1]
         self.assertEqual(R.effect_view(before, after, "threshold_selects_audio_1", reply), before)
+
+    def test_compressor_reports_both_selections(self):
+        before = dict(tracks_selected=[2], regions_selected=[0], regions=[["MIDI", "help"]])
+        after = dict(before, tracks_selected=[0], regions_selected=[])
+        reply = dict(target_identity=dict(track_index=0), observed_track_selection=dict(before=[2], after=[0]))
+        self.assertNotEqual(R.effect_view(before, after, "threshold_selects_audio_1", reply), after)
+        reply["observed_region_selection"] = dict(regions_before=1, regions_after=1, selected_names_before=["MIDI"],
+                                                  selected_names_after=[], selected_tracks_before=[3], selected_tracks_after=[])
+        self.assertEqual(R.effect_view(before, after, "threshold_selects_audio_1", reply), after)
+        reply["observed_region_selection"]["selected_tracks_before"] = [2]
+        self.assertNotEqual(R.effect_view(before, after, "threshold_selects_audio_1", reply), after)
 
     def test_insert_requires_selection_disclosure_and_preserves_every_other_field(self):
         before = dict(tracks_selected=[3], regions_selected=[0], regions=[["MIDI", "help"]], mixer=True)

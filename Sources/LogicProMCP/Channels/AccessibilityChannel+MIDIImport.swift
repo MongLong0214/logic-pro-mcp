@@ -268,19 +268,8 @@ extension AccessibilityChannel {
             \(logicProAppleScript.activateByBundleID)
             delay 0.3
             tell application "System Events"
-                -- Self-heal: dismiss a stale Import open-panel left by a prior
-                -- failed run so repeated imports never stack file-open dialogs.
                 tell \(logicProAppleScript.systemEventsProcessTarget)
-                    repeat 4 times
-                        if \(importPanelTitleExists) then
-                            key code 53
-                            delay 0.25
-                        else
-                            exit repeat
-                        end if
-                    end repeat
-                end tell
-                tell \(logicProAppleScript.systemEventsProcessTarget)
+                    if \(importPanelTitleExists) then return "MENU_ERROR: an Import panel was already open"
                     try
                         \(importMenuBarResolution)
                         \(importMenuItemResolution)
@@ -378,14 +367,6 @@ extension AccessibilityChannel {
                     delay 0.15
                 end repeat
                 if goToSet is false then
-                    -- self-clean so we never leave a stuck panel for the next call
-                    tell \(logicProAppleScript.systemEventsProcessTarget)
-                        try
-                            key code 53
-                            delay 0.2
-                            key code 53
-                        end try
-                    end tell
                     return "DIALOG_NOT_FOUND: go-to-folder field did not accept the path"
                 end if
                 delay 0.3
@@ -492,16 +473,7 @@ extension AccessibilityChannel {
                     delay 0.2
                 end repeat
                 if importClicked is false then
-                    tell \(logicProAppleScript.systemEventsProcessTarget)
-                        repeat 3 times
-                            if \(importPanelTitleExists) then
-                                key code 53
-                                delay 0.2
-                            else
-                                exit repeat
-                            end if
-                        end repeat
-                    end tell
+                    -- The caller closes the newly witnessed panel and its sheet by identity.
                     -- #594: report the observation, not an inference. The old message asserted
                     -- "(file not selected)" — a cause this code never checked, inferred from the
                     -- button not enabling. A caller told a cause that was never measured cannot tell
@@ -562,18 +534,6 @@ extension AccessibilityChannel {
                         end try
                     end tell
                 end if
-                -- Final self-heal: if an Import open-panel is somehow still up
-                -- (failed mid-flow), dismiss it so the next call starts clean.
-                tell \(logicProAppleScript.systemEventsProcessTarget)
-                    repeat 3 times
-                        if \(importPanelTitleExists) then
-                            key code 53
-                            delay 0.2
-                        else
-                            exit repeat
-                        end if
-                    end repeat
-                end tell
                 if tempoSeen then
                     return "OK TEMPO_SEEN"
                 end if

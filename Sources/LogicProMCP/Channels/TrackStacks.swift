@@ -793,8 +793,13 @@ struct AXTrackStackSurface: TrackStackSurface {
     }
 
     func pressSheetCancel() -> Bool {
-        guard let button = sheetChild(role: kAXButtonRole as String, AXLocalePolicy.cancelButton) else { return false }
-        return AXHelpers.performAction(button, kAXPressAction, runtime: ax)
+        guard let held = sheet() else { return false }
+        if let button = sheetChild(role: kAXButtonRole as String, AXLocalePolicy.cancelButton),
+           let current = sheet(), CFEqual(held, current) {
+            return AXHelpers.performAction(button, kAXPressAction, runtime: ax)
+        }
+        guard let current = sheet(), CFEqual(held, current) else { return false }
+        return AXHelpers.performAction(held, kAXCancelAction, runtime: ax)
     }
 
     /// True when the press went out; what it did is read by the caller, never taken from the answer (#1991).
@@ -829,7 +834,14 @@ extension AccessibilityChannel {
                                                action: action, written: false)
             }
             let indices = (params["indices"] ?? "").split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-            return TrackStackEngine.create(surface, kind: kind, indices: indices)
+            guard let owner = AXLogicProElements.mainWindow(runtime: runtime),
+                  let watch = PanelWatch(owner: owner, runtime: runtime) else {
+                return TrackStackEngine.stateC(.readbackUnavailable, reason: "sheet_baseline",
+                    hint: "The project window must be readable and free of sheets.", action: action, written: false)
+            }
+            let result = TrackStackEngine.create(surface, kind: kind, indices: indices)
+            guard decodedJSONObject(result.message)?["reason"] as? String == "create_sheet_not_shown" else { return result }
+            return result.with(message: HonestContract.addExtras(["sheet_closed": watch.close(sheet: true)], into: result.message))
         case "flatten":
             guard let index = int("stack_index") else {
                 return TrackStackEngine.stateC(.invalidParams, reason: "index_invalid", hint: "flatten requires stack_index.", action: action, written: false)

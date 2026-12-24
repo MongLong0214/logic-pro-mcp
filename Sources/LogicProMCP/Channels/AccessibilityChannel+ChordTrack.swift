@@ -391,6 +391,7 @@ extension AccessibilityChannel {
             if role == "AXPopover" {
                 guard owned else { return nil }
                 found.append(element)
+                continue // The editor contents can be unreadable even when the popover is owned.
             }
             // Event List cells are unrelated leaves that can fail AXChildren.
             if role == kAXCellRole as String || role == "AXHelpTag" { continue }
@@ -570,42 +571,48 @@ extension AccessibilityChannel {
             return groups
         }
 
-        func uniqueEditor() -> AXUIElement? {
-            // The editor is centred immediately below its chord. Require
-            // one matching anchor in the retained lane, including before Escape.
-            guard let target = editorTarget, sameWindow(), let pops = popovers(in: window, runtime: runtime), pops.count == 1,
-                  let pop = pops.first, editor.map({ CFEqual($0, pop) }) ?? true,
-                  let box = frame(pop, runtime: runtime),
-                  let groups = heldGroups() else { return nil }
-            var anchors: [ChordGroupReading] = []
-            for group in groups {
-                guard let whole = frame(group.element, runtime: runtime) else { return nil }
-                guard abs(whole.maxY - box.minY) <= 2 else { continue }
-                if let rect = group.place {
-                    if abs(rect.midX - box.midX) <= 1 { anchors.append(group) }
-                } else if startsThere(group), box.midX > whole.minX, box.midX < whole.maxX {
-                    // A later chord of three or more has no readable place; its group and its start name it.
-                    anchors.append(group)
-                }
-            }
-            guard groups.filter(startsThere).count == 1,
-                  anchors.count == 1, let anchor = anchors.first, startsThere(anchor),
-                  CFEqual(anchor.element, target),
-                  AXHelpers.findAllDescendants(of: pop, role: kAXButtonRole as String, maxDepth: 10,
-                    runtime: runtime.ax).contains(where: {
-                      let title = AXHelpers.getDescription($0, runtime: runtime.ax)?.components(separatedBy: ", ").first
-                      return AXLocalePolicy.chordEditorRootNote.matches(title)
-                  }) else { return nil }
+        // Before the opening click the complete popover census was empty.
+        // Retain the first singleton even if its controls never finish drawing.
+        // Never transfer that ownership to another popover.
+        var openedPopover: AXUIElement?
+        var ambiguousOpening = false
+        func ownEditor() -> AXUIElement? {
+            guard clicked, !ambiguousOpening, sameWindow(),
+                  let pops = popovers(in: window, runtime: runtime) else { return nil }
+            if pops.count > 1 { ambiguousOpening = true }
+            guard pops.count == 1, let pop = pops.first else { return nil }
+            if let openedPopover { return CFEqual(openedPopover, pop) ? pop : nil }
+            openedPopover = pop
             return pop
         }
-        /// The editor on this write's chord. While the chord is not known yet, the only popover with a root note:
-        /// none was open before the click.
-        func ownEditor() -> AXUIElement? {
-            if editorTarget != nil { return uniqueEditor() }
-            guard sameWindow(), let pops = popovers(in: window, runtime: runtime), pops.count == 1 else { return nil }
-            return AXHelpers.findAllDescendants(of: pops[0], role: kAXButtonRole as String, maxDepth: 10, runtime: runtime.ax)
-                .contains { AXLocalePolicy.chordEditorRootNote.matches(
-                    AXHelpers.getDescription($0, runtime: runtime.ax)?.components(separatedBy: ", ").first) } ? pops[0] : nil
+
+        func uniqueEditor() -> AXUIElement? {
+            guard let target = editorTarget, let pop = ownEditor(),
+                  let box = frame(pop, runtime: runtime), let lane = expectedLane,
+                  let origin = AXHelpers.getPosition(lane, runtime: runtime.ax),
+                  let size = AXHelpers.getSize(lane, runtime: runtime.ax),
+                  let groups = heldGroups() else { return nil }
+            // Logic's fitted lane can be wider than a screen by many orders
+            // of magnitude. The arrow, not the body, points into that lane.
+            let area = CGRect(origin: origin, size: size)
+            guard box.midX >= area.minX, box.midX < area.maxX, abs(box.minY - area.maxY) <= 2 else { return nil }
+            let hits = groups.filter(startsThere)
+            guard hits.count == 1, let hit = hits.first, CFEqual(hit.element, target),
+                  let rect = hit.place ?? frame(target, runtime: runtime),
+                  box.midX >= rect.minX, box.midX < rect.maxX, abs(rect.maxY - box.minY) <= 2 else { return nil }
+            if editor != nil { return pop } // The field will change as we edit.
+            let controls = AXHelpers.findAllDescendants(of: pop, maxDepth: 10, runtime: runtime.ax)
+            let fields = controls.filter { AXHelpers.getRole($0, runtime: runtime.ax) == kAXTextFieldRole as String }
+            let types = controls.filter {
+                AXLocalePolicy.chordEditorChordTypes.matches(AXHelpers.getDescription($0, runtime: runtime.ax))
+            }
+            guard types.count == 1, fields.count == 1, let name = hit.name,
+                  let value: String = AXHelpers.getAttribute(fields[0], kAXValueAttribute, runtime: runtime.ax) else { return nil }
+            // A fresh major chord reads "C". A reopened one can read "c major".
+            let field = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            let expanded = chordNoteIndex(field).map { chordReadbackNote($0) + " major" }
+            guard expanded == name || field.lowercased() == name.lowercased() else { return nil }
+            return pop
         }
         func finish(_ result: (inout [String: Any]) -> ChannelResult) async -> ChannelResult {
             // The editor this write opened is closed by its own AXCancel, which also works once the input
@@ -622,7 +629,7 @@ extension AccessibilityChannel {
             if let own = owned {
                 _ = AXHelpers.performAction(own, kAXCancelAction, runtime: runtime.ax)
                 await sleep(500_000_000)
-                if editor != nil, drive.frontmost(), uniqueEditor() != nil {
+                if drive.frontmost(), ownEditor() != nil {
                     _ = mouse.postKeyEvent(53)
                     await sleep(500_000_000)
                 }
@@ -642,7 +649,7 @@ extension AccessibilityChannel {
             // Dismissal and position restoration are independent. Only a
             // positive stopped reading authorizes a seek, never a lost read.
             if let original, sameWindow(), drive.frontmost(),
-               closed || (editor != nil && uniqueEditor() != nil) {
+               closed {
                 // Cancellation ends forward work. Await each owned recovery
                 // operation outside that cancellation so transport reads can run.
                 let position = drive.position
@@ -754,9 +761,9 @@ extension AccessibilityChannel {
             guard mouse.postMouseEvent(.mouseMoved, point, 0) else { return refused("mouse_move_not_sent") }
             mouse.sleepMicros(80_000)
             if let reason = changed() { return reason }
-            clicked = true
             extras["write_attempted"] = true
             guard AXMouseHelper.click(at: point, runtime: mouse) else { return refused("click_not_sent") }
+            clicked = true
             if count == 1 { return nil }
             mouse.sleepMicros(40_000)
             if let reason = changed() { return reason }
@@ -893,6 +900,7 @@ extension AccessibilityChannel {
             var created: ChordGroupReading?
             for _ in 0..<16 {
                 await sleep(250_000_000)
+                _ = ownEditor()
                 guard let now = heldGroups() else { break }
                 // By place: a chord that joins a group gives that group's chords new elements.
                 let added = now.filter { g in !before.contains { $0.start == g.start } }
@@ -946,6 +954,10 @@ extension AccessibilityChannel {
         func pickNote(_ label: AXLocalePolicy.LabelSet, witness: AXLocalePolicy.LabelSet, witnessIndex: Int, index: Int) async -> Bool {
             guard let button = menuButton(label),
                   let window = AXLogicProElements.mainWindow(runtime: runtime) else { return false }
+            let watch = injected == nil ? PopupWatch(runtime) : nil
+            defer {
+                if let watch { _ = watch.finishing(.success("{}"), runtime: runtime) }
+            }
             Press.once(button, runtime: runtime.ax)
             await sleep(500_000_000)
             let menus = AXHelpers.findAllDescendants(of: window, role: kAXMenuRole as String,

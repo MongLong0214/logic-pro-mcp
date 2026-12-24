@@ -177,6 +177,8 @@ struct BouncePanel {
         let popups = controls(kAXPopUpButtonRole as String, in: window).filter { labels.matches(panel.label(of: $0, among: [])) }
         guard popups.count == 1, let popup = popups.first else { throw notTaken(name, "the pop-up was not found") }
         if panel.text(popup).map(isWanted) == true { return }
+        let watch = AccessibilityChannel.PopupWatch(panel.runtime)
+        defer { _ = watch?.finishing(.success("{}"), runtime: panel.runtime) }
         AXHelpers.performAction(popup, kAXPressAction as String, runtime: ax)
         guard panel.wait(2, { menu(of: popup) != nil }), let menu = self.menu(of: popup) else {
             throw closingMenu(of: popup, lateBy: 3, notTaken(name, "the pop-up did not open"))

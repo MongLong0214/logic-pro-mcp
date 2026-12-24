@@ -102,7 +102,7 @@ extension AccessibilityChannel {
     struct ObservedRegions: Sendable {
         static func watches(_ operation: String) -> Bool {
             ["track.select", "track.create_audio", "track.create_instrument", "track.create_external_midi",
-             "track.create_drummer", "plugin.insert_verified", "mixer.get_input_bus_verified",
+             "track.create_drummer", "plugin.insert_verified", "plugin.set_param_verified", "mixer.get_input_bus_verified",
              "mixer.set_send_output_verified", "mixer.set_output_verified", "nav.rename_marker"].contains(operation)
         }
 

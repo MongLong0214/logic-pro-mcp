@@ -1536,7 +1536,7 @@ extension AccessibilityChannel {
         case .unreadable(let stage, let status):
             return refuse(.menuReadFailed(stage: stage, status: status))
         }
-        guard let measuredLabel = criterion.measuredLabel(for: locale) else {
+        guard let measuredLabel = criterion.menuTitle(for: locale) else {
             return refuse(.unmeasuredLocale(locale))
         }
         let item: AXUIElement
@@ -1641,152 +1641,179 @@ extension AccessibilityChannel {
                 preconditionFailure("The matched case is handled by the guard")
             }
         }
-        let outcome = TrackSortVerifier.execute(
-            criterion: criterion,
-            expectedOrder: expectedOrder.map(\.reference),
-            before: {
-                .read(beforeReferences)
-            },
-            actuate: {
-                let observedLabel: String
-                switch AXHelpers.getAttributeResult(
-                    item, kAXTitleAttribute as String, runtime: runtime.ax
-                ) as Result<String?, AXHelpers.AXStatusError> {
-                case .success(.some(let title)) where !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
-                    observedLabel = title
-                case .success(.some), .success(.none):
-                    return .criterionUnverified("unknown")
-                case .failure(let error) where error.isDefinitiveAbsence:
-                    return .criterionUnverified("unknown")
-                case .failure(let error):
-                    return .menuReadFailed(stage: "AXMenuItem.AXTitle", status: error.diagnosticLabel)
-                }
-                guard let observedCriterion = TrackSortCriterion.measuredCriterion(
-                    forObservedMenuItemLabel: observedLabel,
-                    localeIdentifier: locale
-                ) else {
-                    return .criterionUnverified(observedLabel)
-                }
-                let observedItem = TrackSortVerifier.ActuatedMenuItem(
-                    localizedLabel: observedLabel,
-                    criterion: observedCriterion
-                )
-                guard observedCriterion == criterion else {
-                    return .criterionMismatch(observedItem)
-                }
-                switch AXHelpers.getAttributeResult(
-                    item, kAXEnabledAttribute as String, runtime: runtime.ax
-                ) as Result<Bool?, AXHelpers.AXStatusError> {
-                case .success(.some(true)):
-                    break
-                case .success(.some(false)):
-                    return .disabledMenuItem(observedLabel)
-                case .success(.none):
-                    return .enabledStateUnavailable(observedLabel)
-                case .failure(let error) where error.isDefinitiveAbsence:
-                    return .enabledStateUnavailable(observedLabel)
-                case .failure(let error):
-                    return .menuReadFailed(stage: "AXMenuItem.AXEnabled", status: error.diagnosticLabel)
-                }
-                guard !Task.isCancelled else { return .cancelled }
-                // The census was decided before the menu reads. Renew it at the
-                // press so a structural change during that census cannot pass.
-                guard case .read(let renewed) = strictTrackSortStateRead(runtime: runtime),
-                      trackSortReadsAgree(renewed, beforeRead) else {
-                    return .menuReadFailed(stage: "track_census_renewal", status: "changed")
-                }
-                guard !Task.isCancelled else { return .cancelled }
-                // Approval (scope, transport, recording) is the last read before
-                // the press, for both the forward and the inverse sort.
-                if let approval = ApprovedSessionRepair.current, !approval.permitsSortLeaf() {
-                    return .menuReadFailed(stage: "approved_sort_scope", status: "unavailable")
-                }
-                // The menu leaf does not expose a persistent "selected sort"
-                // attribute. Its own title is therefore the only trustworthy
-                // criterion witness: we record the title and its measured mapping
-                // from this exact element before sending AXPress.
-                actuatedMenuItem = observedItem
-                let pressSucceeded = AXHelpers.performAction(
-                    item, kAXPressAction as String, runtime: runtime.ax
-                )
-                menuPressReportedSuccess = pressSucceeded
-                return pressSucceeded ? .actuated(observedItem) : .pressReportedFailure(observedItem)
-            },
-            after: {
-                // #757. The previous loop took its first read with NO delay and accepted the first
-                // pair of equal observations, so a sort landing slower than the poll had its own
-                // PRE-sort order reported as settled. Measured live 2026-09-03: 1 of 5 drives, under
-                // load, produced a receipt whose `after_tracks` were sorted beside an `after_order`
-                // that was not — the two halves came from different reads.
-                //
-                // What makes the rule decidable is upstream: `TrackSortVerifier.execute` refuses
-                // `beforeOrder == expectedOrder` as `alreadySortedCommandUnobservable`, so wherever
-                // State A is reachable at all the arrangement MUST move. An observation still equal
-                // to the before-order is therefore "has not landed", not "settled", and the loop
-                // keeps watching. Once it differs, two consecutive equal reads settle it.
-                //
-                // If the budget expires with nothing having moved, the unchanged order is returned
-                // rather than `.unavailable`: "the command produced no observable change" is an
-                // answer, and `execute` turns it into a mismatch. Reporting it as unreadable would
-                // claim the arrangement could not be read when it was read four times.
-                // AX can briefly lose the window during menu dismissal. Only a
-                // fresh pair of complete, unchanged reads may recover that case.
-                // A failed census must never turn into a verified mutation.
-                func confirmUnchanged() -> TrackSortVerifier.OrderRead {
-                    guard beforeRead.savedHeaders != nil else { return .unavailable }
-                    var consecutive = 0
-                    for _ in 0..<trackSortSettleAttempts {
-                        guard !Task.isCancelled, !AXHelpers.requestDeadlineReached else { return .unavailable }
-                        usleep(trackSortSettlePollMicroseconds)
-                        guard case .read(let current) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead) else {
-                            consecutive = 0
-                            continue
+        func undoItem() -> AXUIElement? {
+            AXLogicProElements.menuItem(identifier: "undo:", inMenuBar: AXLocalePolicy.editMenuBar, runtime: runtime)
+        }
+        let undoBefore = criterion == .trackName ? undoItem().flatMap { AXHelpers.getTitle($0, runtime: runtime.ax) } : nil
+        func run(_ criterion: TrackSortCriterion, item: AXUIElement) -> TrackSortVerifier.Outcome {
+            return TrackSortVerifier.execute(
+                criterion: criterion,
+                expectedOrder: expectedOrder.map(\.reference),
+                before: {
+                    .read(beforeReferences)
+                },
+                actuate: {
+                    let observedLabel: String
+                    switch AXHelpers.getAttributeResult(
+                        item, kAXTitleAttribute as String, runtime: runtime.ax
+                    ) as Result<String?, AXHelpers.AXStatusError> {
+                    case .success(.some(let title)) where !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
+                        observedLabel = title
+                    case .success(.some), .success(.none):
+                        return .criterionUnverified("unknown")
+                    case .failure(let error) where error.isDefinitiveAbsence:
+                        return .criterionUnverified("unknown")
+                    case .failure(let error):
+                        return .menuReadFailed(stage: "AXMenuItem.AXTitle", status: error.diagnosticLabel)
+                    }
+                    guard let observedCriterion = TrackSortCriterion.measuredCriterion(
+                        forObservedMenuItemLabel: observedLabel,
+                        localeIdentifier: locale
+                    ) else {
+                        return .criterionUnverified(observedLabel)
+                    }
+                    let observedItem = TrackSortVerifier.ActuatedMenuItem(
+                        localizedLabel: observedLabel,
+                        criterion: observedCriterion
+                    )
+                    guard observedCriterion == criterion else {
+                        return .criterionMismatch(observedItem)
+                    }
+                    switch AXHelpers.getAttributeResult(
+                        item, kAXEnabledAttribute as String, runtime: runtime.ax
+                    ) as Result<Bool?, AXHelpers.AXStatusError> {
+                    case .success(.some(true)):
+                        break
+                    case .success(.some(false)):
+                        return .disabledMenuItem(observedLabel)
+                    case .success(.none):
+                        return .enabledStateUnavailable(observedLabel)
+                    case .failure(let error) where error.isDefinitiveAbsence:
+                        return .enabledStateUnavailable(observedLabel)
+                    case .failure(let error):
+                        return .menuReadFailed(stage: "AXMenuItem.AXEnabled", status: error.diagnosticLabel)
+                    }
+                    guard !Task.isCancelled else { return .cancelled }
+                    // The census was decided before the menu reads. Renew it at the
+                    // press so a structural change during that census cannot pass.
+                    guard case .read(let renewed) = strictTrackSortStateRead(runtime: runtime, afterPress: actuatedMenuItem == nil ? nil : beforeRead),
+                          trackSortReadsAgree(renewed, beforeRead) else {
+                        return .menuReadFailed(stage: "track_census_renewal", status: "changed")
+                    }
+                    guard !Task.isCancelled else { return .cancelled }
+                    // Approval (scope, transport, recording) is the last read before
+                    // the press, for both the forward and the inverse sort.
+                    if let approval = ApprovedSessionRepair.current, !approval.permitsSortLeaf() {
+                        return .menuReadFailed(stage: "approved_sort_scope", status: "unavailable")
+                    }
+                    // The menu leaf does not expose a persistent "selected sort"
+                    // attribute. Its own title is therefore the only trustworthy
+                    // criterion witness: we record the title and its measured mapping
+                    // from this exact element before sending AXPress.
+                    actuatedMenuItem = observedItem
+                    let pressSucceeded = AXHelpers.performAction(
+                        item, kAXPressAction as String, runtime: runtime.ax
+                    )
+                    menuPressReportedSuccess = pressSucceeded
+                    return pressSucceeded ? .actuated(observedItem) : .pressReportedFailure(observedItem)
+                },
+                after: {
+                    // #757. The previous loop took its first read with NO delay and accepted the first
+                    // pair of equal observations, so a sort landing slower than the poll had its own
+                    // PRE-sort order reported as settled. Measured live 2026-09-03: 1 of 5 drives, under
+                    // load, produced a receipt whose `after_tracks` were sorted beside an `after_order`
+                    // that was not — the two halves came from different reads.
+                    //
+                    // What makes the rule decidable is upstream: `TrackSortVerifier.execute` refuses
+                    // `beforeOrder == expectedOrder` as `alreadySortedCommandUnobservable`, so wherever
+                    // State A is reachable at all the arrangement MUST move. An observation still equal
+                    // to the before-order is therefore "has not landed", not "settled", and the loop
+                    // keeps watching. Once it differs, two consecutive equal reads settle it.
+                    //
+                    // If the budget expires with nothing having moved, the unchanged order is returned
+                    // rather than `.unavailable`: "the command produced no observable change" is an
+                    // answer, and `execute` turns it into a mismatch. Reporting it as unreadable would
+                    // claim the arrangement could not be read when it was read four times.
+                    // AX can briefly lose the window during menu dismissal. Only a
+                    // fresh pair of complete, unchanged reads may recover that case.
+                    // A failed census must never turn into a verified mutation.
+                    func confirmUnchanged() -> TrackSortVerifier.OrderRead {
+                        guard beforeRead.savedHeaders != nil else { return .unavailable }
+                        var consecutive = 0
+                        for _ in 0..<trackSortSettleAttempts {
+                            guard !Task.isCancelled, !AXHelpers.requestDeadlineReached else { return .unavailable }
+                            usleep(trackSortSettlePollMicroseconds)
+                            guard case .read(let current) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead) else {
+                                consecutive = 0
+                                continue
+                            }
+                            guard trackSortReadsAgree(current, beforeRead),
+                                  let order = trackSortAfterOrder(afterNames: current.tracks.map(\.name),
+                                    beforeNames: beforeRead.tracks.map(\.name), beforeReferences: beforeReferences),
+                                  order == beforeReferences else { return .unavailable }
+                            consecutive += 1
+                            if consecutive == 2 {
+                                settled = (order, current.tracks)
+                                return .read(order)
+                            }
                         }
-                        guard trackSortReadsAgree(current, beforeRead),
-                              let order = trackSortAfterOrder(afterNames: current.tracks.map(\.name),
-                                beforeNames: beforeRead.tracks.map(\.name), beforeReferences: beforeReferences),
-                              order == beforeReferences else { return .unavailable }
-                        consecutive += 1
-                        if consecutive == 2 {
-                            settled = (order, current.tracks)
+                        return .unavailable
+                    }
+                    var previousOrder: [String]?
+                    var alwaysUnchanged = true
+                    for attempt in 1...trackSortSettleAttempts {
+                        // Each census read already spans real time; wait only between
+                        // reads that have not yet seen the order land.
+                        if attempt > 1 { usleep(trackSortSettlePollMicroseconds) }
+                        guard case .read(let read) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead)
+                        else { return alwaysUnchanged ? confirmUnchanged() : .unavailable }
+                        guard CFEqual(read.window, beforeRead.window),
+                              read.document.utf8.elementsEqual(beforeRead.document.utf8),
+                              let order = trackSortAfterOrder(
+                                afterNames: read.tracks.map(\.name),
+                                beforeNames: beforeRead.tracks.map(\.name),
+                                beforeReferences: beforeReferences
+                              ) else { return .unavailable }
+                        alwaysUnchanged = alwaysUnchanged && order == beforeReferences
+                        if trackSortObservationIsSettled(current: order, previous: previousOrder, before: beforeReferences)
+                            || (attempt == trackSortSettleAttempts && alwaysUnchanged) {
+                            // The deciding read checked each shape before its last
+                            // header. Confirm it with a read that starts after it.
+                            guard case .read(let confirmation) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead)
+                            else { return alwaysUnchanged ? confirmUnchanged() : .unavailable }
+                            guard trackSortReadsAgree(confirmation, read) else { return .unavailable }
+                            settled = (order, read.tracks)
                             return .read(order)
                         }
+                        previousOrder = order
                     }
                     return .unavailable
                 }
-                var previousOrder: [String]?
-                var alwaysUnchanged = true
-                for attempt in 1...trackSortSettleAttempts {
-                    // Each census read already spans real time; wait only between
-                    // reads that have not yet seen the order land.
-                    if attempt > 1 { usleep(trackSortSettlePollMicroseconds) }
-                    guard case .read(let read) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead)
-                    else { return alwaysUnchanged ? confirmUnchanged() : .unavailable }
-                    guard CFEqual(read.window, beforeRead.window),
-                          read.document.utf8.elementsEqual(beforeRead.document.utf8),
-                          let order = trackSortAfterOrder(
-                            afterNames: read.tracks.map(\.name),
-                            beforeNames: beforeRead.tracks.map(\.name),
-                            beforeReferences: beforeReferences
-                          ) else { return .unavailable }
-                    alwaysUnchanged = alwaysUnchanged && order == beforeReferences
-                    if trackSortObservationIsSettled(current: order, previous: previousOrder, before: beforeReferences)
-                        || (attempt == trackSortSettleAttempts && alwaysUnchanged) {
-                        // The deciding read checked each shape before its last
-                        // header. Confirm it with a read that starts after it.
-                        guard case .read(let confirmation) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead)
-                        else { return alwaysUnchanged ? confirmUnchanged() : .unavailable }
-                        guard trackSortReadsAgree(confirmation, read) else { return .unavailable }
-                        settled = (order, read.tracks)
-                        return .read(order)
-                    }
-                    previousOrder = order
-                }
-                return .unavailable
-            }
-        )
+            )
 
-        let evidence = trackSortEvidence(
+        }
+        var outcome = run(criterion, item: item)
+        var attempted = actuatedMenuItem.map { [$0.criterion.rawValue] } ?? []
+        // A header may display the channel strip name. Only a complete
+        // unchanged order permits trying the second leaf. A different
+        // permutation, even an unexpected one, is never sorted twice.
+        if criterion == .trackName, case .uncertain(.afterOrderMismatch) = outcome,
+           settled?.order == beforeReferences, beforeReferences != expectedOrder.map(\.reference),
+           !Task.isCancelled, !AXHelpers.requestDeadlineReached,
+           case .found(let instrument) = AXLogicProElements.menuItemRead(labelPath: [
+                AXLocalePolicy.sortTracksMenuPath.bar, AXLocalePolicy.sortTracksMenuPath.item,
+                TrackSortCriterion.instrumentName.label], runtime: runtime) {
+            let first = settled
+            settled = nil
+            let second = run(.instrumentName, item: instrument)
+            if case .refused = second {
+                settled = first
+            } else {
+                attempted.append(TrackSortCriterion.instrumentName.rawValue)
+                outcome = second
+            }
+        }
+        var evidence = trackSortEvidence(
             criterion: criterion,
             expectedOrder: expectedOrder.map(\.reference),
             beforeOrder: beforeReferences,
@@ -1796,6 +1823,33 @@ extension AccessibilityChannel {
             actuatedMenuItem: actuatedMenuItem,
             menuPressReportedSuccess: menuPressReportedSuccess
         )
+        evidence["criteria_pressed"] = attempted
+        if criterion == .trackName, case .uncertain(.afterOrderMismatch) = outcome,
+           let wrong = settled, wrong.order != beforeReferences {
+            // Undo only a new, specifically named sort in this project, and
+            // only while the independently read wrong permutation still holds.
+            evidence["order_restored"] = false
+            if let undoBefore, let title = AXLocalePolicy.sortUndoTitle(locale), title != undoBefore,
+               case .read(let now) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead),
+               CFEqual(now.window, beforeRead.window), now.document == beforeRead.document,
+               now.tracks.map(\.name) == wrong.tracks.map(\.name),
+               !AXLogicProElements.dialogPresent(runtime: runtime),
+               let undo = undoItem(), menuItemShownEnabled(undo, runtime: runtime) == true,
+               AXHelpers.getTitle(undo, runtime: runtime.ax) == title,
+               !Task.isCancelled, !AXHelpers.requestDeadlineReached,
+               ApprovedSessionRepair.current?.permitsSortLeaf() != false {
+                evidence["undo_attempted"] = true
+                _ = AXHelpers.performAction(undo, kAXPressAction as String, runtime: runtime.ax)
+                for _ in 0..<trackSortSettleAttempts {
+                    usleep(trackSortSettlePollMicroseconds)
+                    if case .read(let restored) = strictTrackSortStateRead(runtime: runtime, afterPress: beforeRead),
+                       trackSortReadsAgree(restored, beforeRead) {
+                        evidence["order_restored"] = true
+                        break
+                    }
+                }
+            }
+        }
         switch outcome {
         case .verified:
             return .success(HonestContract.encodeStateA(extras: evidence))
@@ -2477,7 +2531,7 @@ extension AccessibilityChannel {
             details["order_unchanged"] = unchanged
             let result = unchanged ? "Logic kept the original order." : "Logic produced a different order."
             details["hint"] = result + (extras["criterion"] as? String == "track_name"
-                ? " Logic sorts track names according to its own language. Check expected_order against the observed order."
+                ? " Check the displayed names and expected_order against the observed order."
                 : " Check expected_order against the observed order.")
             return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: details))
         case .alreadySortedCommandUnobservable:

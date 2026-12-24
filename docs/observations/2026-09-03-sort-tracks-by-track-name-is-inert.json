@@ -71,7 +71,7 @@
         "Bravo",
         "Zulu"
       ],
-      "note": "not name-sorted, so it should have moved"
+      "note": "The displayed names were out of order. This does not establish the separate track-name keys."
     },
     {
       "leaf": "사용 여부",
@@ -96,10 +96,10 @@
       ]
     }
   ],
-  "conclusion": "Sorting works for 악기 이름 and 생성일 and performs no operation at all for 트랙 이름 — no undo entry, no reorder, from an order that was demonstrably not name-sorted. All seven leaves report AXEnabled = true, so a disabled-item guard cannot catch it. The three channel criteria plausibly tie on these tracks and are not evidence either way.",
+  "conclusion": "On these tracks, Track Name (트랙 이름) left both the order and the Undo entry unchanged. Instrument Name (악기 이름) sorted the names shown in the headers. A header can display the channel strip name. These results do not show that Track Name is universally inert. A Korean Logic 13 follow-up on 2026-12-24 (sort-probe.log and sort2.log) reproduced the unchanged order with AXPress and a mouse click. Instrument Name changed 003, 002, 001, 000 to 000, 001, 002, 003 and Undo restored the original order. Verify the requested order independently of the leaf title.",
   "limits": [
     "Three plain audio tracks with no MIDI or output-channel variation, so the three channel criteria were never given a case where they should move.",
-    "One Logic build. A future build may fix 트랙 이름.",
+    "These trials did not isolate separately assigned track names from channel strip names.",
     "On plain audio tracks 악기 이름 happened to produce name order; that is an observation about these tracks, not a documented equivalence."
   ],
   "supersedes": null

@@ -2664,7 +2664,22 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             guard let safePath = AccessibilityChannel.validatedMIDIImportPath(path) else {
                 return .error("midi.import_file path must be a server-managed LogicProMCP temp .mid")
             }
-            return await runtime.importMIDIFile(safePath)
+            let logic = runtime.logicRuntime
+            let watch = runtime.observesWriteEffects ? AXLogicProElements.mainWindow(runtime: logic)
+                .flatMap { PanelWatch(owner: $0, runtime: logic) } : nil
+            if runtime.observesWriteEffects && watch == nil {
+                return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+                    hint: "MIDI import needs a readable project window without a dialog.",
+                    extras: ["operation": operation, "write_attempted": false]))
+            }
+            let result = await runtime.importMIDIFile(safePath)
+            guard let watch, let additions = watch.additions(), additions.count == 1,
+                  let target = additions.first, AXHelpers.getIdentifier(target, runtime: logic.ax) == "open-panel"
+                    || AXLocalePolicy.midiImportPanelTitle.matches(AXHelpers.getTitle(target, runtime: logic.ax))
+            else { return result }
+            let closed = watch.close(sheet: AXHelpers.getRole(target, runtime: logic.ax) == kAXSheetRole as String,
+                                     matching: target)
+            return result.with(message: HonestContract.addExtras(["import_panel_closed": closed], into: result.message))
 
         // MARK: - Navigation
         case "nav.get_markers":

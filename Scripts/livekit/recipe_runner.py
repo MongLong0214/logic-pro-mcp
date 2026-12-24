@@ -346,12 +346,15 @@ def report_errors(expected, reply, refused):
 
 def effect_view(before, after, effect, reply):
     """Account only for the documented transition. Compare everything else as usual."""
-    if (effect == "threshold_selects_audio_1" and len(before["tracks_selected"]) == 1
-            and after["tracks_selected"] == [0] and reply.get("target_identity", {}).get("track_index") == 0
-            and reply.get("observed_track_selection") == {"before": before["tracks_selected"], "after": [0]}):
-        return dict(before, tracks_selected=[0])
     evidence = reply.get("observed_region_selection", {})
-    if effect in ("clear_only_region", "insert_selects_audio_1", "selected_session_player_region"):
+    if effect in ("clear_only_region", "insert_selects_audio_1", "threshold_selects_audio_1", "selected_session_player_region"):
+        if effect == "threshold_selects_audio_1":
+            if (len(before["tracks_selected"]) != 1 or after["tracks_selected"] != [0]
+                    or reply.get("target_identity", {}).get("track_index") != 0
+                    or reply.get("observed_track_selection") != {"before": before["tracks_selected"], "after": [0]}):
+                return before
+            if before["regions_selected"] == after["regions_selected"] and not evidence:
+                return dict(before, tracks_selected=[0])
         if effect == "insert_selects_audio_1":
             trace = reply.get("select_trace", {})
             if (trace.get("track_select_verified") is not True or trace.get("requested_track") != 0
@@ -544,6 +547,7 @@ class Live:
             if len(matches) != 1:
                 raise RuntimeError("cannot identify original project window")
             self.held = matches[0]
+            return self.held
         if self.held is None or not self.L.control_bar_boxes(self.ax, self.held):
             self.held = next((w for w in self.get(self.app(), "AXWindows") or [] if self.L.control_bar_boxes(self.ax, w)), None)
         if self.held is None:
@@ -774,6 +778,40 @@ class Live:
                 raise RuntimeError("ambiguous Mixer in original project")
             return bool(panes)
         return bool(self.get(self.pane("mixer"), "AXValue"))
+
+    def compare_open_mixer(self, before, during, restored):
+        """Replay only a pane discrepancy, using Logic's own Open on the same disposable pair."""
+        second = self.out / "Second.logicx"
+        original = [self.copy.name]
+        both = sorted(original + [second.name])
+        def reset():
+            if self.read_documents() != original or self.window() is None:
+                raise RuntimeError("original project not alone after close")
+            if self.read_mixer_visible() != before:
+                self.ax.perform(self.pane("mixer"), "AXPress")
+                if self.settle("mixer_visible", lambda v: v == before) != before:
+                    raise RuntimeError("original Mixer not restored")
+
+        reset()
+        try:
+            try:
+                subprocess.run(["open", "-b", "com.apple.logic10", str(second)], check=True, timeout=30)
+                if self.settle("documents", lambda v: v == both) != both:
+                    raise RuntimeError("native open did not show both projects")
+                native = self.read_mixer_visible()
+            finally:
+                paths = self.osa("get path of every document").split(", ")
+                if (sorted(Path(path).resolve() for path in paths) == sorted([self.copy.resolve(), second.resolve()])
+                        and self.read_documents() == both):
+                    self.osa('close document "Second.logicx" saving no')
+                if self.settle("documents", lambda v: v == original) != original:
+                    raise RuntimeError("native comparison did not close Second")
+            closed = self.read_mixer_visible()
+            self.note(mixer_original=before, server_open=during, server_close=restored,
+                      native_open=native, native_close=closed)
+            return (during, restored) == (native, closed)
+        finally:
+            reset()
 
     def read_library_visible(self):
         return bool(self.get(self.pane("library"), "AXValue"))
@@ -1823,7 +1861,6 @@ RunLoop.main.run()
         if command_view is not None and command_view != observed:
             wrong.append("independent threshold read changed state")
         expected_view = effect_view(view, command_view or observed, r.get("effect"), reply)
-        wrong += changed(expected_view, observed, r)
         if self.behind:
             self.bring("com.apple.logic10")
         if refused and reply.get("write_attempted") is False:
@@ -1833,7 +1870,17 @@ RunLoop.main.run()
         else:
             self.steps(r["undo"], states)
             back = not r["undo"] or r.get("inverse") is False or self.settle(what, lambda x: x == before) == before
-        if back and not wrong:
+        if self.pinned_document and back and not refused and after == sorted([self.copy.name, "Second.logicx"]):
+            restored = self.whole()
+            if observed["mixer"] != view["mixer"] or restored["mixer"] != view["mixer"]:
+                if self.compare_open_mixer(view["mixer"], observed["mixer"], restored["mixer"]):
+                    expected_view = dict(expected_view, mixer=observed["mixer"])
+                else:
+                    wrong.append("original Mixer differs from native open/close")
+                if self.whole() != dict(restored, mixer=view["mixer"]):
+                    wrong.append("native comparison changed original project")
+        wrong += changed(expected_view, observed, r)
+        if back and (not wrong or r.get("effect") == "threshold_selects_audio_1"):
             # Logic's Undo of an inline rename can select its track. The
             # operation itself already had to preserve selection above.
             if ((r["op"] == "edit.rename_region" and (self.read_tracks_selected() != view["tracks_selected"]
