@@ -1771,10 +1771,9 @@ RunLoop.main.run()
         clean = self.read(r["clean"]) if "clean" in r else None
         self.steps([{"use": r["state"]}] if "state" in r else [], states)
         if r["op"] in ("midi.export_track_midi", "midi.read_track_notes", "midi.read_selected_region_events", "tracks.sort_verified"):
-            self.fit_rail()
+            # No fitting of the view: a user has the Mixer open and rows out of sight, and these commands must work then.
             if r["op"] == "midi.read_selected_region_events":
                 self.prepare_event_list()
-            self.fit_notes()
             if r["op"] == "tracks.sort_verified":
                 self.learn_sort(clean)
             else:

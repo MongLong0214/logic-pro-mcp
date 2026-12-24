@@ -387,7 +387,7 @@ class Recipes(unittest.TestCase):
 
     def test_empty_saga_requires_a_non_error_validation_report(self):
         rows = {r["op"]: r for r in R.read_table()["recipes"]}
-        it = Mock(behind=False, typing=False, names={"saga_steps": [], "saga_key": "test"})
+        it = Mock(behind=False, typing=False, pinned_document=None, names={"saga_steps": [], "saga_key": "test"})
         it.read.return_value = it.settle.return_value = []
         it.whole.return_value = {}
         it.recipe_call.return_value = (dict(ok=True, writes_performed=0), False)
@@ -403,7 +403,7 @@ class Recipes(unittest.TestCase):
         self.assertNotIn("report", rows["system.saga_execute"]["refuse"])
 
     def test_refusal_cannot_move_selection(self):
-        it = Mock(behind=False, typing=False, names={})
+        it = Mock(behind=False, typing=False, pinned_document=None, names={})
         it.read.return_value = it.settle.return_value = True
         it.recipe_call.return_value = ({}, False)
         it.call.return_value = ({}, True)
