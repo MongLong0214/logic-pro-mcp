@@ -5,7 +5,7 @@ import Foundation
 /// Channel that reads and mutates Logic Pro state via the macOS Accessibility API.
 /// Primary channel for state queries (transport, tracks, mixer) and UI mutations
 /// (clicking mute/solo buttons, reading fader values, etc.)
-actor AccessibilityChannel: Channel {
+actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     let id: ChannelID = .accessibility
     private let runtime: Runtime
     /// Accessibility reads block their thread until Logic answers. On a queue of its own this actor never holds a
@@ -2213,6 +2213,56 @@ actor AccessibilityChannel: Channel {
         return .observed(ObservedArm(document: document, index: index, armed: armed))
     }
 
+    /// Recovery can make sound. Require fresh Record Enable values for the
+    /// whole rail, including the non-selected tracks, never cached MCU LEDs.
+    func gotoPlaybackEvidence() -> GotoPlaybackEvidence? {
+        let logic = runtime.logicRuntime, ax = logic.ax
+        guard runtime.observesWriteEffects, runtime.isLogicProRunning(),
+              let pid = logic.logicProPID(), logic.focusedApplicationPID() == pid,
+              !AXLogicProElements.dialogPresent(runtime: logic),
+              let window = AXLogicProElements.mainWindow(runtime: logic),
+              case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: logic),
+              case .read(let rows) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: logic),
+              !rows.isEmpty else { return nil }
+        let hidden = AXLogicProElements.hiddenTrackViewRead(headers: rows, in: window, runtime: logic)
+        guard hidden?.shown == true || (hidden == nil &&
+            SavedTrackRail.matchesRail(rows, in: window, document: document, runtime: logic)) else { return nil }
+
+        // The position field's ranges give the carries. In Beats & Project
+        // the LCD also shows the current meter as a single numerator/denominator.
+        let sliders = AXLogicProElements.playheadPositionSliders(runtime: logic)
+        var maxima = sliders.map { slider -> Int? in
+            guard let max: NSNumber = AXHelpers.getAttribute(slider, "AXMaxValue", runtime: ax),
+                  let value = Int(exactly: max.doubleValue), value > 0 else { return nil }
+            return value
+        }
+        if maxima.count >= 2, let bar = AXLogicProElements.getControlBar(runtime: logic) {
+            let meters = AXHelpers.findAllDescendants(of: bar, role: kAXPopUpButtonRole,
+                maxDepth: 8, runtime: ax).compactMap { item -> Int? in
+                guard let value: String = AXHelpers.getAttribute(item, "AXValue", runtime: ax) else { return nil }
+                let pair = value.split(separator: "/", omittingEmptySubsequences: false)
+                guard pair.count == 2, let beats = Int(pair[0]), beats > 0,
+                      let unit = Int(pair[1]), unit > 0 else { return nil }
+                return beats
+            }
+            if meters.count == 1 { maxima[1] = meters[0] }
+            if meters.count > 1 { maxima[1] = nil }
+        }
+        var arms: [Bool?] = []
+        for (index, header) in rows.enumerated() {
+            let stack = AXValueExtractors.extractTrackStackState(from: header, runtime: ax)
+            guard !Task.isCancelled, stack.isStackHeader == false || stack.collapsed == false,
+                  case .observed(let sample) = Self.headerArm(header, document: document, index: index, ax: ax)
+            else { return nil }
+            arms.append(sample.armed)
+        }
+        guard logic.focusedApplicationPID() == pid, let current = AXLogicProElements.mainWindow(runtime: logic),
+              CFEqual(current, window), case .read(let renewed) = AXLogicProElements.allTrackHeadersVerifiedRead(in: current, runtime: logic),
+              rows.elementsEqual(renewed, by: { CFEqual($0, $1) }),
+              !AXLogicProElements.dialogPresent(runtime: logic) else { return nil }
+        return GotoPlaybackEvidence(arms: arms, maxima: maxima)
+    }
+
     func observedArm() -> ArmRead {
         let logic = runtime.logicRuntime
         guard runtime.observesWriteEffects, runtime.isLogicProRunning() else { return .unavailable("observer") }
@@ -2318,6 +2368,10 @@ actor AccessibilityChannel: Channel {
             return await regionEdit(RegionEditCommand(rawValue: String(operation.dropFirst("edit.".count)))!)
 
         case "transport.play":
+            guard !Task.isCancelled else {
+                return .error(HonestContract.encodeStateC(error: .cancelled, hint: "Cancelled before Play.",
+                    extras: ["write_attempted": false]))
+            }
             return runtime.toggleTransportButton("Play")
         case "transport.stop":
             return runtime.toggleTransportButton("Stop")

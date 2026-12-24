@@ -372,7 +372,7 @@ enum SelectedRegionEventListReader {
             response["selected_count"] = count
             response["next_step"] = "\(count) regions are selected. Keep only one MIDI region selected."
         case Refusal.regionBindingUnavailable:
-            response["next_step"] = "Check the selected MIDI region and its owning track in Arrange."
+            response["next_step"] = "Select one MIDI region with a unique name in the project. Open the Event tab in List Editors for that region. The Event List path alone cannot distinguish two regions with the same name."
         case Refusal.selectionUnreadable:
             response["next_step"] = "Check that the Arrange lane selections and region flags agree."
         case Refusal.eventListTabNotSelected:

@@ -1,6 +1,45 @@
 import Foundation
 import MCP
 
+protocol GotoPlaybackObserver: Sendable {
+    func gotoPlaybackEvidence() async -> GotoPlaybackEvidence?
+}
+
+struct GotoPlaybackEvidence: Sendable {
+    let arms: [Bool?]
+    let maxima: [Int?]
+
+    /// Subtract one displayed unit from the request. Every borrow must
+    /// be witnessed by the actual meter or slider range at the landing.
+    func allows(_ read: TransportPositionReadback, requested: String) -> Bool {
+        let n = read.observedComponents.count
+        let target = requested.split(separator: ".", omittingEmptySubsequences: false)
+        let actual = read.value.split(separator: ".", omittingEmptySubsequences: false)
+        let want = target.compactMap { Int($0) }
+        let have = actual.compactMap { Int($0) }
+        guard !arms.isEmpty, arms.allSatisfy({ $0 == false }),
+              n >= 2, n == maxima.count, n == have.count, actual.count == n, target.count == want.count,
+              read.observedComponents.elementsEqual(TransportPositionComponent.allCases.prefix(n)),
+              want.count == TransportPositionComponent.allCases.count, want.allSatisfy({ $0 > 0 }),
+              want.dropFirst(n).allSatisfy({ $0 == 1 }) else { return false }
+        // Reject an out-of-range request rather than carrying it into the
+        // next unit. The meter here describes the *observed* bar.
+        for i in 1..<n {
+            if let last = maxima[i], have[i] > last || (want[0] == have[0] && want[i] > last) { return false }
+        }
+        var previous = Array(want.prefix(n))
+        for i in previous.indices.reversed() {
+            if i == 0 || previous[i] > 1 {
+                previous[i] -= 1
+                return previous == have
+            }
+            guard let last = maxima[i], last > 0 else { return false }
+            previous[i] = last
+        }
+        return false
+    }
+}
+
 struct TransportDispatcher: OperationTraceDispatching {
     // Keeps dispatcher cases auditable against the registry so fallback cannot bypass strict validation.
     static let handledCommands: Set<String> = OperationRegistry.commands(for: .logicTransport)
@@ -1045,6 +1084,13 @@ struct TransportDispatcher: OperationTraceDispatching {
         return readback
     }
 
+    private static var canRecoverSeek: Bool {
+        guard !Task.isCancelled else { return false }
+        guard let context = OperationTraceContext.current else { return true }
+        return !context.cancellationRequested() && context.ownsGate()
+            && (context.deadline.map { ContinuousClock.now < $0 } ?? true)
+    }
+
     static func finalizeGotoPositionResult(
         _ result: ChannelResult,
         requestedPosition: String,
@@ -1076,30 +1122,95 @@ struct TransportDispatcher: OperationTraceDispatching {
         }
 
         var extras = honestContractExtras(from: result.message)
-        // A closed dialog can precede the LCD update. Never send another key or
-        // round up the preceding beat. Require two matching stopped samples at
-        // the original precision before replacing a contradictory first read.
-        if extras["dialog_submission_attempted"] as? Bool == true,
-           extras["dialog_cleanup"] as? String == "closed",
-           beforeTransport?.isPlaying == false, !observedTransport.isPlaying, !observedTransport.isRecording,
-           musicalPrefixMatch(beforeTransport?.positionReadback, requested: requestedPosition) == false,
-           let initial = observedTransport.positionReadback,
-           musicalPrefixMatch(initial, requested: requestedPosition) == false {
+        func cleanSubmission(_ fields: [String: Any]) -> Bool {
+            fields["dialog_submission_attempted"] as? Bool == true &&
+                fields["dialog_cleanup"] as? String == "closed" &&
+                fields["dialog_input_target"] as? String != "unknown" &&
+                fields["fallback_unsafe"] as? Bool != true &&
+                fields["write_attempted_indeterminate"] as? Bool != true
+        }
+        // A closed dialog can precede the LCD update. Two matching samples
+        // settle a late arrival. Only *all* identical misses can authorize Play.
+        func settled(_ state: TransportState) async -> (state: TransportState, stableMiss: Bool) {
+            guard !state.isPlaying, !state.isRecording, let initial = state.positionReadback,
+                  musicalPrefixMatch(initial, requested: requestedPosition) == false else { return (state, false) }
             var matching = false
             for _ in 0..<4 {
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 guard !Task.isCancelled, let next = await liveTransportState(router: router, cache: cache),
                       !next.isPlaying, !next.isRecording, let read = next.positionReadback,
-                      read.observedComponents == initial.observedComponents else { break }
+                      read.observedComponents == initial.observedComponents else { return (state, false) }
                 if musicalPrefixMatch(read, requested: requestedPosition) == true {
-                    if matching {
-                        extras["first_observed"] = initial.value
-                        observedTransport = next
-                        break
-                    }
+                    if matching { return (next, false) }
                     matching = true
-                } else if read.value != initial.value || matching {
-                    break
+                } else if read != initial || matching {
+                    return (state, false)
+                }
+            }
+            return (state, !matching)
+        }
+
+        if cleanSubmission(extras), beforeTransport?.isPlaying == false, beforeTransport?.isRecording == false,
+           musicalPrefixMatch(beforeTransport?.positionReadback, requested: requestedPosition) == false,
+           let initial = observedTransport.positionReadback {
+            let landing = await settled(observedTransport)
+            observedTransport = landing.state
+            if observedTransport.positionReadback != initial { extras["first_observed"] = initial.value }
+            // Only public musical seeks may play. Record-sequence preparation
+            // uses this verifier too and must never start transport here.
+            if landing.stableMiss, !requireAllComponents, canRecoverSeek,
+               !(await router.windState.isActive()),
+               let observer = await router.channel(.accessibility) as? any GotoPlaybackObserver,
+               let evidence = await observer.gotoPlaybackEvidence(), evidence.allows(initial, requested: requestedPosition),
+               let fresh = await liveTransportState(router: router, cache: cache),
+               fresh.positionReadback == initial, !fresh.isPlaying, !fresh.isRecording, canRecoverSeek {
+                extras["first_observed"] = initial.value
+                extras["requested"] = requestedPosition
+                extras["safe_to_retry"] = false
+                func failed(_ stage: String) -> CallTool.Result {
+                    extras["recovery_failed"] = stage
+                    return toolTextResult(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras),
+                                          isError: true)
+                }
+                // The same verified Play path used for an observed stopped
+                // transport. Do not enter the pause/resume or recording paths.
+                let play = await routeAndVerifyTransportCommand(action: .play, beforeState: fresh,
+                    router: router, sleep: { try? await Task.sleep(nanoseconds: $0) }, traceID: nil)
+                let played = toolResultIsVerified(play)
+                let afterPlay = play.structuredContent?.objectValue?["observed_after"]?.objectValue
+                let playingOnly = played && afterPlay?["isRecording"]?.boolValue == false
+                if playingOnly && canRecoverSeek { try? await Task.sleep(for: .milliseconds(500)) }
+                // A failed Play receipt can still mean the press landed. Always
+                // finish Stop, even if the caller went away during playback.
+                let stopped = await Task {
+                    await verifiedStopResult(router: router, cache: cache,
+                        sleep: { try? await Task.sleep(nanoseconds: $0) }, traceID: nil,
+                        windState: router.windState, now: { .now })
+                }.value
+                extras["recovery_playback"] = played ? "play started" : "play attempted"
+                extras["recovery_stop_verified"] = toolResultIsVerified(stopped)
+                guard toolResultIsVerified(stopped) else { return failed("stop") }
+                guard playingOnly else { return failed("play") }
+                extras["recovery_playback"] = "played briefly"
+                guard canRecoverSeek else { return failed("cancelled") }
+                // Bypass the unchanged-position shortcut: playback itself may
+                // have reached the target beat without landing on its start.
+                let retry = await withWriteBoundaryArmed(nil) {
+                    await router.route(operation: "transport.goto_position", params: ["position": requestedPosition])
+                }
+                extras["goto_attempts"] = 2
+                let receipt = honestContractExtras(from: retry.message)
+                extras["retry_dialog_cleanup"] = receipt["dialog_cleanup"] ?? "unobserved"
+                guard channelResultIsVerified(retry) || channelResultIsUnverified(retry),
+                      cleanSubmission(receipt) else { return failed("second_submission") }
+                guard let second = await liveTransportState(router: router, cache: cache),
+                      !second.isPlaying, !second.isRecording,
+                      second.positionReadback?.observedComponents == initial.observedComponents else {
+                    return failed("second_read")
+                }
+                observedTransport = await settled(second).state
+                if musicalPrefixMatch(observedTransport.positionReadback, requested: requestedPosition) == true {
+                    extras["wind_offset_cleared"] = "played briefly"
                 }
             }
         }

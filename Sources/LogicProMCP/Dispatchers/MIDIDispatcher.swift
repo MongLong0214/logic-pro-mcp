@@ -273,14 +273,7 @@ struct MIDIDispatcher: OperationTraceDispatching {
                 let read = try selectedRegionEventRead?() ?? SelectedRegionEventListReader.readProduction()
                 return toolTextResult(SelectedRegionEventListReader.responseJSON(read))
             } catch {
-                let refusal = SelectedRegionEventListReader.refusalJSON(error)
-                // Every other refusal already names what is missing.
-                guard var body = decodedJSONObject(refusal), body["next_step"] == nil,
-                      body["reason"] as? String == "selected_region_binding_unavailable" else {
-                    return toolTextResult(refusal, isError: true)
-                }
-                body["next_step"] = "Select one MIDI region with a unique name in the project. Open the Event tab in List Editors for that region. The Event List path alone cannot distinguish two regions with the same name."
-                return toolTextResult(HonestContract.jsonString(body), isError: true)
+                return toolTextResult(SelectedRegionEventListReader.refusalJSON(error), isError: true)
             }
 
         case "mmc_play":

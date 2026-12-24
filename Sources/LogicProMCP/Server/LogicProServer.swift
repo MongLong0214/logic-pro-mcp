@@ -1311,7 +1311,12 @@ actor LogicProServer {
             ? requestStart.advanced(by: .seconds(freshInspectionDeadlineCapSeconds)) : nil
         // MCP cancels the handler. The saga dispatcher records that cancellation
         // at its checkpoints while the independent step worker finishes.
-        let forwardsCallerCancellation = ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
+        // A cancelled seek must not initiate the optional audible recovery
+        // from its detached worker. An already started Play owns its Stop.
+        let seek = OperationRegistry.spec(tool: tool, command: command).map {
+            [OperationID.transportGotoPosition, .navigateGotoBar, .navigateGotoMarker, .midiMMCLocate].contains($0.id)
+        } ?? false
+        let forwardsCallerCancellation = seek || ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
             || (tool == "logic_midi" && ["send_note", "send_chord"].contains(command))
         if ownedObservationRead && Task.isCancelled {
             return toolStateCResult(.cancelled,
