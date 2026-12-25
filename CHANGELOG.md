@@ -12,18 +12,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ---
 
-## [3.23.0] — 2026-12-25
+## [3.23.0] — 2026-12-26
+
+Verified on: Logic Pro 13.0 (7801), macOS 26.3 (25D125), release qualification of the tagged build on one Mac.
+Not verified: Logic Pro 12.x and earlier; control of Logic Pro in Apple Creator Studio; other macOS versions, including macOS 27.
 
 ### Tracks and sessions
 
-- In Italian, Portuguese and Traditional Chinese, Logic can identify Mixer slots without Quick Help and use the associated track to distinguish MIDI and audio regions.
+- Sends, inputs, outputs and plug-in slots work in Italian, Portuguese and Traditional Chinese, where Logic has no Quick Help. MIDI and audio regions are told apart by their track there. If a strip hides Mixer components, show them first (#1697).
 - Switch projects without restarting the server. Read `logic://tracks` and `logic://mixer` again for fresh references (#1997). Old references and Aux receipts expire when you switch projects.
 - On Logic 13, `inspect_session`, track sorting, MIDI export and note reading can use the full track list even with rows offscreen or no Hide button. Save first so Logic’s track order matches the file (#2003).
 - `inspect_session` shows each track it could match to a Mixer strip and explains each missing match (#965, #971).
 - `audit` and `cleanup_plan` no longer count empty Mackie channels as extra tracks (#2005).
 - A mute in `saga_execute` now works like a mute sent on its own. If you do cancel a group of changes, the assistant checks the current step and tries to undo changes it verified (#2002).
 - Sort by the names shown in track headers with `sort_verified` and `criterion: "track_name"`. Supply the expected order using current track references. If Track Name leaves the list unchanged, Logic’s Instrument Name sort can put the displayed names in order. Check the result and refresh references after a move (#448, #969).
-- With several tracks selected, you can change the level, pan, mute, solo, automation mode, sends, output or plug-ins of just the track you named, even after Undo. Creating or removing a return and making a track stack also use only the tracks you named. The assistant puts your track and region selection back. Renaming also affects only the named track (#2008).
+- With several tracks selected, you can change the level, pan, mute, solo, automation mode, sends, output or plug-ins of just the track you named, even after Undo. Creating or removing a return and making a track stack also use only the tracks you named. The assistant puts your track and region selection back. After Undo, or when you rename a track, only the named track may stay selected (#2008).
 - If you keep a modifier key held down, the assistant stops the change before Logic can apply it to every track. Release the key and try again (#2008).
 - After you undo a region edit, you can select its track even if the Inspector already shows it (#2008).
 - If a command times out with a menu open, it won’t choose a menu item later.
@@ -188,6 +191,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ### Release checks
 
 - Release reports distinguish observed command results from passed tests and check the summary against the release tag (#1586, #284, #816).
+
+Known limits in 3.23.0:
+
+- Loading a patch that is already selected in the Library onto another track is still unresolved (#2000).
+- Without permission to post keyboard events, mute and solo can return `post_event_denied` if they need a shortcut (#1967).
+- Most commands that use a Logic menu still finish after you cancel them. `set_automation` stops if you cancel before it chooses a mode (#2010).
+- With the Mixer in the All view, tracks and returns get no `mix_` reference, so verified sends and outputs are refused. Switch the Mixer to Tracks and run `inspect_session` again (#2012).
+- Flex Pitch edits need a region that Logic has already analysed with Flex Pitch and saved.
+
 
 ---
 
