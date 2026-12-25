@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 176, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 146, "unmeasured": 1, "retired": 1, "not_measured_on_current": 158},
-  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 149, "unmeasured": 1, "retired": 1, "not_measured_on_current": 157},
-  "ja-JP": {"current": 168, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 163, "unmeasured": 2, "retired": 1, "not_measured_on_current": 166},
-  "de-DE": {"current": 169, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 160, "unmeasured": 2, "retired": 1, "not_measured_on_current": 165},
-  "es-ES": {"current": 170, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 160, "unmeasured": 2, "retired": 1, "not_measured_on_current": 164},
-  "fr-FR": {"current": 166, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 164, "unmeasured": 3, "retired": 1, "not_measured_on_current": 168},
-  "it-IT": {"current": 162, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 161, "unmeasured": 10, "retired": 1, "not_measured_on_current": 172},
-  "pt-BR": {"current": 141, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 184, "unmeasured": 9, "retired": 1, "not_measured_on_current": 193},
-  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 163, "unmeasured": 3, "retired": 1, "not_measured_on_current": 168},
-  "zh-TW": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 165, "unmeasured": 13, "retired": 1, "not_measured_on_current": 179}
+  "en-US": {"current": 176, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 156, "unmeasured": 1, "retired": 1, "not_measured_on_current": 168},
+  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 159, "unmeasured": 1, "retired": 1, "not_measured_on_current": 167},
+  "ja-JP": {"current": 168, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 173, "unmeasured": 2, "retired": 1, "not_measured_on_current": 176},
+  "de-DE": {"current": 169, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 170, "unmeasured": 2, "retired": 1, "not_measured_on_current": 175},
+  "es-ES": {"current": 170, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 170, "unmeasured": 2, "retired": 1, "not_measured_on_current": 174},
+  "fr-FR": {"current": 166, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 174, "unmeasured": 3, "retired": 1, "not_measured_on_current": 178},
+  "it-IT": {"current": 162, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 171, "unmeasured": 10, "retired": 1, "not_measured_on_current": 182},
+  "pt-BR": {"current": 141, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 194, "unmeasured": 9, "retired": 1, "not_measured_on_current": 203},
+  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 174, "unmeasured": 2, "retired": 1, "not_measured_on_current": 178},
+  "zh-TW": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 176, "unmeasured": 12, "retired": 1, "not_measured_on_current": 189}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -1740,6 +1740,14 @@
    "coverage_derived": {"pt-BR": "strings:pt:ships_up_to_case:Exportar"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
   },
+  "externalMIDILane": {
+   "canonical": "External MIDI",
+   "variants": ["외부 MIDI", "外部MIDI", "Externes MIDI", "MIDI externo", "MIDI externe", "MIDI esterno", "MIDI Externo", "外部 MIDI"],
+   "rationale": "Whole lane names for the silent import warning. The track type classifier also contains bare MIDI, which is too broad here.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:External MIDI", "ko-KR": "strings:ko:ships_up_to_case:외부 MIDI", "ja-JP": "strings:ja:ships_up_to_case:外部MIDI", "de-DE": "strings:de:ships_up_to_case:Externes MIDI", "es-ES": "strings:es:ships_up_to_case:MIDI externo", "fr-FR": "strings:fr:ships_up_to_case:MIDI externe", "it-IT": "strings:it:ships_up_to_case:MIDI esterno", "pt-BR": "strings:pt:ships_up_to_case:MIDI externo", "zh-CN": "strings:zh_CN:ships_up_to_case:外部 MIDI", "zh-TW": "strings:zh_TW:ships_up_to_case:外部 MIDI"}
+  },
   "fileMenuBar": {
    "canonical": "File",
    "variants": ["파일", "ファイル", "Ablage", "Archivo", "Fichier", "Arquivo", "文件", "檔案"],
@@ -2159,13 +2167,13 @@
   },
   "markerListDeleteMenuItem": {
    "canonical": "Delete",
-   "variants": ["削除", "삭제", "Löschen", "Suprimir", "Supprimer", "Elimina", "刪除"],
+   "variants": ["削除", "삭제", "Löschen", "Suprimir", "Supprimer", "Elimina", "刪除", "Eliminar", "Apagar", "删除"],
    "rationale": "Live-confirmed on Logic 12.3: Marker List Delete is `削除` in Japanese and `삭제` in Korean. It is used only with exactStrict because the Edit menu also has Delete-Undo-History entries; prefix or containment matching can reach a different destructive command.",
    "roles": ["AXMenuItem"],
    "evidence_scope": {"path_contains": "AXWindow[", "reason": "This is the Delete in Logic's Marker List WINDOW. The application menu bar carries Edit > Delete with the same AXMenuItem role and the same string in all three locales, so `roles` cannot tell them apart. A provenance block citing the arrange-menus census was retracted on 2026-09-05 for exactly that, and the proposer re-added it verbatim on 2026-09-06 while attaching evidence for two unrelated labels (#793). Limit: this fragment says only that the element is inside a window, which is as much as a locale-independent path can say — window titles are localized. It refuses the menu bar, which is where the false match came from; it would not refuse a same-named item in another window."},
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Delete", "ko-KR": "niblabels:ko:ships_up_to_case:삭제", "ja-JP": "niblabels:ja:ships_up_to_case:削除", "de-DE": "niblabels:de:ships_up_to_case:Löschen", "es-ES": "strings:es:ships_up_to_case:Suprimir", "fr-FR": "niblabels:fr:ships_up_to_case:Supprimer", "it-IT": "niblabels:it:ships_up_to_case:Elimina", "pt-BR": "strings:pt:ships_up_to_case:Delete", "zh-CN": "strings:zh_CN:ships_up_to_case:Delete", "zh-TW": "niblabels:zh_TW:ships_up_to_case:刪除"}
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Delete", "ko-KR": "niblabels:ko:ships_up_to_case:삭제", "ja-JP": "niblabels:ja:ships_up_to_case:削除", "de-DE": "niblabels:de:ships_up_to_case:Löschen", "es-ES": "niblabels:es:ships_up_to_case:Eliminar", "fr-FR": "niblabels:fr:ships_up_to_case:Supprimer", "it-IT": "niblabels:it:ships_up_to_case:Elimina", "pt-BR": "niblabels:pt:ships_up_to_case:Apagar", "zh-CN": "niblabels:zh_CN:ships_up_to_case:删除", "zh-TW": "niblabels:zh_TW:ships_up_to_case:刪除"}
   },
   "markerListEditMenuButton": {
    "canonical": "Edit",
@@ -2496,8 +2504,8 @@
    "variants": ["Ecualizador", "ÉG", "Equalizador", "均衡器", "等化器"],
    "rationale": "Names the channel strip's EQ button; compared whole. French read live 2026-12-25 (Logic 13.0), where a bypass that worked was answered as unconfirmed because only `EQ` was known.",
    "match": "exact_strict",
-   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "unmeasured", "zh-TW": "unmeasured"},
-   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:EQ", "ko-KR": "strings:ko:ships_up_to_case:EQ", "ja-JP": "strings:ja:ships_up_to_case:EQ", "de-DE": "strings:de:ships_up_to_case:EQ", "es-ES": "strings:es:ships_up_to_case:EQ", "fr-FR": "strings:fr:ships_up_to_case:EQ", "it-IT": "strings:it:ships_up_to_case:EQ", "pt-BR": "strings:pt:ships_up_to_case:EQ"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:EQ", "ko-KR": "strings:ko:ships_up_to_case:EQ", "ja-JP": "strings:ja:ships_up_to_case:EQ", "de-DE": "strings:de:ships_up_to_case:EQ", "es-ES": "strings:es:ships_up_to_case:EQ", "fr-FR": "strings:fr:ships_up_to_case:EQ", "it-IT": "strings:it:ships_up_to_case:EQ", "pt-BR": "strings:pt:ships_up_to_case:EQ", "zh-CN": "strings:zh_CN:ships_up_to_case:均衡器", "zh-TW": "strings:zh_TW:ships_up_to_case:等化器"}
   },
   "mixerGainReductionMeterControl": {
    "canonical": "gain reduction meter",
@@ -3757,6 +3765,70 @@
    "coverage_record_sha256": {"en-US": "dc3b95032003c6d04dab30f5848519c90f8991ce2a597febb05c0f68207ea53e", "ja-JP": "db3fe32f28f9b31a5baaf5ad021d7c74086862576b8358aa663b911316ef61e5", "de-DE": "761c1ce389234d2351f065e729cbe51f6e9e6a93492ccb1d31b9c07296d15914", "es-ES": "a1849a0f1af734f93233dc67e600ecaf5bae06286d8d9c3e27d0bd393d5a78cf", "fr-FR": "bd2ba36224b6350faa8ace4ca1de10981e87354b9180203afed822283984c04c", "it-IT": "38a0c74034304ba0af67905d9d5614399799faf387c9d2d2a3bbe2b81bba4658", "pt-BR": "bb5b46e27c063185175d452c881b2afd148671a6ae62da22bda70ddaff17efa4", "zh-CN": "ad076ac18fe2505ed73163c42e4fff7511ae93f61d22c808ced06e4be65a187e", "zh-TW": "a7e0ba768f95d75eb252d2335b0a3336af0d4184ed66f1b3a548720afd247acd"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
+  "positionBar": {
+   "canonical": "%@ bar",
+   "variants": ["%@마디", "%@小節", "%@ Takt", "%@ compás", "%@ mesure", "%@ misura", "%@ compasso", "%@ 小节", "%@ 小節"],
+   "rationale": "The number and unit in a chord position in AXHelp.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:%@ bar", "ko-KR": "strings:ko:ships_up_to_case:%@마디", "ja-JP": "strings:ja:ships_up_to_case:%@小節", "de-DE": "strings:de:ships_up_to_case:%@ Takt", "es-ES": "strings:es:ships_up_to_case:%@ compás", "fr-FR": "strings:fr:ships_up_to_case:%@ mesure", "it-IT": "strings:it:ships_up_to_case:%@ misura", "pt-BR": "strings:pt:ships_up_to_case:%@ compasso", "zh-CN": "strings:zh_CN:ships_up_to_case:%@ 小节", "zh-TW": "strings:zh_TW:ships_up_to_case:%@ 小節"}
+  },
+  "positionBars": {
+   "canonical": "%@ bars",
+   "variants": ["%@마디", "%@小節", "%@ Takte", "%@ compases", "%@ mesures", "%@ misure", "%@ compassos", "%@ 小节", "%@ 小節"],
+   "rationale": "The number and unit in a chord position in AXHelp.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:%@ bars", "ko-KR": "strings:ko:ships_up_to_case:%@마디", "ja-JP": "strings:ja:ships_up_to_case:%@小節", "de-DE": "strings:de:ships_up_to_case:%@ Takte", "es-ES": "strings:es:ships_up_to_case:%@ compases", "fr-FR": "strings:fr:ships_up_to_case:%@ mesures", "it-IT": "strings:it:ships_up_to_case:%@ misure", "pt-BR": "strings:pt:ships_up_to_case:%@ compassos", "zh-CN": "strings:zh_CN:ships_up_to_case:%@ 小节", "zh-TW": "strings:zh_TW:ships_up_to_case:%@ 小節"}
+  },
+  "positionBeat": {
+   "canonical": "%@ beat",
+   "variants": ["%@개의 비트", "%@拍", "%@ Beat", "%@ tiempo", "%@ temps", "%@ battito", "%@ batida", "%@ 个节拍", "%@ 拍"],
+   "rationale": "The number and unit in a chord position in AXHelp.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:%@ beat", "ko-KR": "strings:ko:ships_up_to_case:%@개의 비트", "ja-JP": "strings:ja:ships_up_to_case:%@拍", "de-DE": "strings:de:ships_up_to_case:%@ beat", "es-ES": "strings:es:ships_up_to_case:%@ tiempo", "fr-FR": "strings:fr:ships_up_to_case:%@ temps", "it-IT": "strings:it:ships_up_to_case:%@ battito", "pt-BR": "strings:pt:ships_up_to_case:%@ batida", "zh-CN": "strings:zh_CN:ships_up_to_case:%@ 个节拍", "zh-TW": "strings:zh_TW:ships_up_to_case:%@ 拍"}
+  },
+  "positionBeats": {
+   "canonical": "%@ beats",
+   "variants": ["%@개의 비트", "%@拍", "%@ Beats", "%@ tiempos", "%@ temps", "%@ battiti", "%@ batidas", "%@ 个节拍", "%@ 拍"],
+   "rationale": "The number and unit in a chord position in AXHelp.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:%@ beats", "ko-KR": "strings:ko:ships_up_to_case:%@개의 비트", "ja-JP": "strings:ja:ships_up_to_case:%@拍", "de-DE": "strings:de:ships_up_to_case:%@ beats", "es-ES": "strings:es:ships_up_to_case:%@ tiempos", "fr-FR": "strings:fr:ships_up_to_case:%@ temps", "it-IT": "strings:it:ships_up_to_case:%@ battiti", "pt-BR": "strings:pt:ships_up_to_case:%@ batidas", "zh-CN": "strings:zh_CN:ships_up_to_case:%@ 个节拍", "zh-TW": "strings:zh_TW:ships_up_to_case:%@ 拍"}
+  },
+  "positionDivision": {
+   "canonical": "%@ division",
+   "variants": ["%@개의 디비전", "%@ディビジョン", "%@ Rasterwert", "%@ división", "%@ divisione", "%@ divisão", "%@ 个等份", "%@ 細分"],
+   "rationale": "The number and unit in a chord position in AXHelp.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:%@ division", "ko-KR": "strings:ko:ships_up_to_case:%@개의 디비전", "ja-JP": "strings:ja:ships_up_to_case:%@ディビジョン", "de-DE": "strings:de:ships_up_to_case:%@ Rasterwert", "es-ES": "strings:es:ships_up_to_case:%@ división", "fr-FR": "strings:fr:ships_up_to_case:%@ division", "it-IT": "strings:it:ships_up_to_case:%@ divisione", "pt-BR": "strings:pt:ships_up_to_case:%@ divisão", "zh-CN": "strings:zh_CN:ships_up_to_case:%@ 个等份", "zh-TW": "strings:zh_TW:ships_up_to_case:%@ 細分"}
+  },
+  "positionDivisions": {
+   "canonical": "%@ divisions",
+   "variants": ["%@개의 디비전", "%@ディビジョン", "%@ Rasterwerte", "%@ divisiones", "%@ divisioni", "%@ divisões", "%@ 个等份", "%@ 細分"],
+   "rationale": "The number and unit in a chord position in AXHelp.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:%@ divisions", "ko-KR": "strings:ko:ships_up_to_case:%@개의 디비전", "ja-JP": "strings:ja:ships_up_to_case:%@ディビジョン", "de-DE": "strings:de:ships_up_to_case:%@ Rasterwerte", "es-ES": "strings:es:ships_up_to_case:%@ divisiones", "fr-FR": "strings:fr:ships_up_to_case:%@ divisions", "it-IT": "strings:it:ships_up_to_case:%@ divisioni", "pt-BR": "strings:pt:ships_up_to_case:%@ divisões", "zh-CN": "strings:zh_CN:ships_up_to_case:%@ 个等份", "zh-TW": "strings:zh_TW:ships_up_to_case:%@ 細分"}
+  },
+  "positionTick": {
+   "canonical": "%@ tick",
+   "variants": ["%@번의 틱", "%@ティック", "%@ Tick", "%@ tic", "%@ 个 Tick", "%@ 個 Tick"],
+   "rationale": "The number and unit in a chord position in AXHelp.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:%@ tick", "ko-KR": "strings:ko:ships_up_to_case:%@번의 틱", "ja-JP": "strings:ja:ships_up_to_case:%@ティック", "de-DE": "strings:de:ships_up_to_case:%@ tick", "es-ES": "strings:es:ships_up_to_case:%@ tic", "fr-FR": "strings:fr:ships_up_to_case:%@ tic", "it-IT": "strings:it:ships_up_to_case:%@ tick", "pt-BR": "strings:pt:ships_up_to_case:%@ tick", "zh-CN": "strings:zh_CN:ships_up_to_case:%@ 个 Tick", "zh-TW": "strings:zh_TW:ships_up_to_case:%@ 個 Tick"}
+  },
+  "positionTicks": {
+   "canonical": "%@ ticks",
+   "variants": ["%@번의 틱", "%@ティック", "%@ Ticks", "%@ tics", "%@ tick", "%@ 个 Tick", "%@ 個 Tick"],
+   "rationale": "The number and unit in a chord position in AXHelp.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:%@ ticks", "ko-KR": "strings:ko:ships_up_to_case:%@번의 틱", "ja-JP": "strings:ja:ships_up_to_case:%@ティック", "de-DE": "strings:de:ships_up_to_case:%@ ticks", "es-ES": "strings:es:ships_up_to_case:%@ tics", "fr-FR": "strings:fr:ships_up_to_case:%@ tics", "it-IT": "strings:it:ships_up_to_case:%@ tick", "pt-BR": "strings:pt:ships_up_to_case:%@ ticks", "zh-CN": "strings:zh_CN:ships_up_to_case:%@ 个 Tick", "zh-TW": "strings:zh_TW:ships_up_to_case:%@ 個 Tick"}
+  },
   "postFaderMenuItem": {
    "canonical": "Post Fader",
    "variants": ["포스트 페이더", "ポストフェーダー", "Post-Fader", "Post-fader", "Pós-fader", "推子后", "後推子"],
@@ -4384,6 +4456,14 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Score", "ko-KR": "strings:ko:ships_up_to_case:악보", "ja-JP": "strings:ja:ships_up_to_case:スコア", "de-DE": "strings:de:ships_up_to_case:Notation", "es-ES": "strings:es:ships_up_to_case:Partitura", "fr-FR": "strings:fr:ships_up_to_case:Partition", "it-IT": "strings:it:ships_up_to_case:Partitura", "pt-BR": "strings:pt:ships_up_to_case:Partitura", "zh-CN": "strings:zh_CN:ships_up_to_case:乐谱", "zh-TW": "strings:zh_TW:ships_up_to_case:樂譜"}
+  },
+  "sendButtonPlaceholder": {
+   "canonical": "send button",
+   "variants": ["보내기 버튼", "センドボタン", "Taste „Send“", "botón Enviar", "bouton envoyer", "pulsante invia", "botão send", "发送按钮", "傳送按鈕"],
+   "rationale": "An offscreen Send can show this placeholder and a default checkbox value.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:send button", "ko-KR": "strings:ko:ships_up_to_case:보내기 버튼", "ja-JP": "strings:ja:ships_up_to_case:センドボタン", "de-DE": "strings:de:ships_up_to_case:Taste „Send“", "es-ES": "quickhelp:es:ships_up_to_case:botón Enviar", "fr-FR": "strings:fr:ships_up_to_case:bouton envoyer", "it-IT": "strings:it:ships_up_to_case:pulsante invia", "pt-BR": "strings:pt:ships_up_to_case:botão send", "zh-CN": "strings:zh_CN:ships_up_to_case:发送按钮", "zh-TW": "strings:zh_TW:ships_up_to_case:傳送按鈕"}
   },
   "sendLevelKnobHelpKeyword": {
    "canonical": "Send Level knob",

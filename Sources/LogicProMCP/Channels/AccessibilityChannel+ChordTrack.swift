@@ -152,19 +152,19 @@ extension AccessibilityChannel {
         guard let help else { return nil }
         let numbers = help.matches(of: /[0-9]+/)
         guard let first = numbers.first, let bar = Int(first.output) else { return nil }
-        func unit(after index: Int, is labels: [String]) -> Bool {
-            let word = help[numbers[index].range.upperBound...].drop(while: \.isWhitespace)
-            return labels.contains {
-                word.range(of: $0, options: [.anchored, .caseInsensitive, .diacriticInsensitive]) != nil
-            }
+        func hasUnit(_ unit: AXLocalePolicy.NumberedLabel, at index: Int) -> Bool {
+            unit.matches(help, at: numbers[index].range.lowerBound)
         }
-        guard numbers.count > 1,
-              unit(after: 1, is: AXLocalePolicy.beatSliderLabel.labels + AXLocalePolicy.beatsUnitWord.labels),
-              let beat = Int(numbers[1].output) else { return ChordStart(bar: bar, beat: 1) }
+        // A bar-only start may be followed by the group's end bar. Any other
+        // unrecognised second field leaves the start unproved, even on beat 1.
+        if numbers.count == 1 || hasUnit(AXLocalePolicy.chordBar, at: 1) {
+            return ChordStart(bar: bar, beat: 1)
+        }
+        guard hasUnit(AXLocalePolicy.chordBeat, at: 1), let beat = Int(numbers[1].output) else { return nil }
         var remainder: [String] = []
-        for (index, labels) in [(2, AXLocalePolicy.subdivisionSliderLabel.labels), (3, AXLocalePolicy.tickSliderLabel.labels)]
-        where index < numbers.count && unit(after: index, is: labels) {
-            remainder.append(String(numbers[index].output))
+        for (index, unit) in [(2, AXLocalePolicy.chordDivision), (3, AXLocalePolicy.chordTick)] {
+            guard index < numbers.count, !hasUnit(AXLocalePolicy.chordBar, at: index) else { break }
+            if hasUnit(unit, at: index) { remainder.append(String(numbers[index].output)) }
         }
         return ChordStart(bar: bar, beat: beat, remainder: remainder.joined(separator: "."))
     }
@@ -273,15 +273,25 @@ extension AccessibilityChannel {
 
     /// The place Logic's help gives each chord of a group, in the order of `names`; nil where it does not read.
     static func chordStarts(of names: [String], inHelp help: String) -> [ChordStart?] {
-        var rest = Substring(help)
+        var rest = help[...]
         var texts: [Substring?] = []
         for name in names {
-            guard let found = rest.range(of: NSRegularExpression.escapedPattern(for: name) + " +(?=[0-9]+ )", options: .regularExpression) else {
-                texts.append(nil)
-                continue
+            // Digits in a chord name (e.g. minor 7) are not positions.
+            var search = rest
+            var position: String.Index?
+            while !name.isEmpty, let found = search.range(of: name) {
+                search = search[found.upperBound...]
+                guard search.first?.isWhitespace == true else { continue }
+                let start = search.drop(while: \.isWhitespace).startIndex
+                guard AXLocalePolicy.chordBar.matches(help, at: start) else { continue }
+                if let before = texts.indices.last, let text = texts[before] {
+                    texts[before] = text[..<found.lowerBound]
+                }
+                position = start
+                break
             }
-            if let before = texts.indices.last, let text = texts[before] { texts[before] = text[..<max(text.startIndex, found.lowerBound)] }
-            rest = rest[found.upperBound...]
+            guard let position else { texts.append(nil); continue }
+            rest = help[position...]
             texts.append(rest)
         }
         return texts.map { $0.flatMap { chordStart(fromHelp: String($0)) } }

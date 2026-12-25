@@ -917,11 +917,7 @@ enum AXValueExtractors {
         // and the silent-bounce guard fired on a string a user typed. The shape Logic produces is
         // the words, whitespace, and a number, and nothing else — `\\s+\\d+`, not `\\s*\\d*`,
         // which a review pointed out admitted the bare `GM Device` and `GM Device5` as well.
-        let gmShape = try? NSRegularExpression(pattern: "^gm device\\s+\\d+$")
-        let nameLooksGM = gmShape.map { regex in
-            let range = NSRange(trackName.startIndex..., in: trackName)
-            return regex.firstMatch(in: trackName, range: range) != nil
-        } ?? false
+        let nameLooksGM = AXLocalePolicy.numberedGMDevice.matches(trackName, at: trackName.startIndex, whole: true)
         if nameLooksGM || AXLocalePolicy.trackTypeGMDevice.containsAny(in: combined) {
             return .externalMIDI
         }

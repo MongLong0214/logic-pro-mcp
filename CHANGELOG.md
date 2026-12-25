@@ -38,6 +38,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### MIDI, regions and chords
 
+- MIDI imports and project audits now warn about tracks that may bounce silently in all ten Logic languages.
+- Numbered GM Device tracks are recognized as external MIDI even when Logic translates their names.
+- Chord reads and edits now recognize translated positions in groups and stop if the beat is unclear.
 - `record_sequence`, MIDI export, chords and exact positions work in Japanese and Simplified Chinese. The assistant looked for the wrong name of the Beats display there (#1697).
 - Import your own drum pattern with `logic_midi import_file`. Give the full path to a .mid or .midi file up to 10 MB (#1697).
 - `import_file` and `record_sequence` can confirm a MIDI import even when the new regions are outside the visible part of the project (#1697).
@@ -78,6 +81,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Mixer and plug-ins
 
+- An offscreen Send no longer reports a default bypass setting as its actual state.
 - Adding the first send to a track is confirmed on every track. On tracks further down it worked and was still reported as unconfirmed.
 - Bypassing a Channel EQ is confirmed in French, Spanish, Portuguese and Chinese. It worked and was reported as unconfirmed (#1697).
 - Read and change a send’s Pre or Post mode and remove a send in all ten Logic languages. It worked only in English and Korean (#1697).
@@ -111,6 +115,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Markers, transport and views
 
+- Delete a marker in Simplified Chinese (#1697).
 - Create, rename, delete, list and go to markers in German, Spanish, Italian and Portuguese. The Marker List window was not recognised there (#1697).
 - `capture_markers` works with the List Editors open. It can bring Logic forward to read the list. `rename_marker` works when the List Editors or Browser have focus.
 - Long Marker Lists scroll back to their original position after a read. The list can be read even with Marker Text open.
@@ -131,6 +136,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Projects and export
 
+- French bounces now recognize playing times with a space before the colon.
 - `bounce` and `export_run` work in French. Logic writes the playing time there as `0 h 02`, which could not be read (#1697).
 - `new` and `open` report when Logic has opened the requested project and identify it.
 - Breaking change — Give `save`, `close` and `bounce` a `path` or `project_ref`. Otherwise they use the last project opened or read in this session. Without either, they stop.

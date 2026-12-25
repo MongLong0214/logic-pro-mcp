@@ -780,3 +780,25 @@ private func legacyCleanupPlanReport(from report: ProjectSessionAudit.AuditRepor
     #expect(report.readOnly)
     #expect(report.cleanupPlan.allSatisfy { ($0.command ?? "") != "delete" })
 }
+
+@Test(arguments: [
+        ("en", "GM Device", "External MIDI"),
+        ("ko", "GM 기기", "외부 MIDI"),
+        ("ja", "GMデバイス", "外部MIDI"),
+        ("de", "GM-Gerät", "Externes MIDI"),
+        ("es", "Dispositivo GM", "MIDI externo"),
+        ("fr", "Appareil GM", "MIDI externe"),
+        ("it", "Dispositivo GM", "MIDI esterno"),
+        ("pt", "Dispositivo GM", "MIDI Externo"),
+        ("zh_CN", "通用 MIDI 设备", "外部 MIDI"),
+        ("zh_TW", "GM 裝置", "外部 MIDI")
+])
+func localizedExternalMIDINamesBlockExportWithUnknownTrackType(_ row: (String, String, String)) {
+    for name in [row.1 + " 1", row.2] {
+        let snapshot = makeAuditSnapshot(tracks: [TrackState(id: 0, name: name, type: .unknown)],
+            regions: [RegionState(id: "0:1:33:Imported", name: "Imported", trackIndex: 0,
+                startPosition: "1 1 1 1", endPosition: "33 1 1 1", length: "32 0 0 0")])
+        let report = ProjectSessionAudit.buildAudit(snapshot: snapshot)
+        #expect(report.evidence.exportReadiness.blockers.contains("external_midi_regions_bounce_risk"), "\(row.0)")
+    }
+}

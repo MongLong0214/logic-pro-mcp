@@ -85,7 +85,7 @@ struct BounceSettings: Codable, Equatable, Sendable {
     /// `0:02` or `1:02:03` inside the window's sentence on disk space and playing time. The French
     /// sentence alone writes the same two numbers as `0 h 02` (Logic 13.0, "(durée %ld h %02ld)").
     static func seconds(in sentence: String) -> Int? {
-        guard let found = sentence.range(of: #"(\d+:)?\d+(:|\s*h\s*)\d\d"#, options: .regularExpression) else { return nil }
+        guard let found = sentence.range(of: #"(\d+:)?\d+\s*[:h]\s*\d\d"#, options: .regularExpression) else { return nil }
         return sentence[found].split(whereSeparator: { !$0.isNumber }).reduce(0) { $0 * 60 + (Int($1) ?? 0) }
     }
 }
