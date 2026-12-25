@@ -1623,9 +1623,13 @@ RunLoop.main.run()
         """The reading, taken again until it is as wanted or the time is up."""
         end = time.monotonic() + limit
         while True:
-            value = self.read(what)
-            if good(value) or time.monotonic() > end:
-                return value
+            try:
+                value = self.read(what)
+                if good(value) or time.monotonic() > end:
+                    return value
+            except ValueError:  # a new return redraws the Mixer: for a moment no strip has the name
+                if time.monotonic() > end:
+                    raise
             time.sleep(0.1)
 
     def whole(self):
