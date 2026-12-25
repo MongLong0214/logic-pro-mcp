@@ -38,7 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### MIDI, regions and chords
 
-- `record_sequence`, MIDI export, chords and exact positions work in Japanese, German and Simplified Chinese. The assistant looked for the wrong name of the Beats display there (#1697).
+- `record_sequence`, MIDI export, chords and exact positions work in Japanese and Simplified Chinese. The assistant looked for the wrong name of the Beats display there (#1697).
 - Import your own drum pattern with `logic_midi import_file`. Give the full path to a .mid or .midi file up to 10 MB (#1697).
 - `import_file` and `record_sequence` can confirm a MIDI import even when the new regions are outside the visible part of the project (#1697).
 - `export_track_midi` and `read_track_notes` wait for the first export folder and check the finished MIDI file even if the Save panel closes late (#2003).
@@ -79,6 +79,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ### Mixer and plug-ins
 
 - Adding the first send to a track is confirmed on every track. On tracks further down it worked and was still reported as unconfirmed.
+- Bypassing a Channel EQ is confirmed in French, Spanish, Portuguese and Chinese. It worked and was reported as unconfirmed (#1697).
 - Read and change a send’s Pre or Post mode and remove a send in all ten Logic languages. It worked only in English and Korean (#1697).
 - Breaking change — Track, master and send levels now use `level_db`, including in `logic://tracks` and `logic://mixer`. Use `"-6.0"` or `"-∞"`. The old 0–1 values are refused (#1988).
 - Faders and send knobs are checked against Logic’s display. For a level between steps you get both nearby choices. `set_send_level_verified` addresses the chosen send even when two sends have the same level (#1988).
@@ -130,6 +131,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Projects and export
 
+- `bounce` and `export_run` work in French. Logic writes the playing time there as `0 h 02`, which could not be read (#1697).
 - `new` and `open` report when Logic has opened the requested project and identify it.
 - Breaking change — Give `save`, `close` and `bounce` a `path` or `project_ref`. Otherwise they use the last project opened or read in this session. Without either, they stop.
 - With unsaved changes, `close` and `quit` need `saving: "yes"` or `"no"`. Use `save_as` first to keep an unnamed project.

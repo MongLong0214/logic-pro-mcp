@@ -2529,8 +2529,8 @@ enum AXLocalePolicy {
     )
 
     /// The menu item is the row `Beats`. `beats` is the unit after a number and differs from it in
-    /// Japanese (拍), German (Schläge) and Simplified Chinese (个节拍): with that row the item was never
-    /// found there, and every exact position, recording and MIDI export failed (ja-JP, 2026-12-25).
+    /// Japanese (拍) and Simplified Chinese (个节拍): with that row the item was never found there, and
+    /// every exact position, recording and MIDI export failed (ja-JP, 2026-12-25). German has Beats and Schläge.
     static let beatsDisplayModeItem = LabelSet(
         canonical: "Beats",
         variants: ["비트", "ビート", "Tiempos", "Temps", "Battiti", "Batidas", "节拍", "節拍"],
@@ -3366,6 +3366,14 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://quickhelp/QuickHelp/en/INS_010_SendSlot#Title",
         alsoDerivedFrom: ["logic-canon://quickhelp/QuickHelp/en/INS_012_InputSlot#Title",
                           "logic-canon://quickhelp/QuickHelp/en/INS_014_OutputSlot#Title"]
+    )
+
+    /// The strip's EQ thumbnail. It follows its Channel EQ insert's bypass.
+    static let mixerEQButton = LabelSet(
+        canonical: "EQ",
+        variants: ["Ecualizador", "ÉG", "Equalizador", "均衡器", "等化器"],
+        rationale: "Names the channel strip's EQ button; compared whole. French read live 2026-12-25 (Logic 13.0), where a bypass that worked was answered as unconfirmed because only `EQ` was known.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/EQ%23mix#value"
     )
 
     /// Negative-case table: button labels that are NOT empty insert slots.
@@ -4568,6 +4576,7 @@ enum AXLocalePolicy {
         noOutputLabel,
         markerListWindowTitle,
         markerCellPlaceholder,
+        mixerEQButton,
         noSendMenuItem,
         postPanMenuItem,
         preFaderMenuItem,

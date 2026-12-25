@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 176, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 143, "unmeasured": 3, "retired": 1, "not_measured_on_current": 157},
-  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 146, "unmeasured": 3, "retired": 1, "not_measured_on_current": 156},
-  "ja-JP": {"current": 168, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 160, "unmeasured": 4, "retired": 1, "not_measured_on_current": 165},
-  "de-DE": {"current": 169, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 157, "unmeasured": 4, "retired": 1, "not_measured_on_current": 164},
-  "es-ES": {"current": 170, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 157, "unmeasured": 4, "retired": 1, "not_measured_on_current": 163},
-  "fr-FR": {"current": 166, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 161, "unmeasured": 5, "retired": 1, "not_measured_on_current": 167},
-  "it-IT": {"current": 162, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 158, "unmeasured": 12, "retired": 1, "not_measured_on_current": 171},
-  "pt-BR": {"current": 141, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 181, "unmeasured": 11, "retired": 1, "not_measured_on_current": 192},
-  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 161, "unmeasured": 4, "retired": 1, "not_measured_on_current": 167},
-  "zh-TW": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 163, "unmeasured": 14, "retired": 1, "not_measured_on_current": 178}
+  "en-US": {"current": 176, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 146, "unmeasured": 1, "retired": 1, "not_measured_on_current": 158},
+  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 149, "unmeasured": 1, "retired": 1, "not_measured_on_current": 157},
+  "ja-JP": {"current": 168, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 163, "unmeasured": 2, "retired": 1, "not_measured_on_current": 166},
+  "de-DE": {"current": 169, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 160, "unmeasured": 2, "retired": 1, "not_measured_on_current": 165},
+  "es-ES": {"current": 170, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 160, "unmeasured": 2, "retired": 1, "not_measured_on_current": 164},
+  "fr-FR": {"current": 166, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 164, "unmeasured": 3, "retired": 1, "not_measured_on_current": 168},
+  "it-IT": {"current": 162, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 161, "unmeasured": 10, "retired": 1, "not_measured_on_current": 172},
+  "pt-BR": {"current": 141, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 184, "unmeasured": 9, "retired": 1, "not_measured_on_current": 193},
+  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 163, "unmeasured": 3, "retired": 1, "not_measured_on_current": 168},
+  "zh-TW": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 165, "unmeasured": 13, "retired": 1, "not_measured_on_current": 179}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -2128,7 +2128,8 @@
    "variants": ["셀", "セル", "Zelle", "Celda", "Cellule", "Cella", "Célula", "单元格", "輸入格", "儲存格"],
    "rationale": "Placeholder description of a Marker List cell, skipped when its content is read. The last one is macOS's own word in Traditional Chinese, kept as a tolerance.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Cell", "ko-KR": "strings:ko:ships_up_to_case:셀", "ja-JP": "strings:ja:ships_up_to_case:セル", "de-DE": "strings:de:ships_up_to_case:Zelle", "es-ES": "strings:es:ships_up_to_case:Celda", "fr-FR": "strings:fr:ships_up_to_case:Cellule", "it-IT": "strings:it:ships_up_to_case:Cella", "pt-BR": "strings:pt:ships_up_to_case:Célula", "zh-CN": "strings:zh_CN:ships_up_to_case:单元格", "zh-TW": "strings:zh_TW:ships_up_to_case:輸入格"}
   },
   "markerContainerKeywords": {
    "canonical": "marker",
@@ -2225,7 +2226,8 @@
    "variants": ["마커 목록", "マーカーリスト", "Marker-Liste", "Lista de marcadores", "Lista marcadores", "Liste des marqueurs", "Elenco marcatori", "Lista de Marcadores", "标记列表", "標記列表"],
    "rationale": "The part of the Marker List window's title after the project name; read-only window identification.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Marker List", "ko-KR": "quickhelp:ko:ships_up_to_case:마커 목록", "ja-JP": "quickhelp:ja:ships_up_to_case:マーカーリスト", "de-DE": "quickhelp:de:ships_up_to_case:Marker-Liste", "es-ES": "quickhelp:es:ships_up_to_case:Lista de marcadores", "fr-FR": "strings:fr:ships_up_to_case:Liste des marqueurs", "it-IT": "strings:it:ships_up_to_case:Elenco marcatori", "pt-BR": "strings:pt:ships_up_to_case:Lista de marcadores", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:标记列表", "zh-TW": "strings:zh_TW:ships_up_to_case:標記列表"}
   },
   "masterStripDimButton": {
    "canonical": "dim",
@@ -2488,6 +2490,14 @@
    "match": "exact_strict",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Create New Auxiliary Channel Strip", "ko-KR": "quickhelp:ko:ships_up_to_case:Create New Auxiliary Channel Strip", "ja-JP": "quickhelp:ja:ships_up_to_case:Create New Auxiliary Channel Strip", "de-DE": "quickhelp:de:ships_up_to_case:Create New Auxiliary Channel Strip", "es-ES": "quickhelp:es:ships_up_to_case:Create New Auxiliary Channel Strip", "fr-FR": "quickhelp:fr:ships_up_to_case:Create New Auxiliary Channel Strip", "it-IT": "strings:it:ships_up_to_case:Crea nuova channel strip ausiliaria", "pt-BR": "strings:pt:ships_up_to_case:Criar Novo Canal Auxiliar", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:Create New Auxiliary Channel Strip", "zh-TW": "strings:zh_TW:ships_up_to_case:製作新的輔助聲道控制排"}
+  },
+  "mixerEQButton": {
+   "canonical": "EQ",
+   "variants": ["Ecualizador", "ÉG", "Equalizador", "均衡器", "等化器"],
+   "rationale": "Names the channel strip's EQ button; compared whole. French read live 2026-12-25 (Logic 13.0), where a bypass that worked was answered as unconfirmed because only `EQ` was known.",
+   "match": "exact_strict",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "unmeasured", "zh-TW": "unmeasured"},
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:EQ", "ko-KR": "strings:ko:ships_up_to_case:EQ", "ja-JP": "strings:ja:ships_up_to_case:EQ", "de-DE": "strings:de:ships_up_to_case:EQ", "es-ES": "strings:es:ships_up_to_case:EQ", "fr-FR": "strings:fr:ships_up_to_case:EQ", "it-IT": "strings:it:ships_up_to_case:EQ", "pt-BR": "strings:pt:ships_up_to_case:EQ"}
   },
   "mixerGainReductionMeterControl": {
    "canonical": "gain reduction meter",

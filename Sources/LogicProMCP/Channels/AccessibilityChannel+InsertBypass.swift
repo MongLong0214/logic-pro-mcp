@@ -189,7 +189,8 @@ extension AccessibilityChannel {
         guard changed.count == 1, let (b, a) = changed.first else { return false }
         let bf = b.split(separator: "|", omittingEmptySubsequences: false)
         let af = a.split(separator: "|", omittingEmptySubsequences: false)
-        return bf.count == 5 && af.count == 5 && bf[1] == "s:AXButton" && bf[2] == "s:EQ" && bf.dropLast() == af.dropLast()
+        return bf.count == 5 && af.count == 5 && bf[1] == "s:AXButton" && bf[2].hasPrefix("s:")
+            && AXLocalePolicy.mixerEQButton.matches(String(bf[2].dropFirst(2)), mode: .exactStrict) && bf.dropLast() == af.dropLast()
     }
 
     /// True when `after` is the same strip as `before` with every slot held by the same element,

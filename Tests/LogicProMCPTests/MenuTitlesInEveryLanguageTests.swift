@@ -2,7 +2,7 @@ import Testing
 @testable import LogicProMCP
 
 /// Whole menu titles a write depends on, as Logic 13.0 (7801) ships them. Until 2026-12-25 the Send
-/// menu was known in English and Korean only, Beats was missing in ja, de and zh-CN, and the Marker List
+/// menu was known in English and Korean only, Beats was missing in ja and zh-CN, and the Marker List
 /// window in de, es, it and pt.
 @Suite("Menu and window titles in all ten languages")
 struct MenuTitlesInEveryLanguageTests {
@@ -27,6 +27,11 @@ struct MenuTitlesInEveryLanguageTests {
         #expect(Channel.SendMode.isIndependentPanTitle(row.4), "\(row.0)")
         #expect(Channel.isSendRemovalTitle(row.5), "\(row.0)")
         #expect(Channel.SendMode.fromMenuTitle(row.5) == nil, "\(row.0)")
+    }
+
+    @Test(arguments: ["EQ", "Ecualizador", "ÉG", "Equalizador", "均衡器", "等化器"])
+    func eqButtonFollowsItsInsert(_ name: String) {
+        #expect(AXLocalePolicy.mixerEQButton.matches(name, mode: .exactStrict))
     }
 
     @Test(arguments: ["Marker List", "마커 목록", "マーカーリスト", "Marker-Liste", "Lista de marcadores", "Lista marcadores",

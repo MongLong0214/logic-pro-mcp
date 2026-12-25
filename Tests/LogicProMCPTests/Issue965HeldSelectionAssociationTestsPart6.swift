@@ -1506,6 +1506,14 @@ extension Issue965HeldSelectionAssociationTests {
             let replacement = f.builder.element(1_965_899)
             f.builder.setRole(replacement, kAXLayoutItemRole as String)
             f.builder.setChildren(replacement, [])
+            // This new strip takes focus. Missing mock attributes yield success(nil),
+            // whereas passive strip custody requires definitive editor absence.
+            f.routingReadResult = { element, attribute in
+                guard CFEqual(element, replacement), [kAXValueAttribute, kAXSelectedTextAttribute,
+                    kAXNumberOfCharactersAttribute, kAXInsertionPointLineNumberAttribute]
+                    .map({ $0 as String }).contains(attribute) else { return nil }
+                return .failure(.init(raw: AXError.noValue.rawValue))
+            }
             let current = [f.strips[0], f.strips[1], replacement, f.strips[3]]
             f.builder.setChildren(f.mixer, current)
             f.fault = "no_op"
