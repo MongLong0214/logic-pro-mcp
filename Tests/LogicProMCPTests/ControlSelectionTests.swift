@@ -745,3 +745,164 @@ struct ControlSelectionTests {
         #expect(body["changed_peers"] as? [String] == ["Bass"])
     }
 }
+
+extension ControlSelectionTests {
+    private func arrange(_ f: Logic13SelectFixture, selected: [Int], button: String, hidden: Bool) {
+        let b = f.b
+        if hidden { f.hideMixerWithRegionInFocus() }
+        let content = b.element(1_608_000), bar = b.element(1_600_060), record = b.element(1_608_001)
+        b.setRole(content, kAXGroupRole as String)
+        b.setAttribute(content, kAXDescriptionAttribute, "Tracks contents")
+        b.setRole(bar, kAXGroupRole as String)
+        b.setAttribute(bar, kAXDescriptionAttribute, "Control Bar")
+        b.setRole(record, kAXCheckBoxRole as String)
+        b.setAttribute(record, kAXTitleAttribute, "Record")
+        b.setAttribute(record, kAXValueAttribute, 0)
+        b.setChildren(record, [])
+        b.setChildren(bar, b.makeAXRuntime().children(bar) + [record])
+        b.setFrame(f.window, x: 0, y: 0, width: 1200, height: 600)
+        for (i, row) in f.rows.enumerated() {
+            let y = CGFloat(100 + 60 * i)
+            b.setFrame(row, x: 0, y: y, width: 200, height: 40)
+            if i == 3 || (i == 2 && selected != [3]) {
+                let item = b.element(1_608_010 + i)
+                f.regionsByTrack[i] = item
+                b.setRole(item, kAXLayoutItemRole as String)
+                b.setAttribute(item, kAXDescriptionAttribute, names[i])
+                b.setAttribute(item, kAXHelpAttribute, "Region starts at 1 bars and ends at 2 bars, MIDI region.")
+                b.setFrame(item, x: 240, y: y + 8, width: 320, height: 24)
+                b.setAttribute(item, kAXSelectedAttribute, selected.contains(i))
+                b.setChildren(item, [])
+            }
+        }
+        b.setChildren(content, [2, 3].compactMap { f.regionsByTrack[$0] })
+        b.setChildren(f.window, b.makeAXRuntime().children(f.window) + (hidden ? [] : [bar]) + [content])
+        let control = b.element(1_608_020)
+        b.setRole(control, kAXCheckBoxRole as String)
+        b.setAttribute(control, kAXDescriptionAttribute, button == "Record" ? "Record Enable" : button)
+        b.setAttribute(control, kAXValueAttribute, 0)
+        b.setChildren(control, [])
+        b.setChildren(f.rows[3], b.makeAXRuntime().children(f.rows[3]) + [control])
+    }
+
+    @Test(arguments: ["mute", "solo", "arm", "arm_only"], [false, true])
+    func returnedTrackAlsoReturnsRegions(command: String, hidden: Bool) async throws {
+        for surface in [false, true] {
+            for selected in [[], [3], [2, 3]] {
+                try await checkRegionReturn(command, hidden, surface, selected)
+            }
+        }
+    }
+
+    @Test func preparedSelectionWithoutAWriteDoesNotReadRegionsAgain() async throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        arrange(f, selected: [3], button: "Mute", hidden: false)
+        let region = try #require(f.regionsByTrack[3])
+        var reads = 0
+        f.onAttributeRead = { element, attribute in
+            if CFEqual(element, region), attribute == kAXSelectedAttribute as String { reads += 1 }
+        }
+        let router = ChannelRouter()
+        await router.register(AccessibilityChannel(runtime: f.toggleRuntime(guarded: true) { _ in
+            ControlSelection.regions?.prepare(f.runtime)
+            return .success(HonestContract.encodeStateA())
+        }))
+        let answer = await router.route(operation: "track.set_mute", params: ["index": "3", "enabled": "true"],
+                                        debugRestriction: .unrestricted)
+        #expect(reads == 1)
+        #expect(f.selectionHistory.isEmpty && f.regionWrites == 0)
+        #expect(!answer.message.contains("region_selection"))
+    }
+
+    @Test func ignoredRegionWriteIsReportedAfterTheKey() async throws {
+        try await checkRegionReturn("mute", false, false, [3], ignored: true)
+    }
+
+    @Test func armSweepKeepsTheBaselineAcrossTwoMCUProbes() async throws {
+        try await checkRegionReturn("arm_only", false, true, [2, 3], disarmPeer: true)
+    }
+
+    @Test func armSweepReportsIncompleteRegionInventory() async throws {
+        try await checkRegionReturn("arm_only", false, true, [3], unreadable: true)
+    }
+
+    private func checkRegionReturn(_ command: String, _ hidden: Bool, _ surface: Bool,
+                                   _ selected: [Int], ignored: Bool = false, disarmPeer: Bool = false,
+                                   unreadable: Bool = false) async throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        let button = command == "mute" ? "Mute" : command == "solo" ? "Solo" : "Record"
+        arrange(f, selected: selected, button: button, hidden: hidden)
+        if unreadable { f.b.removeAttribute(try #require(f.regionsByTrack[3]), kAXHelpAttribute) }
+        f.ignoreRegionWrites = ignored
+        let logic = AXLogicProElements.Runtime(logicProPID: { f.pid }, ax: f.runtime.ax,
+            executeAppleScript: f.runtime.executeAppleScript, onScreenWindowList: { [] },
+            observeHost: { _ in .init(logicVersion: "13.0", logicBuild: "7801") })
+        let post: @Sendable () -> Bool = {
+            guard f.selectedRow == 3 else { return false }
+            f.b.setAttribute(f.b.element(1_608_020), kAXValueAttribute, 1)
+            return true
+        }
+        let keys = AXMouseHelper.Runtime(postMouseEvent: { _, _, _ in false }, postKeyEvent: { _ in post() },
+            postUnicodeScalar: { _ in false }, sleepMicros: { _ in }, postFlaggedKeyEvent: { _, _ in post() })
+        let router = ChannelRouter(), cache = StateCache()
+        await router.register(AccessibilityChannel(runtime: f.toggleRuntime(guarded: true) { params in
+            AccessibilityChannel.defaultSetTrackToggle(params: params, button: button, runtime: logic,
+                keyRuntime: keys, processRuntime: f.processRuntime, environment: [:])
+        }))
+        if surface {
+            let transport = MockMCUTransport()
+            await cache.updateMCUConnection { $0.isConnected = true }
+            let function: MCUProtocol.ButtonFunction = command == "mute" ? .mute : command == "solo" ? .solo : .recArm
+            let read: @Sendable (Int) async -> Bool? = { row in
+                let packets = await transport.sentBytes
+                let presses = packets.filter { $0 == MCUProtocol.encodeButton(function, strip: row, on: true) }
+                return (disarmPeer && row == 1) != (presses.count % 2 == 1)
+            }
+            await router.register(MCUChannel(transport: transport, cache: cache, axReadback: .init(
+                readSelectedTrack: {
+                    let packets = await transport.sentBytes
+                    for row in [1, 2, 3] where packets.last == MCUProtocol.encodeButton(.select, strip: row, on: false) {
+                        if f.selectedRow != row { f.pressSelect(row) }
+                    }
+                    return f.selectedRow
+                }, selectTrack: { _ in false }, readMuted: read, readSoloed: read, readArmed: read)))
+        }
+        let message: String
+        if command == "arm_only" {
+            let labels = names
+            let answer = await TrackDispatcher.handle(command: command, params: ["index": .int(3)],
+                router: router, cache: cache, liveTrackArms: {
+                    labels.indices.map { .init(name: labels[$0], isArmed: disarmPeer && $0 == 1) }
+                })
+            message = sharedToolText(answer)
+        } else {
+            let answer = await router.route(operation: "track.set_\(command)",
+                params: ["index": "3", "enabled": "true"], debugRestriction: .unrestricted)
+            message = answer.message
+        }
+        let body = try #require(decodedJSONObject(message))
+        #expect(body["state"] as? String == "A", "\(message)")
+        if command != "arm_only" {
+            #expect(body[surface ? "write_source" : "route"] as? String == (surface ? "mcu" : "keyboard_key_command"))
+        }
+        #expect(f.selectionHistory == (disarmPeer ? [1, 2, 3, 2] : [3, 2]))
+        #expect(f.selectedRow == 2)
+        if unreadable {
+            let missing = try #require(body["region_selection_before_unreadable"] as? Bool)
+            #expect(missing && f.regionWrites == 0)
+            #expect(body["region_selection_restored"] == nil)
+            return
+        }
+        #expect(f.selectedRegions == (ignored ? [] : selected))
+        // After the peer disarm, returning to 2 auto-selects its region.
+        // The final return leaves that bit set, so only 3 needs a toggle.
+        #expect(f.regionWrites == (disarmPeer ? 1 : max(1, selected.count)))
+        #expect(body["region_selection_before_unreadable"] == nil)
+        if selected.isEmpty {
+            #expect(body["region_selection_restored"] == nil)
+        } else {
+            let restored = try #require(body["region_selection_restored"] as? Bool)
+            #expect(restored == !ignored)
+        }
+    }
+}

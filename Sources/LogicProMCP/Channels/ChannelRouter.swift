@@ -505,10 +505,8 @@ actor ChannelRouter {
             let ready = operationReadyChannels
             let selector = field.toggle && channels[.mcu] != nil ? self : nil
             let result = await ControlSelection.$toggleRouter.withValue(selector) {
-                await ControlSelection.withSelectionLoan(enabled: selector != nil) {
-                    await ax.protectSurfaceChain(field, operation: operation, params: params) {
-                        await self.executeChain(chain, operation: operation, params: params, operationReadyChannels: ready)
-                    }
+                await ax.protectSurfaceChain(field, operation: operation, params: params) {
+                    await self.executeChain(chain, operation: operation, params: params, operationReadyChannels: ready)
                 }
             }
             if oscBypass, var body = decodedJSONObject(result.message), body["hc_schema"] == nil {
@@ -518,13 +516,21 @@ actor ChannelRouter {
             }
             return result
         }
+        if operation == "track.select" || operation == "track.rename" ||
+            (operation == "track.stack" && params["action"] == "create") ||
+            (chain.contains(.osc) && channels[.osc] != nil),
+           let runtime = (channels[.accessibility] as? AccessibilityChannel)?.selectionRuntime {
+            return await ControlSelection.withRegions(nil, operation: operation, runtime: runtime) {
+                await self.executeChain(chain, operation: operation, params: params, operationReadyChannels: operationReadyChannels)
+            }
+        }
         return await executeChain(chain, operation: operation, params: params, operationReadyChannels: operationReadyChannels)
     }
 
     private func executeChain(_ chain: [ChannelID], operation: String, params: [String: String],
                               operationReadyChannels: Set<ChannelID>) async -> ChannelResult {
         // Bracket the entire Select chain, including any compensated MCU probe.
-        let observesSelection = !(operation == "track.select" && ControlSelection.regions != nil)
+        let observesSelection = ControlSelection.regions == nil
             && AccessibilityChannel.ObservedRegions.watches(operation)
         let axObserver = observesSelection ? channels[.accessibility] as? AccessibilityChannel : nil
         // Guarded writes share this observation with the selection loan.

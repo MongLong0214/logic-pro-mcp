@@ -105,8 +105,10 @@ extension AccessibilityChannel {
         same: (Item, Item) -> Bool, selected: (Item) -> Bool?, toggle: (Item, Int, Bool) -> Void,
         settle: () -> Void
     ) -> Bool {
+        // Selecting a track can also select its regions. With none selected before, the retained
+        // elements' own flags show that without another tree walk.
+        if before.regions.allSatisfy({ !$0.selected && selected($0.item) == false }) { return true }
         guard before.scopeComplete else { return false }
-        guard before.regions.contains(where: { $0.selected }) else { return true }
         guard let now = read(), now.scopeComplete else { return false }
         let old = Dictionary(grouping: before.regions) { RegionSelectionKey($0.info) }
         let live = Dictionary(grouping: now.regions) { RegionSelectionKey($0.info) }
@@ -255,11 +257,22 @@ extension ControlSelection {
         private var runtime: AXLogicProElements.Runtime?
         private var snapshot: AccessibilityChannel.InspectionRegionSelection?
 
-        // Reuse the router's existing passive observation on watched writes.
+        // Preparation may precede the final write guard. Only capture commits
+        // the loan. Even a failed first observation belongs to the entire sweep.
+        private func prepareLocked(_ runtime: AXLogicProElements.Runtime) {
+            guard self.runtime == nil else { return }
+            self.runtime = runtime
+            guard AccessibilityChannel.textEditorFocusedRefusal(runtime: runtime) == nil else { return }
+            snapshot = .init(runtime: runtime, strict: true)
+        }
+
+        func prepare(_ runtime: AXLogicProElements.Runtime) {
+            lock.withLock { prepareLocked(runtime) }
+        }
+
         func observe(_ runtime: AXLogicProElements.Runtime) -> AccessibilityChannel.ObservedRegions? {
             lock.withLock {
-                self.runtime = runtime
-                snapshot = .init(runtime: runtime, strict: true)
+                prepareLocked(runtime)
                 return snapshot.flatMap { AccessibilityChannel.ObservedRegions($0) }
             }
         }
@@ -267,18 +280,19 @@ extension ControlSelection {
         func capture(_ runtime: AXLogicProElements.Runtime) {
             lock.withLock {
                 guard !attempted else { return }
+                prepareLocked(runtime)
                 attempted = true
-                guard self.runtime == nil else { return }
-                self.runtime = runtime
-                snapshot = .init(runtime: runtime, strict: true)
             }
         }
+
+        var borrowed: Bool { lock.withLock { attempted } }
 
         func finish() -> [String: Bool] {
             let (borrowed, source, before) = lock.withLock { (attempted, runtime, snapshot) }
             guard borrowed, let runtime = source else { return [:] }
             guard let saved = before else { return ["region_selection_before_unreadable": true] }
-            guard saved.before.regions.contains(where: { $0.selected }) else { return [:] }
+            guard saved.before.scopeComplete else { return ["region_selection_before_unreadable": true] }
+            let hadSelection = saved.before.regions.contains { $0.selected }
             var tracksOK = true
             var checkpoint: Snapshot?
             var toggled = Set<Int>()
@@ -318,6 +332,7 @@ extension ControlSelection {
                     } else { tracksOK = false }
                 })
             let regionsOK = restored && saved.current(runtime)
+            if !hadSelection && regionsOK && tracksOK { return [:] }
             var facts = ["region_selection_restored": regionsOK]
             if !tracksOK || !regionsOK { facts["selection_restored"] = false }
             if !tracksOK { facts["mixer_selection_restored"] = false }

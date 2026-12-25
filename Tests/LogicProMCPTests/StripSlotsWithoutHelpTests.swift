@@ -201,11 +201,23 @@ struct StripSlotsWithoutHelpTests {
         let runtime = b.makeAXRuntime()
         let kinds = try #require(AX.StripSlots(children, runtime: runtime)?.positions)
         #expect(kinds.contains(.output))
+        // A population leaves out the sliders' Help. The buttons' missing Help is evidence enough.
         try AX.StripSlots.$readingScalarHelp.withValue(false) {
             for exhaustive in [false, true] {
                 let slots = try #require(AX.StripSlots(children, runtime: runtime, requireAllHelp: exhaustive))
-                #expect(slots.positions == nil)
+                #expect(slots.positions == kinds)
+                #expect(zip(children, slots.helps).allSatisfy {
+                    ($1 == .notAsked) == (AXHelpers.getRole($0, runtime: runtime) == kAXSliderRole as String)
+                })
+                for (child, kind) in zip(children, kinds) {
+                    let found = try #require(slots.kind(child, runtime: runtime))
+                    #expect(found == kind)
+                }
             }
+            let button = try #require(children.first { AXHelpers.getRole($0, runtime: runtime) == kAXButtonRole as String })
+            b.setAttribute(button, kAXHelpAttribute, "Send slot. Text.")
+            let slots = try #require(AX.StripSlots(children, runtime: runtime))
+            #expect(slots.positions == nil)
         }
         b.setAttribute(children[0], kAXHelpAttribute, "Name field.")
         let probe = try #require(AX.StripSlots(children, runtime: runtime))

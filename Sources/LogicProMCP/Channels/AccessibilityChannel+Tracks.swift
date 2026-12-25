@@ -3072,7 +3072,6 @@ extension AccessibilityChannel {
                 includePress: includePress,
                 captureSelection: { originalSelection = $0 },
                 onSelectionWrite: {
-                    ControlSelection.regions?.capture(runtime)
                     selectionWritten = true
                 },
                 onKeyPosting: { lastKeyPosting = $0 }
@@ -3712,6 +3711,7 @@ extension AccessibilityChannel {
 
         // Restore the user's prior track selection (the drive exclusive-selected
         // track 0) and the transport recording state — AX-only, posts no key.
+        ControlSelection.regions?.capture(runtime)
         let selectionRestored = restoreTrackSelection(
             headers: headers, priorSelection: priorSelection,
             selectedHeaders: selectedHeaders, trackHeaders: trackHeaders, runtime: runtime

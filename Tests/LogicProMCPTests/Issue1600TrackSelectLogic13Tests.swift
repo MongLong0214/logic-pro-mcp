@@ -167,9 +167,27 @@ final class Logic13SelectFixture: @unchecked Sendable {
         selectRow(selected)
     }
 
-    /// Select one row exclusively, as Logic does, and give the Mixer that row's strip as its
-    /// selected child.
+    // LB-182. These fixtures expose at most one region per track.
+    var regionsByTrack: [Int: AXUIElement] = [:]
+    var regionWrites = 0
+    var ignoreRegionWrites = false
+    var selectionHistory: [Int] = []
+
+    var selectedRegions: [Int] {
+        regionsByTrack.compactMap { track, item in
+            b.attributeValue(item, kAXSelectedAttribute) as? Bool == true ? track : nil
+        }.sorted()
+    }
+
+    /// Select one row exclusively and give the Mixer that row's strip as its selected child.
     private func selectRow(_ target: Int) {
+        if !regionsByTrack.isEmpty {
+            selectionHistory.append(target)
+            let before = selectedRegions
+            for (track, region) in regionsByTrack {
+                b.setAttribute(region, kAXSelectedAttribute, track == target && (before.isEmpty || before.contains(track)))
+            }
+        }
         selectedRow = target
         if recycleRowOnSelect == target {
             let replacement = b.element(1_600_150 + target)
@@ -261,7 +279,8 @@ final class Logic13SelectFixture: @unchecked Sendable {
         guard mixerCanOpen else { events.append("show_blocked"); return }
         let shows = !mixerIsShown
         b.setAttribute(mixerButton!, kAXValueAttribute as String, NSNumber(value: shows ? 1 : 0))
-        b.setChildren(window, [rail, b.element(1_600_060)] + (shows ? mixerPane : []))
+        let retained = b.makeAXRuntime().children(window).filter { child in !mixerPane.contains { CFEqual(child, $0) } }
+        b.setChildren(window, retained + (shows ? mixerPane : []))
         events.append(shows ? "mixer_shown" : "mixer_hidden")
     }
 
@@ -327,6 +346,13 @@ final class Logic13SelectFixture: @unchecked Sendable {
             childrenHandler: { [self] element in countProbe(element); return nil },
             childrenResultHandler: { [self] element in countProbe(element); return nil },
             setAttributeHandler: { [self] element, attribute, value in
+                if attribute == kAXSelectedAttribute as String,
+                   let track = regionsByTrack.first(where: { CFEqual($0.value, element) })?.key {
+                    guard (value as? NSNumber)?.boolValue == true else { return false }
+                    regionWrites += 1
+                    if !ignoreRegionWrites { b.setAttribute(element, attribute, !selectedRegions.contains(track)) }
+                    return true
+                }
                 if let renamePeers, let index = fields.firstIndex(where: { CFEqual($0, element) }),
                    attribute == kAXValueAttribute as String, let name = value as? String {
                     events.append("rename:\(index)")

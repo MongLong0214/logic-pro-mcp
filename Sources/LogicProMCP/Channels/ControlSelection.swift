@@ -496,21 +496,31 @@ enum ControlSelection {
             rows.indices.allSatisfy { $0 == index || AXValueExtractors.extractSelectedState(rows[$0], runtime: runtime.ax) == false }
     }
 
-    private static func withRegions(
-        _ field: Field, operation: String?, runtime: AXLogicProElements.Runtime,
-        isolation: isolated (any Actor)?, _ body: () async -> ChannelResult
+    static func withRegions(
+        _ field: Field?, operation: String?, runtime: AXLogicProElements.Runtime,
+        isolation: isolated (any Actor)? = #isolation, _ body: () async -> ChannelResult
     ) async -> ChannelResult {
         guard regions == nil else { return await body() }
         let sweep = field == .arm ? armSweep : nil
         let loan = sweep?.regions ?? RegionLoan()
         let watches = operation.map(AccessibilityChannel.ObservedRegions.watches) == true
-        let initial = watches && AccessibilityChannel.textEditorFocusedRefusal(runtime: runtime) == nil
-            ? loan.observe(runtime) : nil
-        let result = await $regions.withValue(loan, operation: body)
+        let initial = watches ? loan.observe(runtime) : nil
+        // A requested Select or a topology change owns its new selection. Only
+        // compensate an excursion that came back to the same retained headers.
+        let conditional = operation == "track.select" || operation == "track.stack" || operation == "track.rename"
+        let origin = conditional && AccessibilityChannel.textEditorFocusedRefusal(runtime: runtime) == nil
+            ? Snapshot.Rail(runtime: runtime) : nil
+        let result = await $selectRuntime.withValue(runtime) {
+            await $regions.withValue(loan, operation: body)
+        }
         guard sweep == nil else { return result }
-        let extras = loan.finish()
-        if !extras.isEmpty { return AccessibilityChannel.mergingInventoryExtras(extras, into: result) }
-        guard let initial, result.isSuccess, AccessibilityChannel.textEditorFocusedRefusal(runtime: runtime) == nil,
+        if loan.borrowed, !conditional || origin.map({ $0.current(runtime: runtime) == $0.selected }) == true {
+            let extras = loan.finish()
+            return extras.isEmpty ? result : AccessibilityChannel.mergingInventoryExtras(extras, into: result)
+        }
+        // An explicit Select that moved keeps its existing passive change report.
+        guard operation != "track.select" || loan.borrowed,
+              let initial, result.isSuccess, AccessibilityChannel.textEditorFocusedRefusal(runtime: runtime) == nil,
               let after = AccessibilityChannel.ObservedRegions(runtime: runtime) else { return result }
         return result.with(message: initial.reportingChange(to: after, in: result.message))
     }
@@ -522,8 +532,10 @@ enum ControlSelection {
         isolation: isolated (any Actor)? = #isolation, write: () async -> ChannelResult
     ) async -> ChannelResult {
         await withRegions(field, operation: operation, runtime: runtime, isolation: isolation) {
-            await protectedWrite(field, params: params, runtime: runtime, binding: binding, reading: reading,
-                                 surface: surface, operation: operation, isolation: isolation, write: write)
+            await withSelectionLoan(enabled: surface && field.toggle && toggleRouter != nil, isolation: isolation) {
+                await protectedWrite(field, params: params, runtime: runtime, binding: binding, reading: reading,
+                                     surface: surface, operation: operation, isolation: isolation, write: write)
+            }
         }
     }
 
@@ -694,8 +706,11 @@ enum ControlSelection {
             }
             // Do not let the keyboard rung try to restore the original group
             // through the inert rail setters between a disarm and the target arm.
-            return await $covered.withValue(.arm) {
-                await $directedToggle.withValue(sweep.ownsSelection) { await write() }
+            // Select still has to tell the sweep's region loan that it borrows the selection.
+            return await $probe.withValue(sweep.ownsSelection || headerOnly ? nil : Probe(source)) {
+                await $covered.withValue(.arm) {
+                    await $directedToggle.withValue(sweep.ownsSelection) { await write() }
+                }
             }
         }
         let checks = source.atRisk

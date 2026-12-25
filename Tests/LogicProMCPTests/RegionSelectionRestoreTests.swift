@@ -184,6 +184,14 @@ private func repairLoan(_ model: ModelArrange, change: () -> Void) -> Bool {
     #expect(restored && model.writes.isEmpty)
 }
 
+@Test func loanTakesBackARegionThatTheBorrowedTrackSelected() {
+    let model = ModelArrange([("a", region("A"), false), ("b", region("B", track: 3), false)])
+    let restored = repairLoan(model) { model.regions[1].selected = true }
+    #expect(restored)
+    #expect(model.writes == ["b"])
+    #expect(model.regions.map(\.selected) == [false, false])
+}
+
 @Test(arguments: ["gone", "renamed", "replaced", "unreadable", "incomplete"])
 func loanValidatesEveryIdentityBeforeAnyToggle(change: String) {
     let model = ModelArrange([("a", region("A"), true), ("b", region("B", track: 3), true)])

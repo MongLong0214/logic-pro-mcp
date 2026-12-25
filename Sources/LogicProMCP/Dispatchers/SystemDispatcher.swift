@@ -989,7 +989,11 @@ struct SystemDispatcher: OperationTraceDispatching {
             }
             let chordText = ArmKeyCommandSetup.chordLabel(keyCode: keyCode, modifiers: modifiers)
             let armResult: CallTool.Result
-            switch armKeySetup(true, keyCode, modifiers) {
+            // The functional check selects track zero and restores the rail.
+            // One setup may run the check both before and after assignment.
+            let regions = ControlSelection.RegionLoan()
+            let outcome = ControlSelection.$regions.withValue(regions) { armKeySetup(true, keyCode, modifiers) }
+            switch outcome {
             case .consentRequired:
                 armResult = toolTextResult(HonestContract.encodeStateC(
                     error: .consentRequired,
@@ -1061,6 +1065,13 @@ struct SystemDispatcher: OperationTraceDispatching {
                         "human_dependent_transitions": 0,
                     ]) { _, new in new }
                 ), isError: true)
+            }
+            let facts = regions.finish()
+            if !facts.isEmpty, case .text(let raw, _, _)? = armResult.content.first,
+               var body = decodedJSONObject(raw) {
+                body.merge(facts) { _, final in final }
+                return await finalizeTrace(toolTextResult(HonestContract.jsonString(body), isError: armResult.isError == true),
+                                           traceID: armTraceID)
             }
             return await finalizeTrace(armResult, traceID: armTraceID)
 

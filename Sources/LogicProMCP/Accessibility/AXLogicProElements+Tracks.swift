@@ -622,7 +622,7 @@ extension AXLogicProElements {
         runtime: Runtime = .production,
         heldHeader: AXUIElement? = nil,
         permittingWrite: (() -> Bool)? = nil,
-        willWrite: (() -> Void)? = nil,
+        willWrite notifyCaller: (() -> Void)? = nil,
         validateSelection: SelectionWriteGuard? = nil,
         requireMixer: Bool = false,
         onFocusDetour: (() -> Void)? = nil
@@ -640,6 +640,16 @@ extension AXLogicProElements {
             guard let current = rail ?? TrackRailSession.fresh({ getTrackHeaders(runtime: runtime) })
             else { return false }
             return validateSelection(current, header)
+        }
+
+        // The Mixer forbids AXHelp even inside willWrite. Region classification
+        // needs AXHelp, so retain the baseline here and only mark actual writes
+        // inside the guard. Never replace a prior surface or sweep baseline.
+        let loan = ControlSelection.regions
+        loan?.prepare(runtime)
+        let willWrite: () -> Void = {
+            loan?.capture(runtime)
+            notifyCaller?()
         }
 
         // Logic 13.0 acknowledges rail writes without moving the selection. Older hosts
@@ -688,7 +698,7 @@ extension AXLogicProElements {
             guard let railNow = TrackRailSession.fresh({ getTrackHeaders(runtime: runtime) }),
                   isElement(header, within: railNow, runtime: runtime),
                   permitted(on: railNow) else { return .failed }
-            willWrite?()
+            willWrite()
             if AXHelpers.setAttribute(railNow, kAXSelectedChildrenAttribute, arr, runtime: runtime.ax) {
                 // Measured on Logic 13.0 (7801): this setter returns success and the selection does
                 // not move (the rail, the row's AXSelected and AXFocused, AXPress on the row or its
@@ -724,7 +734,7 @@ extension AXLogicProElements {
         // Step 2 — NSTableRow-style AXSelected=true (test-double path).
         if AXHelpers.isAttributeSettable(header, kAXSelectedAttribute, runtime: runtime.ax) == true {
             guard permitted() else { return .failed }
-            willWrite?()
+            willWrite()
             if AXHelpers.setAttribute(header, kAXSelectedAttribute, kCFBooleanTrue, runtime: runtime.ax) {
                 return .acknowledged
             }
@@ -732,7 +742,7 @@ extension AXLogicProElements {
 
         // Step 3 — AXPress on the header itself (test doubles that expose it).
         guard permitted() else { return .failed }
-        willWrite?()
+        willWrite()
         if AXHelpers.performAction(header, kAXPressAction, runtime: runtime.ax) {
             return .acknowledged
         }
@@ -758,7 +768,7 @@ extension AXLogicProElements {
             guard let role = AXHelpers.getRole(child, runtime: runtime.ax),
                   selectableRoles.contains(role) else { continue }
             guard permitted() else { return .failed }
-            willWrite?()
+            willWrite()
             if AXHelpers.performAction(child, kAXPressAction, runtime: runtime.ax) {
                 return .acknowledged
             }

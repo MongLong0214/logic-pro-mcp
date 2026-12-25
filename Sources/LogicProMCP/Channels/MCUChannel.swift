@@ -630,7 +630,10 @@ actor MCUChannel: Channel {
                              automationChange: Bool = false) async -> Bool {
         guard OperationTraceContext.admitPhysicalEffect() else { return false }
         if automationChange, !OperationTraceContext.admitAutomation("automation_change") { return false }
-        if function == .select { ControlSelection.probe?.mark() }
+        if function == .select {
+            if let probe = ControlSelection.probe { probe.mark() }
+            else if let runtime = ControlSelection.selectRuntime { ControlSelection.regions?.capture(runtime) }
+        }
         await transport.send(MCUProtocol.encodeButton(function, strip: strip, on: true))
         await transport.send(MCUProtocol.encodeButton(function, strip: strip, on: false))
         return true

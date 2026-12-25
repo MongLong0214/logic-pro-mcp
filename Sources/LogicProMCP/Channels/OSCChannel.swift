@@ -1849,6 +1849,7 @@ actor OSCChannel: Channel {
     /// the surface is on. What the walk-back is measured against.
     private func noteTrackStep() async {
         guard !surfaceTrackMoved else { return }
+        if let runtime = ControlSelection.selectRuntime { ControlSelection.regions?.capture(runtime) }
         surfaceTrackMoved = true
         surfaceTrackBefore = await latestNumber("/3/track#").map { Int($0) }
         arrangeBefore = await readArrange()

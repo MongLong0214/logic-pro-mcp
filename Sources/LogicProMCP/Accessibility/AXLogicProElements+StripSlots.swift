@@ -54,10 +54,9 @@ extension AXLogicProElements {
             var texts: [HelpSample] = []
             for child in children {
                 if !Self.readingScalarHelp {
-                    // Routing already checks roles before asking kind(). Skip its
-                    // speculative scan. The insert census still needs every possible
-                    // MIDI effect slot, which cannot be a slider.
-                    if !requireAllHelp { break }
+                    // Only a slider's Help can move the focus, and no slot button is a slider.
+                    // The buttons still have to answer: in a language without Help nothing else
+                    // tells a Send from an output, and "no sends" would be a false report.
                     guard case .success(let role?) = slotDecidingString(child, kAXRoleAttribute, runtime: runtime)
                     else { return nil }
                     if role == kAXSliderRole as String {
@@ -75,8 +74,9 @@ extension AXLogicProElements {
                 if text != nil && !requireAllHelp { break }
             }
             helps = texts
-            guard !children.isEmpty, texts.count == children.count,
-                  texts.allSatisfy({ $0 == .read(nil) }) else {
+            // `.notAsked` is only ever a slider here; every other control has said it has no Help.
+            guard texts.count == children.count, texts.contains(.read(nil)),
+                  texts.allSatisfy({ $0 == .read(nil) || $0 == .notAsked }) else {
                 externalMIDI = false
                 positions = nil
                 return
@@ -116,9 +116,8 @@ extension AXLogicProElements {
 
         func kind(_ element: AXUIElement, runtime: AXHelpers.Runtime) -> StripSlot? {
             if let index = children.firstIndex(where: { CFEqual($0, element) }), helps.indices.contains(index) {
-                if case .read(let text) = helps[index] {
-                    return positions?[index] ?? StripSlot.fromHelp(text ?? "")
-                }
+                if let positions { return positions[index] }
+                if case .read(let text) = helps[index] { return StripSlot.fromHelp(text ?? "") }
             }
             if positions != nil { return .other }
             guard case .success(let help) = slotDecidingString(element, kAXHelpAttribute, runtime: runtime)

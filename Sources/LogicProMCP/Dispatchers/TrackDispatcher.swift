@@ -955,10 +955,10 @@ struct TrackDispatcher: OperationTraceDispatching {
                     "failedDisarm": failedDisarm, "channel_result": evidence,
                 ]
                 failure.merge(observations) { _, live in live }
-                failure["region_selection_restored"] = regions["region_selection_restored"]
                 for field in ["selection_restored", "selection_error", "write_attempted"] {
                     failure[field] = evidence[field]
                 }
+                failure.merge(regions) { _, final in final }
                 if !armResult.isSuccess {
                     return await finalizeTrace(toolTextResult(
                         HonestContract.jsonString(evidence.merging(failure) { _, aggregate in aggregate }),
@@ -1719,7 +1719,8 @@ struct TrackDispatcher: OperationTraceDispatching {
             "detail": armResult.message,
         ]
         if let envelope = trackArmEnvelope(armResult) {
-            for key in ["selection_restored", "region_selection_restored", "armed_now", "armed_track_names", "arm_state_unreadable"] {
+            for key in ["selection_restored", "region_selection_restored", "region_selection_before_unreadable",
+                        "armed_now", "armed_track_names", "arm_state_unreadable"] {
                 response[key] = envelope[key]
             }
             response["mixer_shown_and_hidden_again"] = envelope["mixer_shown_and_hidden_again"]

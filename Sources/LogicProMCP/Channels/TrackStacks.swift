@@ -748,7 +748,9 @@ struct AXTrackStackSurface: TrackStackSurface {
         }
         if exact(rows) { return true }
         // Undo can leave extra selected strips behind the exact requested rail.
+        ControlSelection.regions?.prepare(runtime)
         guard permittingWrite(), Self.actuate({
+            ControlSelection.regions?.capture(runtime)
             _ = AXHelpers.setAttribute(mixer.mixer, kAXSelectedChildrenAttribute, wanted.map { mixer.strips[$0] } as CFArray, runtime: ax)
             return true
         }) else { return false }
