@@ -565,6 +565,7 @@ struct ExportByPanelTests {
         #expect(BounceSettings.sampleRate(of: "192kHz") == 192_000)
         #expect(BounceSettings.seconds(in: "582KB의 여유 디스크 공간 필요(재생 시간 0:02)") == 2)
         #expect(BounceSettings.seconds(in: "1.2 GB (1:02:03)") == 3723)
+        #expect(BounceSettings.seconds(in: "Requiert 582KB d’espace disque libre (durée 1\u{A0}h\u{A0}02)") == 62)
         #expect(BounceSettings.seconds(in: "1 1 1 1") == nil)
     }
 }

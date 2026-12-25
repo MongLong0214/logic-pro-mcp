@@ -3265,7 +3265,7 @@ extension AccessibilityChannel {
     }
 
     // Keep the unfiltered rail. A missing role must not silently drop a selected peer.
-    struct ToggleSelection {
+    struct ToggleSelection: @unchecked Sendable {
         let rail: AXUIElement
         let headers: [AXUIElement]
         let selected: [Bool]

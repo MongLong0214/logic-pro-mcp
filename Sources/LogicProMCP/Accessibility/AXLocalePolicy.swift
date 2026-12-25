@@ -1675,10 +1675,12 @@ enum AXLocalePolicy {
     /// The destructive Marker List Edit-menu command. This must always be whole-string matched.
     static let markerListDeleteMenuItem = LabelSet(
         canonical: "Delete",
-        variants: ["削除", "삭제", "Löschen", "Suprimir", "Supprimer", "Elimina", "刪除"],
+        variants: ["削除", "삭제", "Löschen", "Suprimir", "Supprimer", "Elimina", "刪除", "Eliminar", "Apagar", "删除"],
         rationale: "Live-confirmed on Logic 12.3: Marker List Delete is `削除` in Japanese and `삭제` in Korean. It is used only with exactStrict because the Edit menu also has Delete-Undo-History entries; prefix or containment matching can reach a different destructive command."
+            + " The menu item is the row `Delete`. `Delete#key` is the key on the keyboard, which Logic leaves in English in Simplified Chinese and Portuguese: deleting a marker was refused there (zh-CN, 2026-12-25)."
             + " Extended on 2026-09-16 to every locale Logic ships by reading the row Apple keys this control, keyed `#key` in Apple's own namespace; the strings this label already carried are each one of that row's own values, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Delete%23key#value"
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Delete#value",
+        alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Delete%23key#value"]
     )
 
     static let undoMenuItemPrefix = LabelSet(
@@ -2528,11 +2530,21 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Display%20Mode#value"
     )
 
+    /// The menu item is the row `Beats`. `beats` is the unit after a number and differs from it in
+    /// Japanese (拍) and Simplified Chinese (个节拍): with that row the item was never found there, and
+    /// every exact position, recording and MIDI export failed (ja-JP, 2026-12-25). German has Beats and Schläge.
     static let beatsDisplayModeItem = LabelSet(
+        canonical: "Beats",
+        variants: ["비트", "ビート", "Tiempos", "Temps", "Battiti", "Batidas", "节拍", "節拍"],
+        rationale: "The display-mode menu item whose Playhead Position group exposes bar, beat, division and tick. Read live 2026-09-14: selecting it by title moved the group from two named sliders to four, and its own AXValueDescription from `4 마디 1 비트 ` to `4 마디 1 비트 1 디비전 1 틱 `."
+            + " Ten locales from Apple's row `Beats`, the sibling of `Beats & Project` in the same menu; German says Beats.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Beats#value"
+    )
+
+    static let beatsUnitWord = LabelSet(
         canonical: "beats",
         variants: ["비트", "拍", "Schläge", "tiempos", "temps", "battiti", "batidas", "个节拍", "節拍"],
-        rationale: "The display-mode menu item whose Playhead Position group exposes bar, beat, division and tick. Read live 2026-09-14: selecting it by title moved the group from two named sliders to four, and its own AXValueDescription from `4 마디 1 비트 ` to `4 마디 1 비트 1 디비전 1 틱 `."
-            + " Extended on 2026-09-16 to every locale Logic ships by reading the row Apple keys this control; the strings this label already carried are each one of that row's own values, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        rationale: "The unit after a number of beats, as in the help of a chord group; matched at the start of the word after the number, read-only.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/beats#value"
     )
 
@@ -2738,48 +2750,28 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrTabBtnLabel%7C%7C%7CMarker#value"
     )
 
-    /// Title-suffix patterns for the Logic Marker List window across the
-    /// localisations Apple ships. Relocated from AXLogicProElements (round-1 #7)
-    /// so the localized token tables live in one audited place. The window title
-    /// is `"<project name> - <localized 'Marker List'>"`, so the caller matches
-    /// by `hasSuffix` (a diacritic-sensitive, case-sensitive scalar comparison —
-    /// NOT a LabelSet match mode). Extending this array is the safe path when a
-    /// new locale surfaces.
-    static let markerListWindowSuffixes: [String] = [
-        "- 마커 목록",          // Korean
-        "- Marker List",         // English
-        "- マーカーリスト",      // Japanese
-        "- マーカー一覧",        // Japanese (alt — older Logic)
-        "- Liste des marqueurs", // French
-        "- Markerliste",         // German
-        "- Lista de marcadores", // Spanish
-        "- Elenco marker",       // Italian
-        "- 标记列表",            // Chinese (Simplified)
-        "- 標記列表",            // Chinese (Traditional)
-        "- Список меток",        // Russian
-        "- Lista de marcadores", // Portuguese (PT/BR same form)
-        "- Lijst met markers"    // Dutch
-    ]
+    /// The Marker List window is titled `<project> - <Marker List>`, matched by `hasSuffix`, so case and
+    /// accents count. The list was typed by hand until 2026-12-25 and wrong in German (Markerliste for
+    /// Marker-Liste), Italian, Spanish and Portuguese: markers failed there. Spanish has two rows.
+    static let markerListWindowTitle = LabelSet(
+        canonical: "Marker List",
+        variants: ["마커 목록", "マーカーリスト", "Marker-Liste", "Lista de marcadores", "Lista marcadores", "Liste des marqueurs",
+                   "Elenco marcatori", "Lista de Marcadores", "标记列表", "標記列表"],
+        rationale: "The part of the Marker List window's title after the project name; read-only window identification.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrTabBtnLabel%7C%7C%7CMarker%20List#value",
+        alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Marker%20List#value"]
+    )
+    static let markerListWindowSuffixes = markerListWindowTitle.labels.map { "- " + $0 }
 
-    /// Localized placeholder AXDescription that Logic's Marker List `AXCell`s
-    /// carry by default (the localized word for "cell"). Relocated from
-    /// AXLogicProElements (round-1 #7). The caller skips these via `Set.contains`
-    /// (a diacritic-sensitive, case-sensitive exact match — NOT a LabelSet match
-    /// mode) when extracting meaningful cell content.
-    static let markerCellPlaceholders: Set<String> = [
-        "셀",       // Korean
-        "Cell",     // English
-        "セル",     // Japanese
-        "Cellule",  // French
-        "Zelle",    // German
-        "Celda",    // Spanish (also "Célula" in some locales)
-        "Cella",    // Italian
-        "单元格",   // Chinese (Simplified)
-        "儲存格",   // Chinese (Traditional)
-        "Ячейка",   // Russian
-        "Célula",   // Portuguese
-        "Cel"       // Dutch
-    ]
+    /// The description Logic's Marker List cells carry when they have none of their own (the word
+    /// for "cell"); skipped by an exact comparison when a cell's content is read.
+    static let markerCellPlaceholder = LabelSet(
+        canonical: "Cell",
+        variants: ["셀", "セル", "Zelle", "Celda", "Cellule", "Cella", "Célula", "单元格", "輸入格"],
+        rationale: "Placeholder description of a Marker List cell, skipped when its content is read.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Cell#value"
+    )
+    static let markerCellPlaceholders = Set(markerCellPlaceholder.labels)
 
     /// View > Browser, the panel that holds the patches since Logic 13.
     static let browserMenuItem = LabelSet(
@@ -3378,6 +3370,14 @@ enum AXLocalePolicy {
                           "logic-canon://quickhelp/QuickHelp/en/INS_014_OutputSlot#Title"]
     )
 
+    /// The strip's EQ thumbnail. It follows its Channel EQ insert's bypass.
+    static let mixerEQButton = LabelSet(
+        canonical: "EQ",
+        variants: ["Ecualizador", "ÉG", "Equalizador", "均衡器", "等化器"],
+        rationale: "Names the channel strip's EQ button; compared whole. French read live 2026-12-25 (Logic 13.0), where a bypass that worked was answered as unconfirmed because only `EQ` was known.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/EQ%23mix#value"
+    )
+
     /// Negative-case table: button labels that are NOT empty insert slots.
     static let nonInsertButtonText = LabelSet(
         canonical: "send",
@@ -3390,6 +3390,121 @@ enum AXLocalePolicy {
         ],
         rationale: "Retained measured compound negative fragments excluding non-insert channel-strip buttons from empty-slot enumeration; case-insensitive containment of the own aggregate. These 29 fragments span routing, setting, meters and controls, not one Record menu row. The three qualified own routing-help predicates additionally exclude translated routing slots. No single-row derivation or completeness for every translated control is claimed."
     )
+
+    static let sendButtonPlaceholder = LabelSet(
+        canonical: "send button",
+        variants: ["보내기 버튼", "センドボタン", "Taste „Send“", "botón Enviar", "bouton envoyer", "pulsante invia", "botão send", "发送按钮", "傳送按鈕"],
+        rationale: "An offscreen Send can show this placeholder and a default checkbox value.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/send%20button#value"
+    )
+
+    static let externalMIDILane = LabelSet(
+        canonical: "External MIDI",
+        variants: ["외부 MIDI", "外部MIDI", "Externes MIDI", "MIDI externo", "MIDI externe", "MIDI esterno", "MIDI Externo", "外部 MIDI"],
+        rationale: "Whole lane names for the silent import warning. The track type classifier also contains bare MIDI, which is too broad here.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/External%20MIDI#value"
+    )
+
+    static let positionBar = LabelSet(
+        canonical: "%@ bar",
+        variants: ["%@마디", "%@小節", "%@ Takt", "%@ compás", "%@ mesure", "%@ misura", "%@ compasso", "%@ 小节", "%@ 小節"],
+        rationale: "The number and unit in a chord position in AXHelp.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAAccessibility.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%20bar#value"
+    )
+
+    static let positionBars = LabelSet(
+        canonical: "%@ bars",
+        variants: ["%@마디", "%@小節", "%@ Takte", "%@ compases", "%@ mesures", "%@ misure", "%@ compassos", "%@ 小节", "%@ 小節"],
+        rationale: "The number and unit in a chord position in AXHelp.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAAccessibility.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%20bars#value"
+    )
+
+    static let positionBeat = LabelSet(
+        canonical: "%@ beat",
+        variants: ["%@개의 비트", "%@拍", "%@ Beat", "%@ tiempo", "%@ temps", "%@ battito", "%@ batida", "%@ 个节拍", "%@ 拍"],
+        rationale: "The number and unit in a chord position in AXHelp.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAAccessibility.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%20beat#value"
+    )
+
+    static let positionBeats = LabelSet(
+        canonical: "%@ beats",
+        variants: ["%@개의 비트", "%@拍", "%@ Beats", "%@ tiempos", "%@ temps", "%@ battiti", "%@ batidas", "%@ 个节拍", "%@ 拍"],
+        rationale: "The number and unit in a chord position in AXHelp.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAAccessibility.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%20beats#value"
+    )
+
+    static let positionDivision = LabelSet(
+        canonical: "%@ division",
+        variants: ["%@개의 디비전", "%@ディビジョン", "%@ Rasterwert", "%@ división", "%@ divisione", "%@ divisão", "%@ 个等份", "%@ 細分"],
+        rationale: "The number and unit in a chord position in AXHelp.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAAccessibility.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%20division#value"
+    )
+
+    static let positionDivisions = LabelSet(
+        canonical: "%@ divisions",
+        variants: ["%@개의 디비전", "%@ディビジョン", "%@ Rasterwerte", "%@ divisiones", "%@ divisioni", "%@ divisões", "%@ 个等份", "%@ 細分"],
+        rationale: "The number and unit in a chord position in AXHelp.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAAccessibility.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%20divisions#value"
+    )
+
+    static let positionTick = LabelSet(
+        canonical: "%@ tick",
+        variants: ["%@번의 틱", "%@ティック", "%@ Tick", "%@ tic", "%@ 个 Tick", "%@ 個 Tick"],
+        rationale: "The number and unit in a chord position in AXHelp.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAAccessibility.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%20tick#value"
+    )
+
+    static let positionTicks = LabelSet(
+        canonical: "%@ ticks",
+        variants: ["%@번의 틱", "%@ティック", "%@ Ticks", "%@ tics", "%@ tick", "%@ 个 Tick", "%@ 個 Tick"],
+        rationale: "The number and unit in a chord position in AXHelp.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAAccessibility.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%20ticks#value"
+    )
+
+    /// Logic inserts a number into a translated unit or appends it to a device name.
+    /// Only the placeholder is variable. A unit may touch its number or use a nonbreaking space.
+    struct NumberedLabel {
+        private let expression: NSRegularExpression?
+
+        init(_ templates: [String]) {
+            let alternatives = templates.compactMap { template -> String? in
+                let parts = template.components(separatedBy: "%@")
+                guard parts.count == 2 else { return nil }
+                func literal(_ part: String) -> String {
+                    part.split(whereSeparator: \.isWhitespace)
+                        .map { NSRegularExpression.escapedPattern(for: String($0)) }
+                        .joined(separator: #"\s+"#)
+                }
+                let gap = parts[0].last?.isWhitespace == true ? #"\s+"# : ""
+                return literal(parts[0]) + gap + #"\d+\s*"# + literal(parts[1])
+            }
+            expression = try? NSRegularExpression(
+                pattern: "(?:" + alternatives.joined(separator: "|") + ")(?![a-z])",
+                options: .caseInsensitive)
+        }
+
+        func matches(_ text: String, at start: String.Index, whole: Bool = false) -> Bool {
+            guard let match = expression?.firstMatch(in: text, options: .anchored,
+                range: NSRange(start..., in: text)) else { return false }
+            return !whole || Range(match.range, in: text)?.upperBound == text.endIndex
+        }
+    }
+
+    static let numberedGMDevice = NumberedLabel(trackTypeGMDevice.labels.map { $0 + " %@" })
+    static let chordBar = NumberedLabel(positionBar.labels + positionBars.labels)
+    // The short forms are also observed in Korean AXHelp (3 비트, 2 디비전, 121 틱).
+    static let chordBeat = NumberedLabel(positionBeat.labels + positionBeats.labels
+        + (beatSliderLabel.labels + beatsUnitWord.labels).map { "%@ " + $0 })
+    static let chordDivision = NumberedLabel(positionDivision.labels + positionDivisions.labels
+        + subdivisionSliderLabel.labels.map { "%@ " + $0 })
+    static let chordTick = NumberedLabel(positionTick.labels + positionTicks.labels
+        + tickSliderLabel.labels.map { "%@ " + $0 })
+
+    static func isExternalMIDILane(_ name: String) -> Bool {
+        // Keep the two legacy English aliases. Neither is an External MIDI lane localization.
+        trackTypeGMDevice.containsAny(in: name) || externalMIDILane.containsAny(in: name)
+            || name.lowercased().contains("general midi") || name.lowercased().contains("external instrument")
+    }
 
     /// Track-type classification tokens (read-only; `inferTrackType`). Centralized
     /// per round-1 #6 — the 오디오/악기 tokens were previously inline. Scanned with
@@ -4301,6 +4416,16 @@ enum AXLocalePolicy {
     /// a shape instead of verbatim. That is the safe direction and it is why this list being a copy
     /// is tolerable at all; the unsafe direction is not reachable from a missing entry.
     static let allLabelSets: [LabelSet] = [
+        sendButtonPlaceholder,
+        externalMIDILane,
+        positionBar,
+        positionBars,
+        positionBeat,
+        positionBeats,
+        positionDivision,
+        positionDivisions,
+        positionTick,
+        positionTicks,
         chordTrackGlobalTracksMenuItem,
         chordTrackMenuItem,
         showChordTrackMenuItem,
@@ -4490,6 +4615,7 @@ enum AXLocalePolicy {
         keySignaturePopupLabel,
         displayModePopupLabel,
         beatsDisplayModeItem,
+        beatsUnitWord,
         tempoSliderLabel,
         tempoSliderContainsLabel,
         horizontalZoomSlider,
@@ -4575,6 +4701,14 @@ enum AXLocalePolicy {
         sendLevelKnobHelpKeyword,
         stereoOutputLabel,
         noOutputLabel,
+        markerListWindowTitle,
+        markerCellPlaceholder,
+        mixerEQButton,
+        noSendMenuItem,
+        postPanMenuItem,
+        preFaderMenuItem,
+        postFaderMenuItem,
+        independentPanMenuItem,
         unassignedInputSlotLabel,
         noInputMenuLabel,
         busOutputLabelPrefix,
@@ -4750,11 +4884,43 @@ extension AXLocalePolicy {
         return checks.count == 1 && postFaderTitles.contains(checks[0])
     }
 
-    static let noSendTitles: Set<String> = ["No Send", "센드 없음"]
-    static let postPanTitles: Set<String> = ["Post Pan", "포스트 패닝"]
-    static let preFaderTitles: Set<String> = ["Pre Fader", "프리 페이더"]
-    static let postFaderTitles: Set<String> = ["Post Fader", "포스트 페이더"]
-    static let independentPanTitles: Set<String> = ["Independent Pan", "독립 패닝"]
+    // Exact spellings of the Send slot's menu, compared whole. Apple's rows in all ten languages:
+    // with only English and Korean here, the other eight could not change a Send's mode or remove it.
+    static let noSendMenuItem = LabelSet(
+        canonical: "No Send",
+        variants: ["센드 없음", "センド解除", "Kein Send", "Sin envío", "Pas d’envoi", "Nessuna mandata", "Sem Send", "没有发送", "無傳送"],
+        rationale: "Item of an occupied Send slot's own menu, compared whole before a routing write or read. Ten locales from Apple's row of the same name.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/No%20Send#value"
+    )
+    static let postPanMenuItem = LabelSet(
+        canonical: "Post Pan",
+        variants: ["포스트 패닝", "ポストパン", "Post-Pan", "Post-panorámica", "Post-balance", "Post panning", "Pós-pan", "后声像", "後置聲像"],
+        rationale: "Item of an occupied Send slot's own menu, compared whole before a routing write or read. Ten locales from Apple's row of the same name.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Post%20Pan#value"
+    )
+    static let preFaderMenuItem = LabelSet(
+        canonical: "Pre Fader",
+        variants: ["프리 페이더", "プリフェーダー", "Pre-Fader", "Pre-fader", "Pré-fader", "推子前", "前推子"],
+        rationale: "Item of an occupied Send slot's own menu, compared whole before a routing write or read. Ten locales from Apple's row of the same name.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Pre%20Fader#value"
+    )
+    static let postFaderMenuItem = LabelSet(
+        canonical: "Post Fader",
+        variants: ["포스트 페이더", "ポストフェーダー", "Post-Fader", "Post-fader", "Pós-fader", "推子后", "後推子"],
+        rationale: "Item of an occupied Send slot's own menu, compared whole before a routing write or read. Ten locales from Apple's row of the same name.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Post%20Fader#value"
+    )
+    static let independentPanMenuItem = LabelSet(
+        canonical: "Independent Pan",
+        variants: ["독립 패닝", "インディペンデントパン", "Unabhängiger Pan", "Panorámica independiente", "Panoramique indépendant", "Panning indipendente", "Pan Independente", "独立声像", "獨立聲像"],
+        rationale: "Item of an occupied Send slot's own menu, compared whole before a routing write or read. Ten locales from Apple's row of the same name.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Independent%20Pan#value"
+    )
+    static let noSendTitles = Set(noSendMenuItem.labels)
+    static let postPanTitles = Set(postPanMenuItem.labels)
+    static let preFaderTitles = Set(preFaderMenuItem.labels)
+    static let postFaderTitles = Set(postFaderMenuItem.labels)
+    static let independentPanTitles = Set(independentPanMenuItem.labels)
     // Use the same ordered compositions the command-name policy verifies.
     // A language alone cannot choose between the two Chinese scripts.
     static let metronomeSearchNames: [String: String] = {

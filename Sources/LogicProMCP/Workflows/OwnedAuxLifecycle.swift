@@ -879,13 +879,10 @@ enum OwnedAuxLifecycle {
                 guard case .text(let value)? = node.fields[kAXDescriptionAttribute] else { return nil }
                 return value
             }
-            func named(_ field: Field, _ label: String) -> AXUIElement? {
-                unique(field) { description($0)?.utf8.elementsEqual(label.utf8) == true }
-            }
             guard let format = unique(.format, matching: { AXLocalePolicy.mixerChannelModeControl.matches(description($0), mode: .exactStrict) }),
                   let mute = unique(.mute, matching: { AXLocalePolicy.trackMuteButton.matches(description($0), mode: .exactStrict) }),
                   let solo = unique(.solo, matching: { AXLocalePolicy.trackSoloButton.matches(description($0), mode: .exactStrict) }),
-                  let eq = named(.eqEnabled, "EQ"),
+                  let eq = unique(.eqEnabled, matching: { AXLocalePolicy.mixerEQButton.matches(description($0), mode: .exactStrict) }),
                   let gain = unique(.gainReductionEnabled, matching: { AXLocalePolicy.mixerGainReductionMeterControl.matches(description($0), mode: .exactStrict) }),
                   let mode = unique(.automationMode, matching: {
                       AXLocalePolicy.pluginAutomationLabelSubstring.containsAny(in: description($0) ?? "")

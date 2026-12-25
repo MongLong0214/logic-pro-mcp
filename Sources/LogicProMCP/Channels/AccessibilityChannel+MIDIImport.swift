@@ -6,17 +6,6 @@ import Foundation
 extension AccessibilityChannel {
     // MARK: - MIDI file import
 
-    /// Tokens that mark a track header as a GM Device / external-MIDI synth
-    /// lane rather than an audible Software Instrument track. Logic's multi-track
-    /// SMF open creates these "GM Device N" / External MIDI lanes, which route to
-    /// a General MIDI device and bounce silent (#128). Matching is
-    /// case-insensitive substring. Kept narrow on purpose: a Software Instrument
-    /// track named "MIDI Bass" must NOT trip this — only the literal Logic lane
-    /// names ("GM Device", "External MIDI", "External Instrument") do.
-    static let gmDeviceLaneTokens: [String] = [
-        AXLocalePolicy.trackTypeGMDevice.canonical, "general midi", "external midi", "external instrument"
-    ]
-
     /// Pure classifier: given the track-header names observed AFTER an import and
     /// the count BEFORE, return the newly-created lane names that are GM Device /
     /// external-MIDI (i.e. silent-on-bounce) lanes. Deterministic + unit-testable
@@ -28,10 +17,7 @@ extension AccessibilityChannel {
     ) -> [String] {
         guard beforeCount >= 0, names.count > beforeCount else { return [] }
         let newLanes = names.suffix(from: min(beforeCount, names.count))
-        return newLanes.filter { name in
-            let lower = name.lowercased()
-            return gmDeviceLaneTokens.contains { lower.contains($0) }
-        }
+        return newLanes.filter(AXLocalePolicy.isExternalMIDILane)
     }
 
     enum MIDIImportRegionReadback {

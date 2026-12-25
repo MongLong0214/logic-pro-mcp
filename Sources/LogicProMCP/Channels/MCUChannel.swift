@@ -702,15 +702,19 @@ actor MCUChannel: Channel {
     /// Only skip the press when both views are visibly on this one track.
     /// After Undo even the same-track Select collapses a hidden Mixer group.
     private func executeSelect(track: Int, operation: String) async -> ChannelResult {
-        var extras: [String: Any] = [
-            "function": "\(MCUProtocol.ButtonFunction.select)",
-            "track": track,
-            "enabled": true,
-            "write_source": "mcu",
-            "verification_source": "ax_selected_track",
-        ]
+        // The press closure builds its own copy: Swift 6.1 refuses one dictionary shared with the code after it.
+        func receipt() -> [String: Any] {
+            [
+                "function": "\(MCUProtocol.ButtonFunction.select)",
+                "track": track,
+                "enabled": true,
+                "write_source": "mcu",
+                "verification_source": "ax_selected_track",
+            ]
+        }
         if let refusal = Self.bankTargetOutOfRange(track) { return refusal }
         return await withBankExclusion {
+            var extras = receipt()
             guard let readback = self.axReadback else {
                 return .notSent(HonestContract.encodeStateC(error: .trackStateUnreadable,
                     hint: "MCU Select has no track selection reader.",
@@ -745,6 +749,7 @@ actor MCUChannel: Channel {
                 guard await self.pressButton(.select, strip: strip) else {
                     return Self.admissionRefusal(operation: operation, track: track)
                 }
+                var extras = receipt()
                 extras["write_attempted"] = true
                 var unchanged = via != nil
                 for attempt in 0..<Self.stripButtonReadbackPollBudget {
@@ -769,6 +774,7 @@ actor MCUChannel: Channel {
                 return .success(HonestContract.encodeStateA(extras: extras))
             }
             guard let mismatch else { return result }
+            extras["write_attempted"] = true
             var observedAfterWalk = mismatch.observed
             if detour != nil, stillOriginal(mismatch.observed) {
                 observedAfterWalk = await readback.readSelectedTrack()

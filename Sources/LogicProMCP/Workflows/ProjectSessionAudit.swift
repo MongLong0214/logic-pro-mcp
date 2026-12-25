@@ -1086,10 +1086,7 @@ enum ProjectSessionAudit {
 
     private static func isExternalMIDIAudibilityRisk(_ track: TrackState) -> Bool {
         if track.type == .externalMIDI { return true }
-        let lowerName = track.name.lowercased()
-        return [AXLocalePolicy.trackTypeGMDevice.canonical, "general midi", "external midi", "external instrument"].contains {
-            lowerName.contains($0)
-        }
+        return AXLocalePolicy.isExternalMIDILane(track.name)
     }
 
     private static func occupiedPluginSlots(_ strips: [ChannelStripState]) -> [PluginSlotEvidence] {

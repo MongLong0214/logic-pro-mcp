@@ -1834,7 +1834,7 @@ extension AXLogicProElements {
         // Offscreen native controls can expose the generic assigned-slot placeholder
         // with a default checkbox value. Occupancy stays known; signal bypass does not.
         if case .success(.some(let description)) = slotDecidingString(group, kAXDescriptionAttribute as String, runtime: runtime),
-           description.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "send button" { return nil }
+           AXLocalePolicy.sendButtonPlaceholder.matches(description) { return nil }
         // The display read can itself observe a change. Preserve the same value
         // and original direct controls after that deciding read, not a stale bit.
         guard case .success(.some(let current)) = AXHelpers.getAttributeResult(
