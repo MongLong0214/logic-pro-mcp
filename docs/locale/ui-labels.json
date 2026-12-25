@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 176, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 166, "unmeasured": 1, "retired": 1, "not_measured_on_current": 178},
-  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 169, "unmeasured": 1, "retired": 1, "not_measured_on_current": 177},
-  "ja-JP": {"current": 168, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 183, "unmeasured": 2, "retired": 1, "not_measured_on_current": 186},
-  "de-DE": {"current": 169, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 180, "unmeasured": 2, "retired": 1, "not_measured_on_current": 185},
-  "es-ES": {"current": 170, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 180, "unmeasured": 2, "retired": 1, "not_measured_on_current": 184},
-  "fr-FR": {"current": 166, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 184, "unmeasured": 3, "retired": 1, "not_measured_on_current": 188},
-  "it-IT": {"current": 162, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 181, "unmeasured": 10, "retired": 1, "not_measured_on_current": 192},
-  "pt-BR": {"current": 141, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 9, "retired": 1, "not_measured_on_current": 213},
-  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 184, "unmeasured": 2, "retired": 1, "not_measured_on_current": 188},
-  "zh-TW": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 186, "unmeasured": 12, "retired": 1, "not_measured_on_current": 199}
+  "en-US": {"current": 176, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 166, "unmeasured": 2, "retired": 1, "not_measured_on_current": 179},
+  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 169, "unmeasured": 2, "retired": 1, "not_measured_on_current": 178},
+  "ja-JP": {"current": 168, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 183, "unmeasured": 3, "retired": 1, "not_measured_on_current": 187},
+  "de-DE": {"current": 169, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 180, "unmeasured": 3, "retired": 1, "not_measured_on_current": 186},
+  "es-ES": {"current": 170, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 180, "unmeasured": 3, "retired": 1, "not_measured_on_current": 185},
+  "fr-FR": {"current": 166, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 184, "unmeasured": 4, "retired": 1, "not_measured_on_current": 189},
+  "it-IT": {"current": 162, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 181, "unmeasured": 11, "retired": 1, "not_measured_on_current": 193},
+  "pt-BR": {"current": 141, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 10, "retired": 1, "not_measured_on_current": 214},
+  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 184, "unmeasured": 3, "retired": 1, "not_measured_on_current": 189},
+  "zh-TW": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 186, "unmeasured": 13, "retired": 1, "not_measured_on_current": 200}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -3032,6 +3032,13 @@
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
    "coverage_derived": {"zh-TW": "strings:zh_TW:ships_up_to_case:移動"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
+  },
+  "mutedRegionDescription": {
+   "canonical": "%@, muted",
+   "variants": ["%@, 음소거", "%@、ミュート中", "%@, stummgeschaltet", "%@, silenciado", "%@, son désactivé", "%@, muta", "%@，已静音", "%@，已靜音"],
+   "rationale": "Muting a track adds these words to the description of its regions, on the same AX element (measured 2026-12-25 on Logic 13.0, en-US: `MIDI 리전` became `MIDI 리전, muted`). They are a state and not part of the name.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
   },
   "navigateMenuBar": {
    "canonical": "Navigate",

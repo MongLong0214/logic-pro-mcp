@@ -184,6 +184,18 @@ private func repairLoan(_ model: ModelArrange, change: () -> Void) -> Bool {
     #expect(restored && model.writes.isEmpty)
 }
 
+@Test(arguments: ["A, muted", "A, 음소거", "A、ミュート中", "A, stummgeschaltet", "A, silenciado", "A, son désactivé", "A, muta",
+                  "A，已静音", "A，已靜音"])
+func loanKnowsTheRegionOfATrackThatWasMuted(muted: String) {
+    for (before, after) in [("A", muted), (muted, "A")] {
+        let model = ModelArrange([("a", region(before), true)])
+        let restored = repairLoan(model) { model.regions[0] = (id: "a", info: region(after), selected: false) }
+        #expect(restored)
+        #expect(model.regions.map(\.selected) == [true])
+    }
+    #expect(AXLocalePolicy.regionNameWithoutMute(", muted") == ", muted")
+}
+
 @Test func loanTakesBackARegionThatTheBorrowedTrackSelected() {
     let model = ModelArrange([("a", region("A"), false), ("b", region("B", track: 3), false)])
     let restored = repairLoan(model) { model.regions[1].selected = true }

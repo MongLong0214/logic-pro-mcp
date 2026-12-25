@@ -46,7 +46,7 @@ extension AccessibilityChannel {
         let kind: String
 
         init(_ info: RegionInfo) {
-            name = info.name
+            name = AXLocalePolicy.regionNameWithoutMute(info.name)
             trackIndex = info.trackIndex
             startBar = info.startBar
             endBar = info.endBar
@@ -119,7 +119,7 @@ extension AccessibilityChannel {
             let a = old[key] ?? [], b = live[key] ?? []
             guard key.trackIndex >= 0, !key.name.isEmpty, key.startBar > 0, key.endBar >= key.startBar,
                   a.count == 1, b.count == 1, same(a[0].item, b[0].item),
-                  a[0].info.name.utf8.elementsEqual(b[0].info.name.utf8) else { return false }
+                  RegionSelectionKey(a[0].info).name.utf8.elementsEqual(RegionSelectionKey(b[0].info).name.utf8) else { return false }
             if a[0].selected != b[0].selected { targets.append((b[0].item, key.trackIndex, a[0].selected)) }
         }
         guard !targets.isEmpty else { return true }

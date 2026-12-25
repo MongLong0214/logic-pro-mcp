@@ -9,6 +9,14 @@
       "horizontalZoomSlider→가로 확대/축소",
       "keyCommandsControlSurfaceColumnTitle→控制介面",
       "midiImportTempoAlertText→Tempo-Informationen",
+      "mutedRegionDescription→%@, muta",
+      "mutedRegionDescription→%@, silenciado",
+      "mutedRegionDescription→%@, son désactivé",
+      "mutedRegionDescription→%@, stummgeschaltet",
+      "mutedRegionDescription→%@, 음소거",
+      "mutedRegionDescription→%@、ミュート中",
+      "mutedRegionDescription→%@，已静音",
+      "mutedRegionDescription→%@，已靜音",
       "projectOrSectionMenuItem→Project or Section...",
       "projectOrSectionMenuItem→프로젝트 또는 섹션...",
       "projectPickerWindow→choose project",
@@ -17,17 +25,6 @@
       "sendLevelKnobHelpKeyword→Potentiomètre Niveau d’envoi",
       "setLocatorsMenuItem→로케이터 설정…",
       "sideChainPopupHelp→Menu local Side Chain",
-      "sliderPanHint→Balance",
-      "sliderPanHint→panorámica",
-      "sliderVolumeHint→Lautstärkeregler",
-      "sliderVolumeHint→curseur de volume",
-      "sliderVolumeHint→cursore volume",
-      "sliderVolumeHint→fader de volume",
-      "sliderVolumeHint→fader de volumen",
-      "sliderVolumeHint→volume fader",
-      "sliderVolumeHint→ボリュームフェーダー",
-      "sliderVolumeHint→音量推子",
-      "sliderVolumeHint→볼륨 페이더",
       "trackContentExplicit→track content",
       "trackContentExplicit→track contents",
       "trackContentExplicit→tracks content",
@@ -46,25 +43,31 @@
     ],
     "unmeasured_coverage": {
       "en-US": [
+        "mutedRegionDescription",
         "transportRecordArmExclusion"
       ],
       "ko-KR": [
-        "automationModeTrim"
+        "automationModeTrim",
+        "mutedRegionDescription"
       ],
       "ja-JP": [
         "automationModeTrim",
+        "mutedRegionDescription",
         "transportRecordArmExclusion"
       ],
       "de-DE": [
         "automationModeTrim",
+        "mutedRegionDescription",
         "transportRecordArmExclusion"
       ],
       "es-ES": [
         "automationModeTrim",
+        "mutedRegionDescription",
         "transportRecordArmExclusion"
       ],
       "fr-FR": [
         "automationModeTrim",
+        "mutedRegionDescription",
         "sendLevelKnobHelpKeyword",
         "sideChainPopupHelp"
       ],
@@ -73,6 +76,7 @@
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
         "midiEffectSlotHelpKeyword",
+        "mutedRegionDescription",
         "outputSlotHelpKeyword",
         "sendLevelKnobHelpKeyword",
         "sendSlotHelpKeyword",
@@ -85,6 +89,7 @@
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
         "midiEffectSlotHelpKeyword",
+        "mutedRegionDescription",
         "outputSlotHelpKeyword",
         "sendLevelKnobHelpKeyword",
         "sendSlotHelpKeyword",
@@ -93,6 +98,7 @@
       ],
       "zh-CN": [
         "automationModeTrim",
+        "mutedRegionDescription",
         "transportRecordArmExclusion"
       ],
       "zh-TW": [
@@ -100,6 +106,7 @@
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
         "midiEffectSlotHelpKeyword",
+        "mutedRegionDescription",
         "nonInsertButtonText",
         "outputSlotHelpKeyword",
         "sendLevelKnobHelpKeyword",
@@ -959,6 +966,7 @@
         "mixerStripNameField",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
+        "mutedRegionDescription",
         "newTrackWithDuplicateSettingsMenuItem",
         "noInputMenuLabel",
         "noOutputLabel",
@@ -1136,6 +1144,7 @@
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
+        "mutedRegionDescription",
         "newTrackWithDuplicateSettingsMenuItem",
         "noInputMenuLabel",
         "noOutputLabel",
@@ -1317,6 +1326,7 @@
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
+        "mutedRegionDescription",
         "newTrackWithDuplicateSettingsMenuItem",
         "noInputMenuLabel",
         "noOutputLabel",
@@ -1506,6 +1516,7 @@
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
+        "mutedRegionDescription",
         "newTrackWithDuplicateSettingsMenuItem",
         "noInputMenuLabel",
         "noOutputLabel",
@@ -1693,6 +1704,7 @@
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
+        "mutedRegionDescription",
         "newTrackWithDuplicateSettingsMenuItem",
         "noInputMenuLabel",
         "noOutputLabel",
@@ -1881,6 +1893,7 @@
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
+        "mutedRegionDescription",
         "newTrackWithDuplicateSettingsMenuItem",
         "noInputMenuLabel",
         "noOutputLabel",
@@ -2076,6 +2089,7 @@
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
+        "mutedRegionDescription",
         "newTrackWithDuplicateSettingsMenuItem",
         "noInputMenuLabel",
         "noOutputLabel",
@@ -2279,6 +2293,7 @@
         "mixerStripNameField",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
+        "mutedRegionDescription",
         "navigateMenuBar",
         "newTrackWithDuplicateSettingsMenuItem",
         "noInputMenuLabel",
@@ -2479,6 +2494,7 @@
         "mixerSoftwareInstrument",
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
+        "mutedRegionDescription",
         "newTrackWithDuplicateSettingsMenuItem",
         "noInputMenuLabel",
         "noOutputLabel",
@@ -2674,6 +2690,7 @@
         "mixerStripTypeNumberLabel",
         "mixerTrackStackSwitch",
         "moveMenuItem",
+        "mutedRegionDescription",
         "newTrackWithDuplicateSettingsMenuItem",
         "noInputMenuLabel",
         "noOutputLabel",
@@ -2786,6 +2803,7 @@
         "mixerMasteringAssistant",
         "mixerSendButton",
         "mixerSendKnob",
+        "mutedRegionDescription",
         "noSendMenuItem",
         "positionBar",
         "positionBars",
@@ -2801,7 +2819,7 @@
         "sendButtonPlaceholder",
         "trackRecordEnableRecording"
       ],
-      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13."
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13. A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "cells_not_measured_on_current_version.en-US": {
       "date": "2026-12-25",
@@ -2822,6 +2840,7 @@
         "mixerMasteringAssistant",
         "mixerSendButton",
         "mixerSendKnob",
+        "mutedRegionDescription",
         "noSendMenuItem",
         "positionBar",
         "positionBars",
@@ -2837,7 +2856,7 @@
         "sendButtonPlaceholder",
         "trackRecordEnableRecording"
       ],
-      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13."
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13. A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "cells_not_measured_on_current_version.es-ES": {
       "date": "2026-12-25",
@@ -2858,6 +2877,7 @@
         "mixerMasteringAssistant",
         "mixerSendButton",
         "mixerSendKnob",
+        "mutedRegionDescription",
         "noSendMenuItem",
         "positionBar",
         "positionBars",
@@ -2873,7 +2893,7 @@
         "sendButtonPlaceholder",
         "trackRecordEnableRecording"
       ],
-      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13."
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13. A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "cells_not_measured_on_current_version.fr-FR": {
       "date": "2026-12-25",
@@ -2895,6 +2915,7 @@
         "mixerMasteringAssistant",
         "mixerSendButton",
         "mixerSendKnob",
+        "mutedRegionDescription",
         "noSendMenuItem",
         "positionBar",
         "positionBars",
@@ -2910,7 +2931,7 @@
         "sendButtonPlaceholder",
         "trackRecordEnableRecording"
       ],
-      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13."
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13. A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "cells_not_measured_on_current_version.it-IT": {
       "date": "2026-12-25",
@@ -2931,6 +2952,7 @@
         "mixerMasteringAssistant",
         "mixerSendButton",
         "mixerSendKnob",
+        "mutedRegionDescription",
         "noSendMenuItem",
         "positionBar",
         "positionBars",
@@ -2946,7 +2968,7 @@
         "sendButtonPlaceholder",
         "trackRecordEnableRecording"
       ],
-      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13."
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13. A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "cells_not_measured_on_current_version.ja-JP": {
       "date": "2026-12-25",
@@ -2967,6 +2989,7 @@
         "mixerMasteringAssistant",
         "mixerSendButton",
         "mixerSendKnob",
+        "mutedRegionDescription",
         "noSendMenuItem",
         "positionBar",
         "positionBars",
@@ -2982,7 +3005,7 @@
         "sendButtonPlaceholder",
         "trackRecordEnableRecording"
       ],
-      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13."
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13. A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "cells_not_measured_on_current_version.ko-KR": {
       "date": "2026-12-25",
@@ -3003,6 +3026,7 @@
         "mixerMasteringAssistant",
         "mixerSendButton",
         "mixerSendKnob",
+        "mutedRegionDescription",
         "noSendMenuItem",
         "positionBar",
         "positionBars",
@@ -3018,7 +3042,7 @@
         "sendButtonPlaceholder",
         "trackRecordEnableRecording"
       ],
-      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13."
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13. A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "cells_not_measured_on_current_version.pt-BR": {
       "date": "2026-12-25",
@@ -3039,6 +3063,7 @@
         "mixerMasteringAssistant",
         "mixerSendButton",
         "mixerSendKnob",
+        "mutedRegionDescription",
         "noSendMenuItem",
         "positionBar",
         "positionBars",
@@ -3054,7 +3079,7 @@
         "sendButtonPlaceholder",
         "trackRecordEnableRecording"
       ],
-      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13."
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13. A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "cells_not_measured_on_current_version.zh-CN": {
       "date": "2026-12-25",
@@ -3075,6 +3100,7 @@
         "mixerMasteringAssistant",
         "mixerSendButton",
         "mixerSendKnob",
+        "mutedRegionDescription",
         "noSendMenuItem",
         "positionBar",
         "positionBars",
@@ -3090,7 +3116,7 @@
         "sendButtonPlaceholder",
         "trackRecordEnableRecording"
       ],
-      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13."
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13. A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "cells_not_measured_on_current_version.zh-TW": {
       "date": "2026-12-25",
@@ -3111,6 +3137,7 @@
         "mixerMasteringAssistant",
         "mixerSendButton",
         "mixerSendKnob",
+        "mutedRegionDescription",
         "noSendMenuItem",
         "positionBar",
         "positionBars",
@@ -3126,7 +3153,7 @@
         "sendButtonPlaceholder",
         "trackRecordEnableRecording"
       ],
-      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13."
+      "reason": "Logic gives Record Enable a distinct description while recording. The Korean probe confirmed it on audio and instrument tracks. All ten labels are derived from Apple's strings, pending recording captures in the locale campaign. Names that Logic writes differently per language and the server knew in part or by the wrong row. Derived from Apple's strings; the locale campaign of 2026-12-25 measures them. Ten Mixer labels come from Apple's MAMixer, MAGUI and Logic strings for strips without Quick Help. The locale campaign still needs to verify them on Logic 13. A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "manual_reverify": {
       "date": "2026-12-25",
@@ -3148,90 +3175,87 @@
     },
     "undocumented_variants": {
       "date": "2026-12-25",
-      "reason": "New rows derived from Logic's own strings and named by it: the Browser, Create MIDI Region, Rename Marker, the Chord Track, the unit of a level and the playhead mark (#1939, #1988, #1588), the editors' windows and tabs and the region commands of Bounce in Place and Normalize (#1516), the Peak Level Meter and the side chain menu (#967, #291). A cell counts as measured only after a run of the locale campaign, which goes over every language on the next Logic update. The Mixer names its volume fader and pan knob by rows of its own (volume fader, pan). German shared no word with the row used before; measured de-DE 2026-12-25.",
       "members": [
-        "sliderPanHint→Balance",
-        "sliderPanHint→panorámica",
-        "sliderVolumeHint→Lautstärkeregler",
-        "sliderVolumeHint→curseur de volume",
-        "sliderVolumeHint→cursore volume",
-        "sliderVolumeHint→fader de volume",
-        "sliderVolumeHint→fader de volumen",
-        "sliderVolumeHint→volume fader",
-        "sliderVolumeHint→ボリュームフェーダー",
-        "sliderVolumeHint→音量推子",
-        "sliderVolumeHint→볼륨 페이더"
-      ]
+        "mutedRegionDescription→%@, muta",
+        "mutedRegionDescription→%@, silenciado",
+        "mutedRegionDescription→%@, son désactivé",
+        "mutedRegionDescription→%@, stummgeschaltet",
+        "mutedRegionDescription→%@, 음소거",
+        "mutedRegionDescription→%@、ミュート中",
+        "mutedRegionDescription→%@，已静音",
+        "mutedRegionDescription→%@，已靜音"
+      ],
+      "reason": "A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "unmeasured_coverage.de-DE": {
-      "date": "2026-12-20",
+      "date": "2026-12-25",
       "members": [
-        "oscConnectAlertButton"
+        "mutedRegionDescription"
       ],
-      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+      "reason": "A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "unmeasured_coverage.en-US": {
-      "date": "2026-12-20",
+      "date": "2026-12-25",
       "members": [
-        "oscConnectAlertButton"
+        "mutedRegionDescription"
       ],
-      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+      "reason": "A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "unmeasured_coverage.es-ES": {
-      "date": "2026-12-20",
+      "date": "2026-12-25",
       "members": [
-        "oscConnectAlertButton"
+        "mutedRegionDescription"
       ],
-      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+      "reason": "A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "unmeasured_coverage.fr-FR": {
-      "date": "2026-12-23",
-      "reason": "New rows derived from Logic's own strings and named by it: the Browser, Create MIDI Region, Rename Marker, the Chord Track, the unit of a level and the playhead mark (#1939, #1988, #1588), the editors' windows and tabs and the region commands of Bounce in Place and Normalize (#1516), the Peak Level Meter and the side chain menu (#967, #291). A cell counts as measured only after a run of the locale campaign, which goes over every language on the next Logic update.",
+      "date": "2026-12-25",
       "members": [
-        "sideChainPopupHelp"
-      ]
+        "mutedRegionDescription"
+      ],
+      "reason": "A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "unmeasured_coverage.it-IT": {
-      "date": "2026-12-23",
-      "reason": "New rows derived from Logic's own strings and named by it: the Browser, Create MIDI Region, Rename Marker, the Chord Track, the unit of a level and the playhead mark (#1939, #1988, #1588), the editors' windows and tabs and the region commands of Bounce in Place and Normalize (#1516), the Peak Level Meter and the side chain menu (#967, #291). A cell counts as measured only after a run of the locale campaign, which goes over every language on the next Logic update.",
+      "date": "2026-12-25",
       "members": [
-        "sideChainPopupHelp"
-      ]
+        "mutedRegionDescription"
+      ],
+      "reason": "A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "unmeasured_coverage.ja-JP": {
-      "date": "2026-12-20",
+      "date": "2026-12-25",
       "members": [
-        "oscConnectAlertButton"
+        "mutedRegionDescription"
       ],
-      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+      "reason": "A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "unmeasured_coverage.ko-KR": {
-      "date": "2026-12-20",
+      "date": "2026-12-25",
       "members": [
-        "oscConnectAlertButton"
+        "mutedRegionDescription"
       ],
-      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+      "reason": "A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "unmeasured_coverage.pt-BR": {
-      "date": "2026-12-23",
-      "reason": "New rows derived from Logic's own strings and named by it: the Browser, Create MIDI Region, Rename Marker, the Chord Track, the unit of a level and the playhead mark (#1939, #1988, #1588), the editors' windows and tabs and the region commands of Bounce in Place and Normalize (#1516), the Peak Level Meter and the side chain menu (#967, #291). A cell counts as measured only after a run of the locale campaign, which goes over every language on the next Logic update.",
+      "date": "2026-12-25",
       "members": [
-        "sideChainPopupHelp"
-      ]
+        "mutedRegionDescription"
+      ],
+      "reason": "A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "unmeasured_coverage.zh-CN": {
-      "date": "2026-12-20",
+      "date": "2026-12-25",
       "members": [
-        "oscConnectAlertButton"
+        "mutedRegionDescription"
       ],
-      "reason": "#1906 OSC Connect alert button: rows derived from Logic.framework Localizable.strings `Connect` and confirmed in every locale; the alert itself is not yet observed live in each locale"
+      "reason": "A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "unmeasured_coverage.zh-TW": {
-      "date": "2026-12-23",
-      "reason": "New rows derived from Logic's own strings and named by it: the Browser, Create MIDI Region, Rename Marker, the Chord Track, the unit of a level and the playhead mark (#1939, #1988, #1588), the editors' windows and tabs and the region commands of Bounce in Place and Normalize (#1516), the Peak Level Meter and the side chain menu (#967, #291). A cell counts as measured only after a run of the locale campaign, which goes over every language on the next Logic update.",
+      "date": "2026-12-25",
       "members": [
-        "sideChainPopupHelp"
-      ]
+        "mutedRegionDescription"
+      ],
+      "reason": "A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
     },
     "surfaces_without_records": {
       "date": "2026-12-24",

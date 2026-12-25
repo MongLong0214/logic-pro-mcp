@@ -1695,6 +1695,21 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Undo%20%25%40#value"
     )
 
+    /// A region's description while its track is muted: the name, then Logic's own words.
+    static let mutedRegionDescription = LabelSet(
+        canonical: "%@, muted",
+        variants: ["%@, 음소거", "%@、ミュート中", "%@, stummgeschaltet", "%@, silenciado", "%@, son désactivé", "%@, muta", "%@，已静音", "%@，已靜音"],
+        rationale: "Muting a track adds these words to the description of its regions, on the same AX element (measured 2026-12-25 on Logic 13.0, en-US: `MIDI 리전` became `MIDI 리전, muted`). They are a state and not part of the name."
+            + " Each string is the row's own value in that locale, copied by script from the row named below; es and pt share one. Read only through regionNameWithoutMute. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%2C%20muted#value"
+    )
+
+    static func regionNameWithoutMute(_ description: String) -> String {
+        let words = mutedRegionDescription.labels.compactMap { $0.components(separatedBy: "%@").last }
+        guard let tail = words.first(where: { description.hasSuffix($0) && description.count > $0.count }) else { return description }
+        return String(description.dropLast(tail.count))
+    }
+
     /// What the Edit-menu Undo entry says when the thing on top of the stack is a plug-in insert.
     ///
     /// The rollback path matched only the "Undo" prefix, so it pressed whatever was on top. Measured
@@ -4493,6 +4508,7 @@ enum AXLocalePolicy {
     /// a shape instead of verbatim. That is the safe direction and it is why this list being a copy
     /// is tolerable at all; the unsafe direction is not reachable from a missing entry.
     static let allLabelSets: [LabelSet] = [
+        mutedRegionDescription,
         sendButtonPlaceholder,
         externalMIDILane,
         positionBar,
