@@ -511,6 +511,22 @@ struct Issue1094QuantizeSafetyRegressionTests {
         if fault != "missing" { #expect(f.runtime.ax.children(f.app).isEmpty) }
     }
 
+    // French Logic 13.0 (7801), read 2026-12-25: only the twelve Swing items keep a no-break space in their identifier.
+    @Test(arguments: [("1/4", 3), ("1/4T", 9)])
+    func measuredFrenchPopup(_ choice: (grid: String, index: Int)) async throws {
+        let titles = ["Désactivé", "1/1 Note", "1/2 Note", "1/4 Note", "1/8 Note", "1/16 Note", "1/32 Note", "1/64 Note",
+                      "Triolet 1/2 (1/3)", "Triolet 1/4 (1/6)", "Triolet 1/8 (1/12)", "Triolet 1/16 (1/24)",
+                      "Swing A 1/16", "Swing F 1/8", "Quintolet de noire", "Triolets 1/16 et 1/16"]
+        let f = QuantizeSafetyFixture(titles: titles)
+        for (item, title) in zip(f.items, titles) where title.hasPrefix("Swing") {
+            f.b.setAttribute(item, "AXIdentifier", title.replacingOccurrences(of: " 1/", with: "\u{A0}1/"))
+        }
+        f.b.setAttribute(f.value, "AXDescription", "퀀타이즈, Désactivé")
+        let result = await f.run(grid: choice.grid)
+        #expect(result.isSuccess, "\(result.message)")
+        #expect(f.currentValue == titles[choice.index])
+    }
+
     // Korean Logic 13.0.1, quantize-popup-ko.log. Grid button has no AXMenu child.
     @Test(arguments: ["1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64", "1/4T", "1/8T", "1/16T"])
     func measuredKoreanPopup(_ grid: String) async throws {
