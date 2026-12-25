@@ -559,7 +559,9 @@ extension AccessibilityChannel {
     ) async {
         guard let boxes = paneBoxes(.library, runtime: runtime) else { return }
         if !boxes.isEmpty {
-            if boxes.count == 1 { _ = reachPane(boxes[0], to: true, runtime: runtime) }
+            if boxes.count == 1 {
+                _ = reachPane(boxes[0], to: true, runtime: runtime, permittingPress: OperationTraceContext.admitMenuChoice)
+            }
             return
         }
         _ = activate()
@@ -592,7 +594,7 @@ extension AccessibilityChannel {
             }
             break
         }
-        if menuIsShown(of: viewMenu, runtime: runtime) {
+        if openedHere, menuIsShown(of: viewMenu, runtime: runtime) {
             _ = await closeMenu(of: viewMenu, runtime: runtime)
         }
     }

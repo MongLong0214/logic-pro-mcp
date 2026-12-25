@@ -303,7 +303,12 @@ extension AccessibilityChannel {
             return result
         }
         func refuseAndClose(_ error: HonestContract.FailureError, _ hint: String) async -> ChannelResult {
-            extras.merge(await closeOwnedPopup(waitForSelfClose: false)) { _, new in new }
+            // The request deadline cannot revoke the exact-root dismissal.
+            // Keep all of the source, document, focus and gate checks.
+            let cleanup = await OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
+                await closeOwnedPopup(waitForSelfClose: false)
+            }
+            extras.merge(cleanup) { _, new in new }
             return refusal(error, hint)
         }
         // AXPress can report failure after Logic actually opens the menu. The
@@ -326,6 +331,9 @@ extension AccessibilityChannel {
               ownedCreation.map({ $0.permitsBefore(owner, popup: root) }) ?? true,
               popupOwned() else {
             return await refuseAndClose(.staleTargetReference, "Original source/menu action custody changed; nothing was selected.")
+        }
+        guard OperationTraceContext.admitMenuChoice() else {
+            return await refuseAndClose(OperationTraceContext.menuChoiceError, "Stopped before selecting the input.")
         }
         extras["write_attempted"] = true; extras["menu_path"] = path
         _ = AXHelpers.performActionResult(item, kAXPressAction as String, runtime: runtime.ax)

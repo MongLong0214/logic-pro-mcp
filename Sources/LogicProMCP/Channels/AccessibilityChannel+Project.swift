@@ -337,8 +337,10 @@ extension AccessibilityChannel {
         // not consulted: on Logic 12.3 a press that works can still report failure, so the observed
         // window below is the only thing that decides.
         let alreadyOpen = menuIsShown(of: fileItem, runtime: runtime)
-        _ = AXHelpers.performAction(fileItem, kAXPressAction as String, runtime: runtime.ax)
-        try? await Task.sleep(nanoseconds: 400_000_000)
+        if !alreadyOpen {
+            _ = AXHelpers.performAction(fileItem, kAXPressAction as String, runtime: runtime.ax)
+            try? await Task.sleep(nanoseconds: 400_000_000)
+        }
         guard !Task.isCancelled, OperationTraceContext.admitMenuChoice() else {
             var facts: [String: Any] = ["operation": "project.new", "write_attempted": false]
             if !alreadyOpen { facts["menu_closed"] = await closeMenu(of: fileItem, runtime: runtime) }

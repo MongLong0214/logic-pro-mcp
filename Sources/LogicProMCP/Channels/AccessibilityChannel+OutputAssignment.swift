@@ -517,7 +517,7 @@ extension AccessibilityChannel {
             }
         }
 
-        if physical == nil, !OperationTraceContext.admitMenuChoice() {
+        if !OperationTraceContext.admitMenuChoice() {
             let menu = MixerPopup(menu: root, hosts: [mixer])
             let closed = await menu.close(timing: .live, runtime: runtime.ax)
             return refusal(OperationTraceContext.menuChoiceError, "Stopped before selecting the output.",

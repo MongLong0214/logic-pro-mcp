@@ -251,7 +251,7 @@ extension AccessibilityChannel {
         }
         Press.once(item, runtime: ax)
         extras["write_attempted"] = true
-        _ = wait(2) { observed() == requested && menus().isEmpty }
+        _ = wait(OperationTraceContext.menuReadbackSeconds) { observed() == requested && menus().isEmpty }
         closeOwned()
         // Two clean reads after the mode: the warning can come a moment later than the mode does.
         var modal = AutomationModalWatch()

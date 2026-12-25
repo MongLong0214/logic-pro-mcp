@@ -111,9 +111,19 @@ final class OperationTraceContext: @unchecked Sendable {
     /// reclaimed the gate. Defaults to `{ true }` when no gate is held (read-only
     /// ops, tests) so those paths are unaffected.
     let ownsGate: @Sendable () -> Bool
+    // The same two seconds used to observe a pressed automation mode.
+    // The server grants this once beyond admission, never per choice.
+    static let menuReadbackSeconds: Double = 2
+    typealias MenuReadbackDeadline = @Sendable (Bool) -> ContinuousClock.Instant?
+    @TaskLocal static var dismissingOwnedMenu = false
+    private let menuReadbackDeadline: MenuReadbackDeadline?
+    var deadline: ContinuousClock.Instant? {
+        menuReadbackDeadline?(Self.dismissingOwnedMenu) ?? forwardDeadline
+    }
+
     /// One shared monotonic deadline, including time spent waiting for the poll cycle.
     /// #1688: an operation may move it later once, through `extendDeadlineOnce(to:)`.
-    var deadline: ContinuousClock.Instant? {
+    private var forwardDeadline: ContinuousClock.Instant? {
         lock.lock()
         defer { lock.unlock() }
         return currentDeadline
@@ -152,20 +162,27 @@ final class OperationTraceContext: @unchecked Sendable {
     /// external effect. This is separate from the once-only trace arm: fallback
     /// and multi-route operations may reach more than one channel execution.
     let allowRouteAfterDeadlineEffect: (@Sendable () -> Bool)?
-    private let menuChoiceAdmission: (@Sendable (ContinuousClock.Instant?) -> Bool)?
+    typealias ChoiceCheck = @Sendable (ContinuousClock.Instant?, Bool) -> HonestContract.FailureError?
+    private let menuChoiceRefusal: ChoiceCheck?
 
-    /// Why a forward choice was refused: a lost gate is not a timeout.
+    private static func choiceRefusal(committing: Bool) -> HonestContract.FailureError? {
+        if Task.isCancelled || current?.cancellationRequested() == true { return .cancelled }
+        guard let context = current else { return nil }
+        guard context.ownsGate() else { return .staleSnapshot }
+        if let check = context.menuChoiceRefusal { return check(context.forwardDeadline, committing) }
+        if let deadline = context.deadline, ContinuousClock.now >= deadline { return .operationTimeout }
+        return nil
+    }
+
     static var menuChoiceError: HonestContract.FailureError {
-        current.map { $0.ownsGate() } == false ? .staleSnapshot : .operationTimeout
+        choiceRefusal(committing: false) ?? .operationTimeout
     }
 
-    /// Only forward choices use this. Dismissal, restoration and readback stay available.
-    static func admitMenuChoice() -> Bool {
-        guard let context = current else { return !Task.isCancelled }
-        // An operation may have extended its own deadline: ask with the present one.
-        if let admit = context.menuChoiceAdmission { return admit(context.deadline) }
-        return context.ownsGate() && (context.deadline.map { ContinuousClock.now < $0 } ?? true)
-    }
+    /// Probing or preparing a menu must never reserve the reply. Only the last
+    /// check before a forward action does that. Cleanup and readback use neither.
+    static var menuInterrupted: Bool { current?.menuReadbackDeadline != nil && !canPrepareMenu }
+    static var canPrepareMenu: Bool { choiceRefusal(committing: false) == nil }
+    static func admitMenuChoice() -> Bool { choiceRefusal(committing: true) == nil }
 
     /// Single-step mutations (tempo, volume, pan, mute, solo, arm, rename): every physical effect
     /// (an AX write or action, a posted event, an MCU packet) asks this first. It answers false
@@ -197,21 +214,23 @@ final class OperationTraceContext: @unchecked Sendable {
         claimDeadlineEffect: (@Sendable (String) -> Bool)? = nil,
         allowRouteAfterDeadlineEffect: (@Sendable () -> Bool)? = nil,
         requiresAcknowledgedDelivery: Bool = false,
-        admitMenuChoice: (@Sendable (ContinuousClock.Instant?) -> Bool)? = nil,
+        menuChoiceRefusal: ChoiceCheck? = nil,
+        menuReadbackDeadline: MenuReadbackDeadline? = nil,
         admitPhysicalEffect: (@Sendable () -> Bool)? = nil
     ) {
         let inherited = OperationTraceContext.current
         self.parentTraceID = parentTraceID
         self.mutationGateAcquired = mutationGateAcquired
         self.ownsGate = ownsGate
-        self.currentDeadline = deadline
+        self.currentDeadline = deadline ?? (inherited?.menuReadbackDeadline != nil ? inherited?.forwardDeadline : nil)
         self.deadlineCap = deadlineCap
         self.cancellationRequested = cancellationRequested
         self.automationStop = automationStop ?? inherited?.automationStop
         self.claimDeadlineEffect = claimDeadlineEffect ?? inherited?.claimDeadlineEffect
         self.allowRouteAfterDeadlineEffect = allowRouteAfterDeadlineEffect
             ?? inherited?.allowRouteAfterDeadlineEffect
-        self.menuChoiceAdmission = admitMenuChoice ?? inherited?.menuChoiceAdmission
+        self.menuChoiceRefusal = menuChoiceRefusal ?? inherited?.menuChoiceRefusal
+        self.menuReadbackDeadline = menuReadbackDeadline ?? inherited?.menuReadbackDeadline
         self.physicalEffectAdmission = admitPhysicalEffect ?? inherited?.physicalEffectAdmission
         self.requiresAcknowledgedDelivery = requiresAcknowledgedDelivery || self.physicalEffectAdmission != nil
             || inherited?.requiresAcknowledgedDelivery == true

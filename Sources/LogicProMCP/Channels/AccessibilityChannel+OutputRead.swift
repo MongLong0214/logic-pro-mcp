@@ -2006,8 +2006,9 @@ extension AccessibilityChannel {
         }
         // Forward custody expires with the request. Dismiss only the very same
         // sole child menu under the original Mixer, never the focused popup.
-        func stopSendIfExpired() -> CheckedOutputReading? {
-            guard sendReplacement != nil, !OperationTraceContext.admitMenuChoice() else { return nil }
+        func stopSendIfExpired(choosing: Bool = false) -> CheckedOutputReading? {
+            guard sendReplacement != nil else { return nil }
+            if choosing ? OperationTraceContext.admitMenuChoice() : OperationTraceContext.canPrepareMenu { return nil }
             if runtime.logicProPID() == pid, runtime.ax.actionNames(root).contains(kAXCancelAction as String),
                let menus = checkedOutputPopupMenus(in: physical.mixer, runtime: runtime.ax),
                menus.count == 1, CFEqual(menus[0], root) {
@@ -2520,7 +2521,7 @@ extension AccessibilityChannel {
             }
             // The last step (order documented in finalBoundary): a refusal, or nothing and the press follows.
             if let (error, hint) = finalBoundary() { return closeBeforeRefusal(error, hint) }
-            if let stopped = stopSendIfExpired() { return stopped }
+            if let stopped = stopSendIfExpired(choosing: true) { return stopped }
             _ = AXHelpers.performActionResult(item, kAXPressAction as String, runtime: runtime.ax)
             extras["write_attempted"] = true; extras["menu_path"] = path
             // Only the attempted destination press may change this display label.
