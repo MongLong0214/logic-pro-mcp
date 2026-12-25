@@ -498,7 +498,9 @@ struct ControlSelectionTests {
         draw(1_620_000)
         let old = f.b.element(1_620_000), fresh = f.b.element(1_621_000)
         var reads = [0, 0]
-        f.onAttributeRead = { element, _ in
+        // The region observation walks the window by role. Only a look into the slot itself counts here.
+        f.onAttributeRead = { element, attribute in
+            guard attribute != kAXRoleAttribute as String else { return }
             if CFEqual(element, old) { reads[0] += 1 }
             if CFEqual(element, fresh) { reads[1] += 1 }
         }

@@ -1146,7 +1146,11 @@ func timingOnlyRegionUsesSelectedStripAndIgnoresEditableName(_ expected: String)
     }
     if expected != "unknown" {
         b.setChildren(strip, controls)
-        b.setChildren(window, fixture.runtime.ax.children(window) + [strip])
+        // Logic puts the Inspector's strips below an AXList; the Mixer's are not (recinsp.log, 2026-12-25).
+        let list = b.element(4099)
+        b.setAttribute(list, kAXRoleAttribute, kAXListRole)
+        b.setChildren(list, [strip])
+        b.setChildren(window, fixture.runtime.ax.children(window) + [list])
     }
     let result = try AccessibilityChannel.enumerateRegionItems(runtime: fixture.runtime).get()
     let region = try #require(result.regions.first)
