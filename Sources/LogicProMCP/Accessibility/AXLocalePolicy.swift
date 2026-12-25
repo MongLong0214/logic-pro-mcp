@@ -2767,8 +2767,8 @@ enum AXLocalePolicy {
     /// for "cell"); skipped by an exact comparison when a cell's content is read.
     static let markerCellPlaceholder = LabelSet(
         canonical: "Cell",
-        variants: ["셀", "セル", "Zelle", "Celda", "Cellule", "Cella", "Célula", "单元格", "輸入格", "儲存格"],
-        rationale: "Placeholder description of a Marker List cell, skipped when its content is read. The last one is macOS's own word in Traditional Chinese, kept as a tolerance.",
+        variants: ["셀", "セル", "Zelle", "Celda", "Cellule", "Cella", "Célula", "单元格", "輸入格"],
+        rationale: "Placeholder description of a Marker List cell, skipped when its content is read.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Cell#value"
     )
     static let markerCellPlaceholders = Set(markerCellPlaceholder.labels)

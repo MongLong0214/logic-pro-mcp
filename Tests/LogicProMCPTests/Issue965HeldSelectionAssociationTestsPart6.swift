@@ -1543,7 +1543,10 @@ extension Issue965HeldSelectionAssociationTests {
             let effects = try #require(body["ui_effects"] as? [String: Any])
             #expect(effects["restoration"] as? String == "restored")
             #expect((effects["reason"] as? String) == (wrongHeader ? "association_selection_unverified" : nil))
-            if !wrongHeader { #expect((body["hint"] as? String)?.hasPrefix("Fresh occupied control") == true) }
+            if !wrongHeader {
+                let hint = try #require(body["hint"] as? String)
+                #expect(hint.hasPrefix("Fresh occupied control"))
+            }
         }
     }
 

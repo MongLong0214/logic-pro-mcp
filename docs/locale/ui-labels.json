@@ -2133,8 +2133,8 @@
   },
   "markerCellPlaceholder": {
    "canonical": "Cell",
-   "variants": ["셀", "セル", "Zelle", "Celda", "Cellule", "Cella", "Célula", "单元格", "輸入格", "儲存格"],
-   "rationale": "Placeholder description of a Marker List cell, skipped when its content is read. The last one is macOS's own word in Traditional Chinese, kept as a tolerance.",
+   "variants": ["셀", "セル", "Zelle", "Celda", "Cellule", "Cella", "Célula", "单元格", "輸入格"],
+   "rationale": "Placeholder description of a Marker List cell, skipped when its content is read.",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Cell", "ko-KR": "strings:ko:ships_up_to_case:셀", "ja-JP": "strings:ja:ships_up_to_case:セル", "de-DE": "strings:de:ships_up_to_case:Zelle", "es-ES": "strings:es:ships_up_to_case:Celda", "fr-FR": "strings:fr:ships_up_to_case:Cellule", "it-IT": "strings:it:ships_up_to_case:Cella", "pt-BR": "strings:pt:ships_up_to_case:Célula", "zh-CN": "strings:zh_CN:ships_up_to_case:单元格", "zh-TW": "strings:zh_TW:ships_up_to_case:輸入格"}

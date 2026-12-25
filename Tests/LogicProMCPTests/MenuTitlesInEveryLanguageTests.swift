@@ -64,7 +64,7 @@ struct MenuTitlesInEveryLanguageTests {
         ("zh_CN", "发送按钮"),
         ("zh_TW", "傳送按鈕")
     ])
-    func offscreenSendHasNoBypassReading(_ row: (String, String)) {
+    func offscreenSendHasNoBypassReading(_ row: (String, String)) throws {
         let ax = FakeAXRuntimeBuilder()
         let group = ax.element(1), check = ax.element(2), list = ax.element(3)
         ax.setRole(group, kAXGroupRole as String)
@@ -78,8 +78,8 @@ struct MenuTitlesInEveryLanguageTests {
                 runtime: ax.makeAXRuntime()) == nil, "\(row.0)")
         }
         ax.setAttribute(group, kAXDescriptionAttribute as String, "Bus 1")
-        #expect(AXLogicProElements.observedSendBypass(group: group, control: check,
-            runtime: ax.makeAXRuntime()) == true)
+        let bypass = try #require(AXLogicProElements.observedSendBypass(group: group, control: check, runtime: ax.makeAXRuntime()))
+        #expect(bypass)
     }
 
     @Test(arguments: [
