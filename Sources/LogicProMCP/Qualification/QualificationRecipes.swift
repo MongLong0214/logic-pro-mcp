@@ -138,6 +138,7 @@ enum QualificationRecipes {
  "about": "One row per operation: put the fixture in a state, call, read by another path, undo, read again. recipe_runner.py runs it.",
  "states": {
   "tracks":          [{"call": "tracks.select", "params": {"index": 2}}],
+  "cross_track":     [{"call": "tracks.select", "params": {"index": 2}}, {"regions": "first"}],
   "none_selected":   [{"call": "tracks.select", "params": {"index": 2}}, {"regions": "none"}],
   "region":          [{"call": "tracks.select", "params": {"index": "$region_track"}}, {"regions": "first"}],
   "region_cut_here": [{"use": "region"}, {"call": "transport.goto_position", "params": {"position": "1.3.1.1"}}],
@@ -289,7 +290,7 @@ enum QualificationRecipes {
   {"op": "mixer.set_send_level_verified", "params": {"target_ref": "$strip0", "ordinal": "$send0", "level_db": "-6", "expected_current": "$send0_level"}, "state": "send", "read": "send0_level", "expect": {"differs": true}, "undo": [], "clean": "strip0.sends", "refuse": {"params": {"target_ref": "$strip0", "ordinal": "$send0", "level_db": "-6", "expected_current": "-12"}}},
   {"op": "mixer.set_send_mode_verified", "params": {"target_ref": "$strip0", "ordinal": "$send0", "mode": "$mode_after", "expected_current": "$mode_before"}, "state": "send", "read": "send0_mode", "expect": {"equals": "$checked_after"}, "undo": [{"call": "mixer.set_send_mode_verified", "params": {"target_ref": "$strip0", "ordinal": "$send0", "mode": "$mode_before", "expected_current": "$mode_after"}}], "clean": "strip0.sends", "refuse": {"params": {"target_ref": "$strip0", "ordinal": "$send0", "mode": "sideways", "expected_current": "$mode_before"}}},
 
-  {"op": "mixer.ensure_aux_bus_verified", "params": {"track": 0, "via": "send", "name": "Recipe return"}, "read": "strip_names", "expect": {"adds": ["Recipe return"]}, "undo": [{"call": "mixer.remove_aux_bus_verified", "params": {"receipt": "$receipt", "confirmed": true}}], "refuse": {"params": {"track": 99}}},
+  {"op": "mixer.ensure_aux_bus_verified", "state": "cross_track", "params": {"track": 0, "via": "send", "name": "Recipe return"}, "read": "strip_names", "expect": {"adds": ["Recipe return"]}, "undo": [{"call": "mixer.remove_aux_bus_verified", "params": {"receipt": "$receipt", "confirmed": true}}], "refuse": {"params": {"track": 99}}},
   {"op": "mixer.remove_aux_bus_verified", "params": {"receipt": "$receipt", "confirmed": true}, "state": "return_made", "read": "strip_names", "expect": {"removes": ["Recipe return"]}, "undo": [], "refuse": {"params": {"receipt": "none", "confirmed": true}}},
   {"op": "mixer.insert_plugin", "params": {"track": 0, "plugin_name": "Compressor", "slot": 1, "confirmed": true}, "read": "strip0.inserts", "expect": {"adds": [["Compressor", false]]}, "undo": "edit", "refuse": {"params": {"track": 0, "plugin_name": "No Such Plug-in", "slot": 1, "confirmed": true}}},
   {"op": "mixer.remove_plugin", "params": {"track": 0, "slot": 1, "plugin_name": "Compressor", "confirmed": true}, "state": "compressor", "read": "strip0.inserts", "expect": {"removes": [["Compressor", false]]}, "undo": "edit", "clean": "strip0.inserts", "refuse": {"params": {"track": 0, "slot": 1, "plugin_name": "Limiter", "confirmed": true}}},

@@ -921,6 +921,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             let failedDisarm = armSequence.failed
             // Both the normal exit and a stopped peer pass through this one restoration.
             let restored = sweep.finish()
+            let regions = sweep.regions.finish()
             var armResult = armSequence.armResult
             var observations: [String: Any] = [:]
             if let restored { observations["selection_restored"] = restored }
@@ -954,6 +955,7 @@ struct TrackDispatcher: OperationTraceDispatching {
                     "failedDisarm": failedDisarm, "channel_result": evidence,
                 ]
                 failure.merge(observations) { _, live in live }
+                failure["region_selection_restored"] = regions["region_selection_restored"]
                 for field in ["selection_restored", "selection_error", "write_attempted"] {
                     failure[field] = evidence[field]
                 }
@@ -972,6 +974,10 @@ struct TrackDispatcher: OperationTraceDispatching {
                         ? "The target arm did not preserve the track selection."
                         : "A peer disarm lost track selection. The target arm was not attempted.",
                     extras: failure), traceID: traceID)
+            }
+            // Region repair is separate from the verified arm effect.
+            if !regions.isEmpty {
+                armResult = AccessibilityChannel.mergingInventoryExtras(regions, into: armResult)
             }
             // If the primary arm action failed, return an explicit error instead
             // of a structured success payload. Partial-disarm visibility still
@@ -1713,7 +1719,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             "detail": armResult.message,
         ]
         if let envelope = trackArmEnvelope(armResult) {
-            for key in ["selection_restored", "armed_now", "armed_track_names", "arm_state_unreadable"] {
+            for key in ["selection_restored", "region_selection_restored", "armed_now", "armed_track_names", "arm_state_unreadable"] {
                 response[key] = envelope[key]
             }
             response["mixer_shown_and_hidden_again"] = envelope["mixer_shown_and_hidden_again"]

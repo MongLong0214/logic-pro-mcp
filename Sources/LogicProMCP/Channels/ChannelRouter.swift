@@ -524,8 +524,12 @@ actor ChannelRouter {
     private func executeChain(_ chain: [ChannelID], operation: String, params: [String: String],
                               operationReadyChannels: Set<ChannelID>) async -> ChannelResult {
         // Bracket the entire Select chain, including any compensated MCU probe.
-        let observesSelection = AccessibilityChannel.ObservedRegions.watches(operation)
-        let observer = observesSelection ? channels[.accessibility] as? AccessibilityChannel : nil
+        let observesSelection = !(operation == "track.select" && ControlSelection.regions != nil)
+            && AccessibilityChannel.ObservedRegions.watches(operation)
+        let axObserver = observesSelection ? channels[.accessibility] as? AccessibilityChannel : nil
+        // Guarded writes share this observation with the selection loan.
+        let observer = ControlSelection.fields[operation] != nil && axObserver?.guardsControlWrites == true
+            ? nil : axObserver
         let initialRegions = await observer?.observedRegions()
         var lastError: String = "No channels available"
         // The FIRST typed refusal the router walked past, kept so a later channel's answer can

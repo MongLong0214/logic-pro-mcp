@@ -250,6 +250,8 @@ extension AccessibilityChannel {
         private let view: MixerView
         private let selection: [SelectedStrip]?
         let divergent: Bool
+        let regions: ControlSelection.RegionLoan
+        func borrowingSelection() { regions.capture(view.runtime) }
 
         private struct SelectedStrip: Sendable {
             let name: String
@@ -269,7 +271,8 @@ extension AccessibilityChannel {
         // A mode or topology change may retire the area and its menu hosts too.
         func rebound() -> WholeMixer? {
             guard let binding = view.binding(), let pane = binding.owners.last else { return nil }
-            return WholeMixer(window: window, mixer: binding.mixer, pane: pane, view: view, selection: selection, divergent: divergent)
+            return WholeMixer(window: window, mixer: binding.mixer, pane: pane, view: view, selection: selection,
+                              divergent: divergent, regions: regions)
         }
 
         var canRestoreSelection: Bool { selection != nil }
@@ -302,7 +305,8 @@ extension AccessibilityChannel {
             let divergent = stripNames.count > 1 && (selectedNames.count != stripNames.count ||
                 Set(stripNames).count != stripNames.count || Set(selectedNames) != Set(stripNames))
             let whole = WholeMixer(window: window, mixer: binding.mixer, pane: pane, view: view,
-                                   selection: saved?.count == selected?.count ? saved : nil, divergent: divergent)
+                                   selection: saved?.count == selected?.count ? saved : nil,
+                                   divergent: divergent, regions: ControlSelection.RegionLoan())
             let all = MixerView.State(mode: "all", types: Dictionary(uniqueKeysWithValues: MixerView.types.map { ($0.key, true) }))
             // Even a failed transition may already have changed the mode or some filters.
             let result: ChannelResult
@@ -322,13 +326,15 @@ extension AccessibilityChannel {
                         original.current(on: original.rail, runtime: runtime) == original.selected
                     }
                 } ?? false)
+                let regions = whole.regions.finish()
                 let verified = await view.state() == before
                 let visibility = shown.restore(runtime: runtime)
-                return (verified, selected, visibility, both)
+                let mixerOK = selected && regions["mixer_selection_restored"] != false
+                return ["selection_restored": both, "mixer_view_restored": verified && mixerOK && visibility,
+                        "mixer_filters_restored": verified, "mixer_selection_restored": mixerOK,
+                        "mixer_visibility_restored": visibility].merging(regions) { _, final in final }
             }.value
-            return mergingInventoryExtras(["selection_restored": restored.3, "mixer_view_restored": restored.0 && restored.1 && restored.2,
-                                           "mixer_filters_restored": restored.0, "mixer_selection_restored": restored.1,
-                                           "mixer_visibility_restored": restored.2], into: result)
+            return mergingInventoryExtras(restored, into: result)
         }
 
         // Never turn an expired AX handle into an instruction to clear the selection.

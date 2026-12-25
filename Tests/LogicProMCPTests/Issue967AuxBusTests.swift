@@ -165,6 +165,32 @@ private final class FakeMixer: @unchecked Sendable {
 
     var unreadableSelection = false
     var refuseIsolation = false
+    var region: AXUIElement?
+    var ignoreRegionToggle = false
+    var toggleSelectsTrack = false
+    var inverseClearsRegion = false
+    var regionWrites = 0
+
+    func selectRegionOnFourthTrack() {
+        let content = make(kAXGroupRole as String, "Tracks contents")
+        let item = make(kAXLayoutItemRole as String, "MIDI Take")
+        region = item
+        b.setAttribute(item, kAXSelectedAttribute as String, true)
+        b.setAttribute(item, kAXHelpAttribute as String, "Region starts at 1 bars and ends at 2 bars, MIDI region.")
+        b.setAttribute(item, kAXPositionAttribute as String, axPoint(240, 288))
+        b.setAttribute(item, kAXSizeAttribute as String, axSize(320, 24))
+        b.setChildren(content, [item])
+        b.setAttribute(window, kAXPositionAttribute as String, axPoint(0, 0))
+        b.setAttribute(window, kAXSizeAttribute as String, axSize(1200, 500))
+        for (index, header) in b.makeAXRuntime().children(rail).enumerated() {
+            b.setAttribute(header, kAXPositionAttribute as String, axPoint(0, CGFloat(100 + index * 60)))
+            b.setAttribute(header, kAXSizeAttribute as String, axSize(200, 40))
+            b.setChildren(header, [])
+        }
+        above.append(content)
+        drawView()
+    }
+
     var changePeerInsert = false
     private(set) var selectionWrites: [[Int]] = []
     private(set) var routingSelections: [[Int]] = []
@@ -459,8 +485,17 @@ private final class FakeMixer: @unchecked Sendable {
             }
             if attribute == kAXSelectedChildrenAttribute as String, CFEqual(element, area) {
                 let rows = (value as? [AXUIElement] ?? []).compactMap { child in elements.firstIndex { CFEqual(child, $0) } }
+                if let region, !toggleSelectsTrack || regionWrites == 0 || inverseClearsRegion {
+                    b.setAttribute(region, kAXSelectedAttribute as String, false)
+                }
                 selectionWrites.append(rows)
                 if !refuseIsolation { select(rows) }
+                return true
+            }
+            if let region, CFEqual(element, region), attribute == kAXSelectedAttribute as String {
+                regionWrites += 1
+                if toggleSelectsTrack { select(3) }
+                if !ignoreRegionToggle { b.setAttribute(region, attribute, !(b.attributeValue(region, attribute) as? Bool ?? false)) }
                 return true
             }
             if !renameWorks, b.attributeValue(element, kAXRoleAttribute as String) as? String == kAXTextFieldRole as String {
@@ -552,6 +587,35 @@ struct Issue967AuxBusTests {
         #expect(f.strips[0].sends.isEmpty)
         #expect(f.strips[1].sends.count == (changed ? 0 : 1))
         #expect(f.mode == "트랙")
+    }
+
+    @Test(arguments: ["toggle", "ignored", "selectsTrack", "clearedAgain"])
+    func auxReturnsRegionOnAnotherTrack(effect: String) async throws {
+        let ignored = effect == "ignored"
+        let names = ["오디오 1", "오디오 2", "오디오 3", "오디오 4"]
+        let f = FakeMixer(tracks: names, strips: names.map {
+            FakeMixer.Strip(name: $0, input: "입력 1", output: "스테레오 출력")
+        } + [.init(name: "Stereo Out", input: nil, output: nil, slots: false)])
+        let journal = SagaJournal()
+        f.select(2)
+        f.selectRegionOnFourthTrack()
+        f.ignoreRegionToggle = ignored
+        f.inverseClearsRegion = effect == "clearedAgain"
+        f.toggleSelectsTrack = effect == "selectsTrack" || f.inverseClearsRegion
+        let args: [String: Value] = ["track": .string("0"), "name": .string("Hall"), "level_db": .string("-6.0")]
+        let preview = try await request(f, journal, args)
+        #expect(f.regionWrites == 0 && f.selectionWrites.isEmpty)
+        let made = try await request(f, journal, approve(preview, args))
+        #expect(made["state"] as? String == "A")
+        #expect(f.selection == [2] && f.railSelection == [2])
+        #expect(f.regionWrites == 1)
+        let regions = try #require(made["region_selection_restored"] as? Bool)
+        let all = try #require(made["selection_restored"] as? Bool)
+        let expected = !ignored && !f.inverseClearsRegion
+        #expect(regions == expected && all == expected)
+        let item = try #require(f.region)
+        let actual = try #require(f.b.attributeValue(item, kAXSelectedAttribute as String) as? Bool)
+        #expect(actual == expected)
     }
 
     @Test(arguments: [false, true])

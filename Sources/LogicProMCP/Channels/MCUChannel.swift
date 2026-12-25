@@ -630,6 +630,7 @@ actor MCUChannel: Channel {
                              automationChange: Bool = false) async -> Bool {
         guard OperationTraceContext.admitPhysicalEffect() else { return false }
         if automationChange, !OperationTraceContext.admitAutomation("automation_change") { return false }
+        if function == .select { ControlSelection.probe?.mark() }
         await transport.send(MCUProtocol.encodeButton(function, strip: strip, on: true))
         await transport.send(MCUProtocol.encodeButton(function, strip: strip, on: false))
         return true
@@ -1047,7 +1048,6 @@ actor MCUChannel: Channel {
                         return .success(HonestContract.encodeStateA(extras: ["write_attempted": false]))
                     }
                     selectionProbeAttempted = true
-                    ControlSelection.probe?.mark()
                     await self.pressButton(.select, strip: strip)
                     for attempt in 0..<Self.stripButtonReadbackPollBudget {
                         observedSelectedTrack = await self.axReadback?.readSelectedTrack()
@@ -1320,7 +1320,6 @@ actor MCUChannel: Channel {
                 extras["observed_mode"] = await self.axReadback?.readAutomationMode(track)?.rawValue ?? NSNull()
                 return AutomationRefusal.result(stop, fields: extras)
             }
-            ControlSelection.probe?.mark()
             await self.pressButton(.select, strip: strip)
             extras["selection_write_attempted"] = true
             var observedSelectedTrack: Int?

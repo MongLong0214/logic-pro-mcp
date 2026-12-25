@@ -156,3 +156,46 @@ private func restore(
     #expect(Set(arrange.writes) == ["a", "b"])
     #expect(arrange.regions.map(\.selected) == [true, true, false])
 }
+
+private func repairLoan(_ model: ModelArrange, change: () -> Void) -> Bool {
+    guard let before = model.read() else { return false }
+    change()
+    return AccessibilityChannel.repairBorrowedRegions(
+        before: before, read: model.read, same: { $0 == $1 },
+        selected: { id in model.regions.first { $0.id == id }?.selected },
+        toggle: { id, _, _ in _ = model.select(id) }, settle: {})
+}
+
+@Test func loanRepairsOnlyDifferentBitsAcrossTracks() {
+    let model = ModelArrange([("a", region("A"), true), ("b", region("B", track: 3), true),
+                              ("c", region("C"), false)])
+    let restored = repairLoan(model) {
+        model.regions[1].selected = false
+        model.regions[2].selected = true
+    }
+    #expect(restored)
+    #expect(model.writes.sorted() == ["b", "c"])
+    #expect(model.regions.map(\.selected) == [true, true, false])
+}
+
+@Test func loanWithNoSelectedRegionNeedsNoSecondRead() {
+    let model = ModelArrange([("a", region("A"), false)])
+    let restored = repairLoan(model) { model.readable = false }
+    #expect(restored && model.writes.isEmpty)
+}
+
+@Test(arguments: ["gone", "renamed", "replaced", "unreadable", "incomplete"])
+func loanValidatesEveryIdentityBeforeAnyToggle(change: String) {
+    let model = ModelArrange([("a", region("A"), true), ("b", region("B", track: 3), true)])
+    let restored = repairLoan(model) {
+        model.setAll(selected: false)
+        switch change {
+        case "gone": model.regions.removeLast()
+        case "renamed": model.regions[1].info = region("C", track: 3)
+        case "replaced": model.regions[1].id = "other"
+        case "incomplete": model.scopeComplete = false
+        default: model.readable = false
+        }
+    }
+    #expect(!restored && model.writes.isEmpty)
+}

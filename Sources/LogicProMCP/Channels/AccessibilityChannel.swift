@@ -2350,6 +2350,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 func select(_ row: Int) async -> ChannelResult {
                     await router.route(operation: "track.select", params: ["index": String(row)])
                 }
+                if original != index { ControlSelection.regions?.capture(runtime.logicRuntime) }
                 let selected = await select(index)
                 let temporary = prior.headers.indices.map { $0 == index }
                 guard channelResultIsVerified(selected), prior.current(runtime: runtime.logicRuntime) == temporary

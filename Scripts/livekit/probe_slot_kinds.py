@@ -223,8 +223,11 @@ def setup(it):
         count = len(it.read_tracks())
         call("tracks.create_" + kind)
         require(len(it.read_tracks()) == count + 1, "missing new track")
+    # A new instrument track takes the name of its patch, which the fixture may have already.
+    for n in range(len(it.read_tracks())):
+        call("tracks.rename", index=n, name=f"Probe track {n+1}")
     names = it.read_tracks()
-    require(len(names) >= 4 and all(names) and len(set(names)) == len(names), "need unique track names")
+    require(len(names) >= 4 and all(names) and len(set(names)) == len(names), f"need unique track names: {names}")
     for n, track in enumerate((0, 0, 1)):
         params = dict(track=track, via="send", name=f"Probe return {n+1}")
         op = "mixer.ensure_aux_bus_verified"

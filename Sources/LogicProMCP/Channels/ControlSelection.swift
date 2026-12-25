@@ -36,6 +36,7 @@ enum ControlSelection {
         private let lock = NSLock()
         private var original: Snapshot?
         private var temporary: Int?
+        let regions = RegionLoan()
 
         private func stillOwned(_ start: Snapshot) -> Bool {
             guard let temporary, let now = start.live() else { return false }
@@ -63,7 +64,7 @@ enum ControlSelection {
                     guard step.tracks.count > 1, step.tracks == step.mixer?.selected else { return true }
                     original = step
                 }
-                guard step.isolate() else { return false }
+                guard step.isolate(regions: regions) else { return false }
                 temporary = step.index
                 return true
             }
@@ -130,7 +131,10 @@ enum ControlSelection {
         private var sent = false
         fileprivate let source: Snapshot
         init(_ source: Snapshot) { self.source = source }
-        func mark() { lock.withLock { sent = true } }
+        func mark() {
+            ControlSelection.regions?.capture(source.runtime)
+            lock.withLock { sent = true }
+        }
         var attempted: Bool { lock.withLock { sent } }
         func landed(_ target: Int) -> Bool {
             guard source.index == target else { return false }
@@ -323,7 +327,7 @@ enum ControlSelection {
             }
         }
 
-        func isolate(association: AXPluginTrackBinding.Binding? = nil) -> Bool {
+        func isolate(association: AXPluginTrackBinding.Binding? = nil, regions: RegionLoan? = ControlSelection.regions) -> Bool {
             guard field != .master, let mixer, let rail, mixer.strips.indices.contains(index) else { return false }
             let track = association?.trackIndex ?? index
             guard rail.headers.indices.contains(track) else { return false }
@@ -339,8 +343,11 @@ enum ControlSelection {
                     mixer: mixer.owner, census: mixer.strips, runtime: runtime) == nil else { return false }
             }
             let alreadyAlone = tracks == [track] && mixer.selected == [index]
-            guard alreadyAlone || AXHelpers.isAttributeSettable(mixer.owner, kAXSelectedChildrenAttribute, runtime: runtime.ax) == true,
-                  let before = live(), before.rail == tracks, before.mixer == mixer.selected,
+            if !alreadyAlone {
+                guard AXHelpers.isAttributeSettable(mixer.owner, kAXSelectedChildrenAttribute, runtime: runtime.ax) == true else { return false }
+                regions?.capture(runtime)
+            }
+            guard let before = live(), before.rail == tracks, before.mixer == mixer.selected,
                   !AXHelpers.controlLookupStopped else { return false }
             if alreadyAlone { return true }
             return set([index], expectingRail: [track])
@@ -489,11 +496,41 @@ enum ControlSelection {
             rows.indices.allSatisfy { $0 == index || AXValueExtractors.extractSelectedState(rows[$0], runtime: runtime.ax) == false }
     }
 
+    private static func withRegions(
+        _ field: Field, operation: String?, runtime: AXLogicProElements.Runtime,
+        isolation: isolated (any Actor)?, _ body: () async -> ChannelResult
+    ) async -> ChannelResult {
+        guard regions == nil else { return await body() }
+        let sweep = field == .arm ? armSweep : nil
+        let loan = sweep?.regions ?? RegionLoan()
+        let watches = operation.map(AccessibilityChannel.ObservedRegions.watches) == true
+        let initial = watches && AccessibilityChannel.textEditorFocusedRefusal(runtime: runtime) == nil
+            ? loan.observe(runtime) : nil
+        let result = await $regions.withValue(loan, operation: body)
+        guard sweep == nil else { return result }
+        let extras = loan.finish()
+        if !extras.isEmpty { return AccessibilityChannel.mergingInventoryExtras(extras, into: result) }
+        guard let initial, result.isSuccess, AccessibilityChannel.textEditorFocusedRefusal(runtime: runtime) == nil,
+              let after = AccessibilityChannel.ObservedRegions(runtime: runtime) else { return result }
+        return result.with(message: initial.reportingChange(to: after, in: result.message))
+    }
+
     static func protect(
         _ field: Field, params: [String: String], runtime: AXLogicProElements.Runtime,
         binding: AXMixerStripBinding.Binding? = nil, reading: (@Sendable (Int) -> String?)? = nil, surface: Bool = false,
         operation: String? = nil,
         isolation: isolated (any Actor)? = #isolation, write: () async -> ChannelResult
+    ) async -> ChannelResult {
+        await withRegions(field, operation: operation, runtime: runtime, isolation: isolation) {
+            await protectedWrite(field, params: params, runtime: runtime, binding: binding, reading: reading,
+                                 surface: surface, operation: operation, isolation: isolation, write: write)
+        }
+    }
+
+    private static func protectedWrite(
+        _ field: Field, params: [String: String], runtime: AXLogicProElements.Runtime,
+        binding: AXMixerStripBinding.Binding?, reading: (@Sendable (Int) -> String?)?, surface: Bool,
+        operation: String?, isolation: isolated (any Actor)?, write: () async -> ChannelResult
     ) async -> ChannelResult {
         let held = binding ?? AXMixerStripBinding.current
         let ordinal = (params["track"] ?? params["track_index"] ?? params["index"]).flatMap(Int.init)
@@ -685,6 +722,7 @@ enum ControlSelection {
             return source.refusal("Focus or modifiers changed during the peer check. Nothing was written.")
         }
         if let selectGroup {
+            regions?.capture(runtime)
             guard source.sameRows(checkSelection: true),
                   channelResultIsVerified(await selectGroup.route(operation: "track.select", params: ["index": String(index)])),
                   let rail, rail.current(runtime: runtime) == rail.headers.indices.map({ $0 == index }) else {
@@ -768,7 +806,7 @@ enum ControlSelection {
         guard runtime.modifiersDown().isEmpty, !AXHelpers.controlLookupStopped,
               AccessibilityChannel.textEditorFocusedRefusal(runtime: runtime) == nil,
               await OperationTraceWriteBoundaryArm.commitIfArmed(),
-              start.isolate(association: binding), alone(binding.strip, mixer.owner),
+              start.isolate(association: binding, regions: whole.regions), alone(binding.strip, mixer.owner),
               drawing.held(in: whole, runtime: runtime.ax) else { return refuse() }
         let result = await write(alone)
         guard !peers.isEmpty, var facts = decodedJSONObject(result.message), facts["write_attempted"] as? Bool == true else {

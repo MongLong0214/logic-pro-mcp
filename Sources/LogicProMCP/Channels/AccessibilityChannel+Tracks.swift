@@ -3071,7 +3071,10 @@ extension AccessibilityChannel {
                 environment: environment,
                 includePress: includePress,
                 captureSelection: { originalSelection = $0 },
-                onSelectionWrite: { selectionWritten = true },
+                onSelectionWrite: {
+                    ControlSelection.regions?.capture(runtime)
+                    selectionWritten = true
+                },
                 onKeyPosting: { lastKeyPosting = $0 }
             )
         }

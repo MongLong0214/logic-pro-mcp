@@ -324,6 +324,7 @@ extension AccessibilityChannel {
 
     static func selectOnly(_ strip: AXUIElement, in whole: WholeMixer, timing: MixerPopupTiming, runtime: AXHelpers.Runtime) async -> Bool {
         if isSelectedOnly(strip, in: whole.mixer, runtime: runtime) { return true }
+        whole.borrowingSelection()
         _ = AXHelpers.setAttribute(whole.mixer, kAXSelectedChildrenAttribute as String, [strip] as CFArray, runtime: runtime)
         return await poll(timing.popup, every: timing.poll) { isSelectedOnly(strip, in: whole.mixer, runtime: runtime) ? true : nil } == true
     }

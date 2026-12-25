@@ -17,7 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 - `audit` and `cleanup_plan` no longer count empty Mackie channels as extra tracks (#2005).
 - A mute in `saga_execute` now works like a mute sent on its own. If you do cancel a group of changes, the assistant checks the current step and tries to undo changes it verified (#2002).
 - Sort by the names shown in track headers with `sort_verified` and `criterion: "track_name"`. Supply the expected order using current track references. If Track Name leaves the list unchanged, Logic’s Instrument Name sort can put the displayed names in order. Check the result and refresh references after a move (#448, #969).
-- With several tracks selected, you can change the level, pan, mute, solo, automation mode, sends, output or plug-ins of just the track you named, even after Undo. Creating or removing a return and making a track stack also use only the tracks you named. The assistant puts your track selection back. Renaming also affects only the named track (#2008).
+- With several tracks selected, you can change the level, pan, mute, solo, automation mode, sends, output or plug-ins of just the track you named, even after Undo. Creating or removing a return and making a track stack also use only the tracks you named. The assistant puts your track and region selection back. Renaming also affects only the named track (#2008).
 - If you keep a modifier key held down, the assistant stops the change before Logic can apply it to every track. Release the key and try again (#2008).
 - After you undo a region edit, you can select its track even if the Inspector already shows it (#2008).
 - If a command times out with a menu open, it won’t choose a menu item later.
