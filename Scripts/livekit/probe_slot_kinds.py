@@ -306,7 +306,7 @@ def components(it, toggle=None, expected=None):
         if toggle is not None:
             require(state == expected and it.get(items[toggle], "AXEnabled") == 1
                     and menus(view) == [root] and menus(owner) == [sub], "component state changed")
-            owned(it)
+            # No ownership question here: Logic answers no Apple event while a menu is open. area() asked it above.
             it.ax.perform(items[toggle], "AXPress")
             time.sleep(.35)
         return state

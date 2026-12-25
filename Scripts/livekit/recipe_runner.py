@@ -945,20 +945,34 @@ RunLoop.main.run()
     def strips(self):
         return [self.strip(e) for e in self.ax.children(self.mixer_area()) if self.get(e, "AXRole") == "AXLayoutItem"]
 
+    def slot_kinds(self, strip):
+        """The slot kind of every child. Italian, Portuguese and Traditional Chinese Logic publishes no help:
+        there by names and places, the rule that English help confirmed slot for slot (probe_slot_kinds.py)."""
+        children = self.ax.children(strip)
+        tips = [self.get(k, "AXHelp") or "" for k in children]
+        if any(tips):
+            keys = {"outputSlotHelpKeyword": "output", "inputSlotHelpKeyword": "input",
+                    "sendSlotHelpKeyword": "send", "sendLevelKnobHelpKeyword": "sendLevel"}
+            return [next((kind for key, kind in keys.items() if self.L.matches(tip, key)), "other") for tip in tips]
+        import probe_slot_kinds
+        return probe_slot_kinds.positional([dict(
+            Role=self.get(k, "AXRole"), Description=self.get(k, "AXDescription") or "",
+            children=[dict(Role=self.get(c, "AXRole")) for c in self.ax.children(k)]) for k in children]) or ["other"] * len(children)
+
     def strip(self, element):
         m, out = self.L.matches, dict(name=None, output=None, input=None, inserts=[], sends=[], levels=[], pan=None, sliders=0)
-        for k in self.ax.children(element):
-            role, text, tip = self.get(k, "AXRole"), self.get(k, "AXDescription") or "", self.get(k, "AXHelp") or ""
+        for k, kind in zip(self.ax.children(element), self.slot_kinds(element)):
+            role, text = self.get(k, "AXRole"), self.get(k, "AXDescription") or ""
             if role == "AXTextField" and m(text, "mixerStripNameField"):
                 out["name"] = self.get(k, "AXValue")
-            elif role == "AXSlider" and m(tip, "sendLevelKnobHelpKeyword"):
+            elif role == "AXSlider" and kind == "sendLevel":
                 out["levels"].append(self.get(k, "AXValueDescription"))
             elif role == "AXSlider":
                 out["sliders"] += 1
                 out["volume" if out["sliders"] == 1 else "pan"] = self.get(k, "AXValueDescription")
-            elif role == "AXButton" and m(tip, "outputSlotHelpKeyword"):
+            elif role == "AXButton" and kind == "output":
                 out["output"] = self.route(text)
-            elif role == "AXButton" and m(tip, "inputSlotHelpKeyword"):
+            elif role == "AXButton" and kind == "input":
                 out["input"] = self.route(text)
             elif role == "AXGroup" and any(m(self.get(b, "AXDescription"), "automationModeContext") for b in self.ax.children(k)):
                 words = [w.strip() for w in re.split("[,\uff0c\u3001]", text)]
@@ -1081,9 +1095,9 @@ RunLoop.main.run()
         area = self.mixer_area()
         strip, = [e for e in self.ax.children(area) if self.get(e, "AXRole") == "AXLayoutItem"
                   and self.strip(e)["name"] == self.names["track0"]]
-        key = "sendSlotHelpKeyword" if send else "inputSlotHelpKeyword"
-        buttons = [k for k in self.ax.children(strip) if self.get(k, "AXRole") == "AXButton"
-                   and self.L.matches(self.get(k, "AXHelp") or "", key)]
+        wanted = "send" if send else "input"
+        buttons = [k for k, kind in zip(self.ax.children(strip), self.slot_kinds(strip))
+                   if self.get(k, "AXRole") == "AXButton" and kind == wanted]
         bus = {"kind": "bus", "number": 5}
         if send:
             # Build the return with the first empty send, independently of

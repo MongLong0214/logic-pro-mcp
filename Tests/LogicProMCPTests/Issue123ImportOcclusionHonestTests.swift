@@ -204,3 +204,18 @@ func unknownRegionNeedsTheNewImportLane(_ index: Int) async throws {
     }
     #expect(obj["new_midi_region_count"] as? Int == 0)
 }
+
+@Test("import starts System Events when it is not running and asks again; a refusal is final", arguments: [
+    ([PermissionChecker.CheckState.granted], true, 0), ([.notGranted], false, 0),
+    ([.notVerifiable, .notVerifiable, .granted], true, 1), ([.notVerifiable, .notGranted], false, 1),
+    ([.notVerifiable], false, 1),
+])
+func importStartsTheHelperItNeeds(_ row: (answers: [PermissionChecker.CheckState], ready: Bool, launches: Int)) {
+    var answers = row.answers, launches = 0, asked = 0
+    let ready = AccessibilityChannel.systemEventsReadyForImport(
+        state: { asked += 1; return answers.count > 1 ? answers.removeFirst() : answers[0] },
+        launch: { launches += 1 }, pause: {})
+    if row.ready { #expect(ready) } else { #expect(!ready) }
+    #expect(launches == row.launches)
+    #expect(asked <= 11)
+}

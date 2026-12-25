@@ -4,6 +4,27 @@ import Foundation
 
 /// MIDI file import surface (midi.import_file): AX menu navigation and imported-region readback.
 extension AccessibilityChannel {
+    /// The import drives System Events a moment later. That helper quits by itself after a while, and macOS
+    /// answers nothing about the permission of an app that is not running. Read as a refusal, it told a user
+    /// with the permission that it was missing (2026-12-25). The permission check itself stays passive
+    /// (r-ea3e6a382310); this command starts the helper it needs and asks again. A real refusal is final at once.
+    static func systemEventsReadyForImport(
+        state: () -> PermissionChecker.CheckState = { PermissionChecker.checkSystemEventsAutomationState() },
+        launch: () -> Void = {
+            _ = BoundedProcessRunner.run(executable: "/usr/bin/open", arguments: ["-g", "-j", "-b", "com.apple.systemevents"], timeout: 5)
+        },
+        pause: () -> Void = { usleep(200_000) }
+    ) -> Bool {
+        var now = state()
+        guard now == .notVerifiable else { return now.isGranted }
+        launch()
+        for _ in 0..<10 where now == .notVerifiable {
+            pause()
+            now = state()
+        }
+        return now.isGranted
+    }
+
     // MARK: - MIDI file import
 
     /// Pure classifier: given the track-header names observed AFTER an import and
@@ -168,7 +189,7 @@ extension AccessibilityChannel {
     /// hint, because such lanes route to a General MIDI device and may bounce
     /// silent — a count delta alone must never be claimed audible-verified.
     static func defaultImportMIDIFile(
-        systemEventsAuthorized: @Sendable () -> Bool = { PermissionChecker.checkSystemEventsAutomation() },
+        systemEventsAuthorized: @Sendable () -> Bool = { systemEventsReadyForImport() },
         path: String,
         runtime: AXLogicProElements.Runtime = .production,
         executeScript: @escaping @Sendable (String) async -> ChannelResult = {
