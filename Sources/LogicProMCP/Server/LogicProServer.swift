@@ -118,14 +118,12 @@ final class StartupReadiness: @unchecked Sendable {
 
     /// Shutdown has begun. A bring-up still in progress stops at its next step.
     func close() {
-        lock.lock()
-        closed = true
-        lock.unlock()
-        resolve(.failed("the server is shutting down"))
+        resolve(.failed("the server is shutting down"), closing: true)
     }
 
-    private func resolve(_ outcome: State) {
+    private func resolve(_ outcome: State, closing: Bool = false) {
         lock.lock()
+        if closing { closed = true }
         guard state == .pending else { lock.unlock(); return }
         state = outcome
         let pending = waiters
@@ -228,6 +226,7 @@ struct ServerRuntimePlan: @unchecked Sendable {
     /// Ports, then channels, then the poller. A failure is reported to tool calls through
     /// `readiness` instead of ending the process, so a client still gets an answer that says why.
     func bringUp() async {
+        guard !readiness.isClosed else { return }
         do {
             try await startPorts()
         } catch {
@@ -238,6 +237,7 @@ struct ServerRuntimePlan: @unchecked Sendable {
         }
         if readiness.isClosed { await stopPorts(); return }
         await registerChannels()
+        if readiness.isClosed { await stopPorts(); return }
 
         let startReport = await startChannels()
         if startReport.hasDegraded {
@@ -262,9 +262,8 @@ struct ServerRuntimePlan: @unchecked Sendable {
         readiness.markReady()
     }
 
-    /// Shutdown gives a bring-up still in progress a short, bounded grace to finish, then closes
-    /// readiness so bring-up undoes its own last step, and stops what is up now. Stops are
-    /// idempotent. A hung bring-up therefore delays the exit by at most `shutdownGrace`.
+    /// Only when serve returns. This bounds the readiness wait, not the actor stops below.
+    /// Production stdio parks in serve and DisconnectShutdown bounds stop() independently.
     static let shutdownGrace: Double = 2
 
     private func shutDown(_ bringUp: Task<Void, Never>) async {
@@ -2254,11 +2253,12 @@ actor LogicProServer {
         }
     }
 
-    private func runtimePlan() -> ServerRuntimePlan {
+    func runtimePlan() -> ServerRuntimePlan {
         let server = self.server
         let router = self.router
         let poller = self.poller
         let portManager = self.portManager
+        let readiness = startupReadiness
         let channels = registeredChannels()
         let snapshot = ServerCatalog.snapshot(channelIDs: channels.map(\.id))
 
@@ -2268,7 +2268,7 @@ actor LogicProServer {
                     try await startPorts()
                 } else {
                     do {
-                        try await portManager.start()
+                        try await portManager.start(readiness: readiness)
                     } catch {
                         Log.warn("MIDI port manager unavailable — continuing degraded: \(error)", subsystem: "server")
                     }
@@ -2287,13 +2287,13 @@ actor LogicProServer {
                 if let startChannels = self.runtimeOverrides?.startChannels {
                     return await startChannels()
                 }
-                return await router.startAll()
+                return await router.startAll(readiness: readiness)
             },
             startPoller: {
                 if let startPoller = self.runtimeOverrides?.startPoller {
                     await startPoller()
                 } else {
-                    await poller.start()
+                    await poller.start(readiness: readiness)
                 }
             },
             registerHandlers: {

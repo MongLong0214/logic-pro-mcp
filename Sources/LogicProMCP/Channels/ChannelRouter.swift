@@ -120,7 +120,9 @@ actor ChannelRouter {
         }
     }
 
-    func startAll(deferMCU: Bool = true, deferMIDIGroup: Bool = true) async -> StartReport {
+    func startAll(deferMCU: Bool = true, deferMIDIGroup: Bool = true,
+                  readiness: StartupReadiness? = nil) async -> StartReport {
+        guard readiness?.isClosed != true else { return .init(started: [], failures: [:], degraded: [:]) }
         stopping = false
         if !deferMIDIGroup { midiGroupDeferred = false }
         var started: [ChannelID] = []
@@ -128,6 +130,7 @@ actor ChannelRouter {
         var degraded: [ChannelID: String] = [:]
 
         for id in channelStartOrder {
+            if stopping || readiness?.isClosed == true { break }
             guard let channel = channels[id] else { continue }
             if deferMIDIGroup, Self.deferredMIDIGroup.contains(id) {
                 midiGroupDeferred = true

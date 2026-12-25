@@ -161,6 +161,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Working alongside Logic
 
+- If your client quits while the server is still starting, the server no longer opens MIDI ports or channels after it began to shut down.
 - Clicks are blocked if another window covers the target. Notification banners block only the area they cover. Keystrokes stop when Logic loses focus (#2001).
 - Commands close their own menus and panels. If an unfamiliar window needs attention, the reply identifies it and leaves it open.
 - Commands recognise menu titles with nonbreaking spaces, including German titles.

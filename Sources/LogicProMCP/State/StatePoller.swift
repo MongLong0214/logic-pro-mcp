@@ -251,11 +251,12 @@ actor StatePoller {
 
     /// Start the background polling loop. A `stop()` under way owns the old loop until that loop
     /// has ended (#1565, review of #1672), so a new loop never runs alongside the old one.
-    func start() async {
+    func start(readiness: StartupReadiness? = nil) async {
         while let old = pollingTask, old.isCancelled {
             await old.value
             if pollingTask == old { pollingTask = nil }
         }
+        guard readiness?.isClosed != true else { return }
         stopped = false
         guard pollingTask == nil else {
             Log.warn("StatePoller already running", subsystem: "poller")

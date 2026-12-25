@@ -5,6 +5,7 @@ import Foundation
 
 protocol ServerStarting: Sendable {
     func start() async throws
+    func closeStartup()
     func stop() async
     /// The mutating operation still under way, if any. Read by the client-disconnect shutdown.
     func inFlightMutation() -> String?
@@ -13,11 +14,14 @@ protocol ServerStarting: Sendable {
 extension ServerStarting {
     /// Default no-op so existing test mocks that only implement `start()` keep
     /// working. Production `LogicProServer` overrides with the real teardown.
+    func closeStartup() {}
     func stop() async {}
     func inFlightMutation() -> String? { nil }
 }
 
-extension LogicProServer: ServerStarting {}
+extension LogicProServer: ServerStarting {
+    nonisolated func closeStartup() { startupReadiness.close() }
+}
 
 enum MainEntrypoint {
     private struct LifecycleTerminalReceipt: Encodable {
@@ -784,6 +788,7 @@ enum MainEntrypoint {
             inFlightMutation: { [server] in server.inFlightMutation() },
             pendingReplies: { ClientDisconnect.responses.pending },
             flushFailed: { ClientDisconnect.responses.flushFailed },
+            closeStartup: { server.closeStartup() },
             stop: { [server] in await server.stop() },
             exitProcess: { exit($0) },
             enterQuietLogging: { Log.output = { BestEffortStderr.write($0) } },

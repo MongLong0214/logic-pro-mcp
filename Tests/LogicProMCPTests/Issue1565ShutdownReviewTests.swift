@@ -257,6 +257,163 @@ struct Issue1565ShutdownReviewTests {
         }
     }
 
+    @Test("SIGHUP at the initialize reply exits cleanly or reports the stop watchdog", .enabled(if: hasBinary))
+    func earlySIGHUP() throws {
+        let process = Process()
+        let stdin = Pipe(), stdout = Pipe(), stderr = Self.serverStderr("early-hup")
+        process.executableURL = Self.executable
+        process.standardInput = stdin
+        process.standardOutput = stdout
+        process.standardError = stderr.handle
+        process.environment = ProcessInfo.processInfo.environment.merging(["LOG_LEVEL": "info"]) { _, new in new }
+        defer {
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            try? stdin.fileHandleForWriting.close()
+            try? stderr.handle.close()
+            try? FileManager.default.removeItem(atPath: stderr.path)
+        }
+        try process.run()
+        try stdin.fileHandleForWriting.write(contentsOf: Self.initialize)
+        let reply = Self.read(stdout.fileHandleForReading.fileDescriptor) { $0.contains(10) }
+        try #require(Self.hasResult(reply) && reply.contains(10))
+        try #require(kill(process.processIdentifier, SIGHUP) == 0)
+        let polls = Int((DisconnectShutdown.drainSeconds + DisconnectShutdown.stopSeconds) * 50)
+        let exited = Self.exited(process, polls: polls)
+        let log = try String(contentsOfFile: stderr.path, encoding: .utf8)
+        try #require(exited, "shutdown timed out: \(log)")
+        process.waitUntilExit()
+        #expect(process.terminationReason == .exit, "\(log)")
+        #expect(log.contains("Client disconnected (SIGHUP)"), "\(log)")
+        switch process.terminationStatus {
+        case 0: #expect(log.contains("Disconnect shutdown: clean, exit 0"), "\(log)")
+        case 1: #expect(log.contains("Disconnect shutdown: stop watchdog, exit 1"), "\(log)")
+        default: Issue.record("unexpected exit \(process.terminationStatus): \(log)")
+        }
+    }
+
+    private struct ToolReply: Encodable {
+        let jsonrpc = "2.0"
+        let id = 7
+        let result: CallTool.Result
+    }
+
+    @Test("only a client that is gone ends the bring-up; one that closed stdin still gets its answer",
+          arguments: [("stdin_eof", false), ("SIGHUP", true), ("SIGTERM", true), ("stdout_closed", true), ("parent_exited", true)])
+    func startupClosesOnlyForAClientThatIsGone(_ row: (reason: String, closes: Bool)) async throws {
+        let startup = StartupReadiness(), exited = StartupReadiness()
+        let shutdown = DisconnectShutdown(
+            inFlightMutation: { nil }, closeStartup: { startup.close() }, stop: {},
+            exitProcess: { _ in exited.markReady() }, log: { _ in })
+        let cleanup = shutdown.trigger(reason: row.reason)
+        if row.closes { #expect(startup.isClosed, "\(row.reason)") } else { #expect(!startup.isClosed, "\(row.reason)") }
+        await cleanup?.value
+        try #require(await exited.wait(timeout: 10) == .ready)
+    }
+
+    enum Pause: CaseIterable, Sendable { case beforePorts, creatingClient, registering, afterChannels }
+
+    @Test("disconnect during startup drains the refusal and only a blocked port stop exits 1",
+          arguments: Pause.allCases)
+    func disconnectDuringStartup(_ pause: Pause) async throws {
+        let reached = StartupReadiness(), resume = StartupReadiness(), stopped = StartupReadiness()
+        let releaseClient = DispatchSemaphore(value: 0)
+        defer { releaseClient.signal(); resume.markReady() }
+        let events = Events(), exits = Exits(), disposed = StartupReadiness()
+        // Hold the actual port actor's serial executor, not a reentrant async sleep.
+        let ports = MIDIPortManager(runtime: .init(
+            createClient: { _, client in
+                if pause == .creatingClient {
+                    reached.markReady()
+                    if releaseClient.wait(timeout: .now() + 10) == .timedOut { return -1 }
+                }
+                client = 42
+                return 0
+            },
+            createSource: { _, _, _ in -1 }, createDestination: { _, _, _, _ in -1 },
+            disposeEndpoint: { _ in -1 }, disposeClient: { _ in disposed.markReady(); return 0 },
+            endpointRuntime: .production
+        ))
+        @Sendable func pauseAt(_ point: Pause) async {
+            guard pause == point else { return }
+            reached.markReady()
+            _ = await resume.wait(timeout: 10)
+        }
+        let overrides = LogicProServerRuntimeOverrides(
+            startPorts: { await events.add("ports"); try await ports.start() },
+            registerChannels: { await pauseAt(.registering) },
+            startChannels: {
+                await events.add("channels")
+                await pauseAt(.afterChannels)
+                return .init(started: [.osc], failures: [:], degraded: [:])
+            },
+            startPoller: { await events.add("poller") },
+            stopPoller: { await events.add("stopPoller") },
+            stopChannels: { await events.add("stopChannels") },
+            stopPorts: { await events.add("stopPorts"); await ports.stop() }
+        )
+        let server = LogicProServer(runtimeOverrides: overrides, pollerRuntime: .fastTest)
+        let plan = await server.runtimePlan()
+        let startup = Task {
+            await pauseAt(.beforePorts)
+            await plan.bringUp()
+        }
+        try #require(await reached.wait(timeout: 3) == .ready)
+        let ledger = ResponseLedger(), output = Pipe()
+        let transport = SerializedStdioTransport(output: output.fileHandleForWriting.fileDescriptor,
+                                                 responseLedger: ledger)
+        ledger.accepted(Data(#"{"jsonrpc":"2.0","method":"tools/call","id":7}"#.utf8))
+        let reply = Task {
+            let result = await LogicProServer.startupNotReadyResult(
+                tool: "logic_transport", readiness: plan.readiness, timeout: 5)
+            let refusal = try #require(result)
+            let isError = try #require(refusal.isError)
+            #expect(isError)
+            try await transport.send(JSONEncoder().encode(ToolReply(result: refusal)))
+        }
+        let exited = StartupReadiness()
+        let shutdown = DisconnectShutdown(
+            drainSeconds: 0.5, stopSeconds: 0.25,
+            inFlightMutation: { server.inFlightMutation() }, pendingReplies: { ledger.pending },
+            flushFailed: { ledger.flushFailed }, closeStartup: { server.closeStartup() },
+            stop: { await server.stop(); stopped.markReady() },
+            exitProcess: { status in
+                #expect(ledger.pending == 0)
+                exits.add(status)
+                exited.markReady()
+            },
+            log: { _ in }
+        )
+        let cleanup = try #require(shutdown.trigger(reason: "SIGHUP"))
+        shutdown.trigger(reason: "SIGTERM")
+        // The limits above decide when it ends; this only keeps a slow runner from failing the wait itself.
+        try #require(await exited.wait(timeout: 10) == .ready)
+        let expected: [Int32] = pause == .creatingClient ? [1] : [0]
+        #expect(exits.snapshot == expected)
+        try await reply.value
+        let frame = Self.read(output.fileHandleForReading.fileDescriptor, polls: 2) { $0.contains(10) }
+        #expect(ResponseLedger.replyIDs(in: frame) == ["n:7"])
+        #expect(String(decoding: frame, as: UTF8.self).contains("server is shutting down"))
+        let beforeRelease = await events.list
+        #expect(Array(beforeRelease.suffix(3)) == ["stopPoller", "stopChannels", "stopPorts"])
+        #expect(stopped.current == (pause == .creatingClient ? .pending : .ready))
+        if pause == .creatingClient { #expect(disposed.current == .pending) }
+        releaseClient.signal()
+        resume.markReady()
+        await startup.value
+        try #require(await stopped.wait(timeout: 2) == .ready)
+        await cleanup.value // Include the normal exit attempt after the watchdog won.
+        let history = await events.list
+        let starts = history.filter { !$0.hasPrefix("stop") }
+        let expectedStarts = pause == .beforePorts ? [] : (pause == .afterChannels ? ["ports", "channels"] : ["ports"])
+        #expect(starts == expectedStarts)
+        #expect(Array(history.prefix(expectedStarts.count)) == expectedStarts)
+        if pause == .afterChannels {
+            #expect(Array(history.suffix(2)) == ["stopChannels", "stopPorts"])
+        }
+        #expect(disposed.current == (pause == .beforePorts ? .pending : .ready))
+        #expect(exits.snapshot == expected)
+    }
+
     // MARK: STDIO-001
 
     enum Cause: String, CaseIterable, Sendable { case stdinEOF, sighup, stdoutClosed, parentDied }

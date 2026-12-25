@@ -125,8 +125,8 @@ actor MIDIPortManager: VirtualPortManaging {
     }
 
     /// Start the MIDI client.
-    func start() throws {
-        guard !isRunning else { return }
+    func start(readiness: StartupReadiness? = nil) throws {
+        guard readiness?.isClosed != true, !isRunning else { return }
         let status = runtime.createClient("LogicProMCP", &client)
         guard status == noErr else {
             throw MIDIPortError.clientCreationFailed(status)
