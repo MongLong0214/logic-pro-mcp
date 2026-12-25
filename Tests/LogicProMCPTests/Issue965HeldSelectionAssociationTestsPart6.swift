@@ -922,6 +922,90 @@ extension Issue965HeldSelectionAssociationTests {
         }
     }
 
+    @Test("All view probes only unique candidates and fences physical references across both reads",
+          arguments: ["restored", "duplicate", "wrong_header", "scroll_refused", "moved"])
+    func allViewThirtyStrips(profile: String) async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true, extraMixerStrips: 26)
+        defer { f.removeBundle() }
+        let order = [0, 1, 13, 6]
+        configureTracksViewMixerOrder(f) { strip in
+            if profile == "wrong_header", strip == 13 { return 3 }
+            return order.firstIndex(of: strip)
+        }
+        let land = f.mixerSelection
+        f.mixerSelection = { candidate in
+            f.builder.setAttribute(f.scroll, kAXValueAttribute as String, NSNumber(value: 0.2))
+            if profile == "scroll_refused" {
+                f.builder.setAttributeSettable(f.scroll, kAXValueAttribute as String, false)
+            }
+            return land?(candidate) ?? false
+        }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let held = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            let tracks = f.headers.indices.map { i -> TrackState in
+                var row = TrackState(id: i, name: "Track \(i)", type: .audio, isSelected: i == 0, isStackHeader: false)
+                row.physicalBinding = .init(window: f.window, header: f.headers[i], document: held.document,
+                    runtime: f.logic(), observedStackHeader: false, observedHeaders: f.headers)
+                return row
+            }
+            let strips = f.strips.indices.map { i -> ChannelStripState in
+                var row = ChannelStripState(trackIndex: i)
+                row.name = order.firstIndex(of: i).map { tracks[$0].name } ?? "Bus \(i)"
+                if profile == "duplicate" && i == 2 { row.name = tracks[2].name }
+                row.physicalBinding = .init(window: f.window, mixer: f.mixer, strip: f.strips[i], document: held.document)
+                return row
+            }
+            let before = SessionPopulationObservation.FreshPopulation(
+                project: .init(name: "Selection fixture", filePath: f.bundle.path),
+                tracks: tracks, strips: strips, fileTrackCount: 4, beganAt: Date(), endedAt: Date(),
+                stable: true, mixerPresentation: .init(mode: "all"))
+            let pairs = await held.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                allHeldHeaders: true, challengePopulation: before)
+            let written = f.mixerSelectionWrites.map { write in f.strips.firstIndex { CFEqual($0, write) } ?? -1 }
+            #expect(selectedHeaders(f) == [true, false, false, false])
+            #expect(mixerSelectedChildIndex(f) == 0)
+            #expect(focusedStripIndex(f) == 0)
+            if profile == "scroll_refused" || profile == "wrong_header" {
+                #expect(pairs.isEmpty)
+                #expect(held.effects.reason != nil)
+                #expect(held.permitsIndependentStripReadback())
+                #expect(held.effects.restoration == (profile == "scroll_refused" ? "not_restored" : "restored"))
+            } else {
+                #expect(written == (profile == "duplicate" ? [1, 6, 0] : [1, 13, 6, 0]))
+                #expect(pairs.count == (profile == "duplicate" ? 3 : 4))
+                for pair in pairs {
+                    let index = try #require(f.headers.firstIndex { CFEqual($0, pair.track.header) })
+                    #expect(CFEqual(pair.strip.strip, f.strips[order[index]]))
+                }
+                #expect(held.effects.restoration == "restored")
+                #expect(f.scrollWrites == [0.8])
+            }
+            var after = before
+            after.uiEffects = held.effects
+            after.selectionAssociations = pairs
+            if profile == "moved" {
+                // Leave all values unchanged, exchange only physical owners.
+                after.strips?[2].physicalBinding = strips[3].physicalBinding
+                after.strips?[3].physicalBinding = strips[2].physicalBinding
+                #expect(held.restoredIdentityDifference(before, after) == "strip_owner[2]")
+            }
+            after.stable = held.restoredIdentityDifference(before, after) == nil
+            #expect(after.stable == (profile != "moved"))
+            let cache = StateCache()
+            let boundary = await cache.captureBoundary(watching: SessionPopulationObservation.watchedSections)
+            let accepted = try #require(await cache.acceptFreshPopulation(after, ifCurrent: boundary, stoppingWhen: { false }))
+            let capture = await SessionPopulationObservation.capture(cache: cache, targetRegistry: TargetRegistry(),
+                fileReader: .unavailable, accepted: accepted)
+            let refs = strips.indices.compactMap { capture.mixerReference(at: $0)?.rawValue }
+            #expect(Set(refs).count == (profile == "moved" ? 0 : 30))
+        }
+    }
+
     func mixerSelectedChildIndex(_ f: Fixture) -> Int? {
         guard let selected = f.builder.attributeValue(f.mixer, kAXSelectedChildrenAttribute as String) as? [AXUIElement],
               selected.count == 1 else { return nil }
