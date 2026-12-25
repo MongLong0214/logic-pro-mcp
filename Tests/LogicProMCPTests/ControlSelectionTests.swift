@@ -896,7 +896,8 @@ extension ControlSelectionTests {
         #expect(f.selectedRegions == (ignored ? [] : selected))
         // After the peer disarm, returning to 2 auto-selects its region.
         // The final return leaves that bit set, so only 3 needs a toggle.
-        #expect(f.regionWrites == (disarmPeer ? 1 : max(1, selected.count)))
+        // With none selected before, Select 3 selects its region and the way back drops it again (LB-186).
+        #expect(f.regionWrites == (disarmPeer ? 1 : selected.count))
         #expect(body["region_selection_before_unreadable"] == nil)
         if selected.isEmpty {
             #expect(body["region_selection_restored"] == nil)
