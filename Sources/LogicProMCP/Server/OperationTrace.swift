@@ -53,6 +53,7 @@ final class OperationTraceWriteBoundaryArm: @unchecked Sendable {
         if let route, route.operation == menuRoute {
             // An ID alone proves nothing: a replacement can use the AX ID.
             guardedChoice = route.channel is AccessibilityChannel
+            if guardedChoice { OperationTraceContext.traceMenuProbe("route") }
             // Library and inventory dispatch without an arm. OSC inventory can
             // select a track and switch pages before any AX fallback.
             if current == nil {
@@ -110,6 +111,15 @@ final class OperationTraceWriteBoundaryArm: @unchecked Sendable {
 /// nested scope with a fresh box carrying the parent's trace ID so child
 /// traces correlate instead of clobbering the parent registration.
 final class OperationTraceContext: @unchecked Sendable {
+    // The opt-in live probe serializes requests and tails a private stderr file.
+    // Observe admission and cancellation under the same lock, without a test pause.
+    private static let menuProbeEnabled = ProcessInfo.processInfo.environment["LOGIC_MCP_MENU_PROBE"] == "1"
+    static func traceMenuProbe(_ event: String) {
+        guard menuProbeEnabled else { return }
+        let line = "menu-probe \(DispatchTime.now().uptimeNanoseconds) \(event)\n"
+        FileHandle.standardError.write(Data(line.utf8))
+    }
+
     @TaskLocal static var current: OperationTraceContext?
 
     private let lock = NSLock()

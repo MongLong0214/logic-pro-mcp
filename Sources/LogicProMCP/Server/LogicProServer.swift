@@ -1757,6 +1757,7 @@ actor LogicProServer {
                 guard ownsGate() else { return .staleSnapshot }
                 if menu && committing {
                     menuChoiceStarted = true
+                    OperationTraceContext.traceMenuProbe("choice")
                     effect.writeAttempted = true
                     effect.lastStage = "menu_choice"
                 }
@@ -1768,7 +1769,10 @@ actor LogicProServer {
             lock.withLock {
                 guard !resumed, effect.writeAttempted || admissionDeadline.map({ now() < $0 }) != false else { return }
                 if automation { effect.automationCancelled = true }
-                if menu { effect.menuCancelled = true }
+                if menu && !effect.menuCancelled {
+                    effect.menuCancelled = true
+                    OperationTraceContext.traceMenuProbe("cancel")
+                }
             }
         }
 
