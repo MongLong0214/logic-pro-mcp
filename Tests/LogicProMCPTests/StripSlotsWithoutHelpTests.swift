@@ -199,7 +199,8 @@ struct StripSlotsWithoutHelpTests {
             return child
         }
         let runtime = b.makeAXRuntime()
-        #expect(AX.StripSlots(children, runtime: runtime)?.positions?.contains(.output) == true)
+        let kinds = try #require(AX.StripSlots(children, runtime: runtime)?.positions)
+        #expect(kinds.contains(.output))
         try AX.StripSlots.$readingScalarHelp.withValue(false) {
             for exhaustive in [false, true] {
                 let slots = try #require(AX.StripSlots(children, runtime: runtime, requireAllHelp: exhaustive))
