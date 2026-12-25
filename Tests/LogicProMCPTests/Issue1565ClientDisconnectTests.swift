@@ -6,7 +6,8 @@ import Testing
 /// #1565: a stdio server whose client is gone must exit, not live on polling Logic.
 ///
 /// The binary tests spawn the built debug server (the way an MCP client does), send `initialize`,
-/// then take the client away in one of three ways and require an exit with status 0 within 2s.
+/// wait until its bring-up is over, then take the client away in one of three ways and require an exit with
+/// status 0 within 2s. A client that leaves during the bring-up is Issue1565ShutdownReviewTests' case.
 /// Every wait is bounded and every spawned process is killed on the way out. The bound is a count of
 /// 20 ms polls, not a clock reading (#804): load only makes such a wait longer, never shorter.
 @Suite("#1565 server exits when its client disconnects", .serialized)
@@ -58,17 +59,33 @@ struct Issue1565ClientDisconnectTests {
         return !process.isRunning
     }
 
+    /// Creating the MIDI client cannot be stopped half way and takes seconds on a slow Mac (CI 2026-12-25).
+    private static func waitUntilUp(_ log: String) throws {
+        func text() -> String { (try? String(contentsOfFile: log, encoding: .utf8)) ?? "" }
+        for _ in 0..<1500 where !text().contains("StatePoller started") { usleep(20_000) }
+        let up = text()
+        try #require(up.contains("StatePoller started"), "the bring-up never ended: \(up)")
+    }
+
     private static func launchServer() throws -> (Process, Pipe, Pipe) {
         let process = Process()
         process.executableURL = executable
-        let stdin = Pipe(), stdout = Pipe()
+        let stdin = Pipe(), stdout = Pipe(), stderr = Issue1565ShutdownReviewTests.serverStderr("disconnect")
+        defer { try? stderr.handle.close(); try? FileManager.default.removeItem(atPath: stderr.path) }
         process.standardInput = stdin
         process.standardOutput = stdout
-        process.standardError = FileHandle.nullDevice
+        process.standardError = stderr.handle
+        process.environment = ProcessInfo.processInfo.environment.merging(["LOG_LEVEL": "info"]) { _, new in new }
         try process.run()
         stdin.fileHandleForWriting.write(initialize)
         let reply = readUntilResult(stdout.fileHandleForReading.fileDescriptor)
-        #expect(reply.contains(#""result""#), "the server never answered initialize")
+        do {
+            try #require(reply.contains(#""result""#), "the server never answered initialize")
+            try waitUntilUp(stderr.path)
+        } catch {
+            kill(process.processIdentifier, SIGKILL)
+            throw error
+        }
         return (process, stdin, stdout)
     }
 
@@ -114,7 +131,10 @@ struct Issue1565ClientDisconnectTests {
         let parent = Process()
         parent.executableURL = URL(fileURLWithPath: "/bin/sh")
         // `<&0` on purpose: a non-interactive shell otherwise gives a background job /dev/null as stdin.
-        parent.arguments = ["-c", #""$0" <&0 2>/dev/null & echo "pid=$!"; wait"#, Self.executable.path]
+        let stderr = Issue1565ShutdownReviewTests.serverStderr("orphan")
+        defer { try? stderr.handle.close(); try? FileManager.default.removeItem(atPath: stderr.path) }
+        parent.arguments = ["-c", #""$0" <&0 2>"$1" & echo "pid=$!"; wait"#, Self.executable.path, stderr.path]
+        parent.environment = ProcessInfo.processInfo.environment.merging(["LOG_LEVEL": "info"]) { _, new in new }
         let stdin = Pipe(), stdout = Pipe()
         parent.standardInput = stdin
         parent.standardOutput = stdout
@@ -130,6 +150,7 @@ struct Issue1565ClientDisconnectTests {
         let serverPID = try #require(pid_t(pidLine.dropFirst(4)))
         defer { if kill(serverPID, 0) == 0 { kill(serverPID, SIGKILL) } }
         #expect(text.contains(#""result""#), "the server never answered initialize")
+        try Self.waitUntilUp(stderr.path)
 
         kill(parent.processIdentifier, SIGKILL)
         parent.waitUntilExit()

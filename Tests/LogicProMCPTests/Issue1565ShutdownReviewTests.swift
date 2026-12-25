@@ -238,30 +238,11 @@ struct Issue1565ShutdownReviewTests {
 
     // MARK: STDIO-006
 
-    /// SIGTERM right after initialize, while the startup poll is under way: teardown completes and
-    /// the exit is 0, not the watchdog's 1. Bound: 250 polls of 20 ms, above the 1 s drain plus the
-    /// 3 s cleanup grace only if cleanup really hangs.
-    @Test("SIGTERM right after initialize finishes teardown and exits 0", .enabled(if: hasBinary))
-    func sigtermAfterInitializeExitsCleanly() throws {
-        let (process, stdin, _) = try Self.launch()
-        defer {
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            try? stdin.fileHandleForWriting.close()
-        }
-        kill(process.processIdentifier, SIGTERM)
-        #expect(Self.exited(process, polls: 250))
-        if !process.isRunning {
-            process.waitUntilExit()
-            #expect(process.terminationReason == .exit)
-            #expect(process.terminationStatus == 0)
-        }
-    }
-
-    @Test("SIGHUP at the initialize reply exits cleanly or reports the stop watchdog", .enabled(if: hasBinary))
-    func earlySIGHUP() throws {
+    /// A spawned server's end and everything it logged. `ready` waits until the bring-up is over before the signal.
+    private static func exitOfASpawnedServer(_ signal: Int32, ready: Bool) throws -> (status: Int32, log: String) {
         let process = Process()
-        let stdin = Pipe(), stdout = Pipe(), stderr = Self.serverStderr("early-hup")
-        process.executableURL = Self.executable
+        let stdin = Pipe(), stdout = Pipe(), stderr = serverStderr("signal-\(signal)")
+        process.executableURL = executable
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = stderr.handle
@@ -272,23 +253,71 @@ struct Issue1565ShutdownReviewTests {
             try? stderr.handle.close()
             try? FileManager.default.removeItem(atPath: stderr.path)
         }
+        func log() throws -> String { try String(contentsOfFile: stderr.path, encoding: .utf8) }
         try process.run()
-        try stdin.fileHandleForWriting.write(contentsOf: Self.initialize)
-        let reply = Self.read(stdout.fileHandleForReading.fileDescriptor) { $0.contains(10) }
-        try #require(Self.hasResult(reply) && reply.contains(10))
-        try #require(kill(process.processIdentifier, SIGHUP) == 0)
-        let polls = Int((DisconnectShutdown.drainSeconds + DisconnectShutdown.stopSeconds) * 50)
-        let exited = Self.exited(process, polls: polls)
-        let log = try String(contentsOfFile: stderr.path, encoding: .utf8)
-        try #require(exited, "shutdown timed out: \(log)")
-        process.waitUntilExit()
-        #expect(process.terminationReason == .exit, "\(log)")
-        #expect(log.contains("Client disconnected (SIGHUP)"), "\(log)")
-        switch process.terminationStatus {
-        case 0: #expect(log.contains("Disconnect shutdown: clean, exit 0"), "\(log)")
-        case 1: #expect(log.contains("Disconnect shutdown: stop watchdog, exit 1"), "\(log)")
-        default: Issue.record("unexpected exit \(process.terminationStatus): \(log)")
+        try stdin.fileHandleForWriting.write(contentsOf: initialize)
+        let reply = read(stdout.fileHandleForReading.fileDescriptor) { $0.contains(10) }
+        try #require(hasResult(reply) && reply.contains(10))
+        if ready {
+            for _ in 0..<1500 where try !log().contains("StatePoller started") { usleep(20_000) }
+            let up = try log()
+            try #require(up.contains("StatePoller started"), "the bring-up never ended: \(up)")
         }
+        try #require(kill(process.processIdentifier, signal) == 0)
+        let polls = Int((DisconnectShutdown.drainSeconds + DisconnectShutdown.stopSeconds) * 50) + 50
+        let ended = exited(process, polls: polls)
+        let written = try log()
+        try #require(ended, "shutdown timed out: \(written)")
+        process.waitUntilExit()
+        try #require(process.terminationReason == .exit, "\(written)")
+        #expect(written.contains("Client disconnected (\(signal == SIGHUP ? "SIGHUP" : "SIGTERM"))"), "\(written)")
+        return (process.terminationStatus, written)
+    }
+
+    /// Status 1 is right in one case only: the server's own log shows that it was still creating the MIDI client, which
+    /// cannot be stopped half way, when the stop limit ran out (CEO 2026-12-25). A teardown that hangs after the client
+    /// was created or refused, any other cause and a missing log are failures.
+    static func earlyExitIsRight(_ status: Int32, log: String) -> Bool {
+        switch status {
+        case 0:
+            return log.contains("Disconnect shutdown: clean, exit 0")
+        case 1:
+            return log.contains("Disconnect shutdown: stop watchdog, exit 1")
+                && log.contains("MIDIPortManager: creating the MIDI client")
+                && !log.contains("MIDIPortManager started") && !log.contains("MIDI port manager unavailable")
+        default:
+            return false
+        }
+    }
+
+    @Test("status 1 counts only with proof of an unfinished MIDI client", arguments: [
+        (0, "Disconnect shutdown: clean, exit 0", true), (0, "", false),
+        (1, "MIDIPortManager: creating the MIDI client\nDisconnect shutdown: stop watchdog, exit 1", true),
+        (1, "MIDIPortManager: creating the MIDI client\nMIDIPortManager started (client: 1)\nDisconnect shutdown: stop watchdog, exit 1", false),
+        (1, "MIDIPortManager: creating the MIDI client\nMIDI port manager unavailable\nDisconnect shutdown: stop watchdog, exit 1", false),
+        (1, "MIDIPortManager: creating the MIDI client\nDisconnect shutdown: drain watchdog, exit 1", false),
+        (1, "MIDIPortManager: creating the MIDI client\nDisconnect shutdown: reply failure, exit 1", false),
+        (1, "Disconnect shutdown: stop watchdog, exit 1", false), (1, "", false), (2, "Disconnect shutdown: clean, exit 0", false),
+    ])
+    func earlyExitNeedsProof(_ row: (status: Int, log: String, right: Bool)) {
+        let right = Self.earlyExitIsRight(Int32(row.status), log: row.log)
+        if row.right { #expect(right, "\(row)") } else { #expect(!right, "\(row)") }
+    }
+
+    /// The bring-up is over: nothing excuses another status than 0.
+    @Test("a signal once the server is up finishes teardown and exits 0", .enabled(if: hasBinary), arguments: [SIGTERM, SIGHUP])
+    func signalAfterStartupExitsCleanly(_ signal: Int32) throws {
+        let end = try Self.exitOfASpawnedServer(signal, ready: true)
+        #expect(end.status == 0, "\(end.log)")
+        #expect(end.log.contains("Disconnect shutdown: clean, exit 0"), "\(end.log)")
+    }
+
+    @Test("a signal at the initialize reply exits 0, or 1 with proof that the MIDI client was still being created",
+          .enabled(if: hasBinary), arguments: [SIGTERM, SIGHUP])
+    func signalDuringStartup(_ signal: Int32) throws {
+        let end = try Self.exitOfASpawnedServer(signal, ready: false)
+        let right = Self.earlyExitIsRight(end.status, log: end.log)
+        #expect(right, "status \(end.status): \(end.log)")
     }
 
     private struct ToolReply: Encodable {

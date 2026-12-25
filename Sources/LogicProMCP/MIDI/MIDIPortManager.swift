@@ -127,6 +127,9 @@ actor MIDIPortManager: VirtualPortManaging {
     /// Start the MIDI client.
     func start(readiness: StartupReadiness? = nil) throws {
         guard readiness?.isClosed != true, !isRunning else { return }
+        // Core MIDI can take seconds here and cannot be stopped half way. A shutdown that runs out of time
+        // meanwhile exits 1; this line and the one below tell that apart from a teardown that hangs.
+        Log.info("MIDIPortManager: creating the MIDI client", subsystem: "midi")
         let status = runtime.createClient("LogicProMCP", &client)
         guard status == noErr else {
             throw MIDIPortError.clientCreationFailed(status)
