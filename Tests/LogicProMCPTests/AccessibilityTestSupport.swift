@@ -61,6 +61,15 @@ final class FakeAXRuntimeBuilder: @unchecked Sendable {
     /// Every action, also those a test's own handler took.
     private(set) var allActionCalls: [(elementID: Int, action: String)] = []
 
+    func routingMenuLeaf(_ id: Int, _ title: String) -> AXUIElement {
+        let leaf = element(id)
+        setRole(leaf, kAXMenuItemRole as String)
+        setAttribute(leaf, kAXTitleAttribute as String, title)
+        setAttribute(leaf, kAXEnabledAttribute as String, true)
+        setChildren(leaf, [])
+        return leaf
+    }
+
     func element(_ id: Int) -> AXUIElement {
         if let element = elements[id] {
             return element

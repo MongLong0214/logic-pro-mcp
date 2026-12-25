@@ -1726,7 +1726,7 @@ extension Issue965HeldSelectionAssociationTests {
             for leaf in [one, two] { b.setActionNames(leaf, [kAXPressAction as String]) }
             for node in [echo, one, outputEcho, outputLeaf] { b.setAttribute(node, "AXMenuItemMarkChar", "✓") }
             b.setAttribute(two, "AXMenuItemMarkChar", "")
-            b.setChildren(submenu, [one, two]); b.setChildren(parent, [submenu]); b.setChildren(root, [echo, parent])
+            b.setChildren(submenu, [one, two]); b.setChildren(parent, [submenu]); b.setChildren(root, [echo, b.routingMenuLeaf(1_973_991, "No Input"), parent])
             b.setChildren(outputMenu, [outputLeaf]); b.setChildren(outputParent, [outputMenu]); b.setChildren(outputRoot, [outputEcho, outputParent])
             if matchingOutput {
                 b.setRole(physicalOutput, kAXMenuItemRole as String)
@@ -2248,7 +2248,7 @@ extension Issue965HeldSelectionAssociationTests {
         b.setActionNames(busTwo, [kAXPressAction as String])
         b.setAttribute(inputEcho, "AXMenuItemMarkChar", "✓"); b.setAttribute(busOne, "AXMenuItemMarkChar", "✓")
         for node in [outputEcho, outputLeaf] { b.setAttribute(node, "AXMenuItemMarkChar", "✓") }
-        b.setChildren(busMenu, [busOne, busTwo]); b.setChildren(busParent, [busMenu]); b.setChildren(inputRoot, [inputEcho, busParent])
+        b.setChildren(busMenu, [busOne, busTwo]); b.setChildren(busParent, [busMenu]); b.setChildren(inputRoot, [inputEcho, b.routingMenuLeaf(1_973_991, "No Input"), busParent])
         b.setChildren(outputMenu, [outputLeaf]); b.setChildren(outputParent, [outputMenu]); b.setChildren(outputRoot, [outputEcho, outputParent])
         f.routingAction = { element, action in
             let source = f.routingReplacement ?? f.strips[1]

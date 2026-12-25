@@ -59,6 +59,13 @@ enum AXLocalePolicy {
         case template
     }
 
+    /// Logic's strings hold a no-break space where its menus draw a plain one ("Datei …"). They look the
+    /// same and name the same item, so no comparison tells them apart: with `.exactStrict` doing so, German
+    /// Export was found, refused at the press, and no MIDI export worked.
+    static func plain(_ string: String) -> String {
+        string.contains("\u{A0}") ? string.replacingOccurrences(of: "\u{A0}", with: " ") : string
+    }
+
     struct LabelSet: Sendable, Equatable {
         let canonical: String
         let variants: [String]
@@ -130,17 +137,13 @@ enum AXLocalePolicy {
             // migrated policy behavior.
             if mode == .exactStrict {
                 guard !text.isEmpty else { return false }
-                return labels.contains { text.caseInsensitiveCompare($0) == .orderedSame }
+                return labels.contains { AXLocalePolicy.plain(text).caseInsensitiveCompare(AXLocalePolicy.plain($0)) == .orderedSame }
             }
 
-            // Logic's strings hold a no-break space where its German menus read a plain one ("Datei …").
-            func plain(_ string: String) -> String {
-                string.contains("\u{A0}") ? string.replacingOccurrences(of: "\u{A0}", with: " ") : string
-            }
-            let candidate = plain(text).trimmingCharacters(in: .whitespacesAndNewlines)
+            let candidate = AXLocalePolicy.plain(text).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !candidate.isEmpty else { return false }
 
-            return labels.lazy.map(plain).contains { label in
+            return labels.lazy.map(AXLocalePolicy.plain).contains { label in
                 switch mode {
                 case .exact:
                     candidate.caseInsensitiveCompare(label) == .orderedSame
@@ -2989,6 +2992,76 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Create%20Tracks%20for%20Selected%20Channel%20Strips#value"
     )
 
+    static let mixerGroupPopup = LabelSet(
+        canonical: "group",
+        variants: ["그룹", "グループ", "Gruppe", "grupo", "groupe", "gruppo", "组", "群組"],
+        rationale: "Identifies the group by whole description in the measured Mixer child order when the strip publishes no Quick Help.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/group#value"
+    )
+
+    static let mixerSendButton = LabelSet(
+        canonical: "send button",
+        variants: ["보내기 버튼", "センドボタン", "Taste „Send“", "botón Enviar", "bouton envoyer", "pulsante invia", "botão send", "发送按钮", "傳送按鈕"],
+        rationale: "Identifies the send button by whole description in the measured Mixer child order when the strip publishes no Quick Help.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/send%20button#value"
+    )
+
+    static let mixerMIDISlot = LabelSet(
+        canonical: "MIDI plug-in",
+        variants: ["MIDI 플러그인", "MIDIプラグイン", "MIDI-Plug-in", "Módulo MIDI", "Module MIDI", "Plugin MIDI", "Plug-in de MIDI", "MIDI 插件", "MIDI 外掛模組"],
+        rationale: "Identifies the MIDI plug-in by whole description in the measured Mixer child order when the strip publishes no Quick Help.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/MIDI%20plug-in#value"
+    )
+
+    static let mixerInsertBar = LabelSet(
+        canonical: "insert bar",
+        variants: ["마디 삽입", "挿入バー", "Takt einfügen", "insertar compás", "insérer une barre", "barra di inserimento", "inserir barra", "插入栏", "插入小節"],
+        rationale: "Identifies the insert bar by whole description in the measured Mixer child order when the strip publishes no Quick Help.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAGUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/insert%20bar#value"
+    )
+
+    static let mixerMasteringAssistant = LabelSet(
+        canonical: "mastering assistant",
+        variants: ["Mastering-Assistent", "mastering assistant", "assistant de mastérisation", "assistente di masterizzazione", "母帶後製輔助程式"],
+        rationale: "Identifies the mastering assistant by whole description in the measured Mixer child order when the strip publishes no Quick Help.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/mastering%20assistant#value"
+    )
+
+    static let mixerSendKnob = LabelSet(
+        canonical: "send knob",
+        variants: ["센드 노브", "センドノブ", "Drehregler „Send“", "potenciómetro Send", "potentiomètre envoyer", "manopola invia", "botão send", "发送旋钮", "傳送旋鈕"],
+        rationale: "Identifies the send knob by whole description in the measured Mixer child order when the strip publishes no Quick Help.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/send%20knob#value"
+    )
+
+    static let mixerLibraryIndicator = LabelSet(
+        canonical: "library indicator",
+        variants: ["라이브러리 표시기", "ライブラリインジケータ", "Anzeige für Bibliothek", "indicador de biblioteca", "indicateur de bibliothèque", "indicatore libreria", "资源库指示器", "資料庫指示器"],
+        rationale: "Identifies the library indicator by whole description in the measured Mixer child order when the strip publishes no Quick Help.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/library%20indicator#value"
+    )
+
+    static let mixerBounceButton = LabelSet(
+        canonical: "bounce",
+        variants: ["바운스", "バウンス", "Bouncen", "renderizar", "并轨", "併軌"],
+        rationale: "Identifies the bounce by whole description in the measured Mixer child order when the strip publishes no Quick Help.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/bounce#value"
+    )
+
+    static let mixerAssignKnob = LabelSet(
+        canonical: "midi assign knob",
+        variants: ["MIDI 할당 노브", "MIDI割り当てノブ", "Taste „MIDI zuweisen“", "potenciómetro de asignación midi", "potentiomètre d’assignation midi", "manopola assegnazione midi", "botão atribuir midi", "midi 分配旋钮", "midi 指定旋鈕"],
+        rationale: "Identifies the midi assign knob by whole description in the measured Mixer child order when the strip publishes no Quick Help.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/midi%20assign%20knob#value"
+    )
+
+    static let mixerComponentsMenu = LabelSet(
+        canonical: "Channel Strip Components",
+        variants: ["채널 스트립 구성요소", "チャンネルストリップのコンポーネント", "Channel-Strip-Komponenten", "Componentes de canal", "Composants de tranche de console", "Componenti della channel strip", "Componentes do Canal", "通道条组件", "聲道控制排組件"],
+        rationale: "Identifies the component submenu in the Mixer’s own View menu for the strip visibility probe.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Channel%20Strip%20Components#value"
+    )
+
     static let mixerChannelModeControl = LabelSet(
         canonical: "channel mode",
         variants: ["채널 모드", "チャンネルモード", "Kanalmodus", "modo de canal", "mode canal",
@@ -3138,17 +3211,21 @@ enum AXLocalePolicy {
     )
     static let sliderVolumeHint = LabelSet(
         canonical: "volume",
-        variants: ["fader", "볼륨", "ボリューム", "Volumen", "音量"],
+        variants: ["fader", "볼륨", "ボリューム", "Volumen", "音量", "volume fader", "볼륨 페이더", "ボリュームフェーダー", "Lautstärkeregler", "fader de volumen", "curseur de volume", "cursore volume", "fader de volume", "音量推子"],
         rationale: "Classifies a slider as a volume fader; read-only. Japanese added 2026-09-07 by aligning the en-US and ja-JP navigation-free censuses of 2026-09-05 (#795): 1005 of 1031 rows align as matching blocks, and this label's element was read at the track area's volume slider."
             + " Extended on 2026-09-26 to every locale Logic ships by reading the row Apple keys this control keyed `Volume#acc` in Apple's own namespace; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. `fader` stays as the tolerance it was. Checked offline by Scripts/check-labelsets-are-derived.py.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Volume%23acc#value"
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Volume%23acc#value",
+        // The Mixer names its fader by a row of its own. German has no word in common with the one above:
+        // no strip had a volume fader there (de-DE, 2026-12-25).
+        alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/volume%20fader#value"]
     )
     static let sliderPanHint = LabelSet(
         canonical: "pan",
-        variants: ["panning", "패닝", "밸런스", "パン", "声像", "相位", "聲像"],
+        variants: ["panning", "패닝", "밸런스", "パン", "声像", "相位", "聲像", "Balance", "panorámica"],
         rationale: "Classifies a slider as a pan control; read-only. Japanese added 2026-09-07 by aligning the en-US and ja-JP navigation-free censuses of 2026-09-05 (#795): 1005 of 1031 rows align as matching blocks, and this label's element was read at the inspector strip's pan slider."
             + " Extended on 2026-09-26 to every locale Logic ships by reading the row Apple keys this control keyed `Pan#par` in Apple's own namespace; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. `패닝` and `밸런스` stay as the readings they were. Checked offline by Scripts/check-labelsets-are-derived.py.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Pan%23par#value"
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Pan%23par#value",
+        alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/pan#value"]
     )
 
     /// The insert slot's BYPASS toggle -- the child `AXCheckBox` of an occupied slot's `AXGroup`.
@@ -4648,6 +4725,8 @@ enum AXLocalePolicy {
         transportKeywordFalseFriends,
         mixerInspectorContext,
         mixerNamedElement,
+        mixerBounceButton, mixerAssignKnob, mixerComponentsMenu,
+        mixerGroupPopup, mixerSendButton, mixerMIDISlot, mixerInsertBar, mixerMasteringAssistant, mixerSendKnob, mixerLibraryIndicator,
         controlBarMixerToggle, mixerCreateAuxiliaryChannelStrip, mixerAppendTracksForSelectedStrips, mixerChannelModeControl, mixerGainReductionMeterControl, mixerPeakLevelMeter, sideChainPopupHelp,
         mixerPresentationSingle, mixerPresentationTracks, mixerPresentationAll, mixerScrollToMenuItem, mixerScrollToOutputsMenuItem,
         mixerTypeFilterAudio, mixerTypeFilterInstrument, mixerSoftwareInstrument, mixerStripTypeNumberLabel, mixerTypeFilterAux, mixerTypeFilterBus,

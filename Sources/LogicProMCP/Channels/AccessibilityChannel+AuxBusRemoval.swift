@@ -142,7 +142,7 @@ extension AccessibilityChannel {
                 return refuse(.elementNotFound, "The slot of the connection opened no menu. Nothing was removed.")
             }
             let choice: OutputMenuChoice = receipt.via == .send ? sendRemovalMenuChoice(in: popup.menu, runtime: ax)
-                : receipt.outputBefore.map { outputMenuChoice(for: $0, in: popup.menu, runtime: ax) } ?? .notOffered(offered: [])
+                : receipt.outputBefore.map { outputMenuChoice(for: $0, in: popup.menu, runtime: ax, requiring: .output) } ?? .notOffered(offered: [])
             guard auxConnectionChecks(receipt.via, bus: receipt.bus, menu: popup.menu, runtime: ax) == receipt.sourceChecks else {
                 extras["menu_closed"] = await popup.close(timing: timing, runtime: ax)
                 return changed(["destination_or_mode_checks"], at: source)

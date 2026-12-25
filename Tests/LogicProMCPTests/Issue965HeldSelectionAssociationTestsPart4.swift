@@ -329,6 +329,14 @@ extension Issue965HeldSelectionAssociationTests {
                     b.setChildren(menu, [destination]); b.setChildren(busMenu, [stereo])
                 }
             }
+            // Model the complete root even when the test concerns only a routing leaf.
+            let noSend = b.routingMenuLeaf(1_965_3990, "No Send")
+            var markers: [AXUIElement] = removing || freshEmpty != nil ? [] : [noSend]
+            if modeCommand == nil && !inspectTypedMode && creationSaga == nil {
+                markers.append(b.routingMenuLeaf(1_965_3991, "Pre Fader"))
+                markers.append(b.routingMenuLeaf(1_965_3992, emptyModeMenu ? "Post Pan" : "Post Fader"))
+            }
+            b.setChildren(root, b.makeAXRuntime().children(root) + markers)
             if auxCreation {
                 // Nothing reads Bus 1: Logic creates the receiving Aux itself, and every peer says what it is.
                 b.setAttribute(b.element(1_965_2680), kAXDescriptionAttribute as String, "Input 1")
@@ -438,6 +446,9 @@ extension Issue965HeldSelectionAssociationTests {
                         b.setAttribute(stereo, "AXMenuItemMarkChar", "✓")
                         b.setAttribute(mode, kAXEnabledAttribute as String, true)
                         b.setAttribute(mode, "AXMenuItemMarkChar", "✓")
+                        if creationSaga == nil {
+                            b.setChildren(root, b.makeAXRuntime().children(root) + [noSend])
+                        }
                         if creationSaga != nil {
                             // A real occupied menu retains its checked routing echo
                             // and a separate unselected No Send action.

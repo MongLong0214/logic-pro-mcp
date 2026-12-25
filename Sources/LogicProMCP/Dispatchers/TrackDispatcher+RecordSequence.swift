@@ -848,11 +848,24 @@ extension TrackDispatcher {
 
         guard let sourceRegion = await pollRegionReadback(
             readRegions: readRegions, settleReadback: settleReadback,
-            match: { preferredRecordSequenceRegion(from: $0.filter { $0.trackIndex == gmLane }) }
+            match: { regions in
+                let lane = regions.filter { $0.trackIndex == gmLane }
+                if let midi = preferredRecordSequenceRegion(from: lane) { return midi }
+                // An external MIDI strip may have no type signal. Require the
+                // exact single region witnessed by this import on its owned append.
+                guard lane.count == 1, let only = lane.first, only.kind == "unknown",
+                      let imported = importDetail["imported_regions"] as? [[String: Any]], imported.count == 1,
+                      imported[0]["kind"] as? String == "unknown",
+                      imported[0]["track_index"] as? Int == gmLane,
+                      imported[0]["name"] as? String == only.name,
+                      imported[0]["start_bar"] as? Int == only.startBar,
+                      imported[0]["end_bar"] as? Int == only.endBar else { return nil }
+                return only
+            }
         ) else {
             return failure(
                 "unreadable_readback", stage: "relocation_source",
-                hint: "No MIDI region could be read on the imported track, so nothing was moved."
+                hint: "No MIDI region could be verified on the imported track. A region of unknown kind needs matching import evidence. Nothing was moved."
             )
         }
         guard sourceRegion.startBar == 1, sourceRegion.endBar == expectedEndBar else {
@@ -900,6 +913,7 @@ extension TrackDispatcher {
         payload["success"] = true
         payload["verified"] = true
         payload["verify_source"] = "arrange_regions"
+        if sourceRegion.kind == "unknown" { payload["import_evidence"] = importDetail["import_evidence"] }
         payload["recorded_to_track"] = target.index
         payload["instrument"] = "existing_target_track"
         let (kept, laneName) = await removeEmptiedImportTrack(

@@ -128,6 +128,8 @@ extension AccessibilityChannel {
     static func auxFace(of strip: AXUIElement, runtime: AXLogicProElements.Runtime) -> AuxFace? {
         let ax = runtime.ax
         guard let tree = OwnedAuxLifecycle.Context.footprint(strip, runtime: runtime),
+              let root = tree.first,
+              let classification = AXLogicProElements.StripSlots(root.children, runtime: ax),
               let slots = AXLogicProElements.audioPluginInsertSlots(in: strip, runtime: ax),
               slots.allSatisfy({ $0.isEmpty }) else { return nil }
         let output = AXLogicProElements.outputSlotButton(in: strip, runtime: ax)
@@ -151,8 +153,7 @@ extension AccessibilityChannel {
             // Empty send buttons are Mixer padding. Occupied groups and
             // controls remain protected by the routing and control censuses.
             if role == kAXButtonRole as String, node.children.isEmpty,
-               case .text(let help)? = node.fields[kAXHelpAttribute],
-               AXLocalePolicy.sendSlotHelpKeyword.containsAny(in: help.lowercased()) { continue }
+               classification.kind(node.element, runtime: ax) == .send { continue }
             controls.append(control)
         }
         return AuxFace(routing: routing(of: strip, runtime: ax), controls: controls)
@@ -436,7 +437,8 @@ extension AccessibilityChannel {
             if case .refused(let error, let hint, let more) = busCheck(into: bus, from: source, strips: elements, runtime: ax, creatingAux: true) {
                 return await leave(error, hint + ".", more)
             }
-            guard case .item(let item, let path) = outputMenuChoice(for: .bus(bus), in: popup.menu, runtime: ax),
+            guard case .item(let item, let path) = outputMenuChoice(for: .bus(bus), in: popup.menu, runtime: ax,
+                requiring: via == .send ? .send : .output),
                   AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: ax) as Bool? == true else {
                 return await leave(.elementNotFound, "The menu does not offer bus \(bus) exactly once.")
             }
@@ -477,7 +479,9 @@ extension AccessibilityChannel {
             guard execution.hash == digest, !creating || execution.create, await journal.owns(claim) else {
                 return await leave(.staleSnapshot, "Preview again and approve that exact allocation with confirmed:true and allow_create_aux:true for creation.")
             }
-            let knobsBefore = sendKnobs(of: strip, runtime: ax).map(\.level)
+            guard let knobsBefore = sendKnobs(of: strip, runtime: ax)?.map(\.level) else {
+                return await leave(.staleSnapshot, "The source send controls could not be verified.")
+            }
             let stopped = auxStopped(in: whole.window, excluding: popup, runtime: runtime)
             guard stopped else {
                 return await leave(.unsupportedState, "Stopped transport could not be verified while the slot menu was open.")
@@ -607,12 +611,12 @@ extension AccessibilityChannel {
             var expectedSource = after[landed.source]
             if let level, via == .send {
                 if await journal.owns(claim), current(), drawing.held(in: whole, runtime: ax),
-                   let knob = newSendKnob(in: linked, before: knobsBefore, runtime: ax) {
+                   let knob = newSendKnob(in: linked, before: knobsBefore, runtime: ax),
+                   let peers = sendKnobs(of: linked, runtime: ax)?.filter({ !CFEqual($0.knob, knob) }) {
                     // Keep the same physical knob even when the two levels
                     // coincide. Re-solving a cluster mid-move is ambiguous.
                     let children = AXHelpers.getChildren(linked, runtime: ax)
                     let position = children.firstIndex { CFEqual($0, knob) }
-                    let peers = sendKnobs(of: linked, runtime: ax).filter { !CFEqual($0.knob, knob) }
                     let peerPositions = peers.compactMap { peer in children.firstIndex { CFEqual($0, peer.knob) } }
                     var stop: String?
                     var moves = 0
@@ -635,7 +639,7 @@ extension AccessibilityChannel {
                                             distance: { levelDistance(from: $0.text, to: level) })
                     let held = await journal.owns(claim) && current() && drawing.held(in: whole, runtime: ax)
                     guard case .reached(let reading) = result, held, knobHeld(),
-                          sendKnobs(of: linked, runtime: ax).filter({ !CFEqual($0.knob, knob) }).map(\.level) == knobsBefore,
+                          sendKnobs(of: linked, runtime: ax)?.filter({ !CFEqual($0.knob, knob) }).map(\.level) == knobsBefore,
                           AXValueExtractors.extractSliderValue(knob, runtime: ax) == reading.raw,
                           AXValueExtractors.extractValueDescription(knob, runtime: ax) == reading.text else {
                         extras["not_done"] = ["level_db"]
@@ -802,18 +806,19 @@ extension AccessibilityChannel {
     }
 
     /// The send knobs of a strip in the order it shows them, with their raw levels.
-    private static func sendKnobs(of strip: AXUIElement, runtime: AXHelpers.Runtime) -> [(knob: AXUIElement, level: Double?)] {
-        AXHelpers.getChildren(strip, runtime: runtime).filter {
+    private static func sendKnobs(of strip: AXUIElement, runtime: AXHelpers.Runtime) -> [(knob: AXUIElement, level: Double?)]? {
+        guard case .success(let children) = AXHelpers.childrenResult(strip, runtime: runtime),
+              let slots = AXLogicProElements.StripSlots(children, runtime: runtime) else { return nil }
+        return children.filter {
             AXHelpers.getRole($0, runtime: runtime) == kAXSliderRole as String
-                && (AXHelpers.getAttribute($0, kAXHelpAttribute as String, runtime: runtime) as String?).map {
-                    AXLocalePolicy.sendLevelKnobHelpKeyword.containsAny(in: $0) } == true
+                && slots.kind($0, runtime: runtime) == .sendLevel
         }.map { ($0, AXValueExtractors.extractSliderValue($0, runtime: runtime)) }
     }
 
     /// The knob a new send brought. With several sends Logic shows the knobs apart from the sends, so it is the one
     /// whose removal leaves the levels of before. Nil when two places fit: two silent sends beside each other.
     private static func newSendKnob(in strip: AXUIElement, before: [Double?], runtime: AXHelpers.Runtime) -> AXUIElement? {
-        let now = sendKnobs(of: strip, runtime: runtime)
+        guard let now = sendKnobs(of: strip, runtime: runtime) else { return nil }
         guard !before.contains(where: { $0 == nil }), now.count == before.count + 1 else { return nil }
         let fits = now.indices.filter { index in
             var rest = now.map(\.level)
@@ -837,7 +842,7 @@ extension AccessibilityChannel {
         }
         guard let slot = AXLogicProElements.outputSlotButton(in: strip, runtime: runtime),
               let popup = await MixerPopup.open(slot, in: [whole.mixer], timing: timing, runtime: runtime) else { return false }
-        guard case .item(let item, _) = outputMenuChoice(for: output, in: popup.menu, runtime: runtime),
+        guard case .item(let item, _) = outputMenuChoice(for: output, in: popup.menu, runtime: runtime, requiring: .output),
               let strips = whole.strips(runtime: runtime), strips.indices.contains(index),
               CFEqual(strip, strips[index]), isCurrent(), OperationTraceContext.admitMenuChoice() else {
             _ = await popup.close(timing: timing, runtime: runtime)

@@ -41,6 +41,14 @@ struct MenuTitlesInEveryLanguageTests {
         #expect(AXLocalePolicy.chordEditorRootNote.matches(row.1))
     }
 
+    @Test(arguments: [AXLocalePolicy.MatchMode.exact, .exactStrict])
+    func aNoBreakSpaceNamesTheSameItem(_ mode: AXLocalePolicy.MatchMode) {
+        let export = AXLocalePolicy.allMIDITracksAsMIDIFileMenuItem
+        #expect(export.matches("Alle MIDI-Spuren als MIDI-Datei …", mode: mode))
+        #expect(export.matches("Alle MIDI-Spuren als MIDI-Datei\u{A0}…", mode: mode))
+        #expect(!export.matches("Auswahl als MIDI-Datei …", mode: mode))
+    }
+
     @Test(arguments: ["Marker List", "마커 목록", "マーカーリスト", "Marker-Liste", "Lista de marcadores", "Lista marcadores",
                       "Liste des marqueurs", "Elenco marcatori", "Lista de Marcadores", "标记列表", "標記列表"])
     func markerListWindow(_ title: String) {

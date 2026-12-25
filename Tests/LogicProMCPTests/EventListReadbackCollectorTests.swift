@@ -2434,6 +2434,20 @@ import Testing
         #expect(attempt.rowSelectionRestored)
     }
 
+    @Test func eventMetadataWithoutHelpUsesItsOwnDescription() throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let runtime = Self.materializingRuntime(f, probe: Probe(), attributeValueResultHandler: { element, key in
+            guard let help = b.attributeValue(element, kAXHelpAttribute) as? String,
+                  help == "Region Path" || help == "Number of Items" else { return nil }
+            if key == kAXHelpAttribute { return .failure(.init(raw: AXError.noValue.rawValue)) }
+            if key == kAXDescriptionAttribute { return .success(help as NSString) }
+            return nil
+        })
+        let observation = try EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime).result.get()
+        #expect(observation.rows.count == 2)
+    }
+
     @Test(arguments: ["timeout", "malformed", "unsupported", "unrelated"])
     func competingMetadataRequiresReadableHelp(fault: String) throws {
         let f = try Self.arrangeFixture(hollow: true)

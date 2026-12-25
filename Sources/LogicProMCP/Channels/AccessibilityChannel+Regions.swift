@@ -296,6 +296,45 @@ extension AccessibilityChannel {
         return "unknown"
     }
 
+    static func isRegionHelp(_ help: String) -> Bool {
+        AXLocalePolicy.regionHelpKeyword.containsAny(in: help) || parseRegionBars(from: help).0 > 0
+    }
+
+    /// A region name is editable. In particular an audio bounce can still be named "MIDI".
+    static func observedRegionKind(_ info: RegionInfo) -> String {
+        let help = info.rawHelp ?? ""
+        let kind = classifyRegionKind(name: "", help: help)
+        if kind == "unknown" {
+            let (start, end) = parseRegionBars(from: help)
+            if start > 0, end >= start, start == info.startBar, end == info.endBar { return info.kind }
+        }
+        return kind
+    }
+
+    private static func regionTrackKind(_ index: Int, headers: [AXUIElement], window: AXUIElement,
+                                        runtime: AXLogicProElements.Runtime) -> String {
+        guard headers.indices.contains(index) else { return "unknown" }
+        let strip: AXUIElement
+        switch AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime) {
+        case .found(let mixer):
+            guard let binding = AXPluginTrackBinding.resolve(track: index, mixer: mixer, runtime: runtime),
+                  CFEqual(binding.window, window), CFEqual(binding.header, headers[index]) else { return "unknown" }
+            strip = binding.strip
+        case .notFound:
+            guard AXLogicProElements.selectedTrackIndices(runtime: runtime) == [index],
+                  case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: headers[index], runtime: runtime.ax),
+                  let inspector = AXLogicProElements.inspectorChannelStrip(named: name, in: window,
+                      settleAttempts: 1, runtime: runtime.ax) else { return "unknown" }
+            strip = inspector
+        case .childrenUnread: return "unknown"
+        }
+        switch AXLogicProElements.reading(fromSlotKinds: AXLogicProElements.slotKinds(in: strip, runtime: runtime.ax)) {
+        case .instrumentFamily, .type(.softwareInstrument): return "midi"
+        case .type(.audio): return "audio"
+        default: return "unknown"
+        }
+    }
+
     /// Walk the arrange area's "Track Content" group, collect every
     /// AXLayoutItem region with parsed bar positions and its underlying AX
     /// element handle. Shared across `defaultGetRegions`,
@@ -416,6 +455,7 @@ extension AccessibilityChannel {
             return .failure(RegionEnumerationError("Region inventory interrupted before it could be read"))
         }
         var regions: [(item: AXUIElement, info: RegionInfo)] = []
+        var trackKinds: [Int: String] = [:]
         var nonRegionCount = 0
         var regionItemsOutsideViewport = 0
         var layoutItemsWithUnreadableHelp = 0
@@ -438,7 +478,7 @@ extension AccessibilityChannel {
                 continue
             }
             let help = (try? helpRead.get()) ?? ""
-            let isRegion = AXLocalePolicy.regionHelpKeyword.containsAny(in: help)
+            let isRegion = isRegionHelp(help)
             guard isRegion else { nonRegionCount += 1; continue }
             if !isVisibleArrangeRegion(item, within: window, runtime: runtime.ax) {
                 regionItemsOutsideViewport += 1
@@ -447,7 +487,6 @@ extension AccessibilityChannel {
 
             let name = AXHelpers.getDescription(item, runtime: runtime.ax) ?? ""
             let (startBar, endBar) = parseRegionBars(from: help)
-            let kind = classifyRegionKind(name: name, help: help)
 
             var trackIndex = -1
             if let pos = AXHelpers.getPosition(item, runtime: runtime.ax),
@@ -456,6 +495,17 @@ extension AccessibilityChannel {
                 let regionMidY = pos.y + size.height / 2
                 let best = headerYs.min(by: { abs($0.y - regionMidY) < abs($1.y - regionMidY) })
                 trackIndex = best?.index ?? -1
+            }
+
+            let kind: String
+            if startBar > 0, endBar >= startBar, classifyRegionKind(name: "", help: help) == "unknown" {
+                // Nearest Y alone is weak evidence when a header failed to read.
+                if !railIncomplete, headerYs.count == headers.count, trackKinds[trackIndex] == nil {
+                    trackKinds[trackIndex] = regionTrackKind(trackIndex, headers: headers, window: window, runtime: runtime)
+                }
+                kind = trackKinds[trackIndex] ?? "unknown"
+            } else {
+                kind = classifyRegionKind(name: name, help: help)
             }
 
             regions.append((
@@ -594,7 +644,7 @@ extension AccessibilityChannel {
                 endBar: entry.info.endBar,
                 // The editable display name remains useful for inventory search,
                 // but cannot supply the type of a selected MIDI target.
-                kind: classifyRegionKind(name: "", help: entry.info.rawHelp ?? "")
+                kind: observedRegionKind(entry.info)
             )))
         }
         return selected

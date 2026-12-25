@@ -313,12 +313,14 @@ private final class FakeMixer: @unchecked Sendable {
         if index == 2, send == nil, let (clock, stage) = deadlineAtMenu, stage == "configure" { clock.expire() }
     }
 
+    var swappedMenu = false
     private func slotMenu(send: Bool) -> [(String, [String])] {
         let busses = (1...20).map { bus in
             let reader = strips.first { $0.input == "버스 \(bus)" }
             return "버스 \(bus)" + (reader.map { " → \($0.name)" } ?? "")
         }
-        return (send ? [("센드 없음", [])] : [("출력 없음", [])]) + [("출력", ["Stereo Output"]), ("버스", busses)]
+        let markers = send != swappedMenu ? ["센드 없음", "포스트 패닝", "포스트 페이더", "프리 페이더"] : ["출력 없음"]
+        return markers.map { ($0, [String]()) } + [("출력", ["Stereo Output"]), ("버스", busses)]
     }
     private func route(_ index: Int, send: Int?, to title: String) {
         routingSelections.append(selection)
@@ -1234,6 +1236,20 @@ struct Issue967AuxBusTests {
         let r = try await ensure(f, kept, ["name": "Reverb"])
         #expect(r["state"] as? String == "B")
         #expect(r["not_done"] as? [String] == ["name", "not_read_back"])
+    }
+
+    @Test(arguments: ["output", "send"])
+    func wrongSlotMenuClosesWithoutAChoice(_ via: String) async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        let args = ["track": Value.string("0"), "via": Value.string(via)]
+        let preview = try await request(f, journal, args)
+        try #require(preview["outcome"] as? String == "preview")
+        f.swappedMenu = true
+        let denied = try await request(f, journal, approve(preview, args))
+        let attempted = try #require(denied["write_attempted"] as? Bool), closed = try #require(denied["menu_closed"] as? Bool)
+        #expect(!attempted)
+        #expect(closed)
+        #expect(f.routingSelections.isEmpty)
     }
 
     @Test func slotMenuCannotSupplyTransportChromeOrConcealPlayback() async throws {

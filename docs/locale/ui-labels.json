@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 176, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 156, "unmeasured": 1, "retired": 1, "not_measured_on_current": 168},
-  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 159, "unmeasured": 1, "retired": 1, "not_measured_on_current": 167},
-  "ja-JP": {"current": 168, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 173, "unmeasured": 2, "retired": 1, "not_measured_on_current": 176},
-  "de-DE": {"current": 169, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 170, "unmeasured": 2, "retired": 1, "not_measured_on_current": 175},
-  "es-ES": {"current": 170, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 170, "unmeasured": 2, "retired": 1, "not_measured_on_current": 174},
-  "fr-FR": {"current": 166, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 174, "unmeasured": 3, "retired": 1, "not_measured_on_current": 178},
-  "it-IT": {"current": 162, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 171, "unmeasured": 10, "retired": 1, "not_measured_on_current": 182},
-  "pt-BR": {"current": 141, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 194, "unmeasured": 9, "retired": 1, "not_measured_on_current": 203},
-  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 174, "unmeasured": 2, "retired": 1, "not_measured_on_current": 178},
-  "zh-TW": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 176, "unmeasured": 12, "retired": 1, "not_measured_on_current": 189}
+  "en-US": {"current": 176, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 166, "unmeasured": 1, "retired": 1, "not_measured_on_current": 178},
+  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 169, "unmeasured": 1, "retired": 1, "not_measured_on_current": 177},
+  "ja-JP": {"current": 168, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 183, "unmeasured": 2, "retired": 1, "not_measured_on_current": 186},
+  "de-DE": {"current": 169, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 180, "unmeasured": 2, "retired": 1, "not_measured_on_current": 185},
+  "es-ES": {"current": 170, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 180, "unmeasured": 2, "retired": 1, "not_measured_on_current": 184},
+  "fr-FR": {"current": 166, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 184, "unmeasured": 3, "retired": 1, "not_measured_on_current": 188},
+  "it-IT": {"current": 162, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 181, "unmeasured": 10, "retired": 1, "not_measured_on_current": 192},
+  "pt-BR": {"current": 141, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 9, "retired": 1, "not_measured_on_current": 213},
+  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 184, "unmeasured": 2, "retired": 1, "not_measured_on_current": 188},
+  "zh-TW": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 186, "unmeasured": 12, "retired": 1, "not_measured_on_current": 199}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -2464,6 +2464,22 @@
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Create Tracks for Selected Channel Strips", "ko-KR": "quickhelp:ko:ships_up_to_case:선택한 채널 스트립에 대해 트랙 생성", "ja-JP": "quickhelp:ja:ships_up_to_case:選択したチャンネルストリップのトラックを作成", "de-DE": "quickhelp:de:ships_up_to_case:Spuren für ausgewählte Channel-Strips erzeugen", "es-ES": "quickhelp:es:ships_up_to_case:Crear pistas para canales seleccionados", "fr-FR": "strings:fr:ships_up_to_case:Créer des pistes pour les tranches de console sélectionnées", "it-IT": "strings:it:ships_up_to_case:Crea tracce per le channel strip selezionate", "pt-BR": "strings:pt:ships_up_to_case:Criar Pistas dos Canais Selecionados", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:为选定的通道条创建轨道", "zh-TW": "strings:zh_TW:ships_up_to_case:為所選的聲道控制排製作音軌"}
   },
+  "mixerAssignKnob": {
+   "canonical": "midi assign knob",
+   "variants": ["MIDI 할당 노브", "MIDI割り当てノブ", "Taste „MIDI zuweisen“", "potenciómetro de asignación midi", "potentiomètre d’assignation midi", "manopola assegnazione midi", "botão atribuir midi", "midi 分配旋钮", "midi 指定旋鈕"],
+   "rationale": "Identifies the midi assign knob by whole description in the measured Mixer child order when the strip publishes no Quick Help.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:midi assign knob", "ko-KR": "strings:ko:ships_up_to_case:MIDI 할당 노브", "ja-JP": "strings:ja:ships_up_to_case:MIDI割り当てノブ", "de-DE": "strings:de:ships_up_to_case:Taste „MIDI zuweisen“", "es-ES": "strings:es:ships_up_to_case:potenciómetro de asignación midi", "fr-FR": "strings:fr:ships_up_to_case:potentiomètre d’assignation midi", "it-IT": "strings:it:ships_up_to_case:manopola assegnazione midi", "pt-BR": "strings:pt:ships_up_to_case:botão atribuir midi", "zh-CN": "strings:zh_CN:ships_up_to_case:midi 分配旋钮", "zh-TW": "strings:zh_TW:ships_up_to_case:midi 指定旋鈕"}
+  },
+  "mixerBounceButton": {
+   "canonical": "bounce",
+   "variants": ["바운스", "バウンス", "Bouncen", "renderizar", "并轨", "併軌"],
+   "rationale": "Identifies the bounce by whole description in the measured Mixer child order when the strip publishes no Quick Help.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:bounce", "ko-KR": "strings:ko:ships_up_to_case:바운스", "ja-JP": "strings:ja:ships_up_to_case:バウンス", "de-DE": "strings:de:ships_up_to_case:Bouncen", "es-ES": "strings:es:ships_up_to_case:bounce", "fr-FR": "strings:fr:ships_up_to_case:bounce", "it-IT": "strings:it:ships_up_to_case:bounce", "pt-BR": "strings:pt:ships_up_to_case:renderizar", "zh-CN": "strings:zh_CN:ships_up_to_case:并轨", "zh-TW": "strings:zh_TW:ships_up_to_case:併軌"}
+  },
   "mixerChannelModeControl": {
    "canonical": "channel mode",
    "variants": ["채널 모드", "チャンネルモード", "Kanalmodus", "modo de canal", "mode canal", "modalità canale", "modo do canal", "通道模式", "聲道模式"],
@@ -2490,6 +2506,14 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+  },
+  "mixerComponentsMenu": {
+   "canonical": "Channel Strip Components",
+   "variants": ["채널 스트립 구성요소", "チャンネルストリップのコンポーネント", "Channel-Strip-Komponenten", "Componentes de canal", "Composants de tranche de console", "Componenti della channel strip", "Componentes do Canal", "通道条组件", "聲道控制排組件"],
+   "rationale": "Identifies the component submenu in the Mixer’s own View menu for the strip visibility probe.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Channel Strip Components", "ko-KR": "strings:ko:ships_up_to_case:채널 스트립 구성요소", "ja-JP": "strings:ja:ships_up_to_case:チャンネルストリップのコンポーネント", "de-DE": "strings:de:ships_up_to_case:Channel-Strip-Komponenten", "es-ES": "strings:es:ships_up_to_case:Componentes de canal", "fr-FR": "strings:fr:ships_up_to_case:Composants de tranche de console", "it-IT": "strings:it:ships_up_to_case:Componenti della channel strip", "pt-BR": "strings:pt:ships_up_to_case:Componentes do Canal", "zh-CN": "strings:zh_CN:ships_up_to_case:通道条组件", "zh-TW": "strings:zh_TW:ships_up_to_case:聲道控制排組件"}
   },
   "mixerCreateAuxiliaryChannelStrip": {
    "canonical": "Create New Auxiliary Channel Strip",
@@ -2534,6 +2558,22 @@
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
   },
+  "mixerGroupPopup": {
+   "canonical": "group",
+   "variants": ["그룹", "グループ", "Gruppe", "grupo", "groupe", "gruppo", "组", "群組"],
+   "rationale": "Identifies the group by whole description in the measured Mixer child order when the strip publishes no Quick Help.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:group", "ko-KR": "niblabels:ko:ships_up_to_case:그룹", "ja-JP": "niblabels:ja:ships_up_to_case:グループ", "de-DE": "niblabels:de:ships_up_to_case:Gruppe", "es-ES": "niblabels:es:ships_up_to_case:grupo", "fr-FR": "niblabels:fr:ships_up_to_case:groupe", "it-IT": "niblabels:it:ships_up_to_case:gruppo", "pt-BR": "niblabels:pt:ships_up_to_case:grupo", "zh-CN": "niblabels:zh_CN:ships_up_to_case:组", "zh-TW": "niblabels:zh_TW:ships_up_to_case:群組"}
+  },
+  "mixerInsertBar": {
+   "canonical": "insert bar",
+   "variants": ["마디 삽입", "挿入バー", "Takt einfügen", "insertar compás", "insérer une barre", "barra di inserimento", "inserir barra", "插入栏", "插入小節"],
+   "rationale": "Identifies the insert bar by whole description in the measured Mixer child order when the strip publishes no Quick Help.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:insert bar", "ko-KR": "strings:ko:ships_up_to_case:마디 삽입", "ja-JP": "strings:ja:ships_up_to_case:挿入バー", "de-DE": "strings:de:ships_up_to_case:Takt einfügen", "es-ES": "strings:es:ships_up_to_case:insertar compás", "fr-FR": "strings:fr:ships_up_to_case:insérer une barre", "it-IT": "strings:it:ships_up_to_case:barra di inserimento", "pt-BR": "strings:pt:ships_up_to_case:inserir barra", "zh-CN": "strings:zh_CN:ships_up_to_case:插入栏", "zh-TW": "strings:zh_TW:ships_up_to_case:插入小節"}
+  },
   "mixerInspectorContext": {
    "canonical": "inspector",
    "variants": ["인스펙터", "インスペクタ", "Informationen", "Inspecteur", "Inspetor", "检查器", "檢閱器"],
@@ -2558,6 +2598,30 @@
    "coverage_logic_build": {"en-US": "7801", "es-ES": "7801", "it-IT": "7801"},
    "coverage_record_sha256": {"en-US": "da43336eb7975d2b97be7d240ef3936cdf5319d66f3a80684161a8a1cf3884ac", "es-ES": "fc93d659366bd5ed886af8b7ad484456bf5c43b2d080f01d191df6b3b1da51af", "it-IT": "cb94f093e7f801e4bcf6723200efe344aecb83672cd5fc1c328c64e80c11f139"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+  },
+  "mixerLibraryIndicator": {
+   "canonical": "library indicator",
+   "variants": ["라이브러리 표시기", "ライブラリインジケータ", "Anzeige für Bibliothek", "indicador de biblioteca", "indicateur de bibliothèque", "indicatore libreria", "资源库指示器", "資料庫指示器"],
+   "rationale": "Identifies the library indicator by whole description in the measured Mixer child order when the strip publishes no Quick Help.",
+   "match": "prefix",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:library indicator", "ko-KR": "strings:ko:ships_up_to_case:라이브러리 표시기", "ja-JP": "strings:ja:ships_up_to_case:ライブラリインジケータ", "de-DE": "strings:de:ships_up_to_case:Anzeige für Bibliothek", "es-ES": "strings:es:ships_up_to_case:indicador de biblioteca", "fr-FR": "strings:fr:ships_up_to_case:indicateur de bibliothèque", "it-IT": "strings:it:ships_up_to_case:indicatore libreria", "pt-BR": "strings:pt:ships_up_to_case:indicador de biblioteca", "zh-CN": "strings:zh_CN:ships_up_to_case:资源库指示器", "zh-TW": "strings:zh_TW:ships_up_to_case:資料庫指示器"}
+  },
+  "mixerMIDISlot": {
+   "canonical": "MIDI plug-in",
+   "variants": ["MIDI 플러그인", "MIDIプラグイン", "MIDI-Plug-in", "Módulo MIDI", "Module MIDI", "Plugin MIDI", "Plug-in de MIDI", "MIDI 插件", "MIDI 外掛模組"],
+   "rationale": "Identifies the MIDI plug-in by whole description in the measured Mixer child order when the strip publishes no Quick Help.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:MIDI plug-in", "ko-KR": "strings:ko:ships_up_to_case:MIDI 플러그인", "ja-JP": "strings:ja:ships_up_to_case:MIDIプラグイン", "de-DE": "strings:de:ships_up_to_case:MIDI-Plug-in", "es-ES": "strings:es:ships_up_to_case:Módulo MIDI", "fr-FR": "strings:fr:ships_up_to_case:Module MIDI", "it-IT": "strings:it:ships_up_to_case:Plugin MIDI", "pt-BR": "strings:pt:ships_up_to_case:Plug-in de MIDI", "zh-CN": "strings:zh_CN:ships_up_to_case:MIDI 插件", "zh-TW": "strings:zh_TW:ships_up_to_case:MIDI 外掛模組"}
+  },
+  "mixerMasteringAssistant": {
+   "canonical": "mastering assistant",
+   "variants": ["Mastering-Assistent", "mastering assistant", "assistant de mastérisation", "assistente di masterizzazione", "母帶後製輔助程式"],
+   "rationale": "Identifies the mastering assistant by whole description in the measured Mixer child order when the strip publishes no Quick Help.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:mastering assistant", "ko-KR": "quickhelp:ko:ships_up_to_case:mastering assistant", "ja-JP": "quickhelp:ja:ships_up_to_case:mastering assistant", "de-DE": "quickhelp:de:ships_up_to_case:Mastering-Assistent", "es-ES": "strings:es:ships_up_to_case:mastering assistant", "fr-FR": "strings:fr:ships_up_to_case:assistant de mastérisation", "it-IT": "strings:it:ships_up_to_case:assistente di masterizzazione", "pt-BR": "strings:pt:ships_up_to_case:mastering assistant", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:mastering assistant", "zh-TW": "strings:zh_TW:ships_up_to_case:母帶後製輔助程式"}
   },
   "mixerMenuHideDirection": {
    "canonical": "Hide Mixer",
@@ -2712,6 +2776,22 @@
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Outputs", "ko-KR": "niblabels:ko:ships_up_to_case:출력", "ja-JP": "strings:ja:ships_up_to_case:出力", "de-DE": "strings:de:ships_up_to_case:Outputs", "es-ES": "strings:es:ships_up_to_case:Salidas", "fr-FR": "strings:fr:ships_up_to_case:Sorties", "it-IT": "strings:it:ships_up_to_case:Uscite", "pt-BR": "strings:pt:ships_up_to_case:Saídas", "zh-CN": "niblabels:zh_CN:ships_up_to_case:输出"},
    "coverage_currency": {"zh-TW": "current"}
+  },
+  "mixerSendButton": {
+   "canonical": "send button",
+   "variants": ["보내기 버튼", "センドボタン", "Taste „Send“", "botón Enviar", "bouton envoyer", "pulsante invia", "botão send", "发送按钮", "傳送按鈕"],
+   "rationale": "Identifies the send button by whole description in the measured Mixer child order when the strip publishes no Quick Help.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:send button", "ko-KR": "strings:ko:ships_up_to_case:보내기 버튼", "ja-JP": "strings:ja:ships_up_to_case:センドボタン", "de-DE": "strings:de:ships_up_to_case:Taste „Send“", "es-ES": "quickhelp:es:ships_up_to_case:botón Enviar", "fr-FR": "strings:fr:ships_up_to_case:bouton envoyer", "it-IT": "strings:it:ships_up_to_case:pulsante invia", "pt-BR": "strings:pt:ships_up_to_case:botão send", "zh-CN": "strings:zh_CN:ships_up_to_case:发送按钮", "zh-TW": "strings:zh_TW:ships_up_to_case:傳送按鈕"}
+  },
+  "mixerSendKnob": {
+   "canonical": "send knob",
+   "variants": ["센드 노브", "センドノブ", "Drehregler „Send“", "potenciómetro Send", "potentiomètre envoyer", "manopola invia", "botão send", "发送旋钮", "傳送旋鈕"],
+   "rationale": "Identifies the send knob by whole description in the measured Mixer child order when the strip publishes no Quick Help.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:send knob", "ko-KR": "strings:ko:ships_up_to_case:센드 노브", "ja-JP": "strings:ja:ships_up_to_case:センドノブ", "de-DE": "quickhelp:de:ships_up_to_case:Drehregler „Send“", "es-ES": "quickhelp:es:ships_up_to_case:potenciómetro Send", "fr-FR": "strings:fr:ships_up_to_case:potentiomètre envoyer", "it-IT": "strings:it:ships_up_to_case:manopola invia", "pt-BR": "strings:pt:ships_up_to_case:botão send", "zh-CN": "strings:zh_CN:ships_up_to_case:发送旋钮", "zh-TW": "strings:zh_TW:ships_up_to_case:傳送旋鈕"}
   },
   "mixerSoftwareInstrument": {
    "canonical": "Software Instrument",
@@ -4635,7 +4715,7 @@
   },
   "sliderPanHint": {
    "canonical": "pan",
-   "variants": ["panning", "패닝", "밸런스", "パン", "声像", "相位", "聲像"],
+   "variants": ["panning", "패닝", "밸런스", "パン", "声像", "相位", "聲像", "Balance", "panorámica"],
    "rationale": "Classifies a slider as a pan control; read-only. Japanese added 2026-09-07 by aligning the en-US and ja-JP navigation-free censuses of 2026-09-05 (#795): 1005 of 1031 rows align as matching blocks, and this label's element was read at the inspector strip's pan slider.",
    "provenance": {
     "패닝": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "contains", "observed": "패닝", "record": "2026-12-12-ko-KR-mixer-channel_strips-census", "record_sha256": "b8474817b9023effd29453bbbc7f174d39e1f7a3c6ba7d2dff3a0421fd4cb396", "role": "AXSlider"},
@@ -4667,7 +4747,7 @@
   },
   "sliderVolumeHint": {
    "canonical": "volume",
-   "variants": ["fader", "볼륨", "ボリューム", "Volumen", "音量"],
+   "variants": ["fader", "볼륨", "ボリューム", "Volumen", "音量", "volume fader", "볼륨 페이더", "ボリュームフェーダー", "Lautstärkeregler", "fader de volumen", "curseur de volume", "cursore volume", "fader de volume", "音量推子"],
    "rationale": "Classifies a slider as a volume fader; read-only. Japanese added 2026-09-07 by aligning the en-US and ja-JP navigation-free censuses of 2026-09-05 (#795): 1005 of 1031 rows align as matching blocks, and this label's element was read at the track area's volume slider.",
    "provenance": {
     "fader": {"attribute": "description", "date": "2026-12-12", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "en-US", "logic_build": "7801", "logic_version": "13.0", "match": "contains", "observed": "volume fader", "record": "2026-12-12-en-US-mixer-channel_strips-census", "record_sha256": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e", "role": "AXSlider"},

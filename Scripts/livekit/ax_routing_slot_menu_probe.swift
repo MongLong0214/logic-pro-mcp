@@ -86,10 +86,19 @@ let slotIndex: Int = {
 let wantAssignedSlot = CommandLine.arguments.contains("--assigned")
 
 func assignedSendSlot() -> AXUIElement? {
+    let ledger = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("docs/locale/ui-labels.json")
+    struct Labels: Decodable {
+        struct Entry: Decodable { let canonical: String; let variants: [String] }
+        let labels: [String: Entry]
+    }
+    guard let data = try? Data(contentsOf: ledger),
+          let knob = try? JSONDecoder().decode(Labels.self, from: data).labels["mixerSendKnob"] else { return nil }
+    let names = [knob.canonical] + knob.variants
     var previousSlot: AXUIElement?
     for element in sweep() {
         let description = text(element, kAXDescriptionAttribute as String)
-        if description == "send knob" { return previousSlot }
+        if text(element, kAXRoleAttribute as String) == kAXSliderRole as String, names.contains(description) { return previousSlot }
         if text(element, kAXHelpAttribute as String).hasPrefix(slotPrefix) { previousSlot = element }
     }
     return nil

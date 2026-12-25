@@ -92,6 +92,9 @@ struct SelectedMIDIRegion {
         if inventory.trackHeaderCount == 0 { throw Reader.Refusal.selectionEvidence(.headers) }
         if inventory.trackHeadersWithStackVisibilityGaps > 0 { throw Reader.Refusal.selectionEvidence(.stackState) }
         if inventory.layoutItemsWithUnreadableHelp > 0 { throw Reader.Refusal.selectionEvidence(.regionDetails) }
+        if selected.count == 1, selected[0].identity.kind == "unknown" {
+            throw Reader.Refusal.selectionEvidence(.regionKind)
+        }
         guard selection.scopeComplete else { throw Reader.Refusal.selectionScopeIncomplete }
         guard case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(
                 in: window, runtime: runtime, eventRows: eventRows, insideTables: true),
@@ -391,7 +394,7 @@ struct SelectedMIDIRegion {
         else { return nil }
         let candidates = inventory.regions.filter { $0.info.trackIndex == region.trackIndex && $0.info.name == region.name }
         guard candidates.count == 1, let entry = candidates.first, CFEqual(entry.item, item),
-              AXLocalePolicy.regionKindMidi.containsAny(in: (entry.info.rawHelp ?? "").lowercased()),
+              AccessibilityChannel.observedRegionKind(entry.info) == "midi",
               let area: AXUIElement = AXHelpers.getAttribute(entry.item, kAXParentAttribute, runtime: ax),
               AXHelpers.getRole(area, runtime: ax) == kAXLayoutAreaRole as String,
               let parent: AXUIElement = AXHelpers.getAttribute(area, kAXParentAttribute, runtime: ax), CFEqual(parent, content),

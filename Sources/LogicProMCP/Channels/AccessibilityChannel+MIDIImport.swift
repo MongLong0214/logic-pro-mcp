@@ -120,7 +120,9 @@ extension AccessibilityChannel {
         afterCount: Int
     ) -> [RegionInfo] {
         afterRegions.filter { region in
-            region.kind.lowercased() == "midi"
+            (region.kind.lowercased() == "midi"
+                || (region.kind == "unknown" && beforeCount >= 0 && region.startBar > 0
+                    && region.endBar >= region.startBar && beforeRegionKeys != nil))
                 && region.trackIndex >= beforeCount
                 && region.trackIndex < afterCount
                 && beforeRegionKeys?.contains(midiImportRegionKey(region)) != true
@@ -211,7 +213,11 @@ extension AccessibilityChannel {
         let readRegionInfos = regionInfos ?? {
             defaultMIDIImportRegionInfos(runtime: runtime)
         }
-        let beforeCount = readTrackCount()
+        // Keep the native members from the existing before-count read. A count
+        // increase alone cannot tell an append from a track inserted in the middle.
+        let beforeHeaders = trackCount == nil
+            ? AXHelpers.deadlineSearch { AXLogicProElements.allTrackHeaders(runtime: runtime) } : nil
+        let beforeCount = beforeHeaders?.count ?? readTrackCount()
         let beforeRegionRead = readRegionInfos()
         let beforeRegions: [RegionInfo]?
         let beforeRegionError: String?
@@ -662,10 +668,19 @@ extension AccessibilityChannel {
                 guard inventory.allows() else { break }
                 switch readRegionInfos() {
                 case .success(let regions, let complete):
-                    let candidates = newMIDIRegionsForImport(
+                    var candidates = newMIDIRegionsForImport(
                         afterRegions: regions, beforeRegionKeys: beforeRegionKeys,
                         beforeCount: beforeCount, afterCount: afterCount
                     )
+                    if let beforeHeaders, candidates.contains(where: { $0.kind == "unknown" }) {
+                        let current = AXLogicProElements.allTrackHeaders(runtime: runtime)
+                        let appended = !beforeHeaders.isEmpty && current.count == afterCount
+                            && zip(beforeHeaders, current).allSatisfy { CFEqual($0, $1) }
+                            && current.dropFirst(beforeCount).allSatisfy { added in
+                                !beforeHeaders.contains { CFEqual($0, added) }
+                            }
+                        if !appended { candidates.removeAll { $0.kind == "unknown" } }
+                    }
                     // Wait for both lanes of a staggered import. Never combine unrelated snapshots.
                     witnessedAllLanes = !candidates.isEmpty
                         && Set(candidates.map(\.trackIndex)).count == afterCount - beforeCount
@@ -691,6 +706,9 @@ extension AccessibilityChannel {
                 extras["new_midi_regions"] = addedRegions.map(midiImportRegionFields)
                 extras["imported_region_count"] = importedRegions.count
                 extras["imported_regions"] = importedRegions.map(midiImportRegionFields)
+                if importedRegions.contains(where: { $0.kind == "unknown" }) {
+                    extras["import_evidence"] = "A new region appeared on a track created by this import. Its kind is unknown."
+                }
             }
             if let afterRegionError {
                 extras["region_readback_after_error"] = afterRegionError

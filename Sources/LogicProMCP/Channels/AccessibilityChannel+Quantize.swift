@@ -390,7 +390,7 @@ extension AccessibilityChannel {
                     throw quantizeFailure("region_owner")
                 }
                 let help = try quantizeString(node, kAXHelpAttribute as String, ax, stage: "region_help")
-                guard AXLocalePolicy.regionHelpKeyword.containsAny(in: help ?? "") else { throw quantizeFailure("region_help") }
+                guard isRegionHelp(help ?? "") else { throw quantizeFailure("region_help") }
                 regions.append(node)
                 if try quantizeBool(node, kAXSelectedAttribute as String, ax, stage: "region_selected") { selected.append(node) }
             }
@@ -703,7 +703,7 @@ extension AccessibilityChannel {
                   let title = try quantizeString(item, "AXTitle", ax, stage: "item_title"),
                   // French Logic draws `Swing A 1/16` and keeps a no-break space in the identifier (13.0, 2026-12-25).
                   let identifier = try quantizeString(item, "AXIdentifier", ax, stage: "item_identifier"),
-                  identifier.replacingOccurrences(of: "\u{A0}", with: " ") == title.replacingOccurrences(of: "\u{A0}", with: " ") else {
+                  AXLocalePolicy.plain(identifier) == AXLocalePolicy.plain(title) else {
                 throw quantizeFailure("grid_item_identity")
             }
             if let mark = try quantizeString(item, "AXMenuItemMarkChar", ax, stage: "item_mark"), !mark.isEmpty {

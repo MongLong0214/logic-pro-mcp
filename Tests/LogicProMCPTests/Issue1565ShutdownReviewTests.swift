@@ -335,6 +335,11 @@ struct Issue1565ShutdownReviewTests {
         let closedPID = process.processIdentifier
         #expect(Self.hasResult(Self.read(stdout.fileHandleForReading.fileDescriptor,
             stall: { Self.diagnoseStall("closedstderr", pid: closedPID, stderrFD: stderr.read) }, until: Self.hasResult)))
+        // The MIDI ports open behind the first reply and cannot be stopped half way. On a slow Mac that
+        // outlasted the 3 s stop limit (CI 2026-12-25: SIGHUP 4 ms after the start, exit 1), so wait for it.
+        for _ in 0..<1500 where (try? String(contentsOfFile: logFile, encoding: .utf8))?.contains("StatePoller started") != true {
+            usleep(20_000)
+        }
         close(stderr.read)
         close(stderr.write)
         kill(process.processIdentifier, SIGHUP)

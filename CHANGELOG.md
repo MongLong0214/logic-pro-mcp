@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Tracks and sessions
 
+- In Italian, Portuguese and Traditional Chinese, Logic can identify Mixer slots without Quick Help and use the associated track to distinguish MIDI and audio regions.
 - Switch projects without restarting the server. Read `logic://tracks` and `logic://mixer` again for fresh references (#1997). Old references and Aux receipts expire when you switch projects.
 - On Logic 13, `inspect_session`, track sorting, MIDI export and note reading can use the full track list even with rows offscreen or no Hide button. Save first so Logic’s track order matches the file (#2003).
 - `inspect_session` shows each track it could match to a Mixer strip and explains each missing match (#965, #971).
@@ -40,6 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 - MIDI imports and project audits now warn about tracks that may bounce silently in all ten Logic languages.
 - Numbered GM Device tracks are recognized as external MIDI even when Logic translates their names.
+- MIDI export and note reading work in German. Mixer faders are found there too, so `set_master_volume` moves the Master strip (#1697).
 - `quantize` works in French. Twelve items of its menu contain another kind of space, and the whole menu was refused (#1697).
 - `write_chord` sets the root and bass in Japanese and Chinese, where Logic separates them with another comma (#1697).
 - Chord reads and edits now recognize translated positions in groups and stop if the beat is unclear.

@@ -58,7 +58,8 @@ func sendOutputChoiceUsesActualNestedStructure(fault: String) throws {
     if fault == "duplicate_leaf" { f.b.setChildren(stereoMenu, [stereo, pair, f.item("Output 3-4")]) }
     if fault == "unread_mono" { f.b.removeAttribute(monoMenu, kAXRoleAttribute as String) }
     let output = f.item("Output", children: [outputMenu])
-    var rows = [f.item("Output 3-4", mark: "✓"), f.item("Post Pan", mark: "✓")]
+    var rows = [f.item("Output 3-4", mark: "✓"), f.item("Post Pan", mark: "✓"),
+                f.item("No Send"), f.item("Post Fader"), f.item("Pre Fader")]
     if fault != "root_only" { rows.append(output) }
     if fault == "duplicate_parent" { rows.append(f.item("Output", children: [outputMenu])) }
     let root = f.menu(rows)
@@ -70,8 +71,8 @@ func sendOutputChoiceUsesActualNestedStructure(fault: String) throws {
         }
         #expect(CFEqual(leaf, fault == "stereo" ? stereo : pair))
         #expect(path == ["Output", "Stereo", fault == "stereo" ? "Stereo Output" : "Output 3-4"])
-        // The existing main-output selector remains deliberately flat.
-        #expect(AccessibilityChannel.outputMenuChoice(for: destination, in: root, runtime: f.runtime).failureLabel == "destination_not_offered")
+        // A real output write must refuse the Send root before following its Output branch.
+        #expect(AccessibilityChannel.outputMenuChoice(for: destination, in: root, runtime: f.runtime, requiring: .output).failureLabel == "menu_not_read")
     } else {
         switch fault {
         case "root_only": #expect(choice.failureLabel == "submenu_not_offered")

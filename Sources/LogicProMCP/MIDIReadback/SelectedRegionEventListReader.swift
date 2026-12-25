@@ -78,6 +78,7 @@ enum SelectedRegionEventListReader {
     enum SelectionEvidence: String, Sendable {
         case headers = "The Arrange track headers could not be read."
         case stackState = "Check the track stack disclosures. Their expanded state could not be read."
+        case regionKind = "The selected region’s kind is unknown. Show its track in the Mixer and check that the track name is unique."
         case regionDetails = "Logic did not expose the details needed to identify every Arrange region."
     }
 

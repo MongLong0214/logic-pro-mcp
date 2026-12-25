@@ -419,7 +419,7 @@ extension AccessibilityChannel {
 
         heldPopup = root
 
-        let choice = outputMenuChoice(for: destination, in: root, runtime: runtime.ax)
+        let choice = outputMenuChoice(for: destination, in: root, runtime: runtime.ax, requiring: .output)
         guard case .item(let item, let path) = choice else {
             let cleanup = await closeOutputPopup(runtime: runtime, timing: timing, waitForSelfClose: false,
                                                  cleaner: acquiredPopupCleaner(), permittingCleanup: popupSourceStillCurrent)
@@ -492,7 +492,7 @@ extension AccessibilityChannel {
         }
 
         if noOutputChange {
-            guard case .item(let currentItem, let currentPath) = outputMenuChoice(for: destination, in: root, runtime: runtime.ax),
+            guard case .item(let currentItem, let currentPath) = outputMenuChoice(for: destination, in: root, runtime: runtime.ax, requiring: .output),
                   CFEqual(currentItem, item), currentPath == path,
                   AXHelpers.getAttribute(currentItem, kAXEnabledAttribute, runtime: runtime.ax) as Bool? == true else {
                 let cleanup = await closeOutputPopup(runtime: runtime, timing: timing, waitForSelfClose: false,
@@ -932,6 +932,24 @@ extension AccessibilityChannel {
             observation: observation, observedPairs: pairs), observation.effects)
     }
 
+    // Only the slot's own complete root menu can authorize a routing choice.
+    // Disabled mode rows still identify an empty Send. Never use a bus title.
+    static func routingMenuKind(_ titles: [String]) -> AXLogicProElements.StripSlot? {
+        let markers = [AXLocalePolicy.noOutputLabel, AXLocalePolicy.noInputMenuLabel,
+                       AXLocalePolicy.noSendMenuItem, AXLocalePolicy.postPanMenuItem,
+                       AXLocalePolicy.postFaderMenuItem, AXLocalePolicy.preFaderMenuItem]
+        let counts = markers.map { marker in titles.filter { marker.matches($0, mode: .exact) }.count }
+        if counts == [1, 0, 0, 0, 0, 0] { return .output }
+        if counts == [0, 1, 0, 0, 0, 0] { return .input }
+        if counts == [0, 0, 1, 1, 1, 1] { return .send }
+        return nil
+    }
+
+    private static func menuKind(_ items: [TitledMenuItem]) -> AXLogicProElements.StripSlot? {
+        let kind = routingMenuKind(items.filter { !$0.hasSubmenu }.map(\.title))
+        return kind == routingMenuKind(items.map(\.title)) ? kind : nil
+    }
+
     /// Picks the popup entry for `destination` by structure: the parent submenu that owns it, then
     /// exactly one entry under that parent. The root's checked entry echoes the CURRENT output
     /// (measured ko, 2026-09-28: `Stereo Output` before a change, `버스 1 → Aux 1` after one), so it is
@@ -942,9 +960,11 @@ extension AccessibilityChannel {
         for destination: OutputAssignment,
         in root: AXUIElement,
         runtime: AXHelpers.Runtime,
-        receiverArrow: Character = "→"
+        requiring kind: AXLogicProElements.StripSlot
     ) -> OutputMenuChoice {
-        guard let rootItems = titledMenuItems(of: root, runtime: runtime) else { return .menuUnread(path: []) }
+        guard let rootItems = titledMenuItems(of: root, runtime: runtime),
+              menuKind(rootItems) == kind else { return .menuUnread(path: []) }
+        let receiverArrow: Character = kind == .input ? "←" : "→"
         switch destination {
         case .noOutput:
             let choices = rootItems.filter { OutputAssignment.observed(slotLabel: $0.title) == .noOutput }
@@ -1003,9 +1023,10 @@ extension AccessibilityChannel {
     /// This remains observation only; callers must retain source/menu custody.
     static func sendMenuChoice(for destination: OutputAssignment, in root: AXUIElement,
         runtime: AXHelpers.Runtime) -> OutputMenuChoice {
-        if case .bus = destination { return outputMenuChoice(for: destination, in: root, runtime: runtime) }
+        if case .bus = destination { return outputMenuChoice(for: destination, in: root, runtime: runtime, requiring: .send) }
         guard destination != .noOutput else { return .notOffered(offered: []) }
-        guard let roots = titledMenuItems(of: root, runtime: runtime) else { return .menuUnread(path: []) }
+        guard let roots = titledMenuItems(of: root, runtime: runtime),
+              menuKind(roots) == .send else { return .menuUnread(path: []) }
         let parent = submenu(titled: AXLocalePolicy.outputPopupOutputSubmenuTitle, among: roots, runtime: runtime)
         guard case .found(let title, let menu) = parent else { return parent.choice }
         guard let leaves = leafItems(under: menu, path: [title], depth: 0, runtime: runtime) else {
@@ -1021,7 +1042,8 @@ extension AccessibilityChannel {
     /// Observed EN/KO No Send root action, using the same complete typed
     /// role/title/submenu census as every other routing choice.
     static func sendRemovalMenuChoice(in root: AXUIElement, runtime: AXHelpers.Runtime) -> OutputMenuChoice {
-        guard let items = titledMenuItems(of: root, runtime: runtime) else { return .menuUnread(path: []) }
+        guard let items = titledMenuItems(of: root, runtime: runtime),
+              menuKind(items) == .send else { return .menuUnread(path: []) }
         let matches = items.filter { !$0.hasSubmenu && isSendRemovalTitle($0.title) }
         return single(matches.map { ($0.element, [$0.title]) }, offered: [])
     }
@@ -1173,7 +1195,7 @@ extension AccessibilityChannel {
     /// Complete raw non-routing root checkmarks, solely to detect collateral
     /// changes during an occupied-send replacement. No label supplies routing authority.
     static func sendMenuNonRoutingChecks(in root: AXUIElement, runtime: AXHelpers.Runtime) -> [String]? {
-        guard let roots = titledMenuItems(of: root, runtime: runtime) else { return nil }
+        guard let roots = titledMenuItems(of: root, runtime: runtime), menuKind(roots) == .send else { return nil }
         var checked: [String] = []
         for item in roots where !item.hasSubmenu {
             guard isNonRoutingSendTitle(item.title) else { continue }

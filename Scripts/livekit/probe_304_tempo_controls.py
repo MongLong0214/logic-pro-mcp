@@ -72,7 +72,8 @@ def _measure(ax, path):
 
     require(len(sys.argv) == 4 and sys.argv[2] == "--disposable", "Explicit disposable copy required")
     control = sys.argv[3]
-    require(control in ["group", *map(str, range(7))], "Expected group or slider index 0 to 6")
+    group_control = "group"  # CLI selector
+    require(control in [group_control, *map(str, range(7))], "Expected group or slider index 0 to 6")
     pair = windows()
     require(len(pair) == 2, "Expected Arrange and the Tempo List")
 
@@ -140,7 +141,7 @@ def _measure(ax, path):
         again, current = bind(expected)
         require(ax.same(group, again) and all(map(ax.same, sliders, current)), "Tempo control changed")
         start = time.monotonic()
-        if control == "group":
+        if control == group_control:
             number = ax.cf.CFNumberCreate
             number.restype = ctypes.c_void_p
             number.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p)
@@ -156,7 +157,7 @@ def _measure(ax, path):
         else:
             status = ax.perform(sliders[int(control)], action)
         pairs = []
-        for _ in range(9 if control == "group" else 2):
+        for _ in range(9 if control == group_control else 2):
             guard()
             left, right = read()[0], read()[0]
             pairs.append([round((time.monotonic() - start) * 1000, 2), left, right])
@@ -167,7 +168,7 @@ def _measure(ax, path):
     require(baseline == [["1 1 1 1", 120, "01:00:00:00.00"],
                          ["5 1 1 1", 120, "01:00:08:00.00"]][:len(baseline)], "Wrong fixture")
     result = {"control": control, "before": baseline}
-    if control == "group":
+    if control == group_control:
         result["setter"] = step(baseline, "AXValue")
         return result
     forward = step(baseline, "AXDecrement")
