@@ -200,6 +200,8 @@ class Recipes(unittest.TestCase):
 
     def test_send_mode_requires_one_checked_mode_and_preserves_other_marks(self):
         self.assertEqual(R.checked_send_mode(["포스트 페이더", "Bus 5"]), {"mode": "post_fader", "other": ["Bus 5"]})
+        self.assertEqual(R.checked_send_mode(["推子前"])["mode"], "pre_fader")
+        self.assertEqual(R.checked_send_mode(["Post-balance"])["mode"], "post_pan")
         for marks in ([], ["Post Pan", "Pre Fader"], ["Bus 5"]):
             with self.assertRaises(RuntimeError):
                 R.checked_send_mode(marks)

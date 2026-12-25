@@ -52,6 +52,13 @@ extension AccessibilityChannel {
         "11": ("11", "11"), "#11": ("♯11", "sharp 11"), "b13": ("♭13", "flat 13"), "13": ("13", "13"),
     ]
 
+    /// The parts of a list as Logic writes one (its row `%@, %@`): `, `, Japanese `、`, Chinese `，`.
+    /// With the first alone, the editor's `根音符，C` button was not found and no root could be set.
+    static func chordListParts(_ text: String) -> [String] {
+        text.replacingOccurrences(of: "、", with: ", ").replacingOccurrences(of: "，", with: ", ")
+            .components(separatedBy: ", ").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
     /// Index into `chordNoteSpellings` for "C", "c#", "C♯", "Db", "D♭" …; nil when not a note.
     static func chordNoteIndex(_ text: String) -> Int? {
         let t = text.trimmingCharacters(in: .whitespaces)
@@ -244,7 +251,7 @@ extension AccessibilityChannel {
             let desc = AXHelpers.getDescription(group, runtime: runtime.ax) ?? ""
             let place = frame(group, runtime: runtime)
             let help = AXHelpers.getHelp(group, runtime: runtime.ax)
-            if let names = chordName(fromGroupDescription: desc)?.components(separatedBy: ", "), names.count > 1 {
+            if let names = chordName(fromGroupDescription: desc).map(chordListParts), names.count > 1 {
                 // A chord made within the length of another joins its group: `코드 그룹 d minor, c major` with the
                 // help `… 6 마디 , d minor 5 마디 , c major 5 마디 3 비트 에서 …`. Only the first of them is an element
                 // of its own, so of two chords the second fills the rest (LB-151).
@@ -957,7 +964,7 @@ extension AccessibilityChannel {
         func menuButton(_ label: AXLocalePolicy.LabelSet) -> AXUIElement? {
             let matches = controls(role: kAXButtonRole as String).filter { button in
                 guard let d = AXHelpers.getDescription(button, runtime: runtime.ax),
-                      let head = d.components(separatedBy: ", ").first else { return false }
+                      let head = chordListParts(d).first else { return false }
                 return label.matches(head)
             }
             return matches.count == 1 ? matches[0] : nil
@@ -1033,7 +1040,7 @@ extension AccessibilityChannel {
         // Of three or more chords in a group the editor's place says less, so it has to show this chord's root.
         if let existing = occupants.first, existing.place == nil {
             let shown = menuButton(AXLocalePolicy.chordEditorRootNote)
-                .flatMap { AXHelpers.getDescription($0, runtime: runtime.ax)?.components(separatedBy: ", ").last }
+                .flatMap { AXHelpers.getDescription($0, runtime: runtime.ax).map(chordListParts)?.last }
                 .flatMap(chordNoteIndex)
             guard let shown, existing.name?.hasPrefix(chordReadbackNote(shown) + " ") == true else {
                 return await refuse(.staleSnapshot, "The editor that opened shows another chord of the group; nothing was changed in it.")

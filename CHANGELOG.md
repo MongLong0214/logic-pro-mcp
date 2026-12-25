@@ -40,6 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 - MIDI imports and project audits now warn about tracks that may bounce silently in all ten Logic languages.
 - Numbered GM Device tracks are recognized as external MIDI even when Logic translates their names.
+- `write_chord` sets the root and bass in Japanese and Chinese, where Logic separates them with another comma (#1697).
 - Chord reads and edits now recognize translated positions in groups and stop if the beat is unclear.
 - `record_sequence`, MIDI export, chords and exact positions work in Japanese and Simplified Chinese. The assistant looked for the wrong name of the Beats display there (#1697).
 - Import your own drum pattern with `logic_midi import_file`. Give the full path to a .mid or .midi file up to 10 MB (#1697).

@@ -323,8 +323,10 @@ def changed(before, after, row):
 
 
 def checked_send_mode(checked):
-    modes = {"Post Pan": "post_pan", "포스트 패닝": "post_pan", "Pre Fader": "pre_fader",
-             "프리 페이더": "pre_fader", "Post Fader": "post_fader", "포스트 페이더": "post_fader"}
+    labels = json.loads(LEDGER.read_text(encoding="utf-8"))["labels"]
+    modes = {title: mode for name, mode in (("postPanMenuItem", "post_pan"), ("preFaderMenuItem", "pre_fader"),
+                                            ("postFaderMenuItem", "post_fader"))
+             for title in [labels[name]["canonical"], *labels[name]["variants"]]}
     selected = [modes[t] for t in checked if t in modes]
     if len(selected) != 1:
         raise RuntimeError("send mode is not uniquely checked")

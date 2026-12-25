@@ -35,6 +35,12 @@ struct MenuTitlesInEveryLanguageTests {
         #expect(AXLocalePolicy.mixerEQButton.matches(name, mode: .exactStrict))
     }
 
+    @Test(arguments: [("Root Note, C", "Root Note"), ("ルートノート、C", "ルートノート"), ("根音符，C", "根音符"), ("根音，C", "根音")])
+    func chordEditorButton(_ row: (String, String)) {
+        #expect(AccessibilityChannel.chordListParts(row.0) == [row.1, "C"])
+        #expect(AXLocalePolicy.chordEditorRootNote.matches(row.1))
+    }
+
     @Test(arguments: ["Marker List", "마커 목록", "マーカーリスト", "Marker-Liste", "Lista de marcadores", "Lista marcadores",
                       "Liste des marqueurs", "Elenco marcatori", "Lista de Marcadores", "标记列表", "標記列表"])
     func markerListWindow(_ title: String) {
