@@ -240,6 +240,7 @@ struct Issue1516ViewTests {
         var at: (bar: Int, beat: Int)
         var writes = 0
         var stuck = false
+        var early = false
         init(_ bar: Int, _ beat: Int, playing: Bool = false) {
             at = (bar, beat)
             let b = FakeAXRuntimeBuilder()
@@ -262,7 +263,9 @@ struct Issue1516ViewTests {
                 writes += 1
                 let wanted = (value as? NSNumber)?.intValue ?? 0
                 if !stuck {
-                    if CFEqual(e, barSlider) { at.bar += (wanted - at.bar).signum() } else { at.beat += (wanted - at.beat).signum() }
+                    if early { at = (wanted - 1, 4) }
+                    else if CFEqual(e, barSlider) { at.bar += (wanted - at.bar).signum() }
+                    else { at.beat += (wanted - at.beat).signum() }
                     show()
                 }
                 return true
@@ -290,6 +293,20 @@ struct Issue1516ViewTests {
         let running = Position(9, 3, playing: true)
         #expect(await running.step(forward: false)["state"] as? String == "A")
         #expect(running.at.bar == 8 && running.at.beat == 3)
+    }
+
+    @Test(arguments: [true, false]) func previousBeatIsNotTheBarStart(_ forward: Bool) async {
+        let p = Position(9, 1)
+        p.early = true
+        let result = await p.step(forward: forward)
+        #expect(result["state"] as? String == "B")
+        #expect(result["observed"] as? String == (forward ? "9.4" : "7.4"))
+    }
+
+    @Test func rewindCannotVerifyTheOriginalBarWhenThePlayheadIsRunning() async {
+        let p = Position(9, 3, playing: true)
+        p.stuck = true
+        #expect(await p.step(forward: false)["state"] as? String == "B")
     }
 
     @Test("a playhead that did not move is not reported as moved")

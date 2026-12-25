@@ -312,7 +312,7 @@ extension AccessibilityChannel {
               popupOwned(), currentInputMenuAssignment(in: root, runtime: runtime.ax) == expected else {
             return await refuseAndClose(.staleSnapshot, "Checked current input changed with the popup open; nothing was selected.")
         }
-        let choice = outputMenuChoice(for: .bus(destination), in: root, runtime: runtime.ax, receiverArrow: "←")
+        let choice = outputMenuChoice(for: .bus(destination), in: root, runtime: runtime.ax, requiring: .input)
         guard case .item(let item, let path) = choice else {
             extras["destination_choice_failure"] = choice.failureLabel
             return await refuseAndClose(.elementNotFound, "No uniquely offered input bus was observed; nothing was selected.")
@@ -321,7 +321,7 @@ extension AccessibilityChannel {
               case .success(let actions) = AXHelpers.getActionNamesResult(item, runtime: runtime.ax),
               actions.contains(kAXPressAction as String), popupOwned(),
               case .item(let finalItem, let finalPath) = outputMenuChoice(for: .bus(destination),
-                  in: root, runtime: runtime.ax, receiverArrow: "←"),
+                  in: root, runtime: runtime.ax, requiring: .input),
               CFEqual(finalItem, item), finalPath == path, popupOwned(),
               ownedCreation.map({ $0.permitsBefore(owner, popup: root) }) ?? true,
               popupOwned() else {

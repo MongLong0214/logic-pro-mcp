@@ -589,6 +589,9 @@ actor CGEventChannel: Channel {
         guard runtime.logicProPID() != nil else {
             return .unavailable("Cannot determine Logic Pro PID")
         }
+        guard runtime.canPostEvents() else {
+            return .unavailable("PostEvent access denied. macOS does not allow this process to post keyboard events.")
+        }
         return .healthy(detail: "CGEvent ready")
     }
 

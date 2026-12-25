@@ -107,32 +107,14 @@ extension AccessibilityChannel {
         }
     }
 
-    /// Status-preserving AXWindows read with element-shape validation. The
-    /// generic array helper preserves the outer CFArray shape but assumes each
-    /// member is an AXUIElement while decoding; this positive-only classifier
-    /// must reject a malformed member before attempting that cast.
+    /// Require a status-preserving reader even on injected runtimes.
     private static func projectChooserAXWindowsRead(
         _ app: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> [AXUIElement]? {
-        guard let attributeValueResult = runtime.attributeValueResult else { return nil }
-        let read: Result<AnyObject?, AXHelpers.AXStatusError> =
-            attributeValueResult(app, kAXWindowsAttribute as String)
-        guard case let .success(value?) = read,
-              CFGetTypeID(value) == CFArrayGetTypeID() else {
-            return nil
-        }
-        let array = unsafeDowncast(value, to: CFArray.self)
-        var windows: [AXUIElement] = []
-        windows.reserveCapacity(CFArrayGetCount(array))
-        for index in 0..<CFArrayGetCount(array) {
-            let item = unsafeBitCast(
-                CFArrayGetValueAtIndex(array, index),
-                to: CFTypeRef.self
-            )
-            guard CFGetTypeID(item) == AXUIElementGetTypeID() else { return nil }
-            windows.append(unsafeBitCast(item, to: AXUIElement.self))
-        }
+        guard runtime.attributeValueResult != nil,
+              case .success(.elements(let windows)) = AXHelpers.getAXUIElementArrayRead(
+                app, kAXWindowsAttribute as String, runtime: runtime) else { return nil }
         return windows
     }
 
@@ -354,14 +336,21 @@ extension AccessibilityChannel {
         // Press the bar item first so the menu materialises, then the entry. The return codes are
         // not consulted: on Logic 12.3 a press that works can still report failure, so the observed
         // window below is the only thing that decides.
+        let alreadyOpen = menuIsShown(of: fileItem, runtime: runtime)
         _ = AXHelpers.performAction(fileItem, kAXPressAction as String, runtime: runtime.ax)
         try? await Task.sleep(nanoseconds: 400_000_000)
+        guard !Task.isCancelled, OperationTraceContext.admitMenuChoice() else {
+            var facts: [String: Any] = ["operation": "project.new", "write_attempted": false]
+            if !alreadyOpen { facts["menu_closed"] = await closeMenu(of: fileItem, runtime: runtime) }
+            return .error(HonestContract.encodeStateC(error: OperationTraceContext.menuChoiceError,
+                hint: "Stopped before picking New.", extras: facts))
+        }
         _ = AXHelpers.performAction(newItem, kAXPickAction as String, runtime: runtime.ax)
 
         for _ in 0..<40 {
             try? await Task.sleep(nanoseconds: 250_000_000)
             if exactEmptyProjectChooserIsVisible(runtime: runtime) {
-                return await createEmptyProjectFromChooser(runtime: runtime)
+                return await createEmptyProjectFromChooser(runtime: runtime, openedHere: true)
             }
             // Logic does not always answer File > New with the chooser. Where the chooser is skipped
             // it creates the untitled project immediately and presents only the mandatory New Track
@@ -408,7 +397,7 @@ extension AccessibilityChannel {
             let windowTitle = AXHelpers.getTitle(window, runtime: runtime.ax)
             guard isExactProjectChooserWindowTitle(windowTitle) else { return false }
             let emptyProjectLabels = AXHelpers.findAllDescendants(
-                of: window, role: kAXStaticTextRole as String, maxDepth: 12, runtime: runtime.ax
+                of: window, role: kAXStaticTextRole as String, maxDepth: 12, outsideContentTables: true, runtime: runtime.ax
             ).filter {
                 let value = AXHelpers.getValue($0, runtime: runtime.ax) as? String
                 return isExactEmptyProjectLabel(
@@ -416,7 +405,7 @@ extension AccessibilityChannel {
                 )
             }
             let chooseButtons = AXHelpers.findAllDescendants(
-                of: window, role: kAXButtonRole as String, maxDepth: 12, runtime: runtime.ax
+                of: window, role: kAXButtonRole as String, maxDepth: 12, outsideContentTables: true, runtime: runtime.ax
             ).filter { AXLocalePolicy.projectChooserCommitButton.matches(AXHelpers.getTitle($0, runtime: runtime.ax), mode: .exactStrict) }
             let chooseEnabled: Bool = chooseButtons.first.flatMap {
                 AXHelpers.getAttribute($0, kAXEnabledAttribute as String, runtime: runtime.ax)
@@ -564,6 +553,7 @@ extension AccessibilityChannel {
         mandatoryTrackCreated: Bool,
         observedWindowTitles: [String]?,
         observationBudgetMs: Int,
+        observedDocumentPath: String? = nil,
         witnessSummary: ModalReconcileWitnessSummary? = nil,
         modalUnreadableReason: ModalReadFailure? = nil,
         modalSheetScanFailureDetail: ModalSheetScanFailureDetail? = nil,
@@ -579,6 +569,7 @@ extension AccessibilityChannel {
             "write_attempted": true,
             "safe_to_retry": false,
         ]
+        if let observedDocumentPath { extras["observed_document_path"] = observedDocumentPath }
         if let observedWindowTitles {
             extras["observed_window_titles"] = observedWindowTitles
         } else {
@@ -616,6 +607,7 @@ extension AccessibilityChannel {
 
     static func createEmptyProjectFromChooser(
         runtime: AXLogicProElements.Runtime = .production,
+        openedHere: Bool = false,
         observationAttempts: Int = 80,
         observationDelayNanoseconds: UInt64 = 250_000_000
     ) async -> ChannelResult {
@@ -623,7 +615,7 @@ extension AccessibilityChannel {
             return .error("Logic's project chooser is not visible")
         }
         let chooseButtons = AXHelpers.findAllDescendants(
-            of: window, role: kAXButtonRole as String, maxDepth: 12, runtime: runtime.ax
+            of: window, role: kAXButtonRole as String, maxDepth: 12, outsideContentTables: true, runtime: runtime.ax
         ).filter { AXLocalePolicy.projectChooserCommitButton.matches(AXHelpers.getTitle($0, runtime: runtime.ax), mode: .exactStrict) }
         let chooseEnabled: Bool = chooseButtons.first.flatMap {
             AXHelpers.getAttribute($0, kAXEnabledAttribute as String, runtime: runtime.ax)
@@ -631,6 +623,27 @@ extension AccessibilityChannel {
 
         guard chooseButtons.count == 1, chooseEnabled, let chooseButton = chooseButtons.first else {
             return .error("Logic's project chooser is not the exact enabled Empty Project selection")
+        }
+        guard !Task.isCancelled, OperationTraceContext.admitMenuChoice() else {
+            var facts: [String: Any] = ["operation": "project.new", "write_attempted": openedHere,
+                                        "new_picked": openedHere, "choose_pressed": false]
+            if openedHere, let held = exactEmptyProjectChooserWindow(runtime: runtime), CFEqual(held, window) {
+                let cancel = AXHelpers.findAllDescendants(of: held, role: kAXButtonRole as String, maxDepth: 12,
+                    outsideContentTables: true, runtime: runtime.ax).filter {
+                    AXLocalePolicy.elementMatches($0, AXLocalePolicy.cancelButton, mode: .exactStrict, runtime: runtime.ax)
+                }
+                if cancel.count == 1, AXHelpers.getAttribute(cancel[0], kAXEnabledAttribute, runtime: runtime.ax) as Bool? == true {
+                    Press.once(cancel[0], runtime: runtime.ax)
+                } else {
+                    _ = AXHelpers.performAction(held, kAXCancelAction as String, runtime: runtime.ax)
+                }
+                if let app = AXLogicProElements.appRoot(runtime: runtime),
+                   let windows: [AXUIElement] = AXHelpers.getAttribute(app, kAXWindowsAttribute, runtime: runtime.ax) {
+                    facts["chooser_closed"] = !windows.contains { CFEqual($0, held) }
+                }
+            }
+            return .error(HonestContract.encodeStateC(error: OperationTraceContext.menuChoiceError,
+                hint: "Stopped before choosing the Empty Project template.", extras: facts))
         }
         // The answer is not consulted, as for File > New: the project window decides (#1991).
         _ = AXHelpers.performAction(chooseButton, kAXPressAction as String, runtime: runtime.ax)
@@ -956,6 +969,9 @@ extension AccessibilityChannel {
             mandatoryTrackCreated: createdTrack,
             observedWindowTitles: observedWindowTitles(runtime: runtime),
             observationBudgetMs: attempts * Int(observationDelayNanoseconds / 1_000_000),
+            observedDocumentPath: exactCreatedProjectWindow(runtime: runtime).flatMap {
+                projectPath(of: $0, runtime: runtime)
+            },
             witnessSummary: witnessSummary,
             modalUnreadableReason: lastModalUnreadableReason,
             modalSheetScanFailureDetail: lastModalSheetScanFailureDetail,
@@ -1427,7 +1443,7 @@ extension AccessibilityChannel {
             }
             for sheet in sheets {
                 let fields = AXHelpers.findAllDescendants(
-                    of: sheet, role: kAXTextFieldRole as String, maxDepth: 8, runtime: runtime.ax
+                    of: sheet, role: kAXTextFieldRole as String, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax
                 )
                 if fields.count == 1 { return fields[0] }
             }
@@ -1513,7 +1529,7 @@ extension AccessibilityChannel {
             return .error(HonestContract.encodeStateC(
                 error: busy.error, hint: busy.hint + " No menu was pressed and nothing was typed.",
                 extras: ["operation": "project.save_as", "requested": path, "write_attempted": false,
-                         "safe_to_retry": true, "step_timings": clock.steps]
+                         "safe_to_retry": false, "step_timings": clock.steps]
             ))
         }
         clock.mark("logic_idle")

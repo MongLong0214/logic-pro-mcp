@@ -166,7 +166,9 @@ extension AccessibilityChannel {
     }
 
     /// Looks at once, then every 50 ms for up to `seconds`. A read that takes longer than that is one look.
-    static func waitForEffect(_ seconds: Double, _ check: () -> Bool) async -> Bool {
+    static func waitForEffect(
+        _ seconds: Double, isolation: isolated (any Actor)? = #isolation, _ check: () -> Bool
+    ) async -> Bool {
         let end = ContinuousClock.now + .seconds(seconds)
         while !check() {
             guard ContinuousClock.now < end, !Task.isCancelled else { return false }

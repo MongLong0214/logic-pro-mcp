@@ -112,8 +112,10 @@ final class SendLevelSagaAdapter: @unchecked Sendable {
                                 self.restored = proof
                             }
                         }) {
-                            await AccessibilityChannel.setSendLevelVerified(params: ["ordinal": String(effect.snapshot.control.ordinal),
-                                "level_db": effect.before, "expected_current": effect.after], runtime: effect.pair.track.runtime)
+                            await ControlSelection.protect(.sendLevel, params: [:], runtime: effect.pair.track.runtime) {
+                                await AccessibilityChannel.setSendLevelVerified(params: ["ordinal": String(effect.snapshot.control.ordinal),
+                                    "level_db": effect.before, "expected_current": effect.after], runtime: effect.pair.track.runtime)
+                            }
                         }
                     }
                 }

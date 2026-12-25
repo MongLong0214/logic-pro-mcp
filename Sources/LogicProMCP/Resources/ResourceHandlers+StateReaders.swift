@@ -186,6 +186,13 @@ extension ResourceHandlers {
         now.timeIntervalSince(fetchedAt) > liveSourceMaxAgeSec
     }
 
+    private static func staleResource(_ uri: String) -> ReadResource.Result {
+        let body = HonestContract.encodeStateC(error: .staleSnapshot,
+            hint: "Project identity could not be confirmed. Retry this resource after the next poll.",
+            extras: ["uri": uri, "retryable": true])
+        return .init(contents: [.text(body, uri: uri, mimeType: "application/json")])
+    }
+
     /// v3.1.8 (Issue #7) — tier-merged track list read.
     ///
     /// Tier order:
@@ -215,9 +222,11 @@ extension ResourceHandlers {
         targetRegistry: TargetRegistry? = nil,
         fileReader: LogicProjectFileReader.Runtime
     ) async throws -> ReadResource.Result {
+        if await cache.railIdentityUncertain { return staleResource(uri) }
         let targetSnapshot: TargetRegistrySnapshot?
         if FeatureFlags.adr002TargetRef, let targetRegistry {
-            targetSnapshot = await targetRegistry.currentSnapshot
+            let current = await targetRegistry.currentSnapshot
+            targetSnapshot = current.allowsReferences ? current : nil
         } else {
             targetSnapshot = nil
         }
@@ -272,7 +281,7 @@ extension ResourceHandlers {
                     registry: targetRegistry,
                     snapshot: targetSnapshot
                 ) else {
-                    throw MCPError.internalError("track target snapshot became stale during resource emission")
+                    return staleResource(uri)
                 }
                 references = issued.byRow
             }
@@ -446,6 +455,7 @@ extension ResourceHandlers {
         targetRegistry: TargetRegistry? = nil,
         router: ChannelRouter? = nil
     ) async throws -> ReadResource.Result {
+        if await cache.railIdentityUncertain { return staleResource(uri) }
         // The one capture `inspect_session` builds from, so the graph and that report's routing
         // section come from the same reading (#291). This read runs after every poll, outside
         // the #199 deadline: the inert file reader keeps it to cache and registry reads, with no
@@ -465,7 +475,7 @@ extension ResourceHandlers {
             // The mixer issues through the same path as logic://tracks, so reading it first binds
             // the same trk_ references rather than finding none (#291 R0).
             guard capture.issued != nil, capture.mixerReferences != nil else {
-                throw MCPError.internalError("mixer target snapshot became stale during resource emission")
+                return staleResource(uri)
             }
             var payload: [[String: Any]] = []
             payload.reserveCapacity(strips.count)
@@ -479,6 +489,7 @@ extension ResourceHandlers {
             stripsJSON = encodeJSONObject(payload)
             // From the cached name and poller-filled bundle path only.
             if let issuance = capture.projectIssuance {
+                if case .stale = issuance { return staleResource(uri) }
                 project = try routingProjectBinding(for: issuance)
             }
         } else {
@@ -556,9 +567,11 @@ extension ResourceHandlers {
         fileReader: LogicProjectFileReader.Runtime,
         targetRegistry: TargetRegistry? = nil
     ) async throws -> ReadResource.Result {
+        if await cache.railIdentityUncertain { return staleResource(uri) }
         let targetSnapshot: TargetRegistrySnapshot?
         if FeatureFlags.adr002TargetRef, let targetRegistry {
-            targetSnapshot = await targetRegistry.currentSnapshot
+            let current = await targetRegistry.currentSnapshot
+            targetSnapshot = current.allowsReferences ? current : nil
         } else {
             targetSnapshot = nil
         }
@@ -591,13 +604,15 @@ extension ResourceHandlers {
         // resource request.  A live AX cache entry must never mask the exact
         // on-disk document path: clients use this path as their write boundary.
         let identityFetchedAt = Date()
-        let metadata = await LogicProjectFileReader.read(runtime: fileReader)
+        // A temporary Logic bundle is not a saved document or a save/close target.
+        let unsaved = await cache.hasUnsavedRail
+        let metadata = unsaved ? nil : await LogicProjectFileReader.read(runtime: fileReader)
         if let metadata,
            let path = cached.filePath?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty,
            !sameProjectBundle(path, metadata.bundlePath) {
             // Positive current-document evidence contradicts this cached owner.
             // Do not mix projects, retarget the cache or issue its old reference.
-            throw MCPError.internalError(staleProjectIssuanceMessage)
+            return staleResource(uri)
         }
 
         var info = cacheFresh ? cached : ProjectInfo()
@@ -719,7 +734,7 @@ extension ResourceHandlers {
             case .unobserved:
                 break
             case .stale:
-                throw MCPError.internalError(staleProjectIssuanceMessage)
+                return staleResource(uri)
             }
         }
         if FeatureFlags.adr006VersionedCache {
@@ -842,6 +857,7 @@ extension ResourceHandlers {
         targetRegistry: TargetRegistry? = nil,
         router: ChannelRouter? = nil
     ) async throws -> ReadResource.Result {
+        if await cache.railIdentityUncertain { return staleResource(uri) }
         // The individual endpoint bootstraps project/track issuance through the same capture as
         // the collection. Reading this first must not require a preliminary public resource read.
         let capture = await SessionPopulationObservation.capture(
@@ -869,7 +885,7 @@ extension ResourceHandlers {
         if capture.targetSnapshot != nil {
             var object = jsonObject(strip) as? [String: Any] ?? [:]
             guard capture.issued != nil, capture.mixerReferences != nil else {
-                throw MCPError.internalError("mixer target snapshot became stale during resource emission")
+                return staleResource(uri)
             }
             if let reference = capture.mixerReference(at: row) {
                 object["mixer_strip_ref"] = reference.rawValue

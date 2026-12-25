@@ -21,6 +21,7 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     private var shown = 1
     private var steps: [[Int]]
     private(set) var writes: [String] = []
+    private(set) var controls: [Double] = []
     /// Logic answers the next write to this parameter with this step instead.
     private var stuck: [String: Int] = [:]
     /// Written to right after the n-th write, as a user would.
@@ -32,7 +33,13 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     func stopFeedback() { mute = true }
     /// Logic in front with the plug-in window closed: a write is taken and not answered until an insert press opens it.
     private var windowClosed = false
+    private var silenceNextWrite = false
+    func withholdNextEcho() { silenceNextWrite = true }
     func closeWindow() { windowClosed = true }
+    /// Logic on a new connection: the last step it got for each parameter counts as 0, and the same step again is dropped.
+    private var received: [String: Int]?
+    private var reportDroppedEdit = false
+    func connectNew(reportEdit: Bool = false) { received = [:]; reportDroppedEdit = reportEdit }
     private var lastSent: [String: [OSCArgument]] = [:]
     private var cache: [String: OSCEcho] = [:]
     private var seq: UInt64 = 0
@@ -58,7 +65,7 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     func makeStuck(_ name: String, at step: Int?) { stuck[name] = step }
     func intrude(after writes: Int, _ name: String, _ step: Int) { intruder = (writes, name, step) }
     func fallSilent(after writes: Int) { silentAfter = writes }
-    func forgetWrites() { writes = [] }
+    func forgetWrites() { writes = []; controls = [] }
 
     private var firstOnPage: Int { max(0, min((page - 1) * 16, parameters.count - 16)) }
     private var pageCount: Int { max(1, (parameters.count + 15) / 16) }
@@ -106,10 +113,24 @@ private actor PluginPagesSurface: OSCSurfaceLink {
             let index = firstOnPage + slot - 1
             guard index < parameters.count, focused == 0, visible(index), let value = arguments.first?.number else { return true }
             writes.append(parameters[index].name)
+            controls.append(value)
             let last = Double(parameters[index].texts.count - 1)
-            let previous = steps[selected][index]
-            steps[selected][index] = stuck.removeValue(forKey: parameters[index].name) ?? Int((value * last).rounded())
-            if !windowClosed { push() }
+            let previous = steps[selected][index], step = Int((value * last).rounded())
+            if let seen = received {
+                received?[parameters[index].name] = step
+                if seen[parameters[index].name, default: 0] == step {
+                    // A user edit may arrive immediately or only on the next page read.
+                    if let next = intruder, writes.count == next.after, next.name == parameters[index].name {
+                        intruder = nil
+                        steps[selected][index] = next.step
+                        if reportDroppedEdit { push() }
+                    }
+                    return true
+                }
+            }
+            steps[selected][index] = stuck.removeValue(forKey: parameters[index].name) ?? step
+            if !windowClosed && !silenceNextWrite { push() }
+            silenceNextWrite = false
             if echoOnly == parameters[index].name { steps[selected][index] = previous }
             if let next = intruder, writes.count == next.after { intruder = nil; turn(next.name, to: next.step, track: selected) }
             return true
@@ -250,6 +271,36 @@ struct Issue955ParameterListTests {
         #expect(await fake.writes.isEmpty)
     }
 
+    @Test func earlierListCannotReplayOrUndoOnAnIdenticalInsert() async throws {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        let channel = listChannel(fake)
+        var params = request("Phat FX", key: "switch", changes: two)
+        params["project_epoch"] = "0"
+        let made = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: params))
+        #expect(made["state"] as? String == "A")
+        await fake.forgetWrites()
+        for (epoch, path) in [("1", "/Other/Same.logicx"), ("2", listProject)] {
+            params["project_epoch"] = epoch
+            params["project_expected_path"] = path
+            let apply = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: params))
+            do {
+                let held = apply["idempotency_conflict"] as? Bool == true
+                #expect(held)
+            }
+            do {
+                let held = apply["write_attempted"] as? Bool == false
+                #expect(held)
+            }
+            let undo = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: params))
+            #expect(undo["error"] as? String == "stale_target_reference")
+            do {
+                let held = undo["write_attempted"] as? Bool == false
+                #expect(held)
+            }
+            #expect(await fake.writes.isEmpty)
+        }
+    }
+
     @Test("one key writes once: a repeat gives the first answer, another list under it is refused")
     func idempotency() async throws {
         let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
@@ -308,8 +359,21 @@ struct Issue955ParameterListTests {
         let result = body(await listChannel(fake).execute(operation: "plugin.apply_parameters_verified",
             params: request("Phat FX", key: "miss", changes: two)))
         #expect(result["state"] as? String == "A", "\(result)")
-        #expect(await fake.writes == ["P3", "P19", "P19"])
+        // The present value goes out before the repeat.
+        #expect(await fake.writes == ["P3", "P19", "P19", "P19"])
         #expect(await fake.text("P19") == "2.0 dB")
+    }
+
+    @Test("A first 0 on a new connection, which Logic drops, arrives after the present value (LB-171)")
+    func firstZero() async throws {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        await fake.connectNew()
+        let result = body(await listChannel(fake).execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "zero", changes: [["param": "P3", "control": 0.0]])))
+        #expect(result["state"] as? String == "A", "\(result)")
+        #expect(await fake.writes == ["P3", "P3", "P3"])
+        #expect(await fake.controls == [0, 0.5, 0])
+        #expect(await fake.text("P3") == "0.0 dB")
     }
 
     @Test("a write Logic does not take stops the list and puts back what was written before it")
@@ -343,13 +407,23 @@ struct Issue955ParameterListTests {
             params: request("Phat FX").merging(["param": "P3", "value": "0.9", "unit": "osc_control"]) { _, new in new }))
         #expect(single["state"] as? String == "A", "\(single)")
         #expect(await fake.text("P3") == "9.0 dB")
-        // The value it holds decides, also when that is not the one written.
-        await fake.closeWindow()
+    }
+
+    @Test(arguments: [0.55, 0.58, 0.54, 0.1])
+    func silentThirdValue(requested: Double) async {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        let channel = listChannel(fake)
+        // Focusing the insert can reopen the window before the first write.
+        await fake.withholdNextEcho()
         await fake.makeStuck("P5", at: 6)
         let other = body(await channel.execute(operation: "plugin.apply_parameters_verified",
-            params: request("Phat FX", key: "b", changes: [["param": "P5", "value": 0.1]])))
-        #expect(statuses(other) == ["P5": "rejected"], "\(other)")
-        #expect((other["restoration"] as? [String: Any])?["outcome"] as? String == "fully_restored")
+            params: request("Phat FX", key: "b", changes: [["param": "P5", "value": requested]])))
+        let rounded = requested == 0.55 || requested == 0.58
+        #expect(statuses(other) == ["P5": rounded ? "rejected" : "unknown"], "\(other)")
+        let outcome = (other["restoration"] as? [String: Any])?["outcome"] as? String
+        #expect(outcome == (rounded ? "fully_restored" : "restoration_failed"))
+        #expect(await fake.writes == (rounded ? ["P5", "P5"] : ["P5"]))
+        #expect(await fake.text("P5") == (rounded ? "5.0 dB" : "6.0 dB"))
     }
 
     @Test("no answer to a write is reported as unknown, never as unchanged")
@@ -444,56 +518,58 @@ struct Issue955ParameterListTests {
         #expect(on.first?.status == "unchanged")
     }
 
-    @Test("Platinum Digital rejects Auto Gain Off before ratio, including raw surface requests")
-    func autoGainPreflight() async throws {
+    @Test("Platinum Digital reaches Off on the first and later writes through apply and undo",
+          arguments: ["auto_release", "auto_gain"], [false, true])
+    func platinumOff(_ key: String, _ undoOff: Bool) async throws {
+        let parameters = try measured(OSCParameterTable.compressor)
+        let fake = PluginPagesSurface(insert: "Compressor", parameters: parameters, steps: start(parameters))
+        let gain = key == "auto_gain"
+        let name = gain ? "AutoGain" : "Auto Rel"
+        let channel = listChannel(fake)
+        await fake.turn(name, to: undoOff ? 0 : (gain ? 2 : 1))
+        await fake.connectNew()
+        for iteration in 0...1 {
+            let id = "off-\(iteration)"
+            let setting: Any
+            if gain { setting = undoOff ? "-12 dB" : "Off" } else { setting = undoOff }
+            let expectedControls: [Double] = iteration == 0 ? [0, 1, 0] : [0]
+            let applied = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+                params: request("Compressor", key: id, changes: [["param": key, "value": setting]])))
+            #expect(applied["state"] as? String == "A", "\(applied)")
+            if undoOff {
+                #expect(await fake.text(name) == (gain ? "-12dB" : "On"))
+                if iteration == 0 { await fake.connectNew() }
+                await fake.forgetWrites()
+            } else {
+                #expect(await fake.text(name) == "Off")
+                #expect(await fake.controls == expectedControls)
+            }
+            let undone = body(await channel.execute(operation: "plugin.undo_parameters_verified",
+                params: request("Compressor", key: id)))
+            #expect(undone["state"] as? String == "A", "\(undone)")
+            if undoOff {
+                #expect(await fake.controls == expectedControls)
+                #expect(await fake.text(name) == "Off")
+            } else {
+                #expect(await fake.text(name) == (gain ? "-12dB" : "On"))
+            }
+            #expect(await fake.text("CirctTyp") == "PltnDigt")
+            await fake.forgetWrites()
+        }
+    }
+
+    @Test("A user edit after a dropped zero or the present value survives retry and rollback", arguments: [1, 2], [false, true])
+    func editDuringRetry(_ after: Int, _ reportEdit: Bool) async throws {
         let parameters = try measured(OSCParameterTable.compressor)
         let fake = PluginPagesSurface(insert: "Compressor", parameters: parameters, steps: start(parameters))
         await fake.turn("AutoGain", to: 2)
-        let channel = listChannel(fake)
-        let requests: [[String: Any]] = [["param": "auto_gain", "value": "Off"], ["param": "AutoGain", "control": 0]]
-        for row in requests {
-            let changes: [[String: Any]] = [["param": "ratio", "value": 4.1], row]
-            let result = body(await channel.execute(operation: "plugin.apply_parameters_verified",
-                params: request("Compressor", key: "gain", changes: changes)))
-            #expect(result["state"] as? String == "C")
-            let writeAttempted = try #require(result["write_attempted"] as? Bool)
-            #expect(!writeAttempted)
-            let mentionsAutoGain = try #require((result["hint"] as? String)?.contains("Platinum Digital kept Auto Gain"))
-            #expect(mentionsAutoGain)
-            #expect(await fake.writes.isEmpty)
-        }
-        let allowed = body(await channel.execute(operation: "plugin.apply_parameters_verified",
-            params: request("Compressor", key: "gain", changes: [["param": "auto_gain", "value": "0 dB"]])))
-        #expect(allowed["state"] as? String == "A", "\(allowed)")
-    }
-
-    @Test("Platinum Digital refuses Auto Release Off before any write, including an explicit model change")
-    func autoReleasePreflight() async throws {
-        let parameters = try measured(OSCParameterTable.compressor)
-        let fake = PluginPagesSurface(insert: "Compressor", parameters: parameters, steps: start(parameters))
-        let channel = listChannel(fake)
-        let changes: [[String: Any]] = [["param": "ratio", "value": 4.1], ["param": "auto_release", "value": false]]
-        let result = body(await channel.execute(operation: "plugin.apply_parameters_verified",
-            params: request("Compressor", key: "a", changes: changes)))
-        #expect(result["state"] as? String == "C")
-        let writeAttempted = try #require(result["write_attempted"] as? Bool)
-        #expect(!writeAttempted)
-        #expect(statuses(result)["auto_release"] == "unsupported_circuit")
-        let mentionsPlatinum = try #require((result["hint"] as? String)?.contains("Platinum Digital"))
-        #expect(mentionsPlatinum)
-        #expect(await fake.writes.isEmpty)
-
-        let allowed = body(await channel.execute(operation: "plugin.apply_parameters_verified",
-            params: request("Compressor", key: "a", changes: changes + [["param": "type", "value": "Studio VCA"]])))
-        #expect(allowed["state"] as? String == "A", "\(allowed)")
-        #expect(await fake.text("Auto Rel") == "Off")
-        await fake.turn("Auto Rel", to: 1)
-        await fake.forgetWrites()
-        let denied = body(await channel.execute(operation: "plugin.apply_parameters_verified",
-            params: request("Compressor", key: "b", changes: [["param": "Auto Rel", "control": 0],
-                ["param": "CirctTyp", "control": 0]])))
-        #expect(statuses(denied)["Auto Rel"] == "unsupported_circuit")
-        #expect(await fake.writes.isEmpty)
+        await fake.connectNew(reportEdit: reportEdit)
+        await fake.intrude(after: after, "AutoGain", 1)
+        let result = body(await listChannel(fake).execute(operation: "plugin.apply_parameters_verified",
+            params: request("Compressor", key: "edit", changes: [["param": "auto_gain", "value": "Off"]])))
+        #expect(result["state"] as? String == "C", "\(result)")
+        #expect(await fake.controls == (after == 1 ? [0] : [0, 1]))
+        #expect(await fake.text("AutoGain") == "0dB")
     }
 
     @Test("#299: ratio, attack, release and make-up in their own units, the circuit type by name and first")

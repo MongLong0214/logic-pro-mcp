@@ -8,17 +8,23 @@ import Testing
 @Suite("Export by panel")
 struct ExportByPanelTests {
     struct Place {
+        let scratch: TestScratch
         let root: URL
         let mine: String, other: String, out: String, foreign: String
 
         init() throws {
-            root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("export-panel-\(UUID().uuidString)")
+            let folder = try TestScratch.directory("export-panel-")
+            scratch = folder
+            root = scratch.url
+            var ready = false
+            defer { if !ready { folder.remove() } }
             (mine, other) = (root.path + "/mine/Same.logicx", root.path + "/other/Same.logicx")
             (out, foreign) = (root.path + "/out", root.path + "/other/out")
             for folder in [mine + "/Alternatives/000", other + "/Alternatives/000", out, foreign] {
                 try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
             }
             for project in [mine, other] { try Data([1]).write(to: URL(fileURLWithPath: project + "/Alternatives/000/ProjectData")) }
+            ready = true
         }
 
         func logic() -> ExportPanelLogicModel { .init(projects: [mine, other], front: 1, rememberedFolder: foreign) }
@@ -31,12 +37,25 @@ struct ExportByPanelTests {
         func save() throws { try Data([1, 2]).write(to: URL(fileURLWithPath: mine + "/Alternatives/000/ProjectData")) }
     }
 
+    @Test(arguments: [PanelKey.goToFolder, .confirm])
+    func frontmostIsRecheckedAfterThePanelTitle(_ key: PanelKey) {
+        let lines = key.script(to: "Save").split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let index = lines.firstIndex(of: key.rawValue), index >= 2 else {
+            Issue.record("Missing guarded panel key")
+            return
+        }
+        #expect(lines[index - 2].contains("AXTitle"))
+        #expect(lines[index - 1].contains("if frontmost is false then return"))
+    }
+
     @Test("a project behind another one is bounced to the given folder and name, with the settings read from the window")
     func bouncesTheNamedProject() throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
         #expect(outcome.state == .verified)
         #expect(outcome.path == place.target)
+        #expect(model.keys == [.confirm])
         #expect(model.presses == 1)
         #expect(model.front == 0)
         #expect(place.files(place.out) == ["Mix.v1 é.wav"])
@@ -57,6 +76,7 @@ struct ExportByPanelTests {
     @Test("a setting the caller did not name stays as Logic has it and is in the answer")
     func unnamedSettingStays() throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         model.offersDepths = []
         let outcome = ProjectBounce.perform(place.request(depth: nil), logic: model.logic)
         #expect(outcome.state == .verified)
@@ -67,6 +87,7 @@ struct ExportByPanelTests {
     @Test("a bounce command that a closed menu still shows as off is read again with the menu open")
     func staleMenuItem() throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         model.itemsStale = true
         #expect(ProjectBounce.perform(place.request(), logic: model.logic).state == .verified)
         #expect(model.presses == 1)
@@ -75,6 +96,7 @@ struct ExportByPanelTests {
     @Test("the press waits for a confirm button that is still off after the folder sheet closed")
     func confirmButtonComesOnLate() throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         model.confirmPause = 2
         #expect(ProjectBounce.perform(place.request(), logic: model.logic).state == .verified)
         #expect(model.presses == 1)
@@ -87,6 +109,7 @@ struct ExportByPanelTests {
     @Test("whatever fails before the press ends the run: no press, no file in either folder, no panel left", arguments: Trouble.allCases)
     func failureBeforeThePress(_ trouble: Trouble) throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         var request = place.request(depth: .b16)
         var stage = ""
         switch trouble {
@@ -116,7 +139,7 @@ struct ExportByPanelTests {
         #expect(outcome.stage == stage)
         #expect(!outcome.fired)
         #expect(model.presses == 0)
-        if [.folderSheetMissing, .folderSheetWithoutFocus].contains(trouble) { #expect(model.keys == [.goToFolder]) }
+        if [.folderSheetMissing, .folderSheetWithoutFocus].contains(trouble) { #expect(model.keys.isEmpty) }
         #expect(!model.panelIsOpen())
         #expect(place.files(place.out).isEmpty)
         #expect(place.files(place.foreign) == before)
@@ -131,6 +154,7 @@ struct ExportByPanelTests {
     @Test("a Save As panel the user opens meanwhile is neither filled nor pressed, and nothing else is pressed beside it", arguments: Moment.allCases)
     func usersSavePanel(_ moment: Moment) throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         switch moment {
         case .withTheBounceWindow: model.whenPanelComes = { if $0.open == .bounce { $0.userPanel = Self.userSave } }
         case .withTheFolderPanel: model.whenPanelComes = { if $0.open == .savePanel { $0.userPanel = Self.userSave } }
@@ -142,6 +166,11 @@ struct ExportByPanelTests {
         let outcome = ProjectBounce.perform(place.request(), logic: model.logic), hint = outcome.hint ?? ""
         #expect(outcome.state == .refused)
         #expect(outcome.stage == (moment == .insteadOfTheFolderPanel ? "save_panel_missing" : "dialog_beside"))
+        let envelope = sharedJSONObject(ProjectBounce.envelope(outcome, place.request()).message)
+        do {
+            let held = envelope?["safe_to_retry"] as? Bool == false
+            #expect(held)
+        }
         #expect(model.userPanelPresses == 0)
         #expect(model.userPanel != nil)
         #expect(model.presses == 0)
@@ -155,6 +184,7 @@ struct ExportByPanelTests {
     @Test("an Open panel of the user is not taken for the panel of the stem export", arguments: [false, true])
     func usersOpenPanel(alone: Bool) throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         model.folderPanelStaysAway = alone
         model.whenPanelComes = { $0.userPanel = ("열기", "open-panel") }
         let outcome = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
@@ -169,6 +199,7 @@ struct ExportByPanelTests {
     @Test("an open plug-in window is no dialog: a failed export ends at once and does not say that a panel stays")
     func plugInWindow() throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         (model.plugInIsOpen, model.offersDepths) = (true, ["24비트"])
         let outcome = ProjectBounce.perform(place.request(depth: .b16), logic: model.logic)
         #expect(outcome.stage == "setting_not_taken")
@@ -183,6 +214,7 @@ struct ExportByPanelTests {
     @Test("no pop-up menu stays open after a refusal", arguments: ["opens late", "does not close", "does not take"])
     func popUpMenu(_ trouble: String) throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         switch trouble {
         case "opens late": model.menuDelay = 3
         case "does not close": model.menuStays = true
@@ -198,6 +230,7 @@ struct ExportByPanelTests {
     @Test("an existing file is never replaced without the caller saying so")
     func existingFile() throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         try Data([7]).write(to: URL(fileURLWithPath: place.target))
         #expect(ProjectBounce.perform(place.request(), logic: model.logic).stage == "artifact_exists")
         #expect(model.menuPresses == 0)
@@ -209,6 +242,7 @@ struct ExportByPanelTests {
     @Test("a file that appears at the target during the render is kept, and so is the bounce")
     func targetAppearsDuringTheRender() throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         model.whenPressed = { _ in try? Data([7]).write(to: URL(fileURLWithPath: place.target)) }
         let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
         #expect(outcome.state == .uncertain)
@@ -235,6 +269,7 @@ struct ExportByPanelTests {
     @Test("while Logic still renders nothing is started; afterwards the finished file is taken, not made again")
     func resumeWhileRenderingAndAfter() throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         interrupted(place, model)
         let during = ProjectBounce.perform(place.request(), logic: model.logic)
         #expect(during.state == .uncertain)
@@ -254,6 +289,7 @@ struct ExportByPanelTests {
     @Test("sent, but Logic made no file: it is exported again")
     func sentAndNothingThere() throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         interrupted(place, model)
         model.cancelRender()
         model.renderTime = 1
@@ -274,6 +310,7 @@ struct ExportByPanelTests {
     @Test("a file that is not proved to be the wanted result is neither placed, nor replaced, nor made again", arguments: Doubt.allCases)
     func doubtfulResult(_ doubt: Doubt) throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         interrupted(place, model)
         let staging = ExportStaging.bounce(project: place.mine, target: place.target)
         if doubt == .cutShort { model.writtenSeconds = 0.5 }
@@ -304,6 +341,7 @@ struct ExportByPanelTests {
     @Test("Logic is idle after the press and the file stays short: uncertain, not sent again")
     func shortResult() throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         model.writtenSeconds = 0.5
         let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
         #expect(outcome.state == .uncertain)
@@ -315,6 +353,7 @@ struct ExportByPanelTests {
     @Test("Cycle is put back after the bounce, also by the call that finds the finished file")
     func cycleIsPutBack() throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         var logic = model.logic
         let base = logic.prepare
         var restored: [Bool] = []
@@ -369,6 +408,7 @@ struct ExportByPanelTests {
     @Test("Cycle is put back when the result stays incomplete, and only once")
     func cycleAfterAnIncompleteResult() throws {
         let place = try Place(), model = place.logic(), cycle = CycleBox(), logic = cycle.attach(model.logic)
+        defer { place.scratch.remove() }
         model.writtenSeconds = 0.5
         let first = try answer(place, logic, timeout: 60)
         #expect(first["failure_stage"] as? String == "result_incomplete")
@@ -384,6 +424,7 @@ struct ExportByPanelTests {
     @Test("while Logic renders on, the answer says that Cycle is not put back, and how it was")
     func cycleAfterTheTimeout() throws {
         let place = try Place(), model = place.logic(), cycle = CycleBox(), logic = cycle.attach(model.logic)
+        defer { place.scratch.remove() }
         model.renderTime = 100
         for stage in ["timed_out", "still_exporting"] {
             let during = try answer(place, logic)
@@ -406,6 +447,7 @@ struct ExportByPanelTests {
     @Test("a refused export that cannot put Cycle back keeps the state for the next call")
     func cycleAfterARefusal() throws {
         let place = try Place(), model = place.logic(), cycle = CycleBox(), logic = cycle.attach(model.logic)
+        defer { place.scratch.remove() }
         model.whenPanelComes = { $0.userPanel = Self.userSave }
         cycle.canRestore = false
         let refused = try answer(place, logic)
@@ -426,6 +468,7 @@ struct ExportByPanelTests {
     @Test("a Cycle state that could not be put back is not replaced by the one the export set")
     func cycleKeepsItsFirstState() throws {
         let place = try Place(), model = place.logic(), cycle = CycleBox(), logic = cycle.attach(model.logic)
+        defer { place.scratch.remove() }
         model.renderTime = 100
         #expect(try answer(place, logic)["failure_stage"] as? String == "timed_out")
         model.cancelRender()
@@ -447,9 +490,11 @@ struct ExportByPanelTests {
     @Test("stems go into a new folder in the destination; a call in between finds them")
     func stems() throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         model.renderTime = 400
         func export() -> StemExport.Outcome { StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic) }
         #expect(export().stage == "timed_out")
+        #expect(model.keys == [.goToFolder, .confirm])
         #expect(export().stage == "still_exporting")
         model.advance(400)
         let folder = place.out + "/Same stems", outcome = export()
@@ -468,6 +513,7 @@ struct ExportByPanelTests {
     @Test("stems of a project that was saved since are not taken")
     func stemsOfASavedProject() throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         model.renderTime = 400
         func export() -> StemExport.Outcome { StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic) }
         #expect(export().stage == "timed_out")
@@ -480,6 +526,7 @@ struct ExportByPanelTests {
     @Test("fewer files than tracks is not a finished export")
     func missingStem() throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         model.stems = ["Same"]
         let outcome = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
         #expect(outcome.state == .uncertain)
@@ -490,6 +537,7 @@ struct ExportByPanelTests {
     @Test("Logic's panels are left on the folder the caller named, and nothing of the export stays beside the result")
     func rememberedFolder() throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         #expect(ProjectBounce.perform(place.request(), logic: model.logic).state == .verified)
         #expect(model.rememberedFolder == place.out)
         #expect(place.files(place.out) == ["Mix.v1 é.wav"])
@@ -498,6 +546,7 @@ struct ExportByPanelTests {
     @Test("a destination that cannot be written is refused before Logic is touched")
     func unwritableDestination() throws {
         let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: place.out)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: place.out) }
         let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
@@ -516,6 +565,7 @@ struct ExportByPanelTests {
         #expect(BounceSettings.sampleRate(of: "192kHz") == 192_000)
         #expect(BounceSettings.seconds(in: "582KB의 여유 디스크 공간 필요(재생 시간 0:02)") == 2)
         #expect(BounceSettings.seconds(in: "1.2 GB (1:02:03)") == 3723)
+        #expect(BounceSettings.seconds(in: "Requiert 582KB d’espace disque libre (durée 1\u{A0}h\u{A0}02)") == 62)
         #expect(BounceSettings.seconds(in: "1 1 1 1") == nil)
     }
 }

@@ -1,3 +1,4 @@
+@preconcurrency import ApplicationServices
 import Foundation
 import MCP
 import Testing
@@ -62,6 +63,62 @@ struct LateTransportPressTests {
         #expect(body["poll_attempts"] as? Int == 5)
         #expect(body["recording_note"] as? String == TransportDispatcher.recordingLeftBehind)
         #expect(await channel.presses == 1)
+    }
+
+    @Test func recordDoesNotInferArmingFromTransportAlone() async throws {
+        let channel = LateChannel(before: TransportState(), after: Self.recording, landsAfterReads: 0)
+        let (body, isError) = try await Self.send("record", to: channel)
+        #expect(!isError)
+        #expect(body["recording_note"] as? String == TransportDispatcher.recordingLeftBehind)
+        #expect(body["observed_record_arm"] == nil)
+        #expect(body["record_arm_note"] as? String == "record arm not readable")
+        #expect(body["record_arm_phase"] as? String == "before")
+    }
+
+    @Test func recordArmCanSettleAfterTheTransportAndAnUnreadableHeader() async {
+        typealias Arm = AccessibilityChannel.ObservedArm
+        let before = Arm(document: "a", index: 3, armed: false)
+        let after = Arm(document: "a", index: 3, armed: true)
+        var readings = Array(repeating: AccessibilityChannel.ArmRead.observed(before), count: 21)
+        readings += [.unavailable("header_children"), .observed(after)]
+        let result = await TransportDispatcher.recordArmEvidence(before: .observed(before),
+            read: { readings.removeFirst() }, sleep: { _ in })
+        let change = result["observed_record_arm"] as? [String: Any]
+        do {
+            let held = change?["after"] as? Bool == true
+            #expect(held)
+        }
+        #expect(result["record_arm_polls"] as? Int == 23)
+        #expect(readings.isEmpty)
+        for other in [Arm(document: "b", index: 3, armed: true), Arm(document: "a", index: 2, armed: true)] {
+            readings = [.observed(other), .observed(after)]
+            let refused = await TransportDispatcher.recordArmEvidence(before: .observed(before),
+                read: { readings.removeFirst() }, sleep: { _ in })
+            #expect(refused["observed_record_arm"] == nil)
+            #expect(refused["record_arm_phase"] as? String == "after")
+            #expect(readings.count == 1)
+        }
+    }
+
+    @Test func directHeaderCheckboxReadsIdleAndRecordingLabelsAndRejectsMixedValues() {
+        let b = FakeAXRuntimeBuilder()
+        let header = b.element(1), box = b.element(2)
+        b.setChildren(header, [box])
+        b.setRole(box, kAXCheckBoxRole as String)
+        let active = AXLocalePolicy.trackRecordEnableRecording.labels
+        #expect(active.contains("녹음 중 녹음 활성화"))
+        #expect(active.count == 10)
+        let idle = [AXLocalePolicy.trackRecordEnableCheckbox.canonical, AXLocalePolicy.trackRecordButton.variants[0]]
+        for label in idle + active {
+            b.setAttribute(box, kAXDescriptionAttribute as String, label)
+            for value in [0, 1, 2] {
+                b.setAttribute(box, kAXValueAttribute as String, value)
+                switch AccessibilityChannel.headerArm(header, document: "a", index: 3, ax: b.makeAXRuntime()) {
+                case .observed(let arm): #expect(value != 2 && arm.armed == (value == 1))
+                case .unavailable(let why): #expect(value == 2 && why == "checkbox_value")
+                }
+            }
+        }
     }
 
     @Test func aStopThatNeverLandsKeepsTheChannelsError() async throws {

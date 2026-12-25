@@ -1,0 +1,55 @@
+{
+  "schema": 3,
+  "id": "2026-12-25-undo-mixer-selection",
+  "date": "2026-12-25",
+  "subject": "Mixer selection after rename Undo",
+  "question": "Can one selection reunite the track list and Mixer after Undo?",
+  "verdict": "partial",
+  "issues": [
+    2008
+  ],
+  "surface": "mixer.channel_strips",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "Rename four tracks, sort, undo the sort and undo each rename. Read selected headers and Mixer AXSelectedChildren. Recreate the split before each trial. Press Mackie Select once on the same or another track, write the same strip alone in the visible Mixer, or wait. Repeat the button and wait trials with the Mixer hidden and reopen it.",
+    "expected": "The list stays on the last row as the Mixer selection grows. A single selection leaves both views on the target.",
+    "cost": "Requires a disposable Logic project and live Accessibility access."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Channels/ControlSelection.swift:ControlSelection",
+    "Sources/LogicProMCP/Channels/MCUChannel.swift:MCUChannel.executeSelect"
+  ],
+  "evidence": [
+    "evidence/2026-12-25-undo-mixer-selection.trace.json"
+  ],
+  "method": "Compared t9 in mech-run.log (English UI) with same.log (Korean UI). Rail denotes selected headers and mix denotes selected strips. Indices start at zero.",
+  "observations": [
+    {"source":"mech-run.log:95","step":"t9/four/undo1","rail":[3],"mix":[3]},
+    {"source":"mech-run.log:106","step":"t9/four/undo2","rail":[3],"mix":[2,3]},
+    {"source":"mech-run.log:117","step":"t9/four/undo3","rail":[3],"mix":[1,2,3]},
+    {"source":"mech-run.log:128","step":"t9/four/undo4","rail":[3],"mix":[0,1,2,3]},
+    {"source":"same.log:12","result":"mackie same track","hiddenMixer":false,"before":{"rail":[3],"mix":[0,1,2,3]},"after":{"rail":[3],"mix":[3]}},
+    {"source":"same.log:13","result":"mackie other track","hiddenMixer":false,"before":{"rail":[3],"mix":[0,1,2,3]},"after":{"rail":[0],"mix":[0]}},
+    {"source":"same.log:14","result":"mixer write same strip","hiddenMixer":false,"before":{"rail":[3],"mix":[0,1,2,3]},"after":{"rail":[3],"mix":[3]}},
+    {"source":"same.log:15","result":"nothing","hiddenMixer":false,"before":{"rail":[3],"mix":[0,1,2,3]},"after":{"rail":[3],"mix":[0,1,2,3]}},
+    {"source":"same.log:16","result":"mackie same track","hiddenMixer":true,"before":{"rail":[3],"mix":"hidden"},"after":{"rail":[3],"mix":[3]}},
+    {"source":"same.log:17","result":"mackie other track","hiddenMixer":true,"before":{"rail":[3],"mix":"hidden"},"after":{"rail":[0],"mix":[0]}},
+    {"source":"same.log:18","result":"nothing","hiddenMixer":true,"before":{"rail":[3],"mix":"hidden"},"after":{"rail":[3],"mix":[0,1,2,3]}}
+  ],
+  "conclusion": "Each successive rename Undo added a strip while the selected header stayed put. One Mackie press worked even on the selected track and with the Mixer hidden. Writing the same visible strip also worked. Waiting preserved the split.",
+  "limits": [
+    "One host and one fixture. Sends and outputs were not measured.",
+    "Hidden Mixer membership was read on reopening. No hidden Mixer write was recorded. The same.log cleanup later reported an AXPress error."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "The readings concern mixer selection after rename undo. They do not establish the wording of a Logic label."
+  }
+}

@@ -1,0 +1,41 @@
+{
+ "record": "2026-12-24-chord-editor-anchor",
+ "note": "Selected readings in source order within each run. Paths and identifying fields omitted or shortened.",
+ "runs": [
+  {
+   "source": "chord-first.log",
+   "readings": [
+    {
+     "bar": 3,
+     "beat": 1,
+     "observed": "c major",
+     "verified": true,
+     "editor_closed": true
+    },
+    {
+     "bar": 7,
+     "beat": 1,
+     "observed": "c major",
+     "verified": true,
+     "editor_closed": true
+    }
+   ]
+  },
+  {
+   "source": "chord-zoom.log",
+   "readings": [
+    "== fitted bar 3 True {'state': 'B', 'reason': 'readback_unavailable', 'editor_readback': 'unique_anchor_unverified', 'editor_closed': False, 'observed': None, 'chord_track_restored': False, 'error': None, 'hint': None}",
+    "fitted                      AXLayoutItem (580.0, 199.0, 862.0, 24.0) {'AXDescription': 'c major 3 마디 '}",
+    "fitted                AXPopover (472.0, 224.0, 316.0, 551.0) {}",
+    "fitted                        AXTextField (535.5, 257.0, 219.5, 24.0) {'AXDescription': '코드', 'AXValue': 'C'}",
+    "== rowzoom bar 5 True {'state': 'C', 'reason': None, 'editor_readback': None, 'editor_closed': None, 'observed': None, 'chord_track_restored': None, 'error': 'unsupported_state', 'hint': 'A popover is already open in Logic; nothing was written.'}",
+    "== track3 bar 7 True {'state': 'B', 'reason': 'readback_unavailable', 'editor_readback': 'unique_anchor_unverified', 'editor_closed': False, 'observed': None, 'chord_track_restored': False, 'error': None, 'hint': None}",
+    "track3                      AXLayoutItem (-2867.0, 199.0, 862.0, 24.0) {'AXDescription': 'c major 3 마디 '}",
+    "track3                      AXLayoutItem (580.0, 199.0, 862.0, 24.0) {'AXDescription': 'c major 7 마디 '}",
+    "track3                AXPopover (472.0, 224.0, 316.0, 551.0) {}",
+    "track3                        AXTextField (535.5, 257.0, 219.5, 24.0) {'AXDescription': '코드', 'AXValue': 'C'}",
+    "== saved bar 9 True {'state': 'C', 'reason': None, 'editor_readback': None, 'editor_closed': None, 'observed': None, 'chord_track_restored': None, 'error': 'unsupported_state', 'hint': 'A popover is already open in Logic; nothing was written.'}"
+   ]
+  }
+ ]
+}

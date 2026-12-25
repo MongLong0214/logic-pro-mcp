@@ -9136,3 +9136,14 @@ func testIssue955ReadAcquisitionStopsWhenRankingEndsCustody(_ param: String, _ c
     #expect(fixture.targetOpenControlPressCount.value == 0)
     #expect(fixture.axActions.value.isEmpty)
 }
+
+@Test func compressorReportsOnlyObservedSelectionChangesInTheSameDocument() {
+    typealias Snapshot = AccessibilityChannel.PluginSelection
+    let before = Snapshot(document: "a", selected: [3])
+    let result = ChannelResult.success(#"{"success":true,"state":"A"}"#)
+    let changed = before.reportingChange(to: Snapshot(document: "a", selected: [0]), in: result)
+    let evidence = decodedJSONObject(changed.message)?["observed_track_selection"] as? [String: [Int]]
+    #expect(evidence == ["before": [3], "after": [0]])
+    #expect(before.reportingChange(to: before, in: result).message == result.message)
+    #expect(before.reportingChange(to: Snapshot(document: "b", selected: [0]), in: result).message == result.message)
+}

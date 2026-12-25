@@ -103,11 +103,12 @@ private let trackNameActuation = TrackSortVerifier.ActuatedMenuItem(
 // Construction precedes child execution; parent reads follow await child.value. Counters use their own lock.
 // Builder access is sequential in these tests; no production AX reference is captured here.
 private struct TrackSortAXFixture: @unchecked Sendable {
+    enum Redraw: Sendable { case reuseRows, rebuildRows }
     enum Drift: Sendable {
-        case stackDuringNames, stackDuringSecondPoll, retitle, disable, replace, rename
+        case firstPostPressWindowFailure, firstInstrumentWindowFailure, stackDuringNames, stackDuringSecondPoll, retitle, disable, replace, rename
         case missingRole, malformedRole, missingRoleAfterPress, malformedRoleAfterPress
         case recycledStack, recycledName, hiddenStack, disabledAtLookup, scrollable, competingRail, transientWindowFailure
-        case stackDuringVisibility, stackDuringSecondVisibility, documentAfterPress, duplicateAfterPress
+        case stackDuringVisibility, stackDuringSecondVisibility, documentAfterPress, windowAfterPress, duplicateAfterPress
         case recordingDuringNames
         /// After every shape check of one census, before its closing document read.
         case stackAfterCensusShapes, stackAfterSettlingShapes, reorderAfterCensusShapes
@@ -135,6 +136,9 @@ private struct TrackSortAXFixture: @unchecked Sendable {
 
     init(
         orderAfterPress: [Int],
+        instrumentOrder: [Int]? = nil,
+        offersSortUndo: Bool = false,
+        redraw: Redraw? = nil,
         expectedReferenceOrder: [Int]? = nil,
         names: [String] = ["Kick", "Bass", "Piano"],
         observedNames: [String]? = nil,
@@ -145,6 +149,8 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         drift: Drift? = nil,
         railUnreadableAfterPress: Bool = false,
         postPressOrders: [[Int]]? = nil,
+        failedPolls: Set<Int> = [],
+        failedStage: String = "AXWindows",
         windowsReadStatus: AXHelpers.AXStatusError? = nil,
         railRoleReadStatus: AXHelpers.AXStatusError? = nil,
         menuEnabledReadStatus: AXHelpers.AXStatusError? = nil,
@@ -252,6 +258,19 @@ private struct TrackSortAXFixture: @unchecked Sendable {
             }
             builder.setChildren(rail, exposed)
         }
+        @Sendable func displayInstrumentOrder(_ order: [Int], undoing: Bool = false) {
+            guard let redraw else { display(order.map { headers[$0] }); return }
+            let rows = order.enumerated().map { row, source -> AXUIElement in
+                let header = redraw == .reuseRows ? headers[row] : builder.element((undoing ? 550_000 : 540_000) + row)
+                builder.setRole(header, kAXLayoutItemRole as String)
+                builder.setAttribute(header, kAXTitleAttribute as String, names[source])
+                builder.setAttribute(header, kAXSelectedAttribute as String, false)
+                builder.setChildren(header, [])
+                return header
+            }
+            display(rows)
+            builder.setAttribute(builder.element(969_099), "AXEdited", NSNumber(value: true))
+        }
         display(headers)
         headerRail = rail
         initialHeaders = headers
@@ -269,7 +288,24 @@ private struct TrackSortAXFixture: @unchecked Sendable {
         for item in [sortBy, sortByName, sortByCreation] { builder.setRole(item, kAXMenuItemRole as String) }
         builder.setChildren(menuBar, [file, edit, track])
         builder.setChildren(track, [sortBy])
-        builder.setChildren(sortBy, [sortByName, sortByCreation])
+        let undo = builder.element(448_997)
+        if offersSortUndo {
+            builder.setAttribute(app, kAXWindowsAttribute as String, [arrange])
+            builder.setRole(arrange, kAXWindowRole as String)
+            builder.setAttribute(arrange, kAXModalAttribute as String, false)
+            builder.setAttribute(arrange, kAXSubroleAttribute as String, kAXStandardWindowSubrole as String)
+            builder.setRole(undo, kAXMenuItemRole as String)
+            builder.setAttribute(undo, kAXIdentifierAttribute, "undo:")
+            builder.setAttribute(undo, kAXTitleAttribute, "Undo Rename")
+            builder.setAttribute(undo, kAXEnabledAttribute, true)
+            builder.setChildren(undo, [])
+            builder.setChildren(edit, [undo])
+        }
+        let instrument = builder.element(448_998)
+        builder.setRole(instrument, kAXMenuItemRole as String)
+        builder.setAttribute(instrument, kAXTitleAttribute, "악기 이름")
+        builder.setAttribute(instrument, kAXEnabledAttribute, true)
+        builder.setChildren(sortBy, [sortByName, sortByCreation] + (instrumentOrder == nil ? [] : [instrument]))
         if includingMixerView {
             builder.setAttribute(app, kAXFrontmostAttribute as String, true)
             builder.setRole(arrange, kAXWindowRole as String)
@@ -365,17 +401,35 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                     builder.setChildren(headers[0], [disclosure])
                 }
                 if probe.pressCount > 0, CFEqual(element, app), attribute == kAXWindowsAttribute as String {
+                    probe.beginPoll()
+                    if failedStage == "AXWindows", failedPolls.contains(probe.poll) {
+                        return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                    }
+                    if (drift == .firstPostPressWindowFailure || (drift == .firstInstrumentWindowFailure && probe.pressCount == 2)),
+                       !probe.driftInjected {
+                        probe.driftInjected = true
+                        return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                    }
+                    if drift == .windowAfterPress {
+                        let other = builder.element(448_999)
+                        builder.setRole(other, "AXWindow")
+                        builder.setAttribute(other, "AXDocument", "file:///tmp/SortFixture.logicx")
+                        return .success([other] as NSArray)
+                    }
                     if drift == .documentAfterPress {
                         builder.setAttribute(arrange, kAXDocumentAttribute as String, "file:///tmp/Other.logicx")
                     }
                     if drift == .duplicateAfterPress {
                         builder.setAttribute(headers[0], kAXTitleAttribute as String, names[1])
                     }
-                    probe.beginPoll()
                     if let postPressOrders, !postPressOrders.isEmpty {
                         let observation = min(probe.poll - 1, postPressOrders.count - 1)
                         display(postPressOrders[observation].map { headers[$0] })
                     }
+                }
+                if failedPolls.contains(probe.poll), failedStage == "AXDocument",
+                   CFEqual(element, arrange), attribute == kAXDocumentAttribute as String {
+                    return .failure(.init(raw: AXError.cannotComplete.rawValue))
                 }
                 if CFEqual(element, extra), attribute == kAXRoleAttribute as String,
                    drift == .missingRole || drift == .missingRoleAfterPress {
@@ -518,6 +572,18 @@ private struct TrackSortAXFixture: @unchecked Sendable {
                     builder.setChildren(arrange, children.filter { !CFEqual($0, mixer) } + (probe.mixerShowing ? [mixer] : []))
                     builder.setAttribute(mixerToggle, kAXTitleAttribute as String, probe.mixerShowing ? "믹서 가리기" : "믹서 보기")
                     builder.setAttribute(view, kAXSelectedAttribute as String, false)
+                    return true
+                }
+                if offersSortUndo, CFEqual(element, undo), action == kAXPressAction as String {
+                    displayInstrumentOrder(Array(names.indices), undoing: true)
+                    return true
+                }
+                if let instrumentOrder, CFEqual(element, instrument), action == kAXPressAction as String {
+                    if offersSortUndo, let title = AXLocalePolicy.sortUndoTitle("ko-KR") {
+                        builder.setAttribute(undo, kAXTitleAttribute, title)
+                    }
+                    probe.recordPress()
+                    displayInstrumentOrder(instrumentOrder)
                     return true
                 }
                 guard action == kAXPressAction as String,
@@ -1327,13 +1393,141 @@ struct Issue448TrackSortVerifiedTests {
             runtime: fixture.runtime
         )
         let body = try #require(sharedJSONObject(result.message))
-        let duplicateNamesWerePresent = Set(["Studio Grand", "Studio Grand", "Studio Grand"]).count == 1
+        let duplicateNamesWerePresent = body["observed_names_before"] as? [String] == fixture.initialNames
         let refusedWithoutAXPress = result.isSuccess == false
             && body["reason"] as? String == "duplicate_name_reference_identity_unprovable"
             && fixture.actionProbe.pressCount == 0
 
         #expect(duplicateNamesWerePresent)
         #expect(refusedWithoutAXPress)
+    }
+
+    @Test(arguments: [true, false])
+    func koreanNameSortKeepsReadableSavedOrder(alreadyMatches: Bool) throws {
+        let names = ["오디오 1", "오디오 2", "Deluxe Classic", "Studio Grand"]
+        let fixture = TrackSortAXFixture(orderAfterPress: [0, 1, 2, 3],
+            expectedReferenceOrder: alreadyMatches ? [0, 1, 2, 3] : [2, 3, 0, 1],
+            names: names, drift: .firstPostPressWindowFailure)
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).logicx")
+        defer { try? FileManager.default.removeItem(at: bundle) }
+        try SavedTrackRailTests.writeBundle(at: bundle, names: names)
+        let b = fixture.builder, close = b.element(969_099)
+        b.setChildren(b.element(969_024), [])
+        b.setAttribute(fixture.arrangeWindow, "AXDocument", bundle.absoluteString)
+        b.setAttribute(fixture.arrangeWindow, "AXCloseButton", close)
+        b.setAttribute(close, "AXEdited", NSNumber(value: false))
+        b.setFrame(b.element(969_020), x: 0, y: 0, width: 220, height: 40)
+        let result = AccessibilityChannel.defaultSortTracks(params: [
+            "criterion": "track_name", "expected_order_json": fixture.expectedOrderJSON
+        ], runtime: fixture.runtime)
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["state"] as? String == "B")
+        #expect(body["reason"] as? String == (alreadyMatches ? "noop_unobservable" : "readback_mismatch"))
+        #expect(body["after_order"] as? [String] == ["trk_0", "trk_1", "trk_2", "trk_3"])
+        #expect(body["after_track_count"] as? Int == 4)
+        do {
+            let held = (body["hint"] as? String)?.contains(alreadyMatches ? "already" : "expected_order") == true
+            #expect(held)
+        }
+        #expect(fixture.actionProbe.pressCount == 1)
+    }
+
+    @Test(arguments: [TrackSortAXFixture.Redraw.reuseRows, .rebuildRows], ["sorted", "undo", "duplicates"])
+    private func savedSortFollowsNamesAndRetiresOldReferences(redraw: TrackSortAXFixture.Redraw, mode: String) async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let names = ["003 sort", "002 sort", "001 sort", "000 sort"]
+            let expected = [3, 2, 1, 0]
+            let actual = mode == "sorted" ? expected : mode == "undo" ? [2, 3, 0, 1] : [3, 3, 1, 0]
+            let fixture = TrackSortAXFixture(orderAfterPress: Array(names.indices), instrumentOrder: actual,
+                offersSortUndo: true, redraw: redraw, expectedReferenceOrder: expected, names: names,
+                drift: mode == "sorted" && redraw == .rebuildRows ? .firstInstrumentWindowFailure : nil)
+            let bundle = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).logicx")
+            defer { try? FileManager.default.removeItem(at: bundle) }
+            try SavedTrackRailTests.writeBundle(at: bundle, names: names)
+            let b = fixture.builder, close = b.element(969_099)
+            b.setChildren(b.element(969_024), [])
+            b.setAttribute(fixture.arrangeWindow, "AXDocument", bundle.absoluteString)
+            b.setAttribute(fixture.arrangeWindow, "AXCloseButton", close)
+            b.setAttribute(close, "AXEdited", NSNumber(value: false))
+            b.setFrame(b.element(969_020), x: 0, y: 0, width: 220, height: 40)
+            let registry = TargetRegistry(), router = ChannelRouter()
+            await router.register(TrackSortStateBChannel(runtime: fixture.runtime))
+            var refs: [TargetReference] = []
+            for (index, name) in names.enumerated() {
+                let descriptor = TargetDescriptor(trackIndex: index, trackName: name)
+                let binding = AXTrackBinding.Binding(window: fixture.arrangeWindow, header: fixture.initialHeaders[index],
+                    document: bundle.absoluteString, runtime: fixture.runtime)
+                refs.append(await registry.bind(kind: .track, descriptor: descriptor,
+                    fingerprint: descriptor.fingerprint, physicalTrack: binding))
+            }
+            let result = await TrackDispatcher.handle(command: "sort_verified", params: [
+                "criterion": .string("track_name"), "confirmed": .bool(true),
+                "expected_order": .array(expected.map { .string(refs[$0].rawValue) })],
+                router: router, cache: StateCache(), targetRegistry: registry)
+            let body = try #require(sharedJSONObject(sharedToolText(result)))
+            #expect(body["state"] as? String == (mode == "sorted" ? "A" : "B"))
+            #expect(body["criteria_pressed"] as? [String] == ["track_name", "instrument_name"])
+            do {
+                let held = body["track_refs_retired"] as? Bool == true
+                #expect(held)
+            }
+            for ref in refs { #expect(await registry.resolve(ref) == nil) }
+            if mode == "duplicates" {
+                #expect(body["after_order"] is NSNull)
+                #expect(body["observed_names_after"] as? [String] == actual.map { names[$0] })
+                #expect(body["identity_error"] as? String == "duplicate_track_names")
+                #expect(body["undo_attempted"] == nil)
+            } else {
+                let observed = actual.map { refs[$0].rawValue }
+                #expect(body["after_order"] as? [String] == observed)
+                if mode == "undo" { do {
+                    let held = body["order_restored"] as? Bool == true
+                    #expect(held)
+                } }
+            }
+            let live = try #require(AXLogicProElements.trackNames(runtime: fixture.runtime))
+            #expect(live.keys.sorted().compactMap { live[$0] } == (mode == "undo" ? names : actual.map { names[$0] }))
+        }
+    }
+
+    @Test(arguments: ["clean", "dirty", "renamed", "scrolled"])
+    func savedOrderSortRequiresTheOriginalNamePopulation(mode: String) throws {
+        let fixture = TrackSortAXFixture(orderAfterPress: [1, 0], names: ["Track 1", "Track 2"],
+            namesAfterPress: mode == "renamed" ? ["Other", "Track 1"] : nil)
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).logicx")
+        defer { try? FileManager.default.removeItem(at: bundle) }
+        try SavedTrackRailTests.writeBundle(at: bundle)
+        let builder = fixture.builder, close = builder.element(969_099)
+        builder.setChildren(builder.element(969_024), [])
+        builder.setAttribute(fixture.arrangeWindow, kAXDocumentAttribute as String, bundle.absoluteString)
+        builder.setAttribute(fixture.arrangeWindow, kAXCloseButtonAttribute as String, close)
+        builder.setAttribute(close, kAXEditedAttribute as String, NSNumber(value: mode == "dirty"))
+        if mode == "scrolled" {
+            builder.setFrame(builder.element(969_020), x: 0, y: 0, width: 220, height: 40)
+            builder.setAttribute(builder.element(969_052), kAXEnabledAttribute as String, true)
+        }
+        let result = AccessibilityChannel.defaultSortTracks(params: [
+            "criterion": "track_name", "expected_order_json": fixture.expectedOrderJSON
+        ], runtime: fixture.runtime)
+        do {
+            // A renamed row after the press is uncertain (B), never verified (A). Before a press it is a refusal (C).
+            let state = try #require(sharedJSONObject(result.message))["state"] as? String
+            #expect(state == ["clean": "A", "scrolled": "A", "renamed": "B", "dirty": "C"][mode])
+        }
+        if mode == "dirty" {
+            let body = try #require(sharedJSONObject(result.message))
+            let step = try #require(body["next_step"] as? String)
+            #expect(step.contains("Save the project") && step.contains("all tracks in view"))
+        }
+        #expect(fixture.actionProbe.pressCount == (mode == "dirty" ? 0 : 1))
+        if mode == "scrolled" { #expect(fixture.actionProbe.scrollWrites == 0) }
+        if mode == "dirty" {
+            let body = try #require(sharedJSONObject(result.message))
+            do {
+                let held = (body["next_step"] as? String)?.contains("Save") == true
+                #expect(held)
+            }
+        }
     }
 
     @Test("State A carries the exact pressed leaf and its measured criterion")
@@ -1399,13 +1593,17 @@ struct Issue448TrackSortVerifiedTests {
     }
 
     @Test(arguments: [TrackSortAXFixture.Drift.stackDuringSecondPoll, .missingRoleAfterPress,
-                      .malformedRoleAfterPress, .stackDuringSecondVisibility, .documentAfterPress, .duplicateAfterPress])
+                      .malformedRoleAfterPress, .stackDuringSecondVisibility, .documentAfterPress, .windowAfterPress, .duplicateAfterPress])
     private func sortDiscardsInvalidatedReadback(drift: TrackSortAXFixture.Drift) throws {
         let f = TrackSortAXFixture(orderAfterPress: [1, 0, 2], drift: drift)
         let result = AccessibilityChannel.defaultSortTracks(
             params: ["criterion": "track_name", "expected_order_json": f.expectedOrderJSON],
             runtime: f.runtime)
         let body = try #require(sharedJSONObject(result.message))
+        if drift == .windowAfterPress || drift == .documentAfterPress {
+            #expect(f.actionProbe.poll == 1)
+            #expect(body["read_failure_stage"] as? String == (drift == .windowAfterPress ? "arrange_window" : "AXDocument"))
+        }
         if drift == .stackDuringSecondPoll || drift == .stackDuringSecondVisibility {
             #expect(f.actionProbe.driftInjected)
             #expect(f.actionProbe.poll == 2)
@@ -1416,6 +1614,26 @@ struct Issue448TrackSortVerifiedTests {
         #expect(body["after_order"] is NSNull)
         #expect(body["after_tracks"] is NSNull)
         #expect(body["after_track_count"] is NSNull)
+    }
+
+    @Test(arguments: ["AXWindows", "AXDocument"], [[1], [1, 2], [2], [2, 3], [1, 2, 3, 4]])
+    func sortNeedsTwoCompleteReadsAfterTheLastFailure(stage: String, failures: [Int]) throws {
+        let f = TrackSortAXFixture(orderAfterPress: [3, 2, 1, 0], names: ["003", "002", "001", "000"],
+            failedPolls: Set(failures), failedStage: stage)
+        let result = AccessibilityChannel.defaultSortTracks(
+            params: ["criterion": "track_name", "expected_order_json": f.expectedOrderJSON], runtime: f.runtime)
+        let body = try #require(sharedJSONObject(result.message))
+        let last = try #require(failures.last)
+        #expect(f.actionProbe.pressCount == 1)
+        #expect(f.actionProbe.poll == min(4, last + 2))
+        if last <= 2 {
+            #expect(body["state"] as? String == "A")
+            #expect(body["after_order"] as? [String] == ["trk_3", "trk_2", "trk_1", "trk_0"])
+        } else {
+            #expect(body["state"] as? String == "B")
+            #expect(body["after_order"] is NSNull)
+            #expect(body["read_failure_stage"] as? String == stage)
+        }
     }
 
     @Test func sortLoneFinalMatchCannotSettle() throws {
@@ -1606,7 +1824,8 @@ struct Issue448TrackSortVerifiedTests {
 
     /// Only a virtualized rail is walked page by page. Each census read first
     /// tries both scroll ends (one write of 0), then walks (a second write of 0):
-    /// census 2 is the renewal at the press, census 5 the post-press confirmation.
+    /// census 2 is the renewal at the press. Show the old order on poll 1
+    /// so census 5 still tests the deciding poll, with only one poll left.
     @Test(arguments: [OverlapCase.Phase.prePress, .postPress])
     func scrollWalkPagesMustAgreeInTheirOverlap(phase: OverlapCase.Phase) throws {
         let virtualized = true
@@ -1616,6 +1835,7 @@ struct Issue448TrackSortVerifiedTests {
             for fromRow in [0, count / 2 - page / 2, count - page] {
                 let names = (0..<count).map { "Track \($0)" }
                 let f = TrackSortAXFixture(orderAfterPress: [1, 0] + Array(2..<count), names: names,
+                    postPressOrders: [Array(0..<count), [1, 0] + Array(2..<count)],
                     pageSize: page, virtualized: virtualized, initialScroll: 0.5,
                     overlapMutation: .init(kind: kind, walk: phase == .prePress ? 4 : 10, fromRow: fromRow))
                 let result = AccessibilityChannel.defaultSortTracks(
@@ -2149,6 +2369,59 @@ struct Issue969TrackSortCancellationTests {
         let written = try #require(body["write_attempted"] as? Bool)
         #expect(!written)
         try assertRailOrder(fixture, indices: [0, 1, 2])
+    }
+
+    @Test func nameSortIdentifiesTheTwoExactLeavesInEveryShippedLocale() throws {
+        #expect(AXLocalePolicy.sortNameTitles.count == 10)
+        for (locale, titles) in AXLocalePolicy.sortNameTitles {
+            #expect(TrackSortCriterion.measuredCriterion(forObservedMenuItemLabel: titles.track, localeIdentifier: locale) == .trackName)
+            #expect(TrackSortCriterion.measuredCriterion(forObservedMenuItemLabel: titles.instrument, localeIdentifier: locale) == .instrumentName)
+            do {
+                let held = AXLocalePolicy.sortUndoTitle(locale)?.contains(titles.action) == true
+                #expect(held)
+            }
+        }
+    }
+
+    @Test func aDifferentPermutationNeverTriggersInstrumentSort() throws {
+        let fixture = TrackSortAXFixture(orderAfterPress: [2, 1, 0], instrumentOrder: [1, 0, 2],
+                                         expectedReferenceOrder: [1, 0, 2])
+        let result = AccessibilityChannel.defaultSortTracks(
+            params: ["criterion": "track_name", "expected_order_json": fixture.expectedOrderJSON], runtime: fixture.runtime)
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(fixture.actionProbe.pressCount == 1)
+        #expect(body["state"] as? String == "B")
+        do {
+            let held = body["order_restored"] as? Bool == false
+            #expect(held)
+        }
+    }
+
+    @Test func wrongInstrumentOrderIsUndoneAndRemainsUnverified() throws {
+        let fixture = TrackSortAXFixture(orderAfterPress: [0, 1, 2], instrumentOrder: [2, 0, 1],
+                                         offersSortUndo: true, expectedReferenceOrder: [1, 0, 2])
+        let result = AccessibilityChannel.defaultSortTracks(
+            params: ["criterion": "track_name", "expected_order_json": fixture.expectedOrderJSON], runtime: fixture.runtime)
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(fixture.actionProbe.pressCount == 2)
+        #expect(body["state"] as? String == "B")
+        do {
+            let held = body["order_restored"] as? Bool == true
+            #expect(held)
+        }
+        try assertRailOrder(fixture, indices: [0, 1, 2])
+    }
+
+    @Test func unchangedNameSortUsesOneInstrumentPress() throws {
+        let fixture = TrackSortAXFixture(orderAfterPress: [0, 1, 2], instrumentOrder: [1, 0, 2],
+                                         expectedReferenceOrder: [1, 0, 2])
+        let result = AccessibilityChannel.defaultSortTracks(
+            params: ["criterion": "track_name", "expected_order_json": fixture.expectedOrderJSON], runtime: fixture.runtime)
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(fixture.actionProbe.pressCount == 2)
+        #expect(body["state"] as? String == "A")
+        #expect(body["actuated_criterion"] as? String == "instrument_name")
+        #expect(body["criteria_pressed"] as? [String] == ["track_name", "instrument_name"])
     }
 
     @Test("uncancelled unique-name sort presses the measured leaf once and reads Bass Kick Piano")

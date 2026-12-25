@@ -151,6 +151,39 @@ struct MCUButtonReleaseTests {
         #expect(unreleasedPresses(sent).isEmpty)
     }
 
+    @Test(arguments: [true, false])
+    func automationButtonAndCancellationHaveOneWinner(cancelFirst: Bool) async throws {
+        let transport = LCDBankSurface(response: .windows(releaseTestWindows))
+        let button = MCUProtocol.encodeButton(.automationWrite, on: true)
+        let channel = MCUChannel(transport: transport, cache: StateCache(),
+            axReadback: MCUChannel.AXReadback(readAutomationMode: { _ in
+                await transport.sentBytes.contains(button) ? .write : .off
+            }, readSelectedTrack: { 10 }), sleep: CountingSleeper().closure)
+        await transport.attach(channel: channel)
+        await transport.seedUpperRow(releaseTestWindows[0])
+        let point = cancelFirst ? "before_automation_change" : "after_automation_change"
+        let text = await automationCancellationReceipt(at: point) { _ in
+            await channel.execute(operation: "track.set_automation", params: ["index": "10", "mode": "write"])
+        }
+        let body = try #require(decodedJSONObject(text))
+        let sent = await transport.sentBytes
+        #expect(sent.contains(button) == !cancelFirst)
+        #expect(unreleasedPresses(sent).isEmpty)
+        #expect(sent.suffix(2).elementsEqual(press(.bankLeft)))
+        #expect(body["mode_before"] as? String == "off")
+        #expect(body["observed_mode"] as? String == (cancelFirst ? "off" : "write"))
+        #expect(body["state"] as? String == (cancelFirst ? "C" : "A"))
+        if cancelFirst {
+            do {
+                let held = body["write_attempted"] as? Bool == false
+                #expect(held)
+            }
+            #expect(body["error"] as? String == "cancelled")
+        } else {
+            #expect(body["cancel_received"] as? String == "after_change")
+        }
+    }
+
     // Site classes: executeAutomation's select press and its automation-mode press, inside
     // withBanking's bank and restore presses.
     @Test func automationReleasesTheSelectAndTheModePress() async throws {

@@ -73,9 +73,13 @@ func projectInfoRefusesConflictingLiveDocumentBeforeIssuingReference(references:
         let cache = StateCache(), registry = TargetRegistry()
         let original = ProjectInfo(name: "Same", tempo: 95, filePath: old.path, lastUpdated: Date())
         await cache.updateProject(original)
-        await #expect(throws: MCPError.internalError("project target snapshot became stale during resource emission")) {
-            _ = try await ResourceHandlers.read(uri: "logic://project/info", cache: cache, router: ChannelRouter(),
-                targetRegistry: registry, fileReader: makeFileReaderRuntime(bundlePath: current))
+        let result = try await ResourceHandlers.read(uri: "logic://project/info", cache: cache, router: ChannelRouter(),
+            targetRegistry: registry, fileReader: makeFileReaderRuntime(bundlePath: current))
+        let refusal = try parseEnvelope(result)
+        #expect(refusal["error"] as? String == "stale_snapshot")
+        do {
+            let held = refusal["retryable"] as? Bool == true
+            #expect(held)
         }
         #expect(await registry.currentProjectIdentity == nil)
         let after = await cache.getProject()

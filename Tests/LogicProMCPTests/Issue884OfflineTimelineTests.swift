@@ -210,7 +210,9 @@ struct Issue884OfflineTimelineTests {
         let original = try Self.project(lane)
         let before = try Self.points(original, id)
         let scale = try original.laneTarget(channel: "Audio 1", parameter: "Threshold", slot: 2).scale
-        let (out, dst) = try await run([["field": "automation_trim", "channel": "Audio 1", "parameter": "Threshold",
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let (out, dst) = try await run(in: dir, [["field": "automation_trim", "channel": "Audio 1", "parameter": "Threshold",
                                          "slot": 2, "by": -5]], Base.FakeLogic(), lanes: lane)
         #expect(out.success, "\(out.json)")
         let d = try OfflineProjectEditor.load(dst)
@@ -231,7 +233,8 @@ struct Issue884OfflineTimelineTests {
     @Test("two offline track references resolve against the same snapshot and a stale or invalid batch writes nothing")
     func trimRefs() async throws {
         typealias Editor = OfflineProjectEditor
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let src = try Base.makeProject(in: dir, bytes: Self.projectBytes(lanes: Self.fader(38400, 90)))
         let dst = dir.appendingPathComponent("Trim.logicx")
         let project = try #require(Editor.read(path: src.path).json["project"] as? [String: Any])
@@ -273,7 +276,9 @@ struct Issue884OfflineTimelineTests {
             try! d.setLane(channel: "Audio 1", id, [changed])
             return d.bytes
         }
-        let (out, _) = try await run([["field": "automation_trim", "channel": "Audio 1", "slot": 2,
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let (out, _) = try await run(in: dir, [["field": "automation_trim", "channel": "Audio 1", "slot": 2,
                                        "parameter": "Threshold", "by": -5]], logic,
                                      lanes: Self.parameter(38400, 0.5, slot: 2, number: 0))
         #expect(!out.success && out.json["state"] as? String == "C")
@@ -764,7 +769,8 @@ struct Issue884OfflineTimelineTests {
 
     @Test("the three unseen breaths and known noise refuse before writing, silence and legato merge")
     func flexGapPolicy() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let media = dir.appendingPathComponent("Media/Audio Files")
         try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
         func fixture(_ x: [Float], _ notes: [(Int, Int, Double)], near: Int? = nil) throws -> LogicProjectData {
@@ -870,8 +876,7 @@ struct Issue884OfflineTimelineTests {
 
     // MARK: - Through the editor
 
-    private func run(_ edits: [[String: Any]], _ logic: Base.FakeLogic, lanes: [UInt8] = []) async throws -> (OfflineProjectEditor.Outcome, URL) {
-        let dir = try Base.tempDir()
+    private func run(in dir: URL, _ edits: [[String: Any]], _ logic: Base.FakeLogic, lanes: [UInt8] = []) async throws -> (OfflineProjectEditor.Outcome, URL) {
         let src = try Base.makeProject(in: dir, bytes: Self.projectBytes(lanes: lanes, tempos: [(38400, 120), (46080, 60), (53760, 90)]))
         let dst = dir.appendingPathComponent("E.logicx")
         let request = try OfflineProjectEditor.parse(["source": src.path, "destination": dst.path, "edits": edits])
@@ -880,7 +885,9 @@ struct Issue884OfflineTimelineTests {
 
     @Test("Flex survives 120 to 110, distinguishing live failure from both changed tempo keys", arguments: [0, 1, 2])
     func flexTempo(mode: Int) async throws {
-        let dir = try Base.tempDir(), original = try Self.timed()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let original = try Self.timed()
         let src = try Base.makeProject(in: dir, bytes: original.bytes)
         let dst = dir.appendingPathComponent("Tempo.logicx")
         let request = OfflineProjectEditor.Request(source: src.path, destination: dst.path, owned: false, operations: [.tempo(bpm: 110)])
@@ -917,7 +924,9 @@ struct Issue884OfflineTimelineTests {
             try! d.setFader("Audio 1", decibels: -6)
             return d.bytes
         }
-        let (out, dst) = try await run([
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let (out, dst) = try await run(in: dir, [
             Self.volume("automation_fade", ["from_bar": 1, "to_bar": 3, "from_value": -6, "to_value": 0]),
             ["field": "notes", "region": "Lead", "pitch_from": 62, "pitch_to": 62, "change": ["velocity": 20]],
             ["field": "tempo_delete", "point": 2],
@@ -938,7 +947,9 @@ struct Issue884OfflineTimelineTests {
             if dropsPoints { try! d.setLane(channel: "Audio 1", .fader(number: 7, relative: false), []) } else { try! d.setPan("Audio 1", 5) }
             return d.bytes
         }
-        let (out, _) = try await run([Self.volume("automation_set", ["points": [["bar": 1, "value": -3]]])], logic)
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let (out, _) = try await run(in: dir, [Self.volume("automation_set", ["points": [["bar": 1, "value": -3]]])], logic)
         #expect(!out.success)
         #expect(out.json["error"] as? String == "readback_mismatch")
         let hint = try #require(out.json["hint"] as? String)
@@ -949,7 +960,9 @@ struct Issue884OfflineTimelineTests {
     func laneFollowsPlugin() async throws {
         let logic = Base.FakeLogic()
         logic.tempo = 120
-        let (out, dst) = try await run([["field": "plugin_insert", "channel": "Audio 1", "slot": 1, "value": "Chorus"]], logic,
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let (out, dst) = try await run(in: dir, [["field": "plugin_insert", "channel": "Audio 1", "slot": 1, "value": "Chorus"]], logic,
                                        lanes: Self.parameter(38400, 0.5, slot: 2, number: 0))
         #expect(out.success, "\(out.json)")
         #expect(try Self.points(OfflineProjectEditor.load(dst), .parameter(slot: 3, index: 0)).map(\.value) == [0.5])
@@ -970,7 +983,9 @@ struct Issue884OfflineTimelineTests {
             try ours.setLane(channel: label, .fader(number: 10, relative: false), [.init(position: 40000 << 16, value: 64)])
             try ours.setLane(channel: label, .parameter(slot: 3, index: 9), [.init(position: 38400 << 16, value: 0.25), .init(position: 50000 << 16, value: 1)])
             try ours.setLane(channel: label, .fader(number: 10, relative: false), [])
-            let dir = try Base.tempDir(), input = dir.appendingPathComponent("in"), output = dir.appendingPathComponent("out")
+            let (dir, scratch) = try Base.tempDir()
+            defer { scratch.remove() }
+            let input = dir.appendingPathComponent("in"), output = dir.appendingPathComponent("out")
             try Data(original.bytes).write(to: input)
             let script = """
             import sys

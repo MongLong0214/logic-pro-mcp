@@ -15,14 +15,22 @@ extension AccessibilityChannel {
     }
 
     /// Only an absent button permits a menu fallback. A refused lookup is inconclusive.
-    static func paneBoxes(_ pane: MainWindowPane, runtime: AXLogicProElements.Runtime) -> [AXUIElement]? {
-        switch AXLogicProElements.controlBarResolution(runtime: runtime) {
+    static func paneBoxes(_ pane: MainWindowPane, in window: AXUIElement? = nil, runtime: AXLogicProElements.Runtime) -> [AXUIElement]? {
+        switch AXLogicProElements.controlBarResolution(in: window, runtime: runtime) {
         case .refused: return nil
         case .absent: return []
         case .found(let bar):
-            return AXLogicProElements.controlBarCheckboxes(in: bar, runtime: runtime).filter {
-                AXHelpers.getIdentifier($0, runtime: runtime.ax) == pane.rawValue
+            var matches: [AXUIElement] = []
+            for box in AXLogicProElements.controlBarCheckboxes(in: bar, runtime: runtime) {
+                let id: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                    box, kAXIdentifierAttribute, runtime: runtime.ax)
+                switch id {
+                case .success(let value) where value == pane.rawValue: matches.append(box)
+                case .failure(let error) where !error.isDefinitiveAbsence: return nil
+                default: break
+                }
             }
+            return matches
         }
     }
 
@@ -31,8 +39,11 @@ extension AccessibilityChannel {
         return boxes[0]
     }
 
-    static func reachPane(_ box: AXUIElement, to desired: Bool?, runtime: AXLogicProElements.Runtime) -> Press.Outcome? {
-        Press.reach(box, to: desired, within: 2_000_000, runtime: runtime.ax) { isOn(box, runtime: runtime) }
+    static func reachPane(_ box: AXUIElement, to desired: Bool?, runtime: AXLogicProElements.Runtime,
+                          permittingPress: () -> Bool = { true }) -> Press.Outcome? {
+        Press.reach(box, to: desired, within: 2_000_000, permittingPress: permittingPress, runtime: runtime.ax) {
+            isOn(box, runtime: runtime)
+        }
     }
 
     static func isOn(_ element: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool? {
@@ -86,7 +97,7 @@ extension AccessibilityChannel {
             return viewRefusal(operation, .elementNotFound, "Logic's project window was not found")
         }
         let buttons = AXHelpers.findAllDescendants(of: window, role: kAXCheckBoxRole as String, maxDepth: 5,
-                                                   runtime: runtime.ax, notEntering: kAXTableRole as String).filter {
+                                                   outsideContentTables: true, runtime: runtime.ax).filter {
             AXHelpers.getAttribute($0, kAXSubroleAttribute as String, runtime: runtime.ax) == "AXSegment"
                 && AXLocalePolicy.tracksAutomationButtonHelp.matches(AXHelpers.getHelp($0, runtime: runtime.ax), mode: .prefix)
         }
@@ -110,7 +121,7 @@ extension AccessibilityChannel {
         /// Read anew each time: Logic makes other tab elements when a tab is pressed.
         func tab() -> AXUIElement? {
             let tabs = AXHelpers.findAllDescendants(of: window, role: kAXRadioButtonRole as String, maxDepth: 4,
-                                                    runtime: runtime.ax, notEntering: kAXTableRole as String)
+                                                    outsideContentTables: true, runtime: runtime.ax)
                 .filter { AXLocalePolicy.elementMatches($0, label, runtime: runtime.ax) }
             return tabs.count == 1 ? tabs[0] : nil
         }
@@ -193,8 +204,17 @@ extension AccessibilityChannel {
         /// The elements are read anew each time: Logic replaces them when the position is set another way.
         func position() -> [Int]? {
             let sliders = AXLogicProElements.playheadPositionSliders(runtime: runtime)
-            let values = sliders.compactMap { (AXHelpers.getAttribute($0, kAXValueAttribute as String, runtime: runtime.ax) as NSNumber?)?.intValue }
-            return sliders.count >= 2 && values.count == sliders.count ? values : nil
+            let labels = [AXLocalePolicy.barSliderLabel, AXLocalePolicy.beatSliderLabel,
+                          AXLocalePolicy.subdivisionSliderLabel, AXLocalePolicy.tickSliderLabel]
+            guard (2...labels.count).contains(sliders.count) else { return nil }
+            var values: [Int] = []
+            for (slider, label) in zip(sliders, labels) {
+                guard label.matches(AXHelpers.getDescription(slider, runtime: runtime.ax)),
+                      let value = AXValueExtractors.extractSliderValue(slider, runtime: runtime.ax),
+                      let component = Int(exactly: value) else { return nil }
+                values.append(component)
+            }
+            return values
         }
         func write(_ index: Int, _ value: Int) {
             let sliders = AXLogicProElements.playheadPositionSliders(runtime: runtime)
@@ -224,15 +244,22 @@ extension AccessibilityChannel {
         for index in before.indices.dropFirst() where !playing {
             for _ in 0..<40 {
                 let sliders = AXLogicProElements.playheadPositionSliders(runtime: runtime)
-                guard let now = position(), now.indices.contains(index), sliders.indices.contains(index), now[index] != 1 else { break }
+                guard let now = position(), now[0] == target, now.count == before.count,
+                      sliders.count == now.count, now[index] != 1 else { break }
                 if now[index] > 11 { _ = AXHelpers.performAction(sliders[index], kAXDecrementAction as String, runtime: runtime.ax) } else { write(index, 1) }
                 _ = await waitForEffect(0.5) { position().map { $0.indices.contains(index) ? $0[index] : 1 } != now[index] }
             }
         }
+        // A write can briefly display the requested value before the
+        // stopped playhead settles. Judge only the fresh reading.
+        if !playing { try? await Task.sleep(for: .milliseconds(150)) }
         let after = position()
         extras.merge(["observed": text(after), "write_attempted": true]) { _, new in new }
         let landed = after.map { now in
-            playing ? now[0] == target || now[0] == target + 1 : now[0] == target && now.dropFirst().allSatisfy { $0 == 1 }
+            // On rewind, target + 1 is the original bar. It cannot prove movement.
+            guard now.count == before.count else { return false }
+            if playing { return now[0] == target || (forward && now[0] == target + 1) }
+            return now[0] == target && now.dropFirst().allSatisfy { $0 == 1 }
         }
         if landed == true { return .success(HonestContract.encodeStateA(extras: extras)) }
         return .success(HonestContract.encodeStateB(reason: after == nil ? .readbackUnavailable : .readbackMismatch, extras: extras))

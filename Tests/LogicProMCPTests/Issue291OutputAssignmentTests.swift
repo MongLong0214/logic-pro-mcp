@@ -117,6 +117,7 @@ private final class R2Fixture: @unchecked Sendable {
     let b = FakeAXRuntimeBuilder()
     private let lock = NSLock()
     private var nextID = 291_20_000
+    var menuClock: LateMenuClock?
     private var menuOpen = false
     private var pressLog: [Int] = []
     private var cancels = 0
@@ -180,7 +181,10 @@ private final class R2Fixture: @unchecked Sendable {
         strips = [audio, aux, stereoOut]
         b.setChildren(mixer, strips)
         let rail = make(role: kAXGroupRole as String, description: "트랙 헤더")
-        b.setChildren(rail, [make(role: kAXLayoutItemRole as String, description: "1개의 ‘Audio 1’ 트랙")])
+        let header = make(role: kAXLayoutItemRole as String, description: "1개의 ‘Audio 1’ 트랙")
+        b.setChildren(rail, [header])
+        b.setAttribute(header, kAXSelectedAttribute as String, true)
+        b.linkMixerSelection(mixer, headers: [header], strips: [audio])
         b.setAttribute(window, kAXRoleAttribute as String, kAXWindowRole as String)
         b.setAttribute(app, kAXWindowsAttribute as String, [window])
         b.setChildren(window, options.mixerVisible ? [controlBar, rail, mixer] : [controlBar, rail])
@@ -289,6 +293,7 @@ private final class R2Fixture: @unchecked Sendable {
         invalidated.insert(id(old))
         for child in stripChildren[id(old)] ?? [] { invalidated.insert(id(child)) }
         strips[0] = strip(name: "Audio 1", output: output, input: options.sourceInput, inputHelp: options.sourceInputHelp).0
+        b.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [strips[0]])
         replacedStrips += 1
     }
 
@@ -413,6 +418,7 @@ private final class R2Fixture: @unchecked Sendable {
             pressLog.append(pressed)
             if pressed == id(outputButton) {
                 menuOpen = true
+                menuClock?.expire()
                 if let drift = options.sourceDriftWhilePopupOpen { driftSourceAtOpener(drift) }
                 if let input = options.auxInputWhilePopupOpen { reassignAuxInput(to: input) }
                 if options.stripAddedWhilePopupOpen { strips.append(make(role: kAXLayoutItemRole as String)) }
@@ -526,6 +532,20 @@ func outputAssignmentReadsSlotDescriptions(_ language: R2PopupLanguage) {
 }
 
 // MARK: - State A
+
+@Test func outputAssignmentStopsAtTheLegacyLeaf() async throws {
+    let fixture = R2Fixture(), clock = LateMenuClock()
+    fixture.menuClock = clock
+    let body = try await OperationTraceContext.$current.withValue(clock.context) {
+        try await runChannel(fixture, destination: .bus(1))
+    }
+    do {
+        let held = body["write_attempted"] as? Bool == false
+        #expect(held)
+    }
+    #expect(body["popup_menu_state"] as? String == "closed")
+    #expect(fixture.presses.count == 1 && fixture.cancelCount == 1)
+}
 
 /// Kills M03 (red-on-revert): removing the entry press. The slot then never changes and the
 /// after-read says so, State B. And M21: re-reading the slot element held from before the press,

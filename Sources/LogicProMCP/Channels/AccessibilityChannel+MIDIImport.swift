@@ -4,18 +4,28 @@ import Foundation
 
 /// MIDI file import surface (midi.import_file): AX menu navigation and imported-region readback.
 extension AccessibilityChannel {
-    // MARK: - MIDI file import
+    /// The import drives System Events a moment later. That helper quits by itself after a while, and macOS
+    /// answers nothing about the permission of an app that is not running. Read as a refusal, it told a user
+    /// with the permission that it was missing (2026-12-25). The permission check itself stays passive
+    /// (r-ea3e6a382310); this command starts the helper it needs and asks again. A real refusal is final at once.
+    static func systemEventsReadyForImport(
+        state: () -> PermissionChecker.CheckState = { PermissionChecker.checkSystemEventsAutomationState() },
+        launch: () -> Void = {
+            _ = BoundedProcessRunner.run(executable: "/usr/bin/open", arguments: ["-g", "-j", "-b", "com.apple.systemevents"], timeout: 5)
+        },
+        pause: () -> Void = { usleep(200_000) }
+    ) -> Bool {
+        var now = state()
+        guard now == .notVerifiable else { return now.isGranted }
+        launch()
+        for _ in 0..<10 where now == .notVerifiable {
+            pause()
+            now = state()
+        }
+        return now.isGranted
+    }
 
-    /// Tokens that mark a track header as a GM Device / external-MIDI synth
-    /// lane rather than an audible Software Instrument track. Logic's multi-track
-    /// SMF open creates these "GM Device N" / External MIDI lanes, which route to
-    /// a General MIDI device and bounce silent (#128). Matching is
-    /// case-insensitive substring. Kept narrow on purpose: a Software Instrument
-    /// track named "MIDI Bass" must NOT trip this — only the literal Logic lane
-    /// names ("GM Device", "External MIDI", "External Instrument") do.
-    static let gmDeviceLaneTokens: [String] = [
-        AXLocalePolicy.trackTypeGMDevice.canonical, "general midi", "external midi", "external instrument"
-    ]
+    // MARK: - MIDI file import
 
     /// Pure classifier: given the track-header names observed AFTER an import and
     /// the count BEFORE, return the newly-created lane names that are GM Device /
@@ -28,10 +38,7 @@ extension AccessibilityChannel {
     ) -> [String] {
         guard beforeCount >= 0, names.count > beforeCount else { return [] }
         let newLanes = names.suffix(from: min(beforeCount, names.count))
-        return newLanes.filter { name in
-            let lower = name.lowercased()
-            return gmDeviceLaneTokens.contains { lower.contains($0) }
-        }
+        return newLanes.filter(AXLocalePolicy.isExternalMIDILane)
     }
 
     enum MIDIImportRegionReadback {
@@ -54,12 +61,50 @@ extension AccessibilityChannel {
         }
     }
 
-    private static func defaultMIDIImportRegionInfos(
+    // Count limits also bound injected, zero-delay polls. Charge AX work to the same clock.
+    struct ImportPollBudget {
+        let end: ContinuousClock.Instant
+
+        init(_ duration: Duration) {
+            let limit = ContinuousClock.now + duration
+            end = min(limit, OperationTraceContext.current?.deadline ?? limit)
+        }
+
+        func allows(_ delay: Duration = .zero) -> Bool {
+            !Task.isCancelled && OperationTraceContext.current?.cancellationRequested() != true
+                && ContinuousClock.now + delay < end
+        }
+    }
+
+    static func pollImportedTrackCount(
+        before: Int, read: @Sendable () -> Int, settle: @Sendable () async -> Void
+    ) async -> Int? {
+        let budget = ImportPollBudget(.seconds(2))
+        var last: Int?
+        for attempt in 0...5 {
+            guard budget.allows() else { break }
+            let count = read()
+            guard !AXHelpers.requestDeadlineReached else { return nil }
+            last = count
+            if count > before || attempt == 5 || !budget.allows(.milliseconds(100)) { break }
+            await settle()
+        }
+        return last
+    }
+
+    static func defaultMIDIImportRegionInfos(
         runtime: AXLogicProElements.Runtime
     ) -> MIDIImportRegionReadback {
-        switch enumerateRegionItems(runtime: runtime) {
+        // Logic can expose the imported layout items beyond the window bounds. Keep them
+        // on both sides of the delta without claiming that an incomplete inventory is complete.
+        let inventory = AXHelpers.deadlineSearch {
+            enumerateRegionItems(runtime: runtime.stopping(when: { AXHelpers.walkStopped }),
+                                 keepingOutOfView: true)
+        }
+        switch inventory {
         case .success(let result):
-            return .success(result.regions.map { $0.info }, complete: result.coversWholeArrangement)
+            let complete = result.coversWholeArrangement && result.layoutItemsWithUnreadableHelp == 0
+            return .success(result.regions.map { $0.info }, complete: complete)
         case .failure(let error):
             return .failure(error.message)
         }
@@ -96,7 +141,9 @@ extension AccessibilityChannel {
         afterCount: Int
     ) -> [RegionInfo] {
         afterRegions.filter { region in
-            region.kind.lowercased() == "midi"
+            (region.kind.lowercased() == "midi"
+                || (region.kind == "unknown" && beforeCount >= 0 && region.startBar > 0
+                    && region.endBar >= region.startBar && beforeRegionKeys != nil))
                 && region.trackIndex >= beforeCount
                 && region.trackIndex < afterCount
                 && beforeRegionKeys?.contains(midiImportRegionKey(region)) != true
@@ -142,7 +189,7 @@ extension AccessibilityChannel {
     /// hint, because such lanes route to a General MIDI device and may bounce
     /// silent — a count delta alone must never be claimed audible-verified.
     static func defaultImportMIDIFile(
-        systemEventsAuthorized: @Sendable () -> Bool = { PermissionChecker.checkSystemEventsAutomation() },
+        systemEventsAuthorized: @Sendable () -> Bool = { systemEventsReadyForImport() },
         path: String,
         runtime: AXLogicProElements.Runtime = .production,
         executeScript: @escaping @Sendable (String) async -> ChannelResult = {
@@ -176,7 +223,9 @@ extension AccessibilityChannel {
                 ])
             ))
         }
-        let readTrackCount = trackCount ?? { AXLogicProElements.allTrackHeaders(runtime: runtime).count }
+        let readTrackCount: @Sendable () -> Int = trackCount ?? {
+            AXHelpers.deadlineSearch { AXLogicProElements.allTrackHeaders(runtime: runtime).count }
+        }
         let readTrackNames = trackNames ?? {
             AXLogicProElements.allTrackHeaders(runtime: runtime).enumerated().map { index, header in
                 AXValueExtractors.extractTrackState(from: header, index: index, runtime: runtime.ax).name
@@ -185,7 +234,11 @@ extension AccessibilityChannel {
         let readRegionInfos = regionInfos ?? {
             defaultMIDIImportRegionInfos(runtime: runtime)
         }
-        let beforeCount = readTrackCount()
+        // Keep the native members from the existing before-count read. A count
+        // increase alone cannot tell an append from a track inserted in the middle.
+        let beforeHeaders = trackCount == nil
+            ? AXHelpers.deadlineSearch { AXLogicProElements.allTrackHeaders(runtime: runtime) } : nil
+        let beforeCount = beforeHeaders?.count ?? readTrackCount()
         let beforeRegionRead = readRegionInfos()
         let beforeRegions: [RegionInfo]?
         let beforeRegionError: String?
@@ -264,23 +317,30 @@ extension AccessibilityChannel {
             .joined(separator: ", ")
 
         let script = """
+        on currentImportChooser()
+            tell application "System Events"
+                tell \(logicProAppleScript.systemEventsProcessTarget)
+                    try
+                        if not frontmost then return missing value
+                        set chooser to window 1
+                        set standalone to false
+                        try
+                            set standalone to ((value of attribute "AXIdentifier" of chooser) is "open-panel")
+                        end try
+                        if not standalone then set chooser to sheet 1 of window 1
+                        if (value of attribute "AXIdentifier" of chooser) is "open-panel" and (name of chooser) is in {\(importPanelWindowPredicate)} then return chooser
+                    end try
+                end tell
+            end tell
+            return missing value
+        end currentImportChooser
+
         on importMIDI()
             \(logicProAppleScript.activateByBundleID)
             delay 0.3
             tell application "System Events"
-                -- Self-heal: dismiss a stale Import open-panel left by a prior
-                -- failed run so repeated imports never stack file-open dialogs.
                 tell \(logicProAppleScript.systemEventsProcessTarget)
-                    repeat 4 times
-                        if \(importPanelTitleExists) then
-                            key code 53
-                            delay 0.25
-                        else
-                            exit repeat
-                        end if
-                    end repeat
-                end tell
-                tell \(logicProAppleScript.systemEventsProcessTarget)
+                    if \(importPanelTitleExists) then return "MENU_ERROR: an Import panel was already open"
                     try
                         \(importMenuBarResolution)
                         \(importMenuItemResolution)
@@ -300,20 +360,7 @@ extension AccessibilityChannel {
                 set fileOpenDeadline to (current date) + \(Int(ServerConfig.midiImportFileOpenSheetBudget))
                 set fileOpenSeen to false
                 repeat while (current date) < fileOpenDeadline
-                    tell \(logicProAppleScript.systemEventsProcessTarget)
-                        try
-                            if (exists sheet 1 of window 1) then
-                                set fileOpenSeen to true
-                            end if
-                        end try
-                        if fileOpenSeen is false then
-                            try
-                                if (exists (first window whose subrole is "AXDialog")) then
-                                    set fileOpenSeen to true
-                                end if
-                            end try
-                        end if
-                    end tell
+                    if (my currentImportChooser()) is not missing value then set fileOpenSeen to true
                     if fileOpenSeen then exit repeat
                     delay 0.25
                 end repeat
@@ -330,6 +377,9 @@ extension AccessibilityChannel {
                 -- (sheet-on-window-1 vs standalone AXDialog) and assign AXValue.
                 tell \(logicProAppleScript.systemEventsProcessTarget) to set frontmost to true
                 delay 0.15
+                set slashDlg to my currentImportChooser()
+                if slashDlg is missing value then return "IMPORT_PANEL_CHANGED: Import is no longer in front"
+                if (count of sheets of slashDlg) is not 0 then return "IMPORT_PANEL_CHANGED: unexpected sheet on Import"
                 keystroke "/"
                 delay 0.4
                 -- Same reasoning as the sheet above: a wall-clock budget, because the cost of one
@@ -345,10 +395,8 @@ extension AccessibilityChannel {
                         -- so a retry can never type into an already-open path field.
                         if ((current date) - lastSlashAt) >= 1 then
                             try
-                                set slashDlg to first window whose subrole is "AXDialog"
-                                if (count of sheets of slashDlg) is 0 then
-                                    set frontmost to true
-                                    delay 0.1
+                                set slashDlg to my currentImportChooser()
+                                if slashDlg is not missing value and (count of sheets of slashDlg) is 0 then
                                     keystroke "/"
                                     set lastSlashAt to (current date)
                                     delay 0.4
@@ -359,38 +407,27 @@ extension AccessibilityChannel {
                         -- READS BACK our path, so a race that targets the wrong
                         -- early text field cannot exit the loop prematurely.
                         try
-                            set goDlg to first window whose subrole is "AXDialog"
-                            set value of text field 1 of sheet 1 of goDlg to "\(escapedPath)"
-                            if (value of text field 1 of sheet 1 of goDlg) is "\(escapedPath)" then
-                                set goToSet to true
-                            end if
+                            set goDlg to my currentImportChooser()
+                            if goDlg is missing value or (count of sheets of goDlg) is not 1 then error "NO_IMPORT_PANEL"
+                            set pathBox to text field 1 of sheet 1 of goDlg
+                            if (value of attribute "AXIdentifier" of pathBox) is not "PathTextField" then error "NO_PATH_FIELD"
+                            set value of pathBox to "\(escapedPath)"
+                            if (value of pathBox) is "\(escapedPath)" then set goToSet to true
                         end try
-                        if goToSet is false then
-                            try
-                                set value of text field 1 of sheet 1 of window 1 to "\(escapedPath)"
-                                if (value of text field 1 of sheet 1 of window 1) is "\(escapedPath)" then
-                                    set goToSet to true
-                                end if
-                            end try
-                        end if
                     end tell
                     if goToSet then exit repeat
                     delay 0.15
                 end repeat
                 if goToSet is false then
-                    -- self-clean so we never leave a stuck panel for the next call
-                    tell \(logicProAppleScript.systemEventsProcessTarget)
-                        try
-                            key code 53
-                            delay 0.2
-                            key code 53
-                        end try
-                    end tell
                     return "DIALOG_NOT_FOUND: go-to-folder field did not accept the path"
                 end if
                 delay 0.3
                 tell \(logicProAppleScript.systemEventsProcessTarget) to set frontmost to true
                 delay 0.15
+                set goDlg to my currentImportChooser()
+                if goDlg is missing value then return "IMPORT_PANEL_CHANGED: Import is no longer in front"
+                set pathBox to text field 1 of sheet 1 of goDlg
+                if (value of attribute "AXIdentifier" of pathBox) is not "PathTextField" or (value of pathBox) is not "\(escapedPath)" then return "IMPORT_PANEL_CHANGED: import path changed"
                 keystroke return
                 -- Navigating to + selecting the file can take >1s, so poll the
                 -- Import button into an ENABLED state before clicking rather than
@@ -424,17 +461,7 @@ extension AccessibilityChannel {
                 repeat while (current date) < importButtonDeadline
                     tell \(logicProAppleScript.systemEventsProcessTarget)
                         try
-                            -- Walk the window list by hand rather than filtering with `whose`. The
-                            -- filter forms were both tried on a German Logic within one run and each
-                            -- missed the panel at a different moment; an explicit loop reads the same
-                            -- titles without depending on how `whose` brackets them.
-                            set importDlg to missing value
-                            repeat with candidateWindow in windows
-                                if (name of candidateWindow) is in {\(importPanelWindowPredicate)} then
-                                    set importDlg to candidateWindow
-                                    exit repeat
-                                end if
-                            end repeat
+                            set importDlg to my currentImportChooser()
                             if importDlg is missing value then error "NO_IMPORT_PANEL"
                             set sawPanel to true
                             -- Same treatment as the window above: walk the buttons and compare the
@@ -451,7 +478,7 @@ extension AccessibilityChannel {
                             end repeat
                             if ib is missing value then error "NO_IMPORT_BUTTON"
                             set sawButton to true
-                            if (enabled of ib) then
+                            if (count of sheets of importDlg) is 0 and (value of attribute "AXIdentifier" of ib) is "OKButton" and (enabled of ib) then
                                 click ib
                                 set importClicked to true
                             end if
@@ -460,13 +487,7 @@ extension AccessibilityChannel {
                             try
                                 -- The compatibility traversal must use the same localized
                                 -- names as the primary walk, not an English-only second path.
-                                set importDlg to missing value
-                                repeat with fallbackWindow in windows
-                                    if (name of fallbackWindow) is in {\(importPanelWindowPredicate)} then
-                                        set importDlg to fallbackWindow
-                                        exit repeat
-                                    end if
-                                end repeat
+                                set importDlg to my currentImportChooser()
                                 if importDlg is missing value then error "NO_IMPORT_PANEL"
                                 set sawPanel to true
                                 set ib to missing value
@@ -481,7 +502,7 @@ extension AccessibilityChannel {
                                 end repeat
                                 if ib is missing value then error "NO_IMPORT_BUTTON"
                                 set sawButton to true
-                                if (enabled of ib) then
+                                if (count of sheets of importDlg) is 0 and (value of attribute "AXIdentifier" of ib) is "OKButton" and (enabled of ib) then
                                     click ib
                                     set importClicked to true
                                 end if
@@ -492,16 +513,7 @@ extension AccessibilityChannel {
                     delay 0.2
                 end repeat
                 if importClicked is false then
-                    tell \(logicProAppleScript.systemEventsProcessTarget)
-                        repeat 3 times
-                            if \(importPanelTitleExists) then
-                                key code 53
-                                delay 0.2
-                            else
-                                exit repeat
-                            end if
-                        end repeat
-                    end tell
+                    -- The caller closes the newly witnessed panel and its sheet by identity.
                     -- #594: report the observation, not an inference. The old message asserted
                     -- "(file not selected)" — a cause this code never checked, inferred from the
                     -- button not enabling. A caller told a cause that was never measured cannot tell
@@ -562,18 +574,6 @@ extension AccessibilityChannel {
                         end try
                     end tell
                 end if
-                -- Final self-heal: if an Import open-panel is somehow still up
-                -- (failed mid-flow), dismiss it so the next call starts clean.
-                tell \(logicProAppleScript.systemEventsProcessTarget)
-                    repeat 3 times
-                        if \(importPanelTitleExists) then
-                            key code 53
-                            delay 0.2
-                        else
-                            exit repeat
-                        end if
-                    end repeat
-                end tell
                 if tempoSeen then
                     return "OK TEMPO_SEEN"
                 end if
@@ -629,6 +629,14 @@ extension AccessibilityChannel {
                     ]
                 ))
             }
+            if scriptOutput.hasPrefix("IMPORT_PANEL_CHANGED") {
+                return .error(HonestContract.encodeStateC(
+                    error: .dialogNotFound,
+                    hint: "midi.import_file stopped before confirming the path. \(scriptOutput)",
+                    extras: ["requested": path, "track_count_before": beforeCount,
+                             "file_open_dialog_seen": true, "tempo_dialog_seen": false]
+                ))
+            }
             if scriptOutput.hasPrefix("DIALOG_NOT_FOUND") {
                 return .error(HonestContract.encodeStateC(
                     error: .dialogNotFound,
@@ -647,11 +655,14 @@ extension AccessibilityChannel {
             // Read-back via track-count delta. Logic always creates a new track
             // for MIDI import (OQ-3 confirmed). Bounded poll (5 x 100ms) for the
             // AX tree to reflect the new header, rather than a single settle.
-            var afterCount = readTrackCount()
-            for _ in 0..<5 {
-                if afterCount > beforeCount { break }
-                await deltaPoll()
-                afterCount = readTrackCount()
+            guard let afterCount = await pollImportedTrackCount(
+                before: beforeCount, read: readTrackCount, settle: deltaPoll
+            ) else {
+                return .error(HonestContract.encodeStateC(
+                    error: .readbackUnavailable,
+                    hint: "The request ended after the import script but before track verification.",
+                    extras: ["write_attempted": true, "safe_to_retry": false, "track_count_before": beforeCount]
+                ))
             }
             var extras: [String: Any] = [
                 "requested": path,
@@ -670,42 +681,55 @@ extension AccessibilityChannel {
             }
             var afterRegions: [RegionInfo]?
             var afterRegionError: String?
-            var addedRegions: [RegionInfo] = []
             var importedRegions: [RegionInfo] = []
-            // Whether the LAST successful post-write read covered the whole arrangement. Only that
-            // reading decides the verdict below, so a stale completeness from an earlier attempt
-            // must not survive into it.
             var afterReadbackComplete = false
-            for attempt in 0..<10 {
+            var witnessedAllLanes = false
+            let inventory = ImportPollBudget(.seconds(3))
+            regionPoll: for attempt in 0..<10 {
+                guard inventory.allows() else { break }
                 switch readRegionInfos() {
                 case .success(let regions, let complete):
-                    afterRegions = regions
-                    afterRegionError = nil
-                    afterReadbackComplete = complete
-                    addedRegions = addedMIDIRegionsForImport(
-                        afterRegions: regions,
-                        beforeRegionKeys: beforeRegionKeys
+                    var candidates = newMIDIRegionsForImport(
+                        afterRegions: regions, beforeRegionKeys: beforeRegionKeys,
+                        beforeCount: beforeCount, afterCount: afterCount
                     )
-                    importedRegions = newMIDIRegionsForImport(
-                        afterRegions: regions,
-                        beforeRegionKeys: beforeRegionKeys,
-                        beforeCount: beforeCount,
-                        afterCount: afterCount
-                    )
-                    if !importedRegions.isEmpty { break }
+                    if let beforeHeaders, candidates.contains(where: { $0.kind == "unknown" }) {
+                        let current = AXLogicProElements.allTrackHeaders(runtime: runtime)
+                        let appended = !beforeHeaders.isEmpty && current.count == afterCount
+                            && zip(beforeHeaders, current).allSatisfy { CFEqual($0, $1) }
+                            && current.dropFirst(beforeCount).allSatisfy { added in
+                                !beforeHeaders.contains { CFEqual($0, added) }
+                            }
+                        if !appended { candidates.removeAll { $0.kind == "unknown" } }
+                    }
+                    // Wait for both lanes of a staggered import. Never combine unrelated snapshots.
+                    witnessedAllLanes = !candidates.isEmpty
+                        && Set(candidates.map(\.trackIndex)).count == afterCount - beforeCount
+                    if witnessedAllLanes || complete || (!afterReadbackComplete && candidates.count >= importedRegions.count) {
+                        afterRegions = regions
+                        afterRegionError = nil
+                        afterReadbackComplete = complete
+                        importedRegions = candidates
+                    }
+                    if witnessedAllLanes || afterCount <= beforeCount { break regionPoll }
                 case .failure(let error):
-                    afterRegionError = error
+                    if afterRegions == nil { afterRegionError = error }
                 }
-                if attempt < 9 {
-                    await deltaPoll()
-                }
+                guard attempt < 9, inventory.allows(.milliseconds(100)) else { break }
+                await deltaPoll()
             }
             if let afterRegions {
+                let addedRegions = addedMIDIRegionsForImport(
+                    afterRegions: afterRegions, beforeRegionKeys: beforeRegionKeys
+                )
                 extras["region_count_after"] = afterRegions.count
                 extras["new_midi_region_count"] = addedRegions.count
                 extras["new_midi_regions"] = addedRegions.map(midiImportRegionFields)
                 extras["imported_region_count"] = importedRegions.count
                 extras["imported_regions"] = importedRegions.map(midiImportRegionFields)
+                if importedRegions.contains(where: { $0.kind == "unknown" }) {
+                    extras["import_evidence"] = "A new region appeared on a track created by this import. Its kind is unknown."
+                }
             }
             if let afterRegionError {
                 extras["region_readback_after_error"] = afterRegionError
@@ -721,6 +745,11 @@ extension AccessibilityChannel {
             // created, NOT that it is audible. If any NEW lane is a GM Device /
             // external-MIDI synth lane, downgrade State A → State B so a caller
             // never treats it as a verified audible arrangement.
+            guard !AXHelpers.requestDeadlineReached, !Task.isCancelled,
+                  OperationTraceContext.current?.cancellationRequested() != true else {
+                extras["safe_to_retry"] = false
+                return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+            }
             let names = readTrackNames()
             let gmLanes = gmDeviceLanesAmongNewTracks(names: names, beforeCount: beforeCount)
             if !gmLanes.isEmpty {
@@ -740,33 +769,14 @@ extension AccessibilityChannel {
                     extras: extras
                 ))
             }
+            // A complete reading may show a new track without a region: the file can hold a track without notes.
+            if !importedRegions.isEmpty && !witnessedAllLanes && !afterReadbackComplete {
+                extras["region_readback_complete"] = afterReadbackComplete
+                extras["hint"] = "Only some new tracks have confirmed MIDI regions. Do not retry the import blindly."
+                return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+            }
             guard !importedRegions.isEmpty else {
-                // An empty region result is NOT evidence that no region was imported. The reader is
-                // `enumerateRegionItems`, and `defaultGetRegions` publishes what it can see on every
-                // successful read: `complete: false`, `scope: "visible_arrange_area"`,
-                // `reason: "logic_ax_viewport_only"`. Logic only exposes regions for the part of the
-                // arrangement in view, so once a project outgrows the viewport the freshly imported
-                // track is off-screen and its region is unreadable.
-                //
-                // Measured on Logic 12.3, 2026-08-17, same binary and project, repeated calls:
-                //
-                //     track 13   verified: true, region read back
-                //     track 14   track_count 14 -> 15, region_count 13 -> 13, no region found
-                //     track 15   the same
-                //
-                // The import worked — Logic created the track — and the reading did not. Reporting
-                // that as a definite failure sends the caller to retry, which creates a SECOND track
-                // and a second region and fails again, compounding the mess it says did not happen.
-                //
-                // So this is State B: the write was attempted, the track-count delta confirms
-                // something was created, and the region could not be confirmed by an instrument that
-                // cannot see the whole arrangement. It is deliberately not conditional on a project
-                // size — the reader never claims completeness, so an empty answer is never proof.
-                // #576 made this branch State B unconditionally, because completeness was a hardcoded
-                // `false` and an absent region could never be told from an unseen one. It is measured
-                // now, so the sharper verdict comes back for the case where it is knowable: a readback
-                // that covered the WHOLE arrangement and still found no imported region is evidence
-                // that none was created.
+                // A missing region proves absence only when the inventory covered the arrangement.
                 guard !afterReadbackComplete else {
                     extras["region_readback_complete"] = true
                     extras["region_readback_scope"] = "whole_arrangement"
@@ -788,8 +798,7 @@ extension AccessibilityChannel {
                 // on the toolchain: it compiled here and timed out for a contributor pulling main
                 // cold, which blocked their build entirely (#749).
                 let readbackHint = "midi.import_file created a new track, but no imported MIDI "
-                    + "region was visible to the region readback. That readback only covers the "
-                    + "\(AccessibilityChannel.regionReadbackScope), so this is not evidence "
+                    + "region could be confirmed. Logic exposed only a partial inventory, so this is not evidence "
                     + "the import produced nothing — a track outside the visible arrangement "
                     + "reads the same way. Do NOT retry blindly: the track-count delta shows "
                     + "a track was already created, and a second call would create another."

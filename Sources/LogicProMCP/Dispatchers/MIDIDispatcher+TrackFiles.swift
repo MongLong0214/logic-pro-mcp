@@ -40,9 +40,17 @@ extension MIDIDispatcher {
                 isError: true), traceID: traceID)
         }
         let result: CallTool.Result
+        let ui = MIDIExportUI()
         do {
-            let exported = try await export(project, track, path, allowTemporaryRename)
+            let exported = try await MIDIExportContext.$ui.withValue(ui) {
+                try await export(project, track, path, allowTemporaryRename)
+            }
             let document = exported.document
+            let panel = await ui.panel ?? "unconfirmed"
+            var effects: [String: Any] = [
+                "restoration": panel == "closed", "export_panel": panel,
+                "selection_cycle": "not_changed_by_provider", "last_export_folder": "not_restored",
+            ]
             var payload: [String: Any] = [
                 "success": true, "state": "A", "operation": "midi.\(command)",
                 "verified": true, "project_ref": project, "target_ref": track,
@@ -57,7 +65,6 @@ extension MIDIDispatcher {
                     "end_tick": $0.endTick, "duration_ticks": $0.durationTicks] },
                 "tempo_changes": document.tempoChanges.map { ["tick": $0.tick, "microseconds_per_quarter": $0.microsecondsPerQuarter] },
                 "time_signatures": document.timeSignatures.map { ["tick": $0.tick, "numerator": $0.signature.numerator, "denominator": $0.signature.denominator] },
-                "ui_effects": ["export_panel": "closed", "selection_cycle": "not_changed_by_provider", "last_export_folder": "not_restored"],
             ]
             if let rename = exported.temporaryRename {
                 payload["temporary_track_rename"] = [
@@ -65,11 +72,9 @@ extension MIDIDispatcher {
                     "temporary_name": rename.temporaryName,
                     "restoration": rename.restoration,
                 ]
-                payload["ui_effects"] = [
-                    "export_panel": "closed", "selection_cycle": "not_changed_by_provider",
-                    "last_export_folder": "not_restored", "temporary_track_name": rename.restoration,
-                ]
+                effects["temporary_track_name"] = rename.restoration
             }
+            payload["ui_effects"] = effects
             if let path { payload["path"] = path }
             result = midiFilePayload(payload)
         } catch {
@@ -90,17 +95,24 @@ extension MIDIDispatcher {
             switch classifiedError {
             case MIDITrackFileExport.Failure.invalidDestination: code = "invalid_destination"
             case MIDITrackFileExport.Failure.destinationExists: code = "destination_exists"
-            case MIDITrackFileExport.Failure.unboundProject: code = "unbound_project"
-            case MIDITrackFileExport.Failure.incompleteTrackPopulation: code = "incomplete_track_population"
-                fields["next_step"] = "Show hidden tracks, open every stack and let all tracks and the whole timeline fit in view: "
-                    + "navigate.zoom_to_fit with no region selected does the last. Then ask again."
+            case MIDITrackFileExport.Failure.unboundProject:
+                code = "unbound_project"
+                fields["next_step"] = "Check that the project reference identifies the open saved project."
+            case let gap as SavedTrackRail.Gap:
+                code = "incomplete_track_population"
+                fields["next_step"] = gap.rawValue
+            case MIDITrackFileExport.Failure.incompleteTrackPopulation:
+                code = "incomplete_track_population"
+                fields["next_step"] = SavedTrackRail.Gap.order.rawValue
             case MIDITrackFileExport.Failure.ambiguousTarget(let indices):
                 code = "ambiguous_target"
+                fields["next_step"] = SavedTrackRail.Gap.duplicates.rawValue
                 fields["colliding_track_indices"] = indices
                 fields["temporary_rename_available"] = true
                 uiEffects = ["temporary_track_name": "not_changed"]
             case MIDITrackFileExport.Failure.temporaryRenameUnavailable(let indices):
                 code = "temporary_rename_unavailable"
+                fields["next_step"] = SavedTrackRail.Gap.duplicates.rawValue
                 fields["colliding_track_indices"] = indices
                 uiEffects = ["temporary_track_name": "not_changed"]
             case MIDITrackFileExport.Failure.temporaryRenamePreparationUnconfirmed(
@@ -129,6 +141,12 @@ extension MIDIDispatcher {
             case SMFReader.TrackExtractionError.unsupportedFileLayout: code = "unsupported_midi_export_layout"
             case is MIDITrackExportPanel.Failure: code = "native_export_unverified"
             default: code = "midi_export_failed"
+            }
+            if let panel = await ui.panel {
+                uiEffects["export_panel"] = panel
+                uiEffects["restoration"] = (panel == "closed" || panel == "not_opened")
+                    && uiEffects["temporary_track_name"] as? String != "unconfirmed"
+                if panel == "closed" { uiEffects["last_export_folder"] = "not_restored" }
             }
             let terminalHint: String
             if path != nil {

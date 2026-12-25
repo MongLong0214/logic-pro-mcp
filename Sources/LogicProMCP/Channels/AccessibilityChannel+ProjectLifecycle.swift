@@ -220,14 +220,27 @@ extension AccessibilityChannel {
         guard !Task.isCancelled else { return quit.refuse(.cancelled, "The request was cancelled.", open) }
         if let busy = await quit.refuseWhileBusy(open) { return busy }
         let accepted = environment.terminate(pid)
+        // During teardown process discovery can switch to a window owner.
+        // Never target the other PID. Wait for stable absence or a persistent
+        // replacement, and never repeat the terminate request.
+        var absent = false
+        var otherReads = 0
         for _ in 0..<environment.resultReads where !Task.isCancelled {
-            switch runtime.logicProPID() {
-            case nil: return .success(HonestContract.encodeStateA(extras: quit.sent(["process_gone": true, "saving": saving as Any? ?? NSNull()])))
-            case pid?: await environment.pause()
-            default: return quit.unknown("The Logic process that was asked to quit is gone, but another one is running.")
+            if let current = runtime.logicProPID() {
+                absent = false
+                otherReads = current == pid ? 0 : otherReads + 1
+                if otherReads >= 10 {
+                    return quit.unknown("Another Logic PID is still visible after the quit request.")
+                }
+            } else if absent {
+                return .success(HonestContract.encodeStateA(extras: quit.sent(["process_gone": true, "saving": saving as Any? ?? NSNull()])))
+            } else {
+                absent = true
+                otherReads = 0
             }
+            await environment.pause()
         }
-        return quit.unknown("Logic was asked to quit (accepted: \(accepted)) and is still running.", readOpenProjects(runtime: runtime))
+        return quit.unknown("Logic was asked to quit (accepted: \(accepted)), but its exit was not confirmed.", readOpenProjects(runtime: runtime))
     }
 
     /// One command on one project, sent at most once.
@@ -347,7 +360,7 @@ extension AccessibilityChannel {
         }
 
         func refuseWhileBusy(_ open: OpenProjects) async -> ChannelResult? {
-            await AccessibilityChannel.logicBusy(runtime: runtime, pause: environment.pause).map { refuse($0.error, $0.hint, open) }
+            await AccessibilityChannel.logicBusy(runtime: runtime, pause: environment.pause).map { refuse($0.error, $0.hint, open, busy: true) }
         }
 
         /// Sends the command, and refuses only on an answer that proves nothing was done. Any other answer,
@@ -387,13 +400,13 @@ extension AccessibilityChannel {
 
         /// Nothing of this command reached Logic. After an earlier close of the same quit that is not true of
         /// the operation as a whole, so it is then reported as unknown.
-        func refuse(_ error: HonestContract.FailureError, _ hint: String, _ open: OpenProjects?) -> ChannelResult {
+        func refuse(_ error: HonestContract.FailureError, _ hint: String, _ open: OpenProjects?, busy: Bool = false) -> ChannelResult {
             guard closed.isEmpty else {
                 return unknown("\(hint) Projects closed before that: \(closed.joined(separator: ", ")).", open)
             }
             return .error(HonestContract.encodeStateC(error: error, hint: hint + " Nothing was sent to Logic.",
                 extras: ["operation": operation, "method": "apple_event", "write_attempted": false,
-                         "safe_to_retry": true].merging(described(open)) { a, _ in a }))
+                         "safe_to_retry": !busy && open?.dialogs.isEmpty == true].merging(described(open)) { a, _ in a }))
         }
 
         func unknown(_ detail: String, _ open: OpenProjects? = nil) -> ChannelResult {

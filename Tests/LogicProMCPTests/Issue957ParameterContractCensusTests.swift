@@ -20,8 +20,10 @@ extension OperationTraceTests {
 @Suite("#957 parameter contracts against the dispatchers")
 struct Issue957ParameterContractCensusTests {
     /// A temporary Logic project package, as `isValidExistingProjectPackage` reads one.
-    private static func temporaryProject() -> String {
-        let project = FileManager.default.temporaryDirectory.appendingPathComponent("lpm-957-\(UUID().uuidString).logicx")
+    private static func temporaryProject(owned: inout [TestScratch]) -> String {
+        let item = TestScratch("lpm-957-", suffix: ".logicx")
+        owned.append(item)
+        let project = item.url
         let resources = project.appendingPathComponent("Resources", isDirectory: true)
         let alternative = project.appendingPathComponent("Alternatives/000", isDirectory: true)
         try? FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
@@ -33,29 +35,32 @@ struct Issue957ParameterContractCensusTests {
 
     /// Samples that must exist on disk, made when a request carries the contract's placeholder:
     /// open and the export commands take an existing project, import_file a MIDI file.
-    private static func materialize(_ spec: OperationSpec, _ params: [String: Value]) -> [String: Value] {
+    private static func materialize(_ spec: OperationSpec, _ params: [String: Value],
+                                    owned: inout [TestScratch], midi: inout SMFWriter.TemporaryMIDIFile?) -> [String: Value] {
         var params = params
         let placeholder = OperationRegistry.parameterContracts[spec.id]?.params["path"]?.sample
         switch spec.id.rawValue {
         case "project.open":
-            if params["path"] == placeholder { params["path"] = .string(temporaryProject()) }
+            if params["path"] == placeholder { params["path"] = .string(temporaryProject(owned: &owned)) }
         case "project.export_plan", "project.export_run", "project.export_resume":
             // Only a placeholder the request carries is replaced; an omitted key stays omitted, so an
             // empty request reaches the planner empty (#1104 review R3, R3-01: this used to add
             // `path` and `output_root` to every request, which hid the planner's refusal).
             let samples = OperationRegistry.parameterContracts[spec.id]?.params
             for key in ["path", "project"] where params[key] != nil && params[key] == samples?[key]?.sample {
-                params[key] = .string(temporaryProject())
+                params[key] = .string(temporaryProject(owned: &owned))
             }
             if params["projects"] != nil, params["projects"] == samples?["projects"]?.sample {
-                params["projects"] = .array([.string(temporaryProject())])
+                params["projects"] = .array([.string(temporaryProject(owned: &owned))])
             }
             for key in ["output_root", "outputRoot"] where params[key] != nil && params[key] == samples?[key]?.sample {
-                params[key] = .string(FileManager.default.temporaryDirectory
-                    .appendingPathComponent("lpm-957-out-\(UUID().uuidString)").path)
+                let output = TestScratch("lpm-957-out-")
+                owned.append(output)
+                params[key] = .string(output.url.path)
             }
         case "midi.import_file":
             if params["path"] == placeholder, let file = try? SMFWriter.temporaryMIDIFile() {
+                midi = file
                 try? twoTrackMIDIFile.write(to: file.fileURL)
                 params["path"] = .string(file.fileURL.path)
             }
@@ -67,7 +72,13 @@ struct Issue957ParameterContractCensusTests {
 
     private static func dispatch(_ spec: OperationSpec, _ given: [String: Value],
                                  targetRegistry: TargetRegistry? = nil) async -> (result: CallTool.Result, channelRan: Bool) {
-        let params = materialize(spec, given)
+        var owned: [TestScratch] = []
+        var midi: SMFWriter.TemporaryMIDIFile?
+        defer {
+            for item in owned { item.remove() }
+            if let midi { SMFWriter.cleanupTemporaryMIDIFile(midi) }
+        }
+        let params = materialize(spec, given, owned: &owned, midi: &midi)
         let router = ChannelRouter()
         var channels: [MockChannel] = []
         for id in ChannelID.allCases {

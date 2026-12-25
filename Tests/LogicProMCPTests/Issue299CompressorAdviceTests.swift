@@ -25,38 +25,9 @@ struct Issue299CompressorAdviceTests {
         #expect(threshold > -30 && threshold < -14)
         #expect(try #require(advice.expectedReductionDb) == CompressorRecommendation.largestReductionDb)
         #expect(advice.confidence == 1)
-        #expect(!advice.changes.contains { $0.param == "auto_release" })
-        let mentionsUnknown = try #require(advice.autoReleaseNote?.contains("unknown"))
-        #expect(mentionsUnknown)
-        #expect(!advice.changes.contains { $0.param == "auto_gain" })
-        #expect(advice.autoGainNote != nil)
-        let mentionsManualOffset = try #require(advice.changes.first { $0.param == "makeup" }?.reason.contains("manual offset"))
-        #expect(mentionsManualOffset)
+        #expect(advice.changes.first { $0.param == "auto_release" }?.value == .on(false))
+        #expect(advice.changes.first { $0.param == "auto_gain" }?.value == .name("Off"))
         #expect(advice.changes.allSatisfy { !$0.reason.isEmpty && !$0.unit.isEmpty })
-    }
-
-    @Test("Auto Release Off is proposed only for circuits that held it in m-141105")
-    func measuredCircuits() throws {
-        let take = analysis((0..<600).map { $0 % 100 < 50 ? -30 : -14 })
-        let baseline = CompressorRecommendation(take)
-        for circuit in ["Platinum Digital", "PltnDigt", "unmeasured"] {
-            let advice = CompressorRecommendation(take, circuitType: circuit)
-            #expect(advice.changes == baseline.changes)
-            let note = try #require(advice.autoReleaseNote)
-            #expect(note.contains("On") && note.contains("release time"))
-        }
-        for circuit in ["Studio VCA", "Studio FET", "Classic VCA", "Vintage VCA", "Vintage FET", "Vintage Opto", "Studio A"] {
-            let advice = CompressorRecommendation(take, circuitType: circuit)
-            #expect(advice.changes.first { $0.param == "auto_release" }?.value == .on(false))
-            let held = circuit != "Vintage FET" && circuit != "Vintage Opto"
-            let gain = advice.changes.first { $0.param == "auto_gain" }
-            let gainOff = (gain?.value == .name("Off"))
-            if held { #expect(gainOff) } else { #expect(!gainOff) }
-            let noGainNote = (advice.autoGainNote == nil)
-            if held { #expect(noGainNote) } else { #expect(!noGainNote) }
-            #expect(value(advice, "makeup") == value(baseline, "makeup"))
-            #expect(advice.autoReleaseNote == nil)
-        }
     }
 
     private static let steady: [Double] = Array(repeating: -20, count: 500)
@@ -108,14 +79,13 @@ struct Issue299CompressorAdviceTests {
         let fingerprint = try #require(dynamics["artifactFingerprint"] as? String)
         #expect(fingerprint.hasPrefix("sha256:"))
         #expect(abs((dynamics["levelRangeDb"] as? Double ?? 0) - 18) < 1)
-        #expect((object["changes"] as? [[String: Any]])?.count == 5)
-        #expect(object["autoGainNote"] is String)
-        #expect(object["autoReleaseNote"] is String)
-        let known = AudioDispatcher.handle(command: "recommend_compressor", params: [
-            "path": .string(url.path), "circuit_type": .string("Studio VCA")])
-        let studio = try #require(sharedJSONObject(sharedToolText(known)))
-        #expect((studio["changes"] as? [[String: Any]])?.count == 7)
-        #expect(studio["autoReleaseNote"] == nil)
+        let changes = try #require(object["changes"] as? [[String: Any]])
+        #expect(changes.count == 7)
+        do {
+            let held = changes.first { $0["param"] as? String == "auto_release" }?["value"] as? Bool == false
+            #expect(held)
+        }
+        #expect(changes.first { $0["param"] as? String == "auto_gain" }?["value"] as? String == "Off")
         let missing = AudioDispatcher.handle(command: "recommend_compressor", params: [:])
         let missingFlagged = try #require(missing.isError)
         #expect(missingFlagged)

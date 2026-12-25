@@ -97,9 +97,13 @@ extension AccessibilityChannel {
                 aux = readers[0]
             }
 
-            func ownershipFailure() -> String? {
+            func ownershipFailure(excluding popup: MixerPopup? = nil) -> String? {
                 guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return "session" }
-                guard auxStopped(runtime) else { return "transport" }
+                // The restoration and Delete menus are transient descendants
+                // of this project, just like the connection menu during ensure.
+                let stopped = popup.map { auxStopped(in: whole.window, excluding: $0, runtime: runtime) }
+                    ?? auxStopped(runtime)
+                guard stopped else { return "transport" }
                 guard document(of: whole.window, runtime: runtime) == receipt.document else { return "document" }
                 guard !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked else { return "dialog" }
                 guard AXLogicProElements.trackNames(runtime: runtime) == receipt.tracks else { return "track_names" }
@@ -108,8 +112,8 @@ extension AccessibilityChannel {
                 return nil
             }
             func current() -> Bool { ownershipFailure() == nil }
-            func drawingFailure(_ drawing: AuxBus.Drawing) -> String? {
-                if let failure = ownershipFailure() { return failure }
+            func drawingFailure(_ drawing: AuxBus.Drawing, excluding popup: MixerPopup? = nil) -> String? {
+                if let failure = ownershipFailure(excluding: popup) { return failure }
                 guard whole.routing(runtime: ax) == drawing.routes else { return "routes" }
                 guard drawing.held(in: whole, runtime: ax) else { return "identity" }
                 guard let aux else { return nil }
@@ -128,29 +132,49 @@ extension AccessibilityChannel {
                 return refuse(.staleSnapshot, "Restoring the original bus is no longer safe. Nothing was removed.")
             }
 
+            return await ControlSelection.protectAux(in: whole, drawing: start, source: source, deleting: aux,
+                runtime: runtime, write: perform)
+
+            func perform(_ alone: (AXUIElement, AXUIElement) -> Bool) async -> ChannelResult {
             // The connection.
             let slot = auxConnectionSlot(receipt.via, bus: receipt.bus, strip: elements[source], route: before[source], runtime: ax)
             guard let slot, let popup = await MixerPopup.open(slot, in: [whole.mixer], timing: timing, runtime: ax) else {
                 return refuse(.elementNotFound, "The slot of the connection opened no menu. Nothing was removed.")
             }
             let choice: OutputMenuChoice = receipt.via == .send ? sendRemovalMenuChoice(in: popup.menu, runtime: ax)
-                : receipt.outputBefore.map { outputMenuChoice(for: $0, in: popup.menu, runtime: ax) } ?? .notOffered(offered: [])
+                : receipt.outputBefore.map { outputMenuChoice(for: $0, in: popup.menu, runtime: ax, requiring: .output) } ?? .notOffered(offered: [])
             guard auxConnectionChecks(receipt.via, bus: receipt.bus, menu: popup.menu, runtime: ax) == receipt.sourceChecks else {
                 extras["menu_closed"] = await popup.close(timing: timing, runtime: ax)
                 return changed(["destination_or_mode_checks"], at: source)
             }
-            guard case .item(let item, _) = choice, await journal.owns(claim),
-                  drawingFailure(start) == nil, popup.isOpen(runtime: ax),
-                  AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: ax) as Bool? == true else {
-                let closed = await popup.close(timing: timing, runtime: ax)
-                extras["menu_closed"] = closed
-                if let failure = ownershipFailure() { return changed([failure]) }
-                if let live = whole.routing(runtime: ax), let failure = differences(live) { return failure }
+            // Record the failed check while the menu is still present. A
+            // successful read after closing it cannot explain the refusal.
+            let item: AXUIElement?
+            if case .item(let leaf, _) = choice { item = leaf } else { item = nil }
+            let restoreFailure: String?
+            if item == nil { restoreFailure = "restoration_menu_choice" }
+            else if !(await journal.owns(claim)) { restoreFailure = "journal_ownership" }
+            else if let check = drawingFailure(start, excluding: popup) { restoreFailure = check }
+            else if !alone(elements[source], whole.mixer) { restoreFailure = "source_selection" }
+            else if !popup.isOpen(runtime: ax) { restoreFailure = "restoration_menu_closed" }
+            else if let item, AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: ax) as Bool? == true {
+                restoreFailure = nil
+            } else { restoreFailure = "restoration_item_not_enabled" }
+            guard let item, restoreFailure == nil else {
+                let check = restoreFailure ?? "restoration_menu_choice"
+                extras["restoration_check"] = check
+                extras["menu_closed"] = await popup.close(timing: timing, runtime: ax)
+                if let reason = ownershipFailure() { return changed([reason]) }
+                if let live = whole.routing(runtime: ax), let difference = differences(live) { return difference }
                 if !start.held(in: whole, runtime: ax) { return changed(["identity"]) }
-                return changed(["restoration_menu_or_ownership"], at: source)
+                return changed([check], at: source)
             }
-            extras["write_attempted"] = true
+            guard OperationTraceContext.admitMenuChoice() else {
+                extras["menu_closed"] = await popup.close(timing: timing, runtime: ax)
+                return refuse(OperationTraceContext.menuChoiceError, "Stopped before disconnecting the bus.")
+            }
             _ = AXHelpers.performAction(item, kAXPressAction as String, runtime: ax)
+            extras["write_attempted"] = true
             extras["menu_closed"] = await popup.close(chosen: true, timing: timing, runtime: ax)
             // Keep the actual failed reads, including uneven padding. A later
             // census can lose the very difference that stopped the operation.
@@ -246,11 +270,15 @@ extension AccessibilityChannel {
                     && AXHelpers.getAttribute($0, kAXEnabledAttribute as String, runtime: ax) as Bool? == true
             }
             let ownsDelete = await journal.owns(claim)
-            let failure = ownsDelete && deletes.count == 1 ? drawingFailure(disconnected) : "delete_precondition"
+            let failure = ownsDelete && deletes.count == 1 ? drawingFailure(disconnected, excluding: menu) : "delete_precondition"
             guard failure == nil, menu.isOpen(runtime: ax),
                   isSelectedOnly(target, in: active.mixer, runtime: ax) else {
                 _ = await menu.close(timing: timing, runtime: ax)
                 return unsure(.readbackUnavailable, "The connection is gone, but the Mixer's Edit menu offers no Delete for just the Aux. It stays.", failure ?? "delete_precondition")
+            }
+            guard OperationTraceContext.admitMenuChoice() else {
+                extras["menu_closed"] = await menu.close(timing: timing, runtime: ax)
+                return unsure(.readbackUnavailable, "The connection is gone. The Aux was not deleted.", "delete_stopped")
             }
             _ = AXHelpers.performAction(deletes[0], kAXPressAction as String, runtime: ax)
             _ = await menu.close(chosen: true, timing: timing, runtime: ax)
@@ -277,7 +305,15 @@ extension AccessibilityChannel {
                     gone == false ? "dialog_or_project" : (gone == nil ? "source_or_peer_mismatch" : "ownership_after_delete"))
             }
             extras["aux_removed"] = true
+            // Delete consumed the exclusively selected Aux. A divergent group
+            // cannot be replayed, so leave the surviving source selected.
+            if whole.divergent, let active = whole.rebound(), survivors.held(in: active, runtime: ax) {
+                let survivor = survivors.elements[source > aux ? source - 1 : source]
+                let selected = await selectOnly(survivor, in: active, timing: timing, runtime: ax)
+                extras["target_left_selected"] = selected && alone(survivor, active.mixer)
+            }
             return .success(HonestContract.encodeStateA(extras: extras))
+            }
         }
     }
 
@@ -288,6 +324,7 @@ extension AccessibilityChannel {
 
     static func selectOnly(_ strip: AXUIElement, in whole: WholeMixer, timing: MixerPopupTiming, runtime: AXHelpers.Runtime) async -> Bool {
         if isSelectedOnly(strip, in: whole.mixer, runtime: runtime) { return true }
+        whole.borrowingSelection()
         _ = AXHelpers.setAttribute(whole.mixer, kAXSelectedChildrenAttribute as String, [strip] as CFArray, runtime: runtime)
         return await poll(timing.popup, every: timing.poll) { isSelectedOnly(strip, in: whole.mixer, runtime: runtime) ? true : nil } == true
     }

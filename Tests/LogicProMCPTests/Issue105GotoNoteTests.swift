@@ -31,6 +31,132 @@ struct Issue105GotoNoteTests {
         return .success(String(decoding: (try? encoder.encode(transportState(position))) ?? Data(), as: UTF8.self))
     }
 
+    private actor SeekChannel: Channel, GotoPlaybackObserver {
+        nonisolated let id = ChannelID.accessibility
+        let scenario: String
+        var writes: [String] = []
+        var position: String
+        var playing = false
+        init(_ scenario: String) {
+            self.scenario = scenario
+            position = scenario == "wrong" ? "6.5" : "6.7"
+        }
+        func start() async throws {}
+        func stop() async {}
+        func healthCheck() async -> ChannelHealth { .healthy(detail: "seek") }
+        func gotoPlaybackEvidence() -> GotoPlaybackEvidence {
+            if scenario == "cancelled" { withUnsafeCurrentTask { $0?.cancel() } }
+            if scenario == "dialog" { return .unavailable("dialog_present") }
+            if scenario == "switched" { return .unavailable("project_changed") }
+            return .observed(maxima: [nil, scenario == "no_meter" ? nil : 7])
+        }
+        func execute(operation: String, params: [String: String]) async -> ChannelResult {
+            if operation == "transport.get_state" {
+                var state = Issue105GotoNoteTests.transportState(position)
+                state.positionReadback?.observedComponents = [.bar, .beat]
+                state.isPlaying = playing || scenario == "playing"
+                state.isRecording = scenario == "recording"
+                let encoder = JSONEncoder()
+                encoder.dateEncodingStrategy = .iso8601
+                return .success(String(decoding: try! encoder.encode(state), as: UTF8.self))
+            }
+            writes.append(operation)
+            switch operation {
+            case "transport.play":
+                playing = true
+                if scenario == "cancel_after_play" { withUnsafeCurrentTask { $0?.cancel() } }
+            case "transport.stop": playing = false
+            case "transport.goto_position":
+                guard params["position"] == "7.1.1.1" else { return .error("wrong target") }
+                if scenario == "retry_refused" { return .error("second Go To refused") }
+                if scenario == "cleared" { position = "7.1" }
+                return Issue105GotoNoteTests.submitted
+            default: return .error("unexpected write")
+            }
+            return .success(HonestContract.encodeStateA(extras: ["write_attempted": true]))
+        }
+    }
+
+    private static var submitted: ChannelResult {
+        .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [
+            "dialog_submission_attempted": true, "dialog_cleanup": "closed", "via": "dialog"]))
+    }
+
+    @Test(arguments: ["cleared", "still_wrong", "retry_refused", "cancel_after_play", "recording", "playing",
+                      "dialog", "switched", "no_meter", "cancelled", "wrong", "recording_before"])
+    func oneStoppedSeekRecovery(_ scenario: String) async throws {
+        let channel = SeekChannel(scenario)
+        let router = ChannelRouter()
+        await router.register(channel)
+        let result = await Task {
+            var before = Self.transportState("11.2")
+            before.positionReadback?.observedComponents = [.bar, .beat]
+            before.isRecording = scenario == "recording_before"
+            return await TransportDispatcher.finalizeGotoPositionResult(Self.submitted,
+                requestedPosition: "7.1.1.1", beforeTransport: before, router: router, cache: StateCache())
+        }.value
+        let body = try #require(obj(result))
+        let attempted = ["cleared", "still_wrong", "retry_refused"].contains(scenario)
+        var expected = attempted || scenario == "cancel_after_play" ? ["transport.play", "transport.stop"] : []
+        if attempted { expected.append("transport.goto_position") }
+        #expect(await channel.writes == expected)
+        #expect(body["state"] as? String == (scenario == "cleared" ? "A" : "B"))
+        do {
+            let held = (body["wind_offset_cleared"] as? String == "played briefly") == (scenario == "cleared")
+            #expect(held)
+        }
+        if attempted { #expect(body["recovery_playback"] as? String == "played briefly") }
+        let reasons = ["recording": "recording", "playing": "playing", "recording_before": "recording_before",
+                       "dialog": "dialog_present", "switched": "project_changed", "cancelled": "cancelled",
+                       "wrong": "not_one_unit_early", "no_meter": "meter_unavailable"]
+        #expect(body["recovery_skipped"] as? String == reasons[scenario])
+    }
+
+    @Test(arguments: [("logic_transport", "goto_position"), ("logic_navigate", "goto_bar"),
+                      ("logic_navigate", "goto_marker"), ("logic_midi", "mmc_locate")])
+    func callerCancellationReachesDetachedSeek(tool: String, command: String) async {
+        let result = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await LogicProServer.runWithDeadline(tool: tool, command: command) {
+                toolTextResult(Task.isCancelled ? "cancelled" : "still running")
+            }
+        }.value
+        #expect(text(result) == "cancelled")
+    }
+
+    @Test func dirtyProjectNeedsOnlyTheControlBarForRecovery() {
+        let fixture = Issue1516ViewTests.Position(4, 4)
+        let builder = fixture.b
+        builder.setAttribute(fixture.window, "AXEdited", true)
+        let meter = builder.element(8)
+        builder.setRole(meter, kAXPopUpButtonRole as String)
+        builder.setAttribute(meter, kAXValueAttribute, "4/4")
+        builder.setChildren(fixture.bar, [fixture.group, fixture.play, meter])
+        let logic = AXLogicProElements.Runtime(logicProPID: { 42 }, ax: builder.makeAXRuntime(appElement: fixture.app),
+                                              focusedApplicationPID: { 42 })
+        let read = TransportPositionReadback(value: "4.4", observedComponents: [.bar, .beat])
+        let evidence = AccessibilityChannel.gotoPlaybackEvidence(in: fixture.window, runtime: logic)
+        #expect(evidence.skipReason(read, requested: "5.1.1.1") == nil)
+        let changed = AccessibilityChannel.gotoPlaybackEvidence(in: builder.element(9), runtime: logic)
+        #expect(changed.skipReason(read, requested: "5.1.1.1") == "project_changed")
+    }
+
+    @Test func previousUnitUsesObservedPrecisionAndCurrentMeter() {
+        func prior(_ from: String, _ to: String, _ limits: [Int?]) -> Bool {
+            let read = TransportPositionReadback(value: from, observedComponents:
+                Array(TransportPositionComponent.allCases.prefix(limits.count)))
+            return GotoPlaybackEvidence.observed(maxima: limits).skipReason(read, requested: to) == nil
+        }
+        #expect(prior("8.2", "8.3.1.1", [nil, nil]))
+        #expect(prior("8.3.6", "9.1.1.1", [nil, 3, 6]))
+        #expect(prior("8.2.2.7", "8.2.2.8", [nil, nil, nil, nil]))
+        #expect(!prior("8.2", "8.3.1.2", [nil, 3]))
+        #expect(!prior("8.4", "8.5.1.1", [nil, 4]))
+        #expect(!prior("8.4", "9.1.1.1", [nil, 5]))
+        #expect(!prior("8.4", "9.1.1.1", [nil, nil]))
+        #expect(!prior("8.2.3", "8.3.1.1", [nil, 4, 4]))
+    }
+
     private actor StubTransportChannel: Channel {
         nonisolated let id: ChannelID = .accessibility
         let gotoResult: ChannelResult
@@ -149,8 +275,30 @@ struct Issue105GotoNoteTests {
         let o = try #require(obj(result))
         #expect(!((o["verified"] as? Bool)!))
         #expect(o["observed"] as? String == "1.2.1.1")
+        #expect(o["recovery_skipped"] as? String == "dialog_submission_unconfirmed")
         let resultIsError = result.isError ?? false
         #expect(resultIsError)
+    }
+
+    @Test("a late LCD update needs two matching observations and one dialog submission",
+          arguments: [["5.1.1.1", "5.1.1.1"], ["4.4.4.240"], ["5.1.1.1", "4.4.4.240"]])
+    func delayedPosition(samples: [String]) async throws {
+        let router = ChannelRouter()
+        let channel = StubTransportChannel(
+            gotoResult: .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [
+                "dialog_submission_attempted": true, "dialog_cleanup": "closed"])),
+            readbackPosition: "4.4.4.240", readbackPositions: ["19.4.4.240", "4.4.4.240"] + samples)
+        await router.register(channel)
+        let result = await TransportDispatcher.handle(
+            command: "goto_position", params: ["bar": .int(5)], router: router, cache: StateCache())
+        let body = try #require(obj(result))
+        let settled = samples.last == "5.1.1.1"
+        do {
+            let held = body["verified"] as? Bool == settled
+            #expect(held)
+        }
+        #expect(body["observed"] as? String == (settled ? "5.1.1.1" : "4.4.4.240"))
+        #expect(await channel.gotoExecutionCount() == 1)
     }
 
     @Test("an unreadable suffix from real AX extraction cannot verify a four-component request")

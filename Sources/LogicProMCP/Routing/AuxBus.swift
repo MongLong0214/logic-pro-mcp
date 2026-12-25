@@ -62,8 +62,9 @@ enum AuxBus {
             let clusters: [AccessibilityChannel.StripFacts.KnobCluster]
         }
 
-        var content: Content {
-            let occupied = occupiedSends
+        static func occupiedEvidence(_ slots: [SendSlotObservation], knobs: [AccessibilityChannel.StripFacts.KnobCluster])
+            -> AccessibilityChannel.SendEvidence {
+            let occupied = slots.filter { $0.state != .observedEmpty }
             let groups = occupied.enumerated().map { index, send in
                 var copy = send
                 copy.ordinal = index
@@ -74,8 +75,13 @@ enum AuxBus {
                     occupied.firstIndex { $0.ordinal == ordinal } ?? -1
                 }, knobLevels: run.knobLevels)
             }
+            return .init(slots: groups, clusters: clusters)
+        }
+
+        var content: Content {
+            let occupied = Self.occupiedEvidence(sends ?? [], knobs: knobs)
             return Content(name: name, identifier: identifier, input: input, output: output,
-                           capable: sends.map { !$0.isEmpty }, groups: groups, clusters: clusters)
+                           capable: sends.map { !$0.isEmpty }, groups: occupied.slots, clusters: occupied.clusters)
         }
 
         static func == (lhs: Self, rhs: Self) -> Bool { lhs.content == rhs.content }

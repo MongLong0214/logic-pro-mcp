@@ -1,0 +1,73 @@
+{
+  "schema": 3,
+  "id": "2026-12-24-automation-menu-visibility",
+  "date": "2026-12-24",
+  "subject": "Automation popup visibility during a stalled request",
+  "question": "Can the automation menu remain visible when an AX walk finds no menu?",
+  "verdict": "partial",
+  "issues": [],
+  "surface": "mixer.channel_strips",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "Start with the Mixer hidden and request Touch on track index 2. Compare the screen, a depth 16 AX walk and popup-layer windows while monitoring responsiveness. Separately interrupt open requests and count windows again after a ping.",
+    "expected": "A visible menu can outlast the missing-element response. In the interruption trials a popup was seen before the final clear checks.",
+    "cost": "Requires a disposable project and live AX access. Allow for a stalled session."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Channels/AccessibilityChannel+AutomationMode.swift:AccessibilityChannel.setAutomationMode"
+  ],
+  "evidence": [
+    "evidence/2026-12-24-automation-menu-visibility.trace.json"
+  ],
+  "method": "Compared the incident note with the screenshot. The separate interruption log sampled popup windows and responsiveness.",
+  "observations": [
+    {
+      "mixer_initially_hidden": true,
+      "index": 2,
+      "requested": "touch",
+      "response": "element_not_found",
+      "seconds": 3.8,
+      "AX_depth": 16,
+      "AXMenu_count": 0,
+      "app_children": [
+        "window",
+        "menu bar"
+      ],
+      "screen": "Mixer visible with automation menu open and Read checked",
+      "reported_main_thread_wait_minutes": 10
+    },
+    {
+      "interruptions": [
+        "cancel_300ms",
+        "cancel_open",
+        "disconnect",
+        "deadline"
+      ],
+      "popup_seen_ms": [
+        302,
+        272,
+        267,
+        302
+      ],
+      "final_popup_count": 0,
+      "after_ping": 0,
+      "responsive": true
+    }
+  ],
+  "conclusion": "The AX walk missed a menu visible on screen. The incident note reports a main-thread wait and subsequent timeouts. Separate runs detected a popup window during interruption and none at the final checks.",
+  "limits": [
+    "No simultaneous layer reading or thread stack was preserved for the pictured incident. The interruption runs do not establish its cause or prove cancellation prevented a mode change.",
+    "One project fixture, one Logic host and one language (ko-KR)."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "The claim concerns menu visibility and responsiveness during a request."
+  }
+}

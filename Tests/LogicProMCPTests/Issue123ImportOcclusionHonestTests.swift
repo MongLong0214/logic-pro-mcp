@@ -173,3 +173,49 @@ func testOccludedSessionFailsClosedWithDialogNotFound(sentinel: String) async th
     #expect(obj["observed_delta"] as? Int == 1)
     #expect(obj["error"] == nil)
 }
+
+@Test(arguments: [3, 4, 5])
+func unknownRegionNeedsTheNewImportLane(_ index: Int) async throws {
+    let fixture = try makeManagedMIDIFixture()
+    defer { SMFWriter.cleanupTemporaryMIDIFile(fixture) }
+    let region = RegionInfo(name: "MIDI", trackIndex: index, startBar: 1, endBar: 2, kind: "unknown",
+                            rawHelp: "Inizio regione: 1 misura ; fine regione: 2 misure ")
+    let regions = Issue123MIDIRegionReadbackSequence([
+        .success([], complete: false), .success([region], complete: false)
+    ])
+    final class Counts: @unchecked Sendable {
+        var before = true
+        func next() -> Int { defer { before = false }; return before ? 4 : 5 }
+    }
+    let counts = Counts()
+    let result = await AccessibilityChannel.defaultImportMIDIFile(
+        systemEventsAuthorized: { true }, path: fixture.fileURL.path, executeScript: { _ in .success("OK") },
+        trackCount: { counts.next() }, trackNames: { ["A", "B", "C", "D", "E"] },
+        regionInfos: { regions.next() }, deltaPoll: {})
+    let obj = decodeIssue123JSON(result.message)
+    let verified = try #require(obj["verified"] as? Bool)
+    // Only a region on the track this import created is confirmed, and the answer names that evidence.
+    if index == 4 {
+        #expect(verified)
+        #expect(obj["import_evidence"] != nil)
+    } else {
+        #expect(!verified)
+        #expect(obj["import_evidence"] == nil)
+    }
+    #expect(obj["new_midi_region_count"] as? Int == 0)
+}
+
+@Test("import starts System Events when it is not running and asks again; a refusal is final", arguments: [
+    ([PermissionChecker.CheckState.granted], true, 0), ([.notGranted], false, 0),
+    ([.notVerifiable, .notVerifiable, .granted], true, 1), ([.notVerifiable, .notGranted], false, 1),
+    ([.notVerifiable], false, 1),
+])
+func importStartsTheHelperItNeeds(_ row: (answers: [PermissionChecker.CheckState], ready: Bool, launches: Int)) {
+    var answers = row.answers, launches = 0, asked = 0
+    let ready = AccessibilityChannel.systemEventsReadyForImport(
+        state: { asked += 1; return answers.count > 1 ? answers.removeFirst() : answers[0] },
+        launch: { launches += 1 }, pause: {})
+    if row.ready { #expect(ready) } else { #expect(!ready) }
+    #expect(launches == row.launches)
+    #expect(asked <= 11)
+}

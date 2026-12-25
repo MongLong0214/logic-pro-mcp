@@ -81,11 +81,54 @@ private func bindingChannel(
     #expect(obj["observed_selected_track"] as? Int == 3)
     #expect(try #require(obj["selection_restored"] as? Bool))
 
-    // Bank untrusted: a further strip write sends nothing.
+    // AX anchored zero and the MCU restore landed on the original track.
+    // Preserve that anchor, but still verify the next press independently.
     let before = await transport.sentBytes.count
     let again = await channel.execute(operation: "track.select", params: ["index": "2"])
     #expect(!again.isSuccess)
+    #expect(decode(again.message)["observed_selected_track"] as? Int == 3)
+    #expect(await transport.sentBytes.count > before)
+}
+
+@Test(arguments: [true, false])
+func onlyRestoredMCUSelectMayContinueToAX(restored: Bool) async {
+    let router = ChannelRouter()
+    let message = HonestContract.encodeStateC(error: .bankWalkUnverified, hint: "stale bank", extras: [
+        "operation": "track.select", "selection_probe_attempted": true,
+        "selection_before": 2, "selection_restored": restored, "write_attempted": true])
+    let ax = MockChannel(id: .accessibility)
+    await router.register(MockChannel(id: .mcu, failWith: message))
+    await router.register(ax)
+    let result = await router.route(operation: "track.select", params: ["index": "3"])
+    do {
+        let held = result.isSuccess == restored
+        #expect(held)
+    }
+    let calls = await ax.executedOps
+    #expect(calls.count == (restored ? 1 : 0))
+}
+
+@Test func verifiedZeroAnchorResumesStripAddressingWithoutAnExtraPress() async throws {
+    let reader = WriteFollowingAXReadback(originalSelection: 2, stripOffset: 1)
+    let (channel, transport) = bindingChannel(reader)
+    // The offset sends strip 1 to 2, even after the one focus detour.
+    // Being back on 2 proves restoration, never the zero anchor.
+    let mismatch = await channel.execute(operation: "track.select", params: ["index": "1"])
+    do {
+        let held = decode(mismatch.message)["selection_restored"] as? Bool == true
+        #expect(held)
+    }
+    let before = await transport.sentBytes.count
+    #expect(before == 6) // Select 1, 2, 1, each with its release.
+    await channel.observeAXBankZero()
+    _ = await channel.execute(operation: "track.select", params: ["index": "1"])
     #expect(await transport.sentBytes.count == before)
+    let select = try #require(reader.readback.selectTrack)
+    #expect(await select(0))
+    await channel.observeAXBankZero()
+    #expect(await transport.sentBytes.count == before)
+    _ = await channel.execute(operation: "track.select", params: ["index": "1"])
+    #expect(await transport.sentBytes.count > before)
 }
 
 @Test func issue1906MCUSelectConfirmedIsStateA() async throws {

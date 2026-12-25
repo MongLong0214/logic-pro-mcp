@@ -12,6 +12,7 @@ private final class RenameByteProofFixture: @unchecked Sendable {
     let requested: String
     let nameAfterSet: String
     var refuseSelection = false
+    var loseSelectionOnPress = false
     private(set) var events: [String] = []
 
     init(initial: String, requested: String, nameAfterSet: String) {
@@ -39,6 +40,7 @@ private final class RenameByteProofFixture: @unchecked Sendable {
         builder.setChildren(header, [field])
         builder.setChildren(rail, [header])
         builder.setChildren(window, [rail])
+        builder.installTrackMixer(window: window, rail: rail)
         builder.setChildren(app, [window])
         builder.setAttribute(app, kAXWindowsAttribute as String, [window])
         builder.setAttribute(app, kAXMainWindowAttribute as String, window)
@@ -71,6 +73,9 @@ private final class RenameByteProofFixture: @unchecked Sendable {
                           action == kAXPressAction as String || action == kAXConfirmAction as String else {
                         Issue.record("Unexpected fixture AX action")
                         return false
+                    }
+                    if loseSelectionOnPress, action == kAXPressAction as String {
+                        builder.setAttribute(header, kAXSelectedAttribute as String, false)
                     }
                     events.append(action)
                     return true
@@ -163,6 +168,19 @@ struct Issue965RenameByteProofTests {
         #expect(!f.events.contains("set_name"))
         #expect(!f.events.contains(kAXPressAction as String))
         #expect(!f.events.contains(kAXConfirmAction as String))
+        f.expectNoFallbackInput()
+    }
+
+    @Test func losingSelectionOnFieldPressStopsBeforeSettingTheName() throws {
+        let f = RenameByteProofFixture(initial: "Before", requested: "Changed", nameAfterSet: "Changed")
+        f.loseSelectionOnPress = true
+        let body = try #require(sharedJSONObject(f.rename(["index": "0", "name": "Changed"]).message))
+        #expect(body["error"] as? String == "selection_not_exclusive")
+        do {
+            let held = body["write_attempted"] as? Bool == false
+            #expect(held)
+        }
+        #expect(!f.events.contains("set_name"))
         f.expectNoFallbackInput()
     }
 

@@ -12,7 +12,7 @@ struct StemPanel {
             let window = try panel.open(
                 [AXLocalePolicy.fileMenuBar, AXLocalePolicy.exportMenuItem, AXLocalePolicy.allTracksAsAudioFilesMenuItem],
                 // Its title is that of every Open panel, the user's too.
-                isWanted: { panel.isFilePanel($0) && isOneFilePerTrack(read($0)) }
+                isWanted: { panel.identifier($0) == "open-panel" && isOneFilePerTrack(read($0)) }
             )
             try panel.go(to: folder, in: window)
             let settings = read(window)

@@ -863,7 +863,8 @@ class DriverTests(unittest.TestCase):
                     "Subrole": "AXStandardWindow", "Value": 1,
                     "Description": "MIDI, 소프트웨어 악기, 선택됨"}.get(key)
         job.value = value
-        job.find = lambda w, role, *a, **kw: [55] if role == "Group" or state["sheet"] else []
+        group_role = "Group"  # AX role suffix
+        job.find = lambda w, role, *a, **kw: [55] if role == group_role or state["sheet"] else []
         job.one = lambda w, role, *a, **kw: 66 if role == "Button" else 55
         job.press.side_effect = lambda button: state.update(sheet=False)
         job.panel = lambda path, *a, **kw: state.update(saved=path == job.project)

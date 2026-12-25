@@ -5,6 +5,41 @@ import Testing
 
 @Suite("fresh non-Help AX attribute batches", .serialized)
 struct AXHelpersMultiAttributeTests {
+    @Test func windowsDropOnlyReadHelpTagsAndQualificationStillSeesThem() throws {
+        let b = FakeAXRuntimeBuilder(), reads = Reads()
+        let app = b.element(91200), tag = b.element(91201), window = b.element(91202), unknown = b.element(91203)
+        let key = kAXWindowsAttribute as String
+        b.setAttribute(app, key, [tag, unknown, window])
+        b.setRole(tag, "AXHelpTag")
+        b.setRole(unknown, "AXHelpTag") // A lossy lookup would remove it.
+        b.setRole(window, "AXWindow")
+        let base = b.makeAXRuntime()
+        let ax = AXHelpers.Runtime(axApp: base.axApp, attributeValue: base.attributeValue,
+            setAttributeValue: base.setAttributeValue, children: base.children, performAction: base.performAction,
+            childCount: base.childCount, attributeValueResult: { element, attribute in
+                if attribute == "AXRole" {
+                    reads.singles.append(attribute)
+                    if CFEqual(element, unknown) { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
+                }
+                return .success(base.attributeValue(element, attribute))
+            }, attributeValuesResult: { element, attributes in
+                reads.batch += 1
+                return .success(attributes.map { base.attributeValue(element, $0) ?? NSNull() })
+            })
+        let raw = try AXHelpers.rawWindowsForQualification(app, runtime: ax).get()
+        #expect(raw?.map(b.elementID) == [tag, unknown, window].map(b.elementID))
+        #expect(reads.singles.isEmpty)
+        let plain: [AXUIElement]? = AXHelpers.getAttribute(app, key, runtime: ax)
+        let typed: Result<[AXUIElement]?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(app, key, runtime: ax)
+        guard case .success(.elements(let array)) = AXHelpers.getAXUIElementArrayRead(app, key, runtime: ax)
+        else { Issue.record("window array lost"); return }
+        let batch = try AXHelpers.getNonHelpAttributes(app, [key], runtime: ax)[0].get() as? [AXUIElement]
+        let lists: [[AXUIElement]?] = [plain, try typed.get(), array, batch]
+        for list in lists { #expect(list?.map(b.elementID) == [unknown, window].map(b.elementID)) }
+        #expect(reads.batch == 1)
+        #expect(reads.singles.count == 4 * 3)
+    }
+
     @Test("Complete role-only traversal batches each descendant's fresh role and children")
     func completeRoleCensusAvoidsSeparateRoleAndChildrenRoundTrips() throws {
         let builder = FakeAXRuntimeBuilder(), state = Reads()

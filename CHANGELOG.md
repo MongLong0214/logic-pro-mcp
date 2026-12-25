@@ -8,131 +8,180 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- A notification on screen no longer stops commands that click in Logic. Notification Center's window then covers the whole screen, and every click was refused with `logic_not_frontmost`. Only a point under the banner itself is refused now.
-- `rename_region` changes a name only with `replace_existing: true`; without it the call is refused with `slot_occupied` and the present name (#1588).
-- Song rebuild (#1756, #1750) reports relative improvement separately. Publication requires two repeatable renders of the final mix and every instrumental stem to meet all fixed limits at the exact reference length.
-- Song rebuild (#1752): bar lines follow a pickup, tempo changes, 3/4, 6/8 and changes of metre. A recording whose downbeat or pulse is undecided is refused by name instead of becoming 4/4. Every supplied note is listed with what became of it. A metre has to last eight bars, and each refusal names its bars; `metre.json` beside the mix names the metres by hand and is checked against the recording; `"sure": true` in it overrules that check, and the report says so.
-- Song rebuild (#1755): comparable renders of one revision: mix, parts, mix without each part, silence, no notes.
-- Song rebuild (#1757): change single notes or a part's instrument in a new revision; everything else keeps its samples. `project_edits.py` does the same to an existing `.logicx`, in a copy written by the server's `offline_edit`; a request it already holds writes nothing.
-- Song rebuild (#1756): notes are corrected bar by bar against the recording; the run can be resumed and names every bar that stays outside the limits. `live_improved.py` builds the corrected version in Logic, and `improve.follow` compares its score with the offline one.
-- Song rebuild (#1749): the note fit computes what Logic's Sampler plays (`docs/logic-sampler-laws.md`) and reads two numbers per part from its stem, how long notes are held and how fast they fall. Fitted velocities, a choice of lengths and releases by score, and the keyboard pedal are gone.
-- Song rebuild (#1749), candidate: a supplied note is dropped only when its stem shows that it does not sound, no longer because it has no attack (`docs/score-rebuild.md`).
-- Fixed (#1749): the note fit could predict a sustain pedal that the rebuilt project never plays, because only notes are imported. Only predictions for the keyboard parts of Song 1 and 67e74358 were affected; no score of a real bounce, and none of the four target songs.
-- Release qualification now reports observed operation results separately from passed tests and checks the public summary against the annotated tag (#1586, #284, #816).
-- MIDI Key Commands setup now gives Metronome MIDI priority only after both presses succeed and Logic shows the toggle and restoration. Check identifies the four inspection-only rows (#1516).
-- Aux connections now preview the bus before approval. The session saga journal replays lost answers and retains the evidence needed to refuse unsafe cleanup (#967, #291).
+### Tracks and sessions
 
-- No tool command needs a MIDI or key binding any more, and views, zoom, pause, one bar back and forward, bounce in place and normalize send no key (#1516). They act on Logic's own controls and read back what happened. Except for `step_editor`, `normalize` and a first `goto_position`, they leave another app in front.
-- `toggle_view` presses the view's button in the control bar or the Tracks toolbar; `piano_roll` and `score` choose the tab of the editor pane; `step_editor` opens and closes Logic's own window. A button that was removed from the control bar is refused with nothing pressed.
-- `zoom_to_fit` sets both zoom sliders and scrolls to the selected regions, or to all of them when none is selected. It no longer toggles back on the second call.
-- `logic_midi import_file` takes a `.mid` or `.midi` file the caller names, up to 10 MB. Before, it took only files the server had written itself, so no caller could use it. The file is read once and checked, and a private copy of those bytes is imported; Logic's file dialog never sees the caller's path (#1697).
-- `rewind` and `fast_forward` write the bar number of the control bar and say where the playhead is afterwards.
-- `bounce_in_place` and `normalize` need a selected region, press Logic's menu item, confirm its panel with the settings shown there, and name the new region or the settings used.
-- `duplicate` presses Edit > Repeat > Once like the other edit commands. Before, it was refused when the Tracks area did not have the focus.
-- Menu titles are recognised when Logic writes a no-break space in them, as in German.
-- A saved project is organized in one call: `organize_plan { path }` shows every rename, color, move and folder stack and the track list after them, and `offline_edit { mode: "organize" }` writes exactly that to a new copy, never to the original. Tracks it does not recognize stay as they are and are listed with the reason. `overrides` set a track's kind, name or color, `order` gives an exact order, `steps` leaves parts out. If the file changed after the plan, nothing is written. `mode: "session_repair"` takes the same plan along, so one copy holds the repair and the order (#1688, #969, #970, #971).
-- A folder stack no longer needs an unused `Sub` strip in the project: a new strip is added, as Logic does. `offline_edit` now also compares which tracks lie in which stack after Logic has saved the copy; before, only the order of the rows was compared.
-- `organize_plan` with `path` knows a track by more than its name: by the Library patch of its strip and by the Session Player regions on it. Both outrank the track's name, so a kick track called "Vocal" or "Audio 1" goes to the drums. Each track lists the evidence and the signal that decided (#1688).
-- `organize_plan` can make summing stacks instead of folder stacks (`stack_type: "summing"`), and so can `track_stack` in `offline_edit` (`stack: "summing"`): each stack is an Aux fed from a free bus, and its members' outputs go to that bus (#1688).
-- `organize_plan` removes the marks of a copy from track names in all ten languages: Logic's `*copied` and `Copy of …`, and the Finder's `copy` and `copy 2`. A single "copy" goes only when a track with the bare name exists, and the copy is then numbered (`Kick 2`); otherwise the name stays and the plan says so. Each rename lists the rules that made it, and `organize` in the answer of `offline_edit` gives every step's status: `done`, `failed` or `not_run` (#1688).
-- `offline_edit` refuses an output straight to an Aux and names the bus that feeds it: Logic 13 saved such an output as no output. A new instrument track is no longer refused when a later instrument takes the next number, and a session repair finds its channel by the track name the Mixer shows.
-- `offline_read` lists every track's automation in a closed project: volume in dB, pan, mute, solo and plug-in parameters, each point with its bar, tick and value. A plug-in parameter without a measured scale is given as 0 to 1. A region's own automation is listed and marked, and is not edited (#884, #1723).
-- `offline_edit` sets, adds, changes, deletes and clears automation points, draws a fade between two bars or markers, and raises or lowers the automation of a range by an amount. The lane outside the range keeps its course. Changing a fade in dB on a track that had no automation works too (#884, #1723).
-- `offline_edit` changes only the notes of a MIDI region that lie in a bar range, a pitch range or a velocity range: velocity, pitch, position, length, quantize or delete. The other notes and the controllers keep their bytes (#302, #303).
-- `offline_edit` deletes a tempo event. The first one, and an event of a drawn tempo curve, are refused (#304).
-- `offline_read` lists the Flex Pitch notes of an audio region, and `offline_edit` changes them: pitch, fine pitch, pitch correction, gain, vibrato, drift and formant, by note, bar range or pitch. Flex Pitch notes are also moved, made longer or shorter at either end, split and merged, with the neighbours changed as Logic changes them. Logic has to have analysed the region with Flex Pitch and saved it (#305).
-- In a project saved by a Logic in another language than English, plug-in automation now follows its plug-in when another one is inserted or removed offline. The lanes were found by the English folder name, so they stayed on the old slot.
-- `create_marker { name }` and `rename_marker` write the name on Logic 13. The control that opens the marker text is a checkbox there, and only a button was looked for, so nothing was written. The name is now written in Logic's separate Marker Text window, which keeps its marker while its Catch switch is off, and only when the text it shows can belong to no other marker. So a name is refused, with nothing written, when another marker has the same name or both still have Logic's automatic names, while the transport runs, and while a Marker Text window is open. `create_marker` with a name then makes no marker; without a name it works as before. The playhead is moved to the marker and put back when needed.
-- `logic_plugins get_parameters_verified` reads every parameter of a plug-in over the OSC surface and compares it with an earlier read. `apply_parameters_verified` writes a confirmed list, checked whole before the first write, with an outcome per parameter; when one fails, what was written goes back. `undo_parameters_verified` puts a list back and leaves alone what somebody moved since. `reset` sets a Compressor or Channel EQ to the state of a new one (#955).
-- Compressor over OSC in Logic's own units: threshold, ratio, knee, attack, release, make-up, mix, limiter threshold and the side-chain filter, the switches, and the circuit type by name. A value Logic has no step for is refused with the two beside it (Ratio has 3.9 and 4.1, no 4.0); in a list, `nearest: true` takes the closest one (#299).
-- `logic_audio recommend_compressor` proposes Compressor settings from a recording, with the reasons, or says why it proposes none. It and `recommend_eq` return the list `apply_parameters_verified` takes; neither writes anything (#299, #955).
-- Plug-in parameters are written over OSC on any track, which names track, insert, plug-in and parameter first. The Mackie plug-in page is no longer a candidate for it: it cannot say which track a strip is (#862).
-- `save_as`, `bounce` and the stem export work beside a folder with thousands of files. The step that confirms the folder asked System Events for the focus, which took 11 s there, longer than its time limit, so nothing was saved.
-- A track is selected also when several tracks are selected, when the Mixer is hidden while a region has the focus, and when the Browser is open. `rename` and the other commands that need one selected track were refused there. With the Browser open, two tracks with the same name are still refused.
-- `logic_tracks stack` reads and folds stacks in projects whose Mixer does not draw every strip. Logic describes such a strip by numbers instead of its name.
-- `capture_markers` works while the List Editors are shown, and `rename_marker` while they or the Browser have the focus.
-- `logic_project new` and `open` answer State A when the open project was read and is the one asked for. They always answered State B.
-- `logic_project offline_edit` refuses an output to a bus that feeds no Aux. In 3.22.1 it wrote the route without the Aux that Logic makes for it, and the track became silent. Found with the test projects of logicxkit (#1906).
-- `create_marker { name }` and `rename_marker` write the name on Logic 13. The control that opens the marker text is a checkbox there, and only a button was looked for, so nothing was written. The name is now written in Logic's separate Marker Text window, which keeps its marker while its Catch switch is off, and only when the text it shows can belong to no other marker. A name is refused, with nothing written, while the transport runs and while a Marker Text window is open. `create_marker` with a name then makes no marker; without a name it works as before. The playhead is moved to the marker and put back when needed.
-- `create_marker { name }` and `rename_marker` also name one of several markers that still have Logic's automatic name. The Marker Text window cannot tell these apart, so the name goes into the field of Navigate > Rename Marker, and only when the field's place in the ruler is that marker's. Opening that field deletes a marker's notes however it is left, so the notes are read first and a marker that has any, or whose notes do not read, is refused with nothing written (`marker_has_notes`, `notes_unread`). So is a marker with another one less than a bar away.
-- `write_chord { bar, beat }` writes a chord on any beat of a bar, and `read_chords` reports `start_beat` (#1588).
-- `write_chord` and `read_chords` read the chords inside a chord group one by one. Logic puts a chord made within the length of another into the same group, and the group was read as one chord with a joined name (#1588).
-- `write_chord` works in a horizontally scrolled view, and the Chord Track is shown also when another window, such as the Marker List, is Logic's main one or its menu item still has to be refreshed, which also changes its title to Show Chord Track. Before, each was refused with nothing written (#1588).
-- `logic_edit create_region { track, track_name, start_bar, name? }` makes an empty MIDI region of one bar on a software instrument track with Logic's own Create MIDI Region (#1588).
-- A menu of the menu bar that a command opened is closed on the menu itself and read as gone. Showing the Mixer and undoing a wrong plug-in insert sent the cancel to the menu's title. That can leave Logic inside the menu, where it answers no other program until it is restarted. When a menu does not close, no key and no further press follow, and the answer names it.
-- `stop`, `toggle_cycle` and `toggle_metronome` read the transport again when the pressed control did not change within 0.6 s, so a stop that takes longer after a recording is no failure.
-- The Marker List is read while a Marker Text window is open. Both windows have the same title.
-- Renaming a marker keeps the notes below its name.
-- `create_marker` is refused with `marker_already_exists` when the bar nearest to the playhead already has a marker. Logic would make none, or a second one at the same position.
-- A Marker List longer than its window is read by scrolling it and putting it back. Before, Logic 13 left the rows out of view unreadable, and every marker operation was refused.
-- `logic_tracks select { name }` looks the name up in the live track headers, not in the last poll, and refuses with nothing sent when they cannot be read. After any select bound to a name or `target_ref`, the row's name is read again; `delete` and `duplicate` refuse when another track has moved into the row.
-- `create_marker` no longer brings Logic to the front or clicks through the menu bar: both menu items are pressed through Accessibility, and a disabled item is refused.
-- `goto_marker` reads the Marker List for the request instead of using cached positions. A closed list is opened for the read and closed again, without bringing Logic to the front; if it cannot be read, the playhead does not move. A name that matches several markers is refused with the candidates, unless exactly one has that exact name.
-- Song rebuild (#1749): notes fitted on a build are played on that build's own programs, one gain per part, instead of a re-levelled kit. The A–C result fails when the final mix, its Limiter settings or an edit-study row is missing; it no longer skips the check.
-- The OSC surface reads Logic's placeholder for an empty slot (`--` for an insert, plug-in or send name, `-` for a parameter name) as empty. Before, a strip with an empty insert slot was refused, so insert bypass and the plug-in list always fell back to Accessibility. Insert bypass was checked live over OSC on Logic 13.0 (#1979).
-- An OSC read that moved to another track is State A again once the Arrange selection, read fresh through Accessibility, is the one from before the first move. The earlier reason for State B, that Logic follows the track selection seconds late, was wrong: it follows within 0.1 s, and the delay was the 3 s refresh of `logic://tracks` (#1979).
-- A plug-in list read over OSC issues the same insert references as one read through Accessibility, so plug-in reads on a `trk_` or `ins_` reference work after it (#1979).
-- Gain can be read and set in dB over OSC (#1979).
-- A plug-in with a single parameter page is read and written over OSC also when the neighbouring track has the same plug-in and Logic therefore resends no parameter name. The surface focuses an empty insert slot and returns, so that every name arrives again (#1979).
-- When Logic comes to the front it ignores OSC presses until the surface sends its page again. An unanswered track step is now repeated once after the page, and otherwise refused with nothing written. A surface that connected seconds ago is waited for, or refused as `surface not ready` (#1979).
-- Low Shelf and High Shelf Q can be set over OSC: Logic rounds these two controls to 52 steps, and the result reports the value Logic holds (#1979).
-- An OSC read, plan or write uses a parameter value only if Logic sent its text during that operation, after the plug-in was focused. Before, a value that did not arrive was taken as unchanged and reported as State A, so a lost message could have reported the neighbouring track's value. Logic is now made to send the page once more, and without the value the operation is refused with nothing written (#1979).
-- A second Channel EQ read over OSC no longer falls back to Accessibility because its values had aged; Logic is made to send them again. A value that all neighbouring tracks' Channel EQs share cannot be made to arrive and is left to Accessibility (#1979).
-- An insert bypass press is not made from a remembered state unless the Mixer shows the same state (#1979).
-- An OSC refusal before any write reports `write_attempted: false` also when the selection could not be proved restored (#1979).
-- In `osc_echo`, a value Logic sent more than 5 s ago is no longer shown as current: `value` is null and the old one is in `last_value` (#1979).
-- `set_tempo` moves Logic's own tempo controls and no longer clicks or types. Decimals are set in the Tempo List. A project with more than one tempo event is refused with nothing written; before, a whole number was confirmed there although the tempo map had not changed. Before, 120 to 120.5 was confirmed when nothing had moved. The range is 5 to 990, as in Logic; 991 to 999 was accepted before and could not be reached. The keyboard focus goes back to where it was, or to the Tracks area when it was on a region.
-- **Breaking:** the `track` index of `insert_plugin`, `remove_plugin` and `set_output_verified` means the track in `logic://tracks`. It used to be the position among the visible Mixer strips, so with an Aux shown between two tracks the write went to another strip. The strip is now the one that carries the track's name; when that name is not unique the call is refused with nothing pressed. `insert_plugin` and `remove_plugin` also take a `target_ref`; a strip without a track, such as an Aux or Stereo Out, needs its `mix_` reference.
-- A plug-in insert that went wrong is undone only by pressing Edit > Undo once, when that entry reads as a plug-in insert; the strip read afterwards decides. Before, Command-Z was sent to whichever app was in front, or a second undo followed a menu press that Logic had answered with an error although it worked, and could take back the user's own last edit. When nothing can be undone, `left_on_strip` lists the plug-ins that are there.
-- **Breaking:** `set_plugin_param` refuses and points to `logic_plugins set_param_verified`. It sent a MIDI controller to the selected track without knowing whether a Scripter was there.
-- **Breaking:** volume is in dB, as Logic writes it. `set_volume` and `set_master_volume` take `level_db`, for example `{"track": 0, "level_db": "-6.0"}` or `"-∞"`, and `logic://tracks`, `logic://mixer` and the other answers carry `level_db` in place of `volume`. The 0 to 1 `value` or `volume` is refused with the new form and nothing moved. Its table did not match Logic's own curve: around 0.65 the fader landed five steps low and the call was reported unverified (#1988).
-- `set_volume` and `set_master_volume` move the fader itself until Logic shows the level asked for. A level Logic has no step for is refused with the two next to it. `set_pan` moves the pan knob to the nearest step the same way; it was confirmed when up to six steps away. None of the three uses the Mackie Control surface any more, and no selection moves.
-- `set_master_volume` proves its target before it moves anything: the one strip with a Dim button, which only Logic's Master strip has, not a track named Master. When that strip is not shown in the Mixer nothing is moved. When it already stands at the level the answer is State A without a write.
-- `insert_verified` no longer closes the plug-in windows the user has open.
-- `insert_plugin`, `remove_plugin` and `insert_verified` read the strip after a menu press instead of trusting Accessibility's answer. On Logic 13 a press can work and be answered with an error; `remove_plugin` then reported a removed plug-in as not removed, and `insert_plugin` could press a second menu path.
-- `insert_verified` opens the slot's menu with an Accessibility press in every language. On a non-English Logic it clicked at screen coordinates. A plug-in menu is closed on the menu itself; no Escape is typed into whatever has the focus.
-- Mixer send slots report `level_db` from Logic’s display. Requests using old send levels are refused with a dB example (#1988).
-- `set_send_level_verified` moves the send's own level knob and accepts every level the knob has a step for, not only -95, -6 and -∞; another one is refused with the two next to it. Before, the OSC surface could pick a send by its level and move the wrong one, and the fallback clicked and typed at screen coordinates.
-- `logic_project save`, `close` and `quit` act on the project you mean, and only once. `save` and `close` take `path` or `project_ref`; without one, they mean the project this session last opened or read. The command goes to the document with that path, so a project behind another one is served and the one in front is left alone. If the project is not open, or the open projects cannot be read, nothing is sent and the answer lists the open ones. Before, they took whatever was in front, and a slow answer from Logic was followed by a second command that could close the next project.
-- A new project that was never saved under a name is no longer lost by `close { saving: "yes" }`: Logic deletes its file on closing even then. `save`, `close` and `quit` refuse it and point to `save_as`; `saving: "no"` discards it.
-- `save`, `close` and `quit` ask right before each command whether Logic is bouncing or has a dialog open, and refuse with nothing sent; the start and end of an export, when no dialog shows, count too. Closing a project then can crash Logic. The answer names what is running. An open plug-in window no longer makes `quit` refuse.
-- `offline_edit` closes only the document it opened, by its path, and leaves it open with the reason when Logic is bouncing or has a dialog open. Before, it closed whatever was in front.
-- `save_as` and `open` ask once more, right before they act, whether Logic is bouncing or exporting, and are refused with nothing pressed, typed or opened.
-- `save_as` does not press Save when another dialog came up beside its panel. A bounce started at that moment was confirmed by the press, and nothing was saved. Cancel does the same, so both dialogs stay open and the answer names them.
-- `save_as` sends one key instead of up to four: Return in the Go to Folder sheet, and only while that sheet's field has the focus. The sheet is opened, and a panel is closed, on their own controls; no Escape is sent.
-- `offline_edit` works on a Mac with only Logic Pro Creator Studio (#1984). It asked desktop Logic for its open projects and was refused every time.
-- `offline_edit` works when Logic is not running. It waited 5 s for a script that returns only after Logic has started, refused the edit and left Logic open without the project.
-- Logic Pro Creator Studio (#1546): `doctor` names the edition the server really drives when both are installed; Control Surface Setup, the end of a stem export and the OSC advertisement no longer look for the name "Logic Pro" only; errors of `project.new` no longer speak of Creator Studio on desktop. Not tried on Creator Studio.
-- Project metadata reads use Logic’s windows only. If the path is unavailable, even repeated idle polls and subscription refreshes skip metadata without launching `osascript` (#1903).
-- `close` with unsaved changes now needs an explicit `saving` of `yes` or `no`; the default used to be `yes`. `quit` refuses while any open project has unsaved changes, unless `saving` is given. `save`, `close` and `quit` read their result from Logic and report State A, or State B with `safe_to_retry: false` when it cannot be read.
-- Breaking: `logic_project bounce` without `path` or `project_ref` no longer takes whatever project is in front.
-- `logic_project bounce`, `export_run` and `export_resume` make their files in one way: through Logic's own Bounce and Export panels, for the project with the given path, also when another one is in front. The panel's folder and name are read back in full right before the one press; a step that fails ends the run with nothing pressed. Before, `export_run` clicked at computed screen points, typed the name into whatever had the focus, and searched the Downloads folder and others for the file.
-- The answer says which settings Logic's panel showed, among them type, bit depth, sample rate, range, dithering, normalize and audio tail. `export_plan`, `export_run` and `export_resume` take `bit_depth`, `sample_rate` and `range`; what you do not name stays as Logic has it. `bounce` takes `path` or `project_ref`; without one it means the project this session last opened or read, and is refused when there is none.
-- An export fills, presses and cancels only panels it opened itself, and nothing while another dialog is open: a press on one of two dialogs confirms the other. An open plug-in window no longer counts as a dialog.
-- After a timeout or an incomplete result, a bounce puts Cycle back or says `cycle_restored: false` and how it was.
-- The package no longer contains Python: `logic_bounce.py`, `logic_bounce_ui.py` and the four modules they needed are gone from the release archive, the installer, the Formula and the `.mcpb`, and `doctor` no longer asks for them.
-- An export that lost its answer, because the server or the client was gone or the time was up, is no longer made twice. The next `bounce`, `export_run` or `export_resume` starts nothing while Logic still exports, takes the finished file when it is proved complete and the project has not changed since, exports again only when Logic made no file, and otherwise says what is unclear. `export_resume` now covers stems; they are taken also when the project shows unsaved changes, because a stem export itself sets that mark. Stems go into a new folder in the destination, `<project> stems`, which the answer names; before, they went into the destination itself. A `bounce` that runs out of `timeout_seconds` is no longer cancelled.
-- A menu left open in Logic is closed through its own element after a track is created or deleted. Before, Escape was sent to whatever held the keyboard, which can be a system question.
-- Before every mouse click the server checks that Logic's window is on top at that point, and before every key that Logic has the keyboard. A macOS permission question or another app's window in front could be answered by a click or a Return meant for Logic. Now nothing is sent; when it happens in the middle of an input, the rest is not sent and the answer says that the input was cut off, after how many events and why. AppleScripts that type ask the same before each key.
-- A click on a Library row is made only when that row lies at the point.
-- `logic_edit` `undo`, `redo`, `cut`, `copy`, `paste`, `delete`, `select_all`, `split` and `join` press Logic's own Edit menu item once and read the regions afterwards. Before, they were keystrokes sent to whatever had the focus, with no reading before or after; `delete` could not run at all. `cut`, `copy`, `delete`, `split` and `join` send nothing unless the selection was read and has a region in it. Regions scrolled out of view count too; only a folded track stack hides its regions, and then nothing is sent. A result that does not match the command is State B, is reported as an error and is never sent again. The Tracks area gets the focus first, also when the Mixer had it or a cut region took it along. No menu item is pressed before the read that proves what it acts on, also when Logic shows it disabled. `undo` and `redo` are judged by the tracks, the Mixer strips and the regions, not by the menu title, which Logic does not keep current. While the transport runs only the track names count, because automation and recording change the rest on their own. When nothing done since the project was opened is left to undo, Logic asks whether to go back further; the question is cancelled and the call refused.
-- `logic_tracks delete` and `duplicate` read the track's name and the selection again right before the one press. `delete` is confirmed when exactly that track is gone and every other is still there in order, not when the count fell; `duplicate` when the copy stands directly below its source. A press Logic reports as refused although it took is no longer answered as a failure (#1991). Logic has no delete or duplicate that names its track, so a selection changed between the read and the press (`read_to_press_ms`) would still take another track; the answer then names it in `deleted_tracks` and `logic_edit undo` brings it back. Logic deletes a track stack's members with it: an open stack is deleted and its members are named, a folded one is refused.
-- `logic_tracks record_sequence` with `target_track` moves the imported region with Logic's own Edit > Move > To Focused Track, once, and proves it by the regions. Before, it copied the region, moved the playhead and pasted, which replaced the clipboard and left a second copy on the GM Device lane. It also moves a take that Logic 13 put on a new instrument track; before, that was reported as a success there and the named target got nothing. The target has to be empty up to the end of the take, which always starts at bar 1: Logic deletes or cuts what lies under a moved region. The answer says `imported_track_*` instead of `gm_device_lane_*`.
-- `logic_tracks set_instrument` works on Logic 13: it selects the patch's row in the Browser through its element, once, and proves the load by the track's new name, or on a track you named yourself by the Setting button of its channel strip. Before, it looked for a Library panel that Logic 13 does not have, answered `library_panel_unavailable`, and otherwise clicked at screen points. A name that several patches share is refused.
-- `logic_tracks record_sequence` with `target_track` deletes the track its own import left empty, once, when it is proved to be that track and empty, also when another track has the same name; otherwise it stays and `cleanup_hint` says how to remove it.
-- Commands stay fast while Logic's Browser is open. The searches for the track rail, the Tracks area, the Mixer and the transport read every row of the Browser's list, so one mute, solo or arm took 16 to 26 s on Logic 13, around the 25 s limit after which it answers `operation_timeout` (#1967, #1939).
-- `logic_tracks rename` works when another track is selected and the Mixer is hidden. Logic 13 moves the selection only through the Mixer or a control surface, so `select` shows a hidden Mixer for the write and hides it again, and `rename` selects through it (#1939).
-- **Breaking:** `logic_tracks scan_library` reads Logic's patch files on disk only. Modes `ax` and `both` clicked through the Library, and Logic loads a patch on the selected track when its row is selected; afterwards they "restored" a patch by loading it.
-- The MIDI key-command and keyboard routes of these eleven commands are gone, and `setup_midi_key_commands` no longer checks eight of them, nor Cycle, which has no key-command route.
-- One request sends one write. Another channel is tried only when the first one sent nothing. A time-out, a press Logic answers as refused, or a value that did not land now ends the request with what was read; before, `close`, `save`, `play`, `record`, track creation and others could be sent a second time by another route.
-- Most operations have one route now. Track creation, deletion and undo use Logic's menus, `play`, `stop` and `record` the control bar, with MCU only when the control is not there; the MMC, AppleScript and key routes behind them are gone. A keyboard shortcut is left where Logic offers nothing else.
-- `goto_position`, `goto_bar` and `goto_marker` use Logic's Go To Position dialog first, which brings Logic to the front. Before, MMC locates were sent first.
-- `play`, `stop`, `record` and the control bar toggles press once and are judged by the state read afterwards, not by the answer to the press. When the state cannot be read before the press, nothing is sent. The check boxes of an open Customize Control Bar popover are no longer taken for the controls.
-- `set_zoom` writes the slider of the Tracks area. An open editor has a slider of the same name, and that one could be moved instead.
-- `goto_position` with a time (`HH:MM:SS:FF`) is no longer typed into the Go To Position dialog, where Logic read it as a bar and went to bar 1. It goes over MCU, or is refused.
-- `audit` and `cleanup_plan`, as tools and as resources, read the open project through the same reader as every other operation.
-- A press Logic answers as failed may have worked, so the state read afterwards decides (#1991): track creation reads the track list and no other channel creates a second track; `track.stack`, `save_as`, the region and track name editors, the Marker List, the Tempo List and the Chord Track read what the press was for. A Create Track Stack sheet that stays open after Create is cancelled and reported.
-- `record`, and `stop` after a recording, say in `recording_note` that the recording is kept: on an audio track a new region and an audio file even when nothing was played.
+- In Italian, Portuguese and Traditional Chinese, Logic can identify Mixer slots without Quick Help and use the associated track to distinguish MIDI and audio regions.
+- Switch projects without restarting the server. Read `logic://tracks` and `logic://mixer` again for fresh references (#1997). Old references and Aux receipts expire when you switch projects.
+- On Logic 13, `inspect_session`, track sorting, MIDI export and note reading can use the full track list even with rows offscreen or no Hide button. Save first so Logic’s track order matches the file (#2003).
+- `inspect_session` shows each track it could match to a Mixer strip and explains each missing match (#965, #971).
+- `audit` and `cleanup_plan` no longer count empty Mackie channels as extra tracks (#2005).
+- A mute in `saga_execute` now works like a mute sent on its own. If you do cancel a group of changes, the assistant checks the current step and tries to undo changes it verified (#2002).
+- Sort by the names shown in track headers with `sort_verified` and `criterion: "track_name"`. Supply the expected order using current track references. If Track Name leaves the list unchanged, Logic’s Instrument Name sort can put the displayed names in order. Check the result and refresh references after a move (#448, #969).
+- With several tracks selected, you can change the level, pan, mute, solo, automation mode, sends, output or plug-ins of just the track you named, even after Undo. Creating or removing a return and making a track stack also use only the tracks you named. The assistant puts your track and region selection back. Renaming also affects only the named track (#2008).
+- If you keep a modifier key held down, the assistant stops the change before Logic can apply it to every track. Release the key and try again (#2008).
+- After you undo a region edit, you can select its track even if the Inspector already shows it (#2008).
+- If a command times out with a menu open, it won’t choose a menu item later.
+- Cancel `set_automation` before Logic chooses a mode to leave it unchanged. If the choice already went through, the assistant reports the mode it can read back.
+- With the Browser open, use a unique track name to select or rename a track (#1939).
+- `select` checks names against the current track headers. If another track has moved into the row, `delete` and `duplicate` stop before acting.
+- You can arm one track, mute, solo or work with a stack while the Mixer is hidden. This also works for `rename` and `set_automation`. The Mixer opens only as needed and closes again (#2004, #1939).
+- After a failed Mackie Control selection, you can select a track again without getting stuck on the old bank (#2004).
+- `stack` can read and fold stacks even when Logic hasn’t drawn every Mixer strip.
+- `delete` and `duplicate` check the selected track before acting and report what changed. If the selection changes at the last moment, check `deleted_tracks` and use `logic_edit undo` if needed (#1991).
+- Deleting an expanded stack also deletes its members and lists them. Expand a folded stack before deleting it.
+- Track creation checks the track list after a press, so an error from Logic won’t trigger a second track (#1991).
+- `set_instrument` selects the patch in Logic 13’s Browser and checks the result even on a track you renamed. Use a unique patch name. Loading the already selected patch on another track remains unresolved (#2000).
+- `toggle_view` uses the Library button on Logic 13 (#2000).
+- Breaking change — `scan_library` reads patch files on disk only. It no longer accepts `ax` or `both`, which could load patches while browsing (#1939).
+- `list_library` reads up to 200 Browser rows and restores focus. It closes the Browser if it opened it (#1939).
+- With the Browser open, track commands such as mute, solo and arm skip the patch list. So do `get_regions` and `create_audio` (#1939, #1999).
+- A track search that runs out of time reports a timeout instead of saying the track is missing (#1967).
+
+### MIDI, regions and chords
+
+- MIDI imports and project audits now warn about tracks that may bounce silently in all ten Logic languages.
+- Numbered GM Device tracks are recognized as external MIDI even when Logic translates their names.
+- MIDI export and note reading work in German. Mixer faders are found there too, so `set_master_volume` moves the Master strip (#1697).
+- `quantize` works in French. Twelve items of its menu contain another kind of space, and the whole menu was refused (#1697).
+- `write_chord` sets the root and bass in Japanese and Chinese, where Logic separates them with another comma (#1697).
+- Chord reads and edits now recognize translated positions in groups and stop if the beat is unclear.
+- `record_sequence`, MIDI export, chords and exact positions work in Japanese and Simplified Chinese. The assistant looked for the wrong name of the Beats display there (#1697).
+- Import your own drum pattern with `logic_midi import_file`. Give the full path to a .mid or .midi file up to 10 MB (#1697).
+- `import_file` and `record_sequence` can confirm a MIDI import even when the new regions are outside the visible part of the project (#1697).
+- `export_track_midi` and `read_track_notes` wait for the first export folder and check the finished MIDI file even if the Save panel closes late (#2003).
+- A tooltip under the pointer no longer counts as another window during MIDI export (#2007).
+- `read_selected_region_events` can show events from one selected region even when other regions are offscreen. Timing and completeness remain unverified (#302).
+- `record_sequence` moves a single-channel take to `target_track` without replacing the clipboard. Keep the destination clear from bar 1 through the end of the take. The reply identifies the import track with `imported_track_*`.
+- After moving a take, `record_sequence` removes the empty track it created if it can identify it safely. Otherwise `cleanup_hint` explains what to do.
+- Start an empty one-bar MIDI region on a software instrument track with `create_region`. Specify `track`, `track_name` and `start_bar`, plus an optional name (#1588).
+- To change a region’s name, give `rename_region` permission with `replace_existing: true`. Otherwise it returns the current name and `slot_occupied` (#1588).
+- Quantize selected regions in Logic 13 with `quantize`. It opens the Region inspector as needed, checks the grid and closes what it opened (#1697).
+- `write_chord` places a chord on any beat. `read_chords` reports `start_beat` for each chord, including chords grouped together (#1588).
+- You can replace a later chord in a group after scrolling horizontally. The Chord Track can open while another Logic window has focus (#1588).
+- Cut, copy, paste, delete, split, join and select all use Logic’s Edit menu and check the regions afterwards. Selected regions offscreen count too. Expand folded stacks so Logic can show their regions.
+- Undo and redo check what changed. During playback or recording they check track names only. Undo stops if Logic asks to go back past the start of the session.
+- `duplicate` uses Edit > Repeat > Once even when the Tracks area lacked focus.
+- `bounce_in_place` and `normalize` use the settings shown in Logic’s panel. Select a region first.
+
+### Editing a saved project
+
+- Preview renames, colours, moves and stacks with `organize_plan` and a project path. `offline_edit` in `organize` mode writes a new copy. It stops if the file changed after the preview (#1688, #969, #970, #971).
+- Choose an exact order, override a track’s type, name or colour, or skip steps. Include the plan in `session_repair` to get one copy with both changes (#1688).
+- Library patches and Session Player regions take priority over track names. The plan explains each choice and leaves unrecognised tracks alone (#1688).
+- The plan cleans up copy labels and numbers duplicates. It keeps a lone “copy” if the original name is missing. The result lists completed, failed and skipped steps (#1688).
+- Folder stacks no longer need a spare strip. The saved copy is checked for stack membership as well as track order.
+- Choose `stack_type: "summing"` in the plan or `stack: "summing"` in `track_stack` to route members through a free bus to an Aux (#1688).
+- Route tracks to a bus that feeds an Aux. `offline_edit` refuses a direct Aux output or a bus without a receiver, either of which could leave a track silent (#1906).
+- You can add an instrument track even if a later instrument already uses the next number.
+- Session repair finds the channel by the track name shown in the Mixer.
+- `offline_read` lists volume, pan, mute, solo and plug-in automation by bar and tick. Unscaled plug-in values run from 0 to 1. Region automation is read-only (#884, #1723).
+- Add, change, delete or clear track automation points with `offline_edit`. Draw a fade between bars or markers, even on an empty lane (#884, #1723).
+- Raise or lower a whole lane, a range or every section with the same marker name. For example, lift every chorus by 2 dB (#1723).
+- Plug-in automation follows its insert when you add or remove another plug-in in a project saved in another language.
+- Filter MIDI notes by bar, pitch or velocity. Change velocity, pitch, position or length, quantize or delete just those notes. Other notes and controllers stay intact (#302, #303).
+- Delete a tempo event with `offline_edit`. The first event and points on a drawn tempo curve are protected (#304).
+- Read and edit Flex Pitch by note, bar range or pitch. Adjust tuning, correction, gain, vibrato, drift or formant. First analyse the region with Flex Pitch and save in Logic (#305).
+- Move, resize, split or merge Flex Pitch notes. A merge across a gap containing sound is refused (#305).
+
+### Mixer and plug-ins
+
+- An offscreen Send no longer reports a default bypass setting as its actual state.
+- Adding the first send to a track is confirmed on every track. On tracks further down it worked and was still reported as unconfirmed.
+- Bypassing a Channel EQ is confirmed in French, Spanish, Portuguese and Chinese. It worked and was reported as unconfirmed (#1697).
+- Read and change a send’s Pre or Post mode and remove a send in all ten Logic languages. It worked only in English and Korean (#1697).
+- Breaking change — Track, master and send levels now use `level_db`, including in `logic://tracks` and `logic://mixer`. Use `"-6.0"` or `"-∞"`. The old 0–1 values are refused (#1988).
+- Faders and send knobs are checked against Logic’s display. For a level between steps you get both nearby choices. `set_send_level_verified` addresses the chosen send even when two sends have the same level (#1988).
+- Pan moves to the nearest of Logic’s 128 steps (#1988).
+- Show the Master strip to use `set_master_volume`. A track named Master won’t be mistaken for it.
+- Breaking change — `insert_plugin`, `remove_plugin` and `set_output_verified` use the track number in `logic://tracks`. Ambiguous names are refused. For an Aux or Stereo Out plug-in use the strip’s `mix_` reference.
+- Preview the exact bus before approving a send or output with `ensure_aux_bus_verified`. You can name a new return and retry the same approved request after a lost reply (#967, #291).
+- Keep the receipt for `remove_aux_bus_verified`. It checks for changes and other users of the bus before removing the connection (#967).
+- Bus commands work with a narrow or hidden Mixer and restore its view (#967).
+- Check a plug-in’s side chain with `get_side_chain_verified`. Use `set_side_chain_verified` to feed the kick to the bass Compressor (#291).
+- An occupied insert slot returns `slot_occupied` without replacing its plug-in. Insert and removal commands check the strip after Logic redraws it (#1991).
+- A failed insert can undo only a matching plug-in insertion. Check `left_on_strip` if the plug-in stays in place.
+- `insert_verified` leaves your plug-in windows open and uses the slot menu in every Logic language.
+- Breaking change — Use `logic_plugins set_param_verified`. The old `set_plugin_param` command is disabled.
+- With OSC, use `get_parameters_verified` to compare plug-in settings with a previous read. `apply_parameters_verified` checks a group before applying it and attempts to restore earlier values if a change fails (#955).
+- `undo_parameters_verified` restores the group while skipping settings you have changed since. Use `reset` for fresh Compressor or Channel EQ settings (#955).
+- Set Compressor controls in dB, milliseconds and ratios over OSC. Choose the circuit by name. If a value falls between steps, ask for `nearest: true` in a group of changes (#299).
+- You can turn off Auto Release and Auto Gain on every Compressor circuit, even as the first change over a new OSC connection (#1998).
+- `recommend_compressor` suggests settings from a recording and explains them. Both it and `recommend_eq` return changes you can preview and apply together (#299, #955).
+- Plug-in changes use OSC to check the track, insert and parameter. The Mackie plug-in page can’t identify the track (#862).
+- OSC can list plug-ins and bypass inserts on strips with empty slots. You can reuse the insert references for later reads (#1979).
+- OSC checks the original track selection after switching tracks to read a plug-in. If a change was refused, the reply says whether a write was attempted (#1979).
+- Read and set Gain in dB over OSC (#1979).
+- Set Channel EQ’s Low Shelf and High Shelf Q over OSC and see the value Logic kept (#1979).
+- OSC refreshes plug-in values before using them, including on adjacent tracks with the same single-page plug-in. Channel EQ can fall back to Accessibility when a value is missing (#1979).
+- Insert bypass checks a remembered setting against the Mixer before acting (#1979).
+- `osc_echo` puts values older than five seconds in `last_value` and leaves the current value empty (#1979).
+- Re-enabling OSC keeps the connection and tells you when feedback is still pending (#1417).
+
+### Markers, transport and views
+
+- Delete a marker in Simplified Chinese (#1697).
+- Create, rename, delete, list and go to markers in German, Spanish, Italian and Portuguese. The Marker List window was not recognised there (#1697).
+- `capture_markers` works with the List Editors open. It can bring Logic forward to read the list. `rename_marker` works when the List Editors or Browser have focus.
+- Long Marker Lists scroll back to their original position after a read. The list can be read even with Marker Text open.
+- On Logic 13, `create_marker` and `rename_marker` can write names while preserving marker notes. Stop playback and close Marker Text before naming. If naming moves the playhead, the reply says whether it returned.
+- You can name one of several automatically named markers. When Logic needs the Rename Marker field to tell them apart, the command stops if notes are present or unreadable, or another marker is less than a bar away.
+- `create_marker` checks for an existing marker. Between bars, it checks both neighbours. Move to the first beat of an empty bar or use `rename_marker` instead.
+- `goto_marker` checks current positions and lists candidates for an ambiguous name. If the list can’t be read, the playhead stays put.
+- `goto_position`, `goto_bar` and `goto_marker` can bring Logic forward to open Go To Position. A timecode position requires Mackie Control.
+- After continuous rewind or fast forward, a small position error can trigger brief playback, a stop and another Go To. This recovery skips playback while recording or playing and explains why it was skipped.
+- One-bar `rewind` and `fast_forward` report where the playhead landed.
+- `set_tempo` accepts 5–990 BPM and uses the Tempo List for decimals. It leaves projects with multiple tempo events alone and restores keyboard focus.
+- Play, stop, record and transport switches check the result before reporting success. Stop, Cycle and Metronome allow extra time for a delayed change.
+- `record` identifies the armed track through the count-in. Record and Stop remind you that even a silent audio take leaves a region and a file.
+- `toggle_view` uses Logic’s buttons, including for the Mixer when tracks can’t be read. Restore a missing button to use it. Piano Roll and Score use editor tabs. Step Editor uses its own window (#1991).
+- `set_zoom` changes the Tracks area even with an editor open. `zoom_to_fit` fits selected regions or all regions if none are selected. Repeating it keeps the fit.
+- Views, zoom, pause, one-bar moves, Bounce in Place and Normalize no longer need key bindings. `setup_midi_key_commands` no longer checks eight retired bindings or Cycle (#1516).
+- MIDI Key Commands setup lists four commands for inspection only. It gives the Metronome binding priority only after it can switch the metronome and restore it (#1516).
+
+### Projects and export
+
+- French bounces now recognize playing times with a space before the colon.
+- `bounce` and `export_run` work in French. Logic writes the playing time there as `0 h 02`, which could not be read (#1697).
+- `new` and `open` report when Logic has opened the requested project and identify it.
+- Breaking change — Give `save`, `close` and `bounce` a `path` or `project_ref`. Otherwise they use the last project opened or read in this session. Without either, they stop.
+- With unsaved changes, `close` and `quit` need `saving: "yes"` or `"no"`. Use `save_as` first to keep an unnamed project.
+- Finish a bounce or export before saving, closing, quitting or opening a project. An open plug-in window alone no longer blocks quitting.
+- `offline_edit` closes only the project it opened. It leaves that project open if a dialog or bounce prevents closing.
+- You can start an offline edit with Logic closed or with only Creator Studio installed (#1984).
+- `doctor` identifies which edition is running. Control Surface Setup, stem export and OSC setup recognise Creator Studio. Live operation on Creator Studio remains unverified (#1546).
+- Idle project checks skip unavailable details without repeatedly launching `osascript` (#1903).
+- Save As, bounce and stem export can confirm a destination beside a folder containing thousands of files.
+- `save_as` and export commands act only on their own panels. They stop if another dialog appears and check keyboard focus before sending Return (#2001).
+- `bounce`, `export_run` and `export_resume` check the destination in Logic’s own panels for the requested project, even when another project is in front.
+- For mix bounces, `export_plan`, `export_run` and `export_resume` accept `bit_depth`, `sample_rate` and `range`. Unspecified settings stay as shown. Check the reported file type, bit depth, sample rate, range, dithering, normalisation and audio tail where available.
+- Stem exports use Logic’s Export settings. Choose One File per Track in Logic. Check the reported files in `<project> stems` because individual files can’t be matched to tracks with certainty.
+- A bounce can finish after the request times out. After a timeout or incomplete result, the reply reports the previous Cycle setting if it couldn’t restore it (`cycle_restored: false`).
+- After a lost reply, retry the same bounce or export. It checks for work in progress and completed files before starting again. `export_resume` also checks stems, even if exporting marked the project as changed.
+- The installer and release packages no longer include Python bounce scripts. `doctor` no longer looks for them.
+
+### Working alongside Logic
+
+- `import_file` no longer reports a missing Automation permission when macOS’s System Events helper was only not running.
+- If your client quits while the server is still starting, the server no longer opens MIDI ports or channels after it began to shut down.
+- Clicks are blocked if another window covers the target. Notification banners block only the area they cover. Keystrokes stop when Logic loses focus (#2001).
+- Commands close their own menus and panels. If an unfamiliar window needs attention, the reply identifies it and leaves it open.
+- Commands recognise menu titles with nonbreaking spaces, including German titles.
+- If Logic answers slowly, Play, Record, Save and Close won’t be sent a second time through another control. Check the reported result before retrying (#1991).
+- With PostEvent denied, simulated clicks and keystrokes remain blocked. Track and transport reads, Play, Stop and faders can still work through Accessibility. Mute and solo can return `post_event_denied` when a shortcut is needed. The macOS 27.3 Creator Studio setup remains unverified (#1967).
+
+### Song rebuild
+
+- Bar lines can follow pickups, tempo changes, 3/4, 6/8 and changes of metre. Each metre must last eight bars. The report identifies uncertain bars. Supply `metre.json` to specify metre and `"sure": true` to override the check (#1752).
+- See how the recording supports each supplied note. A missing attack alone no longer drops a note. Pitch bends are written and checked (#1749, #1752).
+- Note fitting uses hold and release times from each stem and the Sampler sounds used in the rebuild. It no longer predicts a sustain pedal that the imported notes won’t play (#1749).
+- Compare the mix, individual parts, versions without each part, silence and a version without notes from one revision (#1755).
+- Change individual notes or a part’s instrument in a new revision. `project_edits.py` applies edits to a copy of an existing project and skips changes already in place (#1757).
+- Resume bar-by-bar corrections and see which bars still miss the target. Compare the corrected Logic mix with the offline result (#1756).
+- The report separates improvement from meeting the release criteria. The final mix and every stem must meet the limits twice at the reference length (#1750, #1756).
+
+### Release checks
+
+- Release reports distinguish observed command results from passed tests and check the summary against the release tag (#1586, #284, #816).
 
 ---
 

@@ -38,6 +38,7 @@ private final class Issue523MenuState: @unchecked Sendable {
     var postWriteAXRowsReadNil = false
     var postWriteAXRowsNilReadWasObserved = false
     var postWriteAXRowsNilReadCount = 0
+    var staleRowsOnce = false
     var postWriteRowsReadEmpty = false
     var postWriteRowsDropIndex: Int?
     var postWriteRowsSubstituteIndex: Int?
@@ -133,6 +134,7 @@ private struct Issue523MarkerDeleteFixture {
 /// changes from State A to State C and the test catches the false-negative report.
 private func issue523MarkerDeleteFixture(
     menuEntryTitle: String?,
+    menuClock: LateMenuClock? = nil,
     menuEntryEnabled: Bool = true,
     menuBoundToToolbar: Bool = true,
     menuDismissesOnCancel: Bool = true,
@@ -352,9 +354,14 @@ private func issue523MarkerDeleteFixture(
     let entryID = builder.elementID(menuEntry)
     let menuID = builder.elementID(menu)
     let toolbarEditID = builder.elementID(toolbarEdit)
+    if menuClock != nil { builder.setAttribute(table, "AXSelectedRows", [rows[0]]) }
     let baseRuntime = builder.makeLogicRuntime(
         appElement: app,
-        setAttributeHandler: { element, attribute, _ in
+        setAttributeHandler: { element, attribute, value in
+            if attribute == "AXSelectedRows", let original = value as? [AXUIElement] {
+                builder.setAttribute(table, attribute, original)
+                menuState.selectedRowID = original.first.map { builder.elementID($0) }
+            }
             if attribute == kAXSelectedAttribute as String {
                 menuState.rowSelectionWasWritten = true
                 menuState.selectedRowID = builder.elementID(element)
@@ -387,6 +394,7 @@ private func issue523MarkerDeleteFixture(
                     menuState.discoveryReadFailsOnce = menuDiscoveryReadFails
                     menuState.discoveryReadAlwaysFails = menuDiscoveryReadAlwaysFails
                     menuState.isOpen = true
+                    menuClock?.expire()
                     builder.setChildren(toolbarEdit, menuState.isOpen ? [menu] : [])
                 }
                 return true
@@ -705,6 +713,11 @@ private func issue523MarkerDeleteFixture(
                         raw: menuState.postWriteAXRowsReadFailureStatus
                     ))
                 }
+                if menuState.staleRowsOnce, menuState.postWriteRowsReadEmpty,
+                   builder.elementID(element) == builder.elementID(table), attribute == "AXRows" {
+                    menuState.postWriteRowsReadEmpty = false
+                    return .success(rows as NSArray)
+                }
                 if menuState.postWriteAXRowsReadFailureCount > 0,
                    builder.elementID(element) == builder.elementID(table),
                    attribute == "AXRows" {
@@ -860,6 +873,27 @@ private func issue523MarkerListItemCountText(_ count: Int) -> String {
 
 private func issue523Envelope(_ result: ChannelResult) throws -> [String: Any] {
     try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+}
+
+@Test func markerDeadlineWhileEditIsOpen() async throws {
+    let clock = LateMenuClock()
+    let f = issue523MarkerDeleteFixture(menuEntryTitle: "Delete", menuClock: clock)
+    let result = await OperationTraceContext.$current.withValue(clock.context) {
+        await AccessibilityChannel.defaultDeleteMarker(index: 1, runtime: f.runtime, mouse: f.mouse)
+    }
+    let body = try issue523Envelope(result)
+    do {
+        let held = body["write_attempted"] as? Bool == false
+        #expect(held)
+    }
+    #expect(f.actions.actionCount(elementID: f.menuEntryID, action: kAXPickAction as String) == 0)
+    #expect(f.menuState.menuCancelWasIssued && !f.menuIsOpen)
+    do {
+        let held = body["selection_restored"] as? Bool == true
+        #expect(held)
+    }
+    #expect(f.selectedMarkerName == "Intro")
+    #expect(f.markerCount == 3)
 }
 
 @Test func testIssue523AXRowsInventorySelectsTheMarkerNamedByRequestedIndex() async throws {
@@ -1424,6 +1458,31 @@ private func issue523Envelope(_ result: ChannelResult) throws -> [String: Any] {
     ) == 1)
     #expect(fixture.markerCount == 1)
     #expect(fixture.markerNames == ["Survivor"])
+}
+
+@Test func testIssue523ChangedRowsDuringScrollRetireOnlyThatPoll() {
+    let changed = AXLogicProElements.MarkerListReadFailure(
+        site: .axRows, status: .init(raw: AXError.cannotComplete.rawValue), origin: .corroboration)
+    #expect(AccessibilityChannel.isTransientMarkerReadbackFailure(changed, beforeCount: 15))
+    let substituted = AXLogicProElements.MarkerListReadFailure(
+        site: .structuralChildren, status: .init(raw: AXError.cannotComplete.rawValue),
+        origin: .corroboration, axRowsCount: 14, structuralChildrenCount: 14)
+    #expect(!AccessibilityChannel.isTransientMarkerReadbackFailure(substituted, beforeCount: 15))
+}
+
+@Test func testIssue523StaleRowsDuringDeletionRequireFreshAgreement() async throws {
+    let fixture = issue523MarkerDeleteFixture(
+        menuEntryTitle: "Delete", postWriteRowsReadEmpty: true,
+        markers: [("1 1 1 1", "Target"), ("5 1 1 1", "Survivor")]
+    )
+    fixture.menuState.staleRowsOnce = true
+    let result = await AccessibilityChannel.defaultDeleteMarker(
+        index: 0, runtime: fixture.runtime, mouse: fixture.mouse
+    )
+    let envelope = try issue523Envelope(result)
+    #expect(!fixture.menuState.postWriteRowsReadEmpty)
+    #expect(envelope["state"] as? String == "A")
+    #expect(envelope["marker_count_after"] as? Int == 1)
 }
 
 @Test func testIssue523TransientAXRowsReadFailureRetiresPollThenSettles() async throws {

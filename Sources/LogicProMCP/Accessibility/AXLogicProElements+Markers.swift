@@ -119,7 +119,7 @@ extension AXLogicProElements {
     /// no menu buttons. A list whose table is not built yet still has its menu buttons.
     static func isMarkerTextWindow(_ window: AXUIElement, runtime: Runtime) -> Bool {
         func has(_ role: String) -> Bool {
-            AXHelpers.findDescendant(of: window, role: role, maxDepth: 4, runtime: runtime.ax) != nil
+            AXHelpers.findDescendant(of: window, role: role, maxDepth: 4, outsideContentTables: true, runtime: runtime.ax) != nil
         }
         return !has(kAXTableRole) && !has(kAXMenuButtonRole) && has(kAXTextAreaRole)
     }

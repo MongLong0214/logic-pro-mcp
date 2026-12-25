@@ -116,6 +116,8 @@ extension AccessibilityChannel {
             let census = try AXHelpers.censusDescendantResult(
                 of: window, role: kAXScrollBarRole as String, maxDepth: 32,
                 runtime: viewportAX, requiresCompleteTraversal: true,
+                // Only a focused Marker List needs its retained Lock cells revalidated.
+                leafRoles: boundaries.isEmpty ? AXHelpers.contentTableRoles : [],
                 permittingRead: { !blocked() },
                 observingRole: { node, role in
                     if boundaries.contains(where: { CFEqual($0.cell, node) }), role != kAXCellRole as String {

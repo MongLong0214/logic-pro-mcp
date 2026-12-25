@@ -307,7 +307,9 @@ enum ProjectSessionAudit {
             project: s.project,
             projectFetchedAt: s.projectFetchedAt,
             transport: s.transport,
-            tracks: s.tracks,
+            // MCU feedback extends the array to the hardware bank width even
+            // before the first AX poll. These slots have no track identity.
+            tracks: s.tracks.filter(TrackReferenceIssuance.isEligible),
             tracksFetchedAt: s.tracksFetchedAt,
             regions: s.regions,
             regionsFetchedAt: s.regionsFetchedAt,
@@ -1084,10 +1086,7 @@ enum ProjectSessionAudit {
 
     private static func isExternalMIDIAudibilityRisk(_ track: TrackState) -> Bool {
         if track.type == .externalMIDI { return true }
-        let lowerName = track.name.lowercased()
-        return [AXLocalePolicy.trackTypeGMDevice.canonical, "general midi", "external midi", "external instrument"].contains {
-            lowerName.contains($0)
-        }
+        return AXLocalePolicy.isExternalMIDILane(track.name)
     }
 
     private static func occupiedPluginSlots(_ strips: [ChannelStripState]) -> [PluginSlotEvidence] {

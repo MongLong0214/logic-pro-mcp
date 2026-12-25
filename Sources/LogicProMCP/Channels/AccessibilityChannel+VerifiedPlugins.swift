@@ -611,7 +611,7 @@ extension AccessibilityChannel {
             maxEnabledRetries: 2,
             focusBetweenAttempts: false,
             actuators: actuators,
-            permittingActuation: windowCurrent
+            permittingActuation: { windowCurrent() && OperationTraceContext.admitMenuChoice() }
         )
         var itemFound = menuAttempt.itemFound
         var menuClicked = menuAttempt.clicked
@@ -650,11 +650,11 @@ extension AccessibilityChannel {
 
         // Strategy 2 (fallback): cgevent key-7 (View > Show Mixer default key).
         var keySent = false
-        if windowCurrent(), let pid = runtime.logicProPID() {
+        if windowCurrent(), OperationTraceContext.admitMenuChoice(), let pid = runtime.logicProPID() {
             // X is a plain letter: it goes out through the shared layout switch, and the window is
             // read again inside it, directly in front of the post (2026-12-08 review IME-01).
             switch actuators.keyInputSource.withKeyCommandLayout(keyCode: 7, flags: [], settleAfter: { $0 }, {
-                guard windowCurrent() else { return false }
+                guard windowCurrent(), OperationTraceContext.admitMenuChoice() else { return false }
                 return actuators.postKeyEvent(7, [], pid)
             }) {
             case let .posted(sent, posting):
@@ -704,7 +704,7 @@ extension AccessibilityChannel {
             maxEnabledRetries: 1,
             focusBetweenAttempts: true,
             actuators: actuators,
-            permittingActuation: windowCurrent
+            permittingActuation: { windowCurrent() && OperationTraceContext.admitMenuChoice() }
         )
         itemFound = itemFound || menuRetry.itemFound
         if menuRetry.menuLeftOpen { return leftOpen(keySent: keySent) }
@@ -1001,11 +1001,41 @@ extension AccessibilityChannel {
             return target
         }
 
+        // Temporary inspection and approved inverses still owe the caller its original focus.
+        // Only a route that actually acquired a menu has a menu to check.
+        private func acquiredMenuIsClosed() -> Bool {
+            guard let bar else { return !menuOpen && effects.attempted.contains("mixer_visibility") }
+            return AXHelpers.getAttribute(bar, kAXSelectedAttribute as String, runtime: runtime.ax) as Bool? == false
+        }
+
         private func toggle(
             desiredVisibility: Bool? = nil,
             permittingActuation: (() async -> Bool)? = nil,
             stoppingWhen stop: @Sendable () -> Bool
         ) async -> Bool {
+            guard let boxes = AccessibilityChannel.paneBoxes(.mixer, in: window, runtime: runtime) else { return false }
+            if let box = boxes.first {
+                let desired = desiredVisibility ?? (revealedMixer == nil)
+                guard boxes.count == 1, !menuOpen, await stillOwned(stoppingWhen: stop), sameFocus(),
+                      desiredVisibility != nil || revealedMixer != nil || capturedFocusCanBeRestored(),
+                      AXHelpers.getAttribute(box, kAXEnabledAttribute, runtime: runtime.ax) as Bool? != false else { return false }
+                let lookup = withoutHelp {
+                    AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime, requiresCompleteAbsence: true)
+                }
+                if let revealedMixer {
+                    guard !desired, let current = lookup.mixer, CFEqual(revealedMixer, current) else { return false }
+                } else {
+                    guard desired, case .notFound = lookup else { return false }
+                }
+                guard await stillOwned(stoppingWhen: stop), sameFocus(), await permittingActuation?() ?? true,
+                      let press = AccessibilityChannel.reachPane(box, to: desired, runtime: runtime, permittingPress: {
+                          self.sameFocus() && self.originalNativeScopeIsOwned(stoppingWhen: stop)
+                      }), press.pressed else { return false }
+                effects.navigationPerformed = true
+                effects.restoration = "not_restored"
+                if !effects.attempted.contains("mixer_visibility") { effects.attempted.append("mixer_visibility") }
+                return true // The caller reads the actual Mixer after either AX answer.
+            }
             guard await stillOwned(stoppingWhen: stop), sameFocus(),
                   let menuBar = AXLogicProElements.getMenuBar(runtime: runtime),
                   case .success(let children) = AXHelpers.childrenResult(menuBar, runtime: runtime.ax) else { return false }
@@ -1740,8 +1770,7 @@ extension AccessibilityChannel {
             } else if effects.attempted.contains("mixer_visibility") {
                 effects.reason = "mixer_reveal_unverified"; return effects
             }
-            guard sameFocus(), let bar,
-                  AXHelpers.getAttribute(bar, kAXSelectedAttribute as String, runtime: runtime.ax) as Bool? == false
+            guard sameFocus(), acquiredMenuIsClosed()
             else { effects.reason = "menu_restoration_unverified"; return effects }
             effects.restoration = "restored"
             effects.reason = nil
@@ -1763,8 +1792,8 @@ extension AccessibilityChannel {
                     || (selectionOrigin != nil && headerFocus != nil && effects.attempted.contains("mixer_focus_acquisition"))),
                   !focusRestoreAttempted,
                   runtime.logicProPID() == pid,
-                  let acquiredCurrentApp = AXLogicProElements.appRoot(runtime: runtime), CFEqual(app, acquiredCurrentApp), let bar,
-                  AXHelpers.getAttribute(bar, kAXSelectedAttribute as String, runtime: runtime.ax) as Bool? == false,
+                  let acquiredCurrentApp = AXLogicProElements.appRoot(runtime: runtime), CFEqual(app, acquiredCurrentApp),
+                  acquiredMenuIsClosed(),
                   await stillOwned(stoppingWhen: stop), runtime.logicProPID() == pid,
                   let currentApp = AXLogicProElements.appRoot(runtime: runtime), CFEqual(app, currentApp),
                   let current: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: runtime.ax),
@@ -1780,7 +1809,7 @@ extension AccessibilityChannel {
                   let finalApp = AXLogicProElements.appRoot(runtime: runtime), CFEqual(app, finalApp),
                   let finalFocus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: runtime.ax),
                   CFEqual(current, finalFocus),
-                  AXHelpers.getAttribute(bar, kAXSelectedAttribute as String, runtime: runtime.ax) as Bool? == false,
+                  acquiredMenuIsClosed(),
                   let decidingPath = Self.retainedPath(focus, in: window, runtime: runtime.ax),
                   decidingPath.count == focusPath.count, zip(decidingPath, focusPath).allSatisfy({ CFEqual($0, $1) }),
                   let decidingFocus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: runtime.ax),
@@ -1906,30 +1935,13 @@ extension AccessibilityChannel {
         func setFinalVisibility(_ desired: Bool, expectedBefore: Bool? = nil, expectedMixer: AXUIElement? = nil,
                                 permittingVisibilityChange: (() async -> Bool)? = nil,
                                 stoppingWhen stop: @escaping @Sendable () -> Bool) async -> ChannelResult {
-            let operation = "view.set_mixer_visibility"
             var before: Bool?
             var after: Bool?
             var menuRestored = true
             func result(verified: Bool, reason: String? = nil) -> ChannelResult {
-                var extras: [String: Any] = [
-                    "operation": operation, "requested_visible": desired,
-                    "write_attempted": effects.navigationPerformed,
-                    "menu_restored": menuRestored,
-                    "visibility_source": "ax_bound_mixer",
-                    "focus_restore_attempted": focusRestoreAttempted,
-                ]
-                if let before { extras["before_visible"] = before }
-                if let after { extras["after_visible"] = after }
-                if let reason { extras["navigation_reason"] = reason }
-                if verified { return .success(HonestContract.encodeStateA(extras: extras)) }
-                if effects.navigationPerformed {
-                    extras["hint"] = "The attempted view operation was not verified; do not blindly repeat it."
-                    // Preserve the attempted-effects envelope through the router. The dispatcher
-                    // marks this unverified result as an error without replacing it with State C.
-                    return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
-                }
-                return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
-                    hint: "Mixer visibility or its retained UI custody could not be observed; no action was sent.", extras: extras))
+                AccessibilityChannel.mixerVisibilityResult(desired, before: before, after: after,
+                    attempted: effects.navigationPerformed, verified: verified, reason: reason,
+                    menuRestored: menuRestored, focusRestoreAttempted: focusRestoreAttempted)
             }
             guard let pid = runtime.logicProPID(), let app = AXLogicProElements.appRoot(runtime: runtime) else {
                 return result(verified: false)
@@ -2044,6 +2056,33 @@ extension AccessibilityChannel {
         }
     }
 
+    private static func mixerVisibilityResult(
+        _ desired: Bool, before: Bool?, after: Bool?, attempted: Bool, verified: Bool, reason: String?,
+        menuRestored: Bool = true, focusRestoreAttempted: Bool = false
+    ) -> ChannelResult {
+        let operation = "view.set_mixer_visibility"
+        var extras: [String: Any] = [
+            "operation": operation, "requested_visible": desired,
+            "write_attempted": attempted,
+            "menu_restored": menuRestored,
+            "visibility_source": "ax_bound_mixer",
+            "focus_restore_attempted": focusRestoreAttempted,
+        ]
+        if let before { extras["before_visible"] = before }
+        if let after { extras["after_visible"] = after }
+        if let reason { extras["navigation_reason"] = reason }
+        if verified { return .success(HonestContract.encodeStateA(extras: extras)) }
+        if attempted {
+            extras["safe_to_retry"] = false
+            extras["hint"] = "The attempted view operation was not verified; do not blindly repeat it."
+            // Preserve the attempted-effects envelope through the router. The dispatcher
+            // marks this unverified result as an error without replacing it with State C.
+            return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+        }
+        return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+            hint: "Mixer visibility or its retained UI custody could not be observed; no action was sent.", extras: extras))
+    }
+
     static func defaultSetMixerVisibility(params: [String: String], runtime: AXLogicProElements.Runtime) async -> ChannelResult {
         guard let raw = params["visible"], raw == "true" || raw == "false" else {
             return .error(HonestContract.encodeStateC(error: .invalidParams,
@@ -2056,8 +2095,7 @@ extension AccessibilityChannel {
             (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil
                 || StatePoller.backgroundTickYields(to: Self.readLogicKeyboardFocus(runtime: runtime))
         }
-        // A positive observation needs no keyboard or menu custody. Keep the
-        // existing custody requirements for any change or claim of absence.
+        // A Mixer already visible behind its editor needs no pane or menu action.
         if raw == "true", (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
            let pane = AXLogicProElements.projectMixerBehindEditor(runtime: runtime),
            let document = AXPluginTrackBinding.projectObservation(ofArrangeWindow: pane.window, runtime: runtime),
@@ -2066,19 +2104,62 @@ extension AccessibilityChannel {
            CFEqual(again.window, pane.window), CFEqual(again.mixer, pane.mixer), CFEqual(again.editor, pane.editor),
            AXPluginTrackBinding.projectObservation(ofArrangeWindow: again.window, runtime: runtime)?.filePath == document.filePath,
            (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil {
-            return .success(HonestContract.encodeStateA(extras: [
-                "operation": "view.set_mixer_visibility", "requested_visible": true,
-                "before_visible": true, "after_visible": true, "write_attempted": false,
-                "visibility_source": "ax_bound_mixer", "menu_restored": true, "focus_restore_attempted": false
-            ]))
+            return mixerVisibilityResult(true, before: true, after: true, attempted: false, verified: true, reason: nil)
         }
-        guard !stop(), case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
-              let navigation = OwnedMixerObservationNavigation(window: window, runtime: runtime,
-                  expectedProject: nil, requiresProjectReference: false, referenceIsCurrent: { true }) else {
-            return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
-                hint: "The current project/window custody is unreadable; no action was sent.",
-                extras: ["operation": "view.set_mixer_visibility", "write_attempted": false]))
+        // An explicit pane change neither selects tracks nor borrows keyboard focus.
+        // Bind the button and both area readings to the same live project window.
+        let desired = raw == "true"
+        var before: Bool?
+        var attempted = false
+        func refused(_ reason: String = "navigation_ownership_lost") -> ChannelResult {
+            mixerVisibilityResult(desired, before: before, after: nil, attempted: attempted, verified: false, reason: reason)
         }
+        guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
+              let pid = runtime.logicProPID(), let app = AXLogicProElements.appRoot(runtime: runtime),
+              case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
+              let project = AXPluginTrackBinding.projectObservation(ofArrangeWindow: window, runtime: runtime),
+              let boxes = paneBoxes(.mixer, in: window, runtime: runtime) else { return refused() }
+        func owned() -> Bool {
+            guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
+                  runtime.logicProPID() == pid, let current = AXLogicProElements.appRoot(runtime: runtime),
+                  CFEqual(current, app),
+                  let main: AXUIElement = AXHelpers.getAttribute(app, kAXMainWindowAttribute, runtime: runtime.ax),
+                  let focused: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedWindowAttribute, runtime: runtime.ax),
+                  CFEqual(main, window), CFEqual(focused, window),
+                  AXPluginTrackBinding.projectObservation(ofArrangeWindow: window, runtime: runtime) == project,
+                  !AXLogicProElements.dialogPresent(runtime: runtime) else { return false }
+            return (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
+        }
+        guard owned() else { return refused() }
+        if let box = boxes.first {
+            guard boxes.count == 1 else { return refused("ambiguous_mixer_button") }
+            before = mixerVisibility(in: window, runtime: runtime)
+            guard let before else { return refused("mixer_children_unread") }
+            guard owned() else { return refused() }
+            if before != desired {
+                guard isOn(box, runtime: runtime) == before,
+                      AXHelpers.getAttribute(box, kAXEnabledAttribute, runtime: runtime.ax) as Bool? != false,
+                      let press = reachPane(box, to: desired, runtime: runtime, permittingPress: owned),
+                      press.pressed else { return refused("mixer_button_unavailable") }
+                attempted = true
+            }
+            var after: Bool?
+            let end = ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs))
+            repeat {
+                guard owned() else { return refused() }
+                after = mixerVisibility(in: window, runtime: runtime)
+                guard owned() else { return refused() }
+                if after == desired || !attempted { break }
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return refused() }
+            } while ContinuousClock.now < end
+            let verified = after == desired
+            return mixerVisibilityResult(desired, before: before, after: after, attempted: attempted,
+                verified: verified, reason: verified ? nil : "mixer_visibility_unverified")
+        }
+
+        guard !stop(), let navigation = OwnedMixerObservationNavigation(window: window, runtime: runtime,
+                  expectedProject: nil, requiresProjectReference: false, referenceIsCurrent: { true }),
+              owned() else { return refused() }
         return await navigation.setFinalVisibility(raw == "true", stoppingWhen: stop)
     }
 
@@ -6150,6 +6231,111 @@ extension AccessibilityChannel {
         return LogicOnScreenWindows.popupMenuCount(windows, logicPID: logicPID)
     }
 
+    /// Last check after the opener's own AX cleanup. Only an initially clear
+    /// popup layer grants custody, and only for this process and presentation.
+    struct PopupWatch {
+        let pid: pid_t
+        let owners: Set<Int>
+
+        static func covers(_ operation: String) -> Bool {
+            (operation.hasPrefix("mixer.") && operation.hasSuffix("_verified"))
+                || (operation.hasPrefix("plugin.") && operation != "plugin.get_inventory")
+                || ["edit.quantize", "chord.write", "region.create", "nav.delete_marker",
+                    "edit.normalize", "edit.bounce_in_place", "track.duplicate", "track.delete",
+                    "track.stack", "track.sort_verified", "midi.import_file",
+                    "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete",
+                    "edit.select_all", "edit.split", "edit.join", "edit.duplicate", "edit.move_to_focused_track",
+                    "library.list", "library.scan_all", "track.set_instrument"].contains(operation)
+        }
+
+        init?(_ runtime: AXLogicProElements.Runtime) {
+            guard let pid = runtime.logicProPID(), let windows = runtime.onScreenWindowList(),
+                  LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0 else { return nil }
+            self.pid = pid
+            owners = Set(LogicOnScreenWindows.logicOwned(windows, logicPID: pid).map(\.number))
+        }
+
+        static func escape(_ pid: pid_t) {
+            escape(pid, popupNumber: nil)
+        }
+
+        static func escape(_ pid: pid_t, popupNumber: Int?) {
+            guard let down = LayoutKeyResolver.keyEvent(source: nil, usKeyCode: 53, keyDown: true),
+                  let up = LayoutKeyResolver.keyEvent(source: nil, usKeyCode: 53, keyDown: false) else { return }
+            _ = InputGuard.production.postingKey {
+                guard ProcessUtils.logicProPID() == pid, ProcessUtils.focusedApplicationPID() == pid,
+                      let windows = AXLogicProElements.Runtime.production.onScreenWindowList(),
+                      LogicOnScreenWindows.keyboardOwnerIsLogic(windows, logicPID: pid, focusedApplicationPID: pid) == true,
+                      LogicOnScreenWindows.keyboardWindow(windows)?[kCGWindowLayer as String] as? Int == 0,
+                      LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 1 else { return false }
+                if let popupNumber {
+                    guard LogicOnScreenWindows.logicOwned(windows, logicPID: pid).contains(where: {
+                        $0.layer == LogicOnScreenWindows.popupMenuLevel && $0.number == popupNumber
+                    }) else { return false }
+                }
+                down.postToPid(pid)
+                up.postToPid(pid)
+                return true
+            }
+        }
+
+        func held(_ runtime: AXLogicProElements.Runtime, popupNumber: Int?) -> Bool {
+            guard runtime.logicProPID() == pid, let windows = runtime.onScreenWindowList(),
+                  runtime.focusedApplicationPID() == pid,
+                  LogicOnScreenWindows.keyboardWindow(windows)?[kCGWindowLayer as String] as? Int == 0,
+                  LogicOnScreenWindows.keyboardOwnerIsLogic(windows, logicPID: pid, focusedApplicationPID: pid) == true,
+                  LogicOnScreenWindows.appearedSince(baseline: owners, in: windows, logicPID: pid).isEmpty,
+                  LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) > 0 else { return false }
+            if let popupNumber {
+                let popups = LogicOnScreenWindows.logicOwned(windows, logicPID: pid).filter {
+                    $0.layer == LogicOnScreenWindows.popupMenuLevel
+                }
+                return popups.count == 1 && popups[0].number == popupNumber
+            }
+            return true
+        }
+
+        func finishing(_ result: ChannelResult, runtime: AXLogicProElements.Runtime,
+                       escape: (pid_t) -> Void = PopupWatch.escape) -> ChannelResult {
+            func count() -> Int? {
+                guard runtime.logicProPID() == pid, let windows = runtime.onScreenWindowList() else { return nil }
+                return LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid)
+            }
+            guard let initial = count(), initial > 0 else { return result }
+            let payload = decodedJSONObject(result.message)
+            let quantize = payload?["operation"] as? String == "edit.quantize"
+            let number = payload?["quantize_popup_window"] as? Int
+            // Quantize already attempted AXCancel on its retained menu. A later
+            // user popup must never inherit the earlier empty-window baseline.
+            func held() -> Bool {
+                (!quantize || number != nil) && self.held(runtime, popupNumber: number)
+            }
+            var action = "none"
+            if !quantize, held(), AccessibilityChannel.cancelVisibleLogicPopupMenusViaAX(runtime: runtime) > 0 {
+                action = "ax_cancel"
+                for _ in 0..<6 where count() != 0 { Thread.sleep(forTimeInterval: 0.05) }
+            }
+            if count() == 1, held() {
+                action = "pid_escape"
+                escape(pid)
+                for _ in 0..<20 where count() != 0 { Thread.sleep(forTimeInterval: 0.05) }
+            }
+            let remaining = count()
+            var fields: [String: Any] = decodedJSONObject(result.message) ?? ["detail": result.message]
+            fields["popup_cleanup_action"] = action
+            fields["popup_menu_initial_window_count"] = initial
+            fields["popup_menu_state"] = remaining == 0 ? "dismissed" : remaining == nil ? "window_count_unavailable" : "could_not_be_dismissed"
+            fields["popup_menu_remaining_window_count"] = remaining.map { $0 as Any } ?? NSNull()
+            if fields["menu_failure"] as? String == "popup_not_opened" { fields["menu_failure"] = "popup_ax_unreadable" }
+            if remaining != 0, result.isSuccess {
+                fields["state"] = "B"
+                fields["verified"] = false
+                fields["reason"] = "popup_cleanup_unconfirmed"
+            }
+            return result.with(message: HonestContract.jsonString(fields))
+        }
+    }
+
     /// The number of menus the cancel action was performed on.
     private static func cancelVisibleLogicPopupMenusViaAX(
         runtime: AXLogicProElements.Runtime
@@ -6165,7 +6351,7 @@ extension AccessibilityChannel {
                 menus.append(root)
             }
             for menu in AXHelpers.findAllDescendants(
-                of: root, role: kAXMenuRole, maxDepth: 8, runtime: runtime.ax
+                of: root, role: kAXMenuRole, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax
             ) where !menus.contains(where: { CFEqual($0, menu) }) {
                 menus.append(menu)
             }
@@ -6627,7 +6813,7 @@ extension AccessibilityChannel {
         ) ?? []
         let summaries = windows.prefix(12).map { window -> [String: Any] in
             let sliders = AXHelpers.findAllDescendants(
-                of: window, role: kAXSliderRole, maxDepth: 4, runtime: runtime.ax
+                of: window, role: kAXSliderRole, maxDepth: 4, outsideContentTables: true, runtime: runtime.ax
             )
             let sliderDescriptions = sliders.compactMap {
                 AXHelpers.getDescription($0, runtime: runtime.ax)?
@@ -7568,8 +7754,10 @@ extension AccessibilityChannel {
                 guard permittingActuation() else { return (itemFound,false,attempt,false) }
                 // Logic can answer an error to a press that opened the menu, so the menu decides. From here
                 // on every way out closes it, also when the window it was opened for is no longer in front.
+                let alreadyOpen = menuIsShown(of: barItem, runtime: runtime)
                 func leftOpen() async -> Bool {
                     if menuIsGone(of: barItem, runtime: runtime) { return false }
+                    if alreadyOpen && !OperationTraceContext.admitMenuChoice() { return true }
                     return await !closeMenu(of: barItem, runtime: runtime)
                 }
                 let accepted = openMenuBarItem(barItem, runtime: runtime.ax)
@@ -7722,7 +7910,7 @@ extension AccessibilityChannel {
     ) -> [AXUIElement]? {
         guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return nil }
         let menus = AXHelpers.findAllDescendants(
-            of: app, role: kAXMenuRole as String, maxDepth: 9, runtime: runtime.ax
+            of: app, role: kAXMenuRole as String, maxDepth: 9, outsideContentTables: true, runtime: runtime.ax
         )
         return menus.filter { menu in
             isVisibleMenu(menu, runtime: runtime.ax)
@@ -7738,7 +7926,7 @@ extension AccessibilityChannel {
     private static func slotPopupMenu(runtime: AXLogicProElements.Runtime) -> AXUIElement? {
         guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return nil }
         let menus = AXHelpers.findAllDescendants(
-            of: app, role: kAXMenuRole as String, maxDepth: 9, runtime: runtime.ax
+            of: app, role: kAXMenuRole as String, maxDepth: 9, outsideContentTables: true, runtime: runtime.ax
         )
         return menus.first(where: { menu in
             isVisibleMenu(menu, runtime: runtime.ax)
@@ -8241,9 +8429,6 @@ extension AccessibilityChannel {
                   AXLocalePolicy.goToPositionDialogTitle.matches(title, mode: .exactStrict) else {
                 continue
             }
-            // #1063 (R1063-02): a tooltip listed in AXWindows can answer this shape too; one whose role
-            // READS as AXHelpTag is not the dialog. Asked only of a match, so no other window pays the read.
-            if windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }
             found = true
             // #628: identified, not merely found. `findDescendant` returns the first match in
             // traversal order, so with two Cancel-labelled buttons it presses one and nothing
@@ -8256,7 +8441,7 @@ extension AccessibilityChannel {
                 role: kAXButtonRole as String,
                 matching: AXLocalePolicy.cancelButton,
                 maxDepth: 4,
-                runtime: runtime.ax
+                outsideContentTables: true, runtime: runtime.ax
             )
             if let cancel = cancelCensus.element {
                 // ADR-001 coordinate ban: dismiss via AXPress only.
@@ -8265,7 +8450,7 @@ extension AccessibilityChannel {
                 }
             }
             if let close = AXHelpers.findAllDescendants(
-                of: window, role: kAXButtonRole as String, maxDepth: 4, runtime: runtime.ax
+                of: window, role: kAXButtonRole as String, maxDepth: 4, outsideContentTables: true, runtime: runtime.ax
             ).first(where: {
                 let subrole: String? = AXHelpers.getAttribute(
                     $0, kAXSubroleAttribute as String, runtime: runtime.ax

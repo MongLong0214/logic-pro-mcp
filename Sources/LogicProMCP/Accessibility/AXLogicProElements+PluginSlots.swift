@@ -129,8 +129,10 @@ extension AXLogicProElements {
     ) -> PluginInsertSlot? {
         guard !ordered.isEmpty,
               !ordered.contains(where: { $0.readStatus == .unclassified || $0.isEmpty }) else { return nil }
+        guard let classification = StripSlots(children, runtime: runtime) else { return nil }
         let stubs = children.enumerated().filter { offset, child in
-            isEmptyAudioPluginSlot(child, siblings: children, offset: offset, runtime: runtime, allowShortStub: true)
+            if let kinds = classification.positions, kinds[offset] != .audioEffect { return false }
+            return isEmptyAudioPluginSlot(child, siblings: children, offset: offset, runtime: runtime, allowShortStub: true)
                 && (AXHelpers.getSize(child, runtime: runtime).map { $0.height > 0 && $0.height < 12 } ?? false)
         }
         // The measured shape (Logic 13.0, build 7801): 11 px high, directly below the last row
@@ -167,7 +169,14 @@ extension AXLogicProElements {
     ) -> [PluginInsertSlot] {
         guard !found.isEmpty else { return [] }
         let unclassified = found.enumerated().map { $0.element.numbered($0.offset, as: .unclassified) }
-        let midiEffectSlot = midiEffectSlotFrame(children: children, runtime: runtime)
+        guard let classification = StripSlots(children, runtime: runtime, requireAllHelp: true) else { return unclassified }
+        // The legacy adjacency heuristic can admit an I/O, send or MIDI button.
+        // Keep occupied groups for the existing instrument/separator frame proof.
+        let found = found.filter { slot in
+            guard slot.isEmpty, let kinds = classification.positions else { return true }
+            return children.indices.contains { kinds[$0] == .audioEffect && CFEqual(children[$0], slot.element) }
+        }
+        let midiEffectSlot = midiEffectSlotFrame(classification, runtime: runtime)
         // One slot on a strip with no instrument slot has one order; nothing needs a frame.
         if found.count == 1, case .absent = midiEffectSlot {
             return [found[0].numbered(0)]
@@ -213,32 +222,14 @@ extension AXLogicProElements {
         case unreadable
     }
 
-    /// The frame of the strip's MIDI effect slot, found by its help string. Only a software
-    /// instrument's (or drummer's) strip has one.
     private static func midiEffectSlotFrame(
-        children: [AXUIElement],
+        _ classification: StripSlots,
         runtime: AXHelpers.Runtime
     ) -> MIDIEffectSlotReading {
-        var slots: [AXUIElement] = []
-        for child in children {
-            let reading: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
-                child, kAXHelpAttribute as String, runtime: runtime
-            )
-            switch reading {
-            case .success(nil):
-                continue
-            case .success(let value?):
-                guard let help = value as? String else { return .unreadable }
-                if AXLocalePolicy.midiEffectSlotHelpKeyword.containsAny(in: help) {
-                    slots.append(child)
-                }
-            case .failure(let error) where error.isDefinitiveAbsence:
-                continue
-            case .failure:
-                // A failed observation cannot establish that there is no MIDI
-                // slot; treating it as absent would expose the instrument as FX.
-                return .unreadable
-            }
+        let slots = classification.children.indices.compactMap { index -> AXUIElement? in
+            guard case .read = classification.helps[index] else { return nil }
+            let child = classification.children[index]
+            return classification.kind(child, runtime: runtime) == .midiEffect ? child : nil
         }
         guard !slots.isEmpty else { return .absent }
         guard slots.count == 1, let frame = elementFrame(slots[0], runtime: runtime) else { return .unreadable }
@@ -526,12 +517,7 @@ extension AXLogicProElements {
         AXLocalePolicy.nonInsertButtonText.containsAny(in: text)
             || AXLocalePolicy.trackMuteButton.containsAny(in: text)
             || AXLocalePolicy.trackSoloButton.containsAny(in: text)
-            || AXLocalePolicy.inputSlotHelpKeyword.containsAny(in: text)
-            || AXLocalePolicy.outputSlotHelpKeyword.containsAny(in: text)
-            || AXLocalePolicy.sendSlotHelpKeyword.containsAny(in: text)
-            // Logic 13 draws an instrument strip's empty MIDI effect slot one adjacency step
-            // above the instrument group (22 px slots, 28 px apart), so geometry alone admits it.
-            || AXLocalePolicy.midiEffectSlotHelpKeyword.containsAny(in: text)
+            || [.input, .output, .send, .midiEffect].contains(StripSlot.fromHelp(text))
     }
 
     // internal (not private): called cross-file from the core AXLogicProElements
@@ -619,7 +605,7 @@ extension AXLogicProElements {
     static func trackName(at index: Int, runtime: Runtime = .production) -> String? {
         guard let header = findTrackHeader(at: index, runtime: runtime) else { return nil }
         let track = AXValueExtractors.extractTrackState(from: header, index: index, runtime: runtime.ax)
-        guard track.liveIdentityBacked else { return nil }
+        guard !AXHelpers.walkStopped, track.liveIdentityBacked else { return nil }
         guard !track.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return track.name
     }
@@ -629,12 +615,13 @@ extension AXLogicProElements {
         guard !headers.isEmpty else { return nil }
         var names: [Int: String] = [:]
         for (index, header) in headers.enumerated() {
+            guard !AXHelpers.walkStopped else { return nil }
             guard case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(
                 from: header, runtime: runtime.ax
             ) else { return nil }
             names[index] = name
         }
-        return names
+        return AXHelpers.walkStopped ? nil : names
     }
 
     /// Indices of the Arrange track headers Logic marks selected (AX read, no focus or click).

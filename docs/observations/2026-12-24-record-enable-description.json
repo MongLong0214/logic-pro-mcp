@@ -1,0 +1,88 @@
+{
+  "schema": 3,
+  "id": "2026-12-24-record-enable-description",
+  "date": "2026-12-24",
+  "subject": "Record Enable during recording",
+  "question": "Does the recording track retain its idle checkbox description?",
+  "verdict": "works",
+  "issues": [],
+  "surface": "arrange.track_headers",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "Select track index 3, record, sample both headers every half second through 2.5 seconds and stop. Repeat with index 0.",
+    "expected": "Only the recording header changes description and value. Both revert on Stop.",
+    "cost": "Requires a disposable project and live AX access. Allow a few minutes."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift:AXLocalePolicy.trackRecordEnableRecording"
+  ],
+  "evidence": [
+    "evidence/2026-12-24-record-enable-description.trace.json"
+  ],
+  "method": "Read AXDescription, AXTitle, AXIdentifier and AXValue on header AXCheckBox controls before, during and after recording.",
+  "observations": [
+    {
+      "selected": [
+        3,
+        0
+      ],
+      "before": [
+        "녹음 활성화",
+        0
+      ],
+      "recording": [
+        "녹음 중 녹음 활성화",
+        1
+      ],
+      "samples_seconds": [
+        0,
+        0.5,
+        1,
+        1.5,
+        2,
+        2.5
+      ],
+      "other": [
+        "녹음 활성화",
+        0
+      ],
+      "stopped": [
+        "녹음 활성화",
+        0
+      ],
+      "AXTitle": null,
+      "AXIdentifier": null
+    }
+  ],
+  "conclusion": "The recording header changed its Record Enable description and value together. The other header kept the idle pair.",
+  "limits": [
+    "Neither run isolated an armed but idle header.",
+    "One project fixture, one Logic host and one language (ko-KR)."
+  ],
+  "supersedes": null,
+  "canon": [
+    {
+      "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/ko/Record%20Enable#value",
+      "value": "녹음 활성화",
+      "used_for": "Idle checkbox description.",
+      "binding": {
+        "kind": "record"
+      }
+    },
+    {
+      "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/ko/Record%20Enable%2C%20recording#value",
+      "value": "녹음 중 녹음 활성화",
+      "used_for": "Checkbox description during recording.",
+      "binding": {
+        "kind": "record"
+      }
+    }
+  ]
+}

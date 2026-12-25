@@ -120,7 +120,9 @@ actor ChannelRouter {
         }
     }
 
-    func startAll(deferMCU: Bool = true, deferMIDIGroup: Bool = true) async -> StartReport {
+    func startAll(deferMCU: Bool = true, deferMIDIGroup: Bool = true,
+                  readiness: StartupReadiness? = nil) async -> StartReport {
+        guard readiness?.isClosed != true else { return .init(started: [], failures: [:], degraded: [:]) }
         stopping = false
         if !deferMIDIGroup { midiGroupDeferred = false }
         var started: [ChannelID] = []
@@ -128,6 +130,7 @@ actor ChannelRouter {
         var degraded: [ChannelID: String] = [:]
 
         for id in channelStartOrder {
+            if stopping || readiness?.isClosed == true { break }
             guard let channel = channels[id] else { continue }
             if deferMIDIGroup, Self.deferredMIDIGroup.contains(id) {
                 midiGroupDeferred = true
@@ -233,18 +236,34 @@ actor ChannelRouter {
         midiGroupDeferred = channelStartOrder.contains(where: Self.deferredMIDIGroup.contains)
     }
 
-    static var mcuUsePermitted: Bool {
-        guard !Task.isCancelled else { return false }
-        guard let context = OperationTraceContext.current else { return true }
-        return context.mutationGateAcquired && context.ownsGate()
-            && !context.cancellationRequested()
-            && (context.deadline.map { ContinuousClock.now < $0 } ?? true)
+    private static var mcuDenial: (error: HonestContract.FailureError, hint: String)? {
+        let context = OperationTraceContext.current
+        if let deadline = context?.deadline, ContinuousClock.now >= deadline {
+            return (.operationTimeout, "The MCU request deadline expired.")
+        }
+        if Task.isCancelled || context?.cancellationRequested() == true {
+            return (.cancelled, "The MCU request was cancelled.")
+        }
+        if let context, !context.mutationGateAcquired || !context.ownsGate() {
+            return (.mutationGateNotOwned, "MCU execution requires ownership of the mutation gate.")
+        }
+        return nil
+    }
+
+    static var mcuUsePermitted: Bool { mcuDenial == nil }
+
+    private func mcuRefusal(_ operation: String) -> ChannelResult? {
+        let shutdown: (HonestContract.FailureError, String)? = stopping ? (.cancelled, "MCU shutdown") : nil
+        guard let (error, hint) = Self.mcuDenial ?? shutdown else { return nil }
+        return .error(HonestContract.encodeStateC(error: error, hint: hint,
+            extras: ["operation": operation, "write_attempted": false]))
     }
 
     /// Endpoint publication is an explicit setup side effect, or a reached MCU write rung.
     /// It is not feedback proof: callers still perform the ordinary channel readiness check.
     func startMCUForUse() async -> String? {
-        guard !stopping, Self.mcuUsePermitted else { return "MCU startup cancelled or ownership expired" }
+        guard !stopping else { return "MCU shutdown" }
+        if let denial = Self.mcuDenial { return denial.hint }
         guard mcuDeferred else { return nil }
         guard let channel = channels[.mcu] else { return "MCU channel is not registered" }
         let start: (id: UUID, task: Task<String?, Never>)
@@ -252,7 +271,7 @@ actor ChannelRouter {
             start = existing
         } else {
             let task = Task<String?, Never> {
-                guard Self.mcuUsePermitted else { return "MCU startup cancelled or ownership expired" }
+                if let denial = Self.mcuDenial { return denial.hint }
                 do {
                     try await channel.start()
                     return nil
@@ -275,7 +294,8 @@ actor ChannelRouter {
             // may retry; only this flight may clear itself, never a successor's task.
             mcuStartTask = nil
         }
-        guard !stopping, Self.mcuUsePermitted else { return "MCU startup cancelled or ownership expired" }
+        guard !stopping else { return "MCU shutdown" }
+        if let denial = Self.mcuDenial { return denial.hint }
         return failure
     }
 
@@ -401,13 +421,21 @@ actor ChannelRouter {
         debugRestriction: DebugOnlyChannel = ChannelRouter.debugOnlyChannel,
         debugPassOperations: Set<String> = ChannelRouter.debugPassOperations
     ) async -> ChannelResult {
-        guard let tableChain = Self.routingTable[operation] else {
+        guard let configuredChain = Self.routingTable[operation] else {
             return .error("Unknown operation: \(operation)")
         }
 
-        // Operations with empty chain don't need a channel.
-        if tableChain.isEmpty {
+        // MCU submission has no delivery acknowledgement. Exclude it before readiness,
+        // deferred startup and debug routing for direct writes and saga steps alike.
+        let tableChain = OperationTraceContext.current?.requiresAcknowledgedDelivery == true
+            ? configuredChain.filter { $0 != .mcu } : configuredChain
+        if configuredChain.isEmpty {
             return Self.emptyChainResult(operation: operation, restriction: debugRestriction)
+        }
+        guard !tableChain.isEmpty else {
+            return .error(HonestContract.encodeStateC(error: .channelsExhausted,
+                hint: "No channel with delivery acknowledgement is available.",
+                extras: ["operation": operation, "write_attempted": false]))
         }
 
         let restrictedTableChain: [ChannelID]
@@ -467,6 +495,48 @@ actor ChannelRouter {
             "chain": chain.map(\.rawValue).joined(separator: ","),
         ])
 
+        // A Select probe can replace both memberships even if MCU declines and AX answers.
+        // Keep a single snapshot across the configured chain, including compensation.
+        // OSC insert bypass addresses a slot on the selected strip. Guard
+        // that whole chain too, before OSC can move the surface selection.
+        let oscBypass = operation == "plugin.set_bypass_verified" && chain.contains(.osc) && channels[.osc] != nil
+        if chain.contains(.mcu) || oscBypass, let field = ControlSelection.fields[operation],
+           let ax = channels[.accessibility] as? AccessibilityChannel, ax.guardsControlWrites {
+            let ready = operationReadyChannels
+            let selector = field.toggle && channels[.mcu] != nil ? self : nil
+            let result = await ControlSelection.$toggleRouter.withValue(selector) {
+                await ax.protectSurfaceChain(field, operation: operation, params: params) {
+                    await self.executeChain(chain, operation: operation, params: params, operationReadyChannels: ready)
+                }
+            }
+            if oscBypass, var body = decodedJSONObject(result.message), body["hc_schema"] == nil {
+                body["hc_schema"] = HonestContract.schemaVersionV2
+                body["operation"] = "logic_plugins.set_bypass_verified"
+                return result.with(message: HonestContract.jsonString(body))
+            }
+            return result
+        }
+        if operation == "track.select" || operation == "track.rename" ||
+            (operation == "track.stack" && params["action"] == "create") ||
+            (chain.contains(.osc) && channels[.osc] != nil),
+           let runtime = (channels[.accessibility] as? AccessibilityChannel)?.selectionRuntime {
+            return await ControlSelection.withRegions(nil, operation: operation, runtime: runtime) {
+                await self.executeChain(chain, operation: operation, params: params, operationReadyChannels: operationReadyChannels)
+            }
+        }
+        return await executeChain(chain, operation: operation, params: params, operationReadyChannels: operationReadyChannels)
+    }
+
+    private func executeChain(_ chain: [ChannelID], operation: String, params: [String: String],
+                              operationReadyChannels: Set<ChannelID>) async -> ChannelResult {
+        // Bracket the entire Select chain, including any compensated MCU probe.
+        let observesSelection = ControlSelection.regions == nil
+            && AccessibilityChannel.ObservedRegions.watches(operation)
+        let axObserver = observesSelection ? channels[.accessibility] as? AccessibilityChannel : nil
+        // Guarded writes share this observation with the selection loan.
+        let observer = ControlSelection.fields[operation] != nil && axObserver?.guardsControlWrites == true
+            ? nil : axObserver
+        let initialRegions = await observer?.observedRegions()
         var lastError: String = "No channels available"
         // The FIRST typed refusal the router walked past, kept so a later channel's answer can
         // carry it. A preferred channel often knows exactly why it declined — `track.set_arm`'s
@@ -484,6 +554,10 @@ actor ChannelRouter {
         var executedChannelCount = 0
 
         for channelID in chain {
+            if operation == "track.set_automation", executedChannelCount > 0,
+               let stop = OperationTraceContext.automationInterruption {
+                return AutomationRefusal.result(stop, fields: decodedJSONObject(lastError) ?? [:])
+            }
             guard let channel = channels[channelID] else {
                 Log.debug("Channel \(channelID.rawValue) not registered, skipping", subsystem: "router")
                 continue
@@ -503,11 +577,7 @@ actor ChannelRouter {
 
             if channelID == .mcu && mcuDeferred {
                 if let failure = await startMCUForUse() {
-                    if stopping || !Self.mcuUsePermitted {
-                        return .error(HonestContract.encodeStateC(
-                            error: .cancelled, hint: failure, extras: ["operation": operation]
-                        ))
-                    }
+                    if let refusal = mcuRefusal(operation) { return refusal }
                     lastError = "Channel MCU: \(failure)"
                     continue
                 }
@@ -569,13 +639,7 @@ actor ChannelRouter {
                 continue
             }
 
-            if channelID == .mcu,
-               stopping || !Self.mcuUsePermitted {
-                return .error(HonestContract.encodeStateC(
-                    error: .cancelled, hint: "MCU execution cancelled or ownership expired",
-                    extras: ["operation": operation, "write_attempted": false]
-                ))
-            }
+            if channelID == .mcu, let refusal = mcuRefusal(operation) { return refusal }
             let result: ChannelResult
             if operationReadyChannels.contains(channelID) {
                 guard let provider = channel as? any OperationReadinessProviding else {
@@ -623,14 +687,15 @@ actor ChannelRouter {
                         extras: ["operation": operation, "write_attempted": false]
                     ))
                 }
-                if channelID == .mcu,
-                   stopping || !Self.mcuUsePermitted {
-                    return .error(HonestContract.encodeStateC(
-                        error: .cancelled, hint: "MCU execution cancelled or ownership expired",
-                        extras: ["operation": operation, "write_attempted": false]
-                    ))
+                if channelID == .mcu, let refusal = mcuRefusal(operation) { return refusal }
+                if channelID == .mcu, operation == "track.select" {
+                    let ax = channels[.accessibility] as? AccessibilityChannel
+                    result = await ControlSelection.$selectRuntime.withValue(ax?.selectionRuntime) {
+                        await channel.execute(operation: operation, params: params)
+                    }
+                } else {
+                    result = await channel.execute(operation: operation, params: params)
                 }
-                result = await channel.execute(operation: operation, params: params)
             }
             executedChannelCount += 1
             var completedAttributes = [
@@ -640,19 +705,35 @@ actor ChannelRouter {
             completedAttributes.merge(Self.frontmostTraceAttributes(from: result.message)) { _, new in new }
             await OperationTraceContext.record(.channelCompleted, attributes: completedAttributes)
             switch result {
-            case .success(let message):
+            case .success(var message):
+                if let initialRegions, let after = await observer?.observedRegions() {
+                    message = initialRegions.reportingChange(to: after, in: message)
+                }
                 Log.debug("\(operation) succeeded via \(channelID.rawValue)", subsystem: "router")
                 // ADDITIVE ONLY. The state, the verified flag and every field the answering channel
                 // wrote stay exactly as they were; this appends what the SKIPPED channel said so the
                 // caller can see the precondition it named. `addExtras` leaves State C envelopes
                 // untouched of its own accord, so a refusal is never decorated with another
                 // channel's story.
-                guard let walkedPastRefusal else { return result }
+                if channelID == .accessibility, operation == "track.select", params["index"] == "0",
+                   channelResultIsVerified(result), let mcu = channels[.mcu] as? MCUChannel {
+                    await mcu.observeAXBankZero()
+                }
+                guard let walkedPastRefusal else { return .success(message) }
                 return .success(HonestContract.addExtras([
                     "fallback_from_channel": walkedPastRefusal.channel,
                     "fallback_from_error": walkedPastRefusal.error,
                     "fallback_from_hint": walkedPastRefusal.hint,
                 ], into: message))
+            case .error(let msg) where channelID == .mcu && operation == "track.select"
+                && Self.restoredSelectProbe(msg):
+                // Select did reach Logic. The stale-bank probe has already put back the
+                // verified prior selection. Only this compensated press can fall through.
+                lastError = msg
+                if let typed = Self.typedRefusal(from: msg) {
+                    walkedPastRefusal = (channelID.rawValue, typed.error, typed.hint)
+                    typedReason = (channelID.rawValue, typed.error, typed.hint, msg)
+                }
             case .error(let msg):
                 // It may have reached Logic, so nothing is sent again (`ChannelResult`).
                 Log.debug("\(operation) failed via \(channelID.rawValue): \(msg)", subsystem: "router")
@@ -684,6 +765,16 @@ actor ChannelRouter {
             operation: operation, hint: typedReason?.hint ?? lastError,
             lastError: typedReason?.message ?? lastError, extras: extras
         ))
+    }
+
+    private static func restoredSelectProbe(_ message: String) -> Bool {
+        guard HonestContract.stateCErrorCode(message) == "bank_walk_unverified",
+              let fields = decodedJSONObject(message) else { return false }
+        return fields["operation"] as? String == "track.select"
+            && fields["write_attempted"] as? Bool == true
+            && fields["selection_probe_attempted"] as? Bool == true
+            && fields["selection_before"] as? Int != nil
+            && fields["selection_restored"] as? Bool == true
     }
 
     /// v3.4.5-rc5 (Issues #10/#11): an answer without a Honest Contract envelope gets one, so external

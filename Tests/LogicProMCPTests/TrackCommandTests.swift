@@ -42,6 +42,7 @@ struct TrackCommandTests {
                 b.setAttribute(h, kAXRoleAttribute, kAXLayoutItemRole); b.setAttribute(h, kAXTitleAttribute, name)
                 b.setAttribute(h, kAXSelectedAttribute, selected.contains(row)); b.setChildren(h, []); return h
             })
+            b.installTrackMixer(window: b.element(2), rail: b.element(3))
         }
         var runtime: AXLogicProElements.Runtime {
             b.makeLogicRuntime(appElement: app, setAttributeHandler: nil, performActionHandler: { [self] element, action in
@@ -117,7 +118,8 @@ struct TrackCommandTests {
         func stack(_ rail: Rail, row: Int, arrow value: Int?) {
             let arrow = rail.b.element(200 + row); rail.b.setAttribute(arrow, kAXRoleAttribute, kAXDisclosureTriangleRole)
             if let value { rail.b.setAttribute(arrow, kAXValueAttribute, value) }
-            rail.b.setChildren(rail.b.element(100 + row), [arrow])
+            let header = rail.b.element(100 + row)
+            rail.b.setChildren(header, rail.b.makeAXRuntime().children(header) + [arrow])
         }
         let four = ["Drums", "Sum 1", "Bass", "Lead", "Keys"]
         for folded in [0, nil] as [Int?] {

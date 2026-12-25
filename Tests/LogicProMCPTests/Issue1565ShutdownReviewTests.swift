@@ -238,23 +238,209 @@ struct Issue1565ShutdownReviewTests {
 
     // MARK: STDIO-006
 
-    /// SIGTERM right after initialize, while the startup poll is under way: teardown completes and
-    /// the exit is 0, not the watchdog's 1. Bound: 250 polls of 20 ms, above the 1 s drain plus the
-    /// 3 s cleanup grace only if cleanup really hangs.
-    @Test("SIGTERM right after initialize finishes teardown and exits 0", .enabled(if: hasBinary))
-    func sigtermAfterInitializeExitsCleanly() throws {
-        let (process, stdin, _) = try Self.launch()
+    /// A spawned server's end and everything it logged. `ready` waits until the bring-up is over before the signal.
+    private static func exitOfASpawnedServer(_ signal: Int32, ready: Bool) throws -> (status: Int32, log: String) {
+        let process = Process()
+        let stdin = Pipe(), stdout = Pipe(), stderr = serverStderr("signal-\(signal)")
+        process.executableURL = executable
+        process.standardInput = stdin
+        process.standardOutput = stdout
+        process.standardError = stderr.handle
+        process.environment = ProcessInfo.processInfo.environment.merging(["LOG_LEVEL": "info"]) { _, new in new }
         defer {
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
             try? stdin.fileHandleForWriting.close()
+            try? stderr.handle.close()
+            try? FileManager.default.removeItem(atPath: stderr.path)
         }
-        kill(process.processIdentifier, SIGTERM)
-        #expect(Self.exited(process, polls: 250))
-        if !process.isRunning {
-            process.waitUntilExit()
-            #expect(process.terminationReason == .exit)
-            #expect(process.terminationStatus == 0)
+        func log() throws -> String { try String(contentsOfFile: stderr.path, encoding: .utf8) }
+        try process.run()
+        try stdin.fileHandleForWriting.write(contentsOf: initialize)
+        let reply = read(stdout.fileHandleForReading.fileDescriptor) { $0.contains(10) }
+        try #require(hasResult(reply) && reply.contains(10))
+        if ready {
+            for _ in 0..<1500 where try !log().contains("StatePoller started") { usleep(20_000) }
+            let up = try log()
+            try #require(up.contains("StatePoller started"), "the bring-up never ended: \(up)")
         }
+        try #require(kill(process.processIdentifier, signal) == 0)
+        let polls = Int((DisconnectShutdown.drainSeconds + DisconnectShutdown.stopSeconds) * 50) + 50
+        let ended = exited(process, polls: polls)
+        let written = try log()
+        try #require(ended, "shutdown timed out: \(written)")
+        process.waitUntilExit()
+        try #require(process.terminationReason == .exit, "\(written)")
+        #expect(written.contains("Client disconnected (\(signal == SIGHUP ? "SIGHUP" : "SIGTERM"))"), "\(written)")
+        return (process.terminationStatus, written)
+    }
+
+    /// Status 1 is right in one case only: the server's own log shows that it was still creating the MIDI client, which
+    /// cannot be stopped half way, when the stop limit ran out (CEO 2026-12-25). A teardown that hangs after the client
+    /// was created or refused, any other cause and a missing log are failures.
+    static func earlyExitIsRight(_ status: Int32, log: String) -> Bool {
+        switch status {
+        case 0:
+            return log.contains("Disconnect shutdown: clean, exit 0")
+        case 1:
+            return log.contains("Disconnect shutdown: stop watchdog, exit 1")
+                && log.contains("MIDIPortManager: creating the MIDI client")
+                && !log.contains("MIDIPortManager started") && !log.contains("MIDI port manager unavailable")
+        default:
+            return false
+        }
+    }
+
+    @Test("status 1 counts only with proof of an unfinished MIDI client", arguments: [
+        (0, "Disconnect shutdown: clean, exit 0", true), (0, "", false),
+        (1, "MIDIPortManager: creating the MIDI client\nDisconnect shutdown: stop watchdog, exit 1", true),
+        (1, "MIDIPortManager: creating the MIDI client\nMIDIPortManager started (client: 1)\nDisconnect shutdown: stop watchdog, exit 1", false),
+        (1, "MIDIPortManager: creating the MIDI client\nMIDI port manager unavailable\nDisconnect shutdown: stop watchdog, exit 1", false),
+        (1, "MIDIPortManager: creating the MIDI client\nDisconnect shutdown: drain watchdog, exit 1", false),
+        (1, "MIDIPortManager: creating the MIDI client\nDisconnect shutdown: reply failure, exit 1", false),
+        (1, "Disconnect shutdown: stop watchdog, exit 1", false), (1, "", false), (2, "Disconnect shutdown: clean, exit 0", false),
+    ])
+    func earlyExitNeedsProof(_ row: (status: Int, log: String, right: Bool)) {
+        let right = Self.earlyExitIsRight(Int32(row.status), log: row.log)
+        if row.right { #expect(right, "\(row)") } else { #expect(!right, "\(row)") }
+    }
+
+    /// The bring-up is over: nothing excuses another status than 0.
+    @Test("a signal once the server is up finishes teardown and exits 0", .enabled(if: hasBinary), arguments: [SIGTERM, SIGHUP])
+    func signalAfterStartupExitsCleanly(_ signal: Int32) throws {
+        let end = try Self.exitOfASpawnedServer(signal, ready: true)
+        #expect(end.status == 0, "\(end.log)")
+        #expect(end.log.contains("Disconnect shutdown: clean, exit 0"), "\(end.log)")
+    }
+
+    @Test("a signal at the initialize reply exits 0, or 1 with proof that the MIDI client was still being created",
+          .enabled(if: hasBinary), arguments: [SIGTERM, SIGHUP])
+    func signalDuringStartup(_ signal: Int32) throws {
+        let end = try Self.exitOfASpawnedServer(signal, ready: false)
+        let right = Self.earlyExitIsRight(end.status, log: end.log)
+        #expect(right, "status \(end.status): \(end.log)")
+    }
+
+    private struct ToolReply: Encodable {
+        let jsonrpc = "2.0"
+        let id = 7
+        let result: CallTool.Result
+    }
+
+    @Test("only a client that is gone ends the bring-up; one that closed stdin still gets its answer",
+          arguments: [("stdin_eof", false), ("SIGHUP", true), ("SIGTERM", true), ("stdout_closed", true), ("parent_exited", true)])
+    func startupClosesOnlyForAClientThatIsGone(_ row: (reason: String, closes: Bool)) async throws {
+        let startup = StartupReadiness(), exited = StartupReadiness()
+        let shutdown = DisconnectShutdown(
+            inFlightMutation: { nil }, closeStartup: { startup.close() }, stop: {},
+            exitProcess: { _ in exited.markReady() }, log: { _ in })
+        let cleanup = shutdown.trigger(reason: row.reason)
+        if row.closes { #expect(startup.isClosed, "\(row.reason)") } else { #expect(!startup.isClosed, "\(row.reason)") }
+        await cleanup?.value
+        try #require(await exited.wait(timeout: 10) == .ready)
+    }
+
+    enum Pause: CaseIterable, Sendable { case beforePorts, creatingClient, registering, afterChannels }
+
+    @Test("disconnect during startup drains the refusal and only a blocked port stop exits 1",
+          arguments: Pause.allCases)
+    func disconnectDuringStartup(_ pause: Pause) async throws {
+        let reached = StartupReadiness(), resume = StartupReadiness(), stopped = StartupReadiness()
+        let releaseClient = DispatchSemaphore(value: 0)
+        defer { releaseClient.signal(); resume.markReady() }
+        let events = Events(), exits = Exits(), disposed = StartupReadiness()
+        // Hold the actual port actor's serial executor, not a reentrant async sleep.
+        let ports = MIDIPortManager(runtime: .init(
+            createClient: { _, client in
+                if pause == .creatingClient {
+                    reached.markReady()
+                    if releaseClient.wait(timeout: .now() + 10) == .timedOut { return -1 }
+                }
+                client = 42
+                return 0
+            },
+            createSource: { _, _, _ in -1 }, createDestination: { _, _, _, _ in -1 },
+            disposeEndpoint: { _ in -1 }, disposeClient: { _ in disposed.markReady(); return 0 },
+            endpointRuntime: .production
+        ))
+        @Sendable func pauseAt(_ point: Pause) async {
+            guard pause == point else { return }
+            reached.markReady()
+            _ = await resume.wait(timeout: 10)
+        }
+        let overrides = LogicProServerRuntimeOverrides(
+            startPorts: { await events.add("ports"); try await ports.start() },
+            registerChannels: { await pauseAt(.registering) },
+            startChannels: {
+                await events.add("channels")
+                await pauseAt(.afterChannels)
+                return .init(started: [.osc], failures: [:], degraded: [:])
+            },
+            startPoller: { await events.add("poller") },
+            stopPoller: { await events.add("stopPoller") },
+            stopChannels: { await events.add("stopChannels") },
+            stopPorts: { await events.add("stopPorts"); await ports.stop() }
+        )
+        let server = LogicProServer(runtimeOverrides: overrides, pollerRuntime: .fastTest)
+        let plan = await server.runtimePlan()
+        let startup = Task {
+            await pauseAt(.beforePorts)
+            await plan.bringUp()
+        }
+        try #require(await reached.wait(timeout: 3) == .ready)
+        let ledger = ResponseLedger(), output = Pipe()
+        let transport = SerializedStdioTransport(output: output.fileHandleForWriting.fileDescriptor,
+                                                 responseLedger: ledger)
+        ledger.accepted(Data(#"{"jsonrpc":"2.0","method":"tools/call","id":7}"#.utf8))
+        let reply = Task {
+            let result = await LogicProServer.startupNotReadyResult(
+                tool: "logic_transport", readiness: plan.readiness, timeout: 5)
+            let refusal = try #require(result)
+            let isError = try #require(refusal.isError)
+            #expect(isError)
+            try await transport.send(JSONEncoder().encode(ToolReply(result: refusal)))
+        }
+        let exited = StartupReadiness()
+        let shutdown = DisconnectShutdown(
+            drainSeconds: 0.5, stopSeconds: 0.25,
+            inFlightMutation: { server.inFlightMutation() }, pendingReplies: { ledger.pending },
+            flushFailed: { ledger.flushFailed }, closeStartup: { server.closeStartup() },
+            stop: { await server.stop(); stopped.markReady() },
+            exitProcess: { status in
+                #expect(ledger.pending == 0)
+                exits.add(status)
+                exited.markReady()
+            },
+            log: { _ in }
+        )
+        let cleanup = try #require(shutdown.trigger(reason: "SIGHUP"))
+        shutdown.trigger(reason: "SIGTERM")
+        // The limits above decide when it ends; this only keeps a slow runner from failing the wait itself.
+        try #require(await exited.wait(timeout: 10) == .ready)
+        let expected: [Int32] = pause == .creatingClient ? [1] : [0]
+        #expect(exits.snapshot == expected)
+        try await reply.value
+        let frame = Self.read(output.fileHandleForReading.fileDescriptor, polls: 2) { $0.contains(10) }
+        #expect(ResponseLedger.replyIDs(in: frame) == ["n:7"])
+        #expect(String(decoding: frame, as: UTF8.self).contains("server is shutting down"))
+        let beforeRelease = await events.list
+        #expect(Array(beforeRelease.suffix(3)) == ["stopPoller", "stopChannels", "stopPorts"])
+        #expect(stopped.current == (pause == .creatingClient ? .pending : .ready))
+        if pause == .creatingClient { #expect(disposed.current == .pending) }
+        releaseClient.signal()
+        resume.markReady()
+        await startup.value
+        try #require(await stopped.wait(timeout: 2) == .ready)
+        await cleanup.value // Include the normal exit attempt after the watchdog won.
+        let history = await events.list
+        let starts = history.filter { !$0.hasPrefix("stop") }
+        let expectedStarts = pause == .beforePorts ? [] : (pause == .afterChannels ? ["ports", "channels"] : ["ports"])
+        #expect(starts == expectedStarts)
+        #expect(Array(history.prefix(expectedStarts.count)) == expectedStarts)
+        if pause == .afterChannels {
+            #expect(Array(history.suffix(2)) == ["stopChannels", "stopPorts"])
+        }
+        #expect(disposed.current == (pause == .beforePorts ? .pending : .ready))
+        #expect(exits.snapshot == expected)
     }
 
     // MARK: STDIO-001
@@ -335,6 +521,11 @@ struct Issue1565ShutdownReviewTests {
         let closedPID = process.processIdentifier
         #expect(Self.hasResult(Self.read(stdout.fileHandleForReading.fileDescriptor,
             stall: { Self.diagnoseStall("closedstderr", pid: closedPID, stderrFD: stderr.read) }, until: Self.hasResult)))
+        // The MIDI ports open behind the first reply and cannot be stopped half way. On a slow Mac that
+        // outlasted the 3 s stop limit (CI 2026-12-25: SIGHUP 4 ms after the start, exit 1), so wait for it.
+        for _ in 0..<1500 where (try? String(contentsOfFile: logFile, encoding: .utf8))?.contains("StatePoller started") != true {
+            usleep(20_000)
+        }
         close(stderr.read)
         close(stderr.write)
         kill(process.processIdentifier, SIGHUP)

@@ -339,8 +339,15 @@ struct InputGuardTests {
             runtime: FakeAXRuntimeBuilder().makeLogicRuntime(),
             executeScript: { scripts.add($0); return .error("stopped") }, trackCount: { 0 }, trackNames: { [] })
         let importing = try #require(scripts.last)
+        // Import now dismisses its own panel via AX. The five blind Escape
+        // sites are gone. Only slash, its retry, and Return should remain.
+        #expect(!importing.contains("key code 53"))
+        #expect(!importing.contains("first window whose subrole"))
+        #expect(importing.contains("PathTextField"))
+        #expect(importing.contains("open-panel"))
+        #expect(importing.contains("OKButton"))
         let sources: [(String, Int)] = [
-            (importing, 8), (PanelKey.confirm.script(to: "Save"), 1), (PanelKey.goToFolder.script(to: "Save"), 1),
+            (importing, 3), (PanelKey.confirm.script(to: "Save"), 1), (PanelKey.goToFolder.script(to: "Save"), 1),
             (AccessibilityChannel.gotoPositionViaDialogAppleScript(bar: 5), 5),
             (AccessibilityChannel.cycleRangeLocatorScript(startPos: "1.1.1.1", endPos: "2.1.1.1"), 4),
         ]

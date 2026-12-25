@@ -114,7 +114,7 @@ actor OSCChannel: Channel {
             },
             trackNames: { AXLogicProElements.trackNames() },
             boundStrip: {
-                guard let binding = AXMixerStripBinding.current,
+                guard ControlSelection.covered == .insertState, let binding = AXMixerStripBinding.current,
                       let name = AXPluginInstanceIdentity.stripName(binding.strip, runtime: .production),
                       let slots = AXLogicProElements.pluginSlots(in: binding.strip) else { return nil }
                 return (name, Dictionary(slots.map { ($0.index, $0.name) }) { first, _ in first })
@@ -798,6 +798,7 @@ actor OSCChannel: Channel {
         case .measured(let entry):
             guard let wanted else { return refuse(operation, "the value could not be placed") }
             return await writeMeasured(operation, entry, wanted, location, name: await latestText("/3/parname\(location.slot)") ?? entry.surfaceName,
+                                       plugin: .init(selected: selected, surfaceName: surfaceName, target: target.plugin, track: target.track, insert: target.insert),
                                        requested: params["value"] ?? "", identity: identity)
         case .display(let spec):
             return await drive(operation: operation, control: control, display: display,
@@ -1848,6 +1849,7 @@ actor OSCChannel: Channel {
     /// the surface is on. What the walk-back is measured against.
     private func noteTrackStep() async {
         guard !surfaceTrackMoved else { return }
+        if let runtime = ControlSelection.selectRuntime { ControlSelection.regions?.capture(runtime) }
         surfaceTrackMoved = true
         surfaceTrackBefore = await latestNumber("/3/track#").map { Int($0) }
         arrangeBefore = await readArrange()

@@ -271,6 +271,7 @@ extension Issue965HeldSelectionAssociationTests {
             : outputMode.hasPrefix("return_late_") ? String(outputMode.dropFirst("return_".count)) : outputMode
         let destinationLeafLabel = noOutput ? "No Output" : "Output 3-4"
                 let f = try fixture ?? Fixture(fourTracks: busReplacement), cache = StateCache(), registry = TargetRegistry()
+                f.enableControlSelection()
                 @Sendable func mixerRows() -> [AXUIElement] {
                     [f.routingOtherReplacement ?? f.strips[0], f.routingReplacement ?? f.strips[1]]
                         + Array(f.strips.dropFirst(2))
@@ -884,8 +885,9 @@ extension Issue965HeldSelectionAssociationTests {
                     f.builder.setChildren(checkedPhysical, [])
                     f.builder.setChildren(submenu, [stereo, checkedPhysical])
                 }
-                f.builder.setChildren(root, noOutput ? [echo, physical, parent] : [echo, parent]); f.builder.setActionNames(root, [kAXCancelAction as String])
-                if busDeparture != nil { f.builder.setChildren(root, [echo, parent, busParent]) }
+                let neutral = f.builder.routingMenuLeaf(1_973_990, "No Output")
+                f.builder.setChildren(root, noOutput ? [echo, physical, parent] : [echo, neutral, parent]); f.builder.setActionNames(root, [kAXCancelAction as String])
+                if busDeparture != nil { f.builder.setChildren(root, [echo, neutral, parent, busParent]) }
                 let nativeWrapper = f.builder.element(1_973_119)
                 let nativeFrame = CGRect(x: 20, y: 100, width: 230, height: 175)
                 if noOutput {
@@ -1034,7 +1036,7 @@ extension Issue965HeldSelectionAssociationTests {
                         f.outputMenuPresses += 1
                         let label = f.builder.attributeValue(outputs[index], kAXDescriptionAttribute as String) as? String
                         f.builder.setAttribute(echo, kAXTitleAttribute as String, label)
-                        if busDeparture != nil { f.builder.setChildren(root, [echo, parent, busParent]) }
+                        if busDeparture != nil { f.builder.setChildren(root, [echo, neutral, parent, busParent]) }
                         if noOutput {
                             // A neutral menu has one checked root leaf, not both
                             // a checked title echo and a second checked No Output.
@@ -2429,7 +2431,7 @@ extension Issue965HeldSelectionAssociationTests {
                 f.builder.setAttribute(item, kAXEnabledAttribute as String, true)
             }
             f.builder.setChildren(leaf, []); f.builder.setChildren(submenu, [leaf])
-            f.builder.setChildren(parent, [submenu]); f.builder.setChildren(root, [parent])
+            f.builder.setChildren(parent, [submenu]); f.builder.setChildren(root, [f.builder.routingMenuLeaf(1_973_990, "No Output"), parent])
             if condition.hasPrefix("rail") {
                 f.routingRead = { element, attribute in
                     guard f.routingReplacement != nil else { return }
@@ -2483,6 +2485,7 @@ extension Issue965HeldSelectionAssociationTests {
                         f.builder.setChildren(f.mixer, f.strips)
                         return true
                     }
+                    f.builder.removeAttribute(f.mixer, kAXSelectedChildrenAttribute as String)
                     f.routingReplacement = replacement
                     f.builder.setChildren(f.mixer, [f.strips[0], replacement])
                     f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String,
@@ -2533,6 +2536,9 @@ extension Issue965HeldSelectionAssociationTests {
                 f.builder.setChildren(f.mixer, [f.strips[0], replacement])
                 f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, replacement)
             }
+            // The output write observes membership on the original strip.
+            // After redraw each case supplies its own association evidence.
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
             let router = ChannelRouter(); await router.register(f.channel())
             let gate = LogicMutationGate()
             let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry,

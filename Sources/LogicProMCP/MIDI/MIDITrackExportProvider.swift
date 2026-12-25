@@ -40,6 +40,7 @@ enum MIDITrackExportProvider {
                       report.project.projectRef == projectReference else { throw MIDITrackFileExport.Failure.unboundProject }
                 guard capture.freshPopulation?.stable == true, report.tracks.coverage == .complete,
                       report.tracks.rows.count == capture.tracks.count else {
+                    if let gap = capture.freshPopulation?.trackGap { throw gap }
                     throw MIDITrackFileExport.Failure.incompleteTrackPopulation
                 }
                 let observation = MIDITrackFileExport.Observation(projectReference: report.project.projectRef,
@@ -83,9 +84,16 @@ enum MIDITrackExportProvider {
             let panel = MIDITrackExportPanel(window: binding.window, document: binding.document,
                 runtime: nativeRuntime, permittingAction: {
                     (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
+                }, permittingCleanup: {
+                    // Cancellation can stop the export while its own sheet is open.
+                    // Only Cancel is allowed under the still-owned mutation gate.
+                    guard let context = OperationTraceContext.current else { return false }
+                    return context.mutationGateAcquired && context.ownsGate()
                 })
-            do { try await panel.exportAll(to: destination) }
-            catch {
+            do {
+                try await panel.exportAll(to: destination)
+                try SessionPopulationObservation.requireOwnedAcquisition()
+            } catch {
                 if !session.temporaryRenameActive { session.ended = true }
                 throw error
             }

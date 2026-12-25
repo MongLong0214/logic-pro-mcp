@@ -29,6 +29,8 @@ private final class RegionCreateFake: @unchecked Sendable {
     var takesPosition = true
     /// What the selection of the track answers.
     var selection = ChannelResult.success(HonestContract.encodeStateA())
+    var menuClock: LateMenuClock?
+    var expireAfterCreation = false
     /// The menu comes only after the request has stopped looking for it, and whether it can be cancelled.
     var menuIsLate = false
     var menuTakesCancel = true
@@ -153,8 +155,10 @@ private final class RegionCreateFake: @unchecked Sendable {
                     if action == kAXShowMenuAction as String {
                         pressed.append("menu \(lanes.firstIndex { CFEqual($0, element) } ?? -1)")
                         children.append(menu)
+                        if !expireAfterCreation { menuClock?.expire() }
                     } else if CFEqual(element, item) {
                         pressed.append("create")
+                        if expireAfterCreation { menuClock?.expire() }
                         for region in made { builder.setAttribute(region.element, kAXSelectedAttribute as String, false) }
                         for _ in 0..<regionsPerPress {
                             let parts = head.split(separator: ".").map(String.init)
@@ -188,6 +192,36 @@ private final class RegionCreateFake: @unchecked Sendable {
 
 @Suite("Issue1588 region create")
 struct Issue1588RegionCreateTests {
+    @Test(arguments: [false, true])
+    func deadlineAtCreateOrName(afterCreation: Bool) async {
+        let fake = RegionCreateFake(), clock = LateMenuClock()
+        fake.menuClock = clock
+        fake.expireAfterCreation = afterCreation
+        let body = await OperationTraceContext.$current.withValue(clock.context) {
+            await fake.create(called: "Take")
+        }
+        do {
+            let held = body["write_attempted"] as? Bool == afterCreation
+            #expect(held)
+        }
+        #expect(fake.actions == ["menu 1", afterCreation ? "create" : "cancel"])
+        #expect(fake.bar == 20 && !fake.playheadMovedWithMenuOpen)
+        if afterCreation {
+            #expect(body["state"] as? String == "B")
+            do {
+                let held = body["name_applied"] as? Bool == false
+                #expect(held)
+            }
+            #expect(fake.bars == [5])
+        } else {
+            do {
+                let held = body["menu_closed"] as? Bool == true
+                #expect(held)
+            }
+            #expect(fake.bars.isEmpty)
+        }
+    }
+
     @Test("the region is made on the asked bar of the asked track, and the playhead goes back")
     func created() async throws {
         let fake = RegionCreateFake(regions: [(bar: 4, track: 1), (bar: 5, track: 0)])

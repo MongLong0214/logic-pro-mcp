@@ -1,0 +1,16 @@
+{
+  "record": "2026-12-25-undo-region-focus",
+  "fixture": "<fixture>",
+  "directory": "<tmp>",
+  "redaction": "Original track names use stable fixture aliases. Numeric sort prefixes and Mackie cells are preserved where present.",
+  "indices": "zero-based",
+  "samples": [
+    {"source":"stuck.log:9","rows":["<fixture>-0","<fixture>-1","<fixture>-2","<fixture>-3"]},
+    {"source":"stuck.log:12-14","action":"mackie 3","before":{"rail":[2],"mix":[2],"reg":[0]},"inspectorBefore":"<fixture>-3","last":{"rail":[2],"mix":[3],"reg":[0]},"inspectorAfter":"<fixture>-3"},
+    {"source":"stuck.log:15-17","action":"mixer write 3","before":{"rail":[2],"mix":[2],"reg":[0]},"inspectorBefore":"<fixture>-3","last":{"rail":[2],"mix":[3],"reg":[0]},"inspectorAfter":"<fixture>-3"},
+    {"source":"stuck.log:21-23","action":"mackie 2 then 3","before":{"rail":[2],"mix":[2],"reg":[0]},"inspectorBefore":"<fixture>-3","last":{"rail":[3],"mix":[3],"reg":[0]},"inspectorAfter":"<fixture>-3"},
+    {"source":"watch.log:9","rail":[2],"mix":[2],"regions":2,"selected_regions":[]},
+    {"source":"watch.log:10","rail":[2],"mix":[2],"regions":1,"selected_regions":[0]},
+    {"source":"watch.log:11","rail":[2],"mix":[3],"regions":1,"selected_regions":[0]}
+  ]
+}

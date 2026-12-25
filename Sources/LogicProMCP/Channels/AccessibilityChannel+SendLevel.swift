@@ -17,7 +17,7 @@ extension AccessibilityChannel {
     }
 
     /// Moves the level knob of one send on the strip a `mix_` reference holds. The knob is an element
-    /// of that send and Logic writes its level on it, so nothing is clicked, typed or focused.
+    /// of that send and Logic writes its level on it, so only a strip without Help needs a menu proof.
     static func setSendLevelVerified(params: [String: String], runtime: AXLogicProElements.Runtime) async -> ChannelResult {
         var extras: [String: Any] = ["operation": "mixer.set_send_level_verified", "write_attempted": false]
         func refused(_ error: HonestContract.FailureError, _ hint: String) -> ChannelResult {
@@ -52,6 +52,21 @@ extension AccessibilityChannel {
         extras["verify_source"] = "ax_send_level_display"
         guard expected == current else {
             return refused(.staleSnapshot, "The send stands at \(display), not at expected_current; nothing was moved.")
+        }
+        if desired != current {
+            guard let children = AXLogicProElements.childrenIfRead(physical.strip, runtime: runtime.ax),
+                  let proof = AXLogicProElements.StripSlots(children, runtime: runtime.ax) else {
+                return refused(.readbackUnavailable, "Cannot verify the send strip.")
+            }
+            if proof.positions != nil {
+                let reading = await getOutputObservation(runtime: runtime, sendOrdinal: ordinal,
+                    requiringOriginalSendControl: control)
+                guard reading.assignment != nil, reading.sendNonRoutingChecks != nil,
+                      reading.sendControl.map(control.matches) == true,
+                      AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax) == slots else {
+                    return refused(.readbackUnavailable, "Cannot confirm this knob’s Send menu.")
+                }
+            }
         }
         let result = stepSlider(knob, runtime: runtime.ax,
             isCurrent: {

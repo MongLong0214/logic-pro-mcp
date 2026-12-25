@@ -38,6 +38,8 @@ private func fullStrip(_ b: FakeAXRuntimeBuilder, occupiedCount: Int, stubHeight
     let stub = b.element(7900)
     b.setAttribute(stub, kAXRoleAttribute as String, kAXButtonRole as String)
     b.setAttribute(stub, kAXDescriptionAttribute as String, "오디오 플러그인")
+    // The measured Korean strip publishes Quick Help on its Audio FX button.
+    b.setAttribute(stub, kAXHelpAttribute as String, "오디오 이펙트 슬롯. 오디오 이펙트를 삽입합니다.")
     frame(b, stub, y: 501 + CGFloat(occupiedCount) * 21 + 1, height: stubHeight)
     return children + [stub]
 }

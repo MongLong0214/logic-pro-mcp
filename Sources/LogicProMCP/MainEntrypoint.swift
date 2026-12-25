@@ -5,6 +5,7 @@ import Foundation
 
 protocol ServerStarting: Sendable {
     func start() async throws
+    func closeStartup()
     func stop() async
     /// The mutating operation still under way, if any. Read by the client-disconnect shutdown.
     func inFlightMutation() -> String?
@@ -13,11 +14,14 @@ protocol ServerStarting: Sendable {
 extension ServerStarting {
     /// Default no-op so existing test mocks that only implement `start()` keep
     /// working. Production `LogicProServer` overrides with the real teardown.
+    func closeStartup() {}
     func stop() async {}
     func inFlightMutation() -> String? { nil }
 }
 
-extension LogicProServer: ServerStarting {}
+extension LogicProServer: ServerStarting {
+    nonisolated func closeStartup() { startupReadiness.close() }
+}
 
 enum MainEntrypoint {
     private struct LifecycleTerminalReceipt: Encodable {
@@ -375,7 +379,7 @@ enum MainEntrypoint {
                         rationale: "probe argument, matched verbatim"),
                     mode: .exactStrict,
                     maxDepth: depth,
-                    runtime: .production
+                    outsideContentTables: true, runtime: .production
                 )
                 rootCandidates = container.candidates
                 guard let found = container.element else {
@@ -521,7 +525,7 @@ enum MainEntrypoint {
                 of: window, role: "AXGroup",
                 matching: AXLocalePolicy.LabelSet(canonical: scope, variants: [],
                                                   rationale: "ax-snapshot scope"),
-                mode: .exactStrict, maxDepth: 8, runtime: .production).element {
+                mode: .exactStrict, maxDepth: 8, outsideContentTables: true, runtime: .production).element {
                 root = scoped
             } else {
                 writeStdout("{\"ok\":false,\"error\":\"no unambiguous container described \(scope)\"}\n")
@@ -573,13 +577,13 @@ enum MainEntrypoint {
             }
 
             let groups8 = AXHelpers.findAllDescendants(
-                of: window, role: "AXGroup", maxDepth: 8, runtime: ax)
+                of: window, role: "AXGroup", maxDepth: 8, outsideContentTables: true, runtime: ax)
             record("AXLogicProElements.isTrackHeadersGroup",
                    groups8.count,
                    groups8.filter { AXLogicProElements.isTrackHeadersGroup($0, runtime: ax) }.count)
 
             let groups6 = AXHelpers.findAllDescendants(
-                of: window, role: "AXGroup", maxDepth: 6, runtime: ax)
+                of: window, role: "AXGroup", maxDepth: 6, outsideContentTables: true, runtime: ax)
             record("AXLogicProElements.looksLikeTransportContainer",
                    groups6.count,
                    groups6.filter { AXLogicProElements.looksLikeTransportContainer($0, runtime: ax) }.count)
@@ -708,7 +712,7 @@ enum MainEntrypoint {
             // decision or a missing composition" — and it is measurable, not arguable.
             let controlBar = AXLogicProElements.getControlBar()
             let scanFirst = AXLogicProElements.transportContainerCandidates(
-                among: AXHelpers.findAllDescendants(of: window, role: "AXGroup", maxDepth: 6, runtime: ax)
+                among: AXHelpers.findAllDescendants(of: window, role: "AXGroup", maxDepth: 6, outsideContentTables: true, runtime: ax)
             ).first
             results.append([
                 "site": "getControlBar() vs the transport scan's first survivor",
@@ -784,6 +788,7 @@ enum MainEntrypoint {
             inFlightMutation: { [server] in server.inFlightMutation() },
             pendingReplies: { ClientDisconnect.responses.pending },
             flushFailed: { ClientDisconnect.responses.flushFailed },
+            closeStartup: { server.closeStartup() },
             stop: { [server] in await server.stop() },
             exitProcess: { exit($0) },
             enterQuietLogging: { Log.output = { BestEffortStderr.write($0) } },

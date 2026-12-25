@@ -1073,19 +1073,14 @@ extension AccessibilityChannel {
         // window must still be seen. Unreadable is the answer only when nothing blocks.
         var unreadableWindow: ModalReadFailure?
         for window in windows {
-            // #1063: Logic lists the tooltip under a resting pointer among its
-            // AXWindows (measured: AXModal -25205). A tooltip cannot hold input,
-            // so an entry whose role is READ as AXHelpTag leaves the scan
-            // whatever its AXModal answers — a failure, a successful nil, or
-            // true. What AXModal says is never what excludes it. An explicit
-            // false leaves without a role read, as every ordinary window does.
+            // AXWindows has already excluded positively identified help
+            // tags. Missing roles stay in the census and require AXModal.
             switch AXHelpers.getAttributeResult(
                 window, kAXModalAttribute as String, runtime: runtime.ax
             ) as Result<Bool?, AXHelpers.AXStatusError> {
             case .success(.some(false)):
                 continue
             case .success(.none):
-                if windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }
                 // `AXModal` is recommended rather than required. A successful
                 // nil is also what the typed helper produces for a malformed
                 // payload, so neither establishes that this window is non-modal.
@@ -1094,7 +1089,6 @@ extension AccessibilityChannel {
                 }
                 continue
             case .failure(let error):
-                if windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }
                 // Missing `AXModal` is likewise not an explicit false. Unlike
                 // AXSheets, -25205/-25212 cannot be treated as structural
                 // absence here without guessing that an unobservable window is
@@ -1106,7 +1100,7 @@ extension AccessibilityChannel {
                 }
                 continue
             case .success(.some(true)):
-                if windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }
+                break
             }
 
             // `AXModal == true` on an entry not identified above as a help tag
@@ -1320,28 +1314,6 @@ extension AccessibilityChannel {
         error.raw == AXError.attributeUnsupported.rawValue || error.raw == AXError.noValue.rawValue
     }
 
-    /// #1063: whether an `AXWindows` entry is a tooltip, by its role as READ. Only a successful read
-    /// that names `AXHelpTag` answers yes. A failed role read, or a successful nil (which is also what
-    /// a malformed payload produces), identifies nothing and answers no, so the entry's `AXModal`
-    /// answer still decides for it: unreadable when that answer is missing, a blocker when it is
-    /// true. Measured on Logic: the tooltip entry answers
-    /// `AXModal` and `AXSubrole` -25205 and `AXTitle` -25212 beside two windows reporting
-    /// `AXModal` false; the live harness skips the same entry (`Scripts/livekit/evidence.py`
-    /// `_is_help_tag`).
-    static func windowRoleReadsAsHelpTag(
-        _ window: AXUIElement,
-        runtime: AXHelpers.Runtime
-    ) -> Bool {
-        switch AXHelpers.getAttributeResult(
-            window, kAXRoleAttribute as String, runtime: runtime
-        ) as Result<String?, AXHelpers.AXStatusError> {
-        case .success(.some(let role)):
-            return role == (kAXHelpTagRole as String)
-        case .success(.none), .failure:
-            return false
-        }
-    }
-
     /// `invalidUIElement` (-25202) on the EXACT element a bound witness reads
     /// is not a generic read failure: it is the only signal macOS gives that
     /// that specific AX element has been destroyed. Measured live (#538): a
@@ -1460,9 +1432,13 @@ extension AccessibilityChannel {
             //
             // The exclusion is by ROLE, not by depth. "A sheet is a direct child of its window" is an
             // observation from one measurement that a future Logic layout change would silently break;
-            // "an AXCell cannot host a sheet" is true independent of tree shape. The set is deliberately
-            // one role — the one that was measured. Adding to it requires its own live measurement, and
-            // excluding a node that COULD host a sheet would trade a withheld State A for a false one.
+            // "an AXCell cannot host a sheet" is independent of tree shape.
+            // Logic 13 ko-KR project.new also returns -25200 on AXChildren
+            // of an AXTextField after the mandatory sheet has gone. The field
+            // cannot host a sheet. Keep failures on its group and siblings.
+            if elementRole == kAXTextFieldRole as String, error.raw == AXError.failure.rawValue {
+                return .absent
+            }
             if let elementRole, rolesThatCannotHostASheet.contains(elementRole) {
                 return .absent
             }
@@ -2510,13 +2486,10 @@ extension AccessibilityChannel {
             case .success(.some(false)):
                 modal = false
             case .success(.some(true)):
-                if windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }
                 modal = true
             case .success(.none):
-                if windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }
                 return .unreadable(.topLevelWindowModalReadFailed(.malformedAttribute))
             case .failure(let error):
-                if windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }
                 return .unreadable(.topLevelWindowModalReadFailed(error))
             }
             switch firstSheetLookup(in: window, maxDepth: 32, runtime: runtime.ax, site: .anyWindowSheetLookup) {

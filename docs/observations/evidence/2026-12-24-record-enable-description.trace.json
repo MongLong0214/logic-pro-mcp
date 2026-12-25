@@ -1,0 +1,45 @@
+{
+ "record": "2026-12-24-record-enable-description",
+ "note": "AXCheckBox samples grouped by selection. Columns give sample, track index, AXDescription and AXValue. AXTitle, AXIdentifier and AXValueDescription were None throughout.",
+ "runs": [
+  {
+   "source": "rec-head.log",
+   "readings": [
+    "== select 3 False",
+    "before track 0 | 녹음 활성화 | 0",
+    "before track 3 | 녹음 활성화 | 0",
+    "recording+0.0s track 0 | 녹음 활성화 | 0",
+    "recording+0.0s track 3 | 녹음 중 녹음 활성화 | 1",
+    "recording+0.5s track 0 | 녹음 활성화 | 0",
+    "recording+0.5s track 3 | 녹음 중 녹음 활성화 | 1",
+    "recording+1.0s track 0 | 녹음 활성화 | 0",
+    "recording+1.0s track 3 | 녹음 중 녹음 활성화 | 1",
+    "recording+1.5s track 0 | 녹음 활성화 | 0",
+    "recording+1.5s track 3 | 녹음 중 녹음 활성화 | 1",
+    "recording+2.0s track 0 | 녹음 활성화 | 0",
+    "recording+2.0s track 3 | 녹음 중 녹음 활성화 | 1",
+    "recording+2.5s track 0 | 녹음 활성화 | 0",
+    "recording+2.5s track 3 | 녹음 중 녹음 활성화 | 1",
+    "stopped track 0 | 녹음 활성화 | 0",
+    "stopped track 3 | 녹음 활성화 | 0",
+    "== select 0 False",
+    "before track 0 | 녹음 활성화 | 0",
+    "before track 3 | 녹음 활성화 | 0",
+    "recording+0.0s track 0 | 녹음 중 녹음 활성화 | 1",
+    "recording+0.0s track 3 | 녹음 활성화 | 0",
+    "recording+0.5s track 0 | 녹음 중 녹음 활성화 | 1",
+    "recording+0.5s track 3 | 녹음 활성화 | 0",
+    "recording+1.0s track 0 | 녹음 중 녹음 활성화 | 1",
+    "recording+1.0s track 3 | 녹음 활성화 | 0",
+    "recording+1.5s track 0 | 녹음 중 녹음 활성화 | 1",
+    "recording+1.5s track 3 | 녹음 활성화 | 0",
+    "recording+2.0s track 0 | 녹음 중 녹음 활성화 | 1",
+    "recording+2.0s track 3 | 녹음 활성화 | 0",
+    "recording+2.5s track 0 | 녹음 중 녹음 활성화 | 1",
+    "recording+2.5s track 3 | 녹음 활성화 | 0",
+    "stopped track 0 | 녹음 활성화 | 0",
+    "stopped track 3 | 녹음 활성화 | 0"
+   ]
+  }
+ ]
+}

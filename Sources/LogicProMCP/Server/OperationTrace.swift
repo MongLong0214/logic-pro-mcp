@@ -125,6 +125,23 @@ final class OperationTraceContext: @unchecked Sendable {
     let deadlineCap: ContinuousClock.Instant?
     /// The caller's remembered cancellation, independent of detached-task registration.
     let cancellationRequested: @Sendable () -> Bool
+
+    // A request to stop automation applies only to forward work. Feeding it
+    // into the general AX walk guard would also abort cleanup and readback.
+    enum AutomationStop: Sendable { case cancelled, deadline, gateLost }
+    let automationStop: (@Sendable () -> AutomationStop?)?
+    static var automationInterruption: AutomationStop? {
+        if let check = current?.automationStop { return check() }
+        if Task.isCancelled || current?.cancellationRequested() == true { return .cancelled }
+        if current?.ownsGate() == false { return .gateLost }
+        return nil
+    }
+
+    static func admitAutomation(_ stage: String) -> Bool {
+        if current?.automationStop == nil, automationInterruption != nil { return false }
+        return claimDeadlineEffect(stage, rejectTaskCancellationWithoutContext: true)
+    }
+
     /// #1551: atomically reserve an irreversible effect against the command
     /// deadline. Only operations that opt into the deadline/effect handshake
     /// install this closure; every existing context otherwise preserves its
@@ -135,6 +152,21 @@ final class OperationTraceContext: @unchecked Sendable {
     /// external effect. This is separate from the once-only trace arm: fallback
     /// and multi-route operations may reach more than one channel execution.
     let allowRouteAfterDeadlineEffect: (@Sendable () -> Bool)?
+    private let menuChoiceAdmission: (@Sendable (ContinuousClock.Instant?) -> Bool)?
+
+    /// Why a forward choice was refused: a lost gate is not a timeout.
+    static var menuChoiceError: HonestContract.FailureError {
+        current.map { $0.ownsGate() } == false ? .staleSnapshot : .operationTimeout
+    }
+
+    /// Only forward choices use this. Dismissal, restoration and readback stay available.
+    static func admitMenuChoice() -> Bool {
+        guard let context = current else { return !Task.isCancelled }
+        // An operation may have extended its own deadline: ask with the present one.
+        if let admit = context.menuChoiceAdmission { return admit(context.deadline) }
+        return context.ownsGate() && (context.deadline.map { ContinuousClock.now < $0 } ?? true)
+    }
+
     /// Single-step mutations (tempo, volume, pan, mute, solo, arm, rename): every physical effect
     /// (an AX write or action, a posted event, an MCU packet) asks this first. It answers false
     /// once the deadline has replied, so nothing starts after the response; once it has answered
@@ -147,6 +179,10 @@ final class OperationTraceContext: @unchecked Sendable {
         current?.physicalEffectAdmission?() ?? true
     }
 
+    // A saga step can require acknowledged delivery even without a server
+    // gate (e.g. a direct executor). Routing must not invent an effect veto.
+    let requiresAcknowledgedDelivery: Bool
+
     /// Whether the current operation is a deadline-owned single-step mutation.
     static var isSingleStepMutation: Bool { current?.physicalEffectAdmission != nil }
 
@@ -157,8 +193,11 @@ final class OperationTraceContext: @unchecked Sendable {
         deadline: ContinuousClock.Instant? = nil,
         deadlineCap: ContinuousClock.Instant? = nil,
         cancellationRequested: @escaping @Sendable () -> Bool = { false },
+        automationStop: (@Sendable () -> AutomationStop?)? = nil,
         claimDeadlineEffect: (@Sendable (String) -> Bool)? = nil,
         allowRouteAfterDeadlineEffect: (@Sendable () -> Bool)? = nil,
+        requiresAcknowledgedDelivery: Bool = false,
+        admitMenuChoice: (@Sendable (ContinuousClock.Instant?) -> Bool)? = nil,
         admitPhysicalEffect: (@Sendable () -> Bool)? = nil
     ) {
         let inherited = OperationTraceContext.current
@@ -168,10 +207,14 @@ final class OperationTraceContext: @unchecked Sendable {
         self.currentDeadline = deadline
         self.deadlineCap = deadlineCap
         self.cancellationRequested = cancellationRequested
+        self.automationStop = automationStop ?? inherited?.automationStop
         self.claimDeadlineEffect = claimDeadlineEffect ?? inherited?.claimDeadlineEffect
         self.allowRouteAfterDeadlineEffect = allowRouteAfterDeadlineEffect
             ?? inherited?.allowRouteAfterDeadlineEffect
+        self.menuChoiceAdmission = admitMenuChoice ?? inherited?.menuChoiceAdmission
         self.physicalEffectAdmission = admitPhysicalEffect ?? inherited?.physicalEffectAdmission
+        self.requiresAcknowledgedDelivery = requiresAcknowledgedDelivery || self.physicalEffectAdmission != nil
+            || inherited?.requiresAcknowledgedDelivery == true
     }
 
     var traceID: TraceID? {

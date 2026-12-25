@@ -171,6 +171,19 @@ actor SagaJournal {
     }
 
     private(set) var auxSession = UUID()
+    private var auxEpoch: UInt64 = 0
+
+    // Preserve journal tombstones. Rotate only the authority to approve or
+    // reverse an Aux operation, including a return to the same project file.
+    func auxSession(for epoch: UInt64) -> UUID? {
+        guard epoch >= auxEpoch else { return nil }
+        if epoch != auxEpoch {
+            auxEpoch = epoch
+            auxSession = UUID()
+            auxPreviews.removeAll()
+        }
+        return auxSession
+    }
 
     // Returning from All can retire the very mix_ element used for preview.
     // Bound these read-only witnesses independently of write claims and replay.
@@ -184,7 +197,8 @@ actor SagaJournal {
 
     func auxPreview(for claim: Claim) -> AuxBus.ReferencePreview? {
         guard owns(claim), let i = auxPreviews.firstIndex(where: { $0.key == claim.idempotencyKey }) else { return nil }
-        return auxPreviews.remove(at: i).proof
+        // A refused selection gate leaves the approved preview available.
+        return auxPreviews[i].proof
     }
 
     func owns(_ claim: Claim) -> Bool {
@@ -487,6 +501,7 @@ actor SagaJournal {
 
     func clear() {
         auxSession = UUID()
+        auxEpoch = 0
         auxPreviews.removeAll()
         generation &+= 1
         entries.removeAll(keepingCapacity: true)
@@ -500,6 +515,7 @@ actor SagaJournal {
     /// occupancy is unchanged (one entry out, one body in), so terminating a
     /// saga never triggers eviction — only admitting a NEW key does.
     private func finalize(_ key: String, record: TerminalRecord, sequence: UInt64) {
+        auxPreviews.removeAll { $0.key == key }
         entries.removeValue(forKey: key)
         idempotencySet[key]?.terminal = record.kind
         outcomeBodies[key] = TerminalBody(record: record, sequence: sequence)
@@ -791,7 +807,8 @@ enum SagaWire {
 
     static func storedOutcome(
         plan: SagaPlan,
-        outcome: SagaOutcome
+        outcome: SagaOutcome,
+        deadlineExpired: Bool = false
     ) -> SagaJournal.StoredOutcome {
         var extras = sessionFields.merging([
             "idempotency_key": plan.idempotencyKey,
@@ -831,6 +848,17 @@ enum SagaWire {
                 }
                 return row
             }
+        }
+
+        // The worker may unwind before the timer runs. Keep its actual evidence
+        // without claiming it was abandoned or that a user requested cancellation.
+        if deadlineExpired && outcome.state != .completed {
+            extras["compensation"] = compensationObject(outcome)
+            extras["safe_to_retry"] = false
+            extras["underlying_operation_stopped"] = true
+            return .init(body: HonestContract.encodeStateC(error: .operationTimeout,
+                hint: "The saga lifecycle deadline expired. Check the recorded steps before retrying.",
+                extras: extras), isError: true)
         }
 
         let body: String

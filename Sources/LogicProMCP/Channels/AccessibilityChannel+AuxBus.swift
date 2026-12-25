@@ -128,6 +128,8 @@ extension AccessibilityChannel {
     static func auxFace(of strip: AXUIElement, runtime: AXLogicProElements.Runtime) -> AuxFace? {
         let ax = runtime.ax
         guard let tree = OwnedAuxLifecycle.Context.footprint(strip, runtime: runtime),
+              let root = tree.first,
+              let classification = AXLogicProElements.StripSlots(root.children, runtime: ax),
               let slots = AXLogicProElements.audioPluginInsertSlots(in: strip, runtime: ax),
               slots.allSatisfy({ $0.isEmpty }) else { return nil }
         let output = AXLogicProElements.outputSlotButton(in: strip, runtime: ax)
@@ -151,8 +153,7 @@ extension AccessibilityChannel {
             // Empty send buttons are Mixer padding. Occupied groups and
             // controls remain protected by the routing and control censuses.
             if role == kAXButtonRole as String, node.children.isEmpty,
-               case .text(let help)? = node.fields[kAXHelpAttribute],
-               AXLocalePolicy.sendSlotHelpKeyword.containsAny(in: help.lowercased()) { continue }
+               classification.kind(node.element, runtime: ax) == .send { continue }
             controls.append(control)
         }
         return AuxFace(routing: routing(of: strip, runtime: ax), controls: controls)
@@ -163,6 +164,41 @@ extension AccessibilityChannel {
     static func auxStopped(_ runtime: AXLogicProElements.Runtime) -> Bool {
         AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportPlayControl, runtime: runtime) == false
             && AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportRecordControl, runtime: runtime) == false
+    }
+
+    // During confirmation the slot's open AXMenu hangs off the Mixer. A
+    // transport census must not descend into that menu's transient submenu
+    // tree. Keep the normal Control Bar resolver and every other child read.
+    static func auxStopped(in window: AXUIElement, excluding popup: MixerPopup,
+                           runtime: AXLogicProElements.Runtime) -> Bool {
+        struct OwnedMenu: @unchecked Sendable { let element: AXUIElement }
+        let owned = OwnedMenu(element: popup.menu)
+        let ax = runtime.ax
+        guard AXHelpers.getRole(owned.element, runtime: ax) == kAXMenuRole as String else { return false }
+        let batch: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXHelpers.AXStatusError>)?
+        if let read = ax.attributeValuesResult {
+            batch = { element, keys in
+                read(element, keys).map { values in
+                    guard CFEqual(element, owned.element), values.count == keys.count,
+                          let index = keys.firstIndex(of: kAXChildrenAttribute as String) else { return values }
+                    var chrome = values
+                    chrome[index] = NSArray()
+                    return chrome
+                }
+            }
+        } else { batch = nil }
+        let chrome = AXHelpers.Runtime(
+            axApp: ax.axApp, attributeValue: ax.attributeValue, setAttributeValue: ax.setAttributeValue,
+            children: { CFEqual($0, owned.element) ? [] : ax.children($0) },
+            performAction: ax.performAction, childCount: ax.childCount,
+            childrenResult: { CFEqual($0, owned.element) ? .success([]) : AXHelpers.childrenResult($0, runtime: ax) },
+            attributeValueResult: ax.attributeValueResult,
+            attributeValuesResult: batch,
+            helpReadsAreGuarded: ax.helpReadsAreGuarded)
+        guard let bar = AXLogicProElements.getControlBar(in: window, runtime: chrome) else { return false }
+        let boxes = AXLogicProElements.controlBarCheckboxes(in: bar, runtime: runtime)
+        return AXLogicProElements.readControlBarCheckboxValue(among: boxes, matching: AXLocalePolicy.transportPlayControl, runtime: runtime) == false
+            && AXLogicProElements.readControlBarCheckboxValue(among: boxes, matching: AXLocalePolicy.transportRecordControl, runtime: runtime) == false
     }
 
     static func document(of window: AXUIElement, runtime: AXLogicProElements.Runtime) -> String? {
@@ -250,7 +286,7 @@ extension AccessibilityChannel {
             AXHelpers.getAttribute($0, kAXFocusedUIElementAttribute as String, runtime: ax)
         }
         return await WholeMixer.withView(runtime: runtime, timing: timing, refusing: { hint, restored in
-            refuse(.elementNotFound, hint, ["mixer_view_restored": restored])
+            refuse(.elementNotFound, hint, ["mixer_view_restored": restored, "aux_selection_refused": true])
         }, body: connect)
 
         func connect(_ whole: WholeMixer) async -> ChannelResult {
@@ -296,14 +332,14 @@ extension AccessibilityChannel {
             guard headers.count == tracks.count else { return refuse(.staleSnapshot, "The Arrange headers changed.") }
             extras["idempotency_key"] = execution.key
 
-            func current() -> Bool {
-                (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil && auxStopped(runtime) && document(of: whole.window, runtime: runtime) == project
+            func current(stopped: Bool? = nil) -> Bool {
+                (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil && (stopped ?? auxStopped(runtime)) && document(of: whole.window, runtime: runtime) == project
                     && AXLogicProElements.trackNames(runtime: runtime) == tracks
                     && AXLogicProElements.allTrackHeaders(runtime: runtime).elementsEqual(headers, by: { CFEqual($0, $1) })
                     && !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked
             }
-            func unchanged() -> Bool {
-                guard current(), let fresh = whole.strips(runtime: ax),
+            func unchanged(stopped: Bool? = nil) -> Bool {
+                guard current(stopped: stopped), let fresh = whole.strips(runtime: ax),
                       fresh.elementsEqual(elements, by: { CFEqual($0, $1) }) else { return false }
                 return whole.routing(runtime: ax) == before
             }
@@ -365,6 +401,10 @@ extension AccessibilityChannel {
             guard let slot else {
                 return refuse(.elementNotFound, via == .send ? "This strip has no empty send slot. Nothing was changed." : "This strip has no output slot. Nothing was changed.")
             }
+            return await ControlSelection.protectAux(in: whole, drawing: original, source: source,
+                runtime: runtime, write: perform)
+
+            func perform(_ alone: (AXUIElement, AXUIElement) -> Bool) async -> ChannelResult {
             guard let popup = await MixerPopup.open(slot, in: [whole.mixer], timing: timing, runtime: ax) else {
                 return refuse(.elementNotFound, "The slot opened no menu. Nothing was changed.")
             }
@@ -397,7 +437,8 @@ extension AccessibilityChannel {
             if case .refused(let error, let hint, let more) = busCheck(into: bus, from: source, strips: elements, runtime: ax, creatingAux: true) {
                 return await leave(error, hint + ".", more)
             }
-            guard case .item(let item, let path) = outputMenuChoice(for: .bus(bus), in: popup.menu, runtime: ax),
+            guard case .item(let item, let path) = outputMenuChoice(for: .bus(bus), in: popup.menu, runtime: ax,
+                requiring: via == .send ? .send : .output),
                   AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: ax) as Bool? == true else {
                 return await leave(.elementNotFound, "The menu does not offer bus \(bus) exactly once.")
             }
@@ -438,13 +479,29 @@ extension AccessibilityChannel {
             guard execution.hash == digest, !creating || execution.create, await journal.owns(claim) else {
                 return await leave(.staleSnapshot, "Preview again and approve that exact allocation with confirmed:true and allow_create_aux:true for creation.")
             }
-            let knobsBefore = sendKnobs(of: strip, runtime: ax).map(\.level)
-            guard unchanged(), popup.isOpen(runtime: ax) else {
-                return await leave(.staleSnapshot, "The Mixer changed while the menu was open.")
+            guard let knobsBefore = sendKnobs(of: strip, runtime: ax)?.map(\.level) else {
+                return await leave(.staleSnapshot, "The source send controls could not be verified.")
             }
+            let stopped = auxStopped(in: whole.window, excluding: popup, runtime: runtime)
+            guard stopped else {
+                return await leave(.unsupportedState, "Stopped transport could not be verified while the slot menu was open.")
+            }
+            guard unchanged(stopped: stopped) else {
+                return await leave(.staleSnapshot, "The project, track headers or Mixer routing could not be revalidated.")
+            }
+            guard alone(strip, whole.mixer) else {
+                return await leave(.selectionNotExclusive, "The source selection changed before connection.",
+                                   ["aux_selection_refused": true])
+            }
+            guard popup.isOpen(runtime: ax) else {
+                return await leave(.staleSnapshot, "The original slot menu is no longer open.")
+            }
+            guard OperationTraceContext.admitMenuChoice() else {
+                return await leave(OperationTraceContext.menuChoiceError, "Stopped before connecting the bus.")
+            }
+            _ = AXHelpers.performAction(item, kAXPressAction as String, runtime: ax)
             extras["write_attempted"] = true
             extras["menu_path"] = path
-            _ = AXHelpers.performAction(item, kAXPressAction as String, runtime: ax)
             extras["menu_closed"] = await popup.close(chosen: true, timing: timing, runtime: ax)
 
             // Two equal readings: Logic rebuilds the strips when it makes one.
@@ -554,19 +611,19 @@ extension AccessibilityChannel {
             var expectedSource = after[landed.source]
             if let level, via == .send {
                 if await journal.owns(claim), current(), drawing.held(in: whole, runtime: ax),
-                   let knob = newSendKnob(in: linked, before: knobsBefore, runtime: ax) {
+                   let knob = newSendKnob(in: linked, before: knobsBefore, runtime: ax),
+                   let peers = sendKnobs(of: linked, runtime: ax)?.filter({ !CFEqual($0.knob, knob) }) {
                     // Keep the same physical knob even when the two levels
                     // coincide. Re-solving a cluster mid-move is ambiguous.
                     let children = AXHelpers.getChildren(linked, runtime: ax)
                     let position = children.firstIndex { CFEqual($0, knob) }
-                    let peers = sendKnobs(of: linked, runtime: ax).filter { !CFEqual($0.knob, knob) }
                     let peerPositions = peers.compactMap { peer in children.firstIndex { CFEqual($0, peer.knob) } }
                     var stop: String?
                     var moves = 0
                     func knobHeld() -> Bool {
                         do { try SessionPopulationObservation.requireOwnedAcquisition() }
                         catch { stop = "session_" + String(describing: error); return false }
-                        guard let position, let parent: AXUIElement = AXHelpers.getAttribute(knob, kAXParentAttribute as String, runtime: ax),
+                        guard alone(linked, connected.mixer), let position, let parent: AXUIElement = AXHelpers.getAttribute(knob, kAXParentAttribute as String, runtime: ax),
                               CFEqual(parent, linked) else { stop = "knob_detached"; return false }
                         let live = AXHelpers.getChildren(linked, runtime: ax)
                         guard live.indices.contains(position), CFEqual(live[position], knob)
@@ -582,7 +639,7 @@ extension AccessibilityChannel {
                                             distance: { levelDistance(from: $0.text, to: level) })
                     let held = await journal.owns(claim) && current() && drawing.held(in: whole, runtime: ax)
                     guard case .reached(let reading) = result, held, knobHeld(),
-                          sendKnobs(of: linked, runtime: ax).filter({ !CFEqual($0.knob, knob) }).map(\.level) == knobsBefore,
+                          sendKnobs(of: linked, runtime: ax)?.filter({ !CFEqual($0.knob, knob) }).map(\.level) == knobsBefore,
                           AXValueExtractors.extractSliderValue(knob, runtime: ax) == reading.raw,
                           AXValueExtractors.extractValueDescription(knob, runtime: ax) == reading.text else {
                         extras["not_done"] = ["level_db"]
@@ -666,7 +723,7 @@ extension AccessibilityChannel {
                     guard let active = whole.rebound() else { return unsure(.readbackUnavailable, "The Mixer disappeared.") }
                     if let failure = await renameStrip(
                         drawing.elements[created], at: created, to: wantedName, in: active, timing: timing,
-                        beforePopups: beforePopups, runtime: runtime, isCurrent: { current() && drawing.held(in: whole, runtime: ax) }
+                        beforePopups: beforePopups, runtime: runtime, isCurrent: { current() && drawing.held(in: whole, runtime: ax) && alone(drawing.elements[landed.source], active.mixer) }
                     ) {
                         missed += ["name", failure.rawValue]
                         extras["not_done"] = missed
@@ -683,9 +740,13 @@ extension AccessibilityChannel {
                     }
                     let aux = drawing.elements[created]
                     if !(await chooseOutput(output, of: aux, at: created, in: active, timing: timing, runtime: ax,
-                                           isCurrent: { current() && drawing.held(in: whole, runtime: ax)
+                                           isCurrent: { current() && drawing.held(in: whole, runtime: ax) && alone(drawing.elements[landed.source], active.mixer)
                                                && auxFace(of: aux, runtime: runtime) == live })) {
                         missed.append("output")
+                        extras["not_done"] = missed
+                        if !OperationTraceContext.admitMenuChoice() {
+                            return unsure(.readbackUnavailable, "The Aux was created. Its output was not verified.")
+                        }
                     }
                     guard await journal.owns(claim), refresh(output: output) else {
                         return unsure(.readbackMismatch, "The Mixer changed outside the approved output assignment.")
@@ -740,22 +801,24 @@ extension AccessibilityChannel {
                 return unsure(.readbackMismatch, "The connection stands, but this did not take: " + missed.joined(separator: ", ") + ".")
             }
             return .success(HonestContract.encodeStateA(extras: extras))
+            }
         }
     }
 
     /// The send knobs of a strip in the order it shows them, with their raw levels.
-    private static func sendKnobs(of strip: AXUIElement, runtime: AXHelpers.Runtime) -> [(knob: AXUIElement, level: Double?)] {
-        AXHelpers.getChildren(strip, runtime: runtime).filter {
+    private static func sendKnobs(of strip: AXUIElement, runtime: AXHelpers.Runtime) -> [(knob: AXUIElement, level: Double?)]? {
+        guard case .success(let children) = AXHelpers.childrenResult(strip, runtime: runtime),
+              let slots = AXLogicProElements.StripSlots(children, runtime: runtime) else { return nil }
+        return children.filter {
             AXHelpers.getRole($0, runtime: runtime) == kAXSliderRole as String
-                && (AXHelpers.getAttribute($0, kAXHelpAttribute as String, runtime: runtime) as String?).map {
-                    AXLocalePolicy.sendLevelKnobHelpKeyword.containsAny(in: $0) } == true
+                && slots.kind($0, runtime: runtime) == .sendLevel
         }.map { ($0, AXValueExtractors.extractSliderValue($0, runtime: runtime)) }
     }
 
     /// The knob a new send brought. With several sends Logic shows the knobs apart from the sends, so it is the one
     /// whose removal leaves the levels of before. Nil when two places fit: two silent sends beside each other.
     private static func newSendKnob(in strip: AXUIElement, before: [Double?], runtime: AXHelpers.Runtime) -> AXUIElement? {
-        let now = sendKnobs(of: strip, runtime: runtime)
+        guard let now = sendKnobs(of: strip, runtime: runtime) else { return nil }
         guard !before.contains(where: { $0 == nil }), now.count == before.count + 1 else { return nil }
         let fits = now.indices.filter { index in
             var rest = now.map(\.level)
@@ -779,9 +842,9 @@ extension AccessibilityChannel {
         }
         guard let slot = AXLogicProElements.outputSlotButton(in: strip, runtime: runtime),
               let popup = await MixerPopup.open(slot, in: [whole.mixer], timing: timing, runtime: runtime) else { return false }
-        guard case .item(let item, _) = outputMenuChoice(for: output, in: popup.menu, runtime: runtime),
+        guard case .item(let item, _) = outputMenuChoice(for: output, in: popup.menu, runtime: runtime, requiring: .output),
               let strips = whole.strips(runtime: runtime), strips.indices.contains(index),
-              CFEqual(strip, strips[index]), isCurrent() else {
+              CFEqual(strip, strips[index]), isCurrent(), OperationTraceContext.admitMenuChoice() else {
             _ = await popup.close(timing: timing, runtime: runtime)
             return false
         }

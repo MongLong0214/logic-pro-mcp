@@ -190,3 +190,21 @@ private func stateCObject(_ result: ChannelResult) -> [String: Any]? {
     #expect(object["error"] as? String == "permission_denied")
     #expect(recorder.postedEvents.isEmpty)
 }
+
+@Test func deniedPostingIsUnhealthyButDoesNotBlockAX() async {
+    let recorder = CGEventRecorder()
+    let events = unauthorizedChannel(recorder, Activations())
+    let health = await events.healthCheck()
+    #expect(!health.ready)
+    #expect(!health.available)
+    #expect(health.verificationStatus == .unavailable)
+    #expect(health.detail.contains("PostEvent"))
+    let router = ChannelRouter()
+    await router.register(events)
+    let ax = AnsweringRung(.accessibility)
+    await router.register(ax)
+    let result = await router.route(operation: "track.create_audio")
+    #expect(result.isSuccess)
+    #expect(await ax.reached == ["track.create_audio"])
+    #expect(recorder.postedEvents.isEmpty)
+}

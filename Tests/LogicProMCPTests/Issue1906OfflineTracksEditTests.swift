@@ -200,7 +200,8 @@ struct Issue1906OfflineTracksEditTests {
 
     @Test("an edit is reported only after two Logic round trips read every value back")
     func roundTrip() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let src = try Base.makeProject(in: dir, bytes: Self.projectBytes())
         let dst = dir.appendingPathComponent("E.logicx")
         let logic = Base.FakeLogic()
@@ -218,7 +219,8 @@ struct Issue1906OfflineTracksEditTests {
 
     @Test("Logic's save drops the rename: State C readback_mismatch")
     func readbackMismatch() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let src = try Base.makeProject(in: dir, bytes: Self.projectBytes())
         let logic = Base.FakeLogic()
         logic.resave = { _ in Self.projectBytes() }
@@ -234,7 +236,8 @@ struct Issue1906OfflineTracksEditTests {
 
     @Test("an edit that would touch another channel is refused; another file format is refused")
     func refusals() async throws {
-        let dir = try Base.tempDir()
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
         let old = try Base.makeProject(in: dir, name: "Old", bytes: Self.projectBytes(format: 2513))
         let logic = Base.FakeLogic()
         let out = await OfflineProjectEditor.run(.init(source: old.path, destination: dir.appendingPathComponent("E.logicx").path,
@@ -284,7 +287,8 @@ struct Issue1906OfflineTracksEditTests {
             try ours.setOutput(label, to: bus.label)
             _ = try LogicProjectData(bytes: ours.bytes)
 
-            let dir = try Base.tempDir()
+            let (dir, scratch) = try Base.tempDir()
+            defer { scratch.remove() }
             let input = dir.appendingPathComponent("in"), output = dir.appendingPathComponent("out")
             try Data(original.bytes).write(to: input)
             // Escaped: Process hands argv over in the file-system representation, which decomposes Hangul.
@@ -316,7 +320,8 @@ struct Issue1906OfflineResaveScopeTests {
 
     @Test("Logic's re-save rewriting another channel's routing does not fail an unrelated fader edit")
     func unrelatedRoutingChange() async throws {
-        let dir = try Issue1906OfflineEditorTests.tempDir()
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
         let src = try Issue1906OfflineEditorTests.makeProject(in: dir, bytes: Edit.projectBytes())
         let logic = Issue1906OfflineEditorTests.FakeLogic()
         // The save re-routes Inst 1 and renames Inst 1's track: neither is what the edit asked for.
@@ -334,7 +339,8 @@ struct Issue1906OfflineResaveScopeTests {
 
     @Test("the same re-save change on the edited channel is still a mismatch")
     func targetedChannelChange() async throws {
-        let dir = try Issue1906OfflineEditorTests.tempDir()
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
         let src = try Issue1906OfflineEditorTests.makeProject(in: dir, bytes: Edit.projectBytes())
         let logic = Issue1906OfflineEditorTests.FakeLogic()
         logic.resave = { bytes in

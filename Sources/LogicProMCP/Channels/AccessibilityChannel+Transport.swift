@@ -275,7 +275,7 @@ extension AccessibilityChannel {
             of: root,
             role: role,
             maxDepth: 4,
-            runtime: runtime.ax
+            outsideContentTables: true, runtime: runtime.ax
         )
         var seen = Set<String>()
         var labels: [String] = []
@@ -616,7 +616,7 @@ extension AccessibilityChannel {
             of: root,
             role: role,
             maxDepth: 6,
-            runtime: runtime
+            outsideContentTables: true, runtime: runtime
         )
         var values: [String] = []
         for element in descendants {

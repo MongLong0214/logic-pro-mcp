@@ -72,7 +72,9 @@ struct Issue1118MarkerCaptureReachabilityTests {
         b.setAttribute(window, kAXTitleAttribute as String, "Song.logicx - 트랙")
         b.setAttribute(window, kAXDocumentAttribute as String, "file:///tmp/Song.logicx")
         b.setAttribute(content, kAXWindowAttribute as String, window)
-        b.setChildren(window, [content, table]); b.setChildren(table, [row]); b.setChildren(row, [cell])
+        b.setChildren(window, unreadNodeIsACell ? [content, table] : [content, table, cell])
+        b.setChildren(table, [row])
+        b.setChildren(row, unreadNodeIsACell ? [cell] : [])
         for name in [kAXMainWindowAttribute, kAXFocusedWindowAttribute] { b.setAttribute(app, name as String, window) }
         b.setAttribute(app, kAXWindowsAttribute as String, [window])
         b.setAttribute(app, kAXFocusedUIElementAttribute as String, content)
@@ -81,7 +83,7 @@ struct Issue1118MarkerCaptureReachabilityTests {
         }, setAttributeHandler: nil, performActionHandler: nil)
         let result = await AccessibilityChannel.defaultCaptureMarkers(runtime: runtime) { .error("not opened in this test") }
         let body = try #require(sharedJSONObject(result.message))
-        // An unread node that is no cell still ends the capture with its AX status; an unread cell does not.
+        // Only the unread group outside the table is reached by the inventory walk.
         #expect((body["ax_status"] as? String == "-25200") == !unreadNodeIsACell, "\(result.message)")
     }
 }

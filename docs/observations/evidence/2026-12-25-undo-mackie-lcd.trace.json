@@ -1,0 +1,14 @@
+{
+  "record": "2026-12-25-undo-mackie-lcd",
+  "fixture": "<fixture>",
+  "directory": "<tmp>",
+  "redaction": "Original track names use stable fixture aliases. Numeric sort prefixes and Mackie cells are preserved where present.",
+  "indices": "zero-based",
+  "samples": [
+    {"source":"mech-run.log:73","action":"t9/sort","elapsed_ms":8008.2,"rows":["000 <fixture>","001 <fixture>","002 <fixture>","003 <fixture>"],"rail":[0],"lcd":["000Rec","001Rec","002Rec","003Rec"]},
+    {"source":"mech-run.log:84","action":"t9/undoSort","elapsed_ms":8007.7,"rows":["003 <fixture>","002 <fixture>","001 <fixture>","000 <fixture>"],"rail":[3],"lcd":["000Rec","001Rec","002Rec","003Rec"]},
+    {"source":"mech-run.log:128","action":"t9/four/undo4","elapsed_ms":8006.9,"rows":["<fixture>-0","<fixture>-1","<fixture>-2","<fixture>-3"],"rail":[3],"lcd":["000Rec","001Rec","002Rec","003Rec"]},
+    {"source":"mech-run.log:139","action":"t9/idle","elapsed_ms":8005.6,"rows":["<fixture>-0","<fixture>-1","<fixture>-2","<fixture>-3"],"rail":[3],"lcd":["000Rec","001Rec","002Rec","003Rec"]},
+    {"source":"mech-run.log:157","action":"t9/directAfterRouter/button2","elapsed_ms":8009.4,"rows":["<fixture>-0","<fixture>-1","<fixture>-2","<fixture>-3"],"rail":[2],"lcd":["StdGrn","DelCls","002Rec","003Rec"]}
+  ]
+}

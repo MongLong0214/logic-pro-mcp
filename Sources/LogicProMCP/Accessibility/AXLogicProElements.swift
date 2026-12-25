@@ -34,6 +34,8 @@ enum AXLogicProElements {
         /// Which actuation rungs this process and document were observed to ignore. Production
         /// shares one; every other runtime starts with its own empty one.
         let rungMemory: TrackRungMemory
+        /// The modifier keys that are down now. Only the live runtime looks at the real keyboard.
+        var modifiersDown: @Sendable () -> CGEventFlags = { [] }
 
         init(
             logicProPID: @escaping @Sendable () -> pid_t?,
@@ -70,13 +72,26 @@ enum AXLogicProElements {
         func stopping(when stop: @escaping @Sendable () -> Bool) -> Runtime { withAX(ax.stopping(when: stop)) }
 
         private func withAX(_ ax: AXHelpers.Runtime) -> Runtime {
-            Runtime(
+            var copy = Runtime(
                 logicProPID: logicProPID, ax: ax,
                 executeAppleScript: executeAppleScript,
                 executeAppleScriptWithTimeout: executeAppleScriptWithTimeout,
                 onScreenWindowList: onScreenWindowList, postPopupMenuEscape: postPopupMenuEscape,
                 focusedApplicationPID: focusedApplicationPID, observeFrontmost: observeFrontmost,
                 observeHost: observeHost, rungMemory: rungMemory)
+            copy.modifiersDown = modifiersDown
+            return copy
+        }
+
+        /// Logic reads the keys that are down also when it is driven through Accessibility. Measured on 13.0:
+        /// an automation mode chosen with Shift, Option or Command held goes to every track, and Shift
+        /// turns the selection of one strip into a range.
+        private func readingKeyboard() -> Runtime {
+            var live = self
+            live.modifiersDown = {
+                CGEventSource.flagsState(.combinedSessionState).intersection([.maskShift, .maskControl, .maskAlternate, .maskCommand])
+            }
+            return live
         }
 
         static let liveOnScreenWindowList: @Sendable () -> [[String: Any]]? = {
@@ -107,7 +122,7 @@ enum AXLogicProElements {
             observeFrontmost: { ProcessUtils.keyboardOwnershipObservation() },
             observeHost: { ProcessUtils.logicHostObservation(pid: $0) },
             rungMemory: .shared
-        )
+        ).readingKeyboard()
     }
 
     /// A status-preserving arrange-window resolution for safety-critical reads.
@@ -173,6 +188,7 @@ enum AXLogicProElements {
         }
 
         if let project = arrangeCandidate(in: windows, runtime: runtime.ax) { return project }
+        guard !AXHelpers.walkStopped else { return nil }
         // Preserve the legacy fallback only for callers of mainWindow.
         return AXHelpers.getAttribute(app, kAXMainWindowAttribute, runtime: runtime.ax)
     }
@@ -185,7 +201,31 @@ enum AXLogicProElements {
         // Auxiliary lists can also contain selected AXLayoutItem rows.
         return candidates.first { hasLocalizedArrangeWindowTitle($0, runtime: runtime) }
             ?? candidates.first { hasTrackHeadersGroup($0, runtime: runtime) }
-            ?? candidates.first
+            ?? (AXHelpers.walkStopped ? nil : candidates.first)
+    }
+
+    /// #1997 only. AXWindows order alone cannot prove a project change.
+    /// An editor or a failed read leaves the last observation intact.
+    enum PollWindow { case found(AXUIElement), ambiguous, unavailable }
+
+    static func pollWindow(runtime: Runtime) -> PollWindow {
+        guard let app = appRoot(runtime: runtime),
+              case .success(.elements(let windows)) = AXHelpers.getAXUIElementArrayRead(
+                app, kAXWindowsAttribute as String, runtime: runtime.ax),
+              !windows.isEmpty else { return .unavailable }
+        let candidates = windows.filter { !isDialogWindow($0, runtime: runtime.ax) }
+        let titled = candidates.filter { hasLocalizedArrangeWindowTitle($0, runtime: runtime.ax) }
+        let arrange = titled.isEmpty ? candidates : titled
+        guard !arrange.isEmpty else { return .unavailable }
+        if arrange.count == 1 { return .found(arrange[0]) }
+        guard case .success(let observed) = AXHelpers.getAttributeResult(
+            app, kAXMainWindowAttribute as String, runtime: runtime.ax
+        ) as Result<AXUIElement?, AXHelpers.AXStatusError> else { return .unavailable }
+        guard let main = observed else { return .ambiguous }
+        let matches = arrange.filter { CFEqual($0, main) }
+        if matches.count == 1 { return .found(main) }
+        if windows.contains(where: { CFEqual($0, main) }) && matches.isEmpty { return .unavailable }
+        return .ambiguous
     }
 
     /// Resolve the non-dialog arrange candidate once for a verification poll.
@@ -193,13 +233,16 @@ enum AXLogicProElements {
     /// it must not re-run `mainWindow()` for a count, sheet scan, or presence
     /// check and accidentally combine three different AX snapshots.
     static func arrangeWindowRead(runtime: Runtime = .production) -> ArrangeWindowRead {
+        guard !AXHelpers.walkStopped else { return .unreadable }
         guard let app = appRoot(runtime: runtime) else { return .unreadable }
 
         switch AXHelpers.getAttributeResult(
             app, kAXWindowsAttribute as String, runtime: runtime.ax
         ) as Result<[AXUIElement]?, AXHelpers.AXStatusError> {
         case .success(.some(let windows)) where !windows.isEmpty:
-            guard let project = arrangeCandidate(in: windows, runtime: runtime.ax) else { return .absent }
+            let candidate = arrangeCandidate(in: windows, runtime: runtime.ax)
+            guard !AXHelpers.walkStopped else { return .unreadable }
+            guard let project = candidate else { return .absent }
             return .found(project)
         case .success:
             return directArrangeWindowRead(app: app, runtime: runtime.ax)
@@ -215,6 +258,7 @@ enum AXLogicProElements {
     /// legacy `mainWindow()` empty-list fallback. Only AX's definitive absence
     /// statuses (-25205/-25212) permit the direct main-window fallback.
     static func arrangeWindowVerifiedRead(runtime: Runtime = .production) -> ArrangeWindowVerifiedRead {
+        guard !AXHelpers.walkStopped else { return .unreadable(stage: "arrange_window", status: "interrupted") }
         guard let app = appRoot(runtime: runtime) else {
             return .unreadable(stage: "app_root", status: "unavailable")
         }
@@ -223,7 +267,9 @@ enum AXLogicProElements {
             app, kAXWindowsAttribute as String, runtime: runtime.ax
         ) as Result<[AXUIElement]?, AXHelpers.AXStatusError> {
         case .success(.some(let windows)) where !windows.isEmpty:
-            guard let project = arrangeCandidate(in: windows, runtime: runtime.ax) else { return .absent }
+            let candidate = arrangeCandidate(in: windows, runtime: runtime.ax)
+            guard !AXHelpers.walkStopped else { return .unreadable(stage: "arrange_window", status: "interrupted") }
+            guard let project = candidate else { return .absent }
             return .found(project)
         case .success:
             return directArrangeWindowVerifiedRead(app: app, runtime: runtime.ax)

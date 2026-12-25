@@ -156,3 +156,93 @@ private func restore(
     #expect(Set(arrange.writes) == ["a", "b"])
     #expect(arrange.regions.map(\.selected) == [true, true, false])
 }
+
+private func repairLoan(_ model: ModelArrange, change: () -> Void) -> Bool {
+    guard let before = model.read() else { return false }
+    change()
+    return AccessibilityChannel.repairBorrowedRegions(
+        before: before, read: model.read, same: { $0 == $1 },
+        selected: { id in model.regions.first { $0.id == id }?.selected },
+        toggle: { id, _, _ in _ = model.select(id) }, settle: {})
+}
+
+@Test func loanRepairsOnlyDifferentBitsAcrossTracks() {
+    let model = ModelArrange([("a", region("A"), true), ("b", region("B", track: 3), true),
+                              ("c", region("C"), false)])
+    let restored = repairLoan(model) {
+        model.regions[1].selected = false
+        model.regions[2].selected = true
+    }
+    #expect(restored)
+    #expect(model.writes.sorted() == ["b", "c"])
+    #expect(model.regions.map(\.selected) == [true, true, false])
+}
+
+@Test func loanWithNoSelectedRegionNeedsNoSecondRead() {
+    let model = ModelArrange([("a", region("A"), false)])
+    let restored = repairLoan(model) { model.readable = false }
+    #expect(restored && model.writes.isEmpty)
+}
+
+@Test(arguments: ["A, muted", "A, 음소거", "A、ミュート中", "A, stummgeschaltet", "A, silenciado", "A, son désactivé", "A, muta",
+                  "A，已静音", "A，已靜音"])
+func loanKnowsTheRegionOfATrackThatWasMuted(muted: String) {
+    for (before, after) in [("A", muted), (muted, "A")] {
+        let model = ModelArrange([("a", region(before), true)])
+        let restored = repairLoan(model) { model.regions[0] = (id: "a", info: region(after), selected: false) }
+        #expect(restored)
+        #expect(model.regions.map(\.selected) == [true])
+    }
+    #expect(AXLocalePolicy.regionNameWithoutMute(", muted") == ", muted")
+}
+
+/// Regions that share a name, or carry Logic's muted words in their own name: the selected one comes back
+/// and no other is touched; where two cannot be told apart, nothing is written and the answer is no.
+@Test func loanNeverPicksAnotherRegionOfTheSameName() {
+    func mute(_ m: ModelArrange) {
+        for i in m.regions.indices {
+            m.regions[i].info.name += ", muted"
+            m.regions[i].selected = false
+        }
+    }
+    // Told apart by their bars.
+    for wanted in 0..<3 {
+        let m = ModelArrange([("a", region("Same", start: 1, end: 2), wanted == 0), ("b", region("Same", start: 3, end: 4), wanted == 1),
+                              ("c", region("Same, muted", start: 5, end: 6), wanted == 2)])
+        let restored = repairLoan(m) { mute(m) }
+        #expect(restored)
+        #expect(m.writes == [["a", "b", "c"][wanted]])
+        #expect(m.regions.map(\.selected) == (0..<3).map { $0 == wanted })
+    }
+    // On top of each other: the name was the only difference, or there was none.
+    for (first, second) in [("Same", "Same"), ("Same", "Same, muted")] {
+        let m = ModelArrange([("a", region(first), true), ("b", region(second), false)])
+        let restored = repairLoan(m) { mute(m) }
+        #expect(!restored)
+        #expect(m.writes.isEmpty)
+    }
+}
+
+@Test func loanTakesBackARegionThatTheBorrowedTrackSelected() {
+    let model = ModelArrange([("a", region("A"), false), ("b", region("B", track: 3), false)])
+    let restored = repairLoan(model) { model.regions[1].selected = true }
+    #expect(restored)
+    #expect(model.writes == ["b"])
+    #expect(model.regions.map(\.selected) == [false, false])
+}
+
+@Test(arguments: ["gone", "renamed", "replaced", "unreadable", "incomplete"])
+func loanValidatesEveryIdentityBeforeAnyToggle(change: String) {
+    let model = ModelArrange([("a", region("A"), true), ("b", region("B", track: 3), true)])
+    let restored = repairLoan(model) {
+        model.setAll(selected: false)
+        switch change {
+        case "gone": model.regions.removeLast()
+        case "renamed": model.regions[1].info = region("C", track: 3)
+        case "replaced": model.regions[1].id = "other"
+        case "incomplete": model.scopeComplete = false
+        default: model.readable = false
+        }
+    }
+    #expect(!restored && model.writes.isEmpty)
+}

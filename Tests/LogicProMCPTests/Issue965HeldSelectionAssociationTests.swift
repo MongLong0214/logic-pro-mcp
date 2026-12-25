@@ -108,7 +108,7 @@ struct Issue965HeldSelectionAssociationTests {
     @Test func heldWindowMembershipRejectsNonAXMembers() throws {
         let f = try Fixture(), gate = LogicMutationGate()
         f.useBulkReads = true
-        defer { try? FileManager.default.removeItem(at: f.bundle) }
+        defer { f.removeBundle() }
         let applicationAttributes = [kAXFrontmostAttribute, kAXWindowsAttribute,
             kAXMainWindowAttribute, kAXFocusedWindowAttribute] as [String]
         f.routingReadResult = { element, attribute in
@@ -135,7 +135,7 @@ struct Issue965HeldSelectionAssociationTests {
     func transportParentCensusRejectsNonAXMembers(parent: String, bulk: Bool) throws {
         let f = try Fixture(), gate = LogicMutationGate()
         f.useBulkReads = true
-        defer { try? FileManager.default.removeItem(at: f.bundle) }
+        defer { f.removeBundle() }
         let bar = f.builder.element(1_965_720), record = f.builder.element(1_965_722)
         let wrapper = f.builder.element(1_971_904)
         if parent == "record_branch" {
@@ -191,7 +191,7 @@ struct Issue965HeldSelectionAssociationTests {
     func aSharedTransportAncestorIsReadAfterItsSeparateChildBranch(bulk: Bool) throws {
         let f = try Fixture(), gate = LogicMutationGate()
         f.useBulkReads = bulk
-        defer { try? FileManager.default.removeItem(at: f.bundle) }
+        defer { f.removeBundle() }
         let bar = f.builder.element(1_965_720), play = f.builder.element(1_965_721)
         let record = f.builder.element(1_965_722), wrapper = f.builder.element(1_971_903)
         f.builder.setRole(wrapper, kAXGroupRole as String)
@@ -225,7 +225,7 @@ struct Issue965HeldSelectionAssociationTests {
     func aTransportDecisionReadsEachSharedAncestorOnce(deep: Bool) throws {
         let f = try Fixture(), gate = LogicMutationGate()
         f.useBulkReads = true
-        defer { try? FileManager.default.removeItem(at: f.bundle) }
+        defer { f.removeBundle() }
         let bar = f.builder.element(1_965_720)
         if deep {
             let wrapper = f.builder.element(1_971_901)
@@ -261,7 +261,7 @@ struct Issue965HeldSelectionAssociationTests {
     func aRecordReadCannotPreserveEarlierTransportCustody(fault: String, bulk: Bool) throws {
         let f = try Fixture(), gate = LogicMutationGate()
         f.useBulkReads = bulk
-        defer { try? FileManager.default.removeItem(at: f.bundle) }
+        defer { f.removeBundle() }
         let claim = try #require(gate.tryAcquire(operation: "late-native-transport"))
         defer { gate.release(claim) }
         try OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
@@ -304,7 +304,7 @@ struct Issue965HeldSelectionAssociationTests {
     func coupledEditorGuardDoesNotRediscoverItsHeldTransport(_ fault: String) async throws {
         let f = try Fixture(), gate = LogicMutationGate()
         f.useBulkReads = true
-        defer { try? FileManager.default.removeItem(at: f.bundle) }
+        defer { f.removeBundle() }
         let claim = try #require(gate.tryAcquire(operation: "coupled-editor-transport"))
         defer { gate.release(claim) }
         let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { gate.stillOwns(claim) },
@@ -425,6 +425,7 @@ struct Issue965HeldSelectionAssociationTests {
           arguments: ["unchanged", "unchanged_focus", "popup_no_focused_window", "popup_unchanged_no_focused_window", "ordinary_no_focused_window", "popup_unreadable_window", "popup_foreign_window", "foreign_document", "foreign_focus", "detached_search", "retired_strip", "changed_selection", "playing", "rail", "rail_unchanged", "rail_missing_relationship", "rail_changed_child", "rail_editor", "rail_final_child_drift", "rail_final_focus_drift", "rail_final_rail_editor", "rail_final_rail_insertion"])
     func ownedPopupFocusPreservesOnlyActualHeldCustody(_ fault: String) async throws {
         let f = try Fixture(), gate = LogicMutationGate()
+        defer { f.removeBundle() }
         if fault.hasPrefix("rail") {
             f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.rail)
             f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
@@ -543,6 +544,7 @@ struct Issue965HeldSelectionAssociationTests {
     @Test(arguments: ["unchanged", "editor", "foreign_document", "foreign_window", "retired_focus", "playing", "changed_selection", "deciding_focus_window", "deciding_focus_document", "transport_on_strip_census"])
     func passiveHelpPermissionDoesNotReacquireAssociationAuthority(condition: String) async throws {
         let f = try Fixture()
+        defer { f.removeBundle() }
         let gate = LogicMutationGate()
         _ = await LogicProServer.runWithDeadline(tool: "logic_project", command: "inspect_session",
             commandParams: ["domains": .array([.string("associations")])], mutationGate: gate) {
@@ -619,6 +621,7 @@ struct Issue965HeldSelectionAssociationTests {
                       "foreign_focus", "foreign_main", "foreign_window", "absent", "late_document"])
     func passiveHelpFinalAppTupleIsFreshAndStrict(fault: String) async throws {
         let f = try Fixture()
+        defer { f.removeBundle() }
         f.useBulkReads = fault != "legacy"
         let gate = LogicMutationGate()
         let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
@@ -644,6 +647,7 @@ struct Issue965HeldSelectionAssociationTests {
         let headers: [AXUIElement]
         let strips: [AXUIElement]
         let scroll: AXUIElement
+        private var scratch: TestScratch?
         let bundle: URL
         var selections: [Int] = []
         var focusRestorationWrites: [AXUIElement] = []
@@ -702,9 +706,29 @@ struct Issue965HeldSelectionAssociationTests {
         var zoomRoleReadsAfterSelection = 0
         var zoomRoleReadsAtFirstValue: Int?
         var zoomRoleFaultAtRead: Int?
-        var routingReplacement: AXUIElement?
+        // Association-only cases intentionally have focus but no selected child.
+        // Control writers need the actual selection: header zero owns strip one.
+        private var publishesMixerSelection = false
+        func enableControlSelection() {
+            publishesMixerSelection = true
+            builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [routingReplacement ?? strips[1]])
+        }
+
+        // Logic redraws a selected strip with a new AX handle. Only transfer an
+        // existing singleton, leaving deliberately missing or divergent reads alone.
+        private func redrawSelection(from old: AXUIElement, to new: AXUIElement) {
+            let key = kAXSelectedChildrenAttribute as String
+            guard let children = builder.attributeValue(mixer, key) as? [AXUIElement],
+                  children.count == 1, CFEqual(children[0], old) else { return }
+            builder.setAttribute(mixer, key, [new])
+        }
+        var routingReplacement: AXUIElement? {
+            didSet { redrawSelection(from: oldValue ?? strips[1], to: routingReplacement ?? strips[1]) }
+        }
         var inputReadReplacementPeer: AXUIElement?
-        var routingOtherReplacement: AXUIElement?
+        var routingOtherReplacement: AXUIElement? {
+            didSet { redrawSelection(from: oldValue ?? strips[0], to: routingOtherReplacement ?? strips[0]) }
+        }
         var routingDelayedReceiverRedrawArmed = false
         var routingDelayedReceiverRenewalTriggered = false
         var routingDelayedReceiverCensusReads = 0
@@ -1001,8 +1025,9 @@ struct Issue965HeldSelectionAssociationTests {
         func nameFieldID(_ index: Int) -> Int { index < 4 ? 1_965_710 + index : 1_992_000 + index }
 
         init(withViewport: Bool = false, fourTracks: Bool = false, trackCount: Int? = nil) throws {
-            bundle = FileManager.default.temporaryDirectory.appendingPathComponent("965-selection-\(UUID().uuidString).logicx")
-            try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: false)
+            let folder = try TestScratch.directory("965-selection-", suffix: ".logicx")
+            scratch = folder
+            bundle = folder.url
             app = builder.element(1_965_700)
             window = builder.element(1_965_701)
             rail = builder.element(1_965_702)
@@ -1069,7 +1094,13 @@ struct Issue965HeldSelectionAssociationTests {
             builder.setChildren(window, [rail, mixer, bar] + (withViewport ? [scroll] : []))
         }
 
-        deinit { try? FileManager.default.removeItem(at: bundle) }
+        // Test callbacks can retain the fixture after the test has finished.
+        func removeBundle() {
+            scratch?.remove()
+            scratch = nil
+        }
+
+        deinit { removeBundle() }
 
         func configureDelayedReceiverMixerGeometry() {
             let owner = builder.element(1_973_090)
@@ -1438,20 +1469,21 @@ struct Issue965HeldSelectionAssociationTests {
                                 : index >= 4 ? recreatedStrips[index] ?? strips[index]
                                 : strips[index == 2 ? (thirdSharesOriginalStrip ? 1 : sharedThirdStrip ? 0 : 3) : 2]
                     builder.setAttribute(app, kAXFocusedUIElementAttribute as String, selectedStrip)
-                    if selectionKeepsPassiveRailFocus {
+                    if publishesMixerSelection || selectionKeepsPassiveRailFocus ||
+                        selectionKeepsPassiveMixerFocus || selectionKeepsPassiveWindowFocus {
                         builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [selectedStrip])
+                    }
+                    if selectionKeepsPassiveRailFocus {
                         if let previousFocus, CFEqual(previousFocus as AnyObject, rail) {
                             builder.setAttribute(app, kAXFocusedUIElementAttribute as String, rail)
                         }
                     }
                     if selectionKeepsPassiveMixerFocus {
-                        builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [selectedStrip])
                         if let previousFocus, CFEqual(previousFocus as AnyObject, mixer) {
                             builder.setAttribute(app, kAXFocusedUIElementAttribute as String, mixer)
                         }
                     }
                     if selectionKeepsPassiveWindowFocus {
-                        builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [selectedStrip])
                         if let previousFocus, CFEqual(previousFocus as AnyObject, window) {
                             builder.setAttribute(app, kAXFocusedUIElementAttribute as String, window)
                         }
@@ -1720,6 +1752,7 @@ struct Issue965HeldSelectionAssociationTests {
     /// not manufacture the association missing from a bare Mixer resource.
     func modeMetadataCapture() async throws -> (cache: StateCache, registry: TargetRegistry, reference: String) {
         let f = try Fixture(), cache = StateCache(), registry = TargetRegistry()
+        defer { f.removeBundle() }
         let body = try await inspect(f, cache: cache, registry: registry,
             domains: ["tracks", "strips", "associations"], scope: "selection")
         let id = try #require(body["snapshot_id"] as? String)
@@ -1841,6 +1874,7 @@ struct Issue965HeldSelectionAssociationTests {
     func originalHeaderRenewalRestoresItsObservedMixerViewport(profile: String) async throws {
         final class Probe: @unchecked Sendable { var leaves = 0; var writes = 0; var injected = false }
         let f = try Fixture(), b = f.builder, gate = LogicMutationGate(), probe = Probe()
+        defer { f.removeBundle() }
         let owner = b.element(1_291_900), controls = b.element(1_291_901), toolbar = b.element(1_291_902)
         let view = b.element(1_291_903), root = b.element(1_291_904), scroll = b.element(1_291_905)
         let submenu = b.element(1_291_906), output = b.element(1_291_907), audio = b.element(1_291_908)
@@ -2039,7 +2073,7 @@ struct Issue965HeldSelectionAssociationTests {
              stopFault: Int? = nil, publicationReferenceFault: Int? = nil,
              publicationStopFault: Int? = nil) async throws -> MixerViewportRecoveryProbe {
         let f = try Fixture(), gate = LogicMutationGate(), probe = MixerViewportRecoveryProbe()
-        defer { try? FileManager.default.removeItem(at: f.bundle) }
+        defer { f.removeBundle() }
         for (index, strip) in f.strips.enumerated() {
             f.builder.setFrame(strip, x: CGFloat(index) * 100, y: 100, width: 100, height: 300)
         }
@@ -2434,6 +2468,7 @@ struct Issue965HeldSelectionAssociationTests {
     @Test("Existing Bus output discovery preserves its verified inverse without selecting unrelated headers")
     func canonicalBusOutputDiscoveryVisitsOnlyNeededReceivers() async throws {
         let f = try Fixture(fourTracks: true)
+        defer { f.removeBundle() }
         try await assertCanonicalPhysicalOutput(mode: "bus_departure_execute_arrival_physical_cancel", fixture: f)
         #expect(f.routingDestinationPresses == 2, "Reach both the actual forward and verified owned inverse")
         #expect(f.inputMenuPresses > 0, "Receiver menus remain independently checked")
@@ -2446,6 +2481,7 @@ struct Issue965HeldSelectionAssociationTests {
     @Test("A retired Bus-output source resolves captured receivers before unrelated headers")
     func canonicalBusOutputRetiredSourceVisitsOnlyNeededReceivers() async throws {
         let f = try Fixture(fourTracks: true)
+        defer { f.removeBundle() }
         try await assertCanonicalPhysicalOutput(
             mode: "bus_departure_execute_arrival_popup_source_retired",
             fixture: f
@@ -2460,6 +2496,7 @@ struct Issue965HeldSelectionAssociationTests {
     @Test("A delayed receiver-popup census redraw reacquires its exact checked Bus owner")
     func canonicalBusOutputReacquiresDelayedReceiverCensus() async throws {
         let f = try Fixture()
+        defer { f.removeBundle() }
         try await assertCanonicalPhysicalOutput(
             mode: "bus_departure_execute_arrival_popup_both_delayed_census",
             fixture: f
@@ -2480,6 +2517,7 @@ struct Issue965HeldSelectionAssociationTests {
           arguments: ["ack_only", "foreign_focus"])
     func canonicalBusOutputRefusesUnrestoredDelayedReceiverFocus(fault: String) async throws {
         let f = try Fixture()
+        defer { f.removeBundle() }
         try await assertCanonicalPhysicalOutput(
             mode: "bus_departure_execute_arrival_popup_both_delayed_census_\(fault)",
             fixture: f
@@ -2495,6 +2533,7 @@ struct Issue965HeldSelectionAssociationTests {
           arguments: ["document", "focused_window", "selected_header", "deciding_document", "geometry_document"])
     func canonicalBusOutputRefusesDelayedReceiverScopeLossAtFocusActionBoundary(fault: String) async throws {
         let f = try Fixture()
+        defer { f.removeBundle() }
         try await assertCanonicalPhysicalOutput(
             mode: "bus_departure_execute_arrival_popup_both_delayed_census_action_\(fault)",
             fixture: f
@@ -2514,6 +2553,7 @@ struct Issue965HeldSelectionAssociationTests {
                       "vertical_control", "vertical_value", "vertical_frame", "layout"])
     func canonicalBusOutputRequiresExactDelayedReceiverMixerGeometry(fault: String) async throws {
         let f = try Fixture()
+        defer { f.removeBundle() }
         try await assertCanonicalPhysicalOutput(
             mode: "bus_departure_execute_arrival_popup_both_delayed_census_geometry_\(fault)",
             fixture: f
@@ -2533,6 +2573,7 @@ struct Issue965HeldSelectionAssociationTests {
           arguments: ["receiver_only", "transient_current_index", "selected_header"])
     func canonicalBusOutputRefusesUnqualifiedDelayedReceiverRecovery(fault: String) async throws {
         let f = try Fixture()
+        defer { f.removeBundle() }
         try await assertCanonicalPhysicalOutput(
             mode: "bus_departure_execute_arrival_popup_both_delayed_census_recovery_\(fault)",
             fixture: f
@@ -2589,6 +2630,7 @@ struct Issue965HeldSelectionAssociationTests {
     @Test("Canonical output cancellation retains independent Saga reads without duplicate adapter popup reads")
     func canonicalOutputCancellationDoesNotRepeatTheSagasIndependentReadback() async throws {
         let f = try Fixture()
+        defer { f.removeBundle() }
         f.measureForwardOutputSampleTime = true
         try await assertCanonicalPhysicalOutput(mode: "bus_departure_execute_cancel", fixture: f)
         #expect(f.routingDestinationPresses == 2)
@@ -2605,6 +2647,7 @@ struct Issue965HeldSelectionAssociationTests {
     @Test("Inverse scalar caption readback cannot replace its checked compensation receipt")
     func canonicalOutputCancellationRejectsPostInverseCheckmarkChange() async throws {
         let f = try Fixture()
+        defer { f.removeBundle() }
         try await assertCanonicalPhysicalOutput(
             mode: "bus_departure_execute_cancel_inverse_checkmark_change",
             fixture: f
@@ -2618,6 +2661,7 @@ struct Issue965HeldSelectionAssociationTests {
     @Test("Canonical output cancellation revalidates the exact Bus receipt after its source is renewed")
     func canonicalOutputCancellationRevalidatesRenewedBusPrerequisiteReceipt() async throws {
         let f = try Fixture()
+        defer { f.removeBundle() }
         try await assertCanonicalPhysicalOutput(mode: "bus_departure_execute_cancel_popup_source_retired", fixture: f)
         #expect(f.routingReplacement != nil, "Reach the actual post-popup source renewal")
         #expect(f.routingDestinationPresses == 2)
@@ -2654,6 +2698,7 @@ struct Issue965HeldSelectionAssociationTests {
     func canonicalOutputChildTracesReflectActualResults(mode: String) async throws {
         try await FeatureFlags.withAdr005OperationTraceForTests(true) {
             let f = try Fixture(), context = OperationTraceContext(), store = OperationTraceStore()
+            defer { f.removeBundle() }
             try await OperationTraceStore.$shared.withValue(store) {
                 try await OperationTraceContext.$current.withValue(context) {
                     try await assertCanonicalPhysicalOutput(mode: mode, fixture: f)
@@ -2688,6 +2733,7 @@ struct Issue965HeldSelectionAssociationTests {
     @Test("Protected footprint rows retain full Help guards without repeating whole custody discovery for non-Help metadata")
     func coupledFootprintDoesNotRepeatWholeOwnershipAtEveryMetadataRow() async throws {
         let f = try Fixture()
+        defer { f.removeBundle() }
         f.measuringFootprintReads = true
         try await assertCanonicalPhysicalOutput(mode: "coupled_menu_overlay", fixture: f)
         let footprints = f.footprintReads.filter {

@@ -290,6 +290,34 @@ struct Issue1917SaveAsPanelCleanupTests {
         #expect(seconds < 3 + 3 + 0.3)
     }
 
+    @Test func expiredRequestStillClosesItsMenuAndSavePanel() async {
+        let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")
+        fake.cancelCloses = true
+        fake.setPanelOpen(true)
+        fake.setSheet(true)
+        let b = fake.b
+        nonisolated(unsafe) let item = b.element(80), menu = b.element(81)
+        b.setAttribute(item, kAXSelectedAttribute, true)
+        b.setChildren(item, [menu])
+        b.setAttribute(menu, kAXRoleAttribute, kAXMenuRole)
+        let runtime = b.makeLogicRuntime(appElement: fake.app, setAttributeHandler: nil, performActionHandler: { node, action in
+            guard CFEqual(node, menu), action == kAXCancelAction as String else { return false }
+            b.setAttribute(item, kAXSelectedAttribute, false)
+            b.setChildren(item, [])
+            return true
+        })
+        await OperationTraceContext.$current.withValue(OperationTraceContext(deadline: .now)) {
+            #expect(!AXHelpers.walkStopped)
+            let closed = await AccessibilityChannel.closeMenu(of: item, runtime: runtime)
+            #expect(closed && AXHelpers.getChildren(item, runtime: runtime.ax).isEmpty)
+            let dismissal = await AccessibilityChannel.closeSavePanels(runtime: fake.runtime(),
+                clock: .init(phase: "cleanup", budget: .seconds(4)))
+            #expect(dismissal.confirmedGone && !fake.panelOpen)
+            #expect(!AXHelpers.walkStopped)
+            #expect(AXHelpers.requestDeadlineReached)
+        }
+    }
+
     @Test("the panel's own Cancel closes it without focus")
     func cancelAloneClosesThePanel() async throws {
         let fake = FakeLogic(savedPath: "/tmp/lpm-1917/out.logicx")

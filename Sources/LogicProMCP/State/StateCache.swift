@@ -549,6 +549,8 @@ actor StateCache {
     func setSessionProject(_ path: String?) { sessionProject = path }
 
     func clearProjectState() {
+        lastRail = nil
+        railIdentityUncertain = false
         project = ProjectInfo()
         advanceProjectEpoch()
         clearProjectDependentState()
@@ -728,6 +730,42 @@ actor StateCache {
         let before = sectionRevisions[.tracks, default: 0]
         updateTracks(newTracks)
         return sectionRevisions[.tracks, default: 0] != before
+    }
+
+    private var lastRail: AccessibilityChannel.RailDocument?
+    private(set) var railIdentityUncertain = false
+
+    var hasObservedRail: Bool { lastRail != nil }
+    var hasUnsavedRail: Bool { lastRail != nil && lastRail?.path == nil }
+
+    /// Never let unowned rows replace a previously identified project.
+
+    func deferUnidentifiedRail(ifCurrent version: SectionVersion, ambiguous: Bool) -> Bool {
+        guard ambiguous || lastRail != nil || currentProjectIdentity() != nil else { return false }
+        if currentVersion(for: .tracks) == version { railIdentityUncertain = ambiguous }
+        return true
+    }
+
+    /// Validate both versions before changing either. A replacement window
+    /// at the same path also invalidates the previous mix and region inventory.
+    func applyRail(_ rows: [TrackState], document: AccessibilityChannel.RailDocument,
+                   tracksVersion: SectionVersion, projectVersion: SectionVersion) -> (project: Bool, tracks: Bool) {
+        guard accepts(tracksVersion, for: .tracks), accepts(projectVersion, for: .project) else {
+            return (false, false)
+        }
+        // An absent attribute in the very same saved window is not proof of a close.
+        if document.path == nil, project.filePath != nil, lastRail?.sameWindow(as: document) != false {
+            railIdentityUncertain = false
+            return (false, false)
+        }
+        if project.filePath == document.path, lastRail?.sameWindow(as: document) == false {
+            advanceProjectEpoch()
+            clearProjectDependentState()
+        }
+        railIdentityUncertain = false
+        lastRail = document
+        updateProject(ProjectInfo(name: document.name, filePath: document.path, lastUpdated: Date()))
+        return (true, applyTrackObservation(rows, ifCurrent: currentVersion(for: .tracks)))
     }
 
     /// #1565 (review of #1672): a readable track observation from a poll cycle, committed in ONE

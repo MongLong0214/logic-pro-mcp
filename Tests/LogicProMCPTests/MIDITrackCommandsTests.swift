@@ -19,6 +19,23 @@ private actor MIDIExportCallRecorder {
 // trace suite rather than racing tests that clear or count that store.
 extension OperationTraceTests {
 @Suite struct MIDITrackCommandsTests {
+@Test func midiVerifiedArtifactDoesNotCertifyAnOpenPanel() async throws {
+    let result = await MIDIDispatcher.handle(command: "read_track_notes",
+        params: ["project_ref": .string(midiCommandProject), "target_ref": .string(midiCommandTrack)],
+        router: ChannelRouter(), cache: StateCache(), trackFileExport: { _, _, _, _ in
+            await MainActor.run { MIDIExportContext.ui?.panel = "still_open" }
+            return .init(document: try SMFReader.parseDocument(midiCommandSMF))
+        })
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    #expect(body["state"] as? String == "A")
+    let effects = try #require(body["ui_effects"] as? [String: Any])
+    #expect(effects["export_panel"] as? String == "still_open")
+    do {
+        let held = effects["restoration"] as? Bool == false
+        #expect(held)
+    }
+}
+
 @Test(arguments: ["export_track_midi", "read_track_notes"])
 func midiTrackCommandsWireExactReferencesAndReturnFileTimelineFacts(command: String) async throws {
     let recorder = MIDIExportCallRecorder()
@@ -27,12 +44,17 @@ func midiTrackCommandsWireExactReferencesAndReturnFileTimelineFacts(command: Str
     let result = await MIDIDispatcher.handle(command: command, params: params, router: ChannelRouter(), cache: StateCache(),
         trackFileExport: { project, track, path, allowRename in
             await recorder.record(project, track, path, allowRename)
+            await MainActor.run { MIDIExportContext.ui?.panel = "closed" }
             return .init(document: try SMFReader.parseDocument(midiCommandSMF))
         })
     let failed = try #require(result.isError)
     #expect(!failed)
     let body = try #require(sharedJSONObject(sharedToolText(result)))
     #expect(body["state"] as? String == "A")
+    do {
+        let held = (body["ui_effects"] as? [String: Any])?["restoration"] as? Bool == true
+        #expect(held)
+    }
     #expect(body["timing_origin"] as? String == "smf_tick_zero")
     #expect(body["project_timeline_mapping"] as? String == "unproven")
     #expect(body["import_comparison"] as? String == "not_performed")
@@ -92,6 +114,35 @@ func midiTrackCommandsRejectMalformedRequestsBeforeTheProvider(fault: String) as
     #expect(await recorder.calls.isEmpty)
 }
 
+@Test func unboundRegionExplainsTheUniqueEventListPath() async throws {
+    let result = await MIDIDispatcher.handle(command: "read_selected_region_events", params: [:],
+        router: ChannelRouter(), cache: StateCache(), selectedRegionEventRead: {
+            throw SelectedRegionEventListReader.Refusal.regionBindingUnavailable
+        })
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    let step = try #require(body["next_step"] as? String)
+    #expect(step.contains("unique name") && step.contains("Event tab"))
+    do {
+        let held = result.isError == true
+        #expect(held)
+    }
+}
+
+@Test func incompleteSelectedRegionScopePreservesTheSpecificGap() async throws {
+    let result = await MIDIDispatcher.handle(command: "read_selected_region_events", params: [:],
+        router: ChannelRouter(), cache: StateCache(), selectedRegionEventRead: {
+            throw SelectedRegionEventListReader.Refusal.selectionGap(.closedStack)
+        })
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    let step = try #require(body["next_step"] as? String)
+    #expect(step == SavedTrackRail.Gap.closedStack.rawValue)
+    #expect(body["reason"] as? String == "selection_scope_incomplete")
+    do {
+        let held = result.isError == true
+        #expect(held)
+    }
+}
+
 @Test func midiTrackCommandsPreserveProviderRefusalWithoutPublishingSuccess() async throws {
     let result = await MIDIDispatcher.handle(command: "read_track_notes",
         params: ["project_ref": .string(midiCommandProject), "target_ref": .string(midiCommandTrack)],
@@ -102,6 +153,8 @@ func midiTrackCommandsRejectMalformedRequestsBeforeTheProvider(fault: String) as
     #expect(failed)
     let body = try #require(sharedJSONObject(sharedToolText(result)))
     #expect(body["error"] as? String == "incomplete_track_population")
+    let step = try #require(body["next_step"] as? String)
+    #expect(!step.contains("zoom") && !step.contains("timeline"))
     #expect(body["state"] as? String == "C")
     let verified = try #require(body["verified"] as? Bool)
     #expect(!verified)
@@ -112,6 +165,39 @@ func midiTrackCommandsRejectMalformedRequestsBeforeTheProvider(fault: String) as
     #expect(body["path"] == nil)
     for request in ["inspect", "retry", "manual", "destination"] {
         #expect(!hint.localizedCaseInsensitiveContains(request))
+    }
+}
+
+@Test func midiTrackDirtyProjectOnlyRequestsSave() async throws {
+    let result = await MIDIDispatcher.handle(command: "read_track_notes",
+        params: ["project_ref": .string(midiCommandProject), "target_ref": .string(midiCommandTrack)],
+        router: ChannelRouter(), cache: StateCache(), trackFileExport: { _, _, _, _ in
+            throw SavedTrackRail.Gap.save
+        })
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    #expect(body["error"] as? String == "incomplete_track_population")
+    #expect(body["next_step"] as? String == "Save the project.")
+}
+
+@Test(arguments: [true, false])
+func midiArtifactFailurePreservesObservedPanelCleanup(closed: Bool) async throws {
+    let result = await MIDIDispatcher.handle(command: "read_track_notes",
+        params: ["project_ref": .string(midiCommandProject), "target_ref": .string(midiCommandTrack)],
+        router: ChannelRouter(), cache: StateCache(), trackFileExport: { _, _, _, _ in
+            if closed { await MainActor.run { MIDIExportContext.ui?.panel = "closed" } }
+            throw MIDITrackFileExport.Failure.unreadableArtifact
+        })
+    let body = try #require(sharedJSONObject(sharedToolText(result)))
+    #expect(body["error"] as? String == "unreadable_midi_artifact")
+    let effects = try #require(body["ui_effects"] as? [String: Any])
+    if closed {
+        #expect(effects["export_panel"] as? String == "closed")
+        do {
+            let held = effects["restoration"] as? Bool == true
+            #expect(held)
+        }
+    } else {
+        #expect(effects["restoration"] as? String == "unconfirmed")
     }
 }
 
@@ -142,6 +228,10 @@ func midiTrackCommandsRejectMalformedRequestsBeforeTheProvider(fault: String) as
     #expect(failed)
     let body = try #require(sharedJSONObject(sharedToolText(result)))
     #expect(body["error"] as? String == "ambiguous_target")
+    do {
+        let held = (body["next_step"] as? String)?.contains("unique") == true
+        #expect(held)
+    }
     #expect(body["colliding_track_indices"] as? [Int] == [4, 5])
     let available = try #require(body["temporary_rename_available"] as? Bool)
     #expect(available)

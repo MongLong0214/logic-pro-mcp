@@ -64,7 +64,8 @@ struct Issue291AssignedSendMenuTests {
         }
         for e in [echo,leaf,panner] { f.b.setAttribute(e,"AXMenuItemMarkChar","✓") }
         f.b.setRole(menu,kAXMenuRole as String); f.b.setChildren(menu,[leaf]); f.b.setChildren(parent,[menu])
-        f.b.setChildren(f.root,[echo,panner,parent])
+        f.b.setChildren(f.root, [echo, panner, parent, f.b.routingMenuLeaf(291_995, "No Send"),
+            f.b.routingMenuLeaf(291_996, "Post Fader"), f.b.routingMenuLeaf(291_997, "Pre Fader")])
         return Prepared(f:f,anchor:anchor,group:group,bypass:bypass,knob:knob,checkedEcho:echo,checkedLeaf:leaf)
     }
     private func read(_ p: Prepared, ordinal: Int = 1, document: String? = nil) async -> ChannelResult {
@@ -124,7 +125,9 @@ struct Issue291AssignedSendMenuTests {
             b.setRole(outputs,kAXMenuRole as String); b.setRole(stereoMenu,kAXMenuRole as String)
             b.setChildren(stereoMenu,[stereo,pair]); b.setChildren(stereoParent,[stereoMenu])
             b.setChildren(outputs,[stereoParent]); b.setChildren(output,[outputs])
-            b.setChildren(p.f.root,[p.checkedEcho,mode,output])
+            let rows = [p.checkedEcho, mode, output, b.routingMenuLeaf(291_995, "No Send"),
+                        b.routingMenuLeaf(291_996, "Post Fader"), b.routingMenuLeaf(291_997, "Pre Fader")]
+            b.setChildren(p.f.root, rows)
             if withBus {
                 let busParent = b.element(291_981), busMenu = b.element(291_982)
                 b.setRole(busParent, kAXMenuItemRole as String); b.setAttribute(busParent, kAXTitleAttribute as String, "Bus")
@@ -133,7 +136,7 @@ struct Issue291AssignedSendMenuTests {
                 b.setAttribute(bus, kAXEnabledAttribute as String, true); b.setChildren(bus, [])
                 b.setActionNames(bus, [kAXPressAction as String])
                 b.setChildren(busMenu, [bus]); b.setChildren(busParent, [busMenu])
-                b.setChildren(p.f.root, [p.checkedEcho, mode, output, busParent])
+                b.setChildren(p.f.root, rows + [busParent])
                 let input = b.element(291_983)
                 b.setButton(input, description: "Bus 1", help: "Input slot. Choose the channel strip input source.",
                     x: 80, y: 120, width: 60, height: 20)

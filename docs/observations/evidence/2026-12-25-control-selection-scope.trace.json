@@ -1,0 +1,23 @@
+{
+  "record": "2026-12-25-control-selection-scope",
+  "fixture": "<fixture>",
+  "directory": "<tmp>",
+  "redaction": "Original track names use stable fixture aliases. Numeric sort prefixes and Mackie cells are preserved where present.",
+  "indices": "zero-based",
+  "samples": [
+    {"source":"multi-run.log:3","case":"undo4-in-controls","op":"mixer.set_volume","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0,1,2,3]]],"changes":{"0":["0.0 dB","-6.0 dB"]}},
+    {"source":"multi-run.log:5","case":"undo4-in-controls","op":"mixer.set_volume@strip","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0,1,2,3]]],"changes":{"0":["-6.0 dB","-12.0 dB"],"1":["-3.0 dB","-9.0 dB"],"2":["-5.0 dB","-11.0 dB"],"3":["-7.0 dB","-13.0 dB"]}},
+    {"source":"multi-run.log:6","case":"undo4-in-controls","op":"mixer.set_pan@strip","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0,1,2,3]]],"changes":{"0":["22","-29"],"1":["3","-48"],"2":["6","-45"],"3":["9","-42"]}},
+    {"source":"multi-run.log:8","case":"undo4-in-controls","op":"tracks.set_automation","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0,1,2,3]]],"changes":{"0":["read","touch"],"1":["read","touch"],"2":["read","touch"],"3":["read","touch"]}},
+    {"source":"multi-run.log:15","case":"undo4-out-controls","op":"mixer.set_volume@strip","target":0,"selection":[[[1],[1,2,3,4]],[[1],[1,2,3,4]]],"changes":{"0":["-6.0 dB","-12.0 dB"]}},
+    {"source":"multi-run.log:23","case":"cmd4-in-controls","op":"mixer.set_volume","target":0,"selection":[[[0,1,2,3],[0,1,2,3]],[[0,1,2,3],[0,1,2,3]]],"changes":{"0":["0.0 dB","-6.0 dB"],"1":["-3.0 dB","-9.0 dB"],"2":["-5.0 dB","-11.0 dB"],"3":["-7.0 dB","-13.0 dB"]}},
+    {"source":"multi11.log:107","case":"undo4-in-rename","op":"tracks.rename","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0,1,2,3]]],"changes":{"0":["<fixture>-0","<fixture>-renamed"],"1":["<fixture>-1","<fixture>-renamed"],"2":["<fixture>-2","<fixture>-renamed"],"3":["<fixture>-3","<fixture>-renamed"]}},
+    {"source":"multi12.log:5","case":"undo4-in-controls","op":"mixer.set_volume@strip","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0]]],"changes":{"0":["-6.0 dB","-12.0 dB"]}},
+    {"source":"multi12.log:6","case":"undo4-in-controls","op":"mixer.set_pan@strip","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0]]],"changes":{"0":["22","-29"]}},
+    {"source":"multi12.log:8","case":"undo4-in-controls","op":"tracks.set_automation","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0]]],"changes":{"0":["read","touch"]}},
+    {"source":"multi12.log:7","case":"undo4-in-controls","op":"mouse","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0,1,2,3]]],"changes":{"0":["-12.0 dB","-6.4 dB"],"1":["-3.0 dB","2.6 dB"],"2":["-5.0 dB","0.6 dB"],"3":["-7.0 dB","-1.4 dB"]}},
+    {"source":"multi12.log:23","case":"cmd4-in-controls","op":"mixer.set_volume","target":0,"selection":[[[0,1,2,3],[0,1,2,3]],[[0,1,2,3],[0,1,2,3]]],"changes":{"0":["0.0 dB","-6.0 dB"]}},
+    {"source":"multi12.log:107","case":"undo4-in-rename","op":"tracks.rename","target":0,"selection":[[[0],[0,1,2,3]],[[0],[0]]],"changes":{"0":["<fixture>-0","<fixture>-renamed"]}},
+    {"source":"multi12.log:109","case":"cmd4-in-rename","op":"tracks.rename","target":0,"selection":[[[0,1,2,3],[0,1,2,3]],[[0],[0]]],"changes":{"0":["<fixture>-0","<fixture>-renamed"]}}
+  ]
+}

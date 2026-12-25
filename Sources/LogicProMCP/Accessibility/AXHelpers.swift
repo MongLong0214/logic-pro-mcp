@@ -314,6 +314,38 @@ enum AXHelpers {
         }
     }
 
+    /// Logic puts floating help tags in AXWindows. Only a positive role
+    /// read removes a member. Keep malformed payloads intact for callers
+    /// that distinguish them from an absent or empty window list.
+    private static func productAttribute(_ value: AnyObject, _ attribute: String, runtime: Runtime,
+                                         permittingRead: () -> Bool = { true }) -> AnyObject {
+        guard attribute == kAXWindowsAttribute as String,
+              case .elements(let windows) = decodeElementArray(value) else { return value }
+        let kept = productWindows(windows, runtime: runtime, permittingRead: permittingRead)
+        return kept.count == windows.count ? value : kept as NSArray
+    }
+
+    static func windowRoleReadsAsHelpTag(_ window: AXUIElement, runtime: Runtime) -> Bool {
+        let role: Result<String?, AXStatusError> = getAttributeResult(window, kAXRoleAttribute as String, runtime: runtime)
+        guard case .success(let value) = role else { return false }
+        return value == kAXHelpTagRole as String
+    }
+
+    private static func productWindows(_ windows: [AXUIElement], runtime: Runtime,
+                                       permittingRead: () -> Bool = { true }) -> [AXUIElement] {
+        windows.filter { !permittingRead() || !windowRoleReadsAsHelpTag($0, runtime: runtime) }
+    }
+
+    /// Qualification pairs the raw AX entries with window-server frames.
+    static func rawWindowsForQualification(_ app: AXUIElement, runtime: Runtime) -> Result<[AXUIElement]?, AXStatusError> {
+        let raw = runtime.attributeValueResult?(app, kAXWindowsAttribute as String)
+            ?? .success(runtime.attributeValue(app, kAXWindowsAttribute as String))
+        return raw.map { value in
+            guard case .elements(let windows) = decodeElementArray(value) else { return nil }
+            return windows
+        }
+    }
+
     /// Get a typed attribute value from an AX element.
     /// Returns nil on any error (element gone, attribute missing, type mismatch).
     static func getAttribute<T>(_ element: AXUIElement, _ attribute: String, runtime: Runtime = .production) -> T? {
@@ -325,7 +357,8 @@ enum AXHelpers {
            !guardian.permits(delegatingToGuardedRead: runtime.helpReadsAreGuarded) {
             return nil
         }
-        return runtime.attributeValue(element, attribute) as? T
+        guard let value = runtime.attributeValue(element, attribute) else { return nil }
+        return productAttribute(value, attribute, runtime: runtime) as? T
     }
 
     /// Get a typed attribute value without collapsing an AX read failure into `nil`.
@@ -356,10 +389,10 @@ enum AXHelpers {
             // blocking sheet on a window that has none.
             return read(element, attribute).map { value in
                 guard let value else { return nil }
-                return value as? T
+                return productAttribute(value, attribute, runtime: runtime) as? T
             }
         }
-        return .success(runtime.attributeValue(element, attribute).flatMap { $0 as? T })
+        return .success(runtime.attributeValue(element, attribute).flatMap { productAttribute($0, attribute, runtime: runtime) as? T })
     }
 
     /// Preserve each requested position and its native status. AXHelp is intentionally
@@ -403,7 +436,7 @@ enum AXHelpers {
                         return .failure(AXStatusError(raw: error.rawValue))
                     }
                 }
-                return .success(value)
+                return .success(productAttribute(value, attribute, runtime: runtime, permittingRead: permittingRead))
             }
         }
     }
@@ -431,24 +464,25 @@ enum AXHelpers {
         _ attribute: String,
         runtime: Runtime = .production
     ) -> Result<AXUIElementArrayRead, AXStatusError> {
-        let raw: Result<AnyObject?, AXStatusError>
-        if let read = runtime.attributeValueResult {
-            raw = read(element, attribute)
-        } else {
-            raw = .success(runtime.attributeValue(element, attribute))
-        }
+        let raw = runtime.attributeValueResult?(element, attribute) ?? .success(runtime.attributeValue(element, attribute))
         return raw.map { value in
-            guard let value else { return .absent }
-            guard CFGetTypeID(value) == CFArrayGetTypeID() else { return .malformed }
-            // A member that is not an AXUIElement is a malformed payload, not an
-            // element to decode (decodeChildrenArray bit-casts blindly).
-            let array = unsafeDowncast(value, to: CFArray.self)
-            for index in 0..<CFArrayGetCount(array) {
-                let item = unsafeBitCast(CFArrayGetValueAtIndex(array, index), to: CFTypeRef.self)
-                guard CFGetTypeID(item) == AXUIElementGetTypeID() else { return .malformed }
-            }
-            return .elements(decodeChildrenArray(value))
+            let decoded = decodeElementArray(value)
+            guard attribute == kAXWindowsAttribute as String, case .elements(let windows) = decoded else { return decoded }
+            return .elements(productWindows(windows, runtime: runtime))
         }
+    }
+
+    private static func decodeElementArray(_ value: AnyObject?) -> AXUIElementArrayRead {
+        guard let value else { return .absent }
+        guard CFGetTypeID(value) == CFArrayGetTypeID() else { return .malformed }
+        // A member that is not an AXUIElement is a malformed payload, not an
+        // element to decode (decodeChildrenArray bit-casts blindly).
+        let array = unsafeDowncast(value, to: CFArray.self)
+        for index in 0..<CFArrayGetCount(array) {
+            let item = unsafeBitCast(CFArrayGetValueAtIndex(array, index), to: CFTypeRef.self)
+            guard CFGetTypeID(item) == AXUIElementGetTypeID() else { return .malformed }
+        }
+        return .elements(decodeChildrenArray(value))
     }
 
     /// Set an attribute value on an AX element.
@@ -722,6 +756,24 @@ enum AXHelpers {
         getAttribute(element, kAXIdentifierAttribute, runtime: runtime)
     }
 
+    // Only pure searches opt in. A caller that owns UI must be able to find it again.
+    @TaskLocal static var searchEndsWithRequest = false
+
+    static func deadlineSearch<T>(_ read: () throws -> T) rethrows -> T {
+        try $searchEndsWithRequest.withValue(true, operation: read)
+    }
+
+    static var requestDeadlineReached: Bool {
+        OperationTraceContext.current?.deadline.map { ContinuousClock.now >= $0 } ?? false
+    }
+
+    static var walkStopped: Bool { searchEndsWithRequest && requestDeadlineReached }
+
+    // Cancellation belongs to the caller's pre-write decision, never to tree traversal.
+    static var controlLookupStopped: Bool {
+        requestDeadlineReached || Task.isCancelled || OperationTraceContext.current?.cancellationRequested() == true
+    }
+
     /// Find a child element matching optional criteria.
     /// Searches direct children only (not recursive) for performance.
     static func findChild(
@@ -731,12 +783,20 @@ enum AXHelpers {
         identifier: String? = nil,
         runtime: Runtime = .production
     ) -> AXUIElement? {
+        guard !walkStopped else { return nil }
         let children = getChildren(element, runtime: runtime)
         for child in children {
+            guard !walkStopped else { return nil }
             if let role, getRole(child, runtime: runtime) != role { continue }
-            if let title, getTitle(child, runtime: runtime) != title { continue }
-            if let identifier, getIdentifier(child, runtime: runtime) != identifier { continue }
-            return child
+            if let title {
+                guard !walkStopped else { return nil }
+                if getTitle(child, runtime: runtime) != title { continue }
+            }
+            if let identifier {
+                guard !walkStopped else { return nil }
+                if getIdentifier(child, runtime: runtime) != identifier { continue }
+            }
+            return walkStopped ? nil : child
         }
         return nil
     }
@@ -754,10 +814,11 @@ enum AXHelpers {
         observingRole: (AXUIElement, String?) -> Void = { _, _ in },
         observingChildren: (AXUIElement, [AXUIElement]) -> Void = { _, _ in }
     ) -> AXUIElement? {
-        guard maxDepth > 0 else { return nil }
+        guard maxDepth > 0, !walkStopped else { return nil }
         let children = getChildren(element, runtime: runtime)
         observingChildren(element, children)
         for child in children {
+            guard !walkStopped else { return nil }
             let roleMatch: Bool
             var observedRole: String?
             if let role {
@@ -769,9 +830,9 @@ enum AXHelpers {
                 roleMatch = true
             }
             if roleMatch,
-               title == nil || getTitle(child, runtime: runtime) == title,
-               identifier == nil || getIdentifier(child, runtime: runtime) == identifier {
-                return child
+               title == nil || (!walkStopped && getTitle(child, runtime: runtime) == title),
+               identifier == nil || (!walkStopped && getIdentifier(child, runtime: runtime) == identifier) {
+                return walkStopped ? nil : child
             }
             if outsideContentTables, let observedRole, contentTableRoles.contains(observedRole) { continue }
             if let found = findDescendant(
@@ -948,6 +1009,7 @@ enum AXHelpers {
         var hits: [AXUIElement] = []
         collectMatching(of: element, role: role, title: title, identifier: identifier,
                         maxDepth: maxDepth, runtime: runtime, into: &hits)
+        if walkStopped { hits.removeAll() }
         return Census(element: hits.count == 1 ? hits[0] : nil, candidates: hits.count, matches: hits)
     }
 
@@ -974,11 +1036,13 @@ enum AXHelpers {
         terminalRoles: Set<String> = [],
         leafRoles: Set<String> = [],
         readingAbortDetail: Bool = false,
-        permittingRead: () -> Bool = { true },
+        permittingRead callerPermitsRead: () -> Bool = { true },
         observingRole: (AXUIElement, String?) -> Void = { _, _ in },
         observingChildren: (AXUIElement, [AXUIElement]) -> Void = { _, _ in },
         observingAbort: (CensusAbort) -> Void = { _ in }
     ) -> Result<Census, AXStatusError> {
+        func permittingRead() -> Bool { !walkStopped && callerPermitsRead() }
+        guard !walkStopped else { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
         var hits: [AXUIElement] = []
         // #1565: opt in for complete Control Bar censuses only. A depth-limited reader must
         // still expand an alias reached later by a shallower path, so it keeps its old behavior.
@@ -1119,6 +1183,7 @@ enum AXHelpers {
                 return .success(())
             }
             switch visit(rootChildren, parent: element, remaining: maxDepth) {
+            case .success where walkStopped: return .failure(.init(raw: AXError.cannotComplete.rawValue))
             case .success: return .success(Census(element: hits.count == 1 ? hits[0] : nil,
                 candidates: hits.count, matches: hits))
             case .failure(let error): return .failure(error)
@@ -1132,14 +1197,15 @@ enum AXHelpers {
             maxDepth: maxDepth,
             runtime: runtime,
             requiresCompleteTraversal: requiresCompleteTraversal,
+            leafRoles: leafRoles,
             permittingRead: permittingRead,
             observingRole: observingRole,
             observingChildren: observingChildren,
-            leafRoles: leafRoles,
             visited: &visited,
             into: &hits
         ) {
         case .success:
+            guard !walkStopped else { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
             return .success(Census(
                 element: hits.count == 1 ? hits[0] : nil,
                 candidates: hits.count,
@@ -1159,11 +1225,12 @@ enum AXHelpers {
         runtime: Runtime,
         into results: inout [AXUIElement]
     ) {
-        guard maxDepth > 0 else { return }
+        guard maxDepth > 0, !walkStopped else { return }
         for child in getChildren(element, runtime: runtime) {
+            guard !walkStopped else { return }
             let roleMatch = role == nil || getRole(child, runtime: runtime) == role
-            let titleMatch = title == nil || getTitle(child, runtime: runtime) == title
-            let idMatch = identifier == nil || getIdentifier(child, runtime: runtime) == identifier
+            let titleMatch = title == nil || (!walkStopped && getTitle(child, runtime: runtime) == title)
+            let idMatch = identifier == nil || (!walkStopped && getIdentifier(child, runtime: runtime) == identifier)
             if roleMatch && titleMatch && idMatch {
                 results.append(child)
             }
@@ -1180,10 +1247,10 @@ enum AXHelpers {
         maxDepth: Int,
         runtime: Runtime,
         requiresCompleteTraversal: Bool,
+        leafRoles: Set<String>,
         permittingRead: () -> Bool,
         observingRole: (AXUIElement, String?) -> Void,
         observingChildren: (AXUIElement, [AXUIElement]) -> Void,
-        leafRoles: Set<String>,
         visited: inout ElementIdentitySet?,
         into results: inout [AXUIElement]
     ) -> Result<Void, AXStatusError> {
@@ -1242,10 +1309,10 @@ enum AXHelpers {
                 maxDepth: maxDepth - 1,
                 runtime: runtime,
                 requiresCompleteTraversal: requiresCompleteTraversal,
+                leafRoles: leafRoles,
                 permittingRead: permittingRead,
                 observingRole: observingRole,
                 observingChildren: observingChildren,
-                leafRoles: leafRoles,
                 visited: &visited,
                 into: &results
             ) {
@@ -1315,11 +1382,15 @@ enum AXHelpers {
     /// Everything in a file panel but the entries of its lists: a folder in view can hold thousands, and each costs
     /// several reads.
     static func findOutsideFileLists(in element: AXUIElement, maxDepth: Int, runtime: Runtime = .production) -> [AXUIElement] {
-        guard maxDepth > 0 else { return [] }
-        return getChildren(element, runtime: runtime).flatMap { child -> [AXUIElement] in
-            if let role = getRole(child, runtime: runtime), role == kAXListRole as String || contentTableRoles.contains(role) { return [child] }
-            return [child] + findOutsideFileLists(in: child, maxDepth: maxDepth - 1, runtime: runtime)
+        guard maxDepth > 0, !walkStopped else { return [] }
+        var found: [AXUIElement] = []
+        for child in getChildren(element, runtime: runtime) {
+            guard !walkStopped else { return [] }
+            found.append(child)
+            if let role = getRole(child, runtime: runtime), role == kAXListRole as String || contentTableRoles.contains(role) { continue }
+            found += findOutsideFileLists(in: child, maxDepth: maxDepth - 1, runtime: runtime)
         }
+        return walkStopped ? [] : found
     }
 
     /// Collect all descendants matching criteria. Useful for enumerating track headers, etc.
@@ -1338,7 +1409,7 @@ enum AXHelpers {
         collectDescendants(of: element, role: role, notEntering: skippedRole, maxDepth: maxDepth, outsideContentTables: outsideContentTables, runtime: runtime,
             batchingRoleAndChildren: batchingRoleAndChildren,
             observingRole: observingRole, observingChildren: observingChildren, into: &results)
-        return results
+        return walkStopped ? [] : results
     }
 
     private static func collectDescendants(
@@ -1354,15 +1425,16 @@ enum AXHelpers {
         observingChildren: (AXUIElement, [AXUIElement]) -> Void,
         into results: inout [AXUIElement]
     ) {
-        guard maxDepth > 0 else { return }
+        guard maxDepth > 0, !walkStopped else { return }
         let children = sampledChildren ?? getChildren(element, runtime: runtime)
         observingChildren(element, children)
         for child in children {
+            guard !walkStopped else { return }
             let matches: Bool
             var childChildren: [AXUIElement]?
             var observedRole: String?
             if let role {
-                if batchingRoleAndChildren, maxDepth > 1, runtime.attributeValuesResult != nil {
+                if batchingRoleAndChildren, !outsideContentTables, maxDepth > 1, runtime.attributeValuesResult != nil {
                     // One fresh node sample within this traversal, never another
                     // field's inventory. Last-depth nodes retain their role-only read.
                     let pair = getNonHelpAttributes(child, [kAXRoleAttribute, kAXChildrenAttribute] as [String], runtime: runtime)

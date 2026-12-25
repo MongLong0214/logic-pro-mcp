@@ -119,6 +119,7 @@ private final class ExactNameFixture: @unchecked Sendable {
         builder.setChildren(header, [field])
         builder.setChildren(rail, [header])
         builder.setChildren(window, [rail])
+        builder.installTrackMixer(window: window, rail: rail)
         builder.setChildren(app, [window])
         builder.setAttribute(app, kAXWindowsAttribute as String, [window])
         builder.setAttribute(app, kAXMainWindowAttribute as String, window)
@@ -440,6 +441,7 @@ private final class ExactNameFixture: @unchecked Sendable {
         builder.setChildren(nameField, [])
         builder.setChildren(row, [nameField])
         builder.setChildren(rail, builder.makeAXRuntime().children(rail) + [row])
+        if coupledNameField == nil { builder.installTrackMixer(window: window, rail: rail) }
         additionalNameFields.append(nameField)
         return (row, nameField)
     }
@@ -529,6 +531,8 @@ private final class ExactNameFixture: @unchecked Sendable {
             builder.setAttribute(app, kAXFocusedUIElementAttribute as String, strip)
             builder.setAttribute(app, kAXFrontmostAttribute as String, true)
         } else { builder.setChildren(window, [rail, mixer]) }
+        let tree = builder.makeAXRuntime()
+        builder.linkMixerSelection(mixer, headers: tree.children(rail), strips: tree.children(mixer))
         await cache.updateProject(.init(name: "ExactName", filePath: "/tmp/ExactName.logicx"))
         let (project, target) = try await prepare(typedProducer: true)
         var tracks = await cache.getTracks()
@@ -2133,6 +2137,22 @@ struct Issue968ExactTrackNameAdapterTests {
             #expect(result.inverse == nil)
             #expect(f.writes == (inverting ? ["C"] : []))
             #expect(f.builder.attributeValue(mirror, kAXValueAttribute as String) as? String == "Human")
+        }
+    }
+
+    @Test func coupledEditorRefusesAGroupAddedOnlyInTheMixer() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let f = ExactNameFixture()
+            let (capture, project, target, _, _) = try await f.coupledCapture(peerStripName: "Aux")
+            f.onPress = {
+                let mixer = f.builder.element(968_170)
+                f.builder.setAttribute(mixer, kAXSelectedChildrenAttribute as String,
+                                       f.builder.makeAXRuntime().children(mixer))
+            }
+            let result = await f.applyCoupled(capture, project: project, target: target)
+            #expect(result.status == .attemptedUnverified)
+            #expect(result.inverse == nil)
+            #expect(f.writes.isEmpty)
         }
     }
 

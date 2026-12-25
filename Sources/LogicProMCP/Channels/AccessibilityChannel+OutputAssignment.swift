@@ -182,6 +182,9 @@ extension AccessibilityChannel {
             strip = target.strip
         }
 
+        // A redraw retires the native token. Only the independent content
+        // proof used by liveStrip can then qualify a read, never another write.
+        let sourceNames: [String?] = physical == nil ? [] : strips.map { AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }
         // The current output, read by R1's reader. Unreadable is not absent, and a label this
         // cannot classify cannot be compared with anything, so both refuse.
         guard let beforeLabel = AXLogicProElements.outputSlotDestination(in: strip, runtime: runtime.ax) else {
@@ -368,7 +371,7 @@ extension AccessibilityChannel {
         var outputRestorationGeometry: HeldSelectionAssociation.MixerViewportGeometry?
         if let physical, outputAssociation != nil,
            let observation = HeldSelectionAssociation(window: physical.window, logic: runtime,
-               expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
+               expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true,
                retainedMixerSource: physical),
            CFEqual(observation.mixer, physical.mixer),
            observation.document.utf8.elementsEqual(physical.document.utf8) {
@@ -407,7 +410,7 @@ extension AccessibilityChannel {
             let cleanup = await closeOutputPopup(runtime: runtime, timing: timing, waitForSelfClose: false,
                                                  cleaner: acquiredPopupCleaner(), permittingCleanup: popupSourceStillCurrent)
             return refusal(.elementNotFound, opened.isEmpty
-                ? "The output slot press opened no popup menu under the Mixer; nothing was selected."
+                ? "No output popup could be read under the Mixer after the press; nothing was selected."
                 : "The output slot press opened \(opened.count) menus under the Mixer, so which one is "
                     + "this strip's cannot be told; nothing was selected.",
                 cleanup.merging(["menu_failure": opened.isEmpty ? "popup_not_opened" : "popup_ambiguous",
@@ -416,7 +419,7 @@ extension AccessibilityChannel {
 
         heldPopup = root
 
-        let choice = outputMenuChoice(for: destination, in: root, runtime: runtime.ax)
+        let choice = outputMenuChoice(for: destination, in: root, runtime: runtime.ax, requiring: .output)
         guard case .item(let item, let path) = choice else {
             let cleanup = await closeOutputPopup(runtime: runtime, timing: timing, waitForSelfClose: false,
                                                  cleaner: acquiredPopupCleaner(), permittingCleanup: popupSourceStillCurrent)
@@ -489,7 +492,7 @@ extension AccessibilityChannel {
         }
 
         if noOutputChange {
-            guard case .item(let currentItem, let currentPath) = outputMenuChoice(for: destination, in: root, runtime: runtime.ax),
+            guard case .item(let currentItem, let currentPath) = outputMenuChoice(for: destination, in: root, runtime: runtime.ax, requiring: .output),
                   CFEqual(currentItem, item), currentPath == path,
                   AXHelpers.getAttribute(currentItem, kAXEnabledAttribute, runtime: runtime.ax) as Bool? == true else {
                 let cleanup = await closeOutputPopup(runtime: runtime, timing: timing, waitForSelfClose: false,
@@ -514,9 +517,15 @@ extension AccessibilityChannel {
             }
         }
 
+        if physical == nil, !OperationTraceContext.admitMenuChoice() {
+            let menu = MixerPopup(menu: root, hosts: [mixer])
+            let closed = await menu.close(timing: .live, runtime: runtime.ax)
+            return refusal(OperationTraceContext.menuChoiceError, "Stopped before selecting the output.",
+                           ["popup_menu_state": closed ? "closed" : "not_restored"])
+        }
+        _ = AXHelpers.performAction(item, kAXPressAction, runtime: runtime.ax)
         extras["write_attempted"] = true
         extras["menu_path"] = path
-        _ = AXHelpers.performAction(item, kAXPressAction, runtime: runtime.ax)
         let closed = await closeOutputPopup(runtime: runtime, timing: timing, waitForSelfClose: true,
                                             cleaner: acquiredPopupCleaner(), permittingCleanup: popupSourceStillCurrent)
         extras.merge(closed) { _, new in new }
@@ -533,23 +542,56 @@ extension AccessibilityChannel {
         var populationAfter: [AXUIElement]?
         var changedRenewal: OriginalHeaderSourceRenewal?
         var attemptedAssociation = false
+        var stage = "strips"
+        func slotLabel(_ source: AXUIElement) -> String? {
+            switch AXLogicProElements.outputSlotReading(in: source, runtime: runtime.ax) {
+            case .destination(let label): stage = "path_legend"; return label
+            case .noSlot: stage = "slot_missing"
+            case .unreadable: stage = "slot_unreadable"
+            }
+            return nil
+        }
         let deadline = Date().addingTimeInterval(Double(timing.readbackTimeoutMs) / 1000.0)
         repeat {
-            let enumeration = (physical?.mixer ?? AXLogicProElements.getMixerArea(runtime: runtime))
-                .flatMap { AXLogicProElements.stripEnumeration(in: $0, runtime: runtime.ax) }
-                .flatMap { $0.unreadableChildren == 0 ? $0 : nil }
+            stage = "strips"
+            let area: AXUIElement?
+            if let physical {
+                area = AXMixerStripBinding.currentMixerLookup(in: physical.window, runtime: runtime).mixer
+            } else {
+                area = AXLogicProElements.getMixerArea(runtime: runtime)
+            }
+            let enumeration = area.flatMap { AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: $0, runtime: runtime.ax) }
             countAfter = enumeration?.strips.count
             populationAfter = enumeration?.strips
             afterLabel = nil
-            if let enumeration, enumeration.strips.count == strips.count,
-               physical == nil || physical?.currentIndex(runtime: runtime) == index {
+            if let enumeration, enumeration.strips.count == strips.count {
+                stage = "strip_identity"
                 if let physical {
-                    if CFEqual(enumeration.strips[index], physical.strip) {
-                        afterLabel = AXLogicProElements.outputSlotDestination(in: physical.strip, runtime: runtime.ax)
-                        if physical.currentIndex(runtime: runtime) != index { afterLabel = nil }
+                    var source: AXMixerStripBinding.Binding?
+                    switch physical.liveIndex(runtime: runtime) {
+                    case .index(let position):
+                        if position == index { source = physical }
+                    case .refused(let check, _):
+                        extras["original_strip_check"] = check
+                        if ["strip_not_in_mixer", "mixer_changed"].contains(check),
+                           outputChangeObserver == nil, !noOutputChange,
+                           let name = sourceNames[index],
+                           sourceNames.filter({ $0 == name }).count == 1,
+                           enumeration.strips.map({ AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }) == sourceNames,
+                           case .bound(let renewed) = AXMixerStripBinding.liveStrip(index: index, name: name, runtime: runtime,
+                               acceptingDocument: { physical.document.utf8.elementsEqual($0.utf8) }),
+                           CFEqual(renewed.window, physical.window) {
+                            source = renewed
+                            extras["source_renewal"] = "unique_strip_name_and_position"
+                            extras["reference_reread_required"] = true
+                        }
+                    }
+                    if let source, CFEqual(enumeration.strips[index], source.strip) {
+                        afterLabel = slotLabel(enumeration.strips[index])
+                        if source.currentIndex(runtime: runtime) != index { afterLabel = nil; stage = "strip_identity" }
                     }
                 } else if let current = AXPluginTrackBinding.requestedStrip(track: requestedIndex, mixer: mixer, runtime: runtime) {
-                    afterLabel = AXLogicProElements.outputSlotDestination(in: current.strip, runtime: runtime.ax)
+                    afterLabel = slotLabel(current.strip)
                 }
             }
             after = afterLabel.flatMap(OutputAssignment.observed(slotLabel:))
@@ -569,6 +611,7 @@ extension AccessibilityChannel {
                     extras["ui_effects"] = ["navigation_performed": observed.effects.navigationPerformed,
                         "attempted": observed.effects.attempted, "changed": observed.effects.changed,
                         "restoration": observed.effects.restoration, "reason": observed.effects.reason as Any? ?? NSNull()]
+                    extras["association_readback_stage"] = observed.stage
                     if let label = observed.label, let renewedIndex = observed.index,
                        let renewal = observed.renewal {
                         afterLabel = label
@@ -584,6 +627,7 @@ extension AccessibilityChannel {
             if after == destination { break }
             if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
         } while Date() < deadline
+        extras["output_readback_stage"] = after != nil ? "destination" : stage
         extras["after"] = after?.json ?? NSNull()
         extras["verify_source"] = "ax_output_slot"
         extras["changed"] = after.map { $0 != before } ?? NSNull()
@@ -631,13 +675,17 @@ extension AccessibilityChannel {
         sourceDisposition: OriginalHeaderSourceDisposition = .retiredOriginal,
         restoringMixerGeometry: HeldSelectionAssociation.MixerViewportGeometry? = nil
     ) async -> (label: String?, index: Int?, source: String?, renewal: OriginalHeaderSourceRenewal?,
-        effects: SessionPopulationObservation.UIEffects) {
+        effects: SessionPopulationObservation.UIEffects, stage: String) {
         let observed = await renewSourceThroughOriginalHeader(originalPair, original: original, runtime: runtime,
             sourceDisposition: sourceDisposition, restoringMixerGeometry: restoringMixerGeometry)
-        guard let source = observed.source,
-              let label = AXLogicProElements.outputSlotDestination(in: source.pair.strip.strip, runtime: runtime.ax),
-              source.permits(runtime: runtime) else { return (nil, nil, nil, nil, observed.effects) }
-        return (label, source.index, source.pair.source, source, observed.effects)
+        guard let source = observed.source else { return (nil, nil, nil, nil, observed.effects, "association") }
+        switch AXLogicProElements.outputSlotReading(in: source.pair.strip.strip, runtime: runtime.ax) {
+        case .noSlot: return (nil, nil, nil, nil, observed.effects, "slot_missing")
+        case .unreadable: return (nil, nil, nil, nil, observed.effects, "slot_unreadable")
+        case .destination(let label):
+            guard source.permits(runtime: runtime) else { return (nil, nil, nil, nil, observed.effects, "strip_identity") }
+            return (label, source.index, source.pair.source, source, observed.effects, "path_legend")
+        }
     }
 
     /// Immutable, and a class only for its size: as a value it is about 950 bytes and most routing
@@ -772,6 +820,7 @@ extension AccessibilityChannel {
         observingReadFocus: @Sendable (HeldSelectionAssociation) -> Void = { _ in },
         observingPeerHeaders: [AXTrackBinding.Binding]? = nil,
         observingPeerStrips: [AXMixerStripBinding.Binding]? = nil,
+        prioritizingMixerStrip: AXMixerStripBinding.Binding? = nil,
         recoveringRetiredFocusFrom focusBaseline: HeldSelectionAssociation.OriginalHeaderFocusBaseline? = nil
     ) async -> (source: OriginalHeaderSourceRenewal?, effects: SessionPopulationObservation.UIEffects) {
         if let focusBaseline {
@@ -791,6 +840,7 @@ extension AccessibilityChannel {
                 observingReadFocus: observingReadFocus,
                 observingPeerHeaders: observingPeerHeaders,
                 observingPeerStrips: observingPeerStrips,
+                prioritizingMixerStrip: prioritizingMixerStrip,
                 recoveringRetiredFocusFrom: nil)
             var effects = observed.effects
             effects.navigationPerformed = effects.navigationPerformed || prepared.effects.navigationPerformed
@@ -809,7 +859,7 @@ extension AccessibilityChannel {
         }
         guard originalPair.strip.matches(original), originalPair.track.currentIndex() != nil,
               let observation = HeldSelectionAssociation(window: original.window, logic: runtime,
-                  expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
+                  expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true,
                   retainedMixerSource: original),
               CFEqual(observation.mixer, original.mixer),
               observation.document.utf8.elementsEqual(original.document.utf8),
@@ -842,6 +892,7 @@ extension AccessibilityChannel {
                 && (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
         }, stoppingWhen: { (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil },
             allHeldHeaders: true, prioritizingHeader: originalPair.track,
+            prioritizingMixerStrip: prioritizingMixerStrip,
             observingPeerHeaders: observingPeerHeaders, observingPeerStrips: observingPeerStrips)
         // With strips added, frames necessarily moved: the caller compares the layout once it has verified
         // which strip is new (`hasSameScrollPosition(as:insertedAt:)`), and this recovery would try to undo it.
@@ -881,6 +932,24 @@ extension AccessibilityChannel {
             observation: observation, observedPairs: pairs), observation.effects)
     }
 
+    // Only the slot's own complete root menu can authorize a routing choice.
+    // Disabled mode rows still identify an empty Send. Never use a bus title.
+    static func routingMenuKind(_ titles: [String]) -> AXLogicProElements.StripSlot? {
+        let markers = [AXLocalePolicy.noOutputLabel, AXLocalePolicy.noInputMenuLabel,
+                       AXLocalePolicy.noSendMenuItem, AXLocalePolicy.postPanMenuItem,
+                       AXLocalePolicy.postFaderMenuItem, AXLocalePolicy.preFaderMenuItem]
+        let counts = markers.map { marker in titles.filter { marker.matches($0, mode: .exact) }.count }
+        if counts == [1, 0, 0, 0, 0, 0] { return .output }
+        if counts == [0, 1, 0, 0, 0, 0] { return .input }
+        if counts == [0, 0, 1, 1, 1, 1] { return .send }
+        return nil
+    }
+
+    private static func menuKind(_ items: [TitledMenuItem]) -> AXLogicProElements.StripSlot? {
+        let kind = routingMenuKind(items.filter { !$0.hasSubmenu }.map(\.title))
+        return kind == routingMenuKind(items.map(\.title)) ? kind : nil
+    }
+
     /// Picks the popup entry for `destination` by structure: the parent submenu that owns it, then
     /// exactly one entry under that parent. The root's checked entry echoes the CURRENT output
     /// (measured ko, 2026-09-28: `Stereo Output` before a change, `버스 1 → Aux 1` after one), so it is
@@ -891,9 +960,11 @@ extension AccessibilityChannel {
         for destination: OutputAssignment,
         in root: AXUIElement,
         runtime: AXHelpers.Runtime,
-        receiverArrow: Character = "→"
+        requiring kind: AXLogicProElements.StripSlot
     ) -> OutputMenuChoice {
-        guard let rootItems = titledMenuItems(of: root, runtime: runtime) else { return .menuUnread(path: []) }
+        guard let rootItems = titledMenuItems(of: root, runtime: runtime),
+              menuKind(rootItems) == kind else { return .menuUnread(path: []) }
+        let receiverArrow: Character = kind == .input ? "←" : "→"
         switch destination {
         case .noOutput:
             let choices = rootItems.filter { OutputAssignment.observed(slotLabel: $0.title) == .noOutput }
@@ -952,9 +1023,10 @@ extension AccessibilityChannel {
     /// This remains observation only; callers must retain source/menu custody.
     static func sendMenuChoice(for destination: OutputAssignment, in root: AXUIElement,
         runtime: AXHelpers.Runtime) -> OutputMenuChoice {
-        if case .bus = destination { return outputMenuChoice(for: destination, in: root, runtime: runtime) }
+        if case .bus = destination { return outputMenuChoice(for: destination, in: root, runtime: runtime, requiring: .send) }
         guard destination != .noOutput else { return .notOffered(offered: []) }
-        guard let roots = titledMenuItems(of: root, runtime: runtime) else { return .menuUnread(path: []) }
+        guard let roots = titledMenuItems(of: root, runtime: runtime),
+              menuKind(roots) == .send else { return .menuUnread(path: []) }
         let parent = submenu(titled: AXLocalePolicy.outputPopupOutputSubmenuTitle, among: roots, runtime: runtime)
         guard case .found(let title, let menu) = parent else { return parent.choice }
         guard let leaves = leafItems(under: menu, path: [title], depth: 0, runtime: runtime) else {
@@ -970,7 +1042,8 @@ extension AccessibilityChannel {
     /// Observed EN/KO No Send root action, using the same complete typed
     /// role/title/submenu census as every other routing choice.
     static func sendRemovalMenuChoice(in root: AXUIElement, runtime: AXHelpers.Runtime) -> OutputMenuChoice {
-        guard let items = titledMenuItems(of: root, runtime: runtime) else { return .menuUnread(path: []) }
+        guard let items = titledMenuItems(of: root, runtime: runtime),
+              menuKind(items) == .send else { return .menuUnread(path: []) }
         let matches = items.filter { !$0.hasSubmenu && isSendRemovalTitle($0.title) }
         return single(matches.map { ($0.element, [$0.title]) }, offered: [])
     }
@@ -1135,7 +1208,9 @@ extension AccessibilityChannel {
             default: return nil
             }
         }
-        return checked
+        // Observe marks even on a malformed mode census. Only a complete
+        // Send root can supply evidence to inspection or authorize a write.
+        return menuKind(roots) == .send ? checked : nil
     }
 
     /// Input bus echoes use the incoming arrow. Other input kinds stay unqualified.

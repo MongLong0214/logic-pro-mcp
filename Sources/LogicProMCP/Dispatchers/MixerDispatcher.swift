@@ -128,7 +128,7 @@ struct MixerDispatcher: OperationTraceDispatching {
             }
         }
         if command == "ensure_aux_bus_verified" || command == "remove_aux_bus_verified" {
-            return await auxRequest(command, params, sagaJournal, dispatch)
+            return await auxRequest(command, params, sagaJournal, projectEpoch: await targetRegistry?.currentProjectEpoch ?? 0, dispatch)
         }
         let result = await dispatch()
         return command == "set_send_output_verified" ? withSendStaleGuidance(result) : result
@@ -136,7 +136,11 @@ struct MixerDispatcher: OperationTraceDispatching {
 
     // Replay precedes target resolution: the write itself may have invalidated the original mix_ ref.
     static func auxRequest(_ command: String, _ params: [String: Value], _ journal: SagaJournal?,
-                           _ dispatch: () async -> CallTool.Result) async -> CallTool.Result {
+                           projectEpoch: UInt64 = 0, _ dispatch: () async -> CallTool.Result) async -> CallTool.Result {
+        let session = await journal?.auxSession(for: projectEpoch)
+        if journal != nil && session == nil {
+            return toolStateCResult(.staleSnapshot, hint: "The project changed. Preview again.", extras: ["write_attempted": false])
+        }
         let removing = command == "remove_aux_bus_verified"
         let stringFields = removing ? ["receipt"] : ["idempotency_key", "confirmed_plan_hash", "name", "via"]
         for field in stringFields where params[field] != nil && params[field]?.stringValue == nil {
@@ -154,7 +158,7 @@ struct MixerDispatcher: OperationTraceDispatching {
             guard params["confirmed_plan_hash"] == nil, params["idempotency_key"] == nil else {
                 return toolInvalidParamsResult("Approval requires confirmed:true.")
             }
-            return await AuxBus.$execution.withValue(.init(session: await journal?.auxSession, request: request, journal: journal)) { await dispatch() }
+            return await AuxBus.$execution.withValue(.init(session: session, request: request, journal: journal)) { await dispatch() }
         }
         guard let journal else { return toolInvalidParamsResult("Aux writes require the session saga journal.") }
         let receipt = params["receipt"]?.stringValue ?? ""
@@ -164,9 +168,14 @@ struct MixerDispatcher: OperationTraceDispatching {
               removing ? receipt.hasPrefix("auxbus_") : (key.hasPrefix("auxbus_") && hash?.count == 64) else {
             return toolInvalidParamsResult("Use the receipt or the exact idempotency_key and confirmed_plan_hash from preview.")
         }
+        if removing, case .completed(let creation)? = await journal.record(for: receipt),
+           let original = creation.auxReceipt, original.session != session {
+            return toolStateCResult(.staleSnapshot, hint: "This receipt belongs to an earlier project.",
+                                    extras: ["write_attempted": false])
+        }
         guard let data = try? encoder.encode(params) else { return toolInvalidParamsResult("Invalid Aux request.") }
         let plan = SagaPlan(steps: [], idempotencyKey: key, canonicalPlanID: command,
-                            canonicalDigest: AuxBus.digest(data))
+                            canonicalDigest: AuxBus.digest(Data(String(projectEpoch).utf8) + data))
         let claim: SagaJournal.Claim
         switch await journal.begin(plan) {
         case .started(let started): claim = started
@@ -175,12 +184,14 @@ struct MixerDispatcher: OperationTraceDispatching {
             let traceID = await startTraceIfEnabled(command: command)
             return await finalizeTrace(toolTextResult(outcome.body, isError: outcome.isError), traceID: traceID)
         case .outcomeEvicted(let terminal): return SagaWire.outcomeUnavailable(key, terminal: terminal)
-        case .conflict: return SagaWire.idempotencyConflict(key)
+        case .conflict:
+            return SagaWire.scopedStateC(.idempotencyKeyConflict, hint: "This key belongs to another request or project.",
+                extras: ["idempotency_key": key, "write_attempted": false])
         case .capacityExceeded: return SagaWire.journalCapacityExceeded(key)
         case .cancelled: return SagaWire.scopedStateC(.staleSnapshot, hint: "Cancelled. Inspect the bus before further writes.", extras: ["idempotency_key": key])
         case .inProgress, .cancellationRequested: return verifiedOpInProgressResult("mixer." + command)
         }
-        let execution = AuxBus.Execution(session: await journal.auxSession, request: request, journal: journal, claim: claim,
+        let execution = AuxBus.Execution(session: session, request: request, journal: journal, claim: claim,
                                          key: key, hash: hash, create: params["allow_create_aux"] == .bool(true))
         let result = await AuxBus.$execution.withValue(execution) { await dispatch() }
         guard case .text(let body, _, _)? = result.content.first else {
@@ -188,7 +199,8 @@ struct MixerDispatcher: OperationTraceDispatching {
             return result
         }
         let outcome = SagaJournal.StoredOutcome(body: body, isError: result.isError ?? false)
-        if removing, let fields = SagaWire.jsonObject(body) as? [String: Any],
+        if let fields = SagaWire.jsonObject(body) as? [String: Any],
+           removing || fields["aux_selection_refused"] as? Bool == true,
            fields["state"] as? String == "C", fields["write_attempted"] as? Bool == false {
             await journal.finishGateRefusal(claim, cancellationOutcome: outcome)
             return result

@@ -223,7 +223,10 @@ func testRecordSequenceWithholdsImportWithoutVerifiedPosition(_ mode: String) as
         readRegions: { Issue.record("unverified position must not read regions"); return .success([]) },
         settleReadback: { Issue.record("unverified position must not settle import") })
     #expect(try #require(result.isError))
-    #expect(await channel.operations == ["transport.get_state", "transport.goto_position", "transport.get_state"])
+    // A clean submission with a definite miss gets four more LCD reads
+    // to settle. Exact record-sequence positioning never permits Play.
+    let reads = Array(repeating: "transport.get_state", count: mode == "wrong_position" ? 5 : 1)
+    #expect(await channel.operations == ["transport.get_state", "transport.goto_position"] + reads)
     #expect(await channel.importCalls == 0)
     let prefix = "record_sequence failed to reset playhead to bar 1 (required for accurate import): "
     let text = sharedToolText(result)
@@ -231,7 +234,10 @@ func testRecordSequenceWithholdsImportWithoutVerifiedPosition(_ mode: String) as
     let diagnostic = try #require(sharedJSONObject(String(text.dropFirst(prefix.count))))
     #expect(diagnostic["state"] as? String == "B")
     #expect(!(try #require(diagnostic["verified"] as? Bool)))
-    if mode == "input_issued" {
+    if mode == "wrong_position" {
+        #expect(diagnostic["recovery_skipped"] as? String == "exact_position_required")
+        #expect(diagnostic["observed"] as? String == "3.1.1.1")
+    } else if mode == "input_issued" {
         #expect(diagnostic["verification_withheld"] as? String == "dialog_input_target")
         #expect(diagnostic["dialog_input_boundary"] as? String == "POSITION_INPUT_ARMED")
         #expect(try #require(diagnostic["fallback_unsafe"] as? Bool))
@@ -820,7 +826,9 @@ private func recordSequenceJSONObject(_ result: CallTool.Result) -> [String: Any
     let trackCounts = SequentialIntBox([1, 2])
     let regionReads = SequentialRegionReadBox([
         .success([]),
-        .success([makeRegion(trackIndex: 1, startBar: 1, endBar: 2)]),
+        .success([makeRegion(name: "Audio", trackIndex: 1, startBar: 1, endBar: 2, kind: "audio")], complete: false),
+        .success([makeRegion(trackIndex: 1, startBar: 1, endBar: 2)], complete: false),
+        .success([], complete: false),
     ])
 
     let result = await TrackDispatcher.handleRecordSequenceSMF(
@@ -898,6 +906,7 @@ private func recordSequenceJSONObject(_ result: CallTool.Result) -> [String: Any
     let regionReads = SequentialRegionReadBox([
         .success([]),
         .success([makeRegion(trackIndex: 1, startBar: 1, endBar: 3)]),
+        .success([], complete: false),
     ])
 
     let result = await TrackDispatcher.handleRecordSequenceSMF(
@@ -915,6 +924,8 @@ private func recordSequenceJSONObject(_ result: CallTool.Result) -> [String: Any
 
     #expect(result.isError!)
     let object = recordSequenceJSONObject(result)
+    #expect(object["region_count"] as? Int == 1)
+    #expect(object["new_region_count"] as? Int == 1)
     #expect(object["error"] as? String == "timing_mismatch")
     #expect(object["region_name"] as? String == "Imported Idea")
     #expect(object["start_bar"] as? Int == 1)

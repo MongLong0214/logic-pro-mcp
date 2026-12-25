@@ -26,6 +26,7 @@ extension PluginsDispatcher {
             return TargetRefResolver.staleTargetReferenceResult(params["target_ref"]?.stringValue, operation: operation)
         }
         var channelParams = ["track": String(resolved.index), "plugin": plugin, "mode": "duplicate_applyback",
+                             "project_epoch": String(binding.projectEpoch),
                              "project_expected_path": projectPath, "expected_track_name": binding.descriptor.trackName]
         if let failure = applyPluginInsertBinding(resolved, params: params, writeParams: &channelParams, operation: operation) { return failure }
         for (key, value) in [("changes", params["changes"]), ("compare_to", params["compare_to"]), ("recommendation", params["recommendation"])] {

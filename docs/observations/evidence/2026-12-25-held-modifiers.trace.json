@@ -1,0 +1,14 @@
+{
+  "record": "2026-12-25-held-modifiers",
+  "fixture": "<fixture>",
+  "directory": "<tmp>",
+  "indices": "zero-based",
+  "samples": [
+    {"source":"mod-run.log:2","trial":"held None","before":[2],"after":{"rail":[0],"mixer":[0],"flags":[[],[]]}},
+    {"source":"mod-run.log:3","trial":"held shift","before":[2],"after":{"rail":[0,1],"mixer":[0,1],"flags":[["shift","key56"],["shift","key56"]]}},
+    {"source":"autoall.log:2","trial":"single, no key","rail":[0],"mixer":[0],"before":["read","read","read","read"],"after":["touch","read","read","read"]},
+    {"source":"autoall.log:3","trial":"single, command held","rail":[0],"mixer":[0],"before":["read","read","read","read"],"after":["touch","touch","touch","touch"]},
+    {"source":"autoall.log:4","trial":"single, option held","rail":[0],"mixer":[0],"before":["read","read","read","read"],"after":["touch","touch","touch","touch"]},
+    {"source":"autoall.log:5","trial":"single, shift held","rail":[0],"mixer":[0],"before":["read","read","read","read"],"after":["touch","touch","touch","touch"]}
+  ]
+}

@@ -194,6 +194,9 @@ extension AccessibilityChannel {
             return !hits.isEmpty
         }
         if hits.isEmpty, !browser.filterButtons(patch).isEmpty { hits = browser.rows.dropFirst(100).filter { browser.name(of: $0) == patch } }
+        guard !AXHelpers.requestDeadlineReached else {
+            return refuse(.readbackUnavailable, "Patch search was interrupted", ["browser_restored": await restore()])
+        }
         guard hits.count == 1 else {
             let restored = await restore()
             return refuse(hits.isEmpty ? .elementNotFound : .ambiguousTargetName,
@@ -205,16 +208,23 @@ extension AccessibilityChannel {
             let restored = await restore()
             return refuse(.targetIdentityMismatch, "the tracks or the selection changed while the Browser was read", ["browser_restored": restored])
         }
-        guard OperationTraceContext.claimDeadlineEffect("set_instrument", rejectTaskCancellationWithoutContext: true) else {
-            let restored = await restore()
-            return refuse(.cancelled, "the request ended before the patch was selected", ["browser_restored": restored])
-        }
         let old = before.names[index], shownBefore = stripButtons(old)?.contains(patch)
         // Logic rebuilds the list while it sorts the hits; a row from before that has no role any more.
         let isRow = AXHelpers.getRole(hits[0], runtime: runtime.ax) == kAXRowRole as String
         guard let row = isRow ? hits[0] : browser.rows.first(where: { browser.name(of: $0) == patch }) else {
             let restored = await restore()
             return refuse(.elementNotFound, "the row named \"\(patch)\" was gone before it could be selected", ["browser_restored": restored])
+        }
+        // Selection belongs to the Browser, not the track. Reselecting can acknowledge
+        // without loading. A detour would add an undo step and could strand the wrong patch.
+        if AXHelpers.getAttribute(row, kAXSelectedAttribute as String, runtime: runtime.ax) as Bool? == true {
+            let restored = await restore()
+            return refuse(.unsupportedState, "The Browser already selects this row, even across track changes. No patch load was attempted.",
+                          ["browser_restored": restored, "row_already_selected": true, "safe_to_retry": false])
+        }
+        guard OperationTraceContext.claimDeadlineEffect("set_instrument", rejectTaskCancellationWithoutContext: true) else {
+            let restored = await restore()
+            return refuse(.cancelled, "the request ended before the patch was selected", ["browser_restored": restored])
         }
         let answered = AXHelpers.setAttribute(row, kAXSelectedAttribute as String, kCFBooleanTrue, runtime: runtime.ax)
         var after: TrackRows?, proof: String?

@@ -42,16 +42,15 @@ struct Issue1094QuantizeThroughTheRegionInspectorTests {
         let object = try #require(sharedJSONObject(result.message)); #expect(object["error"] as? String == "readback_mismatch")
     }
     @Test func theGridAlreadyShownIsUnchangedWithoutAPress() async throws {
-        let f = QuantizeSafetyFixture(); f.b.setAttribute(f.value, "AXValue", "1/16 Note")
+        let f = QuantizeSafetyFixture(); f.b.setAttribute(f.value, "AXDescription", "퀀타이즈, 1/16 Note")
         let result = await f.run()
         #expect(f.popupPresses == 0); #expect(f.leafPresses == 0); #expect(result.isSuccess, "\(result.message)")
         let object = try #require(sharedJSONObject(result.message)); let changed = try #require(object["changed"] as? Bool)
         #expect(!changed)
     }
-    @Test func noRowOrTwoRowsPressNothing() async throws {
-        for rows in [0, 2] {
-            let f = QuantizeSafetyFixture(rows: max(rows, 1))
-            if rows == 0 { f.b.setAttribute(f.mode, "AXValue", "Q-Swing") }
+    @Test func missingOrDuplicateGridPressesNothing() async throws {
+        for grids in [0, 2] {
+            let f = QuantizeSafetyFixture(grids: grids)
             let result = await f.run()
             #expect(f.popupPresses == 0); #expect(f.leafPresses == 0); #expect(!result.isSuccess)
             let object = try #require(sharedJSONObject(result.message)); let attempted = try #require(object["write_attempted"] as? Bool)

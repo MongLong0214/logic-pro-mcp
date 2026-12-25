@@ -563,6 +563,7 @@ extension Issue965HeldSelectionAssociationTests {
         var titles = fault == "english"
             ? ["Independent Pan", "Post Pan", "Post Fader", "Pre Fader"]
             : ["독립 패닝", "포스트 패닝", "포스트 페이더", "프리 페이더"]
+        titles.append(fault == "english" ? "No Send" : "센드 없음")
         let compactFaults = ["compact_pan", "compact_post_pan", "compact_post_fader", "compact_pre_fader"]
         if let index = compactFaults.firstIndex(of: fault) {
             titles[index] = ["독립패닝", "포스트패닝", "포스트페이더", "프리페이더"][index]

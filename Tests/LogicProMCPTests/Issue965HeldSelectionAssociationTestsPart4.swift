@@ -5,6 +5,12 @@ import Testing
 @testable import LogicProMCP
 
 extension Issue965HeldSelectionAssociationTests {
+    @Test(arguments: [false, true])
+    func sendDeadlineAtChoice(mode: Bool) async throws {
+        try await assertOccupiedSingleSendRenewal(modeCommand: mode ? "roundtrip" : nil,
+                                                   menuClock: LateMenuClock())
+    }
+
     func assertOccupiedSingleSendRenewal(_ fault: String? = nil, existingBus: Bool = false,
                                                removing: Bool = false, restoring: Bool = false,
                                                inverseFault: String? = nil, survivingSource: Bool = false,
@@ -59,7 +65,8 @@ extension Issue965HeldSelectionAssociationTests {
                                                initialNameRailFocus: Bool = false,
                                                peerDisplayHydration: Bool = false,
                                                peerDisplaySecondSampleFault: String? = nil,
-                                               restoredNameCaption: RestoredNameCaptionScenario? = nil) async throws {
+                                               restoredNameCaption: RestoredNameCaptionScenario? = nil,
+                                               menuClock: LateMenuClock? = nil) async throws {
         func assertTerminalAssociationRefusal(_ body: [String: Any]) throws {
             let hint = try #require(body["hint"] as? String)
             #expect(!hint.localizedCaseInsensitiveContains("acquire"))
@@ -75,6 +82,7 @@ extension Issue965HeldSelectionAssociationTests {
         }
         func run() async throws {
             let f = try Fixture(fourTracks: measureInverseAssociations || measureForwardAssociations), b = f.builder
+            f.enableControlSelection()
             let hydrationPeer = peerDisplayHydration ? b.element(1_971_800) : nil
             let hydrationInput = b.element(1_971_801), hydrationOutput = b.element(1_971_802)
             defer {
@@ -321,6 +329,14 @@ extension Issue965HeldSelectionAssociationTests {
                     b.setChildren(menu, [destination]); b.setChildren(busMenu, [stereo])
                 }
             }
+            // Model the complete root even when the test concerns only a routing leaf.
+            let noSend = b.routingMenuLeaf(1_965_3990, "No Send")
+            var markers: [AXUIElement] = removing || freshEmpty != nil ? [] : [noSend]
+            if modeCommand == nil && !inspectTypedMode && creationSaga == nil {
+                markers.append(b.routingMenuLeaf(1_965_3991, "Pre Fader"))
+                markers.append(b.routingMenuLeaf(1_965_3992, emptyModeMenu ? "Post Pan" : "Post Fader"))
+            }
+            b.setChildren(root, b.makeAXRuntime().children(root) + markers)
             if auxCreation {
                 // Nothing reads Bus 1: Logic creates the receiving Aux itself, and every peer says what it is.
                 b.setAttribute(b.element(1_965_2680), kAXDescriptionAttribute as String, "Input 1")
@@ -430,6 +446,9 @@ extension Issue965HeldSelectionAssociationTests {
                         b.setAttribute(stereo, "AXMenuItemMarkChar", "✓")
                         b.setAttribute(mode, kAXEnabledAttribute as String, true)
                         b.setAttribute(mode, "AXMenuItemMarkChar", "✓")
+                        if creationSaga == nil {
+                            b.setChildren(root, b.makeAXRuntime().children(root) + [noSend])
+                        }
                         if creationSaga != nil {
                             // A real occupied menu retains its checked routing echo
                             // and a separate unselected No Send action.
@@ -510,7 +529,9 @@ extension Issue965HeldSelectionAssociationTests {
                             b.setAttribute(b.element(1_965_2622), kAXValueAttribute as String, pending ? 1 : 0)
                             f.routingBypassPendingValue = nil
                         }
-                        b.setChildren(f.mixer, [f.strips[0], source] + Array(f.strips.dropFirst(2)) + [root]); return true
+                        b.setChildren(f.mixer, [f.strips[0], source] + Array(f.strips.dropFirst(2)) + [root])
+                        menuClock?.expire()
+                        return true
                     }
                     if restoring, action == kAXPressAction as String, CFEqual(element, renewedSend[0]) {
                         b.setChildren(f.mixer, [f.strips[0], source] + Array(f.strips.dropFirst(2)) + [root]); return true
@@ -896,7 +917,7 @@ extension Issue965HeldSelectionAssociationTests {
                         }
                         for node in [mainEcho, mainLeaf] { b.setAttribute(node, "AXMenuItemMarkChar", "✓") }
                         b.setAttribute(mainPhysical, "AXMenuItemMarkChar", "")
-                        b.setChildren(mainRoot, [mainEcho, mainParent]); b.setChildren(mainParent, [mainMenu])
+                        b.setChildren(mainRoot, [mainEcho, b.routingMenuLeaf(1_971_559, "No Output"), mainParent]); b.setChildren(mainParent, [mainMenu])
                         b.setChildren(mainMenu, combinedOutputSend == nil ? [mainLeaf] : [mainLeaf, mainPhysical])
                         b.setActionNames(mainRoot, [kAXCancelAction as String])
                     }
@@ -2763,10 +2784,17 @@ extension Issue965HeldSelectionAssociationTests {
                     }
                     let beforeModeSelections = f.selections.count
                     let result = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_send_mode_verified",
-                        commandParams: params, mutationGate: gate) {
+                        commandParams: params, mutationGate: gate, deadlineClock: menuClock?.clock ?? .system) {
                         await AccessibilityChannel.$sendModeChangeObserver.withValue(effectObserver) { await handler(dependencies, params) }
                     }
                     let body = try #require(sharedJSONObject(sharedToolText(result)))
+                    if menuClock != nil {
+                        #expect(body["state"] as? String == "C")
+                        #expect(body["popup_menu_state"] as? String == "closed")
+                        #expect(f.routingModePresses == 0 && f.routingDestinationPresses == 0)
+                        #expect(!b.makeAXRuntime().children(f.mixer).contains { CFEqual($0, root) })
+                        return
+                    }
                     if let boundary = modePeerBoundary {
                         boundary.state = body["state"] as? String ?? "missing"
                         boundary.leafCount = f.routingModePresses
@@ -3097,7 +3125,7 @@ extension Issue965HeldSelectionAssociationTests {
                 return
             }
             let result = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_send_output_verified",
-                commandParams: params, mutationGate: gate) {
+                commandParams: params, mutationGate: gate, deadlineClock: menuClock?.clock ?? .system) {
                 await FeatureFlags.withAdr002TargetRefForTests(true) {
                     if restoring {
                         return await AXMixerStripBinding.$current.withValue(originalPair.strip) {
@@ -3188,6 +3216,13 @@ extension Issue965HeldSelectionAssociationTests {
                 }
             }
             let body = try #require(sharedJSONObject(sharedToolText(result)))
+            if menuClock != nil {
+                #expect(body["state"] as? String == "C")
+                #expect(body["popup_menu_state"] as? String == "closed")
+                #expect(f.routingModePresses == 0 && f.routingDestinationPresses == 0)
+                #expect(!b.makeAXRuntime().children(f.mixer).contains { CFEqual($0, root) })
+                return
+            }
             if noOpDestination != nil {
                 #expect(body["state"] as? String == "A", "An observed no-op does not need retirement authority")
                 let verified = try #require(body["verified"] as? Bool)

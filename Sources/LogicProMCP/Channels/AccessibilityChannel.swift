@@ -5,9 +5,10 @@ import Foundation
 /// Channel that reads and mutates Logic Pro state via the macOS Accessibility API.
 /// Primary channel for state queries (transport, tracks, mixer) and UI mutations
 /// (clicking mute/solo buttons, reading fader values, etc.)
-actor AccessibilityChannel: Channel {
+actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     let id: ChannelID = .accessibility
     private let runtime: Runtime
+    nonisolated var guardsControlWrites: Bool { runtime.observesWriteEffects }
     /// Accessibility reads block their thread until Logic answers. On a queue of its own this actor never holds a
     /// Swift concurrency thread that the protocol handlers need (#1906).
     private let executorQueue = DispatchSerialQueue(label: "logic-pro-mcp.AccessibilityChannel")
@@ -112,7 +113,7 @@ actor AccessibilityChannel: Channel {
         /// way when the user starts typing must stop at the next header, not at the next read of
         /// the cycle. The default, for a runtime that does not set it, reads `trackStates` and never
         /// stops.
-        let trackStatesStopping: @Sendable (@escaping @Sendable () -> Bool) -> (states: [TrackState]?, yielded: Bool)
+        let trackStatesStopping: @Sendable (@escaping @Sendable () -> Bool) -> RailRead
         let selectedTrack: @Sendable () -> ChannelResult
         let selectTrack: @Sendable ([String: String]) async -> ChannelResult
         let setTrackToggle: @Sendable ([String: String], String) -> ChannelResult
@@ -147,6 +148,7 @@ actor AccessibilityChannel: Channel {
         // markers / tempo) don't exist in Logic 12.x; the project-file
         // fallback now lives in `ResourceHandlers.read*`.
         let logicRuntime: AXLogicProElements.Runtime
+        let observesWriteEffects: Bool
         let observationMouseRuntime: AXMouseHelper.Runtime?
 
         init(
@@ -162,6 +164,7 @@ actor AccessibilityChannel: Channel {
             tracks: @escaping @Sendable () -> ChannelResult,
             trackStates: @escaping @Sendable () -> [TrackState]? = { nil },
             trackStatesStopping: (@Sendable (@escaping @Sendable () -> Bool) -> (states: [TrackState]?, yielded: Bool))? = nil,
+            pollRail: (@Sendable (@escaping @Sendable () -> Bool) -> RailRead)? = nil,
             selectedTrack: @escaping @Sendable () -> ChannelResult,
             selectTrack: @escaping @Sendable ([String: String]) async -> ChannelResult,
             setTrackToggle: @escaping @Sendable ([String: String], String) -> ChannelResult,
@@ -195,6 +198,7 @@ actor AccessibilityChannel: Channel {
                 try LibraryDiskScanner.scan()
             },
             logicRuntime: AXLogicProElements.Runtime = .production,
+            observesWriteEffects: Bool = false,
             observationMouseRuntime: AXMouseHelper.Runtime? = nil
         ) {
             self.isTrusted = isTrusted
@@ -208,7 +212,10 @@ actor AccessibilityChannel: Channel {
             self.setCycleRange = setCycleRange
             self.tracks = tracks
             self.trackStates = trackStates
-            self.trackStatesStopping = trackStatesStopping ?? { _ in (trackStates(), false) }
+            self.trackStatesStopping = pollRail ?? { stop in
+                let read = trackStatesStopping?(stop) ?? (trackStates(), false)
+                return (read.0, read.1, nil, false)
+            }
             self.selectedTrack = selectedTrack
             self.selectTrack = selectTrack
             self.setTrackToggle = setTrackToggle
@@ -233,6 +240,7 @@ actor AccessibilityChannel: Channel {
             self.frontDocumentPath = frontDocumentPath
             self.scanLibraryDisk = scanLibraryDisk
             self.logicRuntime = logicRuntime
+            self.observesWriteEffects = observesWriteEffects
             self.observationMouseRuntime = observationMouseRuntime
         }
 
@@ -292,11 +300,9 @@ actor AccessibilityChannel: Channel {
                 },
                 tracks: { AccessibilityChannel.defaultGetTracks(runtime: logicRuntime) },
                 trackStates: { AccessibilityChannel.defaultGetTrackStates(runtime: logicRuntime) },
-                trackStatesStopping: { stop in
-                    let read = AccessibilityChannel.defaultGetTrackStates(
-                        runtime: logicRuntime, preferringShallowExactRail: true, stoppingWhen: stop
-                    )
-                    return (read.states, read.yielded)
+                pollRail: { stop in
+                    AccessibilityChannel.defaultGetTrackStates(runtime: logicRuntime,
+                        preferringShallowExactRail: true, observingDocument: true, stoppingWhen: stop)
                 },
                 selectedTrack: { AccessibilityChannel.defaultGetSelectedTrack(runtime: logicRuntime) },
                 selectTrack: {
@@ -361,6 +367,7 @@ actor AccessibilityChannel: Channel {
                 frontDocumentPath: frontDocumentPath,
                 scanLibraryDisk: scanLibraryDisk,
                 logicRuntime: logicRuntime,
+                observesWriteEffects: true,
                 observationMouseRuntime: observationMouseRuntime
             )
         }
@@ -475,6 +482,8 @@ actor AccessibilityChannel: Channel {
     ) async throws -> SessionPopulationObservation.FreshPopulation {
         try SessionPopulationObservation.requireOwnedAcquisition()
         defer { readFocusScope?.retain(nil) }
+        let regionSelection = request.allowUINavigation && request.domains.contains(.associations)
+            ? InspectionRegionSelection(runtime: runtime.logicRuntime) : nil
         var navigation: OwnedMixerObservationNavigation?
         var stackNavigation: OwnedTrackStackObservationNavigation?
         var originalPresentation: SessionPopulationObservation.FreshPopulation?
@@ -498,7 +507,7 @@ actor AccessibilityChannel: Channel {
            case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime.logicRuntime),
            let candidate = HeldSelectionAssociation(window: window, logic: runtime.logicRuntime,
                 expectedProject: navigationProject, requiresProjectReference: request.projectRef != nil,
-                allowsSelectedChildRailEntry: true) {
+                allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: request.scope == .wholeProject) {
             association = candidate
             readFocusScope?.retainAssociation(candidate)
         }
@@ -1042,6 +1051,7 @@ actor AccessibilityChannel: Channel {
                     allHeldHeaders: request.scope == .wholeProject,
                     narrowChallengeHeaders: (population.tracks ?? []).filter { $0.isStackHeader == false }
                         .compactMap(\.physicalBinding),
+                    challengePopulation: population,
                     populationReadDuration: populationReadDuration)
                 population.uiEffects = association.effects
                 if association.effects.reason != nil { population.stable = false }
@@ -1060,11 +1070,21 @@ actor AccessibilityChannel: Channel {
                         guard let a = try? encoder.encode(lhs), let b = try? encoder.encode(rhs) else { return false }
                         return a == b
                     }
-                    if current?.stable != true || !sameValues(population.project, current?.project)
-                        || !sameValues(population.tracks, current?.tracks)
-                        || population.tracks?.map(\.selectionReadback) != current?.tracks?.map(\.selectionReadback)
-                        || population.tracks?.map(\.hideButtonReadback) != current?.tracks?.map(\.hideButtonReadback)
-                        || !sameValues(population.strips, current?.strips) {
+                    func difference() -> String? {
+                        guard let current, current.stable else { return "restored_read" }
+                        if association.hasPassiveMixerGroup {
+                            return association.restoredIdentityDifference(population, current)
+                        }
+                        guard sameValues(population.project, current.project) else { return "project" }
+                        guard sameValues(population.tracks, current.tracks) else { return "track_values" }
+                        guard population.tracks?.map(\.selectionReadback) == current.tracks?.map(\.selectionReadback)
+                        else { return "track_selection" }
+                        guard population.tracks?.map(\.hideButtonReadback) == current.tracks?.map(\.hideButtonReadback)
+                        else { return "track_hide" }
+                        return sameValues(population.strips, current.strips) ? nil : "strip_values"
+                    }
+                    if let field = difference() {
+                        Log.info("Association population refused: field=\(field)", subsystem: "ax")
                         population.selectionAssociations = []
                         population.stable = false
                         population.uiEffects.reason = "association_population_moved"
@@ -1332,6 +1352,9 @@ actor AccessibilityChannel: Channel {
             if population.stable, stackEffects.restoration == "restored" {
                 population.disclosureExposures = disclosureExposures
             }
+            if regionSelection?.restore(runtime: runtime.logicRuntime, effects: &population.uiEffects) == false {
+                population.stable = false
+            }
             try SessionPopulationObservation.requireOwnedAcquisition()
             return population
         } catch {
@@ -1342,9 +1365,10 @@ actor AccessibilityChannel: Channel {
             }
             let stack = await stackNavigation?.restoreAfterInterruptedRead(stoppingWhen: stop) ?? .init()
             let mixer = await navigation?.restore(stoppingWhen: stop) ?? .init()
-            let effects = mergedEffects(routingEffects,
+            var effects = mergedEffects(routingEffects,
                 mergedEffects(exposedMixerEndEffects,
                     mergedEffects(association?.effects ?? .init(), mergedEffects(stack, mixer))))
+            regionSelection?.restore(runtime: runtime.logicRuntime, effects: &effects)
             throw SessionPopulationObservation.NavigationAcquisitionError(cause: error, effects: effects)
         }
     }
@@ -1831,6 +1855,14 @@ actor AccessibilityChannel: Channel {
             if let path { metadata = await LogicProjectFileReader.readPath(path, runtime: fileReader) }
             else { metadata = nil }
             try check()
+            let saved: SavedTrackRail?
+            if request.scope == .wholeProject, before.hiddenView?.shown != false,
+               let document = before.document, let count = metadata?.trackCount,
+               let tracks = before.tracks, count == tracks.count,
+               tracks.allSatisfy({ $0.isStackHeader == false && $0.hideButtonReadback != true }) {
+                saved = SavedTrackRail.read(document: document, window: window, ax: logic.ax, reader: fileReader)
+            } else { saved = nil }
+            try check()
             let first = SessionPopulationObservation.FreshPopulation(
                 project: before.title.map { .init(name: Self.projectName(fromWindowTitle: $0), filePath: path, source: "ax_request_read") },
                 tracks: before.tracks, strips: before.strips, fileTrackCount: metadata?.trackCount,
@@ -1887,6 +1919,25 @@ actor AccessibilityChannel: Channel {
                 let finalSelectedTracks = wantsTracks ? try readSelectedTracks(currentHeaders, states: after.tracks, in: window) : nil
                 let finalPresentation = sharedRead && after.mixerBinding != nil
                     ? try AXLogicProElements.mixerPresentationRead(binding: after.mixerBinding!, runtime: logic.ax, checking: checkAXRead) : nil
+                let savedOrderMatches: Bool
+                if let saved, let states = after.tracks, let headers = currentHeaders,
+                   let metadata,
+                   let unique = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: logic),
+                   SavedTrackRail.holds(headers, on: unique, ax: logic.ax), headers.count == states.count {
+                    var exact = true
+                    for (header, state) in zip(headers, states) {
+                        try checkAXRead()
+                        guard state.isStackHeader == false, state.hideButtonReadback != true,
+                              case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(from: header, runtime: logic.ax),
+                              name.utf8.elementsEqual(state.name.utf8) else { exact = false; break }
+                    }
+                    savedOrderMatches = exact && SavedTrackRail.holds(headers, on: unique, ax: logic.ax)
+                        && fileReader.mtime(metadata.bundlePath.appendingPathComponent("Alternatives/000/MetaData.plist")) == metadata.metadataMTime
+                        && saved.confirms(states.map(\.name), window: window, ax: logic.ax, reader: fileReader)
+                } else { savedOrderMatches = false }
+                let dirty = wantsTracks && !savedOrderMatches && finalSinglePageEnd == nil
+                    && SavedTrackRail.edited(window, logic.ax) == true
+                try check()
                 let finalDocument: String?
                 let finalDocumentReadable: Bool
                 switch AXLogicProElements.projectPickerDocumentRead(window, runtime: logic) {
@@ -1971,6 +2022,18 @@ actor AccessibilityChannel: Channel {
                     after.transport.map { [$0.controlBar, $0.play, $0.record] })
                     && before.transport?.isPlaying == after.transport?.isPlaying
                     && before.transport?.isRecording == after.transport?.isRecording
+                let pageHeld = stable && before.singlePageEnd?.matches(after.singlePageEnd) == true
+                    && after.singlePageEnd?.matches(finalSinglePageEnd) == true
+                let endSource = pageHeld ? "ax_all_shown_single_page"
+                    : (savedOrderMatches ? SavedTrackRail.source : nil)
+                let trackGap: SavedTrackRail.Gap?
+                if !stable || !wantsTracks || request.scope != .wholeProject || endSource != nil { trackGap = nil }
+                else if before.tracks?.contains(where: { $0.stackCollapsed == true }) == true { trackGap = .closedStack }
+                else if before.hiddenView?.shown == false || before.tracks?.contains(where: { $0.hideButtonReadback == true }) == true {
+                    trackGap = .hidden
+                } else if path == nil || dirty { trackGap = .save }
+                else if before.tracks?.contains(where: { $0.isStackHeader == true }) == true { trackGap = .flat }
+                else { trackGap = .order }
                 let candidate = SessionPopulationObservation.FreshPopulation(
                     project: project, tracks: sharedRead ? afterTracks : beforeTracks, strips: sharedRead ? afterStrips : beforeStrips,
                     fileTrackCount: metadata?.trackCount, beganAt: beganAt, endedAt: Date(), stable: stable,
@@ -1986,8 +2049,7 @@ actor AccessibilityChannel: Channel {
                             uiLocale: sameBytes(before.uiLocale, after.uiLocale) ? before.uiLocale : nil,
                             mixerOwners: before.mixerOwners) : nil,
                     hiddenTracksShown: stable ? before.hiddenView?.shown : nil,
-                    populationEndSource: stable && before.singlePageEnd?.matches(after.singlePageEnd) == true
-                        && after.singlePageEnd?.matches(finalSinglePageEnd) == true ? "ax_all_shown_single_page" : nil,
+                    populationEndSource: stable ? endSource : nil, trackGap: trackGap,
                     selectedTrackMembershipObserved: stable && before.selectedTracks != nil
                 )
                 return candidate
@@ -2014,13 +2076,13 @@ actor AccessibilityChannel: Channel {
     /// `stop` answers true (`AccessibilityChannel.Runtime.trackStatesStopping`).
     nonisolated func readTrackStates(
         stoppingWhen stop: @escaping @Sendable () -> Bool
-    ) async -> (states: [TrackState]?, yielded: Bool) {
+    ) async -> RailRead {
         await admitted { $0.readTrackStatesAdmitted(stoppingWhen: stop) }
     }
 
     private func readTrackStatesAdmitted(
         stoppingWhen stop: @escaping @Sendable () -> Bool
-    ) -> (states: [TrackState]?, yielded: Bool) {
+    ) -> RailRead {
         let token = occupancy.enter("track.read_track_states")
         defer { occupancy.exit(token) }
         return runtime.trackStatesStopping(stop)
@@ -2077,6 +2139,18 @@ actor AccessibilityChannel: Channel {
         return await admitted { await $0.executeIsolatedTimed(operation: operation, params: params, waitID: waitID) }
     }
 
+    nonisolated var selectionRuntime: AXLogicProElements.Runtime? {
+        guardsControlWrites ? runtime.logicRuntime : nil
+    }
+
+    nonisolated func protectSurfaceChain(_ field: ControlSelection.Field, operation: String, params: [String: String],
+                                         write: @escaping @Sendable () async -> ChannelResult) async -> ChannelResult {
+        await admitted { actor in
+            await ControlSelection.protect(field, params: params, runtime: actor.runtime.logicRuntime, surface: true,
+                                           operation: operation, isolation: actor, write: write)
+        }
+    }
+
     /// The actor entry every routed operation takes: records the holding (#1565) around the work.
     private func executeIsolatedTimed(operation: String, params: [String: String], waitID: Int?) async -> ChannelResult {
         ReadTimeline.current?.acquired(waitID)
@@ -2084,10 +2158,228 @@ actor AccessibilityChannel: Channel {
         defer { occupancy.exit(token) }
         // Cancellation can arrive while this read is waiting for the serial AX actor.
         if let cancelled = Self.transportReadCancellation(operation: operation) { return cancelled }
-        let result = await executeIsolated(operation: operation, params: params)
+        let watch = runtime.observesWriteEffects && PopupWatch.covers(operation) ? PopupWatch(runtime.logicRuntime) : nil
+        var result: ChannelResult
+        // Automation and Aux acquire their targets inside their own Mixer loans.
+        if guardsControlWrites, let field = ControlSelection.fields[operation], ControlSelection.covered != field,
+           field != .automation, field != .aux {
+            result = await ControlSelection.protect(field, params: params, runtime: runtime.logicRuntime, operation: operation) {
+                await self.executeIsolated(operation: operation, params: params)
+            }
+            // A refusal of the guard keeps the form these commands promise for their own answers.
+            if operation.hasPrefix("plugin."), operation.hasSuffix("_verified"),
+               var body = decodedJSONObject(result.message), body["hc_schema"] == nil {
+                body["hc_schema"] = HonestContract.schemaVersionV2
+                body["operation"] = "logic_plugins." + operation.dropFirst("plugin.".count)
+                result = result.with(message: HonestContract.jsonString(body))
+            }
+        } else {
+            result = await executeIsolated(operation: operation, params: params)
+        }
+        if let watch { result = watch.finishing(result, runtime: runtime.logicRuntime) }
         ReadTimeline.mark("ax_operation_done:\(operation)")
         if let cancelled = Self.transportReadCancellation(operation: operation) { return cancelled }
         return result
+    }
+
+    // These reads are optional evidence only. A mock channel without an AX
+    // runtime must never consult the live process.
+    nonisolated func observedRegions() async -> ObservedRegions? {
+        await admitted { $0.observedRegionsAdmitted() }
+    }
+
+    private func observedRegionsAdmitted() -> ObservedRegions? {
+        guard runtime.observesWriteEffects, runtime.isLogicProRunning(),
+              Self.textEditorFocusedRefusal(runtime: runtime.logicRuntime) == nil else { return nil }
+        return ObservedRegions(runtime: runtime.logicRuntime)
+    }
+
+    struct PluginSelection {
+        let document: String
+        let selected: [Int]
+
+        func reportingChange(to after: PluginSelection?, in result: ChannelResult) -> ChannelResult {
+            guard let after, document.utf8.elementsEqual(after.document.utf8),
+                  selected != after.selected else { return result }
+            let change = ["before": selected, "after": after.selected]
+            return result.with(message: HonestContract.addExtras(["observed_track_selection": change], into: result.message))
+        }
+    }
+
+    private func pluginSelection() -> PluginSelection? {
+        let logic = runtime.logicRuntime
+        guard runtime.observesWriteEffects, runtime.isLogicProRunning(),
+              let window = AXLogicProElements.mainWindow(runtime: logic),
+              case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: logic),
+              !document.isEmpty, let rows = ToggleSelection(runtime: logic),
+              let current = AXLogicProElements.mainWindow(runtime: logic), CFEqual(window, current) else { return nil }
+        return PluginSelection(document: document, selected: rows.selected.indices.filter { rows.selected[$0] })
+    }
+
+    struct ObservedArm: Sendable {
+        let document: String
+        let index: Int
+        let armed: Bool
+    }
+
+    enum ArmRead: Sendable {
+        case observed(ObservedArm)
+        case unavailable(String)
+    }
+
+    static func headerArm(_ header: AXUIElement, document: String, index: Int, ax: AXHelpers.Runtime) -> ArmRead {
+        guard case .success(let controls) = AXHelpers.childrenResult(header, runtime: ax) else {
+            return .unavailable("header_children")
+        }
+        // The header exposes Record Enable directly. A nested transport
+        // control or a checkbox with a mixed value is not evidence.
+        let matches = controls.filter {
+            guard AXHelpers.getRole($0, runtime: ax) == kAXCheckBoxRole as String,
+                  let description = AXHelpers.getDescription($0, runtime: ax) else { return false }
+            return AXLocalePolicy.trackRecordEnableCheckbox.matches(description, mode: .exact)
+                || AXLocalePolicy.trackRecordEnableRecording.matches(description, mode: .exact)
+                || AXLocalePolicy.trackRecordButton.matches(description, mode: .exact)
+        }
+        guard matches.count == 1 else { return .unavailable(matches.isEmpty ? "checkbox_missing" : "checkbox_ambiguous") }
+        guard let armed = AXValueExtractors.extractButtonState(matches[0], runtime: ax) else {
+            return .unavailable("checkbox_value")
+        }
+        return .observed(ObservedArm(document: document, index: index, armed: armed))
+    }
+
+    // The mutation gate serializes seeks. Keep the actual project window from
+    // before submission, including when the project has unsaved recordings.
+    private var gotoWindow: AXUIElement?
+
+    nonisolated func gotoPlaybackEvidence() async -> GotoPlaybackEvidence {
+        await admitted { $0.gotoPlaybackEvidenceAdmitted() }
+    }
+
+    private func gotoPlaybackEvidenceAdmitted() -> GotoPlaybackEvidence {
+        guard let window = gotoWindow else { return .unavailable("project_unavailable") }
+        return Self.gotoPlaybackEvidence(in: window, runtime: runtime.logicRuntime)
+    }
+
+    static func gotoPlaybackEvidence(in window: AXUIElement, runtime logic: AXLogicProElements.Runtime) -> GotoPlaybackEvidence {
+        let ax = logic.ax
+        func blocker() -> String? {
+            guard let pid = logic.logicProPID(), logic.focusedApplicationPID() == pid else {
+                return "logic_not_frontmost"
+            }
+            let dialog = AXLogicProElements.dialogPresenceReason(runtime: logic)
+            if dialog.isBlocked { return dialog.namesAnActualDialog ? "dialog_present" : dialog.rawValue }
+            guard let current = AXLogicProElements.mainWindow(runtime: logic) else { return "project_unavailable" }
+            return CFEqual(current, window) ? nil : "project_changed"
+        }
+        if let reason = blocker() { return .unavailable(reason) }
+
+        // The position field's ranges give the carries. In Beats & Project
+        // the LCD also shows the current meter as a single numerator/denominator.
+        let sliders = AXLogicProElements.playheadPositionSliders(runtime: logic)
+        var maxima = sliders.map { slider -> Int? in
+            guard let max: NSNumber = AXHelpers.getAttribute(slider, "AXMaxValue", runtime: ax),
+                  let value = Int(exactly: max.doubleValue), value > 0 else { return nil }
+            return value
+        }
+        if maxima.count >= 2, let bar = AXLogicProElements.getControlBar(runtime: logic) {
+            let meters = AXHelpers.findAllDescendants(of: bar, role: kAXPopUpButtonRole,
+                maxDepth: 8, runtime: ax).compactMap { item -> Int? in
+                guard let value: String = AXHelpers.getAttribute(item, "AXValue", runtime: ax) else { return nil }
+                let pair = value.split(separator: "/", omittingEmptySubsequences: false)
+                guard pair.count == 2, let beats = Int(pair[0]), beats > 0,
+                      let unit = Int(pair[1]), unit > 0 else { return nil }
+                return beats
+            }
+            if meters.count == 1 { maxima[1] = meters[0] }
+            if meters.count > 1 { maxima[1] = nil }
+        }
+        if let reason = blocker() { return .unavailable(reason) }
+        return .observed(maxima: maxima)
+    }
+
+    nonisolated func observedArm() async -> ArmRead {
+        await admitted { $0.observedArmAdmitted() }
+    }
+
+    private func observedArmAdmitted() -> ArmRead {
+        let logic = runtime.logicRuntime
+        guard runtime.observesWriteEffects, runtime.isLogicProRunning() else { return .unavailable("observer") }
+        guard let window = AXLogicProElements.mainWindow(runtime: logic) else { return .unavailable("window") }
+        guard case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: logic),
+              !document.isEmpty else { return .unavailable("document") }
+        guard let rows = ToggleSelection(runtime: logic) else { return .unavailable("headers_or_selection") }
+        guard rows.selected.filter({ $0 }).count == 1, let index = rows.selected.firstIndex(of: true) else {
+            return .unavailable("selection_not_exclusive")
+        }
+        return Self.headerArm(rows.headers[index], document: document, index: index, ax: logic.ax)
+    }
+
+    static func performTrackWrite(operation: String, params: [String: String], runtime: Runtime) async -> ChannelResult {
+        func write() async -> ChannelResult {
+            switch operation {
+            case "track.set_mute": return runtime.setTrackToggle(params, AXLocalePolicy.trackMuteButton.canonical)
+            case "track.set_solo": return runtime.setTrackToggle(params, AXLocalePolicy.trackSoloButton.canonical)
+            case "track.set_arm": return runtime.setTrackToggle(params, AXLocalePolicy.trackRecordButton.canonical)
+            case "track.set_automation":
+                if ControlSelection.covered == .automation {
+                    return await setAutomationMode(params: params, runtime: runtime.logicRuntime)
+                }
+                // Observe the selection inside the Mixer loan, before opening the mode menu.
+                return await ControlSelection.protect(.automation, params: params, runtime: runtime.logicRuntime) {
+                    await setAutomationMode(params: params, runtime: runtime.logicRuntime)
+                }
+            default: return await trackStack(params: params, runtime: runtime.logicRuntime)
+            }
+        }
+        if ControlSelection.covered == .automation && operation == "track.set_automation" { return await write() }
+        if ["track.set_arm", "track.set_mute", "track.set_solo"].contains(operation) {
+            // Most toggles need no Mixer. Borrow it only when the track could not be selected alone,
+            // a refusal that always comes before the key.
+            let first = await write()
+            guard !ControlSelection.directedToggle, !first.isSuccess,
+                  decodedJSONObject(first.message)?["selection_error"] as? String == "selection_not_exclusive",
+                  textEditorFocusedRefusal(runtime: runtime.logicRuntime) == nil,
+                  ControlSelection.toggleOrigin?.sameRows(checkSelection: true) != false,
+                  case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime.logicRuntime),
+                  case .notFound = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime.logicRuntime)
+            else { return first }
+            if let router = ControlSelection.toggleRouter, let index = params["index"].flatMap(Int.init),
+               let prior = ControlSelection.toggleOrigin?.rail ?? ToggleSelection(runtime: runtime.logicRuntime),
+               prior.headers.indices.contains(index),
+               let original = prior.selected.firstIndex(of: true), prior.selected.lastIndex(of: true) == original {
+                func select(_ row: Int) async -> ChannelResult {
+                    await router.route(operation: "track.select", params: ["index": String(row)])
+                }
+                if original != index { ControlSelection.regions?.capture(runtime.logicRuntime) }
+                let selected = await select(index)
+                let temporary = prior.headers.indices.map { $0 == index }
+                guard channelResultIsVerified(selected), prior.current(runtime: runtime.logicRuntime) == temporary
+                else { return first }
+                let result = await ControlSelection.$pressedTrack.withValue(index) { await write() }
+                guard original != index else { return result }
+                var restored = false
+                if prior.current(runtime: runtime.logicRuntime) == temporary,
+                   textEditorFocusedRefusal(runtime: runtime.logicRuntime) == nil {
+                    restored = channelResultIsVerified(await select(original))
+                }
+                return result.with(message: MCUChannel.withProbeSelection(result.message,
+                    probeExtras: ["selection_before": original, "selection_restored": restored], restored: restored))
+            }
+            let second = await trackMixerWrite(operation: operation, runtime: runtime.logicRuntime) {
+                // Rebind the guard inside the loan. The hidden Mixer may hold
+                // an Undo group even when the rail was already a singleton.
+                guard runtime.observesWriteEffects else { return await write() }
+                guard let field = ControlSelection.fields[operation],
+                      ControlSelection.Mixer.read(runtime.logicRuntime) != nil else { return first }
+                return await ControlSelection.protect(field, params: params, runtime: runtime.logicRuntime,
+                                                      operation: operation, write: write)
+            }
+            return HonestContract.stateCErrorCode(second.message) == "element_not_found" ? first : second
+        }
+        if operation == "track.stack" && params["action"] != "create" {
+            return await write()
+        }
+        return await trackMixerWrite(operation: operation, runtime: runtime.logicRuntime, write: write)
     }
 
     private func executeIsolated(operation: String, params: [String: String]) async -> ChannelResult {
@@ -2152,6 +2444,10 @@ actor AccessibilityChannel: Channel {
             return await regionEdit(RegionEditCommand(rawValue: String(operation.dropFirst("edit.".count)))!)
 
         case "transport.play":
+            guard !Task.isCancelled else {
+                return .error(HonestContract.encodeStateC(error: .cancelled, hint: "Cancelled before Play.",
+                    extras: ["write_attempted": false]))
+            }
             return runtime.toggleTransportButton("Play")
         case "transport.stop":
             return runtime.toggleTransportButton("Stop")
@@ -2199,6 +2495,7 @@ actor AccessibilityChannel: Channel {
             // Why the route needs it is NOT established. What is established is the pair above: an
             // in-request read fixes it and an earlier one does not. Do not delete this as a
             // pointless warm-up without reproducing that pair first.
+            gotoWindow = runtime.observesWriteEffects ? AXLogicProElements.mainWindow(runtime: runtime.logicRuntime) : nil
             _ = runtime.transportState()
             return await AccessibilityChannel.gotoPositionViaBarSlider(
                 params: params, runtime: runtime.logicRuntime,
@@ -2238,14 +2535,9 @@ actor AccessibilityChannel: Channel {
         // MARK: - Track mutations
         case "track.select":
             return await runtime.selectTrack(params)
-        case "track.set_mute":
-            return runtime.setTrackToggle(params, AXLocalePolicy.trackMuteButton.canonical)
-        case "track.set_solo":
-            return runtime.setTrackToggle(params, AXLocalePolicy.trackSoloButton.canonical)
-        case "track.set_arm":
-            return runtime.setTrackToggle(params, AXLocalePolicy.trackRecordButton.canonical)
-        case "track.set_automation":
-            return await AccessibilityChannel.setAutomationMode(params: params, runtime: runtime.logicRuntime)
+        case "track.set_mute", "track.set_solo", "track.set_arm", "track.set_automation", "track.stack":
+            let runtime = self.runtime
+            return await Self.performTrackWrite(operation: operation, params: params, runtime: runtime)
 
         case "track.set_input_monitoring":
             return Self.defaultSetTrackInputMonitoring(params: params, runtime: runtime.logicRuntime)
@@ -2376,9 +2668,6 @@ actor AccessibilityChannel: Channel {
                 runtime: runtime.logicRuntime
             )
 
-        case "track.stack":
-            return await AccessibilityChannel.trackStack(params: params, runtime: runtime.logicRuntime)
-
         case "track.delete":
             guard let index = params["index"].flatMap(Int.init), let name = params["name"] else {
                 return .error(HonestContract.encodeStateC(error: .invalidParams, hint: "track.delete needs 'index' and 'name'"))
@@ -2454,7 +2743,18 @@ actor AccessibilityChannel: Channel {
             guard let safePath = AccessibilityChannel.validatedMIDIImportPath(path) else {
                 return .error("midi.import_file path must be a server-managed LogicProMCP temp .mid")
             }
-            return await runtime.importMIDIFile(safePath)
+            let logic = runtime.logicRuntime
+            let watch = runtime.observesWriteEffects ? AXLogicProElements.mainWindow(runtime: logic)
+                .flatMap { PanelWatch(owner: $0, runtime: logic, kind: .midi(safePath)) } : nil
+            if runtime.observesWriteEffects && watch == nil {
+                return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+                    hint: "MIDI import needs a readable project window without a dialog.",
+                    extras: ["operation": operation, "write_attempted": false]))
+            }
+            let result = await runtime.importMIDIFile(safePath)
+            guard let watch, watch.additions()?.isEmpty != true else { return result }
+            _ = watch.identified()
+            return watch.reporting(result, key: "import_panel_closed", closed: watch.close())
 
         // MARK: - Navigation
         case "nav.get_markers":
@@ -2561,8 +2861,10 @@ actor AccessibilityChannel: Channel {
         case "plugin.get_channel_eq_state_verified":
             return await AccessibilityChannel.defaultGetChannelEQStateVerified(params: params, runtime: runtime.logicRuntime)
         case "plugin.set_param_verified":
-            return await AccessibilityChannel.defaultSetParamVerified(
+            let before = pluginSelection()
+            let result = await AccessibilityChannel.defaultSetParamVerified(
                 params: params, runtime: runtime.logicRuntime, frontDocumentPath: runtime.frontDocumentPath ?? { nil })
+            return before?.reportingChange(to: pluginSelection(), in: result) ?? result
         case "plugin.set_eq_band_verified":
             return await AccessibilityChannel.defaultSetEQBandVerified(
                 params: params, runtime: runtime.logicRuntime, frontDocumentPath: runtime.frontDocumentPath ?? { nil })

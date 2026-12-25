@@ -137,7 +137,7 @@ extension AccessibilityChannel {
         }
         guard let observation = HeldSelectionAssociation(
                 window: original.window, logic: runtime, expectedProject: nil,
-                requiresProjectReference: false, allowsSelectedChildRailEntry: true,
+                requiresProjectReference: false, allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true,
                 retainedMixerSource: original),
               CFEqual(observation.mixer, original.mixer),
               observation.document.utf8.elementsEqual(original.document.utf8),
@@ -2004,7 +2004,21 @@ extension AccessibilityChannel {
                   }) == true else { return (accepted, false) }
             return (accepted, exactOrdinaryOutputOwner())
         }
+        // Forward custody expires with the request. Dismiss only the very same
+        // sole child menu under the original Mixer, never the focused popup.
+        func stopSendIfExpired() -> CheckedOutputReading? {
+            guard sendReplacement != nil, !OperationTraceContext.admitMenuChoice() else { return nil }
+            if runtime.logicProPID() == pid, runtime.ax.actionNames(root).contains(kAXCancelAction as String),
+               let menus = checkedOutputPopupMenus(in: physical.mixer, runtime: runtime.ax),
+               menus.count == 1, CFEqual(menus[0], root) {
+                _ = AXHelpers.performActionResult(root, kAXCancelAction as String, runtime: runtime.ax)
+            }
+            extras["popup_menu_state"] = checkedOutputPopupMenus(in: physical.mixer, runtime: runtime.ax)?.isEmpty == true
+                && runtime.onScreenWindowList().map { LogicOnScreenWindows.popupMenuCount($0, logicPID: pid) == 0 } == true ? "closed" : "not_restored"
+            return refuse(OperationTraceContext.menuChoiceError, "Stopped before selecting the send item.")
+        }
         func cancelledReading(priorCancelSucceeded: Bool = false) async -> CheckedOutputReading {
+            if let stopped = stopSendIfExpired() { return stopped }
             let cleanup = await Task { @Sendable in
                 Self.$interruptedOutputPopupInverse.withValue(true) {
                     let noHelp = AXHelpers.HelpReadGuard(allowHelpReads: false,
@@ -2036,6 +2050,7 @@ extension AccessibilityChannel {
         if interrupted() { return await cancelledReading() }
         guard sourceOwned(ownedPopup: root) || exactOrdinaryOutputReadCustody() else {
             if interrupted() { return await cancelledReading() }
+            if let stopped = stopSendIfExpired() { return stopped }
             let cleanup = cleanupExactOrdinaryOutputRoot()
             extras["popup_cancel_succeeded"] = cleanup.accepted
             extras["popup_menu_state"] = cleanup.closed ? "closed" : "not_restored"
@@ -2286,6 +2301,7 @@ extension AccessibilityChannel {
                 return writerMenuOwned()
             }
             func closeBeforeRefusal(_ error: HonestContract.FailureError, _ hint: String) -> CheckedOutputReading {
+                if let stopped = stopSendIfExpired() { return stopped }
                 if writerMenuOwned(), runtime.ax.actionNames(root).contains(kAXCancelAction as String), writerMenuOwned() {
                     _ = AXHelpers.performActionResult(root, kAXCancelAction as String, runtime: runtime.ax)
                 }
@@ -2504,8 +2520,9 @@ extension AccessibilityChannel {
             }
             // The last step (order documented in finalBoundary): a refusal, or nothing and the press follows.
             if let (error, hint) = finalBoundary() { return closeBeforeRefusal(error, hint) }
-            extras["write_attempted"] = true; extras["menu_path"] = path
+            if let stopped = stopSendIfExpired() { return stopped }
             _ = AXHelpers.performActionResult(item, kAXPressAction as String, runtime: runtime.ax)
+            extras["write_attempted"] = true; extras["menu_path"] = path
             // Only the attempted destination press may change this display label.
             // Original CF control/path custody, readable label, transport and owner
             // guards still apply; a fresh checked destination decides the effect.

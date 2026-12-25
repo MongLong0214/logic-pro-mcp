@@ -1,0 +1,11 @@
+{
+  "record": "2026-12-25-help-tag-windows",
+  "fixture": "<fixture>",
+  "directory": "<tmp>",
+  "indices": "zero-based",
+  "samples": [
+    {"source":"t7q-wins.log:1-4","time":"21:13:43","roles":["AXHelpTag","AXWindow","AXWindow"],"helpTags":[{"title":"","bounds":[550.0,230.0,108.0,18.0],"children":[]}]},
+    {"source":"t7q-wins.log:5-7","time":"21:13:51","roles":["AXWindow","AXWindow"],"helpTags":[]},
+    {"source":"t7q-wins.log:8-11","time":"21:13:51","roles":["AXHelpTag","AXWindow","AXWindow"],"helpTags":[{"title":"","bounds":[550.0,230.0,98.0,18.0],"children":[]}]}
+  ]
+}

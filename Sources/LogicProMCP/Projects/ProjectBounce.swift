@@ -283,7 +283,8 @@ enum ProjectBounce {
             return .success(HonestContract.encodeStateB(
                 reason: outcome.header == nil ? .readbackUnavailable : .readbackMismatch, extras: extras))
         case .refused:
-            extras["safe_to_retry"] = true
+            // A pre-press refusal can leave a panel or Cycle change behind.
+            extras["safe_to_retry"] = outcome.stage == "artifact_exists" || outcome.stage == "no_project_named"
             extras["verified"] = false
             return .error(HonestContract.encodeStateC(
                 error: outcome.stage == "artifact_exists" ? .invalidParams : .unsupportedState, hint: outcome.hint ?? "", extras: extras))

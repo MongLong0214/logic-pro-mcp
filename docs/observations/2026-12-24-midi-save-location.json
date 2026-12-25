@@ -1,0 +1,66 @@
+{
+  "schema": 3,
+  "id": "2026-12-24-midi-save-location",
+  "date": "2026-12-24",
+  "subject": "MIDI export save-panel location",
+  "question": "Can the location popup identify the destination while the browser lists are empty?",
+  "verdict": "partial",
+  "issues": [],
+  "surface": "project.export",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "Open MIDI export and enter a temporary folder containing a marker via the slash sheet. Compare its basename with the where popup and count the column lists through ten seconds. Cancel and repeat with a fresh folder.",
+    "expected": "The popup matches at the first sample and all column lists remain empty at the sampled times.",
+    "cost": "Requires a disposable project and live AX access. Allow a few minutes."
+  },
+  "depends": [
+    "Sources/LogicProMCP/MIDI/MIDITrackExportPanel.swift:MIDITrackExportPanel.locationMatches"
+  ],
+  "evidence": [
+    "evidence/2026-12-24-midi-save-location.trace.json"
+  ],
+  "method": "Compared the save-panel AXPopUpButton value with each marker parent. Counted ColumnView lists separately from the sidebar.",
+  "observations": [
+    {
+      "sheet_closed_seconds": [
+        0.6,
+        0.597
+      ],
+      "samples_seconds": [
+        [
+          0.602,
+          2.005,
+          5.006,
+          10.006
+        ],
+        [
+          0.599,
+          2.006,
+          5.006,
+          10.006
+        ]
+      ],
+      "identifier": "where popup",
+      "AXValue": "<tmp>",
+      "columns": 8,
+      "each_list_count": 0,
+      "sidebar_count": 20
+    }
+  ],
+  "conclusion": "Both passes exposed the folder name at the first reading. Even the last reading showed no file entries.",
+  "limits": [
+    "A basename alone cannot distinguish equal names in different directories. Both passes cancelled before saving.",
+    "One project fixture, one Logic host and one language (ko-KR)."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "The comparison is between a temporary directory name and live list counts."
+  }
+}

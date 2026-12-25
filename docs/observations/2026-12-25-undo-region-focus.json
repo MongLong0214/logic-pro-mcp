@@ -1,0 +1,52 @@
+{
+  "schema": 3,
+  "id": "2026-12-25-undo-region-focus",
+  "date": "2026-12-25",
+  "subject": "Track focus after undoing a region split",
+  "question": "Does selecting the track shown in the Inspector move the track list after Undo?",
+  "verdict": "partial",
+  "issues": [
+    1697,
+    2008
+  ],
+  "surface": "arrange.track_headers",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "Split a region on track index 3, select index 2 and undo the split. Read the Inspector, selected headers, strips and regions. In fresh trials select index 3 via Mackie or Mixer, then try Mackie index 2 followed by 3.",
+    "expected": "The direct actions move only the Mixer. Selecting another track first brings both views to the region track.",
+    "cost": "Requires a disposable Logic project and live Accessibility access."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Channels/MCUChannel.swift:MCUChannel.executeSelect",
+    "Sources/LogicProMCP/Channels/ControlSelection.swift:ControlSelection.focusDetour"
+  ],
+  "evidence": [
+    "evidence/2026-12-25-undo-region-focus.trace.json"
+  ],
+  "method": "Track names use stable fixture aliases. Compared Korean UI snapshots in stuck.log with the independent watch.log sequence. <fixture>-3 is row index 3 in the base reading. Rail and mix are selected indices, reg lists selected regions.",
+  "observations": [
+    {"source":"stuck.log:9","rows":["<fixture>-0","<fixture>-1","<fixture>-2","<fixture>-3"]},
+    {"source":"stuck.log:12-14","action":"mackie 3","before":{"rail":[2],"mix":[2],"reg":[0]},"inspectorBefore":"<fixture>-3","last":{"rail":[2],"mix":[3],"reg":[0]},"inspectorAfter":"<fixture>-3"},
+    {"source":"stuck.log:15-17","action":"mixer write 3","before":{"rail":[2],"mix":[2],"reg":[0]},"inspectorBefore":"<fixture>-3","last":{"rail":[2],"mix":[3],"reg":[0]},"inspectorAfter":"<fixture>-3"},
+    {"source":"stuck.log:21-23","action":"mackie 2 then 3","before":{"rail":[2],"mix":[2],"reg":[0]},"inspectorBefore":"<fixture>-3","last":{"rail":[3],"mix":[3],"reg":[0]},"inspectorAfter":"<fixture>-3"},
+    {"source":"watch.log:9","rail":[2],"mix":[2],"regions":2,"selected_regions":[]},
+    {"source":"watch.log:10","rail":[2],"mix":[2],"regions":1,"selected_regions":[0]},
+    {"source":"watch.log:11","rail":[2],"mix":[3],"regions":1,"selected_regions":[0]}
+  ],
+  "conclusion": "The Inspector already showed the region track while both selections were elsewhere. A direct press or write moved the Mixer alone. Selecting the other track first brought both selections to the Inspector track.",
+  "limits": [
+    "One host and one fixture. Sends and outputs were not measured.",
+    "Focus is inferred from the Inspector. The watcher did not read it and reported errors outside the sampled interval. Cleanup in stuck.log ended with an AXPress error."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "The readings concern track focus after undoing a region split. They do not establish the wording of a Logic label."
+  }
+}

@@ -1325,7 +1325,8 @@ extension AXLogicProElements {
     private static func outputSlotRead(
         in strip: AXUIElement, runtime: AXHelpers.Runtime
     ) -> (reading: OutputSlotReading, control: AXUIElement?) {
-        guard let walk = preOrderDescendants(of: strip, maxDepth: 4, runtime: runtime) else {
+        guard let walk = preOrderDescendants(of: strip, maxDepth: 4, runtime: runtime),
+              let slots = StripSlots(walk.filter { $0.depth == 1 }.map(\.element), runtime: runtime) else {
             return (.unreadable, nil)
         }
         var possibleUnmeasuredOutput = false
@@ -1340,13 +1341,9 @@ extension AXLogicProElements {
                 visit.element, kAXRoleAttribute as String, runtime: runtime
             ) else { return (.unreadable, nil) }
             guard role == (kAXButtonRole as String) else { continue }
-            guard case let .success(help) = slotDecidingString(
-                visit.element, kAXHelpAttribute as String, runtime: runtime
-            ) else { return (.unreadable, nil) }
-            let loweredHelp = (help ?? "").lowercased()
-            guard AXLocalePolicy.outputSlotHelpKeyword.containsAny(in: loweredHelp) else {
-                guard !AXLocalePolicy.inputSlotHelpKeyword.containsAny(in: loweredHelp),
-                      !AXLocalePolicy.sendSlotHelpKeyword.containsAny(in: loweredHelp) else { continue }
+            guard let kind = slots.kind(visit.element, runtime: runtime) else { return (.unreadable, nil) }
+            guard kind == .output else {
+                guard kind != .input, kind != .send else { continue }
                 // A slot whose Help wording is not in the measured set may still carry a known
                 // destination or generic Output caption. It denies absence but grants no output;
                 // a separate, sole measured output control remains the deciding control.
@@ -1371,56 +1368,18 @@ extension AXLogicProElements {
         return possibleUnmeasuredOutput ? (.unreadable, nil) : (.noSlot, nil)
     }
 
-    /// The first button under the strip whose help matches, or nil.
-    private static func slotButton(
-        in strip: AXUIElement,
-        matching keyword: AXLocalePolicy.LabelSet,
-        runtime: AXHelpers.Runtime
-    ) -> AXUIElement? {
-        AXHelpers.findAllDescendants(
-            of: strip, role: kAXButtonRole, maxDepth: 4, runtime: runtime
-        ).first { button in
-            keyword.containsAny(in: (AXHelpers.getHelp(button, runtime: runtime) ?? "").lowercased())
-        }
-    }
-
-    /// The description of the first slot button whose help matches, or nil.
-    ///
-    /// Legacy input display helper. Safety-sensitive input and output reads use the checked walks
-    /// below instead of treating a failed read as an element without a matching slot.
-    private static func slotDescription(
-        in strip: AXUIElement,
-        matching keyword: AXLocalePolicy.LabelSet,
-        runtime: AXHelpers.Runtime
-    ) -> String? {
-        guard let button = slotButton(in: strip, matching: keyword, runtime: runtime) else {
-            return nil
-        }
-        guard let description = AXHelpers.getDescription(button, runtime: runtime),
-              !description.isEmpty else {
-            // The slot was found and did not name anything. That is a gap, not an empty route,
-            // so it reads the same as not finding the slot at all.
-            return nil
-        }
-        return description
-    }
-
-    /// What a channel strip's input slot says its source is (#291).
-    ///
-    /// Same shape as `outputSlotDestination`, and the same refusals: `nil` when no input slot was
-    /// identified, when the slot named nothing, or on a locale whose help string this project has
-    /// not measured. A software-instrument strip has no input slot at all, so `nil` there is the
-    /// truth — but the reader cannot tell that case from the others, and callers are expected to
-    /// treat an absent input as unknown rather than as "no input".
-    ///
-    /// The keyword is the full phrase. Measured on the same strip: an `AXButton` whose help begins
-    /// "Input Monitoring button. Hear incoming signal…" sits beside the input slot, and a match on
-    /// the word "input" alone would publish that toggle as a source.
+    /// Legacy display read of the first input slot. Checked reads also exclude competing sources.
     static func inputSlotSource(
         in strip: AXUIElement,
         runtime: AXHelpers.Runtime = .production
     ) -> String? {
-        slotDescription(in: strip, matching: AXLocalePolicy.inputSlotHelpKeyword, runtime: runtime)
+        guard let walk = preOrderDescendants(of: strip, maxDepth: 4, runtime: runtime),
+              let slots = StripSlots(walk.filter { $0.depth == 1 }.map(\.element), runtime: runtime),
+              let button = walk.first(where: {
+                  AXHelpers.getRole($0.element, runtime: runtime) == kAXButtonRole as String
+                      && slots.kind($0.element, runtime: runtime) == .input
+              }), let value = AXHelpers.getDescription(button.element, runtime: runtime), !value.isEmpty else { return nil }
+        return value
     }
 
     /// The three answers `inputSlotSource` folds into `nil`, kept apart (#291 R2).
@@ -1472,7 +1431,8 @@ extension AXLogicProElements {
         in strip: AXUIElement,
         runtime: AXHelpers.Runtime = .production
     ) -> (reading: InputSlotReading, control: AXUIElement?) {
-        guard let walk = preOrderDescendants(of: strip, maxDepth: 4, runtime: runtime) else {
+        guard let walk = preOrderDescendants(of: strip, maxDepth: 4, runtime: runtime),
+              let slots = StripSlots(walk.filter { $0.depth == 1 }.map(\.element), runtime: runtime) else {
             return (.unreadable, nil)
         }
         var unidentifiedButtonNamesBus = false
@@ -1490,13 +1450,9 @@ extension AXLogicProElements {
                 visit.element, kAXRoleAttribute as String, runtime: runtime
             ) else { return (.unreadable, nil) }
             guard role == (kAXButtonRole as String) else { continue }
-            guard case let .success(help) = slotDecidingString(
-                visit.element, kAXHelpAttribute as String, runtime: runtime
-            ) else { return (.unreadable, nil) }
-            let loweredHelp = (help ?? "").lowercased()
-            guard AXLocalePolicy.inputSlotHelpKeyword.containsAny(in: loweredHelp) else {
-                guard !AXLocalePolicy.outputSlotHelpKeyword.containsAny(in: loweredHelp),
-                      !AXLocalePolicy.sendSlotHelpKeyword.containsAny(in: loweredHelp) else { continue }
+            guard let kind = slots.kind(visit.element, runtime: runtime) else { return (.unreadable, nil) }
+            guard kind == .input else {
+                guard kind != .output, kind != .send else { continue }
                 guard case let .success(description) = slotDecidingString(
                     visit.element, kAXDescriptionAttribute as String, runtime: runtime
                 ) else { return (.unreadable, nil) }
@@ -1597,7 +1553,8 @@ extension AXLogicProElements {
         observingEmptySlot: ((EmptySendMenuControl) -> Void)? = nil,
         observingClusteredKnobs: ((_ ordinals: [Int], _ knobs: [AXUIElement]) -> Void)? = nil
     ) -> [SendSlotObservation]? {
-        guard let walk = preOrderDescendants(of: strip, maxDepth: 4, runtime: runtime) else {
+        guard let walk = preOrderDescendants(of: strip, maxDepth: 4, runtime: runtime),
+              let slots = StripSlots(walk.filter { $0.depth == 1 }.map(\.element), runtime: runtime) else {
             return nil
         }
         var observations: [SendSlotObservation] = []
@@ -1648,10 +1605,7 @@ extension AXLogicProElements {
                 walk[previous].element, kAXRoleAttribute as String, runtime: runtime
             ) else { return nil }
             guard role == kAXButtonRole as String else { return false }
-            guard case let .success(help) = slotDecidingString(
-                walk[previous].element, kAXHelpAttribute as String, runtime: runtime
-            ) else { return nil }
-            return AXLocalePolicy.sendSlotHelpKeyword.containsAny(in: (help ?? "").lowercased())
+            return slots.kind(walk[previous].element, runtime: runtime).map { $0 == .send }
         }
         for (index, visit) in walk.enumerated() {
             guard case let .success(role) = slotDecidingString(
@@ -1688,7 +1642,7 @@ extension AXLogicProElements {
                         if hasSendAnchor && groupShapes.contains(true) { return nil }
                         continue
                     }
-                    guard let isKnob = isSendLevelKnob(walk[firstKnob].element, runtime: runtime) else { return nil }
+                    guard let isKnob = isSendLevelKnob(walk[firstKnob].element, slots: slots, runtime: runtime) else { return nil }
                     guard isKnob else {
                         if hasSendAnchor && groupShapes.contains(true) { return nil }
                         continue
@@ -1698,7 +1652,7 @@ extension AXLogicProElements {
                     var knobs = [firstKnob]
                     var next = nextSibling(of: firstKnob, in: walk)
                     while let candidate = next {
-                        guard let isKnob = isSendLevelKnob(walk[candidate].element, runtime: runtime) else { return nil }
+                        guard let isKnob = isSendLevelKnob(walk[candidate].element, slots: slots, runtime: runtime) else { return nil }
                         guard isKnob else { break }
                         knobs.append(candidate)
                         next = nextSibling(of: candidate, in: walk)
@@ -1726,7 +1680,7 @@ extension AXLogicProElements {
                     }
                     continue
                 }
-                guard let isKnob = isSendLevelKnob(walk[sibling].element, runtime: runtime) else { return nil }
+                guard let isKnob = isSendLevelKnob(walk[sibling].element, slots: slots, runtime: runtime) else { return nil }
                 if isKnob {
                     var bypassControl: AXUIElement?
                     if sendAnchor(before: index) == true {
@@ -1743,14 +1697,10 @@ extension AXLogicProElements {
                 continue
             }
             guard role == (kAXButtonRole as String) else { continue }
-            guard case let .success(help) = slotDecidingString(
-                visit.element, kAXHelpAttribute as String, runtime: runtime
-            ) else { return nil }
-            guard AXLocalePolicy.sendSlotHelpKeyword.containsAny(in: (help ?? "").lowercased()) else {
-                continue
-            }
+            guard let kind = slots.kind(visit.element, runtime: runtime) else { return nil }
+            guard kind == .send else { continue }
             let successor = index + 1 < walk.count ? walk[index + 1].element : nil
-            let observation = sendSlotObservation(ordinal: observations.count, following: successor, runtime: runtime)
+            let observation = sendSlotObservation(ordinal: observations.count, following: successor, slots: slots, runtime: runtime)
             // The empty anchor is its own observation; a later group run claims only its
             // groups/knobs. All occupied shapes share this one physical-control custody.
             var controls = [visit.element]
@@ -1774,7 +1724,7 @@ extension AXLogicProElements {
 
     /// A capability shape, not a destination discriminator. Automation may share this shape;
     /// only the surrounding qualified send-button/group/knob run authorizes occupancy.
-    private static func assignedSendGroupShape(
+    static func assignedSendGroupShape(
         _ group: AXUIElement, runtime: AXHelpers.Runtime, observingBypass: ((AXUIElement) -> Void)? = nil
     ) -> Bool? {
         guard let children = childrenIfRead(group, runtime: runtime) else { return nil }
@@ -1834,7 +1784,7 @@ extension AXLogicProElements {
         // Offscreen native controls can expose the generic assigned-slot placeholder
         // with a default checkbox value. Occupancy stays known; signal bypass does not.
         if case .success(.some(let description)) = slotDecidingString(group, kAXDescriptionAttribute as String, runtime: runtime),
-           description.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "send button" { return nil }
+           AXLocalePolicy.sendButtonPlaceholder.matches(description) { return nil }
         // The display read can itself observe a change. Preserve the same value
         // and original direct controls after that deciding read, not a stale bit.
         guard case .success(.some(let current)) = AXHelpers.getAttributeResult(
@@ -1863,15 +1813,12 @@ extension AXLogicProElements {
     /// Whether `element` is the send level knob, or `nil` when its role or help did not read: a
     /// slider that will not say what it is may be the knob of an assigned send. A role or help it
     /// does not have is an answer — not a knob.
-    private static func isSendLevelKnob(_ element: AXUIElement, runtime: AXHelpers.Runtime) -> Bool? {
+    private static func isSendLevelKnob(_ element: AXUIElement, slots: StripSlots, runtime: AXHelpers.Runtime) -> Bool? {
         guard case let .success(role) = slotDecidingString(element, kAXRoleAttribute as String, runtime: runtime) else {
             return nil
         }
         guard role == (kAXSliderRole as String) else { return false }
-        guard case let .success(help) = slotDecidingString(element, kAXHelpAttribute as String, runtime: runtime) else {
-            return nil
-        }
-        return AXLocalePolicy.sendLevelKnobHelpKeyword.containsAny(in: (help ?? "").lowercased())
+        return slots.kind(element, runtime: runtime).map { $0 == .sendLevel }
     }
 
     /// A string that decides whether an element is part of a routing slot, with the two
@@ -1898,6 +1845,7 @@ extension AXLogicProElements {
     private static func sendSlotObservation(
         ordinal: Int,
         following successor: AXUIElement?,
+        slots: StripSlots,
         runtime: AXHelpers.Runtime
     ) -> SendSlotObservation {
         guard let successor else {
@@ -1914,17 +1862,10 @@ extension AXLogicProElements {
                 return SendSlotObservation(ordinal: ordinal, state: .observedEmpty)
             }
         }
-        let help = slotDecidingString(successor, kAXHelpAttribute as String, runtime: runtime)
-        switch help {
-        case let .failure(error) where !error.isDefinitiveAbsence:
+        guard let kind = slots.kind(successor, runtime: runtime) else {
             return SendSlotObservation(ordinal: ordinal, state: .unreadable)
-        case .failure:
-            return SendSlotObservation(ordinal: ordinal, state: .observedEmpty)
-        case let .success(value):
-            guard AXLocalePolicy.sendLevelKnobHelpKeyword.containsAny(in: (value ?? "").lowercased()) else {
-                return SendSlotObservation(ordinal: ordinal, state: .observedEmpty)
-            }
         }
+        guard kind == .sendLevel else { return SendSlotObservation(ordinal: ordinal, state: .observedEmpty) }
         return occupiedSendSlot(ordinal: ordinal, knob: successor, runtime: runtime)
     }
 
@@ -1987,7 +1928,7 @@ extension AXLogicProElements {
         return visited
     }
 
-    /// The leading sentence of every direct child's `AXHelp` on a channel strip, or `nil` when the
+    /// Leading Help sentences, or the input/MIDI tokens of a measured help-free strip. Nil when the
     /// child list could not be read (#766).
     ///
     /// `nil` and `[]` are kept apart on purpose. A strip nobody could read otherwise reports no
@@ -2004,32 +1945,23 @@ extension AXLogicProElements {
         guard case let .success(children) = AXHelpers.childrenResult(strip, runtime: runtime) else {
             return nil
         }
-        var kinds: [String] = []
-        for child in children {
-            // A help read that FAILED is not a child without help. Flattening both to "" made a
-            // present output slot whose label could not be read look like "no output slot", and the
-            // external-MIDI clause is phrased as an absence — so an unreadable label could produce a
-            // confident `externalMIDI`. A readable child LIST does not prove every child's label was
-            // read. Found by review 2026-09-09.
-            let read: Result<String?, AXHelpers.AXStatusError> =
-                AXHelpers.getAttributeResult(child, kAXHelpAttribute as String, runtime: runtime)
-            switch read {
-            case let .failure(error):
-                // A child that simply HAS no help is not a child whose help could not be read.
-                // Measured live 2026-09-09 on one strip: 20 children answer success and 8 answer
-                // `kAXErrorNoValue`. Refusing on the whole non-success set made every strip
-                // undetermined and the feature silently dead — the live harness caught it, no unit
-                // test could have. Only a genuine read failure refuses.
-                guard error.raw == AXError.noValue.rawValue
-                    || error.raw == AXError.attributeUnsupported.rawValue else { return nil }
-                continue
-            case let .success(value):
-                let help = value ?? ""
-                guard let dot = help.firstIndex(of: ".") else { continue }
-                kinds.append(String(help[help.startIndex..<dot]).lowercased())
+        guard let slots = StripSlots(children, runtime: runtime, requireAllHelp: true) else { return nil }
+        if let positions = slots.positions {
+            if slots.externalMIDI { return [AXLocalePolicy.assignControlHelpKeyword.canonical] }
+            // The settling reader compares the same policy tokens in either mode.
+            return positions.compactMap {
+                switch $0 {
+                case .input: return AXLocalePolicy.inputSlotHelpKeyword.canonical
+                case .midiEffect: return AXLocalePolicy.midiEffectSlotHelpKeyword.canonical
+                default: return nil
+                }
             }
         }
-        return kinds
+        guard !slots.helps.contains(.notAsked) else { return nil }
+        return slots.helps.compactMap { sample in
+            guard case .read(let text?) = sample, let dot = text.firstIndex(of: ".") else { return nil }
+            return text[..<dot].lowercased()
+        }
     }
 
     /// What the SELECTED track's inspector channel strip says the track is (#766).
@@ -2226,14 +2158,33 @@ extension AXLogicProElements {
         in window: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> AXUIElement? {
+        // Retain ancestry from this same walk. A subsequent AXParent lookup
+        // could see another tree while Logic rebuilds the Inspector.
+        var inList = AXHelpers.ElementIdentitySet()
         let matches = AXHelpers.findAllDescendants(
-            of: window, role: kAXLayoutItemRole as String, maxDepth: 8, outsideContentTables: true, runtime: runtime
-        ).filter { item in
-            let help = AXHelpers.getHelp(item, runtime: runtime) ?? ""
-            guard AXLocalePolicy.inspectorChannelStripHelpPrefix.hasPrefixAny(help) else {
-                return false
+            of: window, role: kAXLayoutItemRole as String, maxDepth: 8, outsideContentTables: true, runtime: runtime,
+            observingRole: { element, role in
+                if role == kAXListRole as String { inList.insert(element) }
+            },
+            observingChildren: { parent, children in
+                if inList.contains(parent) {
+                    for child in children { inList.insert(child) }
+                }
             }
-            return AXPluginInstanceIdentity.nameForComparison(item, runtime: runtime) == expected
+        ).filter { item in
+            guard case .success(let help) = slotDecidingString(item, kAXHelpAttribute, runtime: runtime)
+            else { return false }
+            if let help {
+                return AXLocalePolicy.inspectorChannelStripHelpPrefix.hasPrefixAny(help)
+                    && AXPluginInstanceIdentity.nameForComparison(item, runtime: runtime) == expected
+            }
+            // The Inspector Mixer is below an AXList. Its Library indicators
+            // move during a rebuild and may be absent. The main Mixer is outside.
+            guard inList.contains(item),
+                  AXPluginInstanceIdentity.nameForComparison(item, runtime: runtime) == expected,
+                  let children = childrenIfRead(item, runtime: runtime),
+                  let slots = StripSlots(children, runtime: runtime), let kinds = slots.positions else { return false }
+            return kinds.contains(.output) || slots.externalMIDI
         }
         if matches.count == 1 { return matches[0] }
         if matches.count > 1 {

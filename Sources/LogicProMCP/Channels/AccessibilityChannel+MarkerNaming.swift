@@ -156,17 +156,17 @@ extension AccessibilityChannel {
             return ("text_window", [:])
         }
         func catchSwitch() -> AXUIElement? {
-            AXHelpers.findAllDescendants(of: window, role: kAXCheckBoxRole, maxDepth: 8, runtime: runtime.ax).first {
+            AXHelpers.findAllDescendants(of: window, role: kAXCheckBoxRole, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax).first {
                 AXLocalePolicy.catchPlayheadToggle.matches(AXHelpers.getDescription($0, runtime: runtime.ax))
             }
         }
         func editSwitch() -> AXUIElement? {
-            AXHelpers.findAllDescendants(of: window, role: kAXCheckBoxRole, maxDepth: 8, runtime: runtime.ax).first {
+            AXHelpers.findAllDescendants(of: window, role: kAXCheckBoxRole, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax).first {
                 AXLocalePolicy.markerListEditMenuButton.matches(AXHelpers.getDescription($0, runtime: runtime.ax))
             }
         }
         func editor() -> AXUIElement? {
-            AXHelpers.findAllDescendants(of: window, role: kAXTextAreaRole, maxDepth: 8, runtime: runtime.ax).first
+            AXHelpers.findAllDescendants(of: window, role: kAXTextAreaRole, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax).first
         }
         func text() -> String? {
             editor().flatMap { AXHelpers.getAttribute($0, kAXValueAttribute, runtime: runtime.ax) }
@@ -290,7 +290,7 @@ extension AccessibilityChannel {
             AXLocalePolicy.openMarkerTextMenuItem, in: AXLocalePolicy.navigateMenuBar, runtime: runtime) { return (nil, true) }
         guard let window = settled({ AXLogicProElements.markerTextWindows(runtime: runtime).first }) else { return (nil, true) }
         let text: String? = settled {
-            AXHelpers.findAllDescendants(of: window, role: kAXTextAreaRole, maxDepth: 8, runtime: runtime.ax).first
+            AXHelpers.findAllDescendants(of: window, role: kAXTextAreaRole, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax).first
                 .flatMap { AXHelpers.getAttribute($0, kAXValueAttribute, runtime: runtime.ax) }
                 .flatMap { markerText($0, canBe: marker) ? $0 : nil }
         }

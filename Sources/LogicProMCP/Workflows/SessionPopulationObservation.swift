@@ -33,9 +33,10 @@ enum SessionPopulationObservation {
         var restoredTracks: [TrackState]? = nil
         /// The live held view control, not a claim about saved/live population equivalence.
         var hiddenTracksShown: Bool? = nil
-        /// Read-only end witness from three exact native page/scrollbar bookends.
+        /// A held all-shown page or the clean saved order of the entire rail.
         /// Requires an independent bound count for complete whole-population coverage.
         var populationEndSource: String? = nil
+        var trackGap: SavedTrackRail.Gap? = nil
         /// Strict selected-child membership corroborated against physical headers
         /// throughout the fresh read. Never an end witness for the whole project.
         var selectedTrackMembershipObserved = false
@@ -505,6 +506,9 @@ enum SessionPopulationObservation {
         accepted: AcceptedPopulation? = nil,
         stoppingWhen stop: @Sendable () -> Bool = { false }
     ) async -> Capture {
+        // Fence cache-only issuance before sampling rows. A switch between the
+        // two reads must not let old rows acquire the replacement window's epoch.
+        let initialSnapshot = await targetRegistry?.currentSnapshot
         let beganAt = accepted?.population.beganAt ?? now()
         let before: StateCache.CaptureBoundary
         let observed: Reading
@@ -518,22 +522,21 @@ enum SessionPopulationObservation {
         let snapshot = observed.state
 
         let targetSnapshot: TargetRegistrySnapshot?
-        if !stop(), FeatureFlags.adr002TargetRef, let targetRegistry {
-            let current = await targetRegistry.currentSnapshot
+        if !stop(), FeatureFlags.adr002TargetRef, let targetRegistry, let initialSnapshot, initialSnapshot.allowsReferences {
             if accepted != nil, accepted?.population.stable == true {
                 targetSnapshot = await targetRegistry.snapshotForObservedProject(
-                    snapshot.project, ifCurrent: current, stoppingWhen: stop
+                    snapshot.project, ifCurrent: initialSnapshot, stoppingWhen: stop
                 )
             } else {
-                targetSnapshot = current
+                targetSnapshot = initialSnapshot
             }
         } else {
             targetSnapshot = nil
         }
 
         // The registry accepted the reference because it names the registry's current project,
-        // but an external switch moves the cache without touching the registry until some reader
-        // binds the new project. Compare before issuing, so a mismatch neither reports nor binds
+        // but the cache and registry are separate actors. Compare before issuing,
+        // so a mismatch neither reports nor binds
         // the project the caller did not name.
         var requestedProjectMatches: Bool?
         if let requestedProjectRef {
@@ -876,6 +879,7 @@ enum SessionPopulationObservation {
         var rows: [TrackRow]
         let ambiguousTrackIndices: [Int]
         let collapsedStackRows: [Int]
+        var nextStep: String? = nil
 
         enum CodingKeys: String, CodingKey {
             case coverage
@@ -884,6 +888,7 @@ enum SessionPopulationObservation {
             case rows
             case ambiguousTrackIndices = "ambiguous_track_indices"
             case collapsedStackRows = "collapsed_stack_rows"
+            case nextStep = "next_step"
         }
     }
 
@@ -992,9 +997,10 @@ enum SessionPopulationObservation {
         let coverage: Coverage
         let reasons: [Reason]
         var rows: [AssociationRow]? = nil
+        var unresolved: [AssociationGap]? = nil
         var disclosureExposures: [DisclosureExposureRow]? = nil
         enum CodingKeys: String, CodingKey {
-            case coverage, reasons, rows
+            case coverage, reasons, rows, unresolved
             case disclosureExposures = "disclosure_exposures"
         }
     }
@@ -1036,6 +1042,15 @@ enum SessionPopulationObservation {
             }
         }
         return parents
+    }
+
+    struct AssociationGap: Encodable, Sendable {
+        let row: Int
+        let trackIndex: Int
+        let reason: String
+        enum CodingKeys: String, CodingKey {
+            case row, trackIndex = "track_index", reason
+        }
     }
 
     struct AssociationRow: Encodable, Sendable {
@@ -1313,11 +1328,11 @@ enum SessionPopulationObservation {
                 // The independently observed selected set is this request's
                 // population. It says nothing about hidden or virtualized peers.
             } else if let expected = capture.fileTrackCount {
-                // Count agreement alone is not an end. Only the fresh all-shown
-                // single-page witness can corroborate it; cached rows retain
-                // the original count-only limitation (#965).
+                // The clean saved order is independent of the Hide control.
+                // Neither a cached count nor an unread control supplies it.
                 if expected != live.count { tracksReasons.append(.trackReadbackGap) }
-                else if capture.freshPopulation?.populationEndSource != "ax_all_shown_single_page" {
+                else if capture.freshPopulation?.populationEndSource != "ax_all_shown_single_page"
+                    && capture.freshPopulation?.populationEndSource != SavedTrackRail.source {
                     tracksReasons.append(.countIsTheOnlyEndWitness)
                 }
             } else {
@@ -1358,7 +1373,8 @@ enum SessionPopulationObservation {
             ),
             rows: rows,
             ambiguousTrackIndices: ambiguousTrackIndices,
-            collapsedStackRows: collapsedStackRows
+            collapsedStackRows: collapsedStackRows,
+            nextStep: tracksCoverage == .partial ? capture.freshPopulation?.trackGap?.rawValue : nil
         )
 
         // `mixerDataSource` is the sole producer of these three labels, and `logic://mixer`
@@ -1446,36 +1462,48 @@ enum SessionPopulationObservation {
         }
         // An ordinal or name join between a strip and a track is not evidence of association.
         var associations = deferred(.noObservedAssociationEvidence)
-        if movementReason == nil, request.allowUINavigation, request.domains.contains(.associations),
-           let pairs = capture.freshPopulation?.selectionAssociations, !pairs.isEmpty {
-            var rows: [AssociationRow] = []
-            var heldTracks: [AXTrackBinding.Binding] = []
-            var qualified = true
-            for pair in pairs {
-                let trackMatches = live.indices.filter { live[$0].physicalBinding?.matches(pair.track) == true }
-                let stripMatches = capture.channelStrips.indices.filter { capture.channelStrips[$0].physicalBinding?.matches(pair.strip) == true }
-                guard trackMatches.count == 1, stripMatches.count == 1,
-                      let trackRow = trackMatches.first, let stripRow = stripMatches.first,
-                      !heldTracks.contains(where: { $0.matches(pair.track) }),
-                      let trackRef = allRows[trackRow].trackRef,
-                      let stripRef = capture.mixerReference(at: stripRow)?.rawValue else { qualified = false; break }
-                // Several independently selected original headers may share one
-                // held strip. Observation does not grant its consumers unique
-                // header ownership or permission to write through that alias.
-                heldTracks.append(pair.track)
-                if request.scope == .wholeProject || live[trackRow].selectionReadback == true {
-                    rows.append(.init(trackIndex: live[trackRow].id, trackRef: trackRef, mixerStripRef: stripRef,
-                        source: pair.source))
+        if movementReason == nil, request.allowUINavigation, request.domains.contains(.associations) {
+            let pairs = capture.freshPopulation?.selectionAssociations ?? []
+            var proven: [AssociationRow] = []
+            var gaps: [AssociationGap] = []
+            // Resolve independently within the stable capture. Reject every competing
+            // proof for a header, but allow distinct headers to share a held strip.
+            for row in tracks.rows {
+                func missing(_ reason: String) {
+                    gaps.append(.init(row: row.row, trackIndex: row.trackIndex, reason: reason))
                 }
+                guard let binding = live[row.row].physicalBinding else {
+                    missing("track_binding_unavailable"); continue
+                }
+                let candidates = pairs.filter { CFEqual(binding.header, $0.track.header) }
+                guard let pair = candidates.first else {
+                    missing("selection_transition_not_observed"); continue
+                }
+                guard candidates.count == 1 else {
+                    missing("competing_selection_proofs"); continue
+                }
+                guard binding.matches(pair.track) else { missing("track_binding_mismatch"); continue }
+                guard live.filter({ $0.physicalBinding?.matches(pair.track) == true }).count == 1 else {
+                    missing("track_binding_ambiguous"); continue
+                }
+                guard let trackRef = row.trackRef else { missing("track_ref_unavailable"); continue }
+                let matches = capture.channelStrips.indices.filter {
+                    capture.channelStrips[$0].physicalBinding?.matches(pair.strip) == true
+                }
+                guard let strip = matches.first else { missing("strip_binding_unavailable"); continue }
+                guard matches.count == 1 else { missing("strip_binding_ambiguous"); continue }
+                guard let stripRef = capture.mixerReference(at: strip)?.rawValue else {
+                    missing("mixer_strip_ref_unavailable"); continue
+                }
+                proven.append(.init(trackIndex: row.trackIndex, trackRef: trackRef,
+                    mixerStripRef: stripRef, source: pair.source))
             }
-            if qualified, !rows.isEmpty {
-                // Each row already required a distinct held physical header and
-                // its actual current strip. Only an independently complete whole
-                // track population can make those exhaustive observations complete.
-                let complete = request.scope == .wholeProject && tracksCoverage == .complete && rows.count == live.count
+            if !proven.isEmpty {
+                let complete = request.scope == .wholeProject && tracksCoverage == .complete && proven.count == live.count
                 associations = .init(coverage: complete ? .complete : .partial,
-                    reasons: complete ? [] : [.associationPopulationNotObserved], rows: rows)
+                    reasons: complete ? [] : [.associationPopulationNotObserved], rows: proven)
             }
+            if !gaps.isEmpty { associations.unresolved = gaps }
         }
         var hierarchy = deferred(.parentDepthNotObserved)
         // An exhaustive fresh flat population has no possible stack parent.

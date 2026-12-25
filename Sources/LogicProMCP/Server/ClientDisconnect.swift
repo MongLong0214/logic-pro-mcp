@@ -14,6 +14,8 @@ enum ClientDisconnect {
     private final class Slot: @unchecked Sendable {
         let lock = NSLock()
         var handler: (@Sendable (String) -> Void)?
+        var disconnected = false
+        var automation: [UUID: @Sendable () -> Void] = [:]
     }
 
     private static let slot = Slot()
@@ -23,6 +25,7 @@ enum ClientDisconnect {
     static func install(_ handler: (@Sendable (String) -> Void)?) {
         slot.lock.lock()
         slot.handler = handler
+        slot.disconnected = false
         slot.lock.unlock()
     }
 
@@ -42,10 +45,32 @@ enum ClientDisconnect {
         while !Task.isCancelled { try? await Task.sleep(nanoseconds: 1_000_000_000) }
     }
 
+    // EOF ends the SDK receive loop without cancelling pending handlers.
+    // Deliver that request to the same race as notifications/cancelled.
+    static func observeAutomation(_ cancel: @escaping @Sendable () -> Void) -> UUID? {
+        let id = UUID()
+        slot.lock.lock()
+        guard slot.handler != nil else { slot.lock.unlock(); return nil }
+        let ended = slot.disconnected
+        slot.automation[id] = cancel
+        slot.lock.unlock()
+        if ended { cancel() }
+        return id
+    }
+
+    static func removeAutomation(_ id: UUID) {
+        slot.lock.lock()
+        slot.automation[id] = nil
+        slot.lock.unlock()
+    }
+
     static func report(_ reason: String) {
         slot.lock.lock()
         let handler = slot.handler
+        slot.disconnected = true
+        let cancellations = Array(slot.automation.values)
         slot.lock.unlock()
+        for cancel in cancellations { cancel() }
         handler?(reason)
     }
 
@@ -192,6 +217,7 @@ final class DisconnectShutdown: @unchecked Sendable {
     private let inFlightMutation: @Sendable () -> String?
     private let pendingReplies: @Sendable () -> Int
     private let flushFailed: @Sendable () -> Bool
+    private let closeStartup: @Sendable () -> Void
     private let stop: @Sendable () async -> Void
     private let exitProcess: @Sendable (Int32) -> Void
     private let enterQuietLogging: @Sendable () -> Void
@@ -204,6 +230,7 @@ final class DisconnectShutdown: @unchecked Sendable {
         inFlightMutation: @escaping @Sendable () -> String?,
         pendingReplies: @escaping @Sendable () -> Int = { 0 },
         flushFailed: @escaping @Sendable () -> Bool = { false },
+        closeStartup: @escaping @Sendable () -> Void = {},
         stop: @escaping @Sendable () async -> Void,
         exitProcess: @escaping @Sendable (Int32) -> Void,
         enterQuietLogging: @escaping @Sendable () -> Void = {},
@@ -215,6 +242,7 @@ final class DisconnectShutdown: @unchecked Sendable {
         self.inFlightMutation = inFlightMutation
         self.pendingReplies = pendingReplies
         self.flushFailed = flushFailed
+        self.closeStartup = closeStartup
         self.stop = stop
         self.exitProcess = exitProcess
         self.enterQuietLogging = enterQuietLogging
@@ -235,7 +263,9 @@ final class DisconnectShutdown: @unchecked Sendable {
 
     private static func nanoseconds(_ seconds: TimeInterval) -> UInt64 { UInt64(seconds * 1_000_000_000) }
 
-    func trigger(reason: String) {
+    /// The first caller can join the cleanup task if its injected exit callback returns.
+    @discardableResult
+    func trigger(reason: String) -> Task<Void, Never>? {
         let drain = drainLimit(for: reason)
         let now = DispatchTime.now().uptimeNanoseconds
         let end = now + Self.nanoseconds(drain)
@@ -246,23 +276,27 @@ final class DisconnectShutdown: @unchecked Sendable {
         if first || shortened { drainEnd = end }
         if reason == "stdout_closed" { waitForReplies = false }
         lock.unlock()
-        // The watchdog first, and it logs nothing: no state of stderr can hold the exit back. A
-        // later trigger that brings the end earlier arms an earlier one; the first to fire wins.
+        // Arm the watchdog before logging or contacting the server. A later trigger can
+        // shorten the drain and arm an earlier one. The first to fire wins.
         if first || shortened || reason == "stdout_closed" {
             DispatchQueue.global().asyncAfter(deadline: .now() + drain + stopSeconds) { [self] in
-                exitOnce(1)
+                exitOnce(1, watchdog: "drain")
             }
         }
+        // A request waiting for startup otherwise waits up to 15 s, longer than the drain of a client that
+        // is gone. Wake it with a refusal now. Not when only stdin ended: `echo <call> | server` reads its
+        // answer, so the bring-up goes on and the reply drain waits for it.
+        if !reason.hasPrefix("stdin_") { closeStartup() }
         guard first else {
             log("Client disconnected (\(reason)) during shutdown — drain shortened")
-            return
+            return nil
         }
         enterQuietLogging()
         log("Client disconnected (\(reason)) — shutting down")
         let inFlightMutation = self.inFlightMutation
         let pendingReplies = self.pendingReplies
         let stop = self.stop
-        Task.detached { [self] in
+        return Task.detached { [self] in
             var owed = 0
             while true {
                 let (end, replies) = drainState()
@@ -277,7 +311,7 @@ final class DisconnectShutdown: @unchecked Sendable {
             }
             // Its own bound from here: a reply drain of 10 s must not lend `stop` that time too.
             let stopLimit = self.stopSeconds
-            DispatchQueue.global().asyncAfter(deadline: .now() + stopLimit) { [self] in exitOnce(1) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + stopLimit) { [self] in exitOnce(1, watchdog: "stop") }
             await stop()
             exitOnce(flushFailed() || owed > 0 || pendingReplies() > 0 ? 1 : 0)
         }
@@ -289,11 +323,15 @@ final class DisconnectShutdown: @unchecked Sendable {
         return (drainEnd, waitForReplies)
     }
 
-    private func exitOnce(_ status: Int32) {
+    private func exitOnce(_ status: Int32, watchdog: String? = nil) {
         lock.lock()
         let first = !exited
         exited = true
         lock.unlock()
-        if first { exitProcess(status) }
+        guard first else { return }
+        // Bypass the logger and its locks, including on the watchdog path.
+        let outcome = watchdog.map { $0 + " watchdog" } ?? (status == 0 ? "clean" : "reply failure")
+        BestEffortStderr.write("Disconnect shutdown: \(outcome), exit \(status)\n")
+        exitProcess(status)
     }
 }

@@ -82,10 +82,11 @@ struct BounceSettings: Codable, Equatable, Sendable {
         return settings
     }
 
-    /// `0:02` or `1:02:03` inside the window's sentence on disk space and playing time.
+    /// `0:02` or `1:02:03` inside the window's sentence on disk space and playing time. The French
+    /// sentence alone writes the same two numbers as `0 h 02` (Logic 13.0, "(durée %ld h %02ld)").
     static func seconds(in sentence: String) -> Int? {
-        guard let found = sentence.range(of: #"(\d+:)?\d+:\d\d"#, options: .regularExpression) else { return nil }
-        return sentence[found].split(separator: ":").reduce(0) { $0 * 60 + (Int($1) ?? 0) }
+        guard let found = sentence.range(of: #"(\d+:)?\d+\s*[:h]\s*\d\d"#, options: .regularExpression) else { return nil }
+        return sentence[found].split(whereSeparator: { !$0.isNumber }).reduce(0) { $0 * 60 + (Int($1) ?? 0) }
     }
 }
 
@@ -118,7 +119,7 @@ struct BouncePanel {
             // The panel for folder and name has the title of the Bounce window; the user's own Save panel has not.
             let title = panel.title(window)
             let save = try panel.press(
-                confirm, opens: { panel.isFilePanel($0) && !title.isEmpty && panel.title($0) == title },
+                confirm, opens: { panel.identifier($0) == "save-panel" && !title.isEmpty && panel.title($0) == title },
                 stage: "save_panel_missing", hint: "Logic did not open the panel for folder and name."
             )
             let name = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
@@ -177,6 +178,8 @@ struct BouncePanel {
         let popups = controls(kAXPopUpButtonRole as String, in: window).filter { labels.matches(panel.label(of: $0, among: [])) }
         guard popups.count == 1, let popup = popups.first else { throw notTaken(name, "the pop-up was not found") }
         if panel.text(popup).map(isWanted) == true { return }
+        let watch = AccessibilityChannel.PopupWatch(panel.runtime)
+        defer { _ = watch?.finishing(.success("{}"), runtime: panel.runtime) }
         AXHelpers.performAction(popup, kAXPressAction as String, runtime: ax)
         guard panel.wait(2, { menu(of: popup) != nil }), let menu = self.menu(of: popup) else {
             throw closingMenu(of: popup, lateBy: 3, notTaken(name, "the pop-up did not open"))

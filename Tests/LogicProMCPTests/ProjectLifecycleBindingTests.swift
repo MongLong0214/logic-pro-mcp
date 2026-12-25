@@ -20,6 +20,7 @@ final class ProjectLogicModel: @unchecked Sendable {
     var commandDoesNothing = false
     var windowsFailAfterCommand = false
     var pid: pid_t? = 4242
+    var exitReads: [pid_t?] = []
     private(set) var saved: [String] = [], closed: [String] = [], discarded: [String] = [], deleted: [String] = []
     private(set) var commands = 0, quits = 0
     private(set) var prompt = false
@@ -132,7 +133,9 @@ final class ProjectLogicModel: @unchecked Sendable {
             performActionHandler: { _, _ in false }
         )
         return AXLogicProElements.Runtime(
-            logicProPID: { [self] in pid }, ax: base.ax, executeAppleScript: { [self] in answer($0) })
+            logicProPID: { [self] in
+                quits > 0 && !exitReads.isEmpty ? exitReads.removeFirst() : pid
+            }, ax: base.ax, executeAppleScript: { [self] in answer($0) })
     }
 
     private func read(_ element: AXUIElement, _ attribute: String) -> Result<AnyObject?, AXHelpers.AXStatusError>? {
@@ -297,6 +300,10 @@ struct ProjectLifecycleBindingTests {
         let hint = try #require(refused["hint"] as? String)
         #expect(hint.contains(window == .panel ? "‘Same’ Bounce" : "Bouncing (Realtime)"))
         #expect(hint.contains("cancel it in Logic"))
+        do {
+            let held = refused["safe_to_retry"] as? Bool == false
+            #expect(held)
+        }
 
         logic.window = nil
         let done = await logic.run(operation, path: songA, saving: "no")
@@ -327,6 +334,10 @@ struct ProjectLifecycleBindingTests {
         #expect(running.commands == 0 && running.quits == 0)
         #expect(refused["state"] as? String == "C")
         #expect(try #require(refused["hint"] as? String).contains("bounce"))
+        do {
+            let held = refused["safe_to_retry"] as? Bool == false
+            #expect(held)
+        }
 
         let ending = ProjectLogicModel([.init(path: songA, unsaved: false)])
         ending.openOffReads = 3
@@ -494,6 +505,18 @@ struct ProjectLifecycleBindingTests {
         let done = await told.run("project.quit", saving: "yes")
         #expect(told.saved == [songB] && told.discarded.isEmpty && told.quits == 1)
         #expect(done["state"] as? String == "A")
+    }
+
+    @Test("Quit waits for stable absence, never terminating a second PID")
+    func transientQuitPID() async {
+        for persistent in [false, true] {
+            let logic = ProjectLogicModel([.init(path: songA, unsaved: false)])
+            logic.exitReads = persistent ? Array(repeating: 9999, count: 40) : [9999, nil, 9999, nil, nil]
+            let result = await logic.run("project.quit", saving: "no")
+            #expect(result["state"] as? String == (persistent ? "B" : "A"))
+            #expect(logic.quits == 1)
+            if !persistent { #expect(logic.exitReads.isEmpty) }
+        }
     }
 
     @Test("a changed project that opens after the check is not discarded by quit")

@@ -245,8 +245,17 @@ extension AccessibilityChannel {
         guard surviving <= 1, surviving == 0 || original.currentIndex(runtime: runtime) != nil else {
             return uncertain("Fresh creation lost unique original source custody.")
         }
+        // The final peer check requires the source in its old physical slot.
+        // Use that slot only to aim the Mixer challenge after a redraw.
+        guard census.count == population.count,
+              let index = population.firstIndex(where: { CFEqual($0, original.strip) }) else {
+            return uncertain("Fresh creation lost its physical source census.")
+        }
+        let hint = AXMixerStripBinding.Binding(window: original.window, mixer: original.mixer,
+            strip: surviving == 1 ? original.strip : census[index], document: original.document)
         let renewal = await renewSourceThroughOriginalHeader(pair, original: original, runtime: runtime,
-            selectedHeaderRequired: false, sourceDisposition: surviving == 0 ? .retiredOriginal : .survivingOriginal)
+            selectedHeaderRequired: false, sourceDisposition: surviving == 0 ? .retiredOriginal : .survivingOriginal,
+            prioritizingMixerStrip: hint)
         extras["ui_effects"] = ["navigation_performed": renewal.effects.navigationPerformed,
             "attempted": renewal.effects.attempted, "changed": renewal.effects.changed,
             "restoration": renewal.effects.restoration, "reason": renewal.effects.reason as Any? ?? NSNull()]

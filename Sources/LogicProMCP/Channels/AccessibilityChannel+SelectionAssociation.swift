@@ -107,6 +107,7 @@ extension AccessibilityChannel {
         private var mixerSelectionByHeader: [Int: AXUIElement] = [:]
         private var railSelectionProvenNoEffect = false
         private let originalRailFocus: AXUIElement?
+        private let mixerGroupPath: [AXUIElement]?
         private let originalHeaderFocus: OwnedTrackStackObservationNavigation.ReadFocusScope.PassiveHeaderReadFocus?
         private let retainedTrackBindings: [AXTrackBinding.Binding]?
         private var lost = false {
@@ -122,6 +123,12 @@ extension AccessibilityChannel {
         /// #1688: the association step now running and the rail's selected-header count when it
         /// began, for the refusal diagnostic below.
         private var diagnosticStep = "entry"
+        // Entry failures cannot sample AX after losing custody. Preserve the
+        // deciding checkpoint without performing another read on that path.
+        private var entryCheckpoint: String?
+        private func markEntry(_ checkpoint: String) {
+            if entryCheckpoint != nil { entryCheckpoint = checkpoint }
+        }
         private var diagnosticSelectionBefore: Int?
 
         private struct MemberIdentity: Equatable {
@@ -212,7 +219,7 @@ extension AccessibilityChannel {
         private func logRefusal(_ reason: String) {
             // The held focus, not a fresh application focus read: a diagnostic must not sample
             // (and so take part in) a focus transition the refusal has just declined to wait for.
-            Log.info(Self.refusalDiagnosticLine(reason: reason, step: diagnosticStep,
+            Log.info(Self.refusalDiagnosticLine(reason: reason, step: entryCheckpoint ?? diagnosticStep,
                 selectionBefore: diagnosticSelectionBefore,
                 selectionAfter: diagnosticStep == "entry" ? nil : diagnosticSelectionCount(),
                 focusRole: maySampleDiagnostics ? AXHelpers.getRole(expectedFocus, runtime: logic.ax) : nil),
@@ -226,6 +233,7 @@ extension AccessibilityChannel {
         init?(window: AXUIElement, logic: AXLogicProElements.Runtime,
               expectedProject: TargetDescriptor?, requiresProjectReference: Bool,
               allowsSelectedChildRailEntry: Bool = false,
+              allowsMixerGroupEntry: Bool = false,
               retainedHeaderFocus: OwnedTrackStackObservationNavigation.ReadFocusScope.PassiveHeaderReadFocus? = nil,
               retainedTrackBindings: [AXTrackBinding.Binding]? = nil,
               restorationBaseline: HeldSelectionAssociation? = nil,
@@ -259,11 +267,13 @@ extension AccessibilityChannel {
                   let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: logic.ax),
                   retainedHeaderFocus.map({ CFEqual($0.focus, focus) && CFEqual($0.window, window)
                       && CFEqual($0.rail, rail) && CFEqual($0.header, headers[selected]) && $0.permits() }) ?? true,
-                  let mixer = Self.entryMixer(focus: focus, window: window, railPath: railPath,
+                  let entry = Self.entryMixer(focus: focus, window: window, railPath: railPath,
+                    allowsMixerGroupEntry: allowsMixerGroupEntry,
                     logic: logic, allowsSelectedChildRailEntry: allowsSelectedChildRailEntry,
-                    retainedHeaderFocus: retainedHeaderFocus, retainedMixer: retainedMixerSource?.mixer),
-                  let enumeration = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: logic.ax),
-                  enumeration.strips.filter({ CFEqual($0, focus) }).count == 1
+                    retainedHeaderFocus: retainedHeaderFocus, retainedMixer: retainedMixerSource?.mixer) else { return nil }
+            let mixer = entry.mixer
+            guard let enumeration = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: logic.ax),
+                  entry.groupPath != nil || enumeration.strips.filter({ CFEqual($0, focus) }).count == 1
                     || (allowsSelectedChildRailEntry && (railPath.contains { CFEqual($0, focus) }
                         || retainedHeaderFocus != nil)),
                   let path = Self.path(mixer, to: window, ax: logic.ax),
@@ -282,6 +292,7 @@ extension AccessibilityChannel {
             originalIndex = selected; originalFocus = restorationBaseline?.originalFocus ?? focus
             expectedIndex = selected; expectedFocus = focus
             originalRailFocus = enumeration.strips.contains { CFEqual($0, focus) } ? nil : focus
+            mixerGroupPath = entry.groupPath
             originalHeaderFocus = retainedHeaderFocus
             self.retainedTrackBindings = retainedTrackBindings
             transport = activity; self.viewport = viewport
@@ -310,23 +321,46 @@ extension AccessibilityChannel {
             if originalRailFocus != nil {
                 // A passive rail focus is never a fallback focus/strip pair.
                 // This entry needs this exact Mixer's actual held relationship.
-                guard case .observed(let child) = selectedChildRead() else { return nil }
+                guard case .observed(let child) = selectedChildRead() else {
+                    Log.info("association_refusal reason=unverified_relationship step=entry_selected_child", subsystem: "ax")
+                    return nil
+                }
                 originalSelectedChild = child; expectedSelectedChild = child
             }
-            guard permitsRead(), AXHelpers.isAttributeSettable(rail, kAXSelectedChildrenAttribute as String,
+            entryCheckpoint = "entry_selection"
+            guard permitsRead() else { return nil }
+            entryCheckpoint = nil
+            guard AXHelpers.isAttributeSettable(rail, kAXSelectedChildrenAttribute as String,
                 runtime: logic.ax) == true else { return nil }
         }
 
         private static func entryMixer(focus: AXUIElement, window: AXUIElement,
-                                       railPath: [AXUIElement], logic: AXLogicProElements.Runtime,
+                                       railPath: [AXUIElement], allowsMixerGroupEntry: Bool,
+                                       logic: AXLogicProElements.Runtime,
                                        allowsSelectedChildRailEntry: Bool,
                                        retainedHeaderFocus: OwnedTrackStackObservationNavigation.ReadFocusScope.PassiveHeaderReadFocus?,
-                                       retainedMixer: AXUIElement?) -> AXUIElement? {
+                                       retainedMixer: AXUIElement?) -> (mixer: AXUIElement, groupPath: [AXUIElement]?)? {
             guard allowsSelectedChildRailEntry,
                   railPath.contains(where: { CFEqual($0, focus) }) || retainedHeaderFocus != nil else {
                 // Preserve scalar/default acquisition exactly: the focus's
                 // original physical parent supplies its Mixer candidate.
-                return AXHelpers.getAttribute(focus, kAXParentAttribute as String, runtime: logic.ax)
+                if allowsMixerGroupEntry, AXHelpers.getRole(focus, runtime: logic.ax) == kAXGroupRole as String {
+                    // The legacy enumeration returns *all* children when none are layout
+                    // items. A focused Mixer pane or toolbar would become a fake strip.
+                    // Bind the area instead, without asking for focus-moving Help.
+                    guard let groupPath = Self.path(focus, to: window, ax: logic.ax) else {
+                        Log.info("association_refusal reason=unverified_path step=entry_mixer_group", subsystem: "ax")
+                        return nil
+                    }
+                    guard let area = passiveMixerArea(groupPath, railPath: railPath, window: window, ax: logic.ax) else {
+                        Log.info("association_refusal reason=unowned_group step=entry_mixer_group depth=\(groupPath.count)", subsystem: "ax")
+                        return nil
+                    }
+                    return (area, groupPath)
+                }
+                guard let parent: AXUIElement = AXHelpers.getAttribute(focus, kAXParentAttribute as String,
+                    runtime: logic.ax) else { return nil }
+                return (parent, nil)
             }
             if let retainedMixer {
                 // Renew this already-held native owner, not a whole-window Help
@@ -334,12 +368,56 @@ extension AccessibilityChannel {
                 // constructor still proves its reciprocal path, complete current
                 // strips, rail, selected child, viewport and stopped transport.
                 guard Self.path(retainedMixer, to: window, ax: logic.ax) != nil else { return nil }
-                return retainedMixer
+                return (retainedMixer, nil)
             }
             guard case .found(let mixer) = (try? AXLogicProElements.mixerPopulationAreaLookup(
                 in: window, runtime: logic, requiresCompleteAbsence: true,
                 checking: { try SessionPopulationObservation.requireOwnedAcquisition() }))?.lookup else { return nil }
-            return mixer
+            return (mixer, nil)
+        }
+
+        // The unique Mixer pane/toolbar or the passive legend beside the held Tracks rail.
+        // The focused group is never a strip witness. Require a reciprocal child
+        // from the sibling layout area and preserve this path on every renewal.
+        private static func passiveMixerArea(_ groupPath: [AXUIElement], railPath: [AXUIElement],
+                                             window: AXUIElement,
+                                             ax: AXHelpers.Runtime) -> AXUIElement? {
+            func named(_ element: AXUIElement, _ role: String) -> Bool {
+                AXHelpers.getRole(element, runtime: ax) == role
+                    && AXLocalePolicy.mixerNamedElement.containsNormalized(AXHelpers.getDescription(element, runtime: ax))
+            }
+            // The ruler/legend split and the rail/content split share an
+            // outer split (Logic 13). Require both reciprocal paths. Depth alone
+            // cannot distinguish this from an inspector or a different editor.
+            let legend = groupPath.count == 6
+            if legend {
+                let split = groupPath[1]
+                guard AXHelpers.getRole(split, runtime: ax) == kAXSplitGroupRole as String,
+                      AXHelpers.getRole(groupPath[2], runtime: ax) == kAXSplitGroupRole as String,
+                      let i = railPath.firstIndex(where: { CFEqual($0, groupPath[2]) }), i >= 2,
+                      !CFEqual(railPath[i - 1], split),
+                      AXHelpers.getRole(railPath[i - 1], runtime: ax) == kAXSplitGroupRole as String,
+                      AXHelpers.getRole(railPath[i - 2], runtime: ax) == kAXScrollAreaRole as String,
+                      same(Array(railPath[i...]), Array(groupPath.dropFirst(2))),
+                      case .success(let siblings) = AXHelpers.childrenResult(split, runtime: ax),
+                      siblings.allSatisfy({ AXHelpers.getRole($0, runtime: ax) != nil }),
+                      same(siblings.filter { AXHelpers.getRole($0, runtime: ax) == kAXGroupRole as String },
+                           [groupPath[0]]) else { return nil }
+            }
+            guard legend || groupPath.count == 2 || groupPath.count == 3,
+                  case .success(let roots) = AXHelpers.childrenResult(window, runtime: ax) else { return nil }
+            let panes = roots.filter { named($0, kAXGroupRole as String) }
+            guard panes.count == 1, let pane = panes.first, legend || CFEqual(pane, groupPath[groupPath.count - 2]),
+                  case .success(let children) = AXHelpers.childrenResult(pane, runtime: ax) else { return nil }
+            if groupPath.count == 3 {
+                let toolbars = children.filter { named($0, kAXGroupRole as String) }
+                guard toolbars.count == 1, let toolbar = toolbars.first, CFEqual(toolbar, groupPath[0]) else { return nil }
+            }
+            let areas = children.filter { named($0, kAXLayoutAreaRole as String) }
+            guard areas.count == 1, let area = areas.first,
+                  let parent: AXUIElement = AXHelpers.getAttribute(area, kAXParentAttribute as String, runtime: ax),
+                  CFEqual(parent, pane) else { return nil }
+            return area
         }
 
         /// #1688: the association's own share of an extended deadline, after the two
@@ -586,9 +664,24 @@ extension AccessibilityChannel {
                            nativeOutputSource: AXMixerStripBinding.Binding? = nil) -> Bool {
             func railMatches() -> Bool {
                 guard checkingAssociation else { return true }
-                guard let currentRailPath = Self.path(rail, to: window, ax: logic.ax), Self.same(railPath, currentRailPath),
-                      case .success(let currentHeaders) = AXHelpers.childrenResult(rail, runtime: logic.ax) else { return false }
-                return Self.same(headers, currentHeaders)
+                guard let currentRailPath = Self.path(rail, to: window, ax: logic.ax), Self.same(railPath, currentRailPath) else {
+                    Log.info("Association population refused: field=rail_path", subsystem: "ax")
+                    return false
+                }
+                guard case .success(let currentHeaders) = AXHelpers.childrenResult(rail, runtime: logic.ax) else {
+                    Log.info("Association population refused: field=rail_children_unreadable", subsystem: "ax")
+                    return false
+                }
+                guard currentHeaders.count == headers.count else {
+                    Log.info("Association population refused: field=track_count expected=\(headers.count) actual=\(currentHeaders.count)", subsystem: "ax")
+                    return false
+                }
+                if let i = headers.indices.first(where: { !CFEqual(headers[$0], currentHeaders[$0]) }) {
+                    let field = currentHeaders.contains { CFEqual($0, headers[i]) } ? "track_order" : "track_owner"
+                    Log.info("Association population refused: field=\(field)[\(i)]", subsystem: "ax")
+                    return false
+                }
+                return true
             }
             func stripCustodyMatches() -> Bool {
                 if checkingAssociation || originalRailFocus != nil {
@@ -943,7 +1036,11 @@ extension AccessibilityChannel {
             // after their bookend, rather than repeating the same population census
             // twice for every caller's guarded AX read. Selection writes also
             // require the final scoped action boundary in select().
-            passiveReadBegins() && owned() && passiveReadEnds()
+            guard passiveReadBegins() else { return false }
+            markEntry("entry_ownership")
+            guard owned() else { return false }
+            markEntry("entry_final_selection_focus")
+            return passiveReadEnds()
         }
 
         private func passiveReadBegins() -> Bool {
@@ -951,6 +1048,7 @@ extension AccessibilityChannel {
                   Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex else {
                 lost = true; return false
             }
+            markEntry("entry_focus")
             return passiveFocusMatches()
         }
 
@@ -1144,7 +1242,10 @@ extension AccessibilityChannel {
         }
 
         private func passiveAssociationFocusMatches(_ focus: AXUIElement) -> Bool {
-            if strips.contains(where: { CFEqual($0, focus) }) { return passiveStripMatches(focus) }
+            if strips.contains(where: { CFEqual($0, focus) }) {
+                return passiveStripMatches(focus)
+            }
+            markEntry("entry_passive_rail_or_window")
             if CFEqual(focus, window) {
                 // Logic can leave keyboard focus on the exact project window
                 // while the Track rail owns selection and the reciprocal Mixer
@@ -1171,31 +1272,47 @@ extension AccessibilityChannel {
             guard let originalRailFocus, CFEqual(focus, originalRailFocus), expectedSelectedChild != nil,
                   let role = AXHelpers.getRole(focus, runtime: logic.ax),
                   [kAXGroupRole as String, kAXListRole as String, kAXLayoutAreaRole as String].contains(role),
-                  AXHelpers.isAttributeSettable(focus, kAXValueAttribute as String, runtime: logic.ax) == false,
-                  let currentPath = Self.path(rail, to: window, ax: logic.ax), Self.same(railPath, currentPath),
-                  currentPath.contains(where: { CFEqual($0, focus) }) else { lost = true; return false }
+                  AXHelpers.isAttributeSettable(focus, kAXValueAttribute as String, runtime: logic.ax) == false
+            else { lost = true; return false }
+            if let mixerGroupPath {
+                markEntry("entry_mixer_group_renewal")
+                guard CFEqual(focus, originalFocus), let child = expectedSelectedChild,
+                      AXHelpers.getRole(child, runtime: logic.ax) == kAXLayoutItemRole as String,
+                      let current = Self.path(focus, to: window, ax: logic.ax), Self.same(current, mixerGroupPath),
+                      let currentRail = Self.path(rail, to: window, ax: logic.ax), Self.same(currentRail, railPath),
+                      let area = Self.passiveMixerArea(current, railPath: currentRail, window: window, ax: logic.ax),
+                      CFEqual(area, mixer) else { lost = true; return false }
+            } else {
+                guard let currentPath = Self.path(rail, to: window, ax: logic.ax), Self.same(railPath, currentPath),
+                      currentPath.contains(where: { CFEqual($0, focus) }) else { lost = true; return false }
+            }
             let attributes = [kAXValueAttribute, kAXSelectedTextAttribute,
                               kAXNumberOfCharactersAttribute, kAXInsertionPointLineNumberAttribute] as [String]
             let readings = AXHelpers.getNonHelpAttributes(focus, attributes, runtime: logic.ax,
                 permittingRead: { (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil })
-            // Unlike the already-qualified passive strip, a rail container gets
+            // Unlike the already-qualified passive strip, a passive container gets
             // no zero-insertion/editor exception and no settable focus cleanup.
-            guard readings.allSatisfy({ reading in
-                if case .failure(let error) = reading { return error.isDefinitiveAbsence }
-                return false
-            }) else { lost = true; return false }
+            for (attribute, reading) in zip(attributes, readings) {
+                if entryCheckpoint != nil { markEntry("entry_container_" + attribute) }
+                guard case .failure(let error) = reading, error.isDefinitiveAbsence else { lost = true; return false }
+            }
             return true
         }
 
         private func passiveStripMatches(_ focus: AXUIElement) -> Bool {
-            guard strips.filter({ CFEqual($0, focus) }).count == 1,
-                  AXHelpers.getRole(focus, runtime: logic.ax) == kAXLayoutItemRole as String,
-                  AXHelpers.isAttributeSettable(focus, kAXValueAttribute as String, runtime: logic.ax) == false else { lost = true; return false }
+            markEntry("entry_strip_membership")
+            guard strips.filter({ CFEqual($0, focus) }).count == 1 else { lost = true; return false }
+            markEntry("entry_strip_role")
+            guard AXHelpers.getRole(focus, runtime: logic.ax) == kAXLayoutItemRole as String else { lost = true; return false }
+            markEntry("entry_strip_value_settable")
+            guard AXHelpers.isAttributeSettable(focus, kAXValueAttribute as String, runtime: logic.ax) == false
+            else { lost = true; return false }
             let attributes = [kAXValueAttribute, kAXSelectedTextAttribute,
                               kAXNumberOfCharactersAttribute, kAXInsertionPointLineNumberAttribute] as [String]
             let readings = AXHelpers.getNonHelpAttributes(focus, attributes, runtime: logic.ax,
                 permittingRead: { (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil })
             for (attribute, reading) in zip(attributes, readings) {
+                if entryCheckpoint != nil { markEntry("entry_strip_" + attribute) }
                 switch reading {
                 case .failure(let error) where error.isDefinitiveAbsence: continue
                 case .success(.some(let value)):
@@ -1494,6 +1611,7 @@ extension AccessibilityChannel {
 
         private func railMetadataRetainsStripCustody() -> Bool {
             guard originalRailFocus != nil else { return true }
+            markEntry("entry_rail_strip_census")
             // R965-RAIL-C001: the new rail metadata reads can retire an old
             // selected child while leaving its old parent/relationship readable.
             guard let current = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: logic.ax) else { return false }
@@ -1502,11 +1620,13 @@ extension AccessibilityChannel {
 
         private func selectedChildCustodyMatches() -> Bool {
             guard let expectedSelectedChild else { return true }
+            markEntry("entry_selected_child")
             guard case .observed(let child) = selectedChildRead(), CFEqual(child, expectedSelectedChild),
                   Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex,
                   let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String,
                     runtime: logic.ax), CFEqual(focus, expectedFocus), passiveAssociationFocusMatches(focus),
                   railMetadataRetainsStripCustody() else { lost = true; return false }
+            markEntry("entry_final_window")
             // One fresh same-app window decision; retain the preceding rail
             // renewal and the following document/PID bookends independently.
             let windows = AXHelpers.getNonHelpAttributes(app,
@@ -2124,9 +2244,77 @@ extension AccessibilityChannel {
             return true
         }
 
+        var hasPassiveMixerGroup: Bool { mixerGroupPath != nil }
+
+        // Both reads independently passed their full stability checks. Report
+        // the fresh values after restoration, but never transfer proofs across
+        // a different document, ordered population, name or selection.
+        func restoredIdentityDifference(_ before: SessionPopulationObservation.FreshPopulation,
+                                        _ after: SessionPopulationObservation.FreshPopulation) -> String? {
+            guard before.stable, after.stable else { return "unstable_read" }
+            guard let a = before.project, let b = after.project,
+                  a.name.utf8.elementsEqual(b.name.utf8), a.filePath == b.filePath else { return "project" }
+            guard before.fileTrackCount == after.fileTrackCount else { return "file_track_count" }
+            guard before.hiddenTracksShown == after.hiddenTracksShown else { return "hidden_view" }
+            guard before.mixerPresentation == after.mixerPresentation else { return "mixer_presentation" }
+            guard let old = before.tracks, let new = after.tracks,
+                  old.count == headers.count, new.count == headers.count else { return "track_count" }
+            for i in headers.indices {
+                let x = old[i], y = new[i]
+                guard x.id == y.id, let lhs = x.physicalBinding, let rhs = y.physicalBinding,
+                      CFEqual(lhs.header, headers[i]), CFEqual(lhs.window, window),
+                      lhs.document.utf8.elementsEqual(document.utf8), lhs.matches(rhs) else { return "track_owner[\(i)]" }
+                guard x.name.utf8.elementsEqual(y.name.utf8) else { return "track_name[\(i)]" }
+                guard x.isStackHeader == y.isStackHeader, x.stackCollapsed == y.stackCollapsed else { return "stack[\(i)]" }
+                guard x.selectionReadback == y.selectionReadback, x.isSelected == y.isSelected else { return "selection[\(i)]" }
+                guard x.hideButtonReadback == y.hideButtonReadback else { return "hide[\(i)]" }
+            }
+            guard let previous = before.strips, let current = after.strips,
+                  previous.count == strips.count, current.count == strips.count else { return "strip_count" }
+            for i in strips.indices {
+                guard let lhs = previous[i].physicalBinding, let rhs = current[i].physicalBinding,
+                      lhs.matches(rhs), CFEqual(lhs.strip, strips[i]), CFEqual(lhs.mixer, mixer),
+                      CFEqual(lhs.window, window), lhs.document.utf8.elementsEqual(document.utf8)
+                else { return "strip_owner[\(i)]" }
+                guard previous[i].name.map({ Array($0.utf8) }) == current[i].name.map({ Array($0.utf8) })
+                else { return "strip_name[\(i)]" }
+            }
+            return nil
+        }
+
+        // A rail no-op on an expanded parent must not start probing its
+        // descendants. With passive Mixer custody, try one earlier stack
+        // instead. A unique label only orders the challenge. Publication still
+        // requires the exact requested header, changed child and verified inverse.
+        private func earlierStackChallenge(_ population: SessionPopulationObservation.FreshPopulation?)
+            -> (index: Int, strip: AXUIElement)? {
+            guard mixerGroupPath != nil, let originalSelectedChild,
+                  let population, population.stable, let tracks = population.tracks,
+                  let rows = population.strips, tracks.count == headers.count, rows.count == strips.count,
+                  tracks[originalIndex].isStackHeader == true, tracks[originalIndex].stackCollapsed == false,
+                  zip(tracks, headers).allSatisfy({ track, header in
+                      guard let binding = track.physicalBinding else { return false }
+                      return CFEqual(binding.header, header) && CFEqual(binding.window, window)
+                          && binding.document.utf8.elementsEqual(document.utf8)
+                  }) else { return nil }
+            for index in 0..<originalIndex where tracks[index].isStackHeader == true && tracks[index].stackCollapsed == false {
+                let name = tracks[index].name
+                guard !name.isEmpty, tracks.filter({ $0.name == name }).count == 1 else { continue }
+                let matches = rows.filter { $0.name == name }
+                guard matches.count == 1, let binding = matches.first?.physicalBinding,
+                      CFEqual(binding.window, window), CFEqual(binding.mixer, mixer),
+                      binding.document.utf8.elementsEqual(document.utf8),
+                      !CFEqual(binding.strip, originalSelectedChild),
+                      strips.filter({ CFEqual($0, binding.strip) }).count == 1 else { continue }
+                return (index, binding.strip)
+            }
+            return nil
+        }
+
         private func select(_ index: Int, referenceIsCurrent: @Sendable () async -> Bool,
                             stoppingWhen stop: @Sendable () -> Bool,
                             requiresNonStackHeader: Bool = false,
+                            earlierStackStrip: AXUIElement? = nil,
                             requestedMixerCandidates: [AXUIElement] = []) async -> Bool {
             beginDiagnosticStep(index == originalIndex ? "inverse_rail_write" : "rail_write")
             if !railSelectionProvenNoEffect {
@@ -2274,11 +2462,14 @@ extension AccessibilityChannel {
                     do { try await Task.sleep(for: Self.selectionSettlementDelays[attempt]) } catch { return false }
                 }
             }
-            guard accepted, !lost else { return false }
+            guard accepted, !lost else {
+                if !accepted { logRefusal("rail_write_not_acknowledged") }
+                return false
+            }
             settlingSelection = false
             railSelectionProvenNoEffect = true
             return await selectThroughHeldMixer(index, referenceIsCurrent: referenceIsCurrent,
-                stoppingWhen: stop, requestedCandidates: requestedMixerCandidates)
+                stoppingWhen: stop, requestedCandidates: requestedMixerCandidates, earlierStackStrip: earlierStackStrip)
         }
 
         private func canExploreFromSelectedHeader() -> Bool {
@@ -2292,12 +2483,19 @@ extension AccessibilityChannel {
         private func selectThroughHeldMixer(_ index: Int,
                                             referenceIsCurrent: @Sendable () async -> Bool,
                                             stoppingWhen stop: @Sendable () -> Bool,
-                                            requestedCandidates: [AXUIElement]) async -> Bool {
+                                            requestedCandidates: [AXUIElement], earlierStackStrip: AXUIElement? = nil) async -> Bool {
             beginDiagnosticStep(index == originalIndex ? "inverse_mixer_fallback" : "mixer_fallback")
             // The very first rail write may have been a no-op on an expanded
             // parent. Returning to the original selection is never exploration.
-            guard index == originalIndex || canExploreFromSelectedHeader(),
-                  let precedingChild = expectedSelectedChild,
+            if index != originalIndex, !canExploreFromSelectedHeader() {
+                guard earlierStackStrip != nil, expectedIndex == originalIndex, index < originalIndex,
+                      AXValueExtractors.extractTrackStackState(from: headers[originalIndex], runtime: logic.ax).collapsed == false,
+                      AXValueExtractors.extractTrackStackState(from: headers[index], runtime: logic.ax).collapsed == false else {
+                    logRefusal("expanded_or_unknown_stack")
+                    return false
+                }
+            }
+            guard let precedingChild = expectedSelectedChild,
                   AXHelpers.isAttributeSettable(mixer, kAXSelectedChildrenAttribute as String,
                     runtime: logic.ax) == true else { return false }
             var candidates: [AXUIElement] = []
@@ -2307,6 +2505,10 @@ extension AccessibilityChannel {
                       !candidates.contains(where: { CFEqual($0, candidate) }) else { return }
                 candidates.append(candidate)
             }
+            if let earlierStackStrip {
+                appendUnique(earlierStackStrip)
+                guard !candidates.isEmpty else { return false }
+            }
             if let known = mixerSelectionByHeader[index] { appendUnique(known) }
             requestedCandidates.forEach(appendUnique)
             // A strip this request already observed as another held header's
@@ -2314,7 +2516,8 @@ extension AccessibilityChannel {
             // Order only: there is still one write, and only the verified
             // header/selected-child transition below can make a pair.
             let claimed = mixerSelectionByHeader.filter { $0.key != index }.map(\.value)
-            strips.filter({ strip in !claimed.contains(where: { CFEqual($0, strip) }) }).forEach(appendUnique)
+            let unclaimed = strips.filter { strip in !claimed.contains(where: { CFEqual($0, strip) }) }
+            unclaimed.forEach(appendUnique)
             strips.forEach(appendUnique)
             guard let heldCandidate = candidates.first else { return false }
             var candidate: AXUIElement { renewed(heldCandidate) }
@@ -2396,6 +2599,11 @@ extension AccessibilityChannel {
                     if !effects.changed.contains("mixer_selection") { effects.changed.append("mixer_selection") }
                     guard retainMixerViewportAfterOwnedAction() else { return false }
                     let current = permitsRead() && !stop()
+                    if Log.minLevel == .debug {
+                        let written = strips.firstIndex { CFEqual($0, candidate) }
+                        let first = unclaimed.first.flatMap { item in strips.firstIndex { CFEqual($0, renewed(item)) } }
+                        Log.debug("association_mixer requested=\(index) first_unclaimed=\(first ?? -1) written=\(written ?? -1) landed=\(selectedIndex) ack=\(accepted) current=\(current)", subsystem: "ax")
+                    }
                     if selectedIndex == index, accepted, current {
                         mixerSelectionByHeader[index] = candidate
                         return true
@@ -2810,14 +3018,17 @@ extension AccessibilityChannel {
                      allHeldHeaders: Bool = false,
                      narrowChallengeHeaders: [AXTrackBinding.Binding] = [],
                      prioritizingHeader: AXTrackBinding.Binding? = nil,
+                     prioritizingMixerStrip: AXMixerStripBinding.Binding? = nil,
                      observingPeerHeaders: [AXTrackBinding.Binding]? = nil,
                      observingPeerStrips: [AXMixerStripBinding.Binding]? = nil,
+                     challengePopulation: SessionPopulationObservation.FreshPopulation? = nil,
                      populationReadDuration: Duration = .zero,
                      collectionNow: @Sendable () -> ContinuousClock.Instant = { .now },
                      settlingSelectedChallenge: @Sendable () async -> Void = {
                          try? await Task.sleep(for: .milliseconds(30))
                      }) async -> [Pair] {
-            var preferredIndex: Int?
+            let earlierStack = allHeldHeaders ? earlierStackChallenge(challengePopulation) : nil
+            var preferredIndex: Int? = earlierStack?.index
             if let prioritizingHeader {
                 guard allHeldHeaders, CFEqual(prioritizingHeader.window, window),
                       prioritizingHeader.document.utf8.elementsEqual(document.utf8),
@@ -2876,11 +3087,15 @@ extension AccessibilityChannel {
             }
             switch selectedChildRead() {
             case .observed(let child):
+                if let originalSelectedChild, !CFEqual(originalSelectedChild, child) {
+                    lost = true
+                    return []
+                }
                 originalSelectedChild = child; expectedSelectedChild = child
                 mixerSelectionByHeader[originalIndex] = child
                 guard permitsRead(), !stop() else { return [] }
-            case .unavailable: break
-            case .unverified:
+            case .unavailable where originalSelectedChild == nil: break
+            case .unavailable, .unverified:
                 effects.reason = "association_selection_unverified"; return []
             }
             var originalAssociationStrip: AXUIElement { originalSelectedChild ?? originalFocus }
@@ -2980,9 +3195,18 @@ extension AccessibilityChannel {
                 // before that probe so the original inverse still owns the viewport.
                 if allHeldHeaders, railSelectionProvenNoEffect, !canExploreFromSelectedHeader() { break }
                 let precedingStrip = associationStrip
+                // Order the one fallback write for this header only. Keep the
+                // full peer walk and reciprocal proof even when the hint lands.
+                var candidates = requestedMixerCandidates
+                if challenge == preferredIndex, let hint = prioritizingMixerStrip,
+                   CFEqual(hint.window, window), CFEqual(hint.mixer, mixer),
+                   hint.document.utf8.elementsEqual(document.utf8) {
+                    candidates.insert(hint.strip, at: 0)
+                }
                 let advanced = await select(challenge, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop,
                     requiresNonStackHeader: !allHeldHeaders,
-                    requestedMixerCandidates: requestedMixerCandidates)
+                    earlierStackStrip: earlierStack?.index == challenge ? earlierStack?.strip : nil,
+                    requestedMixerCandidates: candidates)
                 let challengeStrip = associationStrip
                 if allHeldHeaders {
                     guard advanced else { selectionsVerified = false; break }
@@ -3111,6 +3335,15 @@ extension AccessibilityChannel {
             effects.restoration = preparedPopulationFocusIsActive || expectedMixerViewport != nil
                 ? "not_restored" : "restored"
             guard selectionsVerified, !observed.isEmpty else {
+                Log.info("Association challenge refused: rail_no_effect=\(railSelectionProvenNoEffect) mixer_attempted=\(effects.attempted.contains("mixer_selection")) verified=\(selectionsVerified) observed=\(observed.count)", subsystem: "ax")
+                // A fully restored, unchanged inspection has no pair evidence.
+                // The caller must still reacquire and compare the population.
+                if allHeldHeaders, challengePopulation != nil, mixerGroupPath != nil,
+                   observed.isEmpty, effects.changed.isEmpty, !preparedPopulationFocusIsActive,
+                   expectedIndex == originalIndex, selectedChildRestored() {
+                    effects.restoration = "restored"
+                    return []
+                }
                 effects.reason = "association_selection_unverified"; return []
             }
             guard let railRole = AXHelpers.getRole(rail, runtime: logic.ax),
@@ -3118,10 +3351,12 @@ extension AccessibilityChannel {
                     .contains(where: { railRole == $0 as String }),
                   case .read(let publicationHeaders) = AXLogicProElements.enumerateTrackHeaderRows(in: rail,
                     runtime: logic.ax) else {
+                Log.debug("association_publication refused=publication_rail", subsystem: "ax")
                 lost = true; effects.reason = "association_selection_unverified"; return []
             }
             retainedTrackBindings?.forEach { $0.exposure?.observeHeaders(publicationHeaders) }
             guard Self.same(headers, publicationHeaders), await referenceIsCurrent(), permitsRead(), !stop() else {
+                Log.debug("association_publication refused=publication_headers", subsystem: "ax")
                 effects.reason = "association_selection_unverified"; return []
             }
             // A narrow challenge corroborates the requested selection; it does
@@ -3139,6 +3374,7 @@ extension AccessibilityChannel {
                   let finalHeaders = readOriginalHeaderPopulation(for: first.track, observingPopulation: { _ in }),
                   Self.same(publicationHeaders, finalHeaders), permitsRead(),
                   await referenceIsCurrent(), !stop() else {
+                Log.debug("association_publication refused=final_headers", subsystem: "ax")
                 effects.reason = "association_selection_unverified"; return []
             }
             // Reference/stop callbacks and binding construction above can read

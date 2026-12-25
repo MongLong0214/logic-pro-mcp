@@ -7,6 +7,7 @@ struct HandlerDependencies: Sendable {
     let poller: StatePoller
     let dialogPresent: @Sendable () -> Bool
     let supportBundleExporter: SystemDispatcher.SupportBundleExporter?
+    let sagaLiveReadback: SagaLiveReadback
     let sagaJournal: SagaJournal
     let mutationGate: LogicMutationGate?
     /// Explicit seam for the project lifecycle AppleScript executor.
@@ -54,6 +55,7 @@ struct HandlerDependencies: Sendable {
         mutationGate: LogicMutationGate? = nil,
         projectLifecycleExecute: (@Sendable (String) async -> ProjectDispatcher.LifecycleExecution)? = nil,
         liveTrackNames: (@Sendable () -> [Int: String]?)? = nil,
+        sagaLiveReadback: SagaLiveReadback = .production,
         liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)? = nil,
         projectFileReader: LogicProjectFileReader.Runtime = .unavailable,
         selectedRegionEventRead: (@Sendable () throws -> SelectedRegionEventListReader.PartialRead)? = nil,
@@ -66,6 +68,7 @@ struct HandlerDependencies: Sendable {
         self.poller = poller
         self.dialogPresent = dialogPresent
         self.supportBundleExporter = supportBundleExporter
+        self.sagaLiveReadback = sagaLiveReadback
         self.sagaJournal = sagaJournal
         self.mutationGate = mutationGate
         self.projectLifecycleExecute = projectLifecycleExecute
@@ -103,6 +106,7 @@ struct HandlerDependencies: Sendable {
             mutationGate: mutationGate,
             projectLifecycleExecute: projectLifecycleExecute,
             liveTrackNames: liveTrackNames,
+            sagaLiveReadback: sagaLiveReadback,
             liveTrackArms: liveTrackArms,
             projectFileReader: projectFileReader,
             selectedRegionEventRead: selectedRegionEventRead,
@@ -331,11 +335,14 @@ enum OperationHandlerRegistry {
                     // ADR-002 F5 — production dispatch supplies the live AX
                     // track-header reader so saga-replayed target_ref track/mixer
                     // steps fail closed on an out-of-band reorder.
-                    liveTrackName: { AXLogicProElements.trackName(at: $0) },
+                    liveTrackName: { index in
+                        if let names = dependencies.liveTrackNames { return names()?[index] }
+                        return AXLogicProElements.trackName(at: index)
+                    },
                     liveTrackNames: dependencies.liveTrackNamesReader,
                     // LPMCP-PRD-004 — saga before-state/verification/compensation
                     // read the live AX surface, never the cache mirror.
-                    sagaLiveReadback: .production,
+                    sagaLiveReadback: dependencies.sagaLiveReadback,
                     // #412: the shared lifecycle deadline for the saga abandon race.
                     sagaLifecycleDeadline: dependencies.sagaLifecycleDeadline
                 )

@@ -512,7 +512,7 @@ actor AppleScriptChannel: Channel {
             return .error(HonestContract.encodeStateC(
                 error: busy.error, hint: busy.hint + " Nothing was opened.",
                 extras: ["operation": "project.open", "method": "applescript", "path": path,
-                         "open_request_attempted": false, "write_attempted": false, "safe_to_retry": true]
+                         "open_request_attempted": false, "write_attempted": false, "safe_to_retry": false]
             ))
         }
         // Use Launch Services via open(1) instead of AppleScript string interpolation

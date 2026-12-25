@@ -1033,7 +1033,7 @@ struct Issue291OwnedInputBusMenuTests {
         // Exercise the existing structural selector with input semantics. An
         // incoming arrow is host bus identity, not a receiver-name join.
         let choice = AccessibilityChannel.outputMenuChoice(for: .bus(number),
-            in: p.f.root, runtime: p.f.logic.ax, receiverArrow: "←")
+            in: p.f.root, runtime: p.f.logic.ax, requiring: .input)
         guard case .item(let selected, let path) = choice else {
             Issue.record("The unique offered input bus must be selectable: \(choice.failureLabel)")
             return
@@ -1060,7 +1060,7 @@ struct Issue291OwnedInputBusMenuTests {
             p.f.b.setAttribute(p.leaf, kAXTitleAttribute as String, "Input 1")
         }
         let choice = AccessibilityChannel.outputMenuChoice(for: .bus(1),
-            in: p.f.root, runtime: p.f.logic.ax, receiverArrow: "←")
+            in: p.f.root, runtime: p.f.logic.ax, requiring: .input)
         if case .item = choice { Issue.record("Unknown or ambiguous input destinations must refuse") }
         #expect(p.f.mutations.isEmpty)
     }
@@ -1088,7 +1088,7 @@ struct Issue291OwnedInputBusMenuTests {
         for item in [p.echo, p.leaf] { p.f.b.setAttribute(item, kAXTitleAttribute as String, title) }
         p.f.b.setAttribute(p.f.b.element(291_942), kAXTitleAttribute as String, "버스")
         let choice = AccessibilityChannel.outputMenuChoice(for: .bus(number), in: p.f.root,
-            runtime: p.f.logic.ax, receiverArrow: "←")
+            runtime: p.f.logic.ax, requiring: .input)
         if case .item(let leaf, _) = choice { #expect(CFEqual(leaf, p.leaf)) }
         else { Issue.record("The actual Korean input Bus leaf must be uniquely selectable: \(choice.failureLabel)") }
         let body = try #require(sharedJSONObject(await read(p).message))
@@ -1108,7 +1108,7 @@ struct Issue291OwnedInputBusMenuTests {
         let p = try prepare(1)
         for item in [p.echo, p.leaf] { p.f.b.setAttribute(item, kAXTitleAttribute as String, title) }
         let choice = AccessibilityChannel.outputMenuChoice(for: .bus(1), in: p.f.root,
-            runtime: p.f.logic.ax, receiverArrow: "←")
+            runtime: p.f.logic.ax, requiring: .input)
         if case .item = choice { Issue.record("Malformed alias cannot choose an input destination") }
         let body = try #require(sharedJSONObject(await read(p).message))
         #expect(body["state"] as? String == "C")

@@ -12,6 +12,21 @@ private func wp1Decode(_ s: String) -> [String: Any] {
 
 // MARK: - LCD identity parser
 
+@Test func wp1AfterUndoOldLCDNameDoesNotBlockVerifiedSelect() async throws {
+    let transport = MockMCUTransport()
+    let channel = MCUChannel(transport: transport, cache: StateCache(),
+        axReadback: .init(readSelectedTrack: { await transport.sentBytes.isEmpty ? 3 : 2 },
+                          readTrackName: { _ in "Deluxe Classic" }),
+        sleep: { _ in Issue.record("a stale LCD must not wait for a bank redraw") })
+    let row = "003Rec 001Rec 002Rec 000Rec " + String(repeating: " ", count: 28)
+    await channel.handleFeedback(.sysEx(MCUProtocol.sysExHeader + [0x12, 0] + Array(row.utf8) + [0xF7]))
+    let result = await channel.execute(operation: "track.select", params: ["index": "2"])
+    #expect(channelResultIsVerified(result))
+    #expect(wp1Decode(result.message)["observed"] as? Int == 2)
+    #expect(await transport.sentBytes == [MCUProtocol.encodeButton(.select, strip: 2, on: true),
+                                          MCUProtocol.encodeButton(.select, strip: 2, on: false)])
+}
+
 @Test func wp1LCDExactNameMatches() {
     let cells = ["Kick", "Snare", "Bass", "", "", "", "", ""]
     #expect(MCULCDIdentity.verdict(trackName: "Snare", cells: cells, strip: 1) == .match)

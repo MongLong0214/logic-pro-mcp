@@ -1,0 +1,49 @@
+{
+  "schema": 3,
+  "id": "2026-12-25-held-modifiers",
+  "date": "2026-12-25",
+  "subject": "Modifier effects on selection and automation",
+  "question": "Can a held key extend a single-strip write or automation choice?",
+  "verdict": "partial",
+  "issues": [
+    2008
+  ],
+  "surface": "mixer.channel_strips",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "ko-KR",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "manual",
+    "command": "From row index 2 write strip index 0 alone through Accessibility with and without Shift. Reset all modes to read and select only the first strip. Choose touch there with no key, then separately with Command, Option and Shift held, resetting each time.",
+    "expected": "Shift extends selection. Each tested modifier spreads the mode to every track.",
+    "cost": "Requires a disposable Logic project and live Accessibility access."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Channels/ControlSelection.swift:ControlSelection"
+  ],
+  "evidence": [
+    "evidence/2026-12-25-held-modifiers.trace.json"
+  ],
+  "method": "Compared header and Mixer indices in mod-run.log with per-track mode readings in autoall.log. Both used the Korean UI.",
+  "observations": [
+    {"source":"mod-run.log:2","trial":"held None","before":[2],"after":{"rail":[0],"mixer":[0],"flags":[[],[]]}},
+    {"source":"mod-run.log:3","trial":"held shift","before":[2],"after":{"rail":[0,1],"mixer":[0,1],"flags":[["shift","key56"],["shift","key56"]]}},
+    {"source":"autoall.log:2","trial":"single, no key","rail":[0],"mixer":[0],"before":["read","read","read","read"],"after":["touch","read","read","read"]},
+    {"source":"autoall.log:3","trial":"single, command held","rail":[0],"mixer":[0],"before":["read","read","read","read"],"after":["touch","touch","touch","touch"]},
+    {"source":"autoall.log:4","trial":"single, option held","rail":[0],"mixer":[0],"before":["read","read","read","read"],"after":["touch","touch","touch","touch"]},
+    {"source":"autoall.log:5","trial":"single, shift held","rail":[0],"mixer":[0],"before":["read","read","read","read"],"after":["touch","touch","touch","touch"]}
+  ],
+  "conclusion": "Shift produced a contiguous selection instead of a single row. With no key only the target changed mode. With Shift, Option or Command every track changed despite a single selected strip.",
+  "limits": [
+    "One host and one fixture. Sends and outputs were not measured.",
+    "Only the recorded range and mode transition were tested here. No inference about other key combinations."
+  ],
+  "supersedes": null,
+  "canon_not_applicable": {
+    "reason": "The readings concern modifier effects on selection and automation. They do not establish the wording of a Logic label."
+  }
+}

@@ -839,8 +839,8 @@ import Testing
         #expect(b.setCalls.isEmpty)
     }
 
-    @Test func offscreenUnselectedRegionPreservesIncompleteScope() throws {
-        let f = try Self.arrangeFixture(hollow: true)
+    @Test func offscreenUnselectedRegionDoesNotBlockSelectedItem() throws {
+        let f = try Self.arrangeFixture()
         let b = f.builder
         let item = b.element(5020)
         b.setNamedContainer(item, role: kAXLayoutItemRole, description: "Other",
@@ -849,9 +849,9 @@ import Testing
         b.setAttribute(item, kAXSelectedAttribute as String, false)
         b.setChildren(b.element(5003), [b.element(5004), item])
         let runtime = b.makeLogicRuntime(appElement: f.app)
-        #expect(throws: SelectedRegionEventListReader.Refusal.selectionScopeIncomplete) {
-            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
-        }
+        let read = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        #expect(read.selectedRegionObservation.name == "Region 1")
+        #expect(read.rawRows.count == 2)
         #expect(b.setCalls.isEmpty)
     }
 
@@ -1835,6 +1835,67 @@ import Testing
         }
     }
 
+    @Test func sameNameInAnotherLaneDoesNotHideTheSelectedItemOrProveEventOwnership() throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        let other = Self.addSecondLane(f)
+        b.setAttribute(other.region, "AXDescription", "Region 1")
+        let result = try SelectedRegionEventListReader.readProduction(runtime: b.makeLogicRuntime(appElement: f.app))
+        #expect(result.selectedRegionObservation.trackIndex == 0)
+        #expect(result.rawRows.count == 2)
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(result)))
+        #expect(body["region_ref"] == nil)
+        #expect(b.setCalls.isEmpty)
+    }
+
+    @Test func savedRailStillRequiresCompleteSelectionAndTimeline() throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder, runtime = b.makeLogicRuntime(appElement: f.app)
+        let window = try #require(AXLogicProElements.mainWindow(runtime: runtime))
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).logicx")
+        defer { try? FileManager.default.removeItem(at: bundle) }
+        try SavedTrackRailTests.writeBundle(at: bundle)
+        _ = Self.addSecondLane(f)
+        b.setChildren(b.element(5009), [])
+        b.setAttribute(window, kAXDocumentAttribute as String, bundle.absoluteString)
+        b.setAttribute(window, kAXCloseButtonAttribute as String, b.element(5050))
+        b.setAttribute(b.element(5050), kAXEditedAttribute as String, false)
+        b.setAttribute(b.element(5001), kAXTitleAttribute as String, "Track 1")
+        b.setAttribute(b.element(5040), kAXTitleAttribute as String, "Track 2")
+        b.setAttribute(b.element(5004), kAXSelectedAttribute as String, false)
+        b.setAttribute(b.element(5003), kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        b.setAttribute(b.element(5013), kAXEnabledAttribute as String, true)
+        b.setAttribute(b.element(5013), kAXValueAttribute as String, 0.5)
+        for id in [5040, 5041, 5042] {
+            b.setFrame(b.element(id), x: 10, y: 520, width: 80, height: 40)
+        }
+        let path = try #require(b.makeAXRuntime().children(b.element(3)).first {
+            b.attributeValue($0, kAXHelpAttribute as String) as? String == "Region Path"
+        })
+        b.setAttribute(path, kAXValueAttribute as String, "Region 2")
+        b.setAttribute(b.element(5042), kAXSelectedAttribute as String, true)
+        b.setAttribute(b.element(5041), kAXSelectedChildrenAttribute as String, [b.element(5042)])
+        b.setAttribute(b.element(5014), kAXEnabledAttribute as String, true)
+        let selected = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        #expect(selected.selectedRegionObservation.trackIndex == 1)
+        b.setAttribute(b.element(5014), kAXEnabledAttribute as String, false)
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(selected)))
+        do {
+            let held = body["event_list_owner_proven"] as? Bool == true
+            #expect(held)
+        }
+        b.setAttribute(b.element(5042), kAXSelectedAttribute as String, false)
+        b.setAttribute(b.element(5041), kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        #expect(throws: SelectedRegionEventListReader.Refusal.noRegionSelected) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        b.setAttribute(b.element(5014), kAXEnabledAttribute as String, true)
+        #expect(throws: SelectedRegionEventListReader.Refusal.selectionGap(.timeline)) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(b.setCalls.isEmpty)
+    }
+
     /// MIDI-302-03: "no region selected" is a claim about the whole population, so it needs the
     /// same hidden-track and single-page proof as an owner.
     @Test(arguments: ["hiddenTracks", "scrollable", "numericEnabled", "booleanPosition"])
@@ -1854,7 +1915,8 @@ import Testing
         default:
             b.setAttribute(b.element(5013), kAXEnabledAttribute as String, true)
         }
-        #expect(throws: SelectedRegionEventListReader.Refusal.selectionScopeIncomplete) {
+        let expected: SelectedRegionEventListReader.Refusal = gap == "hiddenTracks" ? .selectionGap(.hidden) : .selectionScopeIncomplete
+        #expect(throws: expected) {
             _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
         }
         #expect(b.setCalls.isEmpty)
@@ -2370,6 +2432,20 @@ import Testing
         #expect(counter.writes == 0)
         #expect(!attempt.rowSelectionWriteAttempted)
         #expect(attempt.rowSelectionRestored)
+    }
+
+    @Test func eventMetadataWithoutHelpUsesItsOwnDescription() throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let runtime = Self.materializingRuntime(f, probe: Probe(), attributeValueResultHandler: { element, key in
+            guard let help = b.attributeValue(element, kAXHelpAttribute) as? String,
+                  help == "Region Path" || help == "Number of Items" else { return nil }
+            if key == kAXHelpAttribute { return .failure(.init(raw: AXError.noValue.rawValue)) }
+            if key == kAXDescriptionAttribute { return .success(help as NSString) }
+            return nil
+        })
+        let observation = try EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime).result.get()
+        #expect(observation.rows.count == 2)
     }
 
     @Test(arguments: ["timeout", "malformed", "unsupported", "unrelated"])

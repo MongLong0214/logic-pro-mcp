@@ -438,3 +438,88 @@ func testIssue543BackgroundArrangeControlsMaterializeOnlyAfterOwnedRaise(targetN
     #expect(effects.otherActions == 0)
     #expect(effects.attributeWrites == 0)
 }
+
+// Cancel inside the last row role read, after a real list has already been found.
+// A separate task keeps cancellation local to this lookup.
+@Test(arguments: ["mixer.set_pan", "mixer.set_volume", "track.select", "track.rename",
+                  "track.set_mute", "track.set_solo", "track.set_arm"], [false, true])
+func interruptedTrackLookupIsRetryable(operation: String, expired: Bool) async {
+    let result = await Task {
+        let builder = FakeAXRuntimeBuilder()
+        let app = builder.element(196700)
+        let window = builder.element(196701)
+        let pair = attachOneWorkingTrackHeader(builder, window: window, baseID: 196702)
+        builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+        builder.setAttribute(app, kAXFocusedUIElementAttribute as String, pair.rail)
+        let rowID = builder.elementID(pair.header)
+        let runtime = builder.makeLogicRuntime(appElement: app, attributeValueHandler: { element, attribute in
+            if builder.elementID(element) == rowID, attribute == kAXRoleAttribute as String {
+                withUnsafeCurrentTask { $0?.cancel() }
+            }
+            return nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let context = expired ? OperationTraceContext(deadline: .now) : nil
+        let reply = await OperationTraceContext.$current.withValue(context) {
+            await lookupTrackControl(operation, runtime: runtime)
+        }
+        #expect(Task.isCancelled == !expired)
+        #expect(builder.allActionCalls.isEmpty)
+        #expect(builder.setCalls.isEmpty)
+        return reply
+    }.value
+    let body = decodeIssue543JSON(result.message)
+    #expect(!result.isSuccess)
+    #expect(body["error"] as? String == (expired ? "operation_timeout" : "cancelled"))
+    #expect(body["operation"] as? String == operation)
+    do {
+        let held = body["write_attempted"] as? Bool == false
+        #expect(held)
+    }
+    do {
+        let held = body["safe_to_retry"] as? Bool == true
+        #expect(held)
+    }
+    #expect(body["recovery_hint"] == nil)
+    #expect(body["control_lookup"] == nil)
+    #expect(!result.message.contains("Tracks area"))
+    #expect(!result.message.contains("not_found"))
+}
+
+private func lookupTrackControl(_ operation: String, runtime: AXLogicProElements.Runtime) async -> ChannelResult {
+    let params = ["index": "0", "name": "Test", "pan": "0", "level_db": "-6.0"]
+    let reply: ChannelResult
+    switch operation {
+    case "mixer.set_pan", "mixer.set_volume":
+        reply = AccessibilityChannel.defaultSetMixerValue(
+            params: params, target: operation == "mixer.set_pan" ? .pan : .volume, runtime: runtime)
+    case "track.select":
+        reply = await AccessibilityChannel.defaultSelectTrack(params: params, runtime: runtime)
+    case "track.rename":
+        reply = AccessibilityChannel.defaultRenameTrack(params: params, runtime: runtime)
+    default:
+        let button = switch operation {
+        case "track.set_mute": AXLocalePolicy.trackMuteButton.canonical
+        case "track.set_solo": AXLocalePolicy.trackSoloButton.canonical
+        default: AXLocalePolicy.trackRecordButton.canonical
+        }
+        reply = AccessibilityChannel.defaultSetTrackToggle(params: params, button: button, runtime: runtime)
+    }
+    return reply
+}
+
+@Test func shallowTrackReadSkipsBrowserRows() {
+    let builder = FakeAXRuntimeBuilder()
+    let window = builder.element(196710)
+    let table = builder.element(196711)
+    let tableID = builder.elementID(table)
+    builder.setAttribute(table, kAXRoleAttribute as String, kAXTableRole as String)
+    let pair = attachOneWorkingTrackHeader(builder, window: window, baseID: 196712)
+    builder.setChildren(window, [table, pair.rail])
+    let runtime = builder.makeLogicRuntime(appElement: builder.element(196709), childrenResultHandler: { element in
+        if builder.elementID(element) == tableID { Issue.record("Read Browser rows") }
+        return nil
+    }, setAttributeHandler: nil, performActionHandler: nil)
+    guard case .read(let rows)? = AXLogicProElements.shallowExactTrackHeadersRead(in: window, runtime: runtime)
+    else { Issue.record("Missing exact rail"); return }
+    #expect(rows.count == 1)
+}

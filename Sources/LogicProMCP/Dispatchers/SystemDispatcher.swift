@@ -989,7 +989,11 @@ struct SystemDispatcher: OperationTraceDispatching {
             }
             let chordText = ArmKeyCommandSetup.chordLabel(keyCode: keyCode, modifiers: modifiers)
             let armResult: CallTool.Result
-            switch armKeySetup(true, keyCode, modifiers) {
+            // The functional check selects track zero and restores the rail.
+            // One setup may run the check both before and after assignment.
+            let regions = ControlSelection.RegionLoan()
+            let outcome = ControlSelection.$regions.withValue(regions) { armKeySetup(true, keyCode, modifiers) }
+            switch outcome {
             case .consentRequired:
                 armResult = toolTextResult(HonestContract.encodeStateC(
                     error: .consentRequired,
@@ -1061,6 +1065,13 @@ struct SystemDispatcher: OperationTraceDispatching {
                         "human_dependent_transitions": 0,
                     ]) { _, new in new }
                 ), isError: true)
+            }
+            let facts = regions.finish()
+            if !facts.isEmpty, case .text(let raw, _, _)? = armResult.content.first,
+               var body = decodedJSONObject(raw) {
+                body.merge(facts) { _, final in final }
+                return await finalizeTrace(toolTextResult(HonestContract.jsonString(body), isError: armResult.isError == true),
+                                           traceID: armTraceID)
             }
             return await finalizeTrace(armResult, traceID: armTraceID)
 
@@ -1653,8 +1664,9 @@ struct SystemDispatcher: OperationTraceDispatching {
                 let lifecycleDeadline = sagaLifecycleDeadline
                     ?? ContinuousClock.now.advanced(by: .seconds(lifecycleBudgetSeconds))
                 let inherited = OperationTraceContext.current
-                let compressorCancellation = SagaAbandonFlag()
-                let approvedContext = (approvedSessionRepair != nil || pluginPlan || sendRemoval != nil || sendMode != nil || sendLevel != nil || inputBus != nil) ?
+                let dispatcherCancellation = SagaAbandonFlag()
+                let sagaContext = (mutationClaim != nil || approvedSessionRepair != nil || pluginPlan
+                    || sendRemoval != nil || sendMode != nil || sendLevel != nil || inputBus != nil) ?
                     OperationTraceContext(parentTraceID: inherited?.traceID,
                         mutationGateAcquired: mutationClaim != nil,
                         ownsGate: {
@@ -1662,7 +1674,8 @@ struct SystemDispatcher: OperationTraceDispatching {
                             return mutationGate.stillOwns(mutationClaim) && (inherited?.ownsGate() ?? true)
                         }, deadline: lifecycleDeadline,
                         cancellationRequested: { Task.isCancelled || inherited?.cancellationRequested() == true
-                            || (pluginPlan && compressorCancellation.value) }) : nil
+                            || (pluginPlan && dispatcherCancellation.value) }) : nil
+                if let traceID { sagaContext?.register(traceID) }
                 let refreshAfterWrite: @Sendable () async -> Void
                 if let sagaRefreshAfterWrite {
                     refreshAfterWrite = sagaRefreshAfterWrite
@@ -1752,7 +1765,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                 // bytes. Abandon side effects fire ONLY when the timeout actually
                 // terminalized the saga as a timeout, and BEFORE the continuation
                 // resumes so the dispatcher `defer` above observes the flag.
-                let outerTraceContext = approvedContext ?? OperationTraceContext.current
+                let outerTraceContext = sagaContext ?? inherited
                 let raceResult: CallTool.Result = await withTaskCancellationHandler {
                   await withCheckedContinuation { continuation in
                     let race = SagaDeadlineRace()
@@ -1837,13 +1850,15 @@ struct SystemDispatcher: OperationTraceDispatching {
                             let preflight = await saga.preflight(plan)
                             let availability = await executor.captureBeforeStateAvailability(plan: plan)
                             let availabilityIssues = SagaWire.availabilityIssues(availability, plan: plan)
-                            if !preflight.issues.isEmpty || !availabilityIssues.isEmpty {
+                            let expired = deadlineReached()
+                            if expired || !preflight.issues.isEmpty || !availabilityIssues.isEmpty {
                                 let result = SagaWire.scopedStateC(
-                                    SagaWire.executionFailureError(
+                                    expired ? .operationTimeout : SagaWire.executionFailureError(
                                         preflightIssues: preflight.issues,
                                         availabilityIssues: availabilityIssues
                                     ),
-                                    hint: "Saga preflight rejected the plan",
+                                    hint: expired ? "The saga deadline expired during preflight."
+                                        : "Saga preflight rejected the plan",
                                     extras: [
                                         "idempotency_key": plan.idempotencyKey,
                                         "duplicate": false,
@@ -1872,7 +1887,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                                     plan,
                                     executor: surfaceExecutor,
                                     cancellationRequested: {
-                                        if deadlineReached() { return true }
+                                        if deadlineReached() || dispatcherCancellation.value { return true }
                                         if pluginPlan, outerTraceContext?.cancellationRequested() == true { return true }
                                         return await sagaJournal.record(for: plan.idempotencyKey)
                                             == .cancellationRequested
@@ -1884,9 +1899,10 @@ struct SystemDispatcher: OperationTraceDispatching {
                             // after the saga's last checkpoint (so it completed)
                             // compensates the applied writes before terminalizing.
                             var finalOutcome: SagaOutcome
-                            if await sagaJournal.record(for: plan.idempotencyKey)
-                                == .cancellationRequested,
-                               outcome.state == .completed {
+                            let journalCancelled = await sagaJournal.record(for: plan.idempotencyKey)
+                                == .cancellationRequested
+                            if outcome.state == .completed,
+                               journalCancelled || dispatcherCancellation.value {
                                 finalOutcome = await saga.cancel(
                                     outcome: outcome,
                                     executor: surfaceExecutor,
@@ -1921,7 +1937,8 @@ struct SystemDispatcher: OperationTraceDispatching {
                                     }
                                 }
                             }
-                            var proposed = SagaWire.storedOutcome(plan: plan, outcome: finalOutcome)
+                            var proposed = SagaWire.storedOutcome(plan: plan, outcome: finalOutcome,
+                                deadlineExpired: deadlineReached())
                             if let finalNameEvidence, var body = decodedJSONObject(proposed.body) {
                                 body["goal_evidence"] = finalNameEvidence
                                 proposed = .init(body: HonestContract.jsonString(body), isError: proposed.isError)
@@ -1980,7 +1997,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                     )
                   }
                 } onCancel: {
-                    if pluginPlan { compressorCancellation.set(true) }
+                    dispatcherCancellation.set(true)
                 }
                 return await finalizeTrace(raceResult, traceID: traceID)
             }

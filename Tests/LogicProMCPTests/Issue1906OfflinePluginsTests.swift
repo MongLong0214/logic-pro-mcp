@@ -348,7 +348,8 @@ struct Issue1906OfflinePluginsTests {
         P.put16(&chorus, 14, 0); P.put16(&chorus, 18, 2)
         var stateless = Self.donor("Limiter").raw          // a header and no state: not a donor
         stateless = Array(stateless[..<(36 + 192)]); P.put32(&stateless, 28, 192)
-        let dir = try Issue1906OfflineEditorTests.tempDir()
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
         let path = dir.appendingPathComponent("Strip.cst").path
         try Data(Self.strip([chorus, stateless])).write(to: URL(fileURLWithPath: path))
 
@@ -440,7 +441,8 @@ struct Issue1906OfflinePluginsTests {
             try ours.removePlugin(channel: label, at: 3)
             _ = try LogicProjectData(bytes: ours.bytes)
 
-            let dir = try Issue1906OfflineEditorTests.tempDir()
+            let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+            defer { scratch.remove() }
             let input = dir.appendingPathComponent("in"), output = dir.appendingPathComponent("out")
             try Data(original.bytes).write(to: input)
             let script = """
@@ -496,7 +498,8 @@ struct Issue1906OfflinePluginsTests {
             #expect(try !ours.automatedInserts(label).contains(lane))
             _ = try LogicProjectData(bytes: ours.bytes)
 
-            let dir = try Issue1906OfflineEditorTests.tempDir()
+            let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+            defer { scratch.remove() }
             let input = dir.appendingPathComponent("in"), output = dir.appendingPathComponent("out")
             try Data(original.bytes).write(to: input)
             let script = """

@@ -428,7 +428,16 @@ import Testing
         b.setAttribute(flatten, kAXTitleAttribute as String, AXLocalePolicy.flattenStackMenuItem.canonical)
         for item in [open, flatten] { b.setAttribute(item, kAXEnabledAttribute as String, true) }
         b.setRole(sheet, kAXSheetRole as String)
-        b.setChildren(sheet, [create])
+        b.setRole(window, kAXWindowRole as String)
+        b.setAttribute(window, kAXModalAttribute as String, false)
+        b.setAttribute(window, kAXSubroleAttribute as String, kAXStandardWindowSubrole as String)
+        b.setChildren(window, [])
+        let folder = b.element(9), summing = b.element(10)
+        for (radio, label) in [(folder, AXLocalePolicy.folderStackRadio), (summing, AXLocalePolicy.summingStackRadio)] {
+            b.setRole(radio, kAXRadioButtonRole as String)
+            b.setAttribute(radio, kAXTitleAttribute as String, label.canonical)
+        }
+        b.setChildren(sheet, [create, folder, summing])
         b.setRole(create, kAXButtonRole as String)
         b.setAttribute(create, kAXTitleAttribute as String, AXLocalePolicy.createButton.canonical)
         let runtime = b.makeLogicRuntime(appElement: app, setAttributeHandler: nil, performActionHandler: { el, action in
@@ -438,7 +447,8 @@ import Testing
             if el == flatten { _ = logic.pressFlattenStack() }
             return false
         })
-        let surface = AXTrackStackSurface(runtime: runtime)
+        let watch = try #require(AccessibilityChannel.PanelWatch(owner: window, runtime: runtime, kind: .stack))
+        let surface = AXTrackStackSurface(runtime: runtime, watch: watch)
         try #require(logic.select(rows: [0, 1]))
         try #require(surface.pressCreateTrackStack())
         #expect(surface.sheetIsOpen())

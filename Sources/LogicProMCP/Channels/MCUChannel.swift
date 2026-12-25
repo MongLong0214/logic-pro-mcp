@@ -626,8 +626,14 @@ actor MCUChannel: Channel {
     /// One admission covers the press AND its release: a press without its release is a held
     /// button (#862), so once the press is admitted the release always follows.
     @discardableResult
-    private func pressButton(_ function: MCUProtocol.ButtonFunction, strip: Int = 0) async -> Bool {
+    private func pressButton(_ function: MCUProtocol.ButtonFunction, strip: Int = 0,
+                             automationChange: Bool = false) async -> Bool {
         guard OperationTraceContext.admitPhysicalEffect() else { return false }
+        if automationChange, !OperationTraceContext.admitAutomation("automation_change") { return false }
+        if function == .select {
+            if let probe = ControlSelection.probe { probe.mark() }
+            else if let runtime = ControlSelection.selectRuntime { ControlSelection.regions?.capture(runtime) }
+        }
         await transport.send(MCUProtocol.encodeButton(function, strip: strip, on: true))
         await transport.send(MCUProtocol.encodeButton(function, strip: strip, on: false))
         return true
@@ -697,77 +703,133 @@ actor MCUChannel: Channel {
 
     /// `track.select` through the MCU Select button (#1906 phase 1: tried before the AX click).
     /// The press is confirmed only by the AX selected-track reading naming `track` afterwards.
-    /// With no reading before the press the answer is `notSent`, so the
-    /// router walks on to the Accessibility rung. A track already selected sends nothing.
+    /// Only skip the press when both views are visibly on this one track.
+    /// After Undo even the same-track Select collapses a hidden Mixer group.
     private func executeSelect(track: Int, operation: String) async -> ChannelResult {
-        var extras: [String: Any] = [
-            "function": "\(MCUProtocol.ButtonFunction.select)",
-            "track": track,
-            "enabled": true,
-            "write_source": "mcu",
-            "verification_source": "ax_selected_track",
-        ]
+        // The press closure builds its own copy: Swift 6.1 refuses one dictionary shared with the code after it.
+        func receipt() -> [String: Any] {
+            [
+                "function": "\(MCUProtocol.ButtonFunction.select)",
+                "track": track,
+                "enabled": true,
+                "write_source": "mcu",
+                "verification_source": "ax_selected_track",
+            ]
+        }
         if let refusal = Self.bankTargetOutOfRange(track) { return refusal }
         return await withBankExclusion {
-            guard let before = await self.axReadback?.readSelectedTrack() else {
-                extras["write_attempted"] = false
-                extras["observed"] = NSNull()
-                extras["operation"] = operation
-                extras["channel"] = "MCU"
-                return .notSent(HonestContract.encodeStateC(
-                    error: .trackStateUnreadable,
-                    hint: "\(operation) sent nothing: the selected track could not be read, so an MCU "
-                        + "Select press could not be confirmed. Another channel may still select it.",
-                    extras: extras
-                ))
+            var extras = receipt()
+            guard let readback = self.axReadback else {
+                return .notSent(HonestContract.encodeStateC(error: .trackStateUnreadable,
+                    hint: "MCU Select has no track selection reader.",
+                    extras: ["operation": operation, "channel": "MCU", "write_attempted": false]))
             }
-            if before == track {
-                extras["observed"] = before
+            let before = await readback.readSelectedTrack()
+            if before == track, let runtime = ControlSelection.selectRuntime,
+               ControlSelection.mixerTargets(track, runtime: runtime) {
+                extras["observed"] = track
                 extras["write_attempted"] = false
                 return .success(HonestContract.encodeStateA(extras: extras))
             }
             // A Select press that lands on another track proves the bank is stale (#1906 review
             // 1): restore the selection, mark the bank untrusted and answer with what was selected.
+            // A nil ordinal can also mean several selected rows. Only use
+            // those when the complete rail can be retained and compared.
+            let runtime = ControlSelection.selectRuntime
+            let group = before == nil ? runtime.flatMap { AccessibilityChannel.ToggleSelection(runtime: $0) } : nil
+            let original = before.map { [$0] } ?? group.map { rail in rail.selected.indices.filter { rail.selected[$0] } } ?? []
+            let via = before != nil || original.count > 1
+                ? ControlSelection.focusDetour(original: original, target: track) : nil
+            func stillOriginal(_ observed: Int?) -> Bool {
+                if let before { return observed == before }
+                guard let group, let runtime, observed == nil else { return false }
+                return group.current(runtime: runtime) == group.selected
+            }
+            var detour: Int?
             var mismatch: (strip: Int, observed: Int?)?
-            var lcdMismatch: (strip: Int, observed: String)?
             let result = await self.bankedStripWrite(targetTrack: track, operation: operation) { strip in
-                let lcd = await self.lcdIdentity(track: track, strip: strip)
-                extras["lcd_identity"] = lcd.wireValue
-                if case .mismatch(let observed) = lcd {
-                    lcdMismatch = (strip, observed)
-                    return .success(HonestContract.encodeStateA(extras: ["write_attempted": false]))
+                // Undo leaves the LCD stale. Select is itself the non-destructive
+                // probe. Only the live rail can say where the press landed.
+                guard await self.pressButton(.select, strip: strip) else {
+                    return Self.admissionRefusal(operation: operation, track: track)
                 }
-                await self.pressButton(.select, strip: strip)
+                var extras = receipt()
                 extras["write_attempted"] = true
-                guard await self.pollSelectedTrack(track) else {
-                    mismatch = (strip, await self.axReadback?.readSelectedTrack())
-                    // Replaced by the refusal below once the walk home is done.
-                    return .success(HonestContract.encodeStateA(extras: ["write_attempted": false]))
+                var unchanged = via != nil
+                for attempt in 0..<Self.stripButtonReadbackPollBudget {
+                    let observed = await readback.readSelectedTrack()
+                    if observed == track {
+                        extras["observed"] = track
+                        return .success(HonestContract.encodeStateA(extras: extras))
+                    }
+                    if unchanged && !stillOriginal(observed) { unchanged = false }
+                    // Reserve the last two ticks of the existing settle for
+                    // the two Select presses. Never extend the poll budget.
+                    if unchanged, attempt == Self.stripButtonReadbackPollBudget - 3 {
+                        detour = via
+                        break
+                    }
+                    if attempt + 1 < Self.stripButtonReadbackPollBudget {
+                        await self.sleep(.milliseconds(Self.stripButtonReadbackPollMilliseconds))
+                    }
                 }
-                extras["observed"] = track
+                mismatch = (strip, await readback.readSelectedTrack())
+                // The final receipt follows the walk home.
                 return .success(HonestContract.encodeStateA(extras: extras))
             }
-            if let lcdMismatch {
-                self.bankPositionUntrusted = true
-                return await self.stripBindingRefusal(
-                    operation: operation, track: track, strip: lcdMismatch.strip,
-                    selectionProbeAttempted: false, observedSelectedTrack: before,
-                    selectionBefore: before, selectionRestored: true,
-                    reason: "the MCU LCD cell of strip \(lcdMismatch.strip) shows '\(lcdMismatch.observed)', "
-                        + "which cannot be track \(track)'s name; the bank position is stale"
-                )
-            }
             guard let mismatch else { return result }
-            let restored = await self.restoreStripProbeSelection(
-                originalTrack: before, operation: operation, bankWasBound: false
-            )
+            extras["write_attempted"] = true
+            var observedAfterWalk = mismatch.observed
+            if detour != nil, stillOriginal(mismatch.observed) {
+                observedAfterWalk = await readback.readSelectedTrack()
+            }
+            if observedAfterWalk == track {
+                extras["observed"] = track
+                return .success(HonestContract.addExtras(extras, into: result.message))
+            }
+            if let detour, stillOriginal(mismatch.observed), stillOriginal(observedAfterWalk),
+               runtime.map({ AXLogicProElements.findTrackHeader(at: track, runtime: $0) != nil }) ?? true {
+                // Walk each row from the known bank, including across 7/8.
+                // Do not re-enter executeSelect or permit another AX attempt.
+                extras["focus_was_on_target"] = true
+                for row in [detour, track] {
+                    let press = await self.bankedStripWrite(targetTrack: row, operation: operation) { button in
+                        guard await self.pressButton(.select, strip: button) else {
+                            return Self.admissionRefusal(operation: operation, track: row)
+                        }
+                        return .success(HonestContract.encodeStateA())
+                    }
+                    if press.isSuccess { await self.sleep(.milliseconds(Self.stripButtonReadbackPollMilliseconds)) }
+                    let observed = await readback.readSelectedTrack()
+                    extras["observed"] = observed.map { $0 as Any } ?? NSNull()
+                    guard press.isSuccess, observed == row else {
+                        // The return press can land back on the old row even with
+                        // an offset bank. A restored selection does not verify the bank.
+                        if press.isSuccess || (observed != nil && observed != before && observed != detour) {
+                            self.bankPositionUntrusted = true
+                        }
+                        if let before {
+                            extras["selection_before"] = before
+                            extras["selection_restored"] = observed == before
+                        }
+                        extras["safe_to_retry"] = false
+                        return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
+                    }
+                }
+                return .success(HonestContract.addExtras(extras, into: result.message))
+            }
             self.bankPositionUntrusted = true
+            var restored = false
+            if let before {
+                restored = await self.restoreStripProbeSelection(
+                    originalTrack: before, operation: operation, bankWasBound: false)
+            }
             return await self.stripBindingRefusal(
                 operation: operation, track: track, strip: mismatch.strip,
-                selectionProbeAttempted: true, observedSelectedTrack: mismatch.observed,
+                selectionProbeAttempted: true, observedSelectedTrack: observedAfterWalk,
                 selectionBefore: before, selectionRestored: restored, pressedOperation: true,
                 reason: "the MCU Select press on strip \(mismatch.strip) selected track "
-                    + "\(mismatch.observed.map { String($0) } ?? "unreadable") rather than \(track); the bank "
+                    + "\(observedAfterWalk.map { String($0) } ?? "unreadable") rather than \(track); the bank "
                     + "position is stale"
             )
         }
@@ -820,22 +882,21 @@ actor MCUChannel: Channel {
                 probeObserved = track
                 return await write(strip)
             }
+            if mismatch != nil { self.bankPositionUntrusted = true }
             let restored = await self.restoreStripProbeSelection(
                 originalTrack: original, operation: operation,
                 bankWasBound: mismatch == nil && lcdMismatch == nil && (result.isSuccess || probeObserved != nil)
             )
             if let lcdMismatch {
-                self.bankPositionUntrusted = true
                 return await self.stripBindingRefusal(
                     operation: operation, track: track, strip: lcdMismatch.strip,
                     selectionProbeAttempted: false, observedSelectedTrack: original,
                     selectionBefore: original, selectionRestored: restored,
                     reason: "the MCU LCD cell of strip \(lcdMismatch.strip) shows '\(lcdMismatch.observed)', "
-                        + "which cannot be track \(track)'s name; the bank position is stale"
+                        + "which differs from track \(track)'s current name; the LCD or bank may be stale"
                 )
             }
             if let mismatch {
-                self.bankPositionUntrusted = true
                 return await self.stripBindingRefusal(
                     operation: operation, track: track, strip: mismatch.strip,
                     selectionProbeAttempted: true, observedSelectedTrack: mismatch.observed,
@@ -985,7 +1046,7 @@ actor MCUChannel: Channel {
                         bindingRefusal = (
                             strip: strip, observed: originalSelectedTrack,
                             reason: "the MCU LCD cell of strip \(strip) shows '\(observed)', which cannot be "
-                                + "track \(track)'s name; currentBank is stale"
+                                + "track \(track)'s current name; the LCD or bank may be stale"
                         )
                         return .success(HonestContract.encodeStateA(extras: ["write_attempted": false]))
                     }
@@ -1017,6 +1078,10 @@ actor MCUChannel: Channel {
                     }
                 }
 
+                if let probe = ControlSelection.probe, !probe.landed(track) {
+                    return .success(HonestContract.encodeStateB(reason: .readbackMismatch,
+                        extras: ["track": track, "write_attempted": false, "selection_not_exclusive": true]))
+                }
                 guard await self.pressButton(function, strip: strip) else {
                     return Self.admissionRefusal(operation: operation, track: track)
                 }
@@ -1049,6 +1114,7 @@ actor MCUChannel: Channel {
             }
 
             var selectionRestored: Bool?
+            if bindingRefusal != nil && selectionProbeAttempted { self.bankPositionUntrusted = true }
             if selectionProbeAttempted, let originalSelectedTrack {
                 selectionRestored = await self.restoreStripProbeSelection(
                     originalTrack: originalSelectedTrack,
@@ -1062,7 +1128,7 @@ actor MCUChannel: Channel {
                     operation: operation,
                     track: track,
                     strip: bindingRefusal.strip,
-                    selectionProbeAttempted: true,
+                    selectionProbeAttempted: selectionProbeAttempted,
                     observedSelectedTrack: bindingRefusal.observed,
                     selectionBefore: originalSelectedTrack,
                     selectionRestored: selectionRestored,
@@ -1172,6 +1238,19 @@ actor MCUChannel: Channel {
         return await pollSelectedTrack(originalTrack)
     }
 
+    /// The AX fallback already did the selection. Reuse that witnessed anchor,
+    /// without an extra Select probe or another bank walk on a small project.
+    func observeAXBankZero() async {
+        guard bankPositionUntrusted else { return }
+        _ = await withBankExclusion {
+            guard bankPositionUntrusted, await axReadback?.readSelectedTrack() == 0 else { return .notSent("") }
+            currentBank = Self.bankIndexRange.lowerBound
+            windowOffsetUnaligned = false
+            bankPositionUntrusted = false
+            return .success("")
+        }
+    }
+
     private func restoreSelectionWithMCU(track: Int, operation: String) async -> Bool {
         let restored = await bankedStripWrite(
             targetTrack: track,
@@ -1227,6 +1306,12 @@ actor MCUChannel: Channel {
             "mode": mode,
         ]
         var observedMode = await axReadback?.readAutomationMode(track)
+        extras["mode_before"] = observedMode?.rawValue ?? NSNull()
+        extras["menu_closed"] = true
+        if let stop = OperationTraceContext.automationInterruption {
+            extras["observed_mode"] = observedMode?.rawValue ?? NSNull()
+            return AutomationRefusal.result(stop, fields: extras)
+        }
         if observedMode == requestedMode {
             extras["observed_mode"] = observedMode?.rawValue
             extras["write_attempted"] = false
@@ -1234,12 +1319,17 @@ actor MCUChannel: Channel {
         }
 
         return await withBanking(targetTrack: track, operation: operation) { strip in
+            if let stop = OperationTraceContext.automationInterruption {
+                extras["observed_mode"] = await self.axReadback?.readAutomationMode(track)?.rawValue ?? NSNull()
+                return AutomationRefusal.result(stop, fields: extras)
+            }
             await self.pressButton(.select, strip: strip)
+            extras["selection_write_attempted"] = true
             var observedSelectedTrack: Int?
             if let axReadback = self.axReadback {
                 for attempt in 0..<10 {
                     observedSelectedTrack = await axReadback.readSelectedTrack()
-                    if observedSelectedTrack == track { break }
+                    if observedSelectedTrack == track || OperationTraceContext.automationInterruption != nil { break }
                     if attempt < 9 { try? await Task.sleep(nanoseconds: 50_000_000) }
                 }
             }
@@ -1248,14 +1338,21 @@ actor MCUChannel: Channel {
             if let observedSelectedTrack {
                 extras["observed_selected_track"] = observedSelectedTrack
             }
-            guard observedSelectedTrack == track else {
+            if let stop = OperationTraceContext.automationInterruption {
+                extras["observed_mode"] = await self.axReadback?.readAutomationMode(track)?.rawValue ?? NSNull()
+                return AutomationRefusal.result(stop, fields: extras)
+            }
+            guard observedSelectedTrack == track, ControlSelection.probe?.landed(track) != false else {
                 return .success(HonestContract.encodeStateB(
                     reason: observedSelectedTrack == nil ? .readbackUnavailable : .readbackMismatch,
                     extras: extras
                 ))
             }
 
-            await self.pressButton(function)
+            guard await self.pressButton(function, automationChange: true) else {
+                extras["observed_mode"] = await self.axReadback?.readAutomationMode(track)?.rawValue ?? NSNull()
+                return AutomationRefusal.result(OperationTraceContext.automationInterruption ?? .gateLost, fields: extras)
+            }
             extras["automation_write_attempted"] = true
             let reconcileModal = self.axReadback?.reconcileModal
             var modal = AutomationModalWatch()
@@ -1963,9 +2060,8 @@ actor MCUChannel: Channel {
             return await bankWalkRefusal(
                 operation: operation, track: targetTrack, strip: strip,
                 requested: abs(targetBank - currentBank), out: BankWalkLeg(), back: BankWalkLeg(),
-                reason: "AX selection recovery could not re-anchor bank zero and restore the prior "
-                    + "selection through witnessed MCU walks, so currentBank no longer names the "
-                    + "visible window; nothing was sent"
+                reason: "the strip bank is untrusted after a binding mismatch and track zero has not "
+                    + "been verified as an AX anchor; nothing was sent"
             )
         }
         if windowOffsetUnaligned, currentBank != Self.bankIndexRange.lowerBound {

@@ -101,6 +101,20 @@ struct TrackDispatcher: OperationTraceDispatching {
         // the deterministic suite never reaches into live AX; production wires the real reader.
         liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)? = nil
     ) async -> CallTool.Result {
+        let needsSelection = ["rename", "delete", "duplicate", "set_instrument"].contains(command)
+        return await ControlSelection.withSelectionLoan(enabled: needsSelection) {
+            await dispatchTrack(command: command, params: params, router: router, cache: cache,
+                                targetRegistry: targetRegistry, dialogPresent: dialogPresent,
+                                liveTrackName: liveTrackName, liveTrackNames: liveTrackNames, liveTrackArms: liveTrackArms)
+        }
+    }
+
+    private static func dispatchTrack(
+        command: String, params: [String: Value], router: ChannelRouter, cache: StateCache,
+        targetRegistry: TargetRegistry?, dialogPresent: @escaping @Sendable () -> Bool,
+        liveTrackName: (@Sendable (Int) -> String?)?, liveTrackNames: (@Sendable () -> [Int: String]?)?,
+        liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)?
+    ) async -> CallTool.Result {
         if let projectFailure = await TargetRefResolver.validateProjectReference(
             params,
             targetRegistry: targetRegistry,
@@ -191,7 +205,11 @@ struct TrackDispatcher: OperationTraceDispatching {
             if !name.isEmpty {
                 // The row a name points at is read from Logic now, never from the poller's cache:
                 // a track moved, added or renamed since the last poll puts another track there.
-                guard let liveNames = liveTrackNames?() else {
+                let names = AXHelpers.deadlineSearch { liveTrackNames?() }
+                guard !AXHelpers.controlLookupStopped else {
+                    return toolTextResult(AccessibilityChannel.trackLookupInterrupted("track.select"))
+                }
+                guard let liveNames = names else {
                     return toolStateCResult(
                         .readbackUnavailable,
                         hint: "The live track headers could not be read, so '\(name)' was not looked up; "
@@ -330,10 +348,13 @@ struct TrackDispatcher: OperationTraceDispatching {
                 ), traceID: traceID)
             }
             // The channel reads name and selection again right before the press and proves the result by them.
-            let result = await router.route(
+            var result = await router.route(
                 operation: "track.delete",
                 params: ["index": String(index), "name": (boundName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)]
             )
+            if result.isSuccess, let selection = decodedJSONObject(selectResult.message)?["observed_region_selection"] {
+                result = result.with(message: HonestContract.addExtras(["observed_region_selection": selection], into: result.message))
+            }
             if FeatureFlags.adr002TargetRef, result.isSuccess {
                 await targetRegistry?.bumpTopologyGeneration()
             }
@@ -421,10 +442,13 @@ struct TrackDispatcher: OperationTraceDispatching {
                 ), traceID: traceID)
             }
             // The channel reads name and selection again right before the press and proves the result by them.
-            let result = await router.route(
+            var result = await router.route(
                 operation: "track.duplicate",
                 params: ["index": String(index), "name": (boundName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)]
             )
+            if result.isSuccess, let selection = decodedJSONObject(selectResult.message)?["observed_region_selection"] {
+                result = result.with(message: HonestContract.addExtras(["observed_region_selection": selection], into: result.message))
+            }
             if FeatureFlags.adr002TargetRef, result.isSuccess {
                 await targetRegistry?.bumpTopologyGeneration()
             }
@@ -501,7 +525,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             }
             let traceID = await startTraceIfEnabled(command: command)
             let routedParams = channelParams
-            func rename() async -> ChannelResult { await withWriteBoundaryArmed(traceID) {
+            func rename(selected: Bool = false) async -> ChannelResult { await withWriteBoundaryArmed(traceID) {
                 await AXTrackBinding.$current.withValue(physical) {
                     await AXTrackBinding.$corroboratedIndex.withValue(
                         ["index", "track"].contains(where: { params[$0] != nil }) ? index : nil
@@ -509,28 +533,44 @@ struct TrackDispatcher: OperationTraceDispatching {
                         await AXTrackBinding.$ordinaryRenameAcquisition.withValue(
                             physical != nil && params["expected_name"] == nil
                         ) {
-                            await router.route(operation: "track.rename", params: routedParams)
+                            await ControlSelection.$pressedTrack.withValue(selected ? index : nil) {
+                                await router.route(operation: "track.rename", params: routedParams)
+                            }
                         }
                     }
                 }
             } }
-            // track.select has routes to a selection that the rename itself does not (the control surface, and
-            // showing a hidden Mixer). A referenced track that is not the only selected one is selected through it
-            // first; an index the rename refused before any write because another track is selected gets one more try.
-            if let physical, params["expected_name"] == nil,
-               AccessibilityChannel.isNotSelectedAlone(physical.header, runtime: physical.runtime) {
-                _ = await withWriteBoundaryArmed(traceID) {
+            // Select is the proof for this rename only. Even a singleton rail
+            // can hide a group in the Mixer after Undo.
+            let logic = (await router.channel(.accessibility) as? AccessibilityChannel)?.selectionRuntime
+            var selected = false
+            // Skip only selection. The adapter must still verify the live
+            // name and any exact project and track preconditions itself.
+            if let logic,
+               let header = physical?.header ?? AXLogicProElements.findTrackHeader(at: index, runtime: logic),
+               (exactBefore ?? AccessibilityChannel.nameBeforeRename(header, runtime: logic))?.utf8.elementsEqual(name.utf8) != true,
+               params["expected_name"] == nil || AccessibilityChannel.selectionIsExclusive(index: index, runtime: logic),
+               AccessibilityChannel.isNotSelectedAlone(header, runtime: logic) {
+                let selection = await withWriteBoundaryArmed(traceID) {
                     await router.route(operation: "track.select", params: ["index": String(index)])
                 }
+                guard channelResultIsVerified(selection) else {
+                    return await finalizeTrace(toolStateCResult(.trackSelectionFailed,
+                        hint: "Select or a readable Mixer could not confirm the track alone. No name was written.",
+                        extras: ["select_response": selection.message, "write_attempted": false]), traceID: traceID)
+                }
+                selected = true
             }
-            var result = await rename()
-            if !result.isSuccess, let refusal = decodedJSONObject(result.message),
+            var result = await rename(selected: selected)
+            // A channel that acquires its own editor can ask for selection,
+            // but only its explicit pre-write refusal permits a second call.
+            if logic == nil, !result.isSuccess, let refusal = decodedJSONObject(result.message),
                refusal["error"] as? String == HonestContract.FailureError.selectionNotExclusive.rawValue,
                refusal["write_attempted"] as? Bool == false {
-                let selected = await withWriteBoundaryArmed(traceID) {
+                let selection = await withWriteBoundaryArmed(traceID) {
                     await router.route(operation: "track.select", params: ["index": String(index)])
                 }
-                if channelResultIsVerified(selected) { result = await rename() }
+                if channelResultIsVerified(selection) { result = await rename(selected: true) }
             }
             guard result.isSuccess else {
                 return await finalizeTrace(
@@ -792,7 +832,11 @@ struct TrackDispatcher: OperationTraceDispatching {
             // cache one poll old let a refused request disarm a track (measured on Logic 13:
             // `arm_only {index: 99}` refused and the armed row 1 read back disarmed), skipped a
             // track armed after the poll, and refused a track added after it.
-            guard let inventory = liveTrackArms?(), !inventory.isEmpty else {
+            let liveArms = AXHelpers.deadlineSearch { liveTrackArms?() }
+            guard !AXHelpers.controlLookupStopped else {
+                return await finalizeTrace(toolTextResult(AccessibilityChannel.trackLookupInterrupted("track.arm_only")), traceID: traceID)
+            }
+            guard let inventory = liveArms, !inventory.isEmpty else {
                 return await finalizeTrace(toolStateCResult(
                     .readbackUnavailable,
                     hint: "arm_only could not read the Arrange track list, so the target was not "
@@ -831,12 +875,23 @@ struct TrackDispatcher: OperationTraceDispatching {
             // sequence, so ONE arm scope spans it — the once-commit bit puts the
             // boundary on whichever of those routes dispatches a channel first
             // (a disarm hop when other tracks are armed, else the target arm).
+            let sweep = ControlSelection.ArmSweep()
             let armSequence = await withWriteBoundaryArmed(traceID) {
                 () async -> (disarmed: [Int], unverified: [Int], failed: [Int],
                              targetAttempted: Bool, armResult: ChannelResult) in
                 var disarmed: [Int] = []
                 var unverifiedDisarm: [Int] = []
                 var failedDisarm: [Int] = []
+                func setArm(_ target: Int, enabled: Bool) async -> ChannelResult {
+                    let result = await ControlSelection.$armSweep.withValue(sweep) {
+                        await router.route(operation: "track.set_arm",
+                            params: ["index": String(target), "enabled": String(enabled)])
+                    }
+                    guard sweep.selectionLost else { return result }
+                    var facts = trackArmEnvelope(result) ?? [:]
+                    facts["selection_error"] = "arm_sweep_selection_lost"
+                    return result.with(message: HonestContract.jsonString(facts))
+                }
                 for t in tracks where t.id != index && t.isArmed != false {
                     // #1040: an arm the header read could not read may be on. It is not sent a
                     // disarm, because with the checkbox unreadable the write ladder can only press
@@ -846,10 +901,7 @@ struct TrackDispatcher: OperationTraceDispatching {
                         unverifiedDisarm.append(t.id)
                         continue
                     }
-                    let r = await router.route(
-                        operation: "track.set_arm",
-                        params: ["index": String(t.id), "enabled": "false"]
-                    )
+                    let r = await setArm(t.id, enabled: false)
                     if !r.isSuccess {
                         failedDisarm.append(t.id)
                     } else if trackToggleResultIsVerified(r) {
@@ -861,16 +913,37 @@ struct TrackDispatcher: OperationTraceDispatching {
                         return (disarmed, unverifiedDisarm, failedDisarm, false, r)
                     }
                 }
-                let armResult = await router.route(
-                    operation: "track.set_arm",
-                    params: ["index": String(index), "enabled": "true"]
-                )
+                let armResult = await setArm(index, enabled: true)
                 return (disarmed, unverifiedDisarm, failedDisarm, true, armResult)
             }
             let disarmed = armSequence.disarmed
             let unverifiedDisarm = armSequence.unverified
             let failedDisarm = armSequence.failed
-            let armResult = armSequence.armResult
+            // Both the normal exit and a stopped peer pass through this one restoration.
+            let restored = sweep.finish()
+            let regions = sweep.regions.finish()
+            var armResult = armSequence.armResult
+            var observations: [String: Any] = [:]
+            if let restored { observations["selection_restored"] = restored }
+            if restored == false || armSelectionFailure(armResult) != nil || !trackToggleResultIsVerified(armResult)
+                || !failedDisarm.isEmpty || !unverifiedDisarm.isEmpty {
+                // A checkbox can have changed even when the channel could not
+                // prove restoration. Never infer this list from the attempted steps.
+                if let rows = AXHelpers.deadlineSearch({ liveTrackArms?() }), !rows.isEmpty {
+                    let armed = rows.indices.filter { rows[$0].isArmed == true }
+                    observations["armed_now"] = armed
+                    observations["armed_track_names"] = armed.map { rows[$0].name ?? "Track \($0)" }
+                    observations["arm_state_unreadable"] = rows.indices.filter { rows[$0].isArmed == nil }
+                } else {
+                    observations["armed_now"] = NSNull()
+                }
+            }
+            if !observations.isEmpty {
+                var body = trackArmEnvelope(armResult) ?? ["detail": armResult.message,
+                                                            "verified": trackToggleResultIsVerified(armResult)]
+                body.merge(observations) { _, live in live }
+                armResult = armResult.with(message: HonestContract.jsonString(body))
+            }
             // A channel can verify its own checkbox and still lose selection. That does
             // not verify arm_only, especially when a peer disarm stopped the whole sweep.
             if let evidence = armSelectionFailure(armResult) {
@@ -881,9 +954,11 @@ struct TrackDispatcher: OperationTraceDispatching {
                     "disarmed": disarmed, "unverifiedDisarm": unverifiedDisarm,
                     "failedDisarm": failedDisarm, "channel_result": evidence,
                 ]
+                failure.merge(observations) { _, live in live }
                 for field in ["selection_restored", "selection_error", "write_attempted"] {
                     failure[field] = evidence[field]
                 }
+                failure.merge(regions) { _, final in final }
                 if !armResult.isSuccess {
                     return await finalizeTrace(toolTextResult(
                         HonestContract.jsonString(evidence.merging(failure) { _, aggregate in aggregate }),
@@ -899,6 +974,10 @@ struct TrackDispatcher: OperationTraceDispatching {
                         ? "The target arm did not preserve the track selection."
                         : "A peer disarm lost track selection. The target arm was not attempted.",
                     extras: failure), traceID: traceID)
+            }
+            // Region repair is separate from the verified arm effect.
+            if !regions.isEmpty {
+                armResult = AccessibilityChannel.mergingInventoryExtras(regions, into: armResult)
             }
             // If the primary arm action failed, return an explicit error instead
             // of a structured success payload. Partial-disarm visibility still
@@ -1111,7 +1190,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             }
             let traceID = await startTraceIfEnabled(command: command)
             let contradictions = AXTrackBinding.StructuralContradictions()
-            let result = await withWriteBoundaryArmed(traceID) {
+            var result = await withWriteBoundaryArmed(traceID) {
                 await AXTrackBinding.$contradictions.withValue(contradictions) {
                     await router.route(
                         operation: "track.sort_verified",
@@ -1130,9 +1209,14 @@ struct TrackDispatcher: OperationTraceDispatching {
             // A sent press may reorder the rail even when AX reports the press
             // as failed or the following read is State B. Existing index/name
             // target bindings must never survive that possible topology change.
-            if FeatureFlags.adr002TargetRef,
-               channelResultIsVerified(result) || channelResultIsUnverified(result) {
-                await targetRegistry?.bumpTopologyGeneration()
+            if FeatureFlags.adr002TargetRef, let targetRegistry,
+               channelResultIsVerified(result) || channelResultIsUnverified(result)
+                || (decodedJSONObject(result.message)?["write_attempted"] as? Bool) == true {
+                await targetRegistry.bumpTopologyGeneration()
+                result = result.with(message: HonestContract.addExtras([
+                    "track_refs_retired": true,
+                    "reference_note": "The order lists use pre-sort references. Read logic://tracks for current references."
+                ], into: result.message))
             }
             // State B (after-order unavailable, mismatch, or already-sorted
             // no-op) is an error to callers of this verified surface. The menu
@@ -1591,6 +1675,7 @@ struct TrackDispatcher: OperationTraceDispatching {
     private static func armSelectionFailure(_ result: ChannelResult) -> [String: Any]? {
         guard let body = trackArmEnvelope(result),
               body["selection_restored"] as? Bool == false ||
+              body["selection_error"] as? String == "arm_sweep_selection_lost" ||
               body["selection_error"] as? String == "selection_snapshot_unreadable" else { return nil }
         return body
     }
@@ -1634,6 +1719,11 @@ struct TrackDispatcher: OperationTraceDispatching {
             "detail": armResult.message,
         ]
         if let envelope = trackArmEnvelope(armResult) {
+            for key in ["selection_restored", "region_selection_restored", "region_selection_before_unreadable",
+                        "armed_now", "armed_track_names", "arm_state_unreadable"] {
+                response[key] = envelope[key]
+            }
+            response["mixer_shown_and_hidden_again"] = envelope["mixer_shown_and_hidden_again"]
             response["requested_enabled"] = envelope["requested"] ?? envelope["enabled"] ?? true
             response["observed_enabled"] = envelope["observed"] ?? NSNull()
             response["verification_source"] =

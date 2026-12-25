@@ -69,7 +69,7 @@ extension AccessibilityChannel {
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
         openMenu: (AXUIElement, AXHelpers.Runtime) -> Bool = openPluginSlotMenu,
-        pressNoPlugin: (AXUIElement, AXHelpers.Runtime) async -> Bool = pressLiveNoPluginItem,
+        pressNoPlugin: (AXUIElement, AXHelpers.Runtime) async -> Bool? = pressLiveNoPluginItem,
         readbackTimeoutMs: Int = 2_000
     ) async -> ChannelResult {
         let track = params["track"].flatMap(Int.init)
@@ -143,7 +143,10 @@ extension AccessibilityChannel {
         // it opened stays on screen, so its return value cannot say whether a menu is open. The
         // menu itself is looked for, and anything left open is cleaned up on refusal.
         let menuActionReported = openMenu(menuButton, runtime.ax)
-        guard await pressNoPlugin(AXLogicProElements.appRoot(runtime: runtime) ?? mixer, runtime.ax) else {
+        guard let picked = await pressNoPlugin(AXLogicProElements.appRoot(runtime: runtime) ?? mixer, runtime.ax) else {
+            return refuse(OperationTraceContext.menuChoiceError, "Stopped before picking No Plug-in.")
+        }
+        guard picked else {
             let cleanup = livePluginPopupMenuCleaner(runtime)
             var extras = pluginPopupMenuStateFields(cleanup)
             extras["menu_failure"] = "no_plugin_item_not_found"
@@ -236,10 +239,21 @@ extension AccessibilityChannel {
 
     /// Waits for the plug-in menu and presses its one `No Plug-in` item. False: there was no such item.
     /// AX can answer an error to a press Logic carried out, so its answer is not passed on.
-    static func pressLiveNoPluginItem(_ app: AXUIElement, runtime: AXHelpers.Runtime) async -> Bool {
-        guard let item = await pollMenu({
-            findAudioPluginRootMenu(in: app, runtime: runtime).flatMap { noPluginMenuItem(in: $0, runtime: runtime) }
-        }) else { return false }
+    /// nil means the choice was stopped. Never run a global cleaner in that case.
+    static func pressLiveNoPluginItem(_ app: AXUIElement, runtime: AXHelpers.Runtime) async -> Bool? {
+        var acquired: AXUIElement?
+        let item = await pollMenu {
+            acquired = findAudioPluginRootMenu(in: app, runtime: runtime)
+            return acquired.flatMap { noPluginMenuItem(in: $0, runtime: runtime) }
+        }
+        guard OperationTraceContext.admitMenuChoice() else {
+            if let acquired, let current = findAudioPluginRootMenu(in: app, runtime: runtime),
+               CFEqual(acquired, current) {
+                _ = AXHelpers.performAction(acquired, kAXCancelAction, runtime: runtime)
+            }
+            return nil
+        }
+        guard let item else { return false }
         _ = AXHelpers.performAction(item, kAXPressAction, runtime: runtime)
         return true
     }

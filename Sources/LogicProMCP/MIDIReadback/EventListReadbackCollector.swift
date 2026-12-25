@@ -1243,14 +1243,14 @@ enum EventListReadbackCollector {
             maxDepth: 16,
             runtime: runtime
         ).filter { text in
-            let help: Result<AnyObject?, AXHelpers.AXStatusError> =
-                AXHelpers.getAttributeResult(text, kAXHelpAttribute, runtime: runtime)
-            switch help {
-            case .success(let value as String): return label.matches(value)
-            case .success(nil): return false
-            case .failure(let error) where error.isDefinitiveAbsence: return false
-            default: throw missing
-            }
+            guard case .success(let help) = AXLogicProElements.slotDecidingString(text, kAXHelpAttribute, runtime: runtime)
+            else { throw missing }
+            if let help { return label.matches(help) }
+            // The Event pane publishes the same field labels in AXDescription
+            // (2026-12-12 en-US census). AXValue holds the path or count itself.
+            guard case .success(let description) = AXLogicProElements.slotDecidingString(
+                text, kAXDescriptionAttribute, runtime: runtime) else { throw missing }
+            return label.matches(description)
         }
         // A title can remain readable after a failed value read. Only use
         // it when the static text has no value attribute or reports no value.

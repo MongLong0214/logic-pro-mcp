@@ -53,7 +53,7 @@ struct Issue291InputAssignmentTests {
             let bus = b.element(291_986), buses = b.element(291_987)
             b.setRole(bus, kAXMenuItemRole as String); b.setAttribute(bus, kAXTitleAttribute as String, "Bus")
             b.setRole(buses, kAXMenuRole as String); b.setChildren(buses, [one, last]); b.setChildren(bus, [buses])
-            b.setRole(inputRoot, kAXMenuRole as String); b.setChildren(inputRoot, [echo, bus])
+            b.setRole(inputRoot, kAXMenuRole as String); b.setChildren(inputRoot, [echo, b.routingMenuLeaf(291_993, "No Input"), bus])
             b.setActionNames(inputRoot, [kAXCancelAction as String])
             let output = b.element(291_988), outputs = b.element(291_989)
             let stereo = b.element(291_990), outputEcho = b.element(291_991)
@@ -64,7 +64,7 @@ struct Issue291InputAssignmentTests {
             }
             b.setAttribute(output, kAXTitleAttribute as String, "Output")
             b.setRole(outputs, kAXMenuRole as String); b.setChildren(outputs, [stereo]); b.setChildren(output, [outputs])
-            b.setRole(outputRoot, kAXMenuRole as String); b.setChildren(outputRoot, [outputEcho, output])
+            b.setRole(outputRoot, kAXMenuRole as String); b.setChildren(outputRoot, [outputEcho, b.routingMenuLeaf(291_994, "No Output"), output])
             b.setActionNames(outputRoot, [kAXCancelAction as String])
             refreshInputMarks()
         }
@@ -72,6 +72,7 @@ struct Issue291InputAssignmentTests {
             f.b.setAttribute(echo, kAXTitleAttribute as String,
                 koreanInputAlias ? "Bus \(currentBus)  (버스 \(currentBus))" : "Bus \(currentBus)")
             if koreanInputAlias {
+                f.b.setAttribute(f.b.element(291_993), kAXTitleAttribute as String, "입력 없음")
                 f.b.setAttribute(one, kAXTitleAttribute as String, "Bus 1  (버스 1)")
                 f.b.setAttribute(last, kAXTitleAttribute as String, "Bus 256  (버스 256)")
                 f.b.setAttribute(f.b.element(291_986), kAXTitleAttribute as String, "버스")

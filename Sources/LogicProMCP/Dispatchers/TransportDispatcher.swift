@@ -1,6 +1,51 @@
 import Foundation
 import MCP
 
+protocol GotoPlaybackObserver: Sendable {
+    func gotoPlaybackEvidence() async -> GotoPlaybackEvidence
+}
+
+enum GotoPlaybackEvidence: Sendable {
+    case unavailable(String)
+    case observed(maxima: [Int?])
+
+    /// Subtract one displayed unit from the request. Every borrow must
+    /// be witnessed by the actual meter or slider range at the landing.
+    func skipReason(_ read: TransportPositionReadback, requested: String) -> String? {
+        let maxima: [Int?]
+        switch self {
+        case .unavailable(let reason): return reason
+        case .observed(let limits): maxima = limits
+        }
+        let n = read.observedComponents.count
+        let target = requested.split(separator: ".", omittingEmptySubsequences: false)
+        let actual = read.value.split(separator: ".", omittingEmptySubsequences: false)
+        let want = target.compactMap { Int($0) }
+        let have = actual.compactMap { Int($0) }
+        guard n >= 2, n == maxima.count, n == have.count, actual.count == n, target.count == want.count,
+              read.observedComponents.elementsEqual(TransportPositionComponent.allCases.prefix(n)),
+              want.count == TransportPositionComponent.allCases.count, want.allSatisfy({ $0 > 0 }),
+              want.dropFirst(n).allSatisfy({ $0 == 1 }) else { return "precision_unavailable" }
+        // Reject an out-of-range request rather than carrying it into the
+        // next unit. The meter here describes the *observed* bar.
+        for i in 1..<n {
+            if let last = maxima[i], have[i] > last || (want[0] == have[0] && want[i] > last) { return "position_out_of_range" }
+        }
+        var previous = Array(want.prefix(n))
+        for i in previous.indices.reversed() {
+            if i == 0 || previous[i] > 1 {
+                previous[i] -= 1
+                return previous == have ? nil : "not_one_unit_early"
+            }
+            guard let last = maxima[i], last > 0 else {
+                return i == 1 ? "meter_unavailable" : "slider_range_unavailable"
+            }
+            previous[i] = last
+        }
+        return "not_one_unit_early"
+    }
+}
+
 struct TransportDispatcher: OperationTraceDispatching {
     // Keeps dispatcher cases auditable against the registry so fallback cannot bypass strict validation.
     static let handledCommands: Set<String> = OperationRegistry.commands(for: .logicTransport)
@@ -1045,6 +1090,13 @@ struct TransportDispatcher: OperationTraceDispatching {
         return readback
     }
 
+    private static var canRecoverSeek: Bool {
+        guard !Task.isCancelled else { return false }
+        guard let context = OperationTraceContext.current else { return true }
+        return !context.cancellationRequested() && context.ownsGate()
+            && (context.deadline.map { ContinuousClock.now < $0 } ?? true)
+    }
+
     static func finalizeGotoPositionResult(
         _ result: ChannelResult,
         requestedPosition: String,
@@ -1062,13 +1114,14 @@ struct TransportDispatcher: OperationTraceDispatching {
         guard channelResultIsUnverified(result) || channelResultIsVerified(result) else {
             return toolTextResult(result)
         }
-        guard let observedTransport = await liveTransportState(router: router, cache: cache) else {
+        guard var observedTransport = await liveTransportState(router: router, cache: cache) else {
             // `post_write_readback` is additive evidence that THIS read, the one after the write,
             // is what failed. A failed pre-write read with a good post-write read takes the path
             // below and never carries it.
             return toolTextResult(
                 HonestContract.addExtras(
-                    ["verification_source": "transport_state", "post_write_readback": "unavailable"],
+                    ["verification_source": "transport_state", "post_write_readback": "unavailable",
+                     "recovery_skipped": "post_write_readback_unavailable"],
                     into: result.message
                 ),
                 isError: true
@@ -1076,6 +1129,133 @@ struct TransportDispatcher: OperationTraceDispatching {
         }
 
         var extras = honestContractExtras(from: result.message)
+        func cleanSubmission(_ fields: [String: Any]) -> Bool {
+            fields["dialog_submission_attempted"] as? Bool == true &&
+                fields["dialog_cleanup"] as? String == "closed" &&
+                fields["dialog_input_target"] as? String != "unknown" &&
+                fields["fallback_unsafe"] as? Bool != true &&
+                fields["write_attempted_indeterminate"] as? Bool != true
+        }
+        // A closed dialog can precede the LCD update. Two matching samples
+        // settle a late arrival. Only *all* identical misses can authorize Play.
+        func settled(_ state: TransportState) async -> (state: TransportState, stableMiss: Bool) {
+            guard !state.isPlaying, !state.isRecording, let initial = state.positionReadback,
+                  musicalPrefixMatch(initial, requested: requestedPosition) == false else { return (state, false) }
+            var matching = false
+            for _ in 0..<4 {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard !Task.isCancelled, let next = await liveTransportState(router: router, cache: cache),
+                      !next.isPlaying, !next.isRecording, let read = next.positionReadback,
+                      read.observedComponents == initial.observedComponents else { return (state, false) }
+                if musicalPrefixMatch(read, requested: requestedPosition) == true {
+                    if matching { return (next, false) }
+                    matching = true
+                } else if read != initial || matching {
+                    return (state, false)
+                }
+            }
+            return (state, !matching)
+        }
+
+        enum Recovery {
+            case skip(String)
+            case play(TransportState)
+        }
+        func recovery(_ initial: TransportPositionReadback, stableMiss: Bool) async -> Recovery {
+            // Record-sequence preparation shares this verifier and must never start playback.
+            guard !requireAllComponents else { return .skip("exact_position_required") }
+            guard canRecoverSeek else { return .skip("cancelled") }
+            guard !observedTransport.isRecording else { return .skip("recording") }
+            guard !observedTransport.isPlaying else { return .skip("playing") }
+            guard musicalPrefixMatch(observedTransport.positionReadback, requested: requestedPosition) == false else {
+                return .skip("no_displayed_miss")
+            }
+            guard stableMiss else { return .skip("landing_unstable") }
+            guard !(await router.windState.isActive()) else { return .skip("wind_active") }
+            guard let observer = await router.channel(.accessibility) as? any GotoPlaybackObserver else {
+                return .skip("observer_unavailable")
+            }
+            let evidence = await observer.gotoPlaybackEvidence()
+            guard canRecoverSeek else { return .skip("cancelled") }
+            if let reason = evidence.skipReason(initial, requested: requestedPosition) { return .skip(reason) }
+            guard let fresh = await liveTransportState(router: router, cache: cache) else {
+                return .skip("transport_unavailable")
+            }
+            guard !fresh.isRecording else { return .skip("recording") }
+            guard !fresh.isPlaying else { return .skip("playing") }
+            guard fresh.positionReadback == initial else { return .skip("landing_unstable") }
+            guard canRecoverSeek else { return .skip("cancelled") }
+            return .play(fresh)
+        }
+
+        if !cleanSubmission(extras) {
+            extras["recovery_skipped"] = "dialog_submission_unconfirmed"
+        } else if beforeTransport?.isRecording == true {
+            extras["recovery_skipped"] = "recording_before"
+        } else if beforeTransport?.isPlaying == true {
+            extras["recovery_skipped"] = "playing_before"
+        } else if musicalPrefixMatch(beforeTransport?.positionReadback, requested: requestedPosition) != false {
+            extras["recovery_skipped"] = "no_distinct_start_position"
+        } else if let initial = observedTransport.positionReadback {
+            let landing = await settled(observedTransport)
+            observedTransport = landing.state
+            if observedTransport.positionReadback != initial { extras["first_observed"] = initial.value }
+            switch await recovery(initial, stableMiss: landing.stableMiss) {
+            case .skip(let reason):
+                extras["recovery_skipped"] = reason
+            case .play(let fresh):
+                extras["first_observed"] = initial.value
+                extras["requested"] = requestedPosition
+                extras["safe_to_retry"] = false
+                func failed(_ stage: String) -> CallTool.Result {
+                    extras["recovery_failed"] = stage
+                    return toolTextResult(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras),
+                                          isError: true)
+                }
+                // The same verified Play path used for an observed stopped
+                // transport. Do not enter the pause/resume or recording paths.
+                let play = await routeAndVerifyTransportCommand(action: .play, beforeState: fresh,
+                    router: router, sleep: { try? await Task.sleep(nanoseconds: $0) }, traceID: nil)
+                let played = toolResultIsVerified(play)
+                let afterPlay = play.structuredContent?.objectValue?["observed_after"]?.objectValue
+                let playingOnly = played && afterPlay?["isRecording"]?.boolValue == false
+                if playingOnly && canRecoverSeek { try? await Task.sleep(for: .milliseconds(500)) }
+                // A failed Play receipt can still mean the press landed. Always
+                // finish Stop, even if the caller went away during playback.
+                let stopped = await Task {
+                    await verifiedStopResult(router: router, cache: cache,
+                        sleep: { try? await Task.sleep(nanoseconds: $0) }, traceID: nil,
+                        windState: router.windState, now: { .now })
+                }.value
+                extras["recovery_playback"] = played ? "play started" : "play attempted"
+                extras["recovery_stop_verified"] = toolResultIsVerified(stopped)
+                guard toolResultIsVerified(stopped) else { return failed("stop") }
+                guard playingOnly else { return failed("play") }
+                extras["recovery_playback"] = "played briefly"
+                guard canRecoverSeek else { return failed("cancelled") }
+                // Bypass the unchanged-position shortcut: playback itself may
+                // have reached the target beat without landing on its start.
+                let retry = await withWriteBoundaryArmed(nil) {
+                    await router.route(operation: "transport.goto_position", params: ["position": requestedPosition])
+                }
+                extras["goto_attempts"] = 2
+                let receipt = honestContractExtras(from: retry.message)
+                extras["retry_dialog_cleanup"] = receipt["dialog_cleanup"] ?? "unobserved"
+                guard channelResultIsVerified(retry) || channelResultIsUnverified(retry),
+                      cleanSubmission(receipt) else { return failed("second_submission") }
+                guard let second = await liveTransportState(router: router, cache: cache),
+                      !second.isPlaying, !second.isRecording,
+                      second.positionReadback?.observedComponents == initial.observedComponents else {
+                    return failed("second_read")
+                }
+                observedTransport = await settled(second).state
+                if musicalPrefixMatch(observedTransport.positionReadback, requested: requestedPosition) == true {
+                    extras["wind_offset_cleared"] = "played briefly"
+                }
+            }
+        } else {
+            extras["recovery_skipped"] = "position_unavailable"
+        }
         // #105: drop any channel-level "keystroke sent; not read back" note —
         // this finalize step IS the authoritative read-back, so carrying that
         // note forward would contradict the verified verdict below.
@@ -1145,6 +1325,7 @@ struct TransportDispatcher: OperationTraceDispatching {
         // record_sequence imports at the playhead, so it accepts only a tick-exact reading (#1420).
         if verificationWithheld == nil, observedEffect, !unreadableRequestedBeyondDefault,
            !(requireAllComponents && !unobservedMusicalComponents.isEmpty) {
+            extras.removeValue(forKey: "recovery_skipped")
             return toolTextResult(HonestContract.encodeStateA(extras: extras))
         }
 
@@ -1293,6 +1474,43 @@ struct TransportDispatcher: OperationTraceDispatching {
         )
     }
 
+    // Logic can already report Recording during the count-in (9.1 → 8.1
+    // on the Korean fixture). Reacquire the header through that first bar.
+    static func recordArmEvidence(
+        before: AccessibilityChannel.ArmRead,
+        read: () async -> AccessibilityChannel.ArmRead,
+        sleep: (UInt64) async -> Void
+    ) async -> [String: Any] {
+        func missing(_ phase: String, _ reason: String, _ polls: Int) -> [String: Any] {
+            ["record_arm_note": "record arm not readable", "record_arm_phase": phase,
+             "record_arm_reason": reason, "record_arm_polls": polls]
+        }
+        switch before {
+        case .unavailable(let reason): return missing("before", reason, 0)
+        case .observed(let original):
+            let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+            for poll in 1...31 {
+                if poll > 1 { await sleep(100_000_000) }
+                guard !Task.isCancelled else { return missing("after", "cancelled", poll - 1) }
+                let sample = await read()
+                let last = poll == 31 || ContinuousClock.now >= deadline
+                switch sample {
+                case .unavailable(let reason):
+                    if last || reason == "selection_not_exclusive" { return missing("after", reason, poll) }
+                case .observed(let current):
+                    guard original.index == current.index, original.document.utf8.elementsEqual(current.document.utf8)
+                    else { return missing("after", "selection_or_document_changed", poll) }
+                    if current.armed != original.armed || original.armed || last {
+                        return ["record_arm_polls": poll,
+                                "observed_record_arm": ["track": original.index, "before": original.armed,
+                                                        "after": current.armed] as [String: Any]]
+                    }
+                }
+            }
+            return missing("after", "timeout", 31)
+        }
+    }
+
     /// The write half of `handleVerifiedTransportCommand`: route the action, then poll until the
     /// transport matches it. `beforeState` is the reading the caller already took, so no second
     /// pre-read consumes a reading the caller did not intend.
@@ -1303,6 +1521,15 @@ struct TransportDispatcher: OperationTraceDispatching {
         sleep: @escaping (UInt64) async -> Void,
         traceID: TraceID?
     ) async -> CallTool.Result {
+        let observer = action == .record ? await router.channel(.accessibility) as? AccessibilityChannel : nil
+        var armBefore = await observer?.observedArm()
+        if let observer {
+            for _ in 0..<2 {
+                guard case .some(.unavailable(let reason)) = armBefore, reason != "selection_not_exclusive" else { break }
+                await sleep(50_000_000)
+                armBefore = await observer.observedArm()
+            }
+        }
         let writeResult = await withWriteBoundaryArmed(traceID) {
             await router.route(operation: action.operation)
         }
@@ -1325,7 +1552,12 @@ struct TransportDispatcher: OperationTraceDispatching {
                     if let beforeState {
                         extras["observed_before"] = transportStateSummary(beforeState)
                     }
-                    if action == .record { extras["recording_note"] = recordingLeftBehind }
+                    if action == .record {
+                        extras["recording_note"] = recordingLeftBehind
+                        let evidence = await recordArmEvidence(before: armBefore ?? .unavailable("observer"),
+                            read: { await observer?.observedArm() ?? .unavailable("observer") }, sleep: sleep)
+                        extras.merge(evidence) { _, new in new }
+                    }
                     if !writeResult.isSuccess {
                         extras["write_result_error"] = writeResult.message
                     }

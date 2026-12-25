@@ -1120,3 +1120,40 @@ func moveToPlayheadStillVerifiesASingleRegion() async throws {
     // Without it that negative could pass because nothing ever drives the menu in these tests.
     #expect(menu.ran, "the recorder cannot see the drive, so its negative proves nothing")
 }
+
+@Test(arguments: ["midi", "audio", "unknown"])
+func timingOnlyRegionUsesSelectedStripAndIgnoresEditableName(_ expected: String) throws {
+    let fixture = makeRegionFixture(
+        headers: [(axPoint(0, 100), axSize(200, 40))],
+        regions: [("MIDI bounce", "Inizio regione: 1 misura ; fine regione: 2 misure ",
+                   axPoint(240, 108), axSize(320, 24), true)],
+        playheadPosition: "1.1.1.1")
+    let b = fixture.builder
+    let window = b.element(1001), header = b.element(2000), strip = b.element(4000)
+    b.setAttribute(header, kAXTitleAttribute, "Track A")
+    b.setAttribute(header, kAXSelectedAttribute, true)
+    b.setAttribute(strip, kAXRoleAttribute, kAXLayoutItemRole)
+    b.setAttribute(strip, kAXDescriptionAttribute, "Track A")
+    let middle = expected == "midi" ? ["Piano", "Plugin MIDI"] : ["modalità canale", "Ingresso"]
+    let labels = ["gruppo", "Uscita stereo", "pulsante invia", "plugin audio"] + middle
+        + ["EQ", "indicatore libreria, patch"]
+    let controls = labels.enumerated().map { index, label in
+        let control = b.element(4100 + index)
+        let role = index == 0 ? kAXPopUpButtonRole : (label == "Piano" ? kAXGroupRole : kAXButtonRole)
+        b.setAttribute(control, kAXRoleAttribute, role)
+        b.setAttribute(control, kAXDescriptionAttribute, label)
+        return control
+    }
+    if expected != "unknown" {
+        b.setChildren(strip, controls)
+        // Logic puts the Inspector's strips below an AXList; the Mixer's are not (recinsp.log, 2026-12-25).
+        let list = b.element(4099)
+        b.setAttribute(list, kAXRoleAttribute, kAXListRole)
+        b.setChildren(list, [strip])
+        b.setChildren(window, fixture.runtime.ax.children(window) + [list])
+    }
+    let result = try AccessibilityChannel.enumerateRegionItems(runtime: fixture.runtime).get()
+    let region = try #require(result.regions.first)
+    #expect(region.info.kind == expected)
+    #expect(AccessibilityChannel.observedRegionKind(region.info) == expected)
+}
