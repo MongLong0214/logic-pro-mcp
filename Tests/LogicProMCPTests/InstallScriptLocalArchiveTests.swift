@@ -78,11 +78,11 @@ struct InstallScriptLocalArchiveTests {
         "logic_bounce.py", "logic_bounce_ui.py", "logic_ui_jxa.py", "logic_input_source.py", "logic_variants.py", "logic_ui_labels.py",
     ]
 
-    @Test("an archive with the files of v3.22.1 installs, without its Python helpers")
+    @Test("an archive with the files of v3.23.0 installs, without its Python helpers")
     func olderReleaseInstalls() throws {
         let fixture = try makeInstallerFixture(extraScripts: Self.helpersOfV3221)
         let result = try runShellScript("Scripts/install.sh", environment: environment(
-            fixture, extra: ["LOGIC_PRO_MCP_VERSION": "v3.22.1", "LOGIC_PRO_MCP_LOCAL_ARCHIVE": fixture.archiveURL.path]))
+            fixture, extra: ["LOGIC_PRO_MCP_VERSION": "v3.23.0", "LOGIC_PRO_MCP_LOCAL_ARCHIVE": fixture.archiveURL.path]))
         #expect(result.exitCode == 0, "\(result.combinedOutput)")
         #expect(FileManager.default.fileExists(atPath: fixture.installRoot.appendingPathComponent("bin/LogicProMCP").path))
         let shared = try FileManager.default.contentsOfDirectory(atPath: fixture.shareDir.path)

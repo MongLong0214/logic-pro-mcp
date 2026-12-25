@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- No caller-facing changes have landed after the v3.23.0 source candidate.
+
+---
+
+## [3.23.0] — 2026-12-25
+
 ### Tracks and sessions
 
 - In Italian, Portuguese and Traditional Chinese, Logic can identify Mixer slots without Quick Help and use the associated track to distinguish MIDI and audio regions.
