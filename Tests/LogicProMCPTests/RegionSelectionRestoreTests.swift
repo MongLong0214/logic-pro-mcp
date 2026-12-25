@@ -196,6 +196,33 @@ func loanKnowsTheRegionOfATrackThatWasMuted(muted: String) {
     #expect(AXLocalePolicy.regionNameWithoutMute(", muted") == ", muted")
 }
 
+/// Regions that share a name, or carry Logic's muted words in their own name: the selected one comes back
+/// and no other is touched; where two cannot be told apart, nothing is written and the answer is no.
+@Test func loanNeverPicksAnotherRegionOfTheSameName() {
+    func mute(_ m: ModelArrange) {
+        for i in m.regions.indices {
+            m.regions[i].info.name += ", muted"
+            m.regions[i].selected = false
+        }
+    }
+    // Told apart by their bars.
+    for wanted in 0..<3 {
+        let m = ModelArrange([("a", region("Same", start: 1, end: 2), wanted == 0), ("b", region("Same", start: 3, end: 4), wanted == 1),
+                              ("c", region("Same, muted", start: 5, end: 6), wanted == 2)])
+        let restored = repairLoan(m) { mute(m) }
+        #expect(restored)
+        #expect(m.writes == [["a", "b", "c"][wanted]])
+        #expect(m.regions.map(\.selected) == (0..<3).map { $0 == wanted })
+    }
+    // On top of each other: the name was the only difference, or there was none.
+    for (first, second) in [("Same", "Same"), ("Same", "Same, muted")] {
+        let m = ModelArrange([("a", region(first), true), ("b", region(second), false)])
+        let restored = repairLoan(m) { mute(m) }
+        #expect(!restored)
+        #expect(m.writes.isEmpty)
+    }
+}
+
 @Test func loanTakesBackARegionThatTheBorrowedTrackSelected() {
     let model = ModelArrange([("a", region("A"), false), ("b", region("B", track: 3), false)])
     let restored = repairLoan(model) { model.regions[1].selected = true }

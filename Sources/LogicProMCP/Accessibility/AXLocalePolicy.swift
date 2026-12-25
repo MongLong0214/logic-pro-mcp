@@ -1704,10 +1704,13 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%2C%20muted#value"
     )
 
+    /// Every such ending is dropped: a region that is itself named "Pad, muted" gets a second one. Two regions
+    /// that differ only here come out equal, and the callers refuse a name that is not unique at its place.
     static func regionNameWithoutMute(_ description: String) -> String {
         let words = mutedRegionDescription.labels.compactMap { $0.components(separatedBy: "%@").last }
-        guard let tail = words.first(where: { description.hasSuffix($0) && description.count > $0.count }) else { return description }
-        return String(description.dropLast(tail.count))
+        var name = description
+        while let tail = words.first(where: { name.hasSuffix($0) && name.count > $0.count }) { name.removeLast(tail.count) }
+        return name
     }
 
     /// What the Edit-menu Undo entry says when the thing on top of the stack is a plug-in insert.
