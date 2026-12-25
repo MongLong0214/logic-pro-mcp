@@ -65,7 +65,7 @@ validate_release_archive_manifest() {
                 ;;
             LogicProMCP|docs|docs/|docs/SETUP.md|Scripts|Scripts/|Scripts/install-keycmds.sh|Scripts/uninstall-keycmds.sh|Scripts/keycmd-preset.plist|Scripts/LogicProMCP-Scripter.js)
                 ;;
-            # Python helpers of releases up to v3.23.0: accepted, not installed.
+            # Python helpers of releases up to v3.22.1: accepted, not installed.
             Scripts/logic_bounce.py|Scripts/logic_bounce_ui.py|Scripts/logic_ui_jxa.py|Scripts/logic_input_source.py|Scripts/logic_variants.py|Scripts/logic_ui_labels.py)
                 ;;
             *)

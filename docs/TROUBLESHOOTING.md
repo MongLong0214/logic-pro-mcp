@@ -276,7 +276,7 @@ For a reproducible bug, open a [GitHub Issue](https://github.com/MongLong0214/lo
 
 ## bounce/export fails with `ModuleNotFoundError: No module named 'logic_variants'`
 
-Your install is v3.11.0 from Homebrew or the pinned shell installer: that release packaged the bounce helpers without their shared `logic_variants.py` module ([#427](https://github.com/MongLong0214/logic-pro-mcp/issues/427)). Upgrade to v3.12.0 or later (`brew update && brew upgrade logic-pro-mcp`, or re-run the pinned installer with the v3.12.0 pins). (The v3.12.0 binary's `doctor` detects this state — it reports the share directory as incomplete when `logic_variants.py` is missing; the v3.11.0 binary predates that check.) Releases after v3.23.0 bounce and export without Python helpers. The failure is fail-closed — no partial artifact is written and the project is untouched.
+Your install is v3.11.0 from Homebrew or the pinned shell installer: that release packaged the bounce helpers without their shared `logic_variants.py` module ([#427](https://github.com/MongLong0214/logic-pro-mcp/issues/427)). Upgrade to v3.12.0 or later (`brew update && brew upgrade logic-pro-mcp`, or re-run the pinned installer with the v3.12.0 pins). (The v3.12.0 binary's `doctor` detects this state — it reports the share directory as incomplete when `logic_variants.py` is missing; the v3.11.0 binary predates that check.) Releases after v3.22.1 bounce and export without Python helpers. The failure is fail-closed — no partial artifact is written and the project is untouched.
 
 ## `setup_arm_key` returns `consent_required`, `verify_environment_unavailable`, or `chord_conflict`
 

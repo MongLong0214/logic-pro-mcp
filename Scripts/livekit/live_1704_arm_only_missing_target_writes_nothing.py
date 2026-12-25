@@ -8,7 +8,7 @@ Needs a project with at least two tracks and none armed (the qualification fixtu
 WHAT WAS WRONG
 --------------
 `arm_only` runs its disarm sweep before it arms the target and never checked the target against the
-project. Measured 2026-12-08 on Logic 13.0 (7801), ko-KR, v3.23.0: with row 1 armed,
+project. Measured 2026-12-08 on Logic 13.0 (7801), ko-KR, v3.22.1: with row 1 armed,
 `arm_only {index: 99}` answered State C and row 1 then read back disarmed.
 
 WHAT THIS CHECKS
@@ -66,7 +66,7 @@ ev.falsifiable(
                and o["before"][1] is True and o["after"] == o["before"]),
     reading,
     {"refusal_state": "C", "before": [False, True], "after": [False, False],
-     "note": "the v3.23.0 reading: the request is refused and the armed row reads back disarmed"},
+     "note": "the v3.22.1 reading: the request is refused and the armed row reads back disarmed"},
     "the request past the end of the project is refused and every row's arm flag reads back as it "
     "was before the call",
     mutation="delete the target-membership guard before the disarm sweep in TrackDispatcher arm_only",
