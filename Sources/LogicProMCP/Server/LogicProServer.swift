@@ -1168,7 +1168,7 @@ actor LogicProServer {
             timeoutHint = "The menu choice was attempted but readback did not finish within the deadline."
             extras["safe_to_retry"] = false
             if deadlineEffect?.menuCancelled == true { extras["cancel_received"] = "after_change" }
-        } else if deadlineEffect?.menuCancelled == true {
+        } else if deadlineEffect?.menuCancelled == true, deadlineEffect?.writeAttempted == false {
             extras["cleanup_pending"] = true
             return toolStateCResult(.cancelled, hint: "Stopped before the menu choice.", extras: extras)
         }
@@ -1185,6 +1185,7 @@ actor LogicProServer {
             // failure). It is State B with the outcome unknown; the caller re-verifies with a read.
             // `success` stays false and the result stays an error: the call did not complete.
             extras["effect_unknown"] = true
+            extras["safe_to_retry"] = false
             extras["success"] = false
             extras["verified"] = false
             extras["error"] = HonestContract.FailureError.operationTimeout.rawValue
@@ -1310,20 +1311,27 @@ actor LogicProServer {
         let singleStep = isSingleStepMutation(tool: tool, command: command)
         let operationID = OperationRegistry.spec(tool: tool, command: command)?.id
         let automation = operationID == .tracksSetAutomation
-        let menu: Bool
+        // Only this exact operation on the concrete AX implementation is
+        // known to reserve its first write at admitMenuChoice().
+        let menuRoute: String?
         switch operationID {
-        case .editCreateRegion, .editQuantize, .editWriteChord, .navigateDeleteMarker, .projectNew,
-             .mixerSetOutputVerified, .mixerSetInputBusVerified, .mixerSetSendOutputVerified,
-             .mixerSetSendModeVerified, .mixerEnsureAuxBusVerified, .mixerRemoveAuxBusVerified,
-             .mixerInsertPlugin, .mixerRemovePlugin, .tracksListLibrary:
-            menu = true
+        case .editQuantize, .projectNew, .mixerSetOutputVerified, .mixerSetInputBusVerified,
+             .mixerSetSendOutputVerified, .mixerSetSendModeVerified, .mixerEnsureAuxBusVerified,
+             .mixerRemoveAuxBusVerified:
+            menuRoute = operationID?.rawValue
+        case .editCreateRegion: menuRoute = "region.create"
+        case .editWriteChord: menuRoute = "chord.write"
+        case .navigateDeleteMarker: menuRoute = "nav.delete_marker"
+        case .mixerInsertPlugin: menuRoute = "plugin.insert"
+        case .mixerRemovePlugin: menuRoute = "plugin.remove"
+        case .tracksListLibrary: menuRoute = "library.list"
         case .pluginsGetInventory:
-            menu = commandParams["reveal_mixer"]?.boolValue == true
-        case .navigateToggleView:
-            menu = commandParams["view"]?.stringValue == "mixer"
-        default:
-            menu = false
+            menuRoute = commandParams["reveal_mixer"]?.boolValue == true ? "plugin.get_inventory" : nil
+        case .navigateToggleView where commandParams["view"]?.stringValue == "mixer":
+            menuRoute = commandParams["visible"] == nil ? "view.toggle_mixer" : "view.set_mixer_visibility"
+        default: menuRoute = nil
         }
+        let menu = menuRoute != nil
         let admissionOnly = singleStep || automation || menu
         let requestStart = deadlineClock.now()
         let operationDeadline = outerAbsoluteDeadline ?? requestStart.advanced(by: .seconds(deadline))
@@ -1409,7 +1417,7 @@ actor LogicProServer {
                 else { menuReadbackDeadline = nil }
                 let deadlineEffectClaim: (@Sendable (String) -> Bool)?
                 let deadlineRoutePermission: (@Sendable () -> Bool)?
-                if mutatingCommand {
+                if mutatingCommand || menu {
                     deadlineEffectClaim = { stage in race.claimEffect(stage) }
                     deadlineRoutePermission = { race.allowsRouteAfterEffect() }
                 } else {
@@ -1435,6 +1443,7 @@ actor LogicProServer {
                     claimDeadlineEffect: deadlineEffectClaim,
                     allowRouteAfterDeadlineEffect: deadlineRoutePermission,
                     menuChoiceRefusal: { race.choiceRefusal(before: $0 ?? operationDeadline, committing: $1) },
+                    menuRoute: menuRoute,
                     menuReadbackDeadline: menuReadbackDeadline,
                     admitPhysicalEffect: physicalEffectAdmission
                 )
@@ -1698,6 +1707,7 @@ actor LogicProServer {
         private let automation: Bool
         private let menu: Bool
         private let menuReadbackEnd: ContinuousClock.Instant?
+        private var menuChoiceStarted = false
         private var menuExpired = false
         private let ownsGate: @Sendable () -> Bool
 
@@ -1730,7 +1740,7 @@ actor LogicProServer {
         }
 
         func readbackDeadline(dismissing: Bool) -> ContinuousClock.Instant? {
-            lock.withLock { (effect.writeAttempted || dismissing) ? menuReadbackEnd : nil }
+            lock.withLock { (menuChoiceStarted || dismissing) ? menuReadbackEnd : nil }
         }
 
         // The caller, EOF, timer and final AX decision all serialize here.
@@ -1746,6 +1756,7 @@ actor LogicProServer {
                 }
                 guard ownsGate() else { return .staleSnapshot }
                 if menu && committing {
+                    menuChoiceStarted = true
                     effect.writeAttempted = true
                     effect.lastStage = "menu_choice"
                 }
@@ -1776,7 +1787,7 @@ actor LogicProServer {
             lock.lock()
             defer { lock.unlock() }
             guard !resumed else { return false }
-            if singleStep || menu { return true }
+            if singleStep { return true }
             if automation {
                 // Channel routing and opening the list are preparation. Only
                 // the mode press competes with cancellation for the change.
@@ -1814,7 +1825,7 @@ actor LogicProServer {
             guard !resumed, !physicalStarted else { return .ignore }
             // Decide under the same lock as the press. Repeated choices cannot
             // move this end, even if the original timer was delivered late.
-            if let end = menuReadbackEnd, effect.writeAttempted {
+            if let end = menuReadbackEnd, menuChoiceStarted {
                 if instant < end, now() < end { return .readback(end) }
                 effect.menuReadbackTimedOut = true
             }
@@ -1834,7 +1845,7 @@ actor LogicProServer {
             }
             resumed = true
             let menuCancelled = effect.menuCancelled
-            let cancelled = effect.automationCancelled || menuCancelled
+            let cancelled = effect.automationCancelled || (menuCancelled && menuChoiceStarted)
             let changed = effect.writeAttempted
             let stopped = menuCancelled || menuExpired
             lock.unlock()

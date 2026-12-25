@@ -45,15 +45,32 @@ final class OperationTraceWriteBoundaryArm: @unchecked Sendable {
         return true
     }
 
-    /// Called by `ChannelRouter` at each channel.started. No arm (read route,
-    /// or a write route outside an arm scope) means no-op.
-    static func commitIfArmed() async -> Bool {
+    /// Called at each channel.started. A read normally has no arm, but a
+    /// menu-capable read can still actuate the UI through another channel.
+    static func commitIfArmed(route: (operation: String, channel: any Channel)? = nil) async -> Bool {
+        let menuRoute = OperationTraceContext.current?.menuRoute
+        let guardedChoice: Bool
+        if let route, route.operation == menuRoute {
+            // An ID alone proves nothing: a replacement can use the AX ID.
+            guardedChoice = route.channel is AccessibilityChannel
+            // Library and inventory dispatch without an arm. OSC inventory can
+            // select a track and switch pages before any AX fallback.
+            if current == nil {
+                return guardedChoice ? OperationTraceContext.canPrepareMenu
+                    : OperationTraceContext.claimDeadlineEffect("routed_write")
+            }
+        } else {
+            guardedChoice = false
+        }
         guard let arm = current else { return true }
-        // Execution permission is per channel attempt, not per trace event.
-        // A fallback reaches this seam after the once-only boundary is already
-        // committed, so it must still atomically lose to a timeout that won
-        // after ChannelRouter's advisory permission check.
-        guard OperationTraceContext.claimDeadlineEffect(arm.deadlineStage) else { return false }
+        // ControlSelection rechecks the same dispatch. A fallback always supplies
+        // a new route and must claim its own effect, even on a committed arm.
+        let recheck = route == nil && menuRoute != nil && arm.lock.withLock { arm.committed }
+        if guardedChoice || recheck {
+            guard OperationTraceContext.canPrepareMenu else { return false }
+        } else {
+            guard OperationTraceContext.claimDeadlineEffect(arm.deadlineStage) else { return false }
+        }
         guard arm.claimCommit() else { return true }
         // Saga parents inherit the corrected timing through the same hook the
         // pre-route emit used, so a child's first real write moves the parent
@@ -116,6 +133,7 @@ final class OperationTraceContext: @unchecked Sendable {
     static let menuReadbackSeconds: Double = 2
     typealias MenuReadbackDeadline = @Sendable (Bool) -> ContinuousClock.Instant?
     @TaskLocal static var dismissingOwnedMenu = false
+    let menuRoute: String?
     private let menuReadbackDeadline: MenuReadbackDeadline?
     var deadline: ContinuousClock.Instant? {
         menuReadbackDeadline?(Self.dismissingOwnedMenu) ?? forwardDeadline
@@ -215,6 +233,7 @@ final class OperationTraceContext: @unchecked Sendable {
         allowRouteAfterDeadlineEffect: (@Sendable () -> Bool)? = nil,
         requiresAcknowledgedDelivery: Bool = false,
         menuChoiceRefusal: ChoiceCheck? = nil,
+        menuRoute: String? = nil,
         menuReadbackDeadline: MenuReadbackDeadline? = nil,
         admitPhysicalEffect: (@Sendable () -> Bool)? = nil
     ) {
@@ -230,6 +249,7 @@ final class OperationTraceContext: @unchecked Sendable {
         self.allowRouteAfterDeadlineEffect = allowRouteAfterDeadlineEffect
             ?? inherited?.allowRouteAfterDeadlineEffect
         self.menuChoiceRefusal = menuChoiceRefusal ?? inherited?.menuChoiceRefusal
+        self.menuRoute = menuRoute ?? inherited?.menuRoute
         self.menuReadbackDeadline = menuReadbackDeadline ?? inherited?.menuReadbackDeadline
         self.physicalEffectAdmission = admitPhysicalEffect ?? inherited?.physicalEffectAdmission
         self.requiresAcknowledgedDelivery = requiresAcknowledgedDelivery || self.physicalEffectAdmission != nil

@@ -54,7 +54,12 @@ final class LateMenuClock: @unchecked Sendable {
                 commandParams: params,
                 mutationGate: LogicMutationGate()) {
                 await OperationTraceContext.$current.withValue(OperationTraceContext()) {
-                    #expect(OperationTraceContext.claimDeadlineEffect("routed_write"))
+                    let ax = AccessibilityChannel(runtime: .axBacked(isTrusted: { false }, isLogicProRunning: { false }))
+                    let admitted = await OperationTraceWriteBoundaryArm.armed(nil) {
+                        await OperationTraceWriteBoundaryArm.commitIfArmed(route: (
+                            OperationTraceContext.current?.menuRoute ?? "", ax))
+                    }
+                    #expect(admitted)
                     #expect(OperationTraceContext.canPrepareMenu)
                     var menus = ["borrowed", "owned"]
                     var steps: [String] = []
@@ -211,30 +216,78 @@ final class LateMenuClock: @unchecked Sendable {
         #expect(body["name_applied"] as? Bool == false)
     }
 
-    @Test func timeoutReplyPrecedesTheWorkersLastCheck() async throws {
+    // Same operation, same channel ID. Only the concrete AX implementation
+    // proves that entering the channel cannot itself create the project.
+    @Test(arguments: [true, false])
+    func timeoutReplyPrecedesTheWorkersLastCheck(guarded: Bool) async throws {
+        let router = ChannelRouter()
+        if guarded {
+            let builder = FakeAXRuntimeBuilder()
+            let runtime = AXLogicProElements.Runtime(logicProPID: { 4242 },
+                ax: builder.makeAXRuntime(appElement: builder.element(1)),
+                executeAppleScript: { _ in .error("unused") }, onScreenWindowList: { [] })
+            await router.register(AccessibilityChannel(runtime: .axBacked(isTrusted: { true },
+                isLogicProRunning: { true }, hasVisibleWindow: { true }, logicRuntime: runtime)))
+        } else {
+            await router.register(StaticResultChannel(id: .accessibility, results: ["project.new": .success("done")]))
+        }
         let (timer, scheduled) = AsyncStream<MutableBox<DispatchWorkItem>>.makeStream()
-        let (ready, entered) = AsyncStream<Bool>.makeStream()
-        let (resume, release) = AsyncStream<Bool>.makeStream()
+        let (ready, entered) = AsyncStream<Void>.makeStream()
+        let (resume, release) = AsyncStream<Void>.makeStream()
         let (done, finished) = AsyncStream<Bool>.makeStream()
         let clock = LogicProServer.DeadlineClock(now: { .now }, schedule: { _, item in scheduled.yield(MutableBox(item)) })
         let response = Task {
-            await LogicProServer.runWithDeadline(tool: "logic_navigate", command: "delete_marker",
+            await LogicProServer.runWithDeadline(tool: "logic_project", command: "new",
                 mutationGate: LogicMutationGate(), deadlineClock: clock) {
-                entered.yield(OperationTraceContext.claimDeadlineEffect("routed_write"))
-                for await _ in resume { break }
-                finished.yield(OperationTraceContext.admitMenuChoice())
-                return toolTextResult(HonestContract.encodeStateA())
+                defer { entered.finish(); finished.finish() }
+                let result = await OperationTraceParentBoundary.$onWriteBoundary.withValue({
+                    entered.yield(())
+                    for await _ in resume { break }
+                    finished.yield(OperationTraceContext.admitMenuChoice())
+                }) {
+                    await OperationTraceWriteBoundaryArm.armed(nil) {
+                        await router.route(operation: "project.new")
+                    }
+                }
+                return toolTextResult(result)
             }
         }
-        for await claimed in ready { #expect(claimed); break }
+        for await _ in ready { break }
         for await item in timer { item.value.perform(); break }
         let reply = await response.value
-        release.yield(true)
-        for await allowed in done { #expect(!allowed); break }
+        release.finish()
+        var choices = done.makeAsyncIterator()
+        let allowed = await choices.next()
+        #expect(allowed == false)
         let body = try #require(sharedJSONObject(sharedToolText(reply)))
-        #expect(body["state"] as? String == "C")
-        #expect(body["write_attempted"] as? Bool == false)
-        #expect(body["effect_unknown"] as? Bool == false)
+        #expect(body["error"] as? String == "operation_timeout")
+        #expect(body["state"] as? String == (guarded ? "C" : "B"))
+        #expect(body["write_attempted"] as? Bool == !guarded)
+        #expect(body["effect_unknown"] as? Bool == !guarded)
+        if guarded {
+            #expect(body["last_write_boundary"] == nil)
+        } else {
+            #expect(body["last_write_boundary"] as? String == "routed_write")
+        }
+    }
+
+    @Test func inventoryWithoutWriteArmStillRecordsAnUnguardedRoute() async throws {
+        let (timer, scheduled) = AsyncStream<MutableBox<DispatchWorkItem>>.makeStream()
+        let clock = LogicProServer.DeadlineClock(now: { .now }, schedule: { _, item in scheduled.yield(MutableBox(item)) })
+        let reply = await LogicProServer.runWithDeadline(tool: "logic_plugins", command: "get_inventory",
+            commandParams: ["reveal_mixer": .bool(true)], deadlineClock: clock) {
+            let osc = StaticResultChannel(id: .osc, results: [:])
+            let allowed = await OperationTraceWriteBoundaryArm.commitIfArmed(route: ("plugin.get_inventory", osc))
+            #expect(allowed)
+            for await item in timer { item.value.perform(); break }
+            return toolTextResult(HonestContract.encodeStateA())
+        }
+        let body = try #require(sharedJSONObject(sharedToolText(reply)))
+        #expect(body["state"] as? String == "B")
+        #expect(body["write_attempted"] as? Bool == true)
+        #expect(body["effect_unknown"] as? Bool == true)
+        #expect(body["safe_to_retry"] as? Bool == false)
+        #expect(body["last_write_boundary"] as? String == "routed_write")
     }
 
     @Test func lostGateBlocksOnlyTheChoice() {
