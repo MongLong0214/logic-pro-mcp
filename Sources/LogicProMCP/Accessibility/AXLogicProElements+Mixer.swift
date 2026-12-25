@@ -1957,8 +1957,9 @@ extension AXLogicProElements {
                 }
             }
         }
-        return slots.helps.compactMap { text in
-            guard let text, let dot = text.firstIndex(of: ".") else { return nil }
+        guard !slots.helps.contains(.notAsked) else { return nil }
+        return slots.helps.compactMap { sample in
+            guard case .read(let text?) = sample, let dot = text.firstIndex(of: ".") else { return nil }
             return text[..<dot].lowercased()
         }
     }
@@ -2157,8 +2158,19 @@ extension AXLogicProElements {
         in window: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> AXUIElement? {
+        // Retain ancestry from this same walk. A subsequent AXParent lookup
+        // could see another tree while Logic rebuilds the Inspector.
+        var inList = AXHelpers.ElementIdentitySet()
         let matches = AXHelpers.findAllDescendants(
-            of: window, role: kAXLayoutItemRole as String, maxDepth: 8, outsideContentTables: true, runtime: runtime
+            of: window, role: kAXLayoutItemRole as String, maxDepth: 8, outsideContentTables: true, runtime: runtime,
+            observingRole: { element, role in
+                if role == kAXListRole as String { inList.insert(element) }
+            },
+            observingChildren: { parent, children in
+                if inList.contains(parent) {
+                    for child in children { inList.insert(child) }
+                }
+            }
         ).filter { item in
             guard case .success(let help) = slotDecidingString(item, kAXHelpAttribute, runtime: runtime)
             else { return false }
@@ -2166,15 +2178,13 @@ extension AXLogicProElements {
                 return AXLocalePolicy.inspectorChannelStripHelpPrefix.hasPrefixAny(help)
                     && AXPluginInstanceIdentity.nameForComparison(item, runtime: runtime) == expected
             }
-            // Both Inspector strips end in a Library indicator. Only the track
-            // strip has a routing output. The Mixer copy has no indicator.
-            guard let children = childrenIfRead(item, runtime: runtime), let last = children.last,
-                  AXHelpers.getRole(last, runtime: runtime) == kAXButtonRole as String,
-                  let label = AXHelpers.getDescription(last, runtime: runtime),
-                  AXLocalePolicy.mixerLibraryIndicator.hasPrefixAny(label),
+            // The Inspector Mixer is below an AXList. Its Library indicators
+            // move during a rebuild and may be absent. The main Mixer is outside.
+            guard inList.contains(item),
                   AXPluginInstanceIdentity.nameForComparison(item, runtime: runtime) == expected,
-                  let kinds = StripSlots(children, runtime: runtime)?.positions else { return false }
-            return kinds.contains(.output)
+                  let children = childrenIfRead(item, runtime: runtime),
+                  let slots = StripSlots(children, runtime: runtime), let kinds = slots.positions else { return false }
+            return kinds.contains(.output) || slots.externalMIDI
         }
         if matches.count == 1 { return matches[0] }
         if matches.count > 1 {

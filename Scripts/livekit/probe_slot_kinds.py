@@ -47,8 +47,24 @@ def truth(row):
     return next((kind for labels, kind in HELP if any(t in text for t in labels)), OTHER)
 
 
+INDICATORS = words("mixerLibraryIndicator")
+METERS = words("mixerGainReductionMeterControl")
+
+
 def positional(rows):
     """Ignore Help completely. A rejected strip yields no candidate at any position."""
+    offsets = [i for i, row in enumerate(rows) if not (
+        row.get("Role") == "AXButton" and norm(row.get("Description")).split(",", 1)[0].strip() in INDICATORS)]
+    ordered = ordered_slots([rows[i] for i in offsets])
+    if ordered is None:
+        return None
+    result = [OTHER] * len(rows)
+    for i, kind in zip(offsets, ordered):
+        result[i] = kind
+    return result
+
+
+def ordered_slots(rows):
     n = len(rows)
     kinds = [OTHER] * n
 
@@ -82,6 +98,11 @@ def positional(rows):
     eq = [j for j in range(n) if at(j, "eq")]
     if len(eq) != 1 or eq[0] <= i or any(anchor(j) for j in range(eq[0]+1, n)):
         return None
+    tail = eq[0] + 1
+    if at(tail) and norm(rows[tail].get("Description")) in METERS:
+        tail += 1
+    if tail != n and not (tail + 1 == n and at(tail)):
+        return None
     routed = not at(i, "audio")
     if len(bounce) != int(not routed) or any(j >= start for j in bounce):
         return None
@@ -108,15 +129,17 @@ def positional(rows):
     while at(i, "audio"):
         kinds[i] = "audioEffect"
         i += 1
+
     while at(i, "bar"):
         if not at(i+1, role="AXGroup"):
             return None
         i += 2
     if routed and at(i, role="AXGroup"):
-        if not at(i+1, "midi"):
+        i += 1
+        if not at(i, "midi"):
             return None
-        kinds[i+1] = "midiEffect"
-        i += 2
+        kinds[i] = "midiEffect"
+        i += 1
     else:
         if not at(i, "mode") or not (endpoint(i+1) if routed else at(i+1, "mastering")):
             return None
@@ -198,6 +221,18 @@ def check(directory):
     for k, anchor in [(7, "bounce"), (8, "dim"), (4, "midi")]:
         require(positional([r for r in baseline[k] if norm(r.get("Description")) not in ANCHORS[anchor]]) is None,
                 f"missing {anchor}")
+    # recinsp.log (bin24), 17.28, 21.61 and 23.43 seconds.
+    snapshots = capture(ROOT / "Tests/Fixtures/AX/logic-13-inspector-it-IT.json")
+    require(len(snapshots) == 3, "missing Inspector order")
+    for snapshot in snapshots:
+        expected = {"Uscita stereo": OUTPUT, "pulsante invia": "send", "plugin audio": "audioEffect",
+                    "Plugin MIDI": "midiEffect"}
+        require(positional(snapshot) == [expected.get(r["Description"], OTHER) for r in snapshot], "Inspector order")
+        for j, row in enumerate(snapshot):
+            if row["Description"].startswith("indicatore libreria,"):
+                changed = snapshot.copy()
+                changed[j] = dict(row, Description="indicatore libreria extra, Piano")
+                require(positional(changed) is None, f"unknown button at {j}")
     return int(compare("occupied (synthetic)", occupied) != (0, 0))
 
 

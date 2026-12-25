@@ -917,7 +917,7 @@ extension Issue965HeldSelectionAssociationTests {
                         }
                         for node in [mainEcho, mainLeaf] { b.setAttribute(node, "AXMenuItemMarkChar", "✓") }
                         b.setAttribute(mainPhysical, "AXMenuItemMarkChar", "")
-                        b.setChildren(mainRoot, [mainEcho, mainParent]); b.setChildren(mainParent, [mainMenu])
+                        b.setChildren(mainRoot, [mainEcho, b.routingMenuLeaf(1_971_559, "No Output"), mainParent]); b.setChildren(mainParent, [mainMenu])
                         b.setChildren(mainMenu, combinedOutputSend == nil ? [mainLeaf] : [mainLeaf, mainPhysical])
                         b.setActionNames(mainRoot, [kAXCancelAction as String])
                     }

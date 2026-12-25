@@ -192,16 +192,18 @@ extension AccessibilityChannel {
                     state.typeLabelObservation = .init(label: observed.label)
                     state.typeLabelBinding = .init(owner: owner, control: observed.control, label: observed.label)
                 }
-                if readingPlugins { readPluginChain(of: strip, into: &state, runtime: runtime) }
-                // #291: `output` has been on this model since it was written and nothing ever set it, so
-                // `logic://mixer` published a field that was always null. It is read now; `nil` still
-                // means "not identified", never "routed nowhere".
-                if readingRouting {
-                    readOutputDestination(of: strip, into: &state, runtime: runtime)
-                    readInputSource(of: strip, into: &state, runtime: runtime)
-                    // #291: occupancy per send slot, from the send-level knob beside an assigned send's
-                    // group. `nil` stays nil — an absent key is "nobody could look", never "no sends".
-                    state.sendSlots = AXLogicProElements.sendSlotObservations(in: strip, runtime: runtime.ax)
+                AXLogicProElements.StripSlots.$readingScalarHelp.withValue(readingScalarHelp) {
+                    if readingPlugins { readPluginChain(of: strip, into: &state, runtime: runtime) }
+                    // #291: `output` has been on this model since it was written and nothing ever set it, so
+                    // `logic://mixer` published a field that was always null. It is read now; `nil` still
+                    // means "not identified", never "routed nowhere".
+                    if readingRouting {
+                        readOutputDestination(of: strip, into: &state, runtime: runtime)
+                        readInputSource(of: strip, into: &state, runtime: runtime)
+                        // #291: occupancy per send slot, from the send-level knob beside an assigned send's
+                        // group. `nil` stays nil — an absent key is "nobody could look", never "no sends".
+                        state.sendSlots = AXLogicProElements.sendSlotObservations(in: strip, runtime: runtime.ax)
+                    }
                 }
                 return state
             }

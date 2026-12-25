@@ -35,57 +35,90 @@ extension AXLogicProElements {
             static let assign = AXLocalePolicy.mixerAssignKnob
         }
 
+        // A population may ask for specific slot evidence (including a Send knob)
+        // without permission to probe arbitrary sliders for Quick Help.
+        @TaskLocal static var readingScalarHelp = true
+
+        enum HelpSample: Equatable {
+            case notAsked
+            case read(String?)
+        }
+
         let externalMIDI: Bool
         let children: [AXUIElement]
-        let helps: [String?]
+        let helps: [HelpSample]
         let positions: [StripSlot]?
 
         init?(_ children: [AXUIElement], runtime: AXHelpers.Runtime, requireAllHelp: Bool = false) {
             self.children = children
-            var texts: [String?] = []
+            var texts: [HelpSample] = []
             for child in children {
+                if !Self.readingScalarHelp {
+                    // Routing already checks roles before asking kind(). Skip its
+                    // speculative scan. The insert census still needs every possible
+                    // MIDI effect slot, which cannot be a slider.
+                    if !requireAllHelp { break }
+                    guard case .success(let role?) = slotDecidingString(child, kAXRoleAttribute, runtime: runtime)
+                    else { return nil }
+                    if role == kAXSliderRole as String {
+                        texts.append(.notAsked)
+                        continue
+                    }
+                }
                 // A failed read must never authorize inference from missing Help.
                 guard case .success(let text) = slotDecidingString(child, kAXHelpAttribute, runtime: runtime)
                 else { return nil }
-                texts.append(text)
+                texts.append(.read(text))
                 // A single positive excludes positional inference. Leave later
                 // reads to their callers (e.g. an unreadable successor slider
                 // invalidates just its send, not every ordinal).
                 if text != nil && !requireAllHelp { break }
             }
             helps = texts
-            guard !children.isEmpty, texts.allSatisfy({ $0 == nil }) else {
+            guard !children.isEmpty, texts.count == children.count,
+                  texts.allSatisfy({ $0 == .read(nil) }) else {
                 externalMIDI = false
                 positions = nil
                 return
             }
             var rows: [(role: String, label: String)] = []
-            for child in children {
+            // LB-184: the Inspector moves Library indicators during rebuilds.
+            // Keep the original offsets for group checks and the returned slot map.
+            var offsets: [Int] = []
+            for (offset, child) in children.enumerated() {
                 guard case .success(let role) = slotDecidingString(child, kAXRoleAttribute, runtime: runtime),
                       case .success(let label) = slotDecidingString(child, kAXDescriptionAttribute, runtime: runtime)
                 else { return nil }
+                if role == kAXButtonRole as String, let label,
+                   AXLocalePolicy.mixerLibraryIndicator.matches(String(label.prefix { $0 != "," })) { continue }
+                offsets.append(offset)
                 rows.append((role ?? "", label ?? ""))
             }
             // Controls outside a Mixer strip (including nested legacy layouts) have
             // no positional authority. Never promote an isolated description.
             guard rows.contains(where: { row in
-                row.role == kAXPopUpButtonRole as String || Self.buttons.contains { $0.matches(row.label) }
-                    || Anchor.knob.matches(row.label)
+                row.role == kAXPopUpButtonRole as String
+                    || (row.role == kAXButtonRole as String && Self.buttons.contains { $0.matches(row.label) })
+                    || (row.role == kAXSliderRole as String && Anchor.knob.matches(row.label))
             }) else {
                 externalMIDI = false
                 positions = nil
                 return
             }
             guard let kinds = Self.byPosition(rows, sendGroup: {
-                assignedSendGroupShape(children[$0], runtime: runtime) == true
+                assignedSendGroupShape(children[offsets[$0]], runtime: runtime) == true
             }) else { return nil }
             externalMIDI = rows.last?.role == kAXSliderRole as String && Anchor.assign.matches(rows.last?.label)
-            positions = kinds
+            var mapped = Array(repeating: StripSlot.other, count: children.count)
+            for (offset, kind) in zip(offsets, kinds) { mapped[offset] = kind }
+            positions = mapped
         }
 
         func kind(_ element: AXUIElement, runtime: AXHelpers.Runtime) -> StripSlot? {
             if let index = children.firstIndex(where: { CFEqual($0, element) }), helps.indices.contains(index) {
-                return positions?[index] ?? StripSlot.fromHelp(helps[index] ?? "")
+                if case .read(let text) = helps[index] {
+                    return positions?[index] ?? StripSlot.fromHelp(text ?? "")
+                }
             }
             if positions != nil { return .other }
             guard case .success(let help) = slotDecidingString(element, kAXHelpAttribute, runtime: runtime)
@@ -136,6 +169,10 @@ extension AXLogicProElements {
             let eq = rows.indices.filter { isRow($0, button, Anchor.eq) }
             guard eq.count == 1, let end = eq.first, end > i,
                   !((end + 1)..<rows.count).contains(where: hasAnchor) else { return nil }
+            // Beyond EQ only the optional meter and one user-named patch/setting
+            // remain. An extra button here cannot pass for a moved indicator.
+            let tail = end + 1 + (isRow(end + 1, button, P.mixerGainReductionMeterControl) ? 1 : 0)
+            guard tail == rows.count || (tail + 1 == rows.count && isRow(tail, button)) else { return nil }
             let routed = !isRow(i, button, Anchor.audio)
             guard bounce.count == (routed ? 0 : 1), bounce.allSatisfy({ $0 < start }) else { return nil }
             func endpoint(_ index: Int) -> Bool {

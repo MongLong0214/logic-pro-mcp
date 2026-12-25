@@ -1195,7 +1195,7 @@ extension AccessibilityChannel {
     /// Complete raw non-routing root checkmarks, solely to detect collateral
     /// changes during an occupied-send replacement. No label supplies routing authority.
     static func sendMenuNonRoutingChecks(in root: AXUIElement, runtime: AXHelpers.Runtime) -> [String]? {
-        guard let roots = titledMenuItems(of: root, runtime: runtime), menuKind(roots) == .send else { return nil }
+        guard let roots = titledMenuItems(of: root, runtime: runtime) else { return nil }
         var checked: [String] = []
         for item in roots where !item.hasSubmenu {
             guard isNonRoutingSendTitle(item.title) else { continue }
@@ -1208,7 +1208,9 @@ extension AccessibilityChannel {
             default: return nil
             }
         }
-        return checked
+        // Observe marks even on a malformed mode census. Only a complete
+        // Send root can supply evidence to inspection or authorize a write.
+        return menuKind(roots) == .send ? checked : nil
     }
 
     /// Input bus echoes use the incoming arrow. Other input kinds stay unqualified.

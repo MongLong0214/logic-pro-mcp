@@ -29,6 +29,7 @@ struct Issue291PhysicalStripReferenceTests {
         let outputs: [AXUIElement]
         let root: AXUIElement
         let pair: AXUIElement
+        let noOutputLeaf: AXUIElement
         private var currentStrips: [AXUIElement]
         private var openedSlot: AXUIElement?
         var reportedProjectPath: String?
@@ -67,6 +68,7 @@ struct Issue291PhysicalStripReferenceTests {
             pans = (0..<stripCount).map { builder.element(2_910_102 + $0 * 10) }
             outputs = (0..<stripCount).map { builder.element(2_910_103 + $0 * 10) }
             root = b.element(2_910_200); pair = b.element(2_910_201)
+            noOutputLeaf = b.routingMenuLeaf(2_910_209, "No Output")
             currentStrips = strips
             b.setRole(app, kAXApplicationRole as String)
             b.setRole(window, kAXWindowRole as String)
@@ -135,7 +137,7 @@ struct Issue291PhysicalStripReferenceTests {
             b.setAttribute(pair, kAXTitleAttribute as String, "Output 3-4")
             b.setAttribute(pair, kAXEnabledAttribute as String, true)
             b.setChildren(pair, []); b.setChildren(submenu, [pair])
-            b.setChildren(parent, [submenu]); b.setChildren(root, [parent])
+            b.setChildren(parent, [submenu]); b.setChildren(root, [parent, noOutputLeaf])
             b.setActionNames(root, [kAXCancelAction as String])
         }
 
@@ -402,7 +404,8 @@ struct Issue291PhysicalStripReferenceTests {
         f.b.setChildren(noOutput, [])
         let readBranches = try f.logic.ax.childrenResult?(f.root).get()
         let branches = try #require(readBranches)
-        f.b.setChildren(f.root, [noOutput] + branches)
+        // Replace the unmarked neutral leaf with the checked one.
+        f.b.setChildren(f.root, [noOutput] + branches.filter { !CFEqual($0, f.noOutputLeaf) })
         f.b.setAttribute(f.outputs[0], kAXDescriptionAttribute as String, "No Output")
         f.b.setAttribute(f.pair, kAXTitleAttribute as String, "Stereo Output")
         f.outputLeafLabel = "Stereo Output"

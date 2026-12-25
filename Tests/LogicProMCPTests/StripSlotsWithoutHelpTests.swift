@@ -9,9 +9,9 @@ struct StripSlotsWithoutHelpTests {
     private typealias AX = AXLogicProElements
     private typealias Rows = [[String]]
 
-    private func strips(_ locale: String) throws -> [Rows] {
+    private func strips(_ locale: String, surface: String = "strip") throws -> [Rows] {
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Fixtures/AX/logic-13-strip-\(locale).json")
+            .appendingPathComponent("Fixtures/AX/logic-13-\(surface)-\(locale).json")
         return try JSONDecoder().decode([Rows].self, from: Data(contentsOf: file))
     }
 
@@ -130,6 +130,86 @@ struct StripSlotsWithoutHelpTests {
         #expect(read(rows, removingHelp: true) == read(rows))
         rows.remove(at: i + 3)
         #expect(read(rows, removingHelp: true) == nil)
+    }
+
+    // recinsp.log (bin24) at 17.28, 21.61 and 23.43 seconds.
+    @Test func measuredItalianInspectorOrdersPreserveEveryOffset() throws {
+        let snapshots = try strips("it-IT", surface: "inspector")
+        try #require(snapshots.count == 3)
+        let expected: [String: AX.StripSlot] = [
+            "Uscita stereo": .output, "pulsante invia": .send, "plugin audio": .audioEffect,
+            "Plugin MIDI": .midiEffect
+        ]
+        for rows in snapshots {
+            let kinds = try #require(read(rows))
+            #expect(kinds == rows.map { expected[$0[1]] ?? .other })
+            for index in rows.indices where rows[index][1].hasPrefix("indicatore libreria,") {
+                var changed = rows
+                changed[index] = ["AXButton", "indicatore libreria extra, Piano"]
+                #expect(read(changed) == nil)
+                changed[index] = ["AXGroup", rows[index][1]]
+                #expect(read(changed) == nil)
+            }
+        }
+    }
+
+    @Test func inspectorUsesListAncestryWhileLibraryIndicatorsMove() throws {
+        let b = FakeAXRuntimeBuilder()
+        let window = b.element(1), list = b.element(2), group = b.element(3), area = b.element(4)
+        let inspector = b.element(5), mixer = b.element(6)
+        b.setRole(list, kAXListRole as String)
+        b.setRole(group, kAXGroupRole as String)
+        b.setRole(area, kAXLayoutAreaRole as String)
+        b.setChildren(window, [mixer, list])
+        b.setChildren(list, [group])
+        b.setChildren(group, [area])
+        b.setChildren(area, [inspector])
+        let rows = try strips("it-IT")[4]
+        let indicator = ["AXButton", "indicatore libreria, Piano"]
+        func install(_ strip: AXUIElement, base: Int, rows: Rows) {
+            b.setRole(strip, kAXLayoutItemRole as String)
+            b.setChildren(strip, rows.enumerated().map { index, row in
+                let child = b.element(base + index)
+                b.setRole(child, row[0])
+                b.setAttribute(child, kAXDescriptionAttribute, row[1])
+                if row[1] == "nome" { b.setAttribute(child, kAXValueAttribute, "Studio Grand") }
+                b.setChildren(child, [])
+                return child
+            })
+        }
+        install(mixer, base: 100, rows: rows + [indicator])
+        let snapshots = try strips("it-IT", surface: "inspector")
+        for (index, snapshot) in ([rows] + snapshots).enumerated() {
+            install(inspector, base: 200 + 100 * index, rows: snapshot)
+            let runtime = b.makeAXRuntime()
+            let found = try #require(AX.inspectorChannelStrip(named: "Studio Grand", in: window,
+                settleAttempts: 1, runtime: runtime))
+            #expect(CFEqual(found, inspector))
+            #expect(AX.reading(fromSlotKinds: AX.slotKinds(in: found, runtime: runtime)) == .instrumentFamily)
+        }
+    }
+
+    @Test func onlyCompleteAbsenceAllowsPosition() throws {
+        let b = FakeAXRuntimeBuilder()
+        let rows = try strips("it-IT")[0]
+        let children = rows.enumerated().map { index, row in
+            let child = b.element(100 + index)
+            b.setRole(child, row[0])
+            b.setAttribute(child, kAXDescriptionAttribute, row[1])
+            return child
+        }
+        let runtime = b.makeAXRuntime()
+        #expect(AX.StripSlots(children, runtime: runtime)?.positions?.contains(.output) == true)
+        try AX.StripSlots.$readingScalarHelp.withValue(false) {
+            for exhaustive in [false, true] {
+                let slots = try #require(AX.StripSlots(children, runtime: runtime, requireAllHelp: exhaustive))
+                #expect(slots.positions == nil)
+            }
+        }
+        b.setAttribute(children[0], kAXHelpAttribute, "Name field.")
+        let probe = try #require(AX.StripSlots(children, runtime: runtime))
+        #expect(probe.helps.count == 1)
+        #expect(probe.positions == nil)
     }
 
     @Test func onlyUnambiguousRoutingMenusAuthorizeChoices() {

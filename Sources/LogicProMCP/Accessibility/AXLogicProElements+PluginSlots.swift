@@ -226,7 +226,11 @@ extension AXLogicProElements {
         _ classification: StripSlots,
         runtime: AXHelpers.Runtime
     ) -> MIDIEffectSlotReading {
-        let slots = classification.children.filter { classification.kind($0, runtime: runtime) == .midiEffect }
+        let slots = classification.children.indices.compactMap { index -> AXUIElement? in
+            guard case .read = classification.helps[index] else { return nil }
+            let child = classification.children[index]
+            return classification.kind(child, runtime: runtime) == .midiEffect ? child : nil
+        }
         guard !slots.isEmpty else { return .absent }
         guard slots.count == 1, let frame = elementFrame(slots[0], runtime: runtime) else { return .unreadable }
         return .frame(frame)
