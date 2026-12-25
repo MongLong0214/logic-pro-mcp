@@ -25,7 +25,7 @@ An unknown-key probe only reaches the parser. Its best verdict is "parser only".
 """
 from collections import Counter
 from contextlib import contextmanager
-import argparse, hashlib, json, os, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time, wave
+import argparse, hashlib, json, os, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time, traceback, wave
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -945,10 +945,9 @@ RunLoop.main.run()
     def strips(self):
         return [self.strip(e) for e in self.ax.children(self.mixer_area()) if self.get(e, "AXRole") == "AXLayoutItem"]
 
-    def slot_kinds(self, strip):
-        """The slot kind of every child. Italian, Portuguese and Traditional Chinese Logic publishes no help:
+    def slot_kinds(self, children):
+        """The slot kind of every child, from one list: a second reading can differ while the Mixer redraws. Italian, Portuguese and Traditional Chinese Logic publishes no help:
         there by names and places, the rule that English help confirmed slot for slot (probe_slot_kinds.py)."""
-        children = self.ax.children(strip)
         tips = [self.get(k, "AXHelp") or "" for k in children]
         if any(tips):
             keys = {"outputSlotHelpKeyword": "output", "inputSlotHelpKeyword": "input",
@@ -961,7 +960,8 @@ RunLoop.main.run()
 
     def strip(self, element):
         m, out = self.L.matches, dict(name=None, output=None, input=None, inserts=[], sends=[], levels=[], pan=None, sliders=0)
-        for k, kind in zip(self.ax.children(element), self.slot_kinds(element)):
+        children = self.ax.children(element)
+        for k, kind in zip(children, self.slot_kinds(children)):
             role, text = self.get(k, "AXRole"), self.get(k, "AXDescription") or ""
             if role == "AXTextField" and m(text, "mixerStripNameField"):
                 out["name"] = self.get(k, "AXValue")
@@ -1096,7 +1096,8 @@ RunLoop.main.run()
         strip, = [e for e in self.ax.children(area) if self.get(e, "AXRole") == "AXLayoutItem"
                   and self.strip(e)["name"] == self.names["track0"]]
         wanted = "send" if send else "input"
-        buttons = [k for k, kind in zip(self.ax.children(strip), self.slot_kinds(strip))
+        children = self.ax.children(strip)
+        buttons = [k for k, kind in zip(children, self.slot_kinds(children))
                    if self.get(k, "AXRole") == "AXButton" and kind == wanted]
         bus = {"kind": "bus", "number": 5}
         if send:
@@ -2081,6 +2082,7 @@ def run_rows(it, rows, states, results):
                 it.recover()
             wrong, lost, before, after = it.row(row, states)
         except Exception as error:
+            it.note(op=op, exception=traceback.format_exc(limit=-6))
             wrong.append(f"{type(error).__name__}: {error}")
             lost.append("exception")
         finally:
