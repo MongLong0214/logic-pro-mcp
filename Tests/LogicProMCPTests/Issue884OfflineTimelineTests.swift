@@ -230,6 +230,22 @@ struct Issue884OfflineTimelineTests {
         #expect(try Self.points(OfflineProjectEditor.load(restored), id) == before)
     }
 
+    @Test(arguments: ["automation_change", "automation_delete"])
+    func verifiedPointInverse(_ field: String) async throws {
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let lane = Self.fader(67200, 90) + Self.fader(76800, 0)
+        let params: [String: Any] = field == "automation_delete" ? ["tick": 76800] : ["tick": 67200, "value": -6]
+        let (out, dst) = try await run(in: dir, [Self.volume(field, params)], Base.FakeLogic(), lanes: lane)
+        #expect(out.success)
+        let inverse = try #require(out.json["inverse_edits"] as? [[String: Any]])
+        let restored = dir.appendingPathComponent("Restored.logicx")
+        let request = try OfflineProjectEditor.parse(["source": dst.path, "destination": restored.path, "edits": inverse])
+        let undo = await OfflineProjectEditor.run(request, session: Base.FakeLogic().session())
+        #expect(undo.success)
+        #expect(try Self.points(OfflineProjectEditor.load(restored)) == Self.points(Self.project(lane)))
+    }
+
     @Test("two offline track references resolve against the same snapshot and a stale or invalid batch writes nothing")
     func trimRefs() async throws {
         typealias Editor = OfflineProjectEditor

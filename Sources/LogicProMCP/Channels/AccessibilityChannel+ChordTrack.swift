@@ -162,8 +162,8 @@ extension AccessibilityChannel {
         func hasUnit(_ unit: AXLocalePolicy.NumberedLabel, at index: Int) -> Bool {
             unit.matches(help, at: numbers[index].range.lowerBound)
         }
-        // A bar-only start may be followed by the group's end bar. Any other
-        // unrecognised second field leaves the start unproved, even on beat 1.
+        // A number without its position unit cannot identify an occupied beat.
+        guard hasUnit(AXLocalePolicy.chordBar, at: 0) else { return nil }
         if numbers.count == 1 || hasUnit(AXLocalePolicy.chordBar, at: 1) {
             return ChordStart(bar: bar, beat: 1)
         }
@@ -171,7 +171,8 @@ extension AccessibilityChannel {
         var remainder: [String] = []
         for (index, unit) in [(2, AXLocalePolicy.chordDivision), (3, AXLocalePolicy.chordTick)] {
             guard index < numbers.count, !hasUnit(AXLocalePolicy.chordBar, at: index) else { break }
-            if hasUnit(unit, at: index) { remainder.append(String(numbers[index].output)) }
+            guard hasUnit(unit, at: index) else { return nil }
+            remainder.append(String(numbers[index].output))
         }
         return ChordStart(bar: bar, beat: beat, remainder: remainder.joined(separator: "."))
     }
@@ -603,31 +604,60 @@ extension AccessibilityChannel {
             return pop
         }
 
+        // Preserve the last failed reading before cleanup dismisses the popover.
+        var observation: [String: Any] = [:]
         func uniqueEditor() -> AXUIElement? {
-            guard let target = editorTarget, let pop = ownEditor(),
-                  let box = frame(pop, runtime: runtime), let lane = expectedLane,
+            observation = ["stage": "popover"]
+            guard let target = editorTarget, let pop = ownEditor() else {
+                observation["ambiguous"] = ambiguousOpening
+                observation["seen"] = openedPopover != nil
+                observation["same_window"] = sameWindow()
+                return nil
+            }
+            observation["stage"] = "geometry"
+            guard let box = frame(pop, runtime: runtime), let lane = expectedLane,
                   let origin = AXHelpers.getPosition(lane, runtime: runtime.ax),
                   let size = AXHelpers.getSize(lane, runtime: runtime.ax),
                   let groups = heldGroups() else { return nil }
             // Logic's fitted lane can be wider than a screen by many orders
             // of magnitude. The arrow, not the body, points into that lane.
             let area = CGRect(origin: origin, size: size)
+            observation["popover"] = String(describing: box)
+            observation["lane"] = String(describing: area)
+            observation["stage"] = "lane_anchor"
             guard box.midX >= area.minX, box.midX < area.maxX, abs(box.minY - area.maxY) <= 2 else { return nil }
             let hits = groups.filter(startsThere)
-            guard hits.count == 1, let hit = hits.first, CFEqual(hit.element, target),
-                  let rect = hit.place ?? frame(target, runtime: runtime),
-                  box.midX >= rect.minX, box.midX < rect.maxX, abs(rect.maxY - box.minY) <= 2 else { return nil }
+            observation["stage"] = "member"
+            observation["matches"] = hits.count
+            guard hits.count == 1, let hit = hits.first else { return nil }
+            observation["same_element"] = CFEqual(hit.element, target)
+            observation["expected"] = hit.name
+            guard CFEqual(hit.element, target), let rect = hit.place ?? frame(target, runtime: runtime) else { return nil }
+            observation["member"] = String(describing: rect)
+            observation["stage"] = "member_anchor"
+            guard box.midX >= rect.minX, box.midX < rect.maxX, abs(rect.maxY - box.minY) <= 2 else { return nil }
             if editor != nil { return pop } // The field will change as we edit.
             let controls = AXHelpers.findAllDescendants(of: pop, maxDepth: 10, runtime: runtime.ax)
             let fields = controls.filter { AXHelpers.getRole($0, runtime: runtime.ax) == kAXTextFieldRole as String }
             let types = controls.filter {
                 AXLocalePolicy.chordEditorChordTypes.matches(AXHelpers.getDescription($0, runtime: runtime.ax))
             }
+            observation["stage"] = "controls"
+            observation["types"] = types.count
+            observation["fields"] = fields.count
             guard types.count == 1, fields.count == 1, let name = hit.name,
                   let value: String = AXHelpers.getAttribute(fields[0], kAXValueAttribute, runtime: runtime.ax) else { return nil }
-            // A fresh major chord reads "C". A reopened one can read "c major".
+            // Logic also presents major chords as C or D/F♯ in the editor.
             let field = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            let expanded = chordNoteIndex(field).map { chordReadbackNote($0) + " major" }
+            observation["stage"] = "field"
+            observation["field"] = field
+            let notes = field.components(separatedBy: "/")
+            let expanded: String?
+            if notes.count == 2, let root = chordNoteIndex(notes[0]), let bass = chordNoteIndex(notes[1]) {
+                expanded = chordReadbackNote(root) + " major/" + chordReadbackNote(bass)
+            } else {
+                expanded = chordNoteIndex(field).map { chordReadbackNote($0) + " major" }
+            }
             guard expanded == name || field.lowercased() == name.lowercased() else { return nil }
             return pop
         }
@@ -954,6 +984,7 @@ extension AccessibilityChannel {
         }
         guard editor != nil else {
             extras["editor_readback"] = "unique_anchor_unverified"
+            extras["editor_observation"] = observation
             return await refuse(.elementNotFound, "The chord editor could not be matched to the requested chord.")
         }
         extras["write_attempted"] = true

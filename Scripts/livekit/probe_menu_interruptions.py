@@ -26,7 +26,6 @@ from recipe_runner import FIXTURE, LEDGER, added, fill, label_matches, read_tabl
 
 TABLE = read_table()
 LABELS = json.loads(LEDGER.read_text())["labels"]
-CHORD = LABELS["chordTrackChordGroupFormat"]
 OPS = """edit.create_region edit.quantize edit.write_chord navigate.delete_marker
 navigate.toggle_view mixer.set_output_verified mixer.set_input_bus_verified
 mixer.set_send_output_verified mixer.set_send_mode_verified mixer.ensure_aux_bus_verified
@@ -101,18 +100,6 @@ def probe_ready(stderr):
     return re.search(rb"(?m)^menu-probe [0-9]+ ready\r?$", stderr) is not None
 
 
-def chord_position(help_text):
-    # English Logic puts the start before the end. Ignore digits in the name.
-    bar = re.search(r"([0-9]+)\s+bars?\b", help_text or "", re.I)
-    if not bar:
-        raise ValueError(f"unreadable chord position {help_text!r}")
-    tail = help_text[bar.end():]
-    next_unit = re.search(r"([0-9]+)\s+(\w+)", tail)
-    if next_unit and next_unit[2].lower() not in ("bar", "bars", "beat", "beats"):
-        raise ValueError("ambiguous chord start")
-    return int(bar[1]), int(next_unit[1]) if next_unit and next_unit[2].lower().startswith("beat") else 1
-
-
 def agrees(op, old, new, body, deadline=False):
     """Compare observed fields, never the requested target or success flag."""
     if not deadline and body.get("cancel_received") != "after_change":
@@ -124,17 +111,18 @@ def agrees(op, old, new, body, deadline=False):
     if op == "edit.quantize":
         return body["after"] == new["grid"] and body["before"] == old["grid"]
     if op == "edit.write_chord":
-        (chord, bar, beat), = added(old, new)
+        (bar, beat, chord), = added(old, new)
         name, = body["observed_at_bar"]
-        steps = body["steps_confirmed"]
+        steps = body.get("steps_confirmed")
         params = ROWS[op]["params"]
+        expected = ROWS[op]["expect"]["equals"][-1]
         return (not added(new, old) and bar == body["created_at_bar"] == params["bar"]
-                and beat == body["created_at_beat"] == params.get("beat", 1)
-                and bool(name) and any(chord == fmt.replace("%@", name)
-                                       for fmt in [CHORD["canonical"], *CHORD["variants"]])
+                and beat == body.get("created_at_beat") == params.get("beat", 1)
+                and chord == name and isinstance(name, str) and bool(name.strip())
                 and steps in ([], ["root"], ["root", "quality"], ["root", "quality", "bass"])
-                and (not steps or name.split()[0] == params["root"])
-                and (len(steps) < 2 or name == params["root"] + " " + params["quality"])
+                and (not steps or name.split()[0].casefold() == params["root"].casefold())
+                and (len(steps) < 2 or name.split("/")[0] == expected[2].split("/")[0])
+                and (len(steps) < 3 or [bar, beat, name] == expected)
                 and (body.get("state") != "A" or len(steps) == 3))
     if op == "navigate.delete_marker":
         return (added(new, old) == [body["target_name"]] and not added(old, new)
@@ -154,15 +142,17 @@ def agrees(op, old, new, body, deadline=False):
     if op == "mixer.set_send_output_verified":
         return len(new) == 1 and body["after"] == new[0][0]
     if op in ("mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified"):
-        names, sends = new
+        names, sends, receiver = new
         if op == "mixer.ensure_aux_bus_verified":
             aux = body["created_aux"]
             return (added(old[0], names) == [aux["name"]] and not added(names, old[0])
                     and len(sends) == 1 and sends[0][0] == {"kind": "bus", "number": aux["bus"]}
                     and body["checked_bus"] == aux["bus"]
+                    and (aux["name"] != AUX_NAME or receiver == sends[0][0])
                     and (aux["name"] == AUX_NAME or "name" in body.get("not_done", [])))
         return (body["connection_removed"] is True and len(old[1]) == 1 and not sends and AUX_NAME in old[0]
                 and body["aux_removed"] is (AUX_NAME not in names)
+                and receiver == (None if body["aux_removed"] else old[2])
                 and names == [n for n in old[0] if not body["aux_removed"] or n != AUX_NAME])
     if op in ("mixer.insert_plugin", "mixer.remove_plugin"):
         return (sorted(n for n in body["slots_before"] if n) == sorted(n for n, _ in old)
@@ -398,23 +388,6 @@ class LiveMenu(Probe):
             raise RuntimeError("playhead unreadable")
         return values
 
-    def read_chords(self):
-        path = ["trackMenuBar", "chordTrackGlobalTracksMenuItem", "chordTrackMenuItem"]
-        hidden = self.chord_track() is None
-        if hidden:
-            self.press_menu(path)
-            time.sleep(1)
-        try:
-            lane = self.chord_track()
-            if lane is None:
-                raise RuntimeError("chord lane unreadable")
-            return [(self.get(e, "AXDescription"), *chord_position(self.get(e, "AXHelp")))
-                    for e, _ in self.ax.walk(lane, 1)
-                    if self.get(e, "AXRole") == "AXLayoutItem"]
-        finally:
-            if hidden and self.chord_track() is not None:
-                self.press_menu(path)
-
     def documents(self):
         count = int(logic("count documents"))
         if count != self.read_document_count():
@@ -598,7 +571,7 @@ SAMPLES = {
     "edit.create_region": ([], ["untitled"], dict(name="untitled", name_applied=False,
                                                   observed_track=2, observed_start_bar=7)),
     "edit.quantize": (dict(grid="off"), dict(grid="quarter"), dict(before="off", after="quarter")),
-    "edit.write_chord": ([], [(CHORD["canonical"].replace("%@", "C major"), 3, 1)], dict(created_at_bar=3, created_at_beat=1, steps_confirmed=["root"], observed_at_bar=["C major"])),
+    "edit.write_chord": ([[3, 1, "c major"]], [[3, 1, "c major"], [3, 3, "d major/f sharp"]], dict(created_at_bar=3, created_at_beat=3, steps_confirmed=["root", "quality", "bass"], observed_at_bar=["d major/f sharp"])),
     "navigate.delete_marker": (["old", "new"], ["old"], dict(marker_count_before=2, marker_count_after=1, target_name="new")),
     "navigate.toggle_view": (False, True, dict(visible=True)),
     "mixer.set_output_verified": (STEREO, BUS, dict(after=BUS)),
@@ -606,9 +579,9 @@ SAMPLES = {
     "mixer.set_send_output_verified": ([], [[STEREO, False]], dict(after=STEREO)),
     "mixer.set_send_mode_verified": (dict(mode="post_pan", other=[]), dict(mode="pre_fader", other=[]),
                                      dict(after="pre_fader")),
-    "mixer.ensure_aux_bus_verified": ([[], []], [["Aux"], [[BUS, False]]],
+    "mixer.ensure_aux_bus_verified": ([[], [], None], [["Aux"], [[BUS, False]], None],
                                       dict(created_aux=dict(name="Aux", bus=5), checked_bus=5, not_done=["name"])),
-    "mixer.remove_aux_bus_verified": ([["Recipe return"], [[BUS, False]]], [["Recipe return"], []],
+    "mixer.remove_aux_bus_verified": ([["Recipe return"], [[BUS, False]], BUS], [["Recipe return"], [], BUS],
                                       dict(connection_removed=True, aux_removed=False)),
     "mixer.insert_plugin": ([], [["Compressor", False]], dict(slots_before=[None], slots_after=["Compressor", None])),
     "mixer.remove_plugin": ([["Compressor", False]], [], dict(slots_before=["Compressor"], slots_after=[None])),
@@ -790,9 +763,8 @@ def check_edges():
     late_chord = fake_attempt("edit.write_chord", "after")
     del late_chord["reply"]["steps_confirmed"]
     assert judge("edit.write_chord", "after", late_chord) == "failed"
-    assert chord_position("3 bars 1 beat") == (3, 1)
     old, new, body = SAMPLES["edit.write_chord"]
-    for rows, receipt in [([(new[0][0], 4, 1)], body), (new, dict(body, steps_confirmed=None))]:
+    for rows, receipt in [(old + [[4, 3, new[1][2]]], body), (new, dict(body, steps_confirmed=None))]:
         assert not agrees("edit.write_chord", old, rows, dict(receipt, cancel_received="after_change"))
     clean = fake_attempt(op, "before", True)
     assert judge(op, "before", dict(clean, popup_ids=[])) == "not placed"

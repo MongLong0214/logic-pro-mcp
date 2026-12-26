@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Compare the same 20 seconds of MIDI pulses with and without two saved volume points."""
+import array
+import math
+import re
+import struct
+import wave
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from probe_1723 import DATA, edit, failure, mixer_strips, only, opened, run, saved, snapshot
+from recipe_runner import census_menus, label_matches
+
+# QualFixtureR11's MIDI region belongs to Inst 2 (ivnE 232). One beat is 960 ticks.
+TRACK = 232
+START, END = 38400 + 15 * 1920, 38400 + 20 * 1920
+VOLUME = (0x50, 7)
+
+
+def pulse_file(path, bars):
+    # An identical percussion test impulse every quarter second at 120 bpm.
+    events = b"\x00\x90\x24\x64\x83\x60\x80\x24\x00" * (8 * bars) + b"\x00\xff\x2f\x00"
+    path.write_bytes(b"MThd" + struct.pack(">IHHH", 6, 0, 1, 960) + b"MTrk" + struct.pack(">I", len(events)) + events)
+
+
+def check_source(path):
+    data = (path / DATA).read_bytes()
+    tempos, notes, pos = [], [], 24
+    while pos + 36 <= len(data):
+        end = pos + 36 + struct.unpack_from("<I", data, pos + 28)[0]
+        if data[pos:pos + 4] == b"qSvE":
+            payload = data[pos + 36:end]
+            if payload.startswith(b"\x60\0\0\0"):
+                tempos.extend(struct.unpack_from("<I", payload, i + 16)[0] for i in range(0, len(payload)-31, 16)
+                              if payload[i] == 0x60 and payload[i + 7] < 128)
+            ticks = [struct.unpack_from("<I", payload, i + 4)[0] for i in range(0, len(payload)-15, 16)
+                     if payload[i] == 0x90 and payload[i + 7] < 128 and payload[i + 12] == 36]
+            if ticks:
+                notes.append(ticks)
+        pos = end
+    if tempos != [1200000] or sorted(notes, key=len) != [list(range(38400, 38400 + n*480, 480)) for n in (8, 72)]:
+        raise ValueError(f"unexpected MIDI / tempo {list(map(len, notes))} {tempos}")
+
+
+def read_pair(it, path):
+    reply, refused = it.call("project.offline_read", {"path": str(path)})
+    if refused:
+        raise ValueError("offline_read refused")
+    row, = [r for r in reply["project"]["automation"] if r["source"] == "track" and r["track_object"] == TRACK]
+    lane, = [v for v in row["lanes"] if v["parameter"] == "volume"]
+    points = [(p["tick"], p.get("tick_fraction", 0), p["raw"], p["value"]) for p in lane["points"]]
+    if (row["channel"] != "Inst 2" or not row["target_ref"] or lane["unit"] != "dB"
+            or lane["point_count"] != 2 or points != [(START, 0, 90, 0), (END, 0, 0, "-inf")]):
+        raise ValueError(row)
+
+
+def envelope(reference, faded):
+    """Compare 25 ms windows of sustained output. Reject silence, steps and early attenuation."""
+    if len(reference) != 800 or len(faded) != 800 or min(reference) < 32:
+        return False
+    ratios = [b/a for a, b in zip(reference, faded)]
+    tail = ratios[600:]
+    return (all(.94 <= x <= 1.06 for x in ratios[:600]) and .85 <= tail[0] <= 1.06
+            and 0 <= tail[-1] < .06 and all(0 < a-b < .02 for a, b in zip(tail, tail[1:])))
+
+
+def strip_mode(labels, groups):
+    matches = [desc for desc, children in groups
+               if any(label_matches(c or "", labels["automationModeContext"]) for c in children)]
+    if len(matches) != 1:
+        return None
+    words = re.split("[,，、]", matches[0] or "")
+    modes = [mode for mode in ("read", "touch", "latch", "write", "off", "trim")
+             if any(label_matches(w.strip(), labels["automationMode" + mode.title()]) for w in words)]
+    return modes[0] if len(modes) == 1 else None
+
+
+def automation_modes(it, window):
+    # Read only mode groups, using the in-memory labels. Slot classification
+    # and hundreds of ledger loads can outlive the entire open/save/close.
+    rows = []
+    for strip in mixer_strips(it, window):
+        name = it.get(strip, "AXDescription")
+        groups = [[it.get(g, "AXDescription"), [it.get(c, "AXDescription") for c in it.ax.children(g)]]
+                  for g in it.ax.children(strip) if it.get(g, "AXRole") == "AXGroup"]
+        rows.append((name, strip_mode(it.labels, groups), groups))
+    it.note(automation_strips=rows)
+    # R11 has four tracks, Stereo Out and Master.
+    return tuple(mode for _, mode, _ in rows) if len(rows) == 6 else ()
+
+
+def select_cycle(it):
+    # R11's project bounce ends at bar 2. Select both imported regions
+    # (bars 1–2 and 2–11) and use Logic's selection-based locators.
+    it.window()
+    it.call("edit.select_all", {})
+    count = it.settle("regions_selected", lambda n: n == 2)
+    rows = [[it.get(r, k) for k in ("AXDescription", "AXHelp", "AXSelected")] for r in it.regions()]
+    it.note(bounce_regions=rows)
+    if count != 2 or len(rows) != 2 or any(row[2] != 1 for row in rows):
+        raise RuntimeError(f"expected both MIDI regions selected: {rows}")
+
+    # Use the localized census titles, never a live positional click.
+    navigate = census_menus(it.locale()).kids[4]
+    command = navigate.kids[3].title  # Set Locators by Selection and Enable Cycle
+    def named(items, title):
+        titles = [it.get(e, "AXTitle") for e in items]
+        return only([e for e, t in zip(items, titles) if t == title], title, titles)
+
+    menu = named(it.ax.children(it.get(it.app(), "AXMenuBar")), navigate.title)
+    item = named([e for m in it.ax.children(menu) for e in it.ax.children(m)], command)
+    it.window()
+    if it.get(item, "AXEnabled") != 1 or it.ax.perform(item, "AXPress") != 0:
+        raise RuntimeError(f"cannot set locators with {command}")
+    time.sleep(.5)
+    boxes = it.L.control_bar_boxes(it.ax, it.window()) or []
+    it.note(locator_command=command, transport=[[desc, val] for desc, val, _ in boxes])
+    if [val for desc, val, _ in boxes if label_matches(desc, it.labels["transportCycleControl"])] != [1]:
+        raise RuntimeError(f"cycle not confirmed {[(d, v) for d, v, _ in boxes]}")
+
+
+def render(it, path, name):
+    directory = it.copy.parent
+    with opened(it, path):
+        def stopped():
+            if any(it.get(it.pane(k), "AXValue") != 0 for k in ("play", "record")) or it.overlays():
+                raise RuntimeError("transport active or modal UI")
+            with it.mixer_for_read():
+                modes = automation_modes(it, it.window())
+                it.note(modes=modes)
+                if "read" not in modes or any(m not in ("read", "off") for m in modes):
+                    raise RuntimeError(f"uncertain automation modes {modes}")
+        stopped()
+        select_cycle(it)
+        stopped()
+        reply, refused = it.call("project.bounce", dict(path=str(path), output_dir=str(directory), filename=name,
+                                 file_type="wav", bit_depth=16, sample_rate=44100, range="cycle", timeout_seconds=75))
+        if refused:
+            raise RuntimeError(f"bounce refused {reply.get('error')}")
+        stopped()
+        with wave.open(str(directory / (name + ".wav")), "rb") as stream:
+            if stream.getsampwidth() != 2 or stream.getframerate() != 44100 or stream.getnframes() != 882000:
+                raise ValueError(stream.getparams())
+            levels = []
+            for _ in range(800):
+                samples = array.array("h", stream.readframes(1102 + _ % 2))
+                levels.append(math.sqrt(sum(x*x for x in samples) / len(samples)))
+    it.note(bounce=name, rms=levels)
+    return levels
+
+
+def safe_samples(samples):
+    return bool(samples) and all(play == record == 0 and not dialog and "read" in modes
+                                 and all(mode in ("read", "off") for mode in modes)
+                                 for play, record, modes, dialog in samples)
+
+
+def monitored_edit(it, source, name, edits):
+    # Keep AX on the main thread while Live waits for the two Logic saves.
+    samples, failures = [], []
+    app = it.app()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(edit, it, source, name, edits)
+        while not pending.done():
+            windows = it.get(app, "AXWindows")
+            if windows is None:
+                raise RuntimeError("unreadable Logic windows during edit")
+            seen = snapshot(it, windows)
+            dialog = any(modal or role in ("AXDialog", "AXSystemDialog") or it.get(w, "AXSheets")
+                         for w, (_, role, _, modal) in zip(windows, seen))
+            if dialog:
+                samples.append((None, None, (), True))
+                failures.append((seen, "dialog"))
+                it.note(edit=name, dialog=seen)
+            if any(row[2] for row in seen):
+                started = time.monotonic()
+                transport = {}
+                try:
+                    window = it.window()
+                    for e, _ in it.ax.walk(window, 4):
+                        key = it.get(e, "AXIdentifier")
+                        if key in ("controlBar/playButton", "controlBar/recordButton"):
+                            transport[key] = it.get(e, "AXValue")
+                            if len(transport) == 2:
+                                break
+                    play, record = transport.get("controlBar/playButton"), transport.get("controlBar/recordButton")
+                    modes = automation_modes(it, window)
+                    sample = (play, record, modes, dialog)
+                    samples.append(sample)
+                    after = snapshot(it, it.get(app, "AXWindows") or [])
+                    it.note(edit=name, sample=sample, windows=seen, after=after,
+                            when=started, elapsed=time.monotonic()-started)
+                    if not safe_samples([sample]):
+                        failures.append((seen, sample, after))
+                except (RuntimeError, StopIteration) as error:
+                    count = it.osa("get count of documents")
+                    it.note(edit=name, windows=seen, unavailable=failure(error), remaining=count)
+                    if count != "0" or transport and any(v != 0 for v in transport.values()):
+                        samples.append((None, None, (), False))
+                        failures.append((seen, failure(error)))
+            time.sleep(.025)
+        result = pending.result()
+    if not safe_samples(samples):
+        raise RuntimeError(f"{name} unsafe or unreadable mutation samples {failures[:2] or 'no samples'}")
+    return result
+
+
+def measure(it, passed):
+    version = it.read_logic_version()
+    it.note(version=version, locale=it.locale())
+    if not version.startswith("13."):
+        raise RuntimeError(f"Logic {version} is outside the measured Logic 13 offline editor path")
+    before = saved(it.copy)
+    if before[TRACK]:
+        raise ValueError("expected empty instrument automation")
+    first, rest = it.copy.parent / "first.mid", it.copy.parent / "rest.mid"
+    pulse_file(first, 1)
+    pulse_file(rest, 9)
+    # A sustained test tone on the MIDI channel lets us inspect the time between attacks.
+    source, _ = monitored_edit(it, it.copy, "Pulses", [
+                       dict(field="plugin_insert", channel="Inst 2", slot=2, value="Test Oscillator"),
+                       dict(field="import_midi", region="#1", value=str(first)),
+                       dict(field="import_midi", region="#1", value=str(rest), tick=42240)])
+    check_source(source)
+    if saved(source) != before:
+        raise ValueError("MIDI setup changed automation")
+    passed.append("20s-midi")
+
+    def change(src, name, field, expected, **params):
+        path, reply = monitored_edit(it, src, name, [dict(field=field, channel="Inst 2", parameter="volume", **params)])
+        observed = saved(path)
+        if observed != {**before, TRACK: {VOLUME: [(t, 0, v << 24) for t, v in expected]}}:
+            raise ValueError(f"{name} {observed}")
+        return path, reply
+
+    points = [dict(tick=START, value=0), dict(tick=END, value="-inf")]
+    expected = [(START, 90), (END, 0)]
+    pair, _ = change(source, "Pair", "automation_set", expected, points=points)
+    passed.append("two-points")
+    read_pair(it, pair)
+    passed.append("readback")
+    modified, change_reply = change(pair, "Change", "automation_change", [(START, 64), (END, 0)], tick=START, value=-6)
+    passed.append("modify")
+    deleted, delete_reply = change(modified, "Delete", "automation_delete", [(START, 64)], tick=END)
+    passed.append("delete")
+    restored = deleted
+    for label, reply, prior in [("UndoDelete", delete_reply, modified), ("UndoChange", change_reply, pair)]:
+        # Snapshot refs expire across Logic saves. Resolve only the same track on the verified undo output.
+        inverse, = reply["inverse_edits"]
+        if not inverse["target_ref"].endswith(f"_{TRACK}"):
+            raise ValueError(inverse)
+        rows = it.call("project.offline_read", {"path": str(restored)})[0]["project"]["automation"]
+        ref, = [r["target_ref"] for r in rows if r["source"] == "track" and r["track_object"] == TRACK]
+        restored, _ = monitored_edit(it, restored, label, [dict(inverse, target_ref=ref)])
+        if saved(restored) != saved(prior):
+            raise ValueError(f"{label} did not restore prior automation")
+    read_pair(it, restored)
+    passed.append("restore")
+    check_source(pair)
+    reference, faded = render(it, source, "Reference"), render(it, pair, "Fade")
+    passed.append("stopped-read-mode")
+    if min(reference) < 32 or max(reference) > 1.2 * min(reference) or any(not .94 <= b/a <= 1.06 for a, b in zip(reference[:600], faded[:600])):
+        raise ValueError("silent control or changed early level")
+    passed.append("first-15s")
+    if not envelope(reference, faded):
+        raise ValueError(f"last five seconds RMS ratios {[round(b/a, 3) for a,b in zip(reference[600:], faded[600:])]}")
+    passed.append("continuous-fade")
+
+
+if __name__ == "__main__":
+    raise SystemExit(run("20s-midi two-points readback modify delete restore stopped-read-mode first-15s continuous-fade".split(), measure))
