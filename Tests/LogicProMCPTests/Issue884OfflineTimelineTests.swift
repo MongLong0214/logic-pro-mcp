@@ -201,6 +201,25 @@ struct Issue884OfflineTimelineTests {
         Self.refuses(edit, d, "ambiguous markers")
     }
 
+    @Test("Gain automation matches Logic 13 Controls and trims each saved point in dB")
+    func issue1723GainScale() throws {
+        var d = try Self.project()
+        try d.insertPlugin(channel: "Audio 1", at: 1, plugin: "Gain")
+        let scale = try d.laneTarget(channel: "Audio 1", parameter: "Gain", slot: 1).scale
+        #expect(scale.unit == "dB")
+        let raw: [Double] = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.78125, 0.8125, 0.875, 0.9375, 1]
+        let tenths = [-960, -809, -658, -507, -356, -205, -53, -16, 22, 98, 173, 240]
+        #expect(raw.map { Int((scale.shown($0) * 10).rounded()) } == tenths)
+        let target: [String: Any] = ["channel": "Audio 1", "parameter": "Gain", "slot": 1]
+        let points: [[String: Any]] = [["bar": 1, "value": -2], ["bar": 2, "value": 0], ["bar": 3, "value": 2.2]]
+        try Self.apply(target.merging(["field": "automation_set", "points": points]) { _, v in v }, to: &d)
+        try Self.apply(target.merging(["field": "automation_trim", "by": -5]) { _, v in v }, to: &d)
+        let saved = try Self.points(d, .parameter(slot: 1, index: 4))
+        #expect(saved.map { Int((scale.shown($0.value) * 10).rounded()) } == [-70, -50, -28])
+        #expect(throws: LogicProjectData.Failure.self) { try scale.raw(-96.1) }
+        #expect(throws: LogicProjectData.Failure.self) { try scale.raw(24.1) }
+    }
+
     @Test("whole plug-in trim preserves fractional positions and its inverse restores exact stored points")
     func wholePluginTrim() async throws {
         let id = LogicProjectData.LaneID.parameter(slot: 2, index: 0)

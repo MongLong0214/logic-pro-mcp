@@ -666,6 +666,17 @@ class ReviewTests(unittest.TestCase):
             self.assertFalse(safe_samples([clear, bad, clear]))
         self.assertFalse(safe_samples([]))
 
+    def test_two_point_cycle_reports_silent_lead_and_held_tail(self):
+        from probe_884 import fade_reading
+        reference = [7000] * 800
+        faded = [0] * 600 + reference[600:]
+        result = fade_reading(reference, faded)
+        self.assertEqual(result["early_ratio"], [0, 0])
+        self.assertEqual(result["tail_ratio"], [1, 1])
+        self.assertEqual(result["first_audible_seconds"], 15)
+        self.assertEqual(result["flat_tail_pairs"], 199)
+        self.assertIsNone(fade_reading([0] * 800, faded)["early_ratio"])
+
     def test_quarter_second_plateaus(self):
         from probe_884 import envelope
         ref = [1000]*800
