@@ -279,6 +279,7 @@ extension ChannelRouter {
         "project.save_as":            [.accessibility],
         "project.close":              [.accessibility],
         "project.get_info":           [.accessibility],
+        "project.set_tempo_event":    [.accessibility],
         "project.get_tempo_map":      [.accessibility],
         // Accessibility only: a key would open the panel without the caller's settings, folder and name.
         "project.bounce":             [.accessibility],

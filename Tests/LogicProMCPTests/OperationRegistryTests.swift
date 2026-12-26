@@ -816,6 +816,7 @@ struct OperationRegistryTests {
         ("project.inspect_session", "inspect_session", .readOnly, .medium, .none),
         ("project.cleanup_apply", "cleanup_apply", .mutating, .medium, .readbackRequired),
         ("project.offline_read", "offline_read", .readOnly, .short, .none),
+        ("project.set_tempo_event", "set_tempo_event", .mutating, .long, .readbackRequired),
         ("project.offline_edit", "offline_edit", .mutating, .long, .readbackRequired),
     ]
 
@@ -827,6 +828,7 @@ struct OperationRegistryTests {
         ("logic_project", "save", .l1),
         ("logic_project", "launch", .l1),
         ("logic_project", "cleanup_apply", .l1),
+        ("logic_project", "set_tempo_event", .l1),
         ("logic_project", "offline_edit", .l1),
         ("logic_project", "apply_session_repair", .l1),
         ("logic_project", "open", .l2),
@@ -894,6 +896,7 @@ struct OperationRegistryTests {
             .map(\.command))
         #expect(expected == Set([
             "new", "open", "save", "save_as", "close", "bounce", "launch", "quit",
+            "set_tempo_event",
             "export_run", "export_resume", "cleanup_apply", "apply_session_repair", "offline_edit",
         ]))
         #expect(OperationRegistry.mutatingCommands(tool: tool) == expected)
@@ -907,7 +910,7 @@ struct OperationRegistryTests {
     func projectDeadlineParity() {
         #expect(Self.projectCommands.filter { $0.deadline == .short }.count == 8)
         #expect(Self.projectCommands.filter { $0.deadline == .medium }.count == 7)
-        #expect(Self.projectCommands.filter { $0.deadline == .long }.count == 6)
+        #expect(Self.projectCommands.filter { $0.deadline == .long }.count == 7)
         #expect(Self.projectCommands.filter { $0.deadline == .saga }.map(\.command) == ["apply_session_repair"])
 
         for entry in Self.projectCommands {

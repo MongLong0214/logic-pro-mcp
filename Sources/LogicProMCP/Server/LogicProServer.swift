@@ -1046,7 +1046,7 @@ actor LogicProServer {
     /// Mutations that make one bounded change and read it back. Their deadline admits effects
     /// rather than abandoning them: recording and saga lifecycles keep their own semantics.
     static let singleStepMutations: Set<OperationID> = [
-        .transportSetTempo, .mixerSetVolume, .mixerSetPan,
+        .transportSetTempo, .projectSetTempoEvent, .mixerSetVolume, .mixerSetPan,
         .tracksMute, .tracksSolo, .tracksArm, .tracksRename,
     ]
 
@@ -1389,7 +1389,8 @@ actor LogicProServer {
         let seek = OperationRegistry.spec(tool: tool, command: command).map {
             [OperationID.transportGotoPosition, .navigateGotoBar, .navigateGotoMarker, .midiMMCLocate].contains($0.id)
         } ?? false
-        let forwardsCallerCancellation = seek || ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
+        let forwardsCallerCancellation = operationID == .projectSetTempoEvent
+            || seek || ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
             || (tool == "logic_midi" && ["send_note", "send_chord"].contains(command))
         if ownedObservationRead && Task.isCancelled {
             return toolStateCResult(.cancelled,

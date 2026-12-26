@@ -251,6 +251,7 @@ enum SemanticOracleTable {
         .mixerSetOutputVerified,
         // #1695: standalone bounce reaches State A only when the written file's header matches.
         .projectBounce,
+        .projectSetTempoEvent,
         // #1906: State A only after two Logic open/save round trips read every edited value back.
         .projectOfflineEdit,
     ]
@@ -635,6 +636,7 @@ enum SemanticOracleTable {
         midiExportTrackMIDI, midiReadTrackNotes,
         mixerBank,
         mixerSetOutputVerified,
+        projectSetTempoEvent,
         projectOfflineEdit,
     ]
 
@@ -1534,6 +1536,32 @@ enum SemanticOracleTable {
         ],
         independentReadbackDeferral: QualificationDeferral(code: .semanticValidatorUnavailable,
             detail: "The file reading is not compared with Logic's own display of the same project.")
+    )
+
+    static let projectSetTempoEvent = SafeMutationOracle.oracle(
+        .projectSetTempoEvent,
+        semantics: [
+            .valueEquals(key: "write_attempted", expected: .bool(true)),
+            .fieldsEqual(keyA: "requested", keyB: "observed"),
+            .numericRange(key: "requested", min: 5, max: 990),
+            .nonEmptyArray(key: "inverse.events"),
+            .arrayElements(key: "inverse.events", constraints: [
+                .typedField(key: "position", type: .string),
+                .numericRange(key: "tempo", min: 5, max: 990),
+                .typedField(key: "smpte", type: .string),
+            ]),
+            .fieldsEqual(keyA: "initial", keyB: "inverse.bpm"),
+            .fieldsDiffer(keyA: "initial", keyB: "observed"),
+            .fieldsEqual(keyA: "position", keyB: "inverse.position"),
+            .crossCheck(responseKey: "position", readbackKey: "position"),
+            .crossCheck(responseKey: "initial", readbackKey: "initial"),
+            .crossCheck(responseKey: "observed", readbackKey: "observed"),
+            .crossCheck(responseKey: "inverse.events", readbackKey: "after"),
+            .crossCheck(responseKey: "inverse.events", readbackKey: "expected"),
+            .crossCheck(responseKey: "inverse.path", readbackKey: "path"),
+            .crossCheck(responseKey: "inverse.generation", readbackKey: "generation"),
+            .valueEquals(key: "inverse.confirmed", expected: .bool(true)),
+        ]
     )
 
     // #1906: the edit's own receipt carries both Logic round trips' readback of the saved file.

@@ -1991,21 +1991,36 @@ extension AccessibilityChannel {
 
     // MARK: - Markers
 
+    // Only the channel that read these live objects may authorize a subsequent edit.
+    struct TempoGeneration {
+        let id = UUID().uuidString
+        let arrange: AXUIElement
+        let list: AXUIElement
+        let expires: ContinuousClock.Instant
+
+        func holds(_ project: AXUIElement, _ window: AXUIElement) -> Bool {
+            .now < expires && CFEqual(arrange, project) && CFEqual(list, window)
+        }
+    }
+
     struct TempoMapObservation: Codable, Sendable {
+        let generation: String
         let projectFilePath: String
         let snapshot: TempoMapAX.Snapshot
     }
 
-    /// Read an already-open, uniquely observed Tempo List. No UI acquisition,
-    /// opening, cached/default tempo, event conversion or map-completion claim.
-    static func defaultGetTempoMap(
+    /// Hold the same Arrange document and Tempo List for the resource or a confirmed edit.
+    /// Neither operation opens a window or acquires a cached/default tempo.
+    static func accessTempoMap(
         runtime: AXLogicProElements.Runtime,
+        retained: inout TempoGeneration?,
+        edit: TempoMapAX.Edit?,
         permittingRead: () -> Bool = { !Task.isCancelled }
     ) -> ChannelResult {
         func refused(_ hint: String, reason: String) -> ChannelResult {
             .error(HonestContract.encodeStateC(error: .readbackUnavailable, hint: hint,
-                extras: ["operation": "project.get_tempo_map", "source": "unavailable",
-                    "readable": false, "complete": false, "coverage": "unavailable",
+                extras: ["operation": edit == nil ? "project.get_tempo_map" : "project.set_tempo_event", "source": "unavailable",
+                    "verified": false, "readable": false, "complete": false, "coverage": "unavailable",
                     "reason": reason, "data": NSNull(), "write_attempted": false]))
         }
         guard permittingRead(), let pid = runtime.logicProPID(),
@@ -2042,8 +2057,26 @@ extension AccessibilityChannel {
             return true
         }
         do {
-            let snapshot = try TempoMapAX.readOpenTempoList(runtime: runtime, permittingWindow: windowIsHeld)
-            return encodeResult(TempoMapObservation(projectFilePath: url.path, snapshot: snapshot))
+            if let edit {
+                guard url.path.utf8.elementsEqual(edit.path.utf8), !Task.isCancelled else {
+                    return refused("The requested project is no longer current.", reason: "project_changed")
+                }
+                guard let lease = retained, lease.id == edit.generation else {
+                    return refused("Read logic://tempo/map again.", reason: "stale_generation")
+                }
+                return try TempoMapAX.apply(edit, runtime: runtime, holding: { chosen in
+                    windowIsHeld(chosen) && lease.holds(arrange, chosen)
+                })
+            }
+            var selected: AXUIElement?
+            let snapshot = try TempoMapAX.readOpenTempoList(runtime: runtime, permittingWindow: { chosen in
+                selected = chosen
+                return windowIsHeld(chosen)
+            })
+            guard let selected else { throw TempoMapAX.ReadRefusal.tempoListWindowUnavailable }
+            let lease = TempoGeneration(arrange: arrange, list: selected, expires: .now.advanced(by: .seconds(60)))
+            retained = lease
+            return encodeResult(TempoMapObservation(generation: lease.id, projectFilePath: url.path, snapshot: snapshot))
         } catch {
             return refused(String(describing: error), reason: "tempo_list_read_unavailable")
         }

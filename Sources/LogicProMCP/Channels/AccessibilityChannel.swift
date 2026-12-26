@@ -8,6 +8,7 @@ import Foundation
 actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     let id: ChannelID = .accessibility
     private let runtime: Runtime
+    private var tempoGeneration: TempoGeneration?
     nonisolated var guardsControlWrites: Bool { runtime.observesWriteEffects }
     /// Accessibility reads block their thread until Logic answers. On a queue of its own this actor never holds a
     /// Swift concurrency thread that the protocol handlers need (#1906).
@@ -2832,8 +2833,17 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             return await runtime.deleteMarker(["index": String(index)])
 
         // MARK: - Project
+        case "project.set_tempo_event":
+            guard let json = params["edit"],
+                  let edit = try? JSONDecoder().decode(TempoMapAX.Edit.self, from: Data(json.utf8)),
+                  edit.index != nil else {
+                return .error(HonestContract.encodeStateC(error: .invalidParams, hint: "Invalid Tempo List edit.",
+                    extras: ["verified": false, "write_attempted": false]))
+            }
+            return Self.accessTempoMap(runtime: runtime.logicRuntime, retained: &tempoGeneration, edit: edit,
+                permittingRead: { runtime.isTrusted() && runtime.isLogicProRunning() })
         case "project.get_tempo_map":
-            return Self.defaultGetTempoMap(runtime: runtime.logicRuntime,
+            return Self.accessTempoMap(runtime: runtime.logicRuntime, retained: &tempoGeneration, edit: nil,
                 permittingRead: { !Task.isCancelled && runtime.isTrusted() && runtime.isLogicProRunning() })
         case "project.get_info":
             // v3.1.8 (Issue #7) — AppleScript-primary fallback removed

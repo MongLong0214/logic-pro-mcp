@@ -233,6 +233,7 @@ struct OperationCatalogTests {
         .projectInspectSession: ["allow_ui_navigation", "domains", "scope", "snapshot_id"],
         .projectOrganizePlan: ["order", "overrides", "path", "snapshot_id", "stack_type", "steps"],
         .projectOfflineRead: ["midi_destination", "midi_region", "path"],
+        .projectSetTempoEvent: ["bpm", "confirmed", "events", "generation", "path", "position"],
         .projectOfflineEdit: ["confirmed", "destination", "edits", "mode", "organize_plan", "owned", "repair_plan", "source"],
         .midiSendNote: ["channel", "duration_ms", "note", "port", "velocity"],
         .midiSendChord: ["channel", "duration_ms", "notes", "port", "velocity"],

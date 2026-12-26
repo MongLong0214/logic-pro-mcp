@@ -683,6 +683,14 @@ extension OperationRegistry {
                 "midi_region": .unconstrained("a unique MIDI region name to export; needs midi_destination", sample: .string("Beat A")),
                 "midi_destination": .unconstrained("a new absolute .mid path; needs midi_region", sample: .string("/tmp/lpm-1906.mid")),
             ], required: [["path"]], dependentRequired: ["midi_region": ["midi_destination"], "midi_destination": ["midi_region"]]),
+            "project.set_tempo_event": .init(params: [
+                "generation": .enforced(.string, .string("tempo_probe")),
+                "path": .enforced(.string, .string("/tmp/Tempo.logicx")),
+                "position": .enforced(.string, .string("1 1 1 1 ")),
+                "events": .enforced(.array, .array([.object(["position": .string("1 1 1 1 "), "tempo": .int(120), "smpte": .string("01:00:00:00.00")])])),
+                "bpm": .enforced(.number, .double(140.1)),
+                "confirmed": .enforced(.boolean, .bool(true)),
+            ], required: [["generation"], ["path"], ["position"], ["events"], ["bpm"], ["confirmed"]]),
             "project.offline_edit": .init(params: [
                 "confirmed": .enforced(.boolean, .bool(true)),
                 "source": .unconstrained("an existing absolute .logicx path saved by the current Logic; for mode new, the template (a path or a name in the Project Templates folder)", sample: .string("/tmp/lpm-1906.logicx")),
