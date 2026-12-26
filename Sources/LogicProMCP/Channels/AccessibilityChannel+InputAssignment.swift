@@ -90,6 +90,37 @@ extension AccessibilityChannel {
                 return refusal(.staleTargetReference, "The original changed input no longer authorizes this inverse.")
             }
         }
+        // The checked input read itself opens a popup and may temporarily
+        // select its strip. A stop there must not start the sink or writer menu.
+        let direct = ownedCreation == nil && ownedInverse == nil
+        if direct {
+            guard OperationTraceContext.canPrepareMenu else {
+                return refusal(OperationTraceContext.menuChoiceError, "Stopped before checking the input.")
+            }
+            OperationTraceContext.current?.reserveMenuCleanup?()
+        }
+        let regions = direct && OperationTraceContext.current?.menuRoute == operation
+            ? InspectionRegionSelection(runtime: runtime, strict: true) : nil
+        func interruptedInput() -> ChannelResult? {
+            guard direct, !OperationTraceContext.canPrepareMenu else { return nil }
+            let error = OperationTraceContext.menuChoiceError
+            if let regions, regions.before.scopeComplete, regions.before.regions.contains(where: { $0.selected }) {
+                let restored = OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
+                    guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
+                          let pid = runtime.logicProPID(), runtime.focusedApplicationPID() == pid,
+                          let windows = runtime.onScreenWindowList(),
+                          LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0,
+                          checkedOutputPopupMenus(in: original.mixer, runtime: runtime.ax)?.isEmpty == true,
+                          !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked,
+                          runtime.modifiersDown().isEmpty else { return false }
+                    var effects = SessionPopulationObservation.UIEffects(navigationPerformed: true)
+                    return regions.restore(runtime: runtime, effects: &effects)
+                }
+                extras["region_selection_restored"] = restored
+                if !restored { extras["safe_to_retry"] = false }
+            }
+            return refusal(error, "Stopped before selecting the input.")
+        }
         let before: CheckedOutputReading
         if let ownedCreation {
             guard let checked = ownedCreation.retainedCheckedRead() else {
@@ -103,18 +134,24 @@ extension AccessibilityChannel {
             before = checked
             recordRead(before, key: "retained_before_acquisition")
         } else {
-            before = await getInputBusObservation(runtime: runtime, timing: timing,
-                requiringOriginalInputControl: InputBusSagaAdapter.requiredInputControl)
+            before = await OperationTraceContext.$checkingInputBeforeWrite.withValue(true) {
+                await getInputBusObservation(runtime: runtime, timing: timing,
+                    requiringOriginalInputControl: InputBusSagaAdapter.requiredInputControl)
+            }
             recordRead(before, key: "before_acquisition")
         }
         let observed = before.inputAssignment ?? before.assignment.flatMap { value -> InputAssignment? in
             if case .bus(let number) = value { return .bus(number) }; return nil
         }
+        if let bus = observed?.busOutputAssignment { extras["before"] = bus.json }
+        if let stopped = interruptedInput() { return stopped }
         guard let observed, ownedCreation != nil || observed.busOutputAssignment != nil else {
             return refusal(.readbackUnavailable, "The current input did not have agreeing checked-bus evidence; no destination was pressed.")
         }
-        if case .bus(let number) = observed { extras["before"] = OutputAssignment.bus(number).json }
-        else { extras["creation_owned_initialization"] = true; extras["initial_input"] = String(describing: observed) }
+        if observed.busOutputAssignment == nil {
+            extras["creation_owned_initialization"] = true
+            extras["initial_input"] = String(describing: observed)
+        }
         guard observed == expected else {
             return refusal(.staleSnapshot, "expected_current does not match the checked input; no destination was pressed.")
         }
@@ -148,9 +185,13 @@ extension AccessibilityChannel {
                 await getOutputObservation(runtime: runtime, timing: timing)
             }
         }
-        let renewedOutput = await checkedSink(owner)
+        if let stopped = interruptedInput() { return stopped }
+        let renewedOutput = await OperationTraceContext.$checkingInputBeforeWrite.withValue(direct) {
+            await checkedSink(owner)
+        }
         recordRead(renewedOutput, key: "output_acquisition")
         recordRead(renewedOutput, key: "output_before_write")
+        if let stopped = interruptedInput() { return stopped }
         guard renewedOutput.assignment == sink else {
             return refusal(.routingDependencyUnknown, "The current receiver's checked physical output changed during input acquisition.")
         }
@@ -229,6 +270,7 @@ extension AccessibilityChannel {
               // The canonical context's exact held passive-focus proof is
               // renewed by ownerStillCurrent; default scalar focus is unchanged.
               ownerStillCurrent() else { return refusal(.staleTargetReference, "Original input custody changed before its popup opened.") }
+        if let stopped = interruptedInput() { return stopped }
         let press = AXHelpers.performActionResult(heldInput.control, kAXPressAction as String, runtime: runtime.ax)
         let pressSucceeded: Bool
         if case .success = press { pressSucceeded = true } else { pressSucceeded = false }
@@ -295,6 +337,22 @@ extension AccessibilityChannel {
                     }
                     return .dismissed
                 }, permittingCleanup: popupOwned)
+            // AXCancel can retire the root before its WindowServer window.
+            // Observe only. Never press a second time or follow a new root.
+            if !waitForSelfClose, result["popup_menu_state"] as? String == "could_not_be_dismissed" {
+                let end = Date().addingTimeInterval(Double(timing.popupCloseTimeoutMs) / 1_000)
+                repeat {
+                    guard runtime.logicProPID() == pid, runtime.focusedApplicationPID() == pid,
+                          let menus = checkedOutputPopupMenus(in: owner.mixer, runtime: runtime.ax),
+                          menus.isEmpty || (menus.count == 1 && CFEqual(menus[0], root)),
+                          let windows = runtime.onScreenWindowList() else { break }
+                    if menus.isEmpty, LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0 {
+                        return ["popup_menu_state": "closed"]
+                    }
+                    guard timing.pollIntervalMs > 0, Date() < end else { break }
+                    try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs))
+                } while Date() < end
+            }
             guard checkedOutputPopupMenus(in: owner.mixer, runtime: runtime.ax)?.isEmpty == true,
                   let windows = runtime.onScreenWindowList(),
                   LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0 else {
@@ -309,7 +367,11 @@ extension AccessibilityChannel {
                 await closeOwnedPopup(waitForSelfClose: false)
             }
             extras.merge(cleanup) { _, new in new }
+            if let stopped = interruptedInput() { return stopped }
             return refusal(error, hint)
+        }
+        if direct && !OperationTraceContext.canPrepareMenu {
+            return await refuseAndClose(OperationTraceContext.menuChoiceError, "Stopped with the input menu open.")
         }
         // AXPress can report failure after Logic actually opens the menu. The
         // observed owned root and agreeing checked values, not its ACK, decide.

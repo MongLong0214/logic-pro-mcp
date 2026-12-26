@@ -1312,6 +1312,9 @@ extension AccessibilityChannel {
             capturedPopupEligibleAtPressBoundary = false
         }
         extras["navigation_attempted"] = true
+        if OperationTraceContext.checkingInputBeforeWrite && !OperationTraceContext.canPrepareMenu {
+            return refuse(OperationTraceContext.menuChoiceError, "Stopped before opening the routing check menu.")
+        }
         let press = AXHelpers.performActionResult(slot, kAXPressAction as String, runtime: runtime.ax)
         if case .success = press { extras["popup_press_succeeded"] = true }
         else { extras["popup_press_succeeded"] = false }
