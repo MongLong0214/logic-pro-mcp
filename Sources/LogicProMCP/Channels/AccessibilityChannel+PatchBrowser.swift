@@ -68,11 +68,13 @@ struct PatchBrowser {
     }
 
     func exactMatches(_ patch: String, rows: [AXUIElement], ascending: Bool?, scanned: inout Int,
-                      permitted: () -> Bool) -> [Int] {
+                      unreadable: inout Int, permitted: () -> Bool) -> [Int] {
         func read(_ i: Int) -> String? {
             guard permitted() else { return nil }
             scanned += 1
-            return name(of: rows[i])
+            let value = name(of: rows[i])
+            if value == nil { unreadable += 1 }
+            return value
         }
         if let ascending {
             var low = 0, high = rows.count
@@ -254,9 +256,10 @@ extension AccessibilityChannel {
             return removed && text && closed
         }
         // A filter chip can appear before Logic replaces the previous results.
-        // Both attempts share one budget. Never confirm the chip or select twice.
+        // Confirm once and select at most once. Removing our chip can
+        // trigger a second redraw, still subject to the request deadline.
         let settleUntil = ContinuousClock.now + .milliseconds(1500)
-        let limit = settleUntil + .seconds(1)
+        var limit = settleUntil + .seconds(1)
         func searching() -> Bool {
             !Task.isCancelled && !AXHelpers.requestDeadlineReached && ContinuousClock.now < limit
         }
@@ -287,17 +290,25 @@ extension AccessibilityChannel {
                     let applied = originalList ? rows.count == originalCount :
                         (rows.count != originalCount || ContinuousClock.now >= settleUntil)
                     if stable && applied {
+                        // The redraw must not consume the time needed to check
+                        // the hit for duplicates. Reserve one scan after it settles.
+                        guard searching() else { break }
+                        if originalList && scanned == scanStart {
+                            limit = max(limit, ContinuousClock.now + .milliseconds(1500))
+                        }
                         let ascending = browser.ascendingNames
                         let scanBegan = ProcessInfo.processInfo.systemUptime
                         // Reserve the retry for the original list if the ranked
                         // results are slow. A partial scan cannot authorize a write.
                         let canRestore = attempt == 1 && !foreignFilter && typed.isEmpty && rows.count < originalCount
                         let scanEnd = canRestore ? min(limit, ContinuousClock.now + .milliseconds(800)) : limit
+                        var unreadable = 0
                         hits = browser.exactMatches(patch, rows: rows, ascending: ascending, scanned: &scanned,
-                                                    permitted: { searching() && ContinuousClock.now < scanEnd })
+                                                    unreadable: &unreadable, permitted: { searching() && ContinuousClock.now < scanEnd })
                         let ms = Int((ProcessInfo.processInfo.systemUptime - scanBegan) * 1000)
-                        mark("scan_ms=\(ms) rows=\(rows.count) ascending=\(String(describing: ascending))")
                         scanLimited = ContinuousClock.now >= scanEnd
+                        mark("scan_ms=\(ms) rows=\(rows.count) ascending=\(String(describing: ascending)) " +
+                             "unreadable=\(unreadable) raw_hits=\(hits.count) first_raw=\(hits.first ?? -1) limited=\(scanLimited)")
                         if scanLimited {
                             hits = []
                             break
@@ -350,6 +361,7 @@ extension AccessibilityChannel {
                       AXHelpers.performAction(chips[0], kAXPressAction as String, runtime: runtime.ax)
                 else { break }
                 originalList = true
+                limit = max(limit, ContinuousClock.now + .milliseconds(1500))
                 mark("retry_original rows=\(originalCount)")
             }
         }
