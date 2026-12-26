@@ -202,7 +202,7 @@ class UiFlowsTests(unittest.TestCase):
             elif mutation == "unsafe":
                 controls["track_focus"]["fallback"]["requires"].remove("system_hit_is_target")
             elif mutation == "version":
-                data["logic"]["version"] = "13.1"
+                data["logic"]["measured_host"] += " (different build)"
             else:
                 controls["track_focus"]["preferred"][0]["state"] = "measured"
             with self.assertRaises(ValueError, msg=mutation):
@@ -237,7 +237,7 @@ class UiFlowsTests(unittest.TestCase):
 
     def test_live_worklist_rejects_locale_changes_and_only_retries_drift(self):
         old = dict(locale="ko-KR", logic={"version": "12.3"}, controls={"mute": [1], "cycle": []})
-        current = dict(old, logic={"version": "13.0"}, controls={"mute": [1], "cycle": [2]})
+        current = dict(old, logic=ui_flows.LOGIC, controls={"mute": [1], "cycle": [2]})
         self.assertEqual(probe.worklist(old, current), ["cycle"])
         with self.assertRaises(RuntimeError):
             probe.worklist(dict(old, locale="en-US"), current)

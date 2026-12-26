@@ -341,15 +341,6 @@ extension AXLogicProElements {
         case unknown
     }
 
-    // Logic 13.0, docs/observations/2026-12-12-*-arrange-track_headers-census.json.
-    // Only the measured global switch identifies the legend when Hide is absent (LB-99).
-    private static let globalTrackSwitches: Set<String> = [
-        "Show/Hide Global Tracks", "글로벌 트랙 보기/가리기", "グローバルトラックを表示/非表示",
-        "Globale Spuren ein-/ausblenden", "Mostrar/ocultar pistas globales",
-        "Afficher/Masquer les pistes globales", "Mostra/nascondi tracce globali",
-        "Mostrar/Ocultar Pistas Globais", "隐藏/显示全局轨道", "顯示/隱藏通用音軌",
-    ]
-
     static func hiddenTrackVisibility(headers: [AXUIElement], in window: AXUIElement, runtime: Runtime,
                                       exposure: AXTrackBinding.Exposure? = nil,
                                       requireLegend: Bool = true) -> HiddenTrackVisibility {
@@ -407,7 +398,7 @@ extension AXLogicProElements {
                     if AXLocalePolicy.trackHiddenViewControl.matches(label) {
                         matches.append(control)
                         hiddenGroup = group
-                    } else if globalTrackSwitches.contains(label) {
+                    } else if AXLocalePolicy.globalTrackSwitches.contains(label) {
                         globalGroups.append(group)
                     } else {
                         unknownGroups.append(group)

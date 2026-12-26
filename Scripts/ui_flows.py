@@ -26,6 +26,10 @@ GUARDS = ("frontmost", "raised", "full_frame_in_window", "full_frame_in_scroll_a
           "logic_hit_is_target", "system_hit_is_target")
 
 
+def census_host(host):
+    return {"measured_host": "{app} {version} ({build})".format(**host)}
+
+
 def changed(previous, current):
     return sorted(k for k in previous.keys() | current.keys()
                   if k not in previous or k not in current or previous[k] != current[k])
@@ -62,7 +66,7 @@ def apply_evidence(data, samples):
 
 
 def validate(data):
-    if not LOGIC or data["schema"] != 2 or data["logic"] != LOGIC or set(data["locales"]) != set(LOCALES):
+    if not LOGIC or data["schema"] != 2 or data["logic"] != census_host(LOGIC) or set(data["locales"]) != set(LOCALES):
         raise ValueError("unsupported Logic UI registry")
     for locale, rows in data["locales"].items():
         if rows.keys() != data["locales"][LOCALES[0]].keys():
@@ -651,10 +655,11 @@ def patch_flow(row):
     source = (SWIFT / "Channels/AccessibilityChannel+PatchBrowser.swift").read_text()
     replace, = re.findall(r'static let replaceIdentifier = "([^"]+)"', source)
     field, table = re.findall(r'let (?:field|table) = .*?== k(AX\w+)Role', source)
-    (role,) = re.findall(r'let isRow = .*?== k(AX\w+)Role', source)
+    (role,) = re.findall(r'getRole\(current\[position\], .*?== k(AX\w+)Role', source)
     ordered = re.search(r'guard browser.replaces == true.*?setAttribute\(browser.field, k(AX\w+)Attribute as String, patch'
-                        r'.*?performAction\(browser.field, k(AX\w+)Action.*?browser.name\(of: \$0\) == patch'
-                        r'.*?guard hits.count == 1.*?last.names == before.names.*?last.refusal'
+                        r'.*?performAction\(browser.field, k(AX\w+)Action.*?browser.name\(of: rows\[position\]\) == patch'
+                        r'.*?guard searching\(\), hits.count <= 1 else.*?guard let position = hits.first else'
+                        r'.*?guard current.count == rows.count, name == patch,.*?last.names == before.names.*?last.refusal'
                         r'.*?getAttribute\(row, kAXSelectedAttribute.*?setAttribute\(row, k(AX\w+)Attribute as String, kCFBooleanTrue',
                         source, re.S)
     if not ordered:
@@ -834,7 +839,7 @@ def generate():
     routes, selectors, ids = swift_tables()
     keys, identifiers = source_selectors(labels)
     recipes = {row["op"]: row for row in read_table()["recipes"]}
-    data = dict(schema=2, logic=LOGIC, selectors=selectors, sites=drive_sites(), menu_bar={}, locales={}, atlas={})
+    data = dict(schema=2, logic=None, selectors=selectors, sites=drive_sites(), menu_bar={}, locales={}, atlas={})
     trees = {locale: census_menus(locale) for locale in LOCALES}
     for locale in LOCALES:
         with open(CENSUS % locale) as handle:
@@ -843,6 +848,7 @@ def generate():
             data["menu_bar"][locale] = header["menu_bar"][2:6]
             if host["locale"] != locale or any(host[k] != v for k, v in LOGIC.items()):
                 raise ValueError("wrong census")
+            data["logic"] = census_host(host)
             census = [json.loads(line) for line in handle]
         menus = trees[locale]
         observed = {r[attr].casefold() for r in census for attr in ("title", "description", "identifier")

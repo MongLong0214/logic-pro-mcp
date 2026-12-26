@@ -114,7 +114,7 @@
     "index/stringsdict.tsv": "538081502dfdd84fb916e331a08b1682b64807cdbc2adbfe6faf9c70a983a511",
     "index/stringsdict.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
     "ledger/casefold.tsv": "2115c93efc9b114936445838f1ca807698c1d060000b4f1aa17d2e69bc6daefa",
-    "ledger/presence.tsv": "cd65e9d2ea6280ea06268d64472e2067e091356381c223639c0b9d06e5157cda"
+    "ledger/presence.tsv": "475f49e1955989c9c0316b7c11157453d7875badb2ee3589f2a7f391475e7791"
   },
   "extractor_version": 3,
   "ledger_casefold_entries": {
@@ -190,29 +190,29 @@
       "-": 7
     },
     "quickhelp": {
-      "de": 335,
-      "en": 347,
-      "es": 337,
-      "fr": 279,
-      "it": 347,
-      "ja": 386,
-      "ko": 383,
-      "pt": 348,
+      "de": 337,
+      "en": 349,
+      "es": 338,
+      "fr": 280,
+      "it": 349,
+      "ja": 387,
+      "ko": 385,
+      "pt": 350,
       "zh_CN": 350,
-      "zh_TW": 347
+      "zh_TW": 349
     },
     "strings": {
       "-": 3,
-      "de": 928,
-      "en": 901,
-      "es": 905,
-      "fr": 900,
-      "it": 901,
-      "ja": 894,
-      "ko": 911,
-      "pt": 924,
-      "zh_CN": 873,
-      "zh_TW": 884
+      "de": 929,
+      "en": 903,
+      "es": 906,
+      "fr": 901,
+      "it": 902,
+      "ja": 895,
+      "ko": 914,
+      "pt": 925,
+      "zh_CN": 874,
+      "zh_TW": 885
     }
   },
   "logic": {

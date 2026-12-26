@@ -61,6 +61,11 @@ SWIFT_PATH = os.path.join(REPO, "Sources", "LogicProMCP", "Accessibility", "AXLo
 #: Which LabelSets need a locale-keyed table, and why each one does. Short and explicit: a label appears here only because some call site must PICK a
 #: single spelling, and every entry is a call site somebody has to point at.
 LOCALE_KEYED = {
+    "eventListFilterNotes": "SavedEventTiming and its oracle require the status in the observed Event List language.",
+    "regionBarsSentence": "Flex region help must use the same language for the sentence and both bar positions.",
+    "positionBars": "Flex region help expands both positions with the observed bar unit.",
+    "positionBeats": "The Korean Event List count takes the same counter as a beat count.",
+    "eventListTab": 'Korean event count noun. English tab title: "Event"',
     "midiCommandRegionLoop": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
     "midiCommandRegionStart": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",
     "midiCommandRegionEnd": "MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.",

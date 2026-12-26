@@ -1,10 +1,12 @@
 """Offline regressions for the Browser and bounce live probes."""
 from contextlib import nullcontext
 from pathlib import Path
+import json
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from recipe_runner import LEDGER
 import probe_1999 as timing
 import probe_2000 as patches
 import probe_2001 as bounce
@@ -15,7 +17,7 @@ class BrowserProbes(unittest.TestCase):
         for suffix in ("+ 2 R 26000000000", "+ 2 S 24000000000\n- 2 S 26000000000", ""):
             with self.subTest(suffix=suffix):
                 it = Mock()
-                it.environment = dict(locale="en-US", version="13.0", build="7801")
+                it.environment = dict(json.loads(LEDGER.read_text())["logic"], locale="en-US")
                 it.read_tracks.side_effect = lambda: ["old", "new"] if it.created else ["old"]
                 it.read_region_names.return_value = ["take"]
                 it.created = False
