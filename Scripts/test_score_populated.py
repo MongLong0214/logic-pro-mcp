@@ -82,6 +82,47 @@ class Populated(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "ambiguous_strip"):
                 observed(host, root/"source.logicx", copy, raw, dict.fromkeys(host.mapping(), "tonal"))
 
+    def test_logic13_import_requires_every_measured_controller_and_wheel_step(self):
+        from dataclasses import replace
+        from .livekit.probe_1752 import check_import
+        from .score_rebuild import beat
+        # The 02:02 Korean run, exported from this synthetic fixture after saving and reopening.
+        raw = (Path(__file__).parent/"fixtures/logic13-1752.mid").read_bytes()
+        with TemporaryDirectory() as folder:
+            score, _, _ = fixture(Path(folder).resolve())
+        setup = replace(score, clock=beat.Clock.make([500000]*5))
+        titles = {line.region: "Studio Grand" for line in setup.lines}
+        self.assertEqual(check_import(setup, raw, titles)["maxTicks"], 0)
+        for track, index, field, value in (
+                (0, 0, "numerator", 3), (0, 1, "key", "G"), (0, 2, "hours", 2),
+                (1, 0, "channel", 1), (1, 18, "value", 38), (1, 18, "time", 31),
+                (2, 5, "velocity", 63), (2, 11, "pitch", -3840),
+                (3, 11, "remove", None), (1, 18, "duplicate", None)):
+            with self.subTest(track=track, field=field):
+                doc = mido.MidiFile(file=io.BytesIO(raw))
+                lane = doc.tracks[track]
+                if field == "remove":
+                    delta = lane.pop(index).time
+                    lane[index].time += delta
+                elif field == "duplicate":
+                    lane.insert(index+1, lane[index].copy(time=0))
+                else:
+                    setattr(lane[index], field, value)
+                out = io.BytesIO()
+                doc.save(file=out)
+                with self.assertRaisesRegex(ValueError, rf"track={track} index=\d+ expected=.+ actual=.+"):
+                    check_import(setup, out.getvalue(), titles)
+
+    def test_recovered_probe_keeps_stage_files(self):
+        from .livekit.probe_1752 import remove_recovered
+        with TemporaryDirectory() as folder:
+            root = Path(folder)/"Stages"
+            stage = root/"Build/Fixture/Host/baseline.mid"
+            stage.parent.mkdir(parents=True)
+            stage.write_bytes(b"stage")
+            remove_recovered(root, {"originals-and-restoration"})
+            self.assertEqual(stage.read_bytes(), b"stage")
+
     def test_native_subset_and_marker_loss_retry(self):
         from .score_rebuild.locales import missing_markers, convert_markers
         from unittest.mock import Mock
@@ -309,6 +350,16 @@ class Populated(unittest.TestCase):
         raw = score(ppq=480)
         clean = score(ppq=480, helpers=False)
         check_cleanup(raw, clean, SECTIONS[1:])
+        # Logic 13.0 exports each helper as channel prefix, name, strip name, two controllers, end.
+        doc = mido.MidiFile(file=io.BytesIO(raw))
+        for lane in doc.tracks:
+            if lane.name in [label for _, label in SECTIONS[1:]]:
+                lane.insert(0, mido.MetaMessage("channel_prefix", channel=0, time=lane[0].time))
+                lane[1].time = 0
+                lane.insert(2, mido.MetaMessage("instrument_name", name="Studio Grand"))
+        exported = io.BytesIO()
+        doc.save(file=exported)
+        check_cleanup(exported.getvalue(), clean, SECTIONS[1:])
         for issue in ("controller", "marker", "meter"):
             with self.assertRaises(ValueError):
                 check_cleanup(raw, score(ppq=480, helpers=False, fault=issue), SECTIONS[1:])

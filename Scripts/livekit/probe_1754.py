@@ -8,7 +8,7 @@ from Scripts.score_project import populated as project
 from Scripts.score_project.diagnostic import check_zones
 from Scripts.score_rebuild import locales, proof, unattended
 from Scripts.score_rebuild.storage import private_dir, put_json, require
-from Scripts.score_rebuild_roundtrip import aligned_export
+from Scripts.score_rebuild_roundtrip import aligned_export, wire_difference
 import soundfile as sf
 
 
@@ -83,7 +83,8 @@ def bind(s, live, folder, hashes, passed, source, aligned, plan, headers, marker
         require(locales.positions(s) == markers, "native_markers_changed")
         reopened = project.export(s, "reopened")
         aligned_export(aligned, plan, reopened, titles=s.titles)
-        require(primary == reopened, "export_changed")
+        if primary != reopened:
+            raise ValueError("export_changed " + wire_difference(primary, reopened))
         passed.add("detached-score-markers-strips")
         if capture:
             s.close()
