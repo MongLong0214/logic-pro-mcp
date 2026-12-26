@@ -621,6 +621,7 @@ extension AccessibilityChannel {
                     var stop: String?
                     var moves = 0
                     func knobHeld() -> Bool {
+                        guard OperationTraceContext.canPrepareMenu else { stop = OperationTraceContext.menuChoiceError.rawValue; return false }
                         do { try SessionPopulationObservation.requireOwnedAcquisition() }
                         catch { stop = "session_" + String(describing: error); return false }
                         guard alone(linked, connected.mixer), let position, let parent: AXUIElement = AXHelpers.getAttribute(knob, kAXParentAttribute as String, runtime: ax),
@@ -723,7 +724,7 @@ extension AccessibilityChannel {
                     guard let active = whole.rebound() else { return unsure(.readbackUnavailable, "The Mixer disappeared.") }
                     if let failure = await renameStrip(
                         drawing.elements[created], at: created, to: wantedName, in: active, timing: timing,
-                        beforePopups: beforePopups, runtime: runtime, isCurrent: { current() && drawing.held(in: whole, runtime: ax) && alone(drawing.elements[landed.source], active.mixer) }
+                        beforePopups: beforePopups, runtime: runtime, isCurrent: { OperationTraceContext.canPrepareMenu && current() && drawing.held(in: whole, runtime: ax) && alone(drawing.elements[landed.source], active.mixer) }
                     ) {
                         missed += ["name", failure.rawValue]
                         extras["not_done"] = missed
@@ -744,7 +745,7 @@ extension AccessibilityChannel {
                                                && auxFace(of: aux, runtime: runtime) == live })) {
                         missed.append("output")
                         extras["not_done"] = missed
-                        if !OperationTraceContext.admitMenuChoice() {
+                        if !OperationTraceContext.canPrepareMenu {
                             return unsure(.readbackUnavailable, "The Aux was created. Its output was not verified.")
                         }
                     }

@@ -246,7 +246,7 @@ extension AccessibilityChannel {
             acquired = findAudioPluginRootMenu(in: app, runtime: runtime)
             return acquired.flatMap { noPluginMenuItem(in: $0, runtime: runtime) }
         }
-        guard OperationTraceContext.admitMenuChoice() else {
+        guard item == nil ? OperationTraceContext.canPrepareMenu : OperationTraceContext.admitMenuChoice() else {
             if let acquired, let current = findAudioPluginRootMenu(in: app, runtime: runtime),
                CFEqual(acquired, current) {
                 _ = AXHelpers.performAction(acquired, kAXCancelAction, runtime: runtime)
