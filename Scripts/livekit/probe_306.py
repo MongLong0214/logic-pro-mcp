@@ -9,6 +9,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from probe_299 import failure
 from recipe_runner import FIXTURE, Live
 
 POINTS = ("build", "insert", "manifest", "changed-build", "forward", "no-op",
@@ -69,7 +70,19 @@ def check_manifest(reply, sample):
                 (index, row, controls))
 
 
-def measure(it, passed):
+def measure(it, passed, reasons):
+    def attempt(point, action):
+        try:
+            result = action()
+            if point != "no-op":
+                passed.add(point)
+            return result
+        except TimeoutError:
+            raise
+        except Exception as exc:
+            reasons[point] = failure(exc, it)
+            return None
+
     get, children, matches = it.get, it.ax.children, it.L.matches
 
     def role(e):
@@ -77,6 +90,9 @@ def measure(it, passed):
 
     def below(e, kind, depth=10):
         return [x for x, _ in it.ax.walk(e, depth) if role(x) == kind]
+
+    def describe(e):
+        return {key: get(e, key) for key in ("AXRole", "AXDescription", "AXTitle", "AXValue", "AXHelp", "AXEnabled")}
 
     def press(e):
         it.ax.perform(e, "AXPress")
@@ -92,16 +108,26 @@ def measure(it, passed):
         menus = [m for m in children(owner) if role(m) == "AXMenu"
                  and any(get(c, "AXTitle") in path[0] for c in children(m))]
         if not menus and insert:
-            menus = [m for m in below(it.app(), "AXMenu", 8)
-                     if any(get(c, "AXTitle") in path[0] for c in children(m))]
+            roots = below(it.app(), "AXMenu", 8)
+            menus = [m for m in roots if any(get(c, "AXTitle") in path[0] for c in children(m))]
+            if not menus:
+                it.note(menu_titles=[[get(c, "AXTitle") for c in children(m)] for m in roots])
+        it.note(menu_path=path, menu_count=len(menus), owner=describe(owner))
+        require(len(menus) == 1, ("menu count", len(menus), path))
         menu, = menus
         try:
             for i, names in enumerate(path):
-                item, = [c for c in children(menu) if role(c) == "AXMenuItem" and get(c, "AXTitle") in names]
+                items = children(menu)
+                it.note(wanted=names, available=[get(c, "AXTitle") for c in items])
+                item, = [c for c in items if role(c) == "AXMenuItem" and get(c, "AXTitle") in names]
                 if i + 1 == len(path):
                     require(get(item, "AXEnabled") == 1, "menu leaf disabled")
                     if insert:
-                        it.ax.perform(item, "AXPick")
+                        require(not any(role(c) == "AXMenu" for c in children(item)), "format is not a leaf")
+                        require(target_strip() == strip and owner in children(strip), "menu owner changed")
+                        picked = it.ax.perform(item, "AXPick")
+                        it.note(pick=picked, path=path)
+                        require(picked == 0, ("AXPick", picked))
                         time.sleep(.4)
                     else:
                         press(item)
@@ -112,20 +138,40 @@ def measure(it, passed):
             raise
 
     owned()
+    it.note(project=it.window_evidence())
+    header = it.headers()[0]
     name = it.read_tracks()[0]
-    require(name and it.read_tracks().count(name) == 1, "track not unique")
-    strip, = [s for s in children(it.mixer_area()) if role(s) == "AXLayoutItem" and it.strip(s)["name"] == name]
-    original = it.strip(strip)["inserts"]
-    require(sorted(x[0] for x in original) == ["Channel EQ", "Compressor"], original)
-    def insert_raum():
+
+    def target_strip():
         owned()
-        buttons = [c for c in children(strip) if role(c) == "AXButton" and
-                   any(matches(get(c, key), "audioPluginSlotLabel") for key in ("AXDescription", "AXHelp"))]
-        require(buttons, "no empty Audio FX slot")
+        tracks = it.read_tracks()
+        require(it.headers()[:1] == [header] and name and tracks[:1] == [name] and tracks.count(name) == 1, tracks)
+        area, = it.project_mixers(it.window())
+        element, = [e for label, e in it.named_strips(area) if label == name]
+        require(it.strip(element)["name"] == name, "strip changed")
+        return element
+
+    strip = target_strip()
+    original = it.strip(strip)["inserts"]
+    require(all(s[0] and s[0] != "Raum" for s in original), original)
+
+    def insert_raum(expected):
+        require(target_strip() == strip and it.strip(strip)["inserts"] == expected, "insert chain changed")
+        parts = children(strip)
+        it.note(before_insert=expected, strip_children=[describe(c) for c in parts])
+        buttons = []
+        for c in parts:
+            if role(c) != "AXButton":
+                continue
+            text = " ".join(str(get(c, k) or "") for k in ("AXDescription", "AXTitle", "AXHelp"))
+            if matches(text, "audioPluginSlotLabel") and not matches(text, "sendOrIOControlLabel"):
+                buttons.append(c)
+        require(buttons and get(buttons[0], "AXEnabled") == 1, "no enabled first empty Audio FX slot")
         choose(buttons[0], [it.L.label("pluginMenuAudioUnits")[1], ["Native Instruments"], ["Raum"],
                             it.L.label("pluginFormatStereo")[1]], insert=True)
+        it.note(after_insert=it.strip(strip), windows=[describe(w) for w in get(it.app(), "AXWindows") or []])
 
-    insert_raum()
+    insert_raum(original)
 
     def editor():
         windows = [w for w in get(it.app(), "AXWindows") or [] if get(w, "AXTitle") == name and
@@ -146,6 +192,22 @@ def measure(it, passed):
                             ["Raum"] + it.L.label("pluginWindowEditorViewMenuItem")[1]])
         wait(lambda: editor() == window and len(below(window, "AXTable")) == int(controls))
 
+    def log_owners(table, row):
+        # Diagnostics only. A Logic-owned table cannot attest an AU service image.
+        try:
+            import objc
+            from Foundation import NSBundle
+            if "AXUIElementGetPid" not in it.ax.f:
+                objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), it.ax.f,
+                                         [("AXUIElementGetPid", b"i@o^i")])
+            pid = it.ax.f["AXUIElementGetPid"]
+            it.note(editor_pid=pid(window, None), table_pid=pid(table, None),
+                    mix_pids=[pid(c, None) for c in below(row, "AXSlider")])
+        except TimeoutError:
+            raise
+        except Exception as exc:
+            it.note(pid_unread=failure(exc, it))
+
     def sample():
         owned()
         require(editor() == window and it.strip(strip)["inserts"] == slots, "insert or editor drift")
@@ -155,10 +217,13 @@ def measure(it, passed):
         for row in rows:
             text, = below(row, "AXStaticText")
             labels.append(str(get(text, "AXValue")).strip().rstrip(":"))
+            if labels[-1] == "Mix":
+                log_owners(table, row)
             controls = [(role(c), get(c, "AXValue"), get(c, "AXValueDescription"))
                         for c, _ in it.ax.walk(row, 8)
                         if role(c) in ("AXSlider", "AXValueIndicator", "AXCheckBox", "AXPopUpButton")]
-            require(controls and all(c[1] is not None for c in controls), labels[-1])
+            it.note(row=labels[-1], controls=controls)
+            require(controls and all(c[1] is not None for c in controls), (labels[-1], controls))
             values.append(controls)
         it.note(labels=labels, values=values)
         require(labels == LABELS, labels)
@@ -177,85 +242,120 @@ def measure(it, passed):
     try:
         view(True)
         baseline = sample()
-        require(baseline[0] == 5000, baseline[0])
         it.call("system.refresh_cache")
         inventory, failed = it.call("plugins.get_inventory", {"track": 0})
         require(not failed, inventory)
-        ref, = [s["plugin_insert_ref"] for s in inventory["plugins"] if s.get("name") == "Raum"]
+        row, = [s for s in inventory["plugins"] if s.get("name") == "Raum"]
+        ref = row.get("plugin_insert_ref")
+        require(row.get("read_status") == "ok" and row.get("occupied") is True
+                and isinstance(ref, str) and ref.startswith("ins_"), row)
         target = dict(target_ref=ref, plugin="Raum")
-        reply, failed = it.call("plugins.get_host_parameter_manifest", dict(target, expected_build_fingerprint=BUILD))
-        require(not failed and reply.get("state") == "A" and sample() == baseline, reply)
-        check_manifest(reply, baseline)
-        passed.add("manifest")
-        parameter = reply.get("mix_parameter_ref")
 
-        def write(value, key):
-            owned()
+        def manifest():
+            reply, failed = it.call("plugins.get_host_parameter_manifest", dict(target, expected_build_fingerprint=BUILD))
+            require(not failed and reply.get("state") == "A" and sample() == baseline, reply)
+            check_manifest(reply, baseline)
+            if not reply.get("mix_parameter_ref"):
+                for point in ("forward", "reverse", "repeat", "restored", "batch-undo"):
+                    reasons[point] = reply.get("mix_write_refusal", "no instance-qualified write reference")
+            return reply.get("mix_parameter_ref")
+
+        parameter = attempt("manifest", manifest)
+        key = parameter or "mix@unqualified"
+
+        def write(value):
+            require(target_strip() == strip and it.strip(strip)["inserts"] == slots and editor() == window,
+                    "target changed")
             return it.call("plugins.set_param_verified", dict(target, param=key, unit="%", value=value,
                            project_expected_path=str(it.copy), mode="duplicate_applyback"))[0]
 
-        # No second installed image or independent setter counter on this host.
-        # Keep both points unproven even if argument rejection and final values look right.
-        if parameter:
-            for point, value in [("forward", 80), ("no-op", 80), ("reverse", 50), ("repeat", 80), ("restored", 50)]:
-                reply = write(value, parameter)
-                observed = sample()
-                require(observed[0] == value*100 and observed[1][:7]+observed[1][8:] == baseline[1][:7]+baseline[1][8:]
-                        and reply.get("state") == "A" and reply.get("write_attempted") is (point != "no-op"),
-                        (observed, reply))
-                if point != "no-op":
-                    passed.add(point)
+        def at(value):
+            observed = sample()
+            require(observed[0] == value*100 and observed[1][:7]+observed[1][8:] == baseline[1][:7]+baseline[1][8:],
+                    observed)
+            if value == 50:
+                require(observed == baseline, observed)
+
+        def scalar(point, prior, value):
+            at(prior)
+            reply = write(value)
+            at(value)
+            require(reply.get("state") == "A" and reply.get("write_attempted") is (point != "no-op"), reply)
+
+        def batch_undo():
+            at(50)
             batch = dict(target_ref=ref, idempotency_key="raum306")
             applied, _ = it.call("plugins.apply_parameters_verified", dict(batch, confirmed=True,
                                  changes=[dict(param=parameter, unit="%", value=80, expected_before=50)]))
-            require(sample()[0] == 8000 and applied.get("state") == "A", applied)
+            at(80)
             undone, _ = it.call("plugins.undo_parameters_verified", batch)
-            require(sample() == baseline and undone.get("state") == "A", undone)
-            passed.add("batch-undo")
-        key = parameter or "mix@unqualified"
-        view(False)
-        reply = write(80, key)
-        absent = editor() == window and not below(window, "AXTable")
-        view(True)
-        require(absent and sample() == baseline and reply.get("error") == "plugin_view_not_confirmed"
-                and reply.get("write_attempted") is False, reply)
-        passed.add("missing-page")
+            at(50)
+            require(applied.get("state") == undone.get("state") == "A", (applied, undone))
 
-        def close_editor():
-            owned()
-            require(editor() == window, "editor changed")
-            press(get(window, "AXCloseButton"))
-            wait(lambda: editor() is None)
+        if not parameter and "manifest" in reasons:
+            for point in ("forward", "reverse", "repeat", "restored", "batch-undo"):
+                reasons[point] = "manifest prerequisite failed " + reasons["manifest"]
+        if parameter and baseline[0] == 5000:
+            for point, prior, value in [("forward", 50, 80), ("no-op", 80, 80), ("reverse", 80, 50),
+                                        ("repeat", 50, 80), ("restored", 80, 50)]:
+                attempt(point, lambda: scalar(point, prior, value))
+            attempt("batch-undo", batch_undo)
+        elif parameter:
+            for point in ("forward", "reverse", "repeat", "restored", "batch-undo"):
+                reasons[point] = f"expected 50% initial Mix, observed {baseline[0]/100}%"
 
-        close_editor()
-        insert_raum()
-        window = wait(editor, 25)
-        slots = it.strip(strip)["inserts"]
-        require([s for s in slots if s[0] != "Raum"] == original and len(slots) == len(original)+2, slots)
-        close_editor()
-        buttons = [b for group in children(strip) if role(group) == "AXGroup" and get(group, "AXDescription") == "Raum"
-                   for b in children(group) if role(b) == "AXButton" and matches(get(b, "AXDescription"), "pluginSlotOpenControl")]
-        require(len(buttons) == 2 and buttons[0] != buttons[1], "two physical open buttons required")
+        def missing_page():
+            before = sample()
+            view(False)
+            try:
+                reply = write(80 if before[0] == 5000 else 50)
+                absent = editor() == window and not below(window, "AXTable")
+            finally:
+                view(True)
+            require(absent and sample() == before and reply.get("error") == "plugin_view_not_confirmed"
+                    and reply.get("write_attempted") is False, reply)
 
-        def open_sample(button):
-            nonlocal window
-            owned()
-            require(editor() is None, "unexpected editor")
-            press(button)
-            window = wait(editor)
-            view(True)
-            return sample()
+        attempt("missing-page", missing_page)
 
-        first = open_sample(buttons[0])
-        close_editor()
-        second = open_sample(buttons[1])
-        require(first == second == baseline, "duplicate defaults differ")
-        reply = write(80, key)
-        require(sample() == second, "second insert changed")
-        close_editor()
-        require(open_sample(buttons[0]) == first and reply.get("error") == "window_identity_unresolved"
-                and reply.get("write_attempted") is False and "uniquely identify" in reply.get("what_was_observed", ""), reply)
-        passed.add("duplicates")
+        def duplicates():
+            nonlocal window, slots
+
+            def close_editor():
+                owned()
+                require(editor() == window, "editor changed")
+                press(get(window, "AXCloseButton"))
+                wait(lambda: editor() is None)
+
+            close_editor()
+            insert_raum(slots)
+            window = wait(editor, 25)
+            slots = it.strip(strip)["inserts"]
+            require([s for s in slots if s[0] != "Raum"] == original and len(slots) == len(original)+2, slots)
+            close_editor()
+            buttons = [b for group in children(strip) if role(group) == "AXGroup" and get(group, "AXDescription") == "Raum"
+                       for b in children(group) if role(b) == "AXButton" and matches(get(b, "AXDescription"), "pluginSlotOpenControl")]
+            require(len(buttons) == 2 and buttons[0] != buttons[1], "two physical open buttons required")
+
+            def open_sample(button):
+                nonlocal window
+                owned()
+                require(editor() is None, "unexpected editor")
+                press(button)
+                window = wait(editor)
+                view(True)
+                return sample()
+
+            first = open_sample(buttons[0])
+            close_editor()
+            second = open_sample(buttons[1])
+            require(first == second == baseline, "duplicate defaults differ")
+            reply = write(50 if first[0] == 8000 else 80)
+            require(sample() == second, "second insert changed")
+            close_editor()
+            require(open_sample(buttons[0]) == first and reply.get("error") == "window_identity_unresolved"
+                    and reply.get("write_attempted") is False and "uniquely identify" in reply.get("what_was_observed", ""), reply)
+
+        attempt("duplicates", duplicates)
     finally:
         owned()
         if editor() == window:
@@ -268,6 +368,8 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
     out = args.out.resolve()
+    reasons = {"changed-build": "unproven, no different hosted image tested",
+               "no-op": "unproven, no independent setter count"}
     passed, errors = set(), []
     it, opened = None, False
 
@@ -296,10 +398,16 @@ def main():
         it.note(locale=it.locale(), version=info["CFBundleVersion"], digest=digest)
         it.start()
         with it.mixer_for_read():
-            measure(it, passed)
+            try:
+                measure(it, passed, reasons)
+            except Exception as exc:
+                errors.append(failure(exc, it))
+                it.note(at_failure=it.window_evidence())
     except Exception as exc:
-        errors.append(repr(exc))
+        errors.append(failure(exc, it))
     finally:
+        if errors and all(p in passed or p in reasons for p in POINTS if p != "cleanup"):
+            reasons["cleanup"] = " ".join(errors)
         signal.alarm(75)
         try:
             if it and it.server:
@@ -309,19 +417,21 @@ def main():
                 except subprocess.TimeoutExpired:
                     it.server.kill()
                     it.server.wait(3)
+        except Exception as exc:
+            reasons["cleanup"] = failure(exc, it)
+        try:
             if opened:
                 close_copy(it)
                 shutil.rmtree(it.copy)
-                passed.add("cleanup")
+                if "cleanup" not in reasons:
+                    passed.add("cleanup")
         except Exception as exc:
-            errors.append(repr(exc))
+            reasons["cleanup"] = failure(exc, it)
         signal.alarm(0)
         if it:
             it.record.close()
-    reasons = {"changed-build": "unproven, no different hosted image tested",
-               "no-op": "unproven, no independent setter count"}
     for point in POINTS:
-        reason = reasons.get(point, " ".join(errors)[:320] or "no instance-qualified write reference")
+        reason = reasons.get(point, " ".join(errors) or "no instance-qualified write reference")
         print("PASS " + point if point in passed else f"FAIL {point} {reason}")
     print(f"RESULT {len(passed)}/{len(POINTS)}")
     return int(len(passed) != len(POINTS))

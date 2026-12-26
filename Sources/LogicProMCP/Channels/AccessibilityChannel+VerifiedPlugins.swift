@@ -3421,14 +3421,20 @@ extension AccessibilityChannel {
                 func endpoints(_ sample: RaumMix.Sample) -> [AXUIElement] {
                     [target.header, target.strip, slots[insert].element, window, table, sample.slider]
                 }
-                guard let before = RaumMix.sample(observation, window: window, runtime: runtime.ax),
+                var unread = Set(observation.rowObservations.filter {
+                    $0.observedLabel != "Mix:" && $0.controlValues.contains(nil)
+                }.map(\.rowIndex))
+                extras["unread_peer_rows"] = unread.sorted()
+                extras["unread_peer_reason"] = unread.isEmpty ? NSNull() : "AXValue unavailable" as Any
+                let candidate = RaumMix.sample(observation, window: window, runtime: runtime.ax)
+                guard let before = candidate,
                       let host = RaumMix.host(of: window, table: table, slider: before.slider) else {
                     RaumMix.binding.invalidate()
                     if mixPercent != nil {
                         return refuse("Raum instance build or complete Mix binding unavailable", error: .readbackUnavailable)
                     }
                     if let refusal = checkEditor() { return refusal }
-                    extras["mix_write_refusal"] = "instance_build_or_control_unconfirmed"
+                    extras["mix_write_refusal"] = candidate == nil ? "mix_control_unconfirmed" : "instance_build_unconfirmed"
                     extras["opener_action_attempted"] = false
                     extras["plugin_view_restore_attempted"] = false
                     extras["plugin_view_restore_observed"] = true
@@ -3450,6 +3456,7 @@ extension AccessibilityChannel {
                     if let expectedMix, expectedMix != String(before.raw / 100) {
                         return refuse("Mix changed since the batch snapshot", error: .readbackMismatch)
                     }
+                    var last = before
                     func readMix() -> RaumMix.Sample? {
                         guard pluginOperationIsCurrent(),
                               let fresh = ControlsViewParameterEnumerator.enumerate(
@@ -3459,14 +3466,17 @@ extension AccessibilityChannel {
                         guard let sample = RaumMix.sample(fresh, window: window, runtime: runtime.ax),
                               RaumMix.host(of: window, table: table, slider: sample.slider) == host,
                               RaumMix.binding.resolve(parameter, owner: host, signature: sample.parameter,
-                                                      elements: endpoints(sample)) == parameter else { return nil }
+                                                      elements: endpoints(sample)) == parameter,
+                              sample.agreesWithPeers(of: last) else { return nil }
+                        last = sample
+                        unread.formUnion(sample.unreadPeerRows)
                         return sample
                     }
                     let outcome = RaumMix.apply(before, percent: mixPercent, current: {
                         pluginOperationIsCurrent() && checkEditor() == nil && pluginOperationIsCurrent()
                     }, set: { slider, raw in
                         guard let live = readMix(), live.parameter == before.parameter, live.raw == before.raw,
-                              live.peers == before.peers, CFEqual(live.slider, slider), checkEditor() == nil,
+                              CFEqual(live.slider, slider), checkEditor() == nil,
                               AXHelpers.getAttribute(slider, "AXValue", runtime: runtime.ax) as Double? == Double(before.raw),
                               pluginOperationIsCurrent() else { return nil }
                         return AXHelpers.setAttribute(slider, "AXValue", NSNumber(value: raw), runtime: runtime.ax)
@@ -3485,6 +3495,8 @@ extension AccessibilityChannel {
                             "operation": operation, "target_identity": identity, "param": parameter, "unit": "%",
                             "build_fingerprint": buildFingerprint, "before": before.raw / 100,
                             "requested": mixPercent, "observed": mixPercent, "write_attempted": attempted,
+                            "unread_peer_rows": unread.sorted(),
+                            "unread_peer_reason": unread.isEmpty ? NSNull() : "AXValue unavailable" as Any,
                             "write_source": "ax_controls_view_raw_slider", "verify_source": "ax_controls_view_numeric_display",
                         ]))
                     }

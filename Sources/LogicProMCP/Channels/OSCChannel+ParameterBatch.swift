@@ -54,6 +54,7 @@ extension OSCChannel {
         var written: [WrittenParameter]
         var response: String
         var succeeded: Bool
+        var raumMix = false
 
         // A partial undo may leave work for a later call. It may never reacquire
         // a row already restored or observed in somebody else's hands.
@@ -597,13 +598,14 @@ extension OSCChannel {
                   object == PluginsDispatcher.issueAdvice(plugin: id, fingerprint: fingerprint, changes: requests, target: insert)
             else { return refuse(operation, "the insert or settings differ from the issued recommendation") }
         }
-        if params["plugin"] == "Raum" {
+        if params["plugin"] == "Raum", Self.usesRaumMix(requests) {
             guard requests.count == 1, let request = requests.first,
                   let change = Self.raumChange(request), !listStopped else {
                 return batchFailure(operation, .invalidParams, "Raum accepts one bound Mix row in percent",
                                     written: false, extras: [:])
             }
             var record = AppliedParameters(digest: digest, target: target, originalCircuit: nil, written: [], response: "{}", succeeded: false)
+            record.raumMix = true
             applied[key] = record
             let result = await raumWrite(params, ref: change.ref, value: change.value, expected: change.expected)
             guard result.isSuccess, let data = Self.raumReceipt(result, ref: change.ref, value: change.value) else {
@@ -617,6 +619,8 @@ extension OSCChannel {
                                         "status": record.written.isEmpty ? "unchanged" : "applied"]
             let message = HonestContract.encodeV2StateA(extras: [
                 "operation": operation, "idempotency_key": key, "plan_digest": digest, "entries": [entry],
+                "unread_peer_rows": data.unread,
+                "unread_peer_reason": data.unread.isEmpty ? NSNull() : "AXValue unavailable" as Any,
                 "provider": "controls_view_ax", "written_count": record.written.count,
                 "write_attempted": !record.written.isEmpty, "target_identity": data.identity,
                 "undo": record.written.isEmpty ? NSNull() : ["command": "undo_parameters_verified", "idempotency_key": key] as Any,
@@ -765,6 +769,10 @@ extension OSCChannel {
 
     // #306 uses this engine's target, digest, replay ledger and inverse records.
     // One qualified row means an uncertain action must stop without compensation.
+    static func usesRaumMix(_ requests: [[String: Any]]) -> Bool {
+        requests.contains(where: { ($0["param"] as? String)?.hasPrefix("mix@") == true })
+    }
+
     static func raumChange(_ row: [String: Any]) -> (ref: String, value: Int, expected: Int?)? {
         guard row.keys.allSatisfy({ ["param", "unit", "value", "expected_before"].contains($0) }),
               let ref = row["param"] as? String, ref.hasPrefix("mix@"), row["unit"] as? String == "%",
@@ -791,7 +799,7 @@ extension OSCChannel {
     }
 
     static func raumReceipt(_ result: ChannelResult, ref: String, value: Int)
-        -> (before: Int, item: WrittenParameter, identity: [String: Any])? {
+        -> (before: Int, item: WrittenParameter, identity: [String: Any], unread: [Int])? {
         guard result.isSuccess,
               let body = try? JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any],
               body["build_fingerprint"] as? String == RaumMix.build, body["unit"] as? String == "%",
@@ -802,7 +810,7 @@ extension OSCChannel {
         let item = WrittenParameter(param: ref, position: 8, name: "Mix",
                                     before: .init(control: Double(before)/100, display: "\(before).0 %"),
                                     after: .init(control: Double(value)/100, display: "\(value).0 %"))
-        return (before, item, identity)
+        return (before, item, identity, body["unread_peer_rows"] as? [Int] ?? [])
     }
 
     private static func raumFailure(_ operation: String, _ result: ChannelResult) -> ChannelResult {
@@ -919,7 +927,7 @@ extension OSCChannel {
         guard record.target == Self.appliedTarget(params) else {
             return batchFailure(operation, .staleTargetReference, "that list was applied to another insert or project", written: false, extras: [:])
         }
-        if params["plugin"] == "Raum" {
+        if record.raumMix {
             guard record.succeeded, !listStopped else {
                 return batchFailure(operation, .readbackUnavailable, "no verified Raum inverse", written: false, extras: [:])
             }
@@ -937,6 +945,8 @@ extension OSCChannel {
             applied[key] = record
             return .success(HonestContract.encodeV2StateA(extras: [
                 "operation": operation, "idempotency_key": key, "write_attempted": true,
+                "unread_peer_rows": receipt.unread,
+                "unread_peer_reason": receipt.unread.isEmpty ? NSNull() : "AXValue unavailable" as Any,
                 "target_identity": receipt.identity, "provider": "controls_view_ax",
                 "restoration": ["outcome": "fully_restored", "entries": [
                     ["param": item.param, "status": "restored", "observed": original] as [String: Any]] ] as [String: Any]]))

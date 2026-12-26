@@ -118,6 +118,16 @@ enum ControlsViewParameterEnumerator {
         let manifest: PluginCapabilityManifest
         let rowObservations: [RowObservation]
         let identityEvidence: IdentityEvidence
+
+        // The generic manifest also hashes readability. A pinned layout
+        // must survive a transient loss of a neighbouring value.
+        var layoutFingerprint: String {
+            let rows = rowObservations.map {
+                RowSignature(label: $0.observedLabel, controlRoles: $0.controlRoles, refusalState: "")
+            }
+            return ControlsViewParameterEnumerator.fingerprint(identityEvidence)
+                + ControlsViewParameterEnumerator.fingerprint(UISignature(orderedRows: rows))
+        }
     }
 
     /// Enumerate the measured Controls-view table in an already-open plug-in
