@@ -121,7 +121,15 @@ def revision(source, destination, expected):
             raise Incomplete("copy_failed") from error
         require(fingerprint(work) == expected, "copy_changed")
         unchanged()
-        yield work
+        owned = work.lstat()
+        try:
+            yield work
+        finally:
+            try:
+                require(work.resolve(strict=True) == work and
+                        os.path.samestat(owned, work.lstat()), "copy_changed")
+            except (OSError, RuntimeError) as error:
+                raise Incomplete("copy_changed") from error
     finally:
         unchanged()
 

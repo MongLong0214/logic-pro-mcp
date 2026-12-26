@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import time
 from Scripts import ui_flows
+from ..score_project.populated import writable
 from .logic import NSWorkspace, Q, axb, check_lock, ensure, one, wait, sha, note, private
 
 
@@ -142,7 +143,7 @@ def verify_strip(s, k, name, levels=None):
     ensure(name in names and k in names, "independent strip labels " + str(names[:7]))
     items = [e for e, role in details if role == "AXLayoutItem"]
     # Strip preset and current plug-in setting have distinct identities.
-    rebound = not s.created
+    rebound = not writable(s)
     identity = name if rebound else patch
     strip = one([e for e in items if identity in s.desc(e)], "verified Sampler strip")
     ensure(any("Stereo Out" in s.desc(e) for e in items), "missing stereo output")
@@ -214,7 +215,7 @@ def load_sample(s, bank, k):
 
 
 def finish_open(s, bank, k):
-    ensure(s.bank_inflight[0] == k and s.created, "inflight mismatch")
+    ensure(s.bank_inflight[0] == k and writable(s), "inflight mismatch")
     path = bank_entry(s, k, bank)
     resolve_here(s, bank, k)
     w = samwin(s)
@@ -289,7 +290,7 @@ def alternate(s, k):
 
 
 def conflict(s, bank, k):
-    ensure(s.bank_inflight[0] == k and s.created, "not our strip")
+    ensure(s.bank_inflight[0] == k and writable(s), "not our strip")
     exs = bank_entry(s, k, bank)
     w = s.front()
     s.at(w)
@@ -351,7 +352,7 @@ def resolve_here(s, bank, k):
 
 
 def complete_panel(s, bank, k):
-    ensure(s.bank_inflight[0] == k and s.created, "unknown target")
+    ensure(s.bank_inflight[0] == k and writable(s), "unknown target")
     path = bank_entry(s, k, bank)
     w = s.front()
     s.at(w)
@@ -405,7 +406,7 @@ def folder_select(s, bank, k):
     path = bank_entry(s, k, bank)
     w = s.front()
     s.at(w)
-    ensure(s.bank_inflight[0] == k and s.created and any(s.same(w, p) for p in s.knownpanels), "identifier")
+    ensure(s.bank_inflight[0] == k and writable(s) and any(s.same(w, p) for p in s.knownpanels), "identifier")
     ensure(s.v(w, "Identifier") == "open-panel" and not s.find(w, "Sheet", depth=1), "unexpected sheet")
     ensure(s.v(s.get(w, "PopUpButton", ident="where popup"), "Value") == path.parent.name, "folder")
     # Large instruments can publish their outline in batches. Read only
@@ -447,7 +448,7 @@ def folder_choice(s, bank, k, do=False):
     path = bank_entry(s, k, bank)
     w = s.front()
     s.at(w)
-    ensure(s.bank_inflight[0] == k and s.created and any(s.same(w, p) for p in s.knownpanels), "identifier")
+    ensure(s.bank_inflight[0] == k and writable(s) and any(s.same(w, p) for p in s.knownpanels), "identifier")
     sheet = s.get(w, "Sheet", depth=1)
     ensure(
         s.v(w, "Identifier") == "open-panel" and s.v(sheet, "Identifier") == "GoToWindow", "unexpected sheet"
@@ -575,9 +576,9 @@ def browser_one(s, panel, role, name=None):
 def check_take(s, w):
     check_lock()
     ensure(s.same(w, s.project()) and s.fresh(w) and s.same(w, s.own), "not an owned project")
-    ensure(s.created and s.path == s.doc(w) and s.v(w, "Document") not in s.prevdocs, "unowned draft")
+    ensure(writable(s) and s.path == s.doc(w) and s.v(w, "Document") not in s.prevdocs, "unowned draft")
     ensure(
-        re.fullmatch(r"무제(?: \d+)? - 트랙", s.v(w, "Title") or "") and s.meta["digest"] == sha(s.src),
+        (not s.created or re.fullmatch(r"무제(?: \d+)? - 트랙", s.v(w, "Title") or "")) and s.meta["digest"] == sha(s.src),
         "expected a fresh MIDI import",
     )
     ensure(

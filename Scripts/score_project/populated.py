@@ -1,0 +1,295 @@
+"""Edit only a closed, fingerprinted Logic copy with a complete MIDI baseline."""
+from contextlib import contextmanager
+from hashlib import sha256
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from .package import fingerprint, require, revision
+from ..score_performance.wire import read_song
+from ..score_rebuild import midi
+from ..score_rebuild_roundtrip import events, without_ramps
+
+BAR_ONE = 38400
+
+
+@contextmanager
+def editing(session, source, expected):
+    """Only the verified, disposable copy may receive an instrument before Save As."""
+    require(not session.created and not session.own and not session.path
+            and not getattr(session, "binding_copy", None), "session_in_use")
+    with revision(source, session.root, expected) as work:
+        session.binding_copy = work, work.lstat(), expected
+        try:
+            yield work
+        finally:
+            del session.binding_copy
+
+
+def writable(session):
+    if session.created:
+        return True
+    pinned = getattr(session, "binding_copy", None)
+    if not isinstance(pinned, tuple):
+        return False
+    path, identity, expected = pinned
+    require(session.path == path and path.resolve() == path and path.is_dir()
+            and os.path.samestat(identity, path.lstat()) and fingerprint(path) == expected, "copy_changed")
+    return True
+
+
+def tempo_edits(aligned, plan, baseline):
+    """Logic's project ticks include the ten-bar preroll. Only extend a measured flat map."""
+    require(plan["complete"] is True and not plan["diagnostics"] and
+            sha256(aligned).hexdigest() == plan["sha256"], "alignment_changed")
+    ppq, tempi, meters, parts = events(aligned)
+    out, prior, signatures, observed = events(baseline)
+    require(ppq == 960 and out == 480 and parts.keys() == observed.keys(), "changed_layout")
+    require(meters == [(2*t, n, d) for t, n, d in midi._in_force(signatures)], "meter_changed")
+    require(tempi and tempi[0][0] == 0 and len(prior) == 1 and prior[0][0] == 0,
+            "ambiguous_conductor")
+    for name, wanted in parts.items():
+        actual, _ = without_ramps(wanted, observed[name])
+        require(len(wanted) == len(actual) and all(
+            a[1:] == b[1:] and abs(a[0] - 2*b[0]) <= 2 for a, b in zip(wanted, actual)
+        ), "performance_changed")
+    changes = []
+    if prior[0][1] != tempi[0][1]:
+        changes.append(dict(field="tempo_point", point=1, value=60_000_000/tempi[0][1]))
+    for t, us in tempi[1:]:
+        changes.append(dict(field="tempo_add", tick=BAR_ONE+t, value=60_000_000/us))
+    return changes
+
+
+def delete_notes(primary):
+    """Never empty a region. The retained controllers anchor its independent export."""
+    song, _ = read_song(primary)
+    require(song.type == 1 and not any(not m.is_meta for m in song.tracks[0]), "changed_layout")
+    result = []
+    names = set()
+    for track in song.tracks[1:]:
+        labels = [m.name for m in track if m.type == "track_name"]
+        require(len(labels) == 1 and track.name.strip() and track.name not in names, "ambiguous_region")
+        names.add(track.name)
+        if any(m.type == "note_on" and m.velocity for m in track):
+            require(any(m.type == "control_change" for m in track), "no_controller_anchor")
+            result.append(dict(field="notes", region=track.name, change=dict(delete=True)))
+    require(result, "empty_score")
+    return result
+
+
+def export(session, label):
+    """Read all tracks. A muted strip would be silently absent in Logic's SMF."""
+    require(session.mute_state() == dict.fromkeys(session.titles, False), "unexpected_export_mutes")
+    data = session.export_bytes(label)
+    require(session.mute_state() == dict.fromkeys(session.titles, False), "export_mutes_changed")
+    return data
+
+
+def edit_copy(live, source, destination, changes):
+    """Apply absolute edits to another closed copy. The caller checks a new Logic export."""
+    require(changes and not os.path.lexists(destination) and destination.parent == source.parent
+            and source.suffix == destination.suffix == ".logicx", "unsafe_destination")
+    sealed = fingerprint(source)
+    require(live.read_document_count() == 0, "unexpected_document")
+    try:
+        _, refused = live.call("project.offline_edit", dict(
+            source=str(source), destination=str(destination), confirmed=True, edits=changes))
+        require(not refused and live.read_document_count() == 0, "offline_edit_incomplete")
+        require(fingerprint(destination) != sealed, "unchanged_copy")
+    finally:
+        require(fingerprint(source) == sealed, "source_changed")
+
+
+def reopen(session, path):
+    session.created = False
+    session.settings()
+    session.reopen(path)
+    require(session.doc(session.project()) == path and list(session.mapping()) == list(session.titles),
+            "wrong_reopen")
+
+
+def bind_copy(session, source, destination, aligned, plan, headers, expected_samples):
+    """Bind only after the reopened, tempo-edited copy agrees with the full aligned performance."""
+    from ..score_rebuild import exchange, locales
+    from ..score_rebuild_roundtrip import aligned_export
+
+    session.package = destination
+    with editing(session, source, fingerprint(source)) as work:
+        reopen(session, work)
+        require(locales.read_headers(session) == headers, "routing_layout_changed")
+        aligned_export(aligned, plan, export(session, "before-binding"),
+                       titles={k: row[0] for k, row in zip(session.titles, headers)})
+        saved = exchange.install(session, {})
+        locales.verify_headers(session)
+        session.save_as(destination, True)
+        require(session.doc(session.project()) == destination, "save_changed")
+        raw = export(session, "bound")
+        aligned_export(aligned, plan, raw, titles=session.titles)
+        session.restore_collection()
+        session.close()
+    from ..score_rebuild import proof
+    return raw, saved, proof.package(destination, session.score, expected_samples)
+
+
+def check_strips(session, saved):
+    from Scripts import ui_flows
+    from ..score_rebuild import exchange, locales, unattended
+
+    locales.verify_headers(session)
+    levels = {}
+    for lane, name in session.titles.items():
+        exchange.browser(session, False)
+        session.focus(lane)
+        inserts = exchange.verify_strip(session, lane, name, levels)
+        bypass = session.get(inserts["Channel EQ"], "CheckBox", ui_flows.find("eq_bypass")["title"])
+        require(session.v(bypass, "Value") == 1, "unexpected_insert")
+    unattended.verify_levels(session.score, {}, saved, levels)
+
+
+def bounce_set(session, directory, targets):
+    """Run the requested subset on the open score, restoring the original mix on every exit."""
+    from ..score_bounces.pcm import validated_stamp
+
+    require(directory == session.root or session.root in directory.parents, "unsafe_destination")
+    captured = {}
+    def confirmed(states):
+        return session.inspector_mutes() == states and session.mute_state() == states
+
+    before = session.mute_state()
+    require(before == dict.fromkeys(session.titles, False) and confirmed(before), "unexpected_mutes")
+    try:
+        for name, spec in targets.items():
+            states = {row["id"]: row["mute"] for row in spec["tracks"]}
+            require(states.keys() == before.keys() and len(states) == len(spec["tracks"]), "track_coverage")
+            path = directory / (name + ".wav")
+            require(path.parent == directory and not os.path.lexists(path), "existing_output")
+            session.set_mutes(states)
+            require(confirmed(states), "mute_unconfirmed")
+            # Logic writes directly to the final name and may leave a valid-looking short
+            # WAVE on interruption. Expose only a verified file, without overwriting a race.
+            with TemporaryDirectory(dir=session.root) as scratch:
+                pending = Path(scratch)/path.name
+                session.bounce(str(pending.relative_to(session.root).with_suffix("")))
+                require(list(pending.parent.iterdir()) == [pending] and confirmed(states),
+                        "bounce_unverified")
+                validated_stamp(pending, spec["range"][1])
+                os.link(pending, path, follow_symlinks=False)
+                pending.unlink()
+                captured[path.name] = validated_stamp(path, spec["range"][1])
+    finally:
+        try:
+            session.set_mutes(before)
+            require(confirmed(before), "restore_failed")
+        finally:
+            session.restore_output()
+    return captured
+
+
+def matrices(session, primary, empty, plan, levels, verify, *, deterministic):
+    """Reopen both projects twice. Check the exported score before and after every mute series."""
+    from ..score_bounces.plan import jobs, check, digest
+    from ..score_bounces.revision import score_pair
+    from ..score_bounces.verify import measure, compare_runs
+
+    check(plan["stage"] == "final" and plan["gain_db"] == 0 and type(deterministic) is bool,
+          "unsupported_capture")
+    frozen = digest(plan)
+    targets = jobs(plan)
+    silent = targets.pop("no_notes")
+    folders, runs = [], []
+    for turn in ("first", "second"):
+        directory = session.root/turn
+        directory.mkdir(mode=0o700)
+        folders.append(directory)
+        pair, captured = [], {}
+        for slot, path, subset in (("score", primary, targets), ("empty_score", empty, {"no_notes": silent})):
+            verify()
+            reopen(session, path)
+            try:
+                check_strips(session, levels)
+                label = turn + "-" + slot
+                data = export(session, label)
+                check(sha256(data).hexdigest() == plan[slot], "changed_score")
+                pair.append(data)
+                if slot == "empty_score":
+                    ids = score_pair(*pair, plan["parts"])
+                    check(ids["controls"] == plan["controls"], "control_mismatch")
+                captured.update(bounce_set(session, directory, subset))
+                check(data == export(session, label + "-after"), "changed_score")
+            finally:
+                if session.in_project() and session.doc(session.own) == path:
+                    session.close()
+            verify()
+            check(digest(plan) == frozen, "changed_plan")
+        runs.append(measure(directory, plan, captured=captured))
+    repeat = compare_runs(*runs, deterministic=deterministic, directories=folders)
+    return dict(runs=runs, repeat=repeat)
+
+
+def check_cleanup(marked, cleaned, helpers):
+    """Only the explicitly named, silent marker regions may vanish during cleanup."""
+    from .exchange import _read, _without_helpers, _text
+    from ..score_performance.sequence import compare_export
+
+    full, clean = _read(marked), _read(cleaned)
+    require(full["ticksPerQuarter"] == clean["ticksPerQuarter"] == 480, "wrong_ppq")
+    slots = []
+    for tick, label in helpers:
+        hits = [i for i, lane in enumerate(full["tracks"]) if i and
+                any(e["bytes"][:2] == [255, 3] and _text(e) == label for e in lane)]
+        require(len(hits) == 1 and hits[0] not in slots, "ambiguous_helpers")
+        slot = hits[0]
+        slots.append(slot)
+        # Logic adds the strip's display name to the controller-only helper.
+        lane = [e for e in full["tracks"][slot] if e["bytes"][:2] != [255, 4]]
+        require(len(lane) == 4 and 2*lane[1]["tick"] == tick, "unexpected_helper")
+        full["tracks"][slot] = lane
+    music = _without_helpers(full, slots)
+    require(len(music["tracks"]) == len(clean["tracks"]), "changed_layout")
+    compare_export(music, clean)
+
+
+def observed(session, source, copy, raw, roles):
+    """Join exported slots to the independently mapped AX track rows in this opening."""
+    require(source != copy and session.doc(session.project()) == copy, "wrong_reopen")
+    epoch = copy.stat().st_ino
+    song, _ = read_song(raw)
+    rows, _ = session.rows()
+    mapping = session.mapping()
+    require(song.type == 1 and roles.keys() == mapping.keys(), "changed_layout")
+    tracks = []
+    for slot, lane in enumerate(song.tracks[1:], 1):
+        require(lane.name in mapping and sum(m.type == "track_name" for m in lane) == 1,
+                "ambiguous_region")
+        matches = [i for i,row in enumerate(rows, 1) if session.same(row, mapping[lane.name][0])]
+        require(len(matches) == 1, "ambiguous_strip")
+        tracks.append(dict(slot=slot, region=lane.name, strip=matches[0], part=lane.name,
+                           epoch=epoch, role=roles[lane.name]))
+    require(len(tracks) == len(mapping) == len({r["strip"] for r in tracks}), "ambiguous_strip")
+    return dict(source=str(source), project=str(copy), epoch=epoch,
+                export=sha256(raw).hexdigest(), tracks=tracks)
+
+
+def conductor(aligned, plan, baseline):
+    import io
+    import mido
+    require(plan["complete"] is True and not plan["diagnostics"] and
+            plan["baseline"] == sha256(baseline).hexdigest() and
+            plan["sha256"] == sha256(aligned).hexdigest(), "alignment_changed")
+    song, _ = read_song(aligned)
+    original, _ = read_song(baseline)
+    require(song.ticks_per_beat == original.ticks_per_beat == 480 and
+            song.tracks[1:] == original.tracks[1:], "performance_changed")
+    clock = mido.MidiFile(type=1, ticks_per_beat=480)
+    lane = mido.MidiTrack()
+    elapsed = 0
+    for msg in song.tracks[0]:
+        elapsed += msg.time
+        if msg.type in ("set_tempo", "time_signature", "end_of_track"):
+            lane.append(msg.copy(time=elapsed))
+            elapsed = 0
+    clock.tracks.append(lane)
+    buf = io.BytesIO()
+    clock.save(file=buf)
+    return buf.getvalue()

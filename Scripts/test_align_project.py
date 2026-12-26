@@ -308,6 +308,30 @@ class Alignment(unittest.TestCase):
         self.assertTrue(plan["complete"], plan["diagnostics"])
         self.assertEqual({e["tick"] for e in after["tracks"][0] if e["bytes"][1] in (81,88)}, {0,7680})
 
+    def test_reopened_audio_grid_checks_every_release_and_transition(self):
+        from .score_rebuild_roundtrip import aligned_export
+        raw, plan = run(*source())
+        song = mido.MidiFile(file=BytesIO(raw))
+        song.ticks_per_beat = 480
+        for track in song.tracks:
+            for msg in track:
+                msg.time //= 2
+
+        def check():
+            buf = BytesIO()
+            song.save(file=buf)
+            return aligned_export(raw, plan, buf.getvalue())
+
+        self.assertEqual(check()["maxTicks"], 0)
+        change = next(m for m in song.tracks[0] if m.type == "set_tempo" and m.tempo == 600000)
+        change.time += 2
+        with self.assertRaisesRegex(InvalidScore, "event_displaced|invalid_smf"):
+            check()
+        change.time -= 2
+        next(m for m in song.tracks[1] if m.type == "note_off").velocity += 1
+        with self.assertRaisesRegex(InvalidScore, "changed_event"):
+            check()
+
     def test_no_default_grid_or_meter_for_unaccented_and_compound_ambiguity(self):
         for options in (dict(flat=True), dict(straight=True)):
             with self.subTest(options=options), self.assertRaisesRegex(InvalidScore,"ambiguous_meter"):

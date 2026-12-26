@@ -1155,6 +1155,14 @@ class UI:
         self.press(self.get(sheet, "Button", "생성"), w, closes=True)
         wait(lambda: not self.find(w, "Sheet", depth=1), "track ready")
         time.sleep(1.3)
+        self.import_clock_or_score(src, self.meta["digest"])
+        self.revert_policy()
+        note("imported", src.name)
+        self.inventory()
+
+    def import_clock_or_score(self, src, digest):
+        w = self.project()
+        ensure(sha(src) == digest, "input changed")
         self.menu(*ui_flows.menu("import_midi"))
         self.panel(src, "가져오기", opening=True)
         time.sleep(0.8)
@@ -1170,10 +1178,7 @@ class UI:
             self.press(self.get(alert, "Button", "템포 가져오기"), alert, closes=True)
         wait(self.in_project, "imported", 45)
         time.sleep(3)
-        ensure(sha(src) == self.meta["digest"], "input changed")
-        self.revert_policy()
-        note("imported", src.name)
-        self.inventory()
+        ensure(sha(src) == digest, "input changed")
 
     def reopen(self, path):
         private(path)
@@ -1287,12 +1292,14 @@ class Session(UI):
         rows, areas = self.rows()
         result = {}
         used = set()
+        isolated = self.meta.get("isolated", ())
+        helpers = []
         for a in areas:
             for e in self.find(a, "LayoutItem", depth=1):
                 desc = self.v(e, "Description") or ""
                 name = desc.split(",")[0].strip()
                 ensure(
-                    name in self.meta["lanes"] and name not in result,
+                    (name in self.meta["lanes"] or name in isolated) and name not in result,
                     "unrecognized or duplicate region " + name,
                 )
                 rd = self.v(a, "Description")
@@ -1313,7 +1320,13 @@ class Session(UI):
                 i, row = one(matches, "owned row " + name)
                 ensure(self.v(self.get(row, "CheckBox", "솔로"), "Value") == 0, "solo active or not measured")
                 used.add(i)
-                result[name] = (row, e)
+                if name in isolated:
+                    button = self.get(row, "CheckBox", ui_flows.find("track_mute")["title"])
+                    ensure(self.v(button, "Value") == 1 and "음소거" in desc, "helper_unmuted")
+                    helpers.append((i, name))
+                else:
+                    result[name] = (row, e)
+        ensure(helpers == list(enumerate(isolated, len(rows)-len(isolated))), "helper_isolation")
         if check_all:
             ensure(
                 result.keys() == self.meta["lanes"].keys(),
@@ -1321,14 +1334,17 @@ class Session(UI):
             )
         return result
 
-    def export(self, label):
+    def export_bytes(self, label):
         path = private(self.root / (label + ".mid"))
         ensure(not os.path.lexists(path), "existing export")
         self.menu("파일", "내보내기", "모든 MIDI 트랙을 MIDI 파일로…")
         self.panel(path, "저장")
         time.sleep(0.5)
         self.project()
-        _, report = midi.verify(self.score, data(path))
+        return data(path)
+
+    def export(self, label):
+        _, report = midi.verify(self.score, self.export_bytes(label))
         self.log("export", report)
         return report
 
@@ -1355,6 +1371,24 @@ class Session(UI):
             all(bool(self.v(e, "Selected")) == (name == lane) for name, (r, e) in self.mapping().items()),
             "selection " + lane,
         )
+
+    def inspector_mutes(self):
+        from . import exchange
+        values = {}
+        for lane, title in self.titles.items():
+            self.focus(lane)
+            exchange.focus_ok(self, lane)
+            details = list(exchange.deep(self, exchange.inspector(self)))
+            labels = [self.v(e, "Value") for e, role in details if role == "AXStaticText"]
+            ensure(lane in labels and title in labels, "wrong inspector")
+            strip = one([e for e, role in details if role == "AXLayoutItem" and title in self.desc(e)],
+                        "instrument strip")
+            mute = one([e for e, role in exchange.deep(self, strip) if role == "AXButton"
+                        and "음소거" in (self.v(e, "Description"), self.v(e, "Title"))], "strip mute")
+            value = self.v(mute, "Value")
+            ensure(value in ("끔", "켬"), "unknown strip mute")
+            values[lane] = value == "켬"
+        return values
 
     def mute_state(self):
         values = {}
@@ -1498,6 +1532,9 @@ class Session(UI):
         path = private(self.root / (name + ".wav"))
         ensure(not path.exists(), "occupied render")
         before = self.mute_state()
+        verify = getattr(self, "verify_bounce_mutes", False) and mode == "render"
+        if verify:
+            ensure(self.inspector_mutes() == before == self.mute_state(), "mute_unconfirmed")
         note("render request", name, [k for k, v in before.items() if not v])
         start = time.time()
         w = self.render_dialog()
@@ -1514,7 +1551,10 @@ class Session(UI):
         self.panel(path, "바운스")
         # Read with the depth Logic actually wrote: a restore bounce writes the original output depth (22:51: a
         # float-size wait on a 24-bit reset file ran to its 740 s timeout, twice).
-        return self.read_render(name, before, start, mode, self.depth)
+        result = self.read_render(name, before, start, mode, self.depth)
+        if verify:
+            ensure(self.inspector_mutes() == before == self.mute_state(), "bounce_unverified")
+        return result
 
     def read_render(self, name, before, start, mode="render", depth="24비트"):
         import soundfile as sf
