@@ -229,6 +229,16 @@ struct Issue1565ClientDisconnectTests {
         #expect(await Self.waitFor(recorder, "exit(1)"))
     }
 
+    @Test(arguments: ["logic_mixer.set_input_bus_verified", "logic_mixer.ensure_aux_bus_verified",
+                      "logic_mixer.remove_aux_bus_verified", "track.rename"])
+    func eofAllowsCheckedRoutingReadback(operation: String) {
+        let shutdown = DisconnectShutdown(inFlightMutation: { operation }, pendingReplies: { 1 },
+            stop: {}, exitProcess: { _ in }, log: { _ in })
+        #expect(shutdown.drainLimit(for: "stdin_eof") == (operation == "track.rename" ? 10 : 30))
+        #expect(shutdown.drainLimit(for: "stdout_closed") == 1)
+        #expect(shutdown.drainLimit(for: "SIGHUP") == 1)
+    }
+
     @Test("stdin EOF waits for owed replies; a reply that could not be written exits 1")
     func eofWaitsForOwedRepliesAndReportsAFailedFlush() async {
         let recorder = Recorder()

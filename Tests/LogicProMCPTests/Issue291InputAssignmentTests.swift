@@ -200,6 +200,21 @@ struct Issue291InputAssignmentTests {
         #expect(fixture.open == nil)
     }
 
+    @Test(arguments: [true, false])
+    func verifiedInputFinishesRegionRestoration(restored: Bool) throws {
+        var selected = false
+        let reply = AccessibilityChannel.finishVerifiedInput(["after": 6]) {
+            selected = restored
+            return selected
+        }
+        let body = try #require(sharedJSONObject(reply.message))
+        #expect(selected == restored)
+        #expect(body["state"] as? String == (restored ? "A" : "B"))
+        let reported = try #require(body["region_selection_restored"] as? Bool)
+        #expect(reported == restored)
+        #expect(body["after"] as? Int == 6)
+    }
+
     @Test("Actual checked input changes and explicitly requested inverse", arguments: [1, 256])
     func writesOnlyTheExactOfferedInput(_ destination: Int) async throws {
         let f = try Fixture()

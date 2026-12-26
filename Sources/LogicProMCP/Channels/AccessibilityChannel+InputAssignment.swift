@@ -12,6 +12,19 @@ extension AccessibilityChannel {
             selectedHeaderRequired: false, sourceDisposition: sourceDisposition, observingPeerHeaders: [])
     }
 
+    static func finishVerifiedInput(_ fields: [String: Any], restoring: () -> Bool?) -> ChannelResult {
+        var receipt = fields
+        if let restored = restoring() {
+            receipt["region_selection_restored"] = restored
+            if !restored {
+                receipt["safe_to_retry"] = false
+                receipt["hint"] = "Input checked, but region selection restoration was not verified."
+                return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: receipt))
+            }
+        }
+        return .success(HonestContract.encodeStateA(extras: receipt))
+    }
+
     /// Bounded bus-to-bus input replacement on an exact physical-output sink
     /// with no occupied sends. This grants no general partial-graph write,
     /// physical-input, aux creation, or input-format conversion authority.
@@ -113,21 +126,25 @@ extension AccessibilityChannel {
             && InputBusSagaAdapter.sourceRenewalObserver == nil
         let regions = standalone
             ? InspectionRegionSelection(runtime: runtime, strict: true) : nil
+        func restoreInputSelection() -> Bool? {
+            guard let regions, regions.before.scopeComplete,
+                  regions.before.regions.contains(where: { $0.selected }) else { return nil }
+            return OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
+                guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
+                      let pid = runtime.logicProPID(), runtime.focusedApplicationPID() == pid,
+                      let windows = runtime.onScreenWindowList(),
+                      LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0,
+                      checkedOutputPopupMenus(in: original.mixer, runtime: runtime.ax)?.isEmpty == true,
+                      !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked,
+                      runtime.modifiersDown().isEmpty else { return false }
+                var effects = SessionPopulationObservation.UIEffects(navigationPerformed: true)
+                return regions.restore(runtime: runtime, effects: &effects)
+            }
+        }
         func interruptedInput() -> ChannelResult? {
             guard direct, !OperationTraceContext.canPrepareMenu else { return nil }
             let error = OperationTraceContext.menuChoiceError
-            if let regions, regions.before.scopeComplete, regions.before.regions.contains(where: { $0.selected }) {
-                let restored = OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
-                    guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
-                          let pid = runtime.logicProPID(), runtime.focusedApplicationPID() == pid,
-                          let windows = runtime.onScreenWindowList(),
-                          LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0,
-                          checkedOutputPopupMenus(in: original.mixer, runtime: runtime.ax)?.isEmpty == true,
-                          !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked,
-                          runtime.modifiersDown().isEmpty else { return false }
-                    var effects = SessionPopulationObservation.UIEffects(navigationPerformed: true)
-                    return regions.restore(runtime: runtime, effects: &effects)
-                }
+            if let restored = restoreInputSelection() {
                 extras["region_selection_restored"] = restored
                 if !restored { extras["safe_to_retry"] = false }
             }
@@ -276,7 +293,7 @@ extension AccessibilityChannel {
         if observed == .bus(destination) {
             extras["after"] = OutputAssignment.bus(destination).json; extras["changed"] = false
             extras["verify_source"] = "ax_input_menu_checkmark"
-            return .success(HonestContract.encodeStateA(extras: extras))
+            return finishVerifiedInput(extras, restoring: restoreInputSelection)
         }
         guard let pid = runtime.logicProPID(), let windows = runtime.onScreenWindowList(),
               LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0,
@@ -542,6 +559,6 @@ extension AccessibilityChannel {
             before: observed, after: actual, checkedAfter: after, runtime: runtime, creation: ownedCreation) else {
             return uncertain(.readbackUnavailable, "The input changed but native effect custody could not be retained; stop dependent writes.")
         }
-        return .success(HonestContract.encodeStateA(extras: extras))
+        return finishVerifiedInput(extras, restoring: restoreInputSelection)
     }
 }

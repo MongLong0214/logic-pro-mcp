@@ -969,7 +969,7 @@ extension Issue965HeldSelectionAssociationTests {
     }
 
     @Test("All view probes only unique candidates and fences physical references across both reads",
-          arguments: ["restored", "duplicate", "wrong_header", "scroll_refused", "moved", "no_hint", "one_hint"])
+          arguments: ["restored", "duplicate", "duplicate_return", "wrong_header", "scroll_refused", "moved", "no_hint", "one_hint"])
     func allViewThirtyStrips(profile: String) async throws {
         let f = try Fixture(withViewport: true, fourTracks: true, extraMixerStrips: 26)
         defer { f.removeBundle() }
@@ -1003,6 +1003,13 @@ extension Issue965HeldSelectionAssociationTests {
                 var row = ChannelStripState(trackIndex: i)
                 row.name = order.firstIndex(of: i).map { tracks[$0].name } ?? "Bus \(i)"
                 if profile == "duplicate" && i == 2 { row.name = tracks[2].name }
+                if profile == "duplicate_return" {
+                    if i == 2 {
+                        row.name = tracks[2].name
+                        row.inputObservation = .init(state: .observedSource, source: "Bus 3")
+                    }
+                    if i == 13 { row.inputObservation = .init(state: .noSlot, source: nil) }
+                }
                 if profile == "no_hint" || (profile == "one_hint" && i != 1) { row.name = "Duplicate" }
                 row.physicalBinding = .init(window: f.window, mixer: f.mixer, strip: f.strips[i], document: held.document)
                 return row
