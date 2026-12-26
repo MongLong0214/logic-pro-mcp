@@ -150,8 +150,9 @@ extension LogicProjectData {
         let triples = sequenceTriples().filter { $0.slot == slot }
         guard triples.count == 1, let triple = triples.first else { throw refusal }
         let seq = records[triple.start]
-        guard seq.payloadSize >= 309, bytes[seq.start + TrackAdd.groupKindAt] != TrackAdd.groupKind,
-              seq.payloadSize == 309 + sequenceShift(seq), Self.u16(bytes, seq.end - 75) == id else { throw refusal }
+        let shift = try sequenceShift(seq)
+        guard bytes[seq.start + TrackAdd.groupKindAt] != TrackAdd.groupKind,
+              seq.payloadSize == 309 + shift, Self.u16(bytes, seq.payload + TrackAdd.seqObjectAt + shift) == id else { throw refusal }
         let remaining = rows.filter { $0.objectID != id }
         let old = Self.u32(bytes, registry.payload + Registry.objectAt)
         let selection = old == id ? remaining[min(pos, remaining.count - 2)].objectID : old

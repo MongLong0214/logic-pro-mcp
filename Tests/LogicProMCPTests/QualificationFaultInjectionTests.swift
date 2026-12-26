@@ -119,7 +119,6 @@ struct QualificationFaultInjectionTests {
         "Requires `swift build -c release` before scanning the release binary."
     ))
     func releaseBinaryContainsNoFaultInjectionEnvString() throws {
-<<<<<<< HEAD
         let url = Self.releaseExecutableURL
         let launcher = try Data(contentsOf: url, options: .mappedIfSafe)
         // A local gated build launches a sibling executable. Scan its bytes too.
@@ -128,16 +127,10 @@ struct QualificationFaultInjectionTests {
             images.append(try Data(contentsOf: URL(fileURLWithPath: url.path + "-gated"), options: .mappedIfSafe))
         }
         for data in images {
-            for key in ["LOGIC_PRO_MCP_FAULT_INJECT", "LOGIC_MCP_MENU_PROBE", "LOGIC_MCP_MENU_PROBE_DEADLINE", "menu-probe "] {
+            for key in ["LOGIC_PRO_MCP_FAULT_INJECT", "LOGIC_MCP_MENU_PROBE", "LOGIC_MCP_MENU_PROBE_DEADLINE", "menu-probe ",
+                        "LOGIC_MCP_PROBE_862_LCD", "LCD862 ", "TX862 "] {
                 #expect(data.range(of: Data(key.utf8)) == nil, "Unexpected release seam: \(key)")
             }
-=======
-        let data = try Data(contentsOf: Self.releaseExecutableURL, options: .mappedIfSafe)
-        let needle = Data("LOGIC_PRO_MCP_FAULT_INJECT".utf8)
-        #expect(data.range(of: needle) == nil)
-        for marker in ["LOGIC_MCP_PROBE_862_LCD", "LCD862 ", "TX862 "] {
-            #expect(data.range(of: Data(marker.utf8)) == nil, "Release contains MCU probe marker \(marker)")
->>>>>>> 5b4055dcf29f1a5f7336d6667d7a7f9914c5c2e4
         }
     }
 

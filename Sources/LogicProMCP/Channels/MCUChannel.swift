@@ -401,13 +401,10 @@ actor MCUChannel: Channel {
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         switch operation {
-<<<<<<< HEAD
         case "mixer.set_volume", "mixer.set_pan":
             return await withBankExclusion { await self.moveMixer(operation, params) }
-=======
         case "plugin.set_param_verified":
             return await pluginWrite(params)
->>>>>>> 5b4055dcf29f1a5f7336d6667d7a7f9914c5c2e4
         case "mixer.bank":
             return await executeBank(params)
         case "mixer.set_send":
@@ -2730,15 +2727,12 @@ extension MCUChannel {
     }
 
     fileprivate func resetSurfaceReadback() {
-<<<<<<< HEAD
         motors.removeAll()
         rings.removeAll()
         selectedStrips.removeAll()
         panAssigned = false
         flipped = nil
-=======
         redraw = nil
->>>>>>> 5b4055dcf29f1a5f7336d6667d7a7f9914c5c2e4
         timeDisplay = MCUTimeDisplay()
         transportLEDs = MCUTransportLEDs()
     }

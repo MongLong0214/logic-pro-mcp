@@ -1400,13 +1400,9 @@ actor LogicProServer {
         let seek = OperationRegistry.spec(tool: tool, command: command).map {
             [OperationID.transportGotoPosition, .navigateGotoBar, .navigateGotoMarker, .midiMMCLocate].contains($0.id)
         } ?? false
-<<<<<<< HEAD
-        let forwardsCallerCancellation = operationID == .projectSetTempoEvent
-            || seek || ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
-=======
         let organize = tool == "logic_project" && command == "offline_edit" && commandParams["organize_plan"] != nil
-        let forwardsCallerCancellation = organize || seek || ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
->>>>>>> 6e9e36aa61e0ad19b1e78924ff445522835b5338
+        let forwardsCallerCancellation = organize || operationID == .projectSetTempoEvent
+            || seek || ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
             || (tool == "logic_midi" && ["send_note", "send_chord"].contains(command))
         if ownedObservationRead && Task.isCancelled {
             return toolStateCResult(.cancelled,

@@ -295,6 +295,31 @@ extension Issue1906OfflineSendsTests {
         #expect(Self.flags(d, owner: 1) == [1, 0, 0, 0, 0, 0, 0, 0, 1])
     }
 
+    @Test("An empty name moves the native object to +222 but keeps the fixed track header at +234")
+    func emptySequenceNames() throws {
+        for (size, offset) in [(297, 222), (345, 234), (310, 234)] {
+            var project = Self.flaggedProjectBytes()
+            var payload = [UInt8](repeating: 0, count: size)
+            LogicProjectData.put16(&payload, offset, 88)
+            var seq = Edit.record("qeSM", ver: 1, payload)
+            LogicProjectData.put16(&seq, 10, 24)
+            project += seq + Edit.record("qSvE", ver: 1, [UInt8](repeating: 0, count: 16))
+            LogicProjectData.put32(&project, 0x10, project.count - 24)
+            let data = try LogicProjectData(bytes: project)
+            var table = [UInt8](repeating: 0, count: 80)
+            table[16] = 88
+            table[32] = 24
+            if size == 310 {
+                // A plausible object at the reference offset must not authorize an unknown layout.
+                #expect(throws: LogicProjectData.Failure.self) {
+                    try data.soundEntry(table, data.sequenceTriples(), 88)
+                }
+            } else {
+                #expect(try data.soundEntry(table, data.sequenceTriples(), 88))
+            }
+        }
+    }
+
     @Test("localized automation sequences retain the object link after the padded title")
     func localizedSequence() throws {
         var project = Self.flaggedProjectBytes()
@@ -311,8 +336,8 @@ extension Issue1906OfflineSendsTests {
         var table = [UInt8](repeating: 0, count: 80)
         table[16] = 88
         table[32] = 24
-        #expect(parsed.soundEntry(table, parsed.sequenceTriples(), 88))
-        #expect(!parsed.soundEntry(table, parsed.sequenceTriples(), 92))
+        #expect(try parsed.soundEntry(table, parsed.sequenceTriples(), 88))
+        #expect(try !parsed.soundEntry(table, parsed.sequenceTriples(), 92))
     }
 
     // The v0.22.0 corpus directory, with its projects left in their original bundles.

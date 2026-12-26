@@ -271,7 +271,6 @@ def smf(path):
     return sorted(notes)
 
 
-<<<<<<< HEAD
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
@@ -385,7 +384,8 @@ def aux_added(before, after):
             and isinstance(source, dict) and source.get("kind") == "bus"
             and type(source.get("number")) is int and source["number"] > 0
             and routes == sends + [[source, False]])
-=======
+
+
 def chord_rows(labels, description, help_text):
     """Read the fixture's whole beats, including members without their own AX item."""
     def words(*keys):
@@ -421,7 +421,6 @@ def chord_rows(labels, description, help_text):
             raise ValueError(f"unverified whole beat {rest}")
         rows.append([int(pos[1]), int(pos[2] or 1), name.strip()])
     return rows
->>>>>>> 2ab776ee3518a5728736c49b5778512fb35db682
 
 
 def unmet(expect, before, after, reply):
@@ -1781,18 +1780,6 @@ RunLoop.main.run()
         raise RuntimeError("missing Chord Track menu")
 
     def read_chords(self):
-<<<<<<< HEAD
-        """The chord groups of the Chord Track; shown for the reading and hidden again when it was hidden."""
-        path, lane = ["trackMenuBar", "chordTrackGlobalTracksMenuItem", "chordTrackMenuItem"], self.chord_track()
-        shown = lane is not None
-        if not shown:
-            self.press_menu(path)
-            lane = wait_for(self.chord_track, lambda item: item is not None, 1)
-        out = [] if lane is None else [self.get(e, "AXDescription") for e, _ in self.ax.walk(lane, 1) if self.get(e, "AXRole") == "AXGroup" or self.get(e, "AXRole") == "AXLayoutItem"]
-        if not shown:
-            self.press_menu(path)
-        return [x for x in out if x]
-=======
         lane = self.chord_track()
         hidden = lane is None
         try:
@@ -1836,7 +1823,6 @@ RunLoop.main.run()
                 self.toggle_chords()
                 if self.chord_track() is not None:
                     raise RuntimeError("Chord Track remained visible")
->>>>>>> 2ab776ee3518a5728736c49b5778512fb35db682
 
     # menus and dialogs, by this script's own hand
     def by_menu(self, path):

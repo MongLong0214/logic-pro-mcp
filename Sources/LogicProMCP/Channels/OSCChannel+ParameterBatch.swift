@@ -589,7 +589,6 @@ extension OSCChannel {
             let message = Self.merging(["replayed": true], into: earlier.response)
             return earlier.succeeded ? .success(message) : .error(message)
         }
-<<<<<<< HEAD
         if let rawAdvice = params["recommendation"] {
             guard let insert = params["approved_insert"], insert.hasPrefix("ins_"),
                   let object = JSONInspector.parse(Data(rawAdvice.utf8)) as? [String: String],
@@ -597,14 +596,14 @@ extension OSCChannel {
                   let id = params["plugin"].flatMap(OSCPluginTarget.init(requested:))?.identity,
                   object == PluginsDispatcher.issueAdvice(plugin: id, fingerprint: fingerprint, changes: requests, target: insert)
             else { return refuse(operation, "the insert or settings differ from the issued recommendation") }
-=======
+        }
         if params["plugin"] == "Raum" {
             guard requests.count == 1, let request = requests.first,
                   let change = Self.raumChange(request), !listStopped else {
                 return batchFailure(operation, .invalidParams, "Raum accepts one bound Mix row in percent",
                                     written: false, extras: [:])
             }
-            var record = AppliedParameters(digest: digest, target: target, written: [], response: "{}", succeeded: false)
+            var record = AppliedParameters(digest: digest, target: target, originalCircuit: nil, written: [], response: "{}", succeeded: false)
             applied[key] = record
             let result = await raumWrite(params, ref: change.ref, value: change.value, expected: change.expected)
             guard result.isSuccess, let data = Self.raumReceipt(result, ref: change.ref, value: change.value) else {
@@ -626,7 +625,6 @@ extension OSCChannel {
             record.succeeded = true
             applied[key] = record
             return .success(message)
->>>>>>> f60766df1a995c9610a562d3fb024e9b84db3bfb
         }
         let plugin: FocusedPlugin
         switch await focus(operation, params, write: true) {
@@ -765,8 +763,6 @@ extension OSCChannel {
         return result
     }
 
-<<<<<<< HEAD
-=======
     // #306 uses this engine's target, digest, replay ledger and inverse records.
     // One qualified row means an uncertain action must stop without compensation.
     static func raumChange(_ row: [String: Any]) -> (ref: String, value: Int, expected: Int?)? {
@@ -818,13 +814,6 @@ extension OSCChannel {
             "detail": body?["what_was_observed"] as? String ?? "no verified Mix receipt"]))
     }
 
-    private static func namesType(_ request: [String: Any], plugin: String?) -> Bool {
-        guard let param = request["param"] as? String, let id = plugin.flatMap(OSCPluginTarget.init(requested:))?.identity else { return false }
-        return (OSCParameterTable.entry(plugin: id, param: param) ?? OSCParameterTable.entry(plugin: id, surfaceName: param))?.key
-            == OSCParameterTable.typeKey
-    }
-
->>>>>>> f60766df1a995c9610a562d3fb024e9b84db3bfb
     static func alsoChanged(_ before: [SurfaceValue], _ after: [SurfaceValue], except requested: Set<Int>) -> [[String: Any]] {
         var changes: [[String: Any]] = before.compactMap { was in
             guard !requested.contains(was.position) else { return nil }

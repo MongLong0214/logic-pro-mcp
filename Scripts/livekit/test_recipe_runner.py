@@ -1375,8 +1375,13 @@ class ReviewTests(unittest.TestCase):
     def test_chord_members_and_menu(self):
         import probe_menu_interruptions as menu
         rows = [[3, 1, "c major"], [3, 3, "d major/f sharp"]]
-        reply = dict(cancel_received="after_change", created_at_bar=3, observed_at_bar=["d major/f sharp"])
+        reply = dict(cancel_received="after_change", created_at_bar=3, created_at_beat=3,
+                     steps_confirmed=["root", "quality", "bass"], observed_at_bar=["d major/f sharp"])
         self.assertTrue(menu.agrees("edit.write_chord", rows[:1], rows, reply))
+        for field in ("created_at_beat", "steps_confirmed"):
+            incomplete = {k: v for k, v in reply.items() if k != field}
+            self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows, incomplete))
+        self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows, dict(reply, state="A", steps_confirmed=["root"])))
         self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows[:1]+[[3,2,rows[1][2]]], reply))
         it = R.Live.__new__(R.Live)
         it.labels = json.loads(R.LEDGER.read_text())["labels"]

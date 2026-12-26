@@ -453,6 +453,11 @@
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs the fixture builder (DESIGN 3 F2) and a host filesystem readback"
     },
     {
+      "operation": "project.set_tempo_event",
+      "reason": "unknown_param_probe_only",
+      "detail": "The gate only probes unknown parameters. Editing an existing Tempo List event needs an independent map readback and a verified inverse."
+    },
+    {
       "operation": "system.clear_traces",
       "reason": "readback_not_compared",
       "detail": "the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared"

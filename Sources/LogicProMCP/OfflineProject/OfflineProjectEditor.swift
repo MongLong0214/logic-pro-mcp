@@ -963,12 +963,6 @@ enum OfflineProjectEditor {
                     throw LogicProjectData.Failure.outOfRange("the project's media folder already holds a different file named \(dest.lastPathComponent); rename the WAV before importing it")
                 }
             }
-<<<<<<< HEAD
-            if request.organize != nil && Task.isCancelled {
-                return refuse("cancelled", "Cancelled before writing edits.", ["write_attempted": copied, "path": target.path])
-            }
-            try Data(edited.bytes).write(to: projectDataURL(target), options: .atomic)
-=======
             let output = try projectDataURL(target)
             let contents = Data(edited.bytes)
             if flex {
@@ -982,8 +976,10 @@ enum OfflineProjectEditor {
                 }
                 try Task.checkCancellation()
             }
+            if request.organize != nil && Task.isCancelled {
+                return refuse("cancelled", "Cancelled before writing edits.", ["write_attempted": copied, "path": target.path])
+            }
             try contents.write(to: output, options: .atomic)
->>>>>>> a46e9260c3b15bfe4edfc25f2ca9b631475f939d
             if request.destination != nil { recordOwned(target, ledger: ownershipLedger) }
         } catch {
             if flex {
@@ -1004,14 +1000,11 @@ enum OfflineProjectEditor {
         var leftOpen = false
         var verified: LogicProjectData?
         for round in 1...2 where failure == nil {
-<<<<<<< HEAD
             if request.organize != nil && Task.isCancelled {
                 failure = "Cancelled before verification round \(round)"
                 break
             }
-=======
             if flex && Task.isCancelled { failure = "Flex cancelled after writing the copy"; break }
->>>>>>> a46e9260c3b15bfe4edfc25f2ca9b631475f939d
             let r = await roundTrip(target: target, ops: request.operations, expected: expected, session: session, verified: &verified)
             rounds.append(r.report.merging(["round": round]) { a, _ in a })
             failure = r.failure
