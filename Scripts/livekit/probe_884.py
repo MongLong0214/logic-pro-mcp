@@ -54,6 +54,17 @@ def read_pair(it, path):
         raise ValueError(row)
 
 
+def fade_reading(reference, faded):
+    def bounds(values):
+        return [round(min(values), 5), round(max(values), 5)]
+    ratios = [b/a for a, b in zip(reference, faded)] if min(reference) >= 32 else []
+    return dict(reference_rms=bounds(reference),
+                first_audible_seconds=next((i/40 for i, rms in enumerate(faded) if rms >= 32), None),
+                early_ratio=bounds(ratios[:600]) if ratios else None,
+                tail_ratio=bounds(ratios[600:]) if ratios else None,
+                flat_tail_pairs=sum(a == b for a, b in zip(ratios[600:], ratios[601:])) if ratios else None)
+
+
 def envelope(reference, faded):
     """Compare 25 ms windows of sustained output. Reject silence, steps and early attenuation."""
     if len(reference) != 800 or len(faded) != 800 or min(reference) < 32:
@@ -142,14 +153,23 @@ def render(it, path, name):
                 it.note(modes=modes)
                 if "read" not in modes or any(m not in ("read", "off") for m in modes):
                     raise RuntimeError(f"uncertain automation modes {modes}")
+        def faders(stage):
+            with it.mixer_for_read():
+                it.note(bounce_stage=stage, project=name, windows=snapshot(it, it.get(it.app(), "AXWindows") or []), sliders=[
+                    [it.get(s, "AXDescription"), [[it.get(e, k) for k in ("AXDescription", "AXValue", "AXValueDescription")]
+                     for e in it.ax.children(s) if it.get(e, "AXRole") == "AXSlider"]]
+                    for s in mixer_strips(it, it.window())])
         stopped()
+        faders("opened")
         select_cycle(it)
+        faders("cycle")
         stopped()
         reply, refused = it.call("project.bounce", dict(path=str(path), output_dir=str(directory), filename=name,
                                  file_type="wav", bit_depth=16, sample_rate=44100, range="cycle", timeout_seconds=75))
         if refused:
             raise RuntimeError(f"bounce refused {reply.get('error')}")
         stopped()
+        faders("bounced")
         with wave.open(str(directory / (name + ".wav")), "rb") as stream:
             if stream.getsampwidth() != 2 or stream.getframerate() != 44100 or stream.getnframes() != 882000:
                 raise ValueError(stream.getparams())
@@ -292,11 +312,13 @@ def measure(it, passed):
     check_source(pair)
     reference, faded = render(it, source, "Reference"), render(it, pair, "Fade")
     passed.append("stopped-read-mode")
+    reading = fade_reading(reference, faded)
+    it.note(fade=reading)
     if min(reference) < 32 or max(reference) > 1.2 * min(reference) or any(not .94 <= b/a <= 1.06 for a, b in zip(reference[:600], faded[:600])):
-        raise ValueError("silent control or changed early level")
+        raise ValueError(f"reference or first 15 seconds out of range {reading}")
     passed.append("first-15s")
     if not envelope(reference, faded):
-        raise ValueError(f"last five seconds RMS ratios {[round(b/a, 3) for a,b in zip(reference[600:], faded[600:])]}")
+        raise ValueError(f"last five seconds failed continuity {reading}")
     passed.append("continuous-fade")
 
 
