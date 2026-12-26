@@ -19,6 +19,8 @@ struct PatchBrowserTests {
         var rowReads = 0, confirmations = 0
         var nameReads = 0
         var countSamples: [ContinuousClock.Instant] = []
+        var sortedMode: String?
+        var sortWrites: [String] = []
         var priorChip = false
         var transientCounts: [Int] = []
         var onSearch: ((Logic) -> Void)?
@@ -91,11 +93,18 @@ struct PatchBrowserTests {
             }, setAttributeHandler: { [self] element, attribute, value in
                 if attribute == kAXSelectedAttribute as String, let i = patches.indices.first(where: { CFEqual(element, b.element(200 + $0 * 3)) }) {
                     selections += 1
+                    if (sortedMode == "recover" && selections == 2) || (sortedMode == "stranded" && selections >= 2) { return true }
                     if loads { strip[0] = patches[i]; if !userNamed { tracks[selected] = patches[i] }; drawTracks() }
                     return true
                 }
                 b.setAttribute(element, attribute, value); return true
             }, performActionHandler: { [self] element, action in
+                if sortedMode != nil && (CFEqual(element, b.element(35)) || CFEqual(element, b.element(36))) {
+                    for i in [35, 36] {
+                        b.setAttribute(b.element(i), "AXMenuItemMarkChar", CFEqual(element, b.element(i)) ? "✓" : "")
+                    }
+                    sortWrites.append(CFEqual(element, b.element(35)) ? "Relevance" : "Name")
+                }
                 if CFEqual(element, menuItem) { menuPresses += 1; shown.toggle(); draw(filter: nil) }
                 if CFEqual(element, field), action == "AXConfirm" { confirmations += 1; rowReads = 0; let text = fieldText; b.setAttribute(field, kAXValueAttribute, ""); draw(filter: text); onSearch?(self) }
                 if CFEqual(element, chip) { onRemove?(self); draw(filter: nil) }
@@ -109,7 +118,8 @@ struct PatchBrowserTests {
                 runtime: runtime, instrument: { _ in instrument }, stripButtons: { [self] name in
                     onStripRead?(self)
                     return name == tracks[selected] ? strip : nil
-                }, seconds: 0.1)
+                }, ranges: PatchBrowser.Rows(count: { _ in self.patches.count }, row: { _, i in self.b.element(200 + i * 3) }),
+                readSetting: { _ in self.strip.first }, seconds: 0.1)
             return sharedJSONObject(result.message) ?? [:]
         }
     }
@@ -333,6 +343,72 @@ struct PatchBrowserTests {
         #expect(logic.selections == (reappears ? 1 : 0))
         #expect(logic.strip.first == (reappears ? "Studio Grand" : "Vintage Upright"))
         #expect(logic.confirmations == 1 && !logic.filtered)
+    }
+
+    @Test(arguments: ["ordinary", "retained", "recover", "stranded", "duplicate", "descending"])
+    func sortedBrowserUsesRangesAndAccountsForEveryLoad(_ mode: String) async {
+        let logic = Logic()
+        logic.shown = true
+        logic.userNamed = true
+        logic.patches = ["", "7th Player", "8-Bit Grit", "Studio Grand", "Sub Bass", "Warm Pad", ""]
+        if mode == "descending" { logic.patches.reverse() }
+        if mode == "duplicate" { logic.patches[5] = "Sub Bass" }
+        logic.draw(filter: nil)
+        let b = logic.b
+        func e(_ n: Int) -> AXUIElement { b.element(n) }
+        b.setAttribute(e(mode == "descending" ? 206 : 212), kAXSelectedAttribute, mode != "ordinary" && mode != "descending")
+        b.setAttribute(logic.field, kAXValueAttribute, "pending")
+        b.setAttribute(e(30), kAXRoleAttribute, "AXButton")
+        b.setAttribute(e(30), kAXDescriptionAttribute, "More")
+        b.setAttribute(e(31), kAXRoleAttribute, "AXCheckBox")
+        b.setAttribute(e(31), kAXDescriptionAttribute, "Instruments")
+        b.setAttribute(e(31), kAXValueAttribute, 1)
+        b.setChildren(logic.panel, [logic.toggle, logic.field, e(30), e(31), logic.table])
+        b.setChildren(logic.app, [e(32)])
+        b.setAttribute(e(32), kAXRoleAttribute, "AXMenu")
+        b.setChildren(e(32), [e(33)])
+        b.setAttribute(e(33), kAXTitleAttribute, "Sort By")
+        b.setChildren(e(33), [e(34)])
+        b.setChildren(e(34), [e(35), e(36)])
+        b.setAttribute(e(35), kAXTitleAttribute, "Relevance")
+        b.setAttribute(e(36), kAXTitleAttribute, "Name")
+        if mode == "descending" {
+            b.setChildren(e(34), [e(35), e(36), e(39)])
+            b.setAttribute(e(39), kAXTitleAttribute, "Descending")
+            b.setAttribute(e(39), "AXMenuItemMarkChar", "✓")
+            b.setAttribute(e(36), "AXMenuItemMarkChar", "✓")
+        } else {
+            b.setAttribute(e(35), "AXMenuItemMarkChar", "✓")
+        }
+        b.setAttribute(logic.table, kAXParentAttribute, e(37))
+        b.setAttribute(e(37), "AXVerticalScrollBar", e(38))
+        b.setAttribute(e(38), kAXValueAttribute, 0.3)
+        logic.sortedMode = mode
+        let path = "Bass/Sub Bass"
+        let answer = await logic.load(path, disk: [path, "Piano/Studio Grand"])
+        #expect(logic.confirmations == 0)
+        #expect(logic.rowReads == 0)
+        #expect(logic.fieldText == "pending")
+        #expect(answer["browser_restored"] as? Bool == true)
+        #expect(logic.sortWrites == (mode == "descending" ? [] : ["Name", "Relevance"]))
+        switch mode {
+        case "duplicate":
+            #expect(answer["state"] as? String == "C")
+            #expect(logic.selections == 0)
+        case "recover", "stranded":
+            #expect(logic.selections == 3)
+            #expect(answer["state"] as? String == "B")
+            #expect(answer["original_patch_restored"] as? Bool == (mode == "recover"))
+            #expect(logic.strip[0] == (mode == "recover" ? "Studio Grand" : "Warm Pad"))
+            if mode == "stranded" { #expect(answer["remaining_patch"] as? String == "Warm Pad") }
+        default:
+            #expect(answer["state"] as? String == "A")
+            #expect(logic.selections == (mode == "ordinary" || mode == "descending" ? 1 : 2))
+            #expect(logic.strip[0] == "Sub Bass")
+        }
+        if ["retained", "recover", "stranded"].contains(mode) {
+            #expect(answer["intermediate_patch"] as? String == "Warm Pad")
+        }
     }
 
     @Test func restoredRowsHaveTimeForTheDuplicateCheckAfterTwoRedraws() async {

@@ -10,10 +10,6 @@ import signal
 import subprocess
 import time
 
-import objc
-import Quartz as Q
-from Foundation import NSBundle
-
 from probe_2000 import browser, pane, prepare_tracks, skip_tables, snapshot
 from probe_2001 import diagnose
 from recipe_runner import FIXTURE, Live
@@ -132,6 +128,8 @@ def search_round_trip(it, count):
 
 
 def click(it, table, row, index, count):
+    import Quartz as Q
+
     it.bring(it.L.LOGIC_BUNDLE)
     if row not in (it.get(table, "AXVisibleRows") or []):
         scroll = it.get(table, "AXParent")
@@ -188,11 +186,17 @@ def trial(it, start, elements, way):
             if elapsed > 4:
                 break
             last = state
-            samples.append(dict(seconds=round(elapsed, 3), settings=state["settings"], names=state["names"]))
+            samples.append(dict(seconds=round(elapsed, 3), settings=state["settings"], names=state["names"],
+                                selected=state["selected"], strip=state["strip"]))
         require(last is not None, "no complete strip reading within 4 s")
         return last
 
+    def accounted(sample, allowed):
+        return (sample["names"] == start["names"] and sample["selected"] == [B]
+                and sample["strip"] == B and sample["settings"] in allowed)
+
     intermediate = None
+    unexpected = False
     if isinstance(way, tuple):
         key, action = way
         original = it.overlays()
@@ -211,8 +215,16 @@ def trial(it, start, elements, way):
         require(name and name not in (PATCH, start["settings"][B]), "indistinct neighbour")
         middle = observe(select(it, other, name))
         intermediate = middle["settings"]
-        require(middle["selected"] == [B] and middle["strip"] == B, "B lost selection")
-        final = observe(select(it, index, PATCH))
+        expected = start["settings"].copy()
+        expected[B] = name
+        unexpected = any(not accounted(s, (start["settings"], expected)) for s in samples)
+        final = middle
+        if not unexpected and intermediate == expected:
+            boundary = len(samples)
+            final = observe(select(it, index, PATCH))
+            wanted = expected.copy()
+            wanted[B] = PATCH
+            unexpected = any(not accounted(s, (expected, wanted)) for s in samples[boundary:])
     elif way == "d_reopen":
         pane(it, "library", False)
         pane(it, "library", True)
@@ -223,7 +235,7 @@ def trial(it, start, elements, way):
     before, after = start["settings"], final["settings"]
     wanted = before.copy()
     wanted[B] = PATCH
-    if any(s["names"] != start["names"] or s["settings"][:B]+s["settings"][B+1:] != before[:B]+before[B+1:]
+    if unexpected or any(s["names"] != start["names"] or s["settings"][:B]+s["settings"][B+1:] != before[:B]+before[B+1:]
            for s in samples):
         verdict = "LOADS_ELSEWHERE"
     elif after == wanted and (intermediate is None or intermediate[B] == name):
@@ -242,6 +254,9 @@ def main():
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+    import objc
+    from Foundation import NSBundle
+
     out = args.out.resolve()
     out.mkdir(parents=True)
     it = Live(args.binary, out, False)

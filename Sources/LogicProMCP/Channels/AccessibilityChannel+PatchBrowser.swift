@@ -39,6 +39,105 @@ struct PatchBrowser {
         self.panel = panel; self.table = table; self.field = field; replaceSwitch = toggle; self.runtime = runtime
     }
 
+    // LB-192. AXRows contains two empty end caps. Never materialize the
+    // 5,833-element array for a point lookup.
+    struct Rows {
+        let count: (AXUIElement) -> Int
+        let row: (AXUIElement, Int) -> AXUIElement?
+        static var live: Rows {
+            Rows(count: { table in
+                var n = 0
+                return AXUIElementGetAttributeValueCount(table, kAXRowsAttribute as CFString, &n) == .success ? n : 0
+            }, row: { table, index in
+                var result: CFArray?
+                guard AXUIElementCopyAttributeValues(table, kAXRowsAttribute as CFString, index, 1, &result) == .success
+                else { return nil }
+                return (result as? [AXUIElement])?.first
+            })
+        }
+    }
+
+    var more: AXUIElement? {
+        let matches = filterButtons("More")
+        return matches.count == 1 ? matches[0] : nil
+    }
+    var categories: [AXUIElement] {
+        Self.elements(below: panel, runtime: runtime).filter {
+            AXHelpers.getRole($0, runtime: runtime) == "AXCheckBox" &&
+            ["All", "Loops & One-Shots", "Instruments", "Effects", "Plug-in Presets"].contains(description($0))
+        }
+    }
+    func description(_ e: AXUIElement) -> String { AXHelpers.getDescription(e, runtime: runtime) ?? "" }
+    func press(_ e: AXUIElement) -> Bool { AXHelpers.performAction(e, kAXPressAction as String, runtime: runtime) }
+
+    // Only confirmed text searches can be recreated by AXConfirm. Require
+    // the removable chip controls and refuse unidentified filters.
+    var chips: [String]? {
+        let controls = buttons
+        guard controls.contains(where: { AXHelpers.getIdentifier($0, runtime: runtime) == Self.clearFiltersIdentifier }) else { return [] }
+        let labels = controls.map { description($0) }
+        let names = labels.filter {
+            !$0.isEmpty && !$0.hasPrefix("Sound Library,") &&
+            !["More", "Search", "cancel", "Remove All Active Filters", "Add location, collection or smart search"].contains($0)
+        }
+        guard !names.isEmpty, names.count == Set(names).count,
+              names.count == labels.filter({ $0 == "cancel" }).count else { return nil }
+        return names
+    }
+
+    struct Sort: Equatable {
+        let key: String
+        let direction: String?
+    }
+    // The More menu also contains a Name item under Show Columns.
+    // Only inspect direct children of Sort By.
+    func sort(_ more: AXUIElement, app: AXUIElement, to desired: Sort? = nil) async -> Sort? {
+        func children(_ e: AXUIElement) -> [AXUIElement] { AXHelpers.getChildren(e, runtime: runtime) }
+        func title(_ e: AXUIElement) -> String { AXHelpers.getTitle(e, runtime: runtime) ?? "" }
+        func marked(_ e: AXUIElement) -> Bool {
+            let mark: String? = AXHelpers.getAttribute(e, "AXMenuItemMarkChar", runtime: runtime)
+            return !(mark ?? "").isEmpty
+        }
+        for _ in 0..<4 {
+            guard press(more) else { return nil }
+            var root: AXUIElement?
+            var items: [AXUIElement] = []
+            _ = await AccessibilityChannel.waitForEffect(0.45) {
+                for menu in children(more) + children(app) + children(panel) where AXHelpers.getRole(menu, runtime: runtime) == "AXMenu" {
+                    if let sort = children(menu).first(where: { title($0) == "Sort By" }) {
+                        root = menu
+                        items = children(sort).flatMap { children($0) }
+                        if items.contains(where: { title($0) == "Name" }) { return true }
+                    }
+                }
+                return false
+            }
+            guard let root else { return nil }
+            let checked = items.filter { marked($0) }.map { title($0) }
+            let directions = ["Ascending", "Descending"]
+            let keys = checked.filter { !directions.contains($0) }
+            let order = checked.filter { directions.contains($0) }
+            Log.info("Browser Sort By marked=\(checked) items=\(items.count)", subsystem: "ax")
+            if keys.count == 1, order.count <= 1 {
+                let current = Sort(key: keys[0], direction: order.first)
+                let target = desired ?? Sort(key: "Name", direction: nil)
+                let next = current.key != target.key ? target.key : target.direction
+                if next == nil || current == target || (desired == nil && current.key == "Name") {
+                    guard AXHelpers.performAction(root, "AXCancel", runtime: runtime) else { return nil }
+                    return current
+                }
+                if let chosen = items.first(where: { title($0) == next }), press(chosen) {
+                    if desired == nil { return current }
+                    try? await Task.sleep(for: .milliseconds(60))
+                    continue
+                }
+            }
+            _ = AXHelpers.performAction(root, "AXCancel", runtime: runtime)
+            return nil
+        }
+        return nil
+    }
+
     var rows: [AXUIElement] { AXHelpers.getAttribute(table, kAXRowsAttribute as String, runtime: runtime) ?? [] }
     var replaces: Bool? { Self.number(replaceSwitch, runtime: runtime).map { $0 == 1 } }
     var searchText: String? { AXHelpers.getAttribute(field, kAXValueAttribute as String, runtime: runtime) }
@@ -138,6 +237,8 @@ extension AccessibilityChannel {
             }
         },
         stripButtons: (String) -> [String]? = { AXLogicProElements.inspectorStripButtons(expectedName: $0) },
+        ranges: PatchBrowser.Rows = .live,
+        readSetting: ((String) -> String?)? = nil,
         seconds: Double = 10
     ) async -> ChannelResult {
         let operation = "track.set_instrument"
@@ -215,16 +316,17 @@ extension AccessibilityChannel {
         let opened = PatchBrowser(in: window, runtime: runtime.ax) == nil
         if opened { _ = await toggle(open: true) }
         var opening: PatchBrowser?
+        var sortButton: AXUIElement?
         _ = await waitForEffect(5) {
             opening = PatchBrowser(in: window, runtime: runtime.ax)
-            return opening.map { !$0.rows.isEmpty } == true
+            sortButton = opening?.more
+            return sortButton != nil || opening?.rows.isEmpty == false
         }
         func close() async -> Bool {
             guard opened, PatchBrowser(in: window, runtime: runtime.ax) != nil else { return true }
             return await toggle(open: false)
         }
-        let originalCount = opening?.rows.count ?? 0
-        guard let browser = opening, originalCount > 0 else {
+        guard let browser = opening else {
             let closed = await close()
             return refuse(.libraryPanelUnavailable, "Logic's Browser did not show its list", ["browser_restored": closed])
         }
@@ -233,6 +335,235 @@ extension AccessibilityChannel {
             // Not switched here: it is the user's setting for the whole Browser, and off means that selecting a
             // patch must not replace his sound.
             return refuse(.unsupportedState, "the Browser's \"replace on selection\" is off or could not be read, and Logic then loads nothing when a patch is selected. Switch it on in the Browser", ["browser_restored": closed])
+        }
+        if let more = sortButton {
+            let ax = runtime.ax
+            let table = browser.table
+            let old = before.names[index]
+            let categories = browser.categories
+            let active = categories.filter { PatchBrowser.number($0, runtime: ax) == 1 }
+            guard let app = AXLogicProElements.appRoot(runtime: runtime),
+                  let typed = browser.searchText, let chips = browser.chips, active.count == 1,
+                  let instruments = categories.first(where: { browser.description($0) == "Instruments" }) else {
+                let closed = await close()
+                return refuse(.readbackUnavailable, "Browser filters could not be identified", ["browser_restored": closed])
+            }
+            let category = active[0]
+            let switched = !CFEqual(instruments, category)
+            let scroll: AXUIElement? = AXHelpers.getAttribute(table, "AXParent", runtime: ax)
+            let bar: AXUIElement? = scroll.flatMap { AXHelpers.getAttribute($0, "AXVerticalScrollBar", runtime: ax) }
+            func position() -> NSNumber? { bar.flatMap { AXHelpers.getAttribute($0, "AXValue", runtime: ax) } }
+            let offset = position()
+            let priorCount = ranges.count(table)
+            var saved: PatchBrowser.Sort?
+            func text(_ value: String) -> Bool {
+                browser.searchText == value || (AXHelpers.setAttribute(browser.field, "AXValue", value as CFString, runtime: ax) && browser.searchText == value)
+            }
+            func restoreSorted() async -> [String: Any] {
+                mark("restore_start")
+                var failed: [String] = []
+                if let saved {
+                    if saved.key != "Name", await browser.sort(more, app: app, to: saved) != saved { failed.append("sort_or_direction") }
+                } else { failed.append("sort_unverified") }
+                if switched && PatchBrowser.number(category, runtime: ax) != 1 {
+                    _ = browser.press(category)
+                }
+                if !(await waitForEffect(0.4, { PatchBrowser.number(category, runtime: ax) == 1 })) { failed.append("filter") }
+                for chip in chips where browser.filterButtons(chip).isEmpty {
+                    guard text(chip), AXHelpers.performAction(browser.field, "AXConfirm", runtime: ax),
+                          await waitForEffect(0.5, { browser.filterButtons(chip).count == 1 }) else { break }
+                }
+                if browser.chips != chips { failed.append("chips") }
+                if !text(typed) { failed.append("text") }
+                if !chips.isEmpty || switched {
+                    if !(await waitForEffect(1, { ranges.count(table) == priorCount })) { failed.append("filtered_rows") }
+                }
+                if let bar, let offset {
+                    if position() != offset { _ = AXHelpers.setAttribute(bar, "AXValue", offset, runtime: ax) }
+                    if position() != offset { failed.append("scroll") }
+                } else { failed.append("scroll_unreadable") }
+                if !(await close()) { failed.append("visibility") }
+                mark("restore_end")
+                return ["browser_restored": failed.isEmpty, "browser_unrestored": failed]
+            }
+            func stop(_ hint: String, _ reason: HonestContract.FailureError = .readbackUnavailable) async -> ChannelResult {
+                refuse(reason, hint, await restoreSorted())
+            }
+            guard text("") else { return await stop("Browser text could not be cleared") }
+            for chip in chips.reversed() {
+                let controls = browser.filterButtons(chip)
+                guard controls.count == 1, browser.press(controls[0]),
+                      await waitForEffect(0.5, { browser.filterButtons(chip).isEmpty }) else { return await stop("Could not clear a search chip") }
+            }
+            if switched { _ = browser.press(instruments) }
+            guard await waitForEffect(0.5, { PatchBrowser.number(instruments, runtime: ax) == 1 }),
+                  browser.chips == [], browser.searchText == "" else { return await stop("Instruments view unavailable") }
+            mark("filters_clear")
+            saved = await browser.sort(more, app: app)
+            guard let saved else { return await stop("More > Sort By > Name unavailable") }
+            mark("sort_selected")
+            var count = 0
+            var ascending = true
+            func permitted() -> Bool { !Task.isCancelled && !AXHelpers.requestDeadlineReached }
+            func row(_ i: Int) -> AXUIElement? {
+                guard permitted(), i >= 0, i < count else { return nil }
+                return ranges.row(table, i)
+            }
+            func name(_ i: Int) -> String? { row(i).flatMap { browser.name(of: $0) } }
+            var previous = 0
+            let ready = await waitForEffect(2.5) {
+                count = ranges.count(table)
+                defer { previous = count }
+                guard permitted(), count >= 4, count == previous,
+                      let first = name(1), let last = name(count - 2) else { return false }
+                ascending = first.localizedStandardCompare(last) == .orderedAscending
+                if saved.key == "Name", let direction = saved.direction, ascending != (direction == "Ascending") { return false }
+                guard let mid = name(count / 2) else { return false }
+                return ascending ? first.localizedStandardCompare(mid) != .orderedDescending && mid.localizedStandardCompare(last) != .orderedDescending :
+                    first.localizedStandardCompare(mid) != .orderedAscending && mid.localizedStandardCompare(last) != .orderedAscending
+            }
+            guard ready else {
+                extras["rows"] = count
+                extras["scanned"] = 0
+                return await stop("Name order did not settle", .searchLimitReached)
+            }
+            mark("sorted rows=\(count) ascending=\(ascending)")
+            func locate(_ wanted: String) -> Int? {
+                var low = 1, high = count - 1
+                while low < high {
+                    let i = (low + high) / 2
+                    guard let value = name(i) else { return nil }
+                    if value == wanted { return i }
+                    let order = value.localizedStandardCompare(wanted)
+                    if order == .orderedSame { return nil }
+                    if (order == .orderedAscending) == ascending { low = i + 1 } else { high = i }
+                }
+                return nil
+            }
+            func unique(_ i: Int, _ wanted: String) -> Bool {
+                for j in [i-1, i+1] where j > 0 && j < count-1 {
+                    guard let other = name(j), other != wanted else { return false }
+                }
+                return true
+            }
+            var foundIndex = locate(patch)
+            if foundIndex == nil && permitted() {
+                // A chip can disappear before its ranked subset is replaced.
+                // Reacquire the bounds once after a redraw, without writing.
+                let previousCount = count
+                _ = await waitForEffect(0.6, { ranges.count(table) != previousCount })
+                count = ranges.count(table)
+                if count >= 4, let first = name(1), let last = name(count - 2) {
+                    ascending = first.localizedStandardCompare(last) == .orderedAscending
+                    foundIndex = locate(patch)
+                }
+            }
+            guard let hit = foundIndex else { return await stop("Exact patch missing in Name order", .elementNotFound) }
+            guard unique(hit, patch) else { return await stop("Patch neighbours ambiguous", .ambiguousTargetName) }
+            mark("found index=\(hit)")
+            func target() -> String? {
+                guard let current = TrackRows(in: window, runtime: runtime), current.selected == before.selected,
+                      current.names.count == before.names.count,
+                      current.names.indices.allSatisfy({ $0 == index || current.names[$0] == before.names[$0] }) else { return nil }
+                return current.names[index]
+            }
+            func currentRow(_ i: Int, _ wanted: String) -> AXUIElement? {
+                guard ranges.count(table) == count, browser.replaces == true, browser.searchText == "",
+                      PatchBrowser.number(instruments, runtime: ax) == 1,
+                      let item = row(i), AXHelpers.getRole(item, runtime: ax) == "AXRow",
+                      browser.name(of: item) == wanted else { return nil }
+                return item
+            }
+            func setting(_ track: String) -> String? {
+                if let readSetting { return readSetting(track) }
+                guard let strip = AXLogicProElements.inspectorChannelStrip(named: track, in: window, settleAttempts: 1, runtime: ax)
+                else { return nil }
+                let settings = AXHelpers.getChildren(strip, runtime: ax).filter { button in
+                    guard AXHelpers.getRole(button, runtime: ax) == "AXButton",
+                          let help: String = AXHelpers.getAttribute(button, "AXHelp", runtime: ax) else { return false }
+                    return help.hasPrefix("Setting button.") || help.hasPrefix("설정 버튼.")
+                }
+                guard settings.count == 1 else { return nil }
+                return AXHelpers.getDescription(settings[0], runtime: ax)
+            }
+            guard let item = currentRow(hit, patch), target() == old, let original = setting(old), !original.isEmpty,
+                  let retained: Bool = AXHelpers.getAttribute(item, "AXSelected", runtime: ax) else {
+                return await stop("Track, strip or patch changed before selection")
+            }
+            var expectedName = old
+            var expectedSetting = original
+            var attempted = false
+            func load(_ i: Int, _ wanted: String) async -> Bool {
+                guard setting(expectedName) == expectedSetting, target() == expectedName,
+                      let item = currentRow(i, wanted), permitted() else { return false }
+                if !attempted {
+                    guard OperationTraceContext.claimDeadlineEffect("set_instrument", rejectTaskCancellationWithoutContext: true) else { return false }
+                }
+                attempted = true
+                let answered = AXHelpers.setAttribute(item, "AXSelected", kCFBooleanTrue, runtime: ax)
+                extras["select_returned"] = answered
+                mark("selected index=\(i)")
+                return await waitForEffect(min(seconds, 1.2)) {
+                    guard let now = target(), now == expectedName || now == wanted,
+                          setting(now) == wanted, expectedSetting != wanted else { return false }
+                    expectedName = now
+                    expectedSetting = wanted
+                    return true
+                }
+            }
+            var intermediate: String?
+            if retained {
+                var possibilities: [String] = []
+                func collectSettings(_ node: LibraryNode) {
+                    if node.kind == .leaf && original == node.name { possibilities.append(node.name) }
+                    node.children.forEach(collectSettings)
+                }
+                collectSettings(root.root)
+                guard possibilities.count == 1, original != patch,
+                      let neighbour = [hit+1, hit-1].first(where: { j in
+                          guard j > 0, j < count-1, let value = name(j) else { return false }
+                          return original != value && value != patch && unique(j, value)
+                      }), let other = name(neighbour) else { return await stop("No distinct, verifiable neighbour or original patch") }
+                extras["attempted_intermediate_patch"] = other
+                if await load(neighbour, other) {
+                    intermediate = other
+                    extras["intermediate_patch"] = other
+                    mark("intermediate_verified")
+                }
+            }
+            let landed: Bool
+            if !retained || intermediate != nil { landed = await load(hit, patch) } else { landed = false }
+            if !attempted { return await stop("Selection changed before the load") }
+            extras["write_attempted"] = true
+            extras["via"] = "browser_row"
+            if !landed {
+                extras["safe_to_retry"] = false
+                if let intermediate {
+                    let prior = original
+                    if let i = locate(prior), unique(i, prior), await load(i, prior) { extras["original_patch_restored"] = true }
+                    else {
+                        extras["original_patch_restored"] = false
+                        if let now = target(), setting(now) == intermediate {
+                            extras["remaining_patch"] = intermediate
+                        } else { extras["remaining_patch"] = "unknown" }
+                    }
+                }
+            }
+            mark("verified landed=\(landed)")
+            let restored = await restoreSorted()
+            extras.merge(restored) { _, value in value }
+            if landed {
+                extras["verify_source"] = "channel_strip_setting"
+                extras["observed_patch_name"] = patch
+                extras["observed_track_name"] = expectedName
+                return .success(HonestContract.encodeStateA(extras: extras))
+            }
+            return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
+        }
+        let originalCount = browser.rows.count
+        guard originalCount > 0 else {
+            let closed = await close()
+            return refuse(.libraryPanelUnavailable, "Browser rows unavailable", ["browser_restored": closed])
         }
         let typed = browser.searchText ?? ""
         guard browser.filterButtons(patch).isEmpty else {

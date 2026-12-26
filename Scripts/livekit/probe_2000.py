@@ -1,8 +1,64 @@
 #!/usr/bin/env python3
 """Load the same retained Browser row on two named tracks of a disposable project."""
 import time
+import re
+from pathlib import Path
 
-from probe_2001 import run
+from probe_2001 import diagnose, run
+
+
+def phases(log, total):
+    result = []
+    previous = 0
+    for ms, phase in re.findall(r"patch_browser ms=(\d+) (\w+)", log):
+        result.append((phase, (int(ms) - previous) / 1000))
+        previous = int(ms)
+    return result + [("reply", round(total - previous / 1000, 3))]
+
+
+def only_target_changed(readings, before, index, intermediate, wanted):
+    changes = []
+    for values in readings:
+        if values[:index] + values[index+1:] != before[:index] + before[index+1:]:
+            return False
+        if not changes or changes[-1] != values[index]:
+            changes.append(values[index])
+    return bool(intermediate) and changes == [before[index], intermediate, wanted]
+
+
+def timed_load(it, params, before=None, readings=None):
+    log = it.out / "server.stderr" if isinstance(it.out, Path) else None
+    offset = log.stat().st_size if log and log.exists() else 0
+    if before is not None and log is not None:
+        controls = []
+        if snapshot(it, controls) != before:
+            raise RuntimeError("changed before sampling retained row")
+        readings.append(before["settings"])
+        front, start = it.front(), time.monotonic()
+        request = it.submit("tools/call", {"name": "logic_tracks", "arguments": {
+            "command": "set_instrument", "params": params}})
+        while it.lines.empty() and time.monotonic() - start < 20:
+            values = [it.get(control, "AXDescription") if control is not None else "Master"
+                      for control in controls]
+            if all(values) and values != readings[-1]:
+                readings.append(values)
+            time.sleep(.015)
+        result = it.receive(request).get("result", {})
+        reply, refused = it.record_reply("tracks.set_instrument", params, front, start, result)
+        it.note(retained_settings=readings)
+        print("RETAINED SETTINGS", readings, flush=True)
+    else:
+        start = time.monotonic()
+        reply, refused = it.call("tracks.set_instrument", params)
+    elapsed = time.monotonic() - start
+    if log and log.exists():
+        with log.open("rb") as stream:
+            stream.seek(offset)
+            timings = phases(stream.read().decode(errors="replace"), elapsed)
+        it.note(load=params, seconds=elapsed, phases=timings)
+        print("TIMING", params["expected_name"], params["path"], f"total={elapsed:.3f}s",
+              *(f"{key}={value:.3f}s" for key, value in timings), flush=True)
+    return reply, refused
 
 
 def skip_tables(it):
@@ -37,7 +93,7 @@ def browser(it):
     return panel, field, table
 
 
-def snapshot(it):
+def snapshot(it, controls_out=None):
     tracks = it.read_tracks()
     mixer, = it.project_mixers(it.window())
     strips = [e for e in it.ax.children(mixer) if it.get(e, "AXRole") == "AXLayoutItem"]
@@ -47,8 +103,11 @@ def snapshot(it):
         controls = it.ax.children(strip)
         name, = [it.get(c, "AXValue") for c in controls if it.get(c, "AXRole") == "AXTextField"
                  and it.L.matches(it.get(c, "AXDescription"), "mixerStripNameField")]
-        buttons = [it.get(c, "AXDescription") for c in controls if it.get(c, "AXRole") == "AXButton"
+        setting_controls = [c for c in controls if it.get(c, "AXRole") == "AXButton"
                     and (it.get(c, "AXHelp") or "").startswith(("Setting button.", "설정 버튼."))]
+        buttons = [it.get(c, "AXDescription") for c in setting_controls]
+        if controls_out is not None:
+            controls_out.append(setting_controls[0] if setting_controls else None)
         if (not buttons and len(names) >= len(tracks)
                 and sum(it.get(c, "AXRole") == "AXSlider" for c in controls) == 1
                 and any(it.get(c, "AXRole") == "AXButton" and it.L.matches(
@@ -160,7 +219,7 @@ def unfiltered_loads(it, index, state, sequence):
                 or before["search"] or before["filters"]):
             raise RuntimeError(f"invalid unfiltered start for {wanted}: {before}")
         state = before
-        reply, refused = it.call("tracks.set_instrument", dict(index=index, expected_name="Probe A",
+        reply, refused = timed_load(it, dict(index=index, expected_name="Probe A",
                                   path="Acoustic Piano/" + wanted))
         time.sleep(1)
         observed = snapshot(it)
@@ -216,6 +275,25 @@ def patches(it, check):
                 raise RuntimeError("could not clear probe text")
 
 
+def measure_refusal(it, before, after, reply):
+    # Diagnostic only, after scoring the command. The runner discards the
+    # whole fixture without saving, including both experimental loads.
+    if (reply.get("state") != "C" or reply.get("row_already_selected") is not True
+            or reply.get("write_attempted") is not False or before != after or after["filters"]):
+        return
+    from measure_2000 import A, B, PATCH, targets, trial
+    if (after["tracks"][A:B+1] != ["Probe A", "Probe B"] or after["selected"] != [B]
+            or after["strip"] != B or after["rows"] != [PATCH]
+            or after["settings"][A:B+1] != [PATCH, "Studio Grand"]):
+        return
+    if it.ax.set(browser(it)[1], "AXValue", ""):
+        raise RuntimeError("could not clear probe text for neighbour measurement")
+    start = snapshot(it)
+    if start != dict(after, search=""):
+        raise RuntimeError(f"changed before neighbour measurement: {start}")
+    trial(it, start, targets(it), "c_neighbour")
+
+
 def verify_loads(it, check, targets, chip, typed, seeded):
     patch = "Vintage Upright"
     restored = True
@@ -236,8 +314,9 @@ def verify_loads(it, check, targets, chip, typed, seeded):
             check("retained_on_B", held, before)
             if not held:
                 return
-        reply, refused = it.call("tracks.set_instrument", dict(index=index, expected_name=name,
-                                 path="Acoustic Piano/" + patch))
+        readings = []
+        reply, refused = timed_load(it, dict(index=index, expected_name=name, path="Acoustic Piano/" + patch),
+                                    before if name == targets[1] else None, readings)
         time.sleep(1)
         after = snapshot(it)
         it.note(after=after)
@@ -245,14 +324,24 @@ def verify_loads(it, check, targets, chip, typed, seeded):
         expected["settings"][index] = patch
         restored &= all(before[k] == after[k] for k in ("search", "filters", "selected", "strip"))
         ok = after["rows"] in ([], [patch]) and after == expected and not refused and reply.get("state") == "A"
-        check("load_only_" + name[-1], ok, (after, reply.get("state"), reply.get("error")))
+        if readings:
+            readings.append(after["settings"])
+            ok &= only_target_changed(readings, before["settings"], index, reply.get("intermediate_patch"), patch)
+        check("load_only_" + name[-1], ok, (after, reply.get("state"), reply.get("error"), readings))
+        if name == targets[1]:
+            check("browser_and_selection", restored, after)
+            if refused and not seeded["chip"]:
+                try:
+                    measure_refusal(it, before, after, reply)
+                except (RuntimeError, ValueError, IndexError, TypeError, StopIteration) as error:
+                    diagnose(it, error)
+                    print("c_neighbour UNMEASURED", str(error), flush=True)
         if not ok:
             return
         if name == targets[0] and not after["rows"]:
             remove_seed(it, chip, typed)
             seeded["chip"] = False
             after = prime_unfiltered(it, index, after, patch)
-    check("browser_and_selection", restored, after)
 
 
 if __name__ == "__main__":

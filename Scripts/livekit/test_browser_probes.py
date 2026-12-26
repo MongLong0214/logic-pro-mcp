@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import measure_2000 as measurement
 import probe_1999 as timing
 import probe_2000 as patches
 import probe_2001 as bounce
@@ -201,6 +202,48 @@ class BrowserProbes(unittest.TestCase):
                 elif failure != "smart":
                     self.assertTrue(results["retained_on_B"])
                     self.assertEqual(results["load_only_B"], failure is None)
+
+    def test_retained_samples_exclude_transient_loads_elsewhere(self):
+        before, middle, final = ["A", "Old"], ["A", "Other"], ["A", "A"]
+        for readings, ok in (([before, middle, final], True), ([before, final], False),
+                             ([["Wrong", "Old"], middle, final], False), ([middle, before, final], False)):
+            self.assertEqual(patches.only_target_changed(readings, before, 1, "Other", "A"), ok)
+
+    def test_load_phases_report_elapsed_seconds_including_transport(self):
+        log = "[ax] patch_browser ms=250 target_verified (src)\nnoise\n[ax] patch_browser ms=875 found index=3 (src)"
+        self.assertEqual(patches.phases(log, 1.125),
+                         [("target_verified", .25), ("found", .625), ("reply", .25)])
+
+    def test_neighbour_trial_stops_on_an_unaccounted_load(self):
+        it = Mock()
+        it.get.return_value = ["row", "other"]
+        start = dict(settings=["one", "two", "Vintage Upright", "Studio Grand"],
+                     names=["one", "two", "Probe A", "Probe B"], selected=[3], strip=3)
+        middle = dict(start, settings=["one", "two", "Wrong", "Neighbour"])
+        with patch.object(measurement, "select", return_value=0) as select, \
+             patch.object(measurement, "row_name", return_value="Neighbour"), \
+             patch.object(measurement, "snapshot", return_value=middle), \
+             patch.object(measurement.time, "sleep"), \
+             patch.object(measurement.time, "monotonic", side_effect=range(20)):
+            measurement.trial(it, start, dict(table="table", row="row"), "c_neighbour")
+            select.assert_called_once_with(it, 1, "Neighbour")
+
+    def test_retained_refusal_measures_only_on_unchanged_fixture(self):
+        it = Mock()
+        start = dict(selected=[3], strip=3, rows=["Vintage Upright"], filters=[], search="warm pad",
+                     tracks=["one", "two", "Probe A", "Probe B"],
+                     settings=["setting", "setting", "Vintage Upright", "Studio Grand"])
+        it.ax.set.return_value = 0
+        reply = dict(state="C", row_already_selected=True, write_attempted=False)
+        with patch.object(patches, "browser", return_value=("panel", "field", "table")), \
+             patch.object(patches, "snapshot", return_value=dict(start, search="")), \
+             patch.object(measurement, "targets", return_value="elements"), \
+             patch.object(measurement, "trial") as trial:
+            patches.measure_refusal(it, start, dict(start, strip=2), reply)
+            patches.measure_refusal(it, start, start, dict(reply, write_attempted=True))
+            it.ax.set.assert_not_called()
+            patches.measure_refusal(it, start, start, reply)
+            trial.assert_called_once_with(it, dict(start, search=""), "elements", "c_neighbour")
 
     def test_failed_pair_reads_the_restored_table_independently(self):
         it = Mock()
