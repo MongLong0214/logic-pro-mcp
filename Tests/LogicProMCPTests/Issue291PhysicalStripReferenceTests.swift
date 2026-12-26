@@ -27,6 +27,7 @@ struct Issue291PhysicalStripReferenceTests {
         let volumes: [AXUIElement]
         let pans: [AXUIElement]
         let outputs: [AXUIElement]
+        let modes: [AXUIElement]
         let root: AXUIElement
         let pair: AXUIElement
         let noOutputLeaf: AXUIElement
@@ -67,6 +68,7 @@ struct Issue291PhysicalStripReferenceTests {
             volumes = (0..<stripCount).map { builder.element(2_910_101 + $0 * 10) }
             pans = (0..<stripCount).map { builder.element(2_910_102 + $0 * 10) }
             outputs = (0..<stripCount).map { builder.element(2_910_103 + $0 * 10) }
+            modes = (0..<stripCount).map { builder.routingMode(8_291_100 + $0) }
             root = b.element(2_910_200); pair = b.element(2_910_201)
             noOutputLeaf = b.routingMenuLeaf(2_910_209, "No Output")
             currentStrips = strips
@@ -112,7 +114,7 @@ struct Issue291PhysicalStripReferenceTests {
                             help: "Output slot. Choose the channel strip output.",
                             x: CGFloat(i * 80), y: 150, width: 60, height: 20)
                 b.setChildren(outputs[i], [])
-                b.setChildren(strips[i], [name, outputs[i], volumes[i], pans[i]])
+                b.setChildren(strips[i], [name, outputs[i], volumes[i], pans[i], modes[i]])
             }
             b.setChildren(mixer, strips)
             let bar = b.element(2_910_300)
@@ -136,8 +138,11 @@ struct Issue291PhysicalStripReferenceTests {
             b.setRole(pair, kAXMenuItemRole as String)
             b.setAttribute(pair, kAXTitleAttribute as String, "Output 3-4")
             b.setAttribute(pair, kAXEnabledAttribute as String, true)
-            b.setChildren(pair, []); b.setChildren(submenu, [pair])
-            b.setChildren(parent, [submenu]); b.setChildren(root, [parent, noOutputLeaf])
+            let echo = b.routingMenuLeaf(8291200, "Stereo Output")
+            let stereo = b.routingMenuLeaf(8291201, "Stereo Output")
+            for row in [echo, stereo] { b.setAttribute(row, "AXMenuItemMarkChar", "✓") }
+            b.setChildren(pair, []); b.setChildren(submenu, [pair, stereo])
+            b.setChildren(parent, [submenu]); b.setChildren(root, [parent, noOutputLeaf, echo])
             b.setActionNames(root, [kAXCancelAction as String])
         }
 
@@ -195,7 +200,7 @@ struct Issue291PhysicalStripReferenceTests {
                     if redrawOnOutput {
                         let replacement = b.element(2910991)
                         b.setRole(replacement, kAXLayoutItemRole as String)
-                        b.setChildren(replacement, [b.element(2_910_104), slot, volumes[0], pans[0]])
+                        b.setChildren(replacement, [b.element(2_910_104), slot, volumes[0], pans[0], b.routingMode(8291199)])
                         currentStrips[0] = replacement
                     }
                     openedSlot = nil; b.setChildren(mixer, currentStrips); return true
@@ -404,8 +409,9 @@ struct Issue291PhysicalStripReferenceTests {
         f.b.setChildren(noOutput, [])
         let readBranches = try f.logic.ax.childrenResult?(f.root).get()
         let branches = try #require(readBranches)
+        f.b.setChildren(f.b.element(2_910_203), [f.pair])
         // Replace the unmarked neutral leaf with the checked one.
-        f.b.setChildren(f.root, [noOutput] + branches.filter { !CFEqual($0, f.noOutputLeaf) })
+        f.b.setChildren(f.root, [noOutput] + branches.filter { !CFEqual($0, f.noOutputLeaf) && !CFEqual($0, f.b.element(8291200)) })
         f.b.setAttribute(f.outputs[0], kAXDescriptionAttribute as String, "No Output")
         f.b.setAttribute(f.pair, kAXTitleAttribute as String, "Stereo Output")
         f.outputLeafLabel = "Stereo Output"
@@ -1686,6 +1692,29 @@ struct Issue291PhysicalStripReferenceTests {
         }
     }
 
+    @Test func outputInverseCannotChangeAnotherStripWithTheSameRoute() async throws {
+        let f = try Fixture()
+        defer { f.removeBundle() }
+        func apply(_ index: Int, _ params: [String: String]) async throws -> [String: Any] {
+            let binding = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer, strip: f.strips[index],
+                                                       document: f.bundle.absoluteString)
+            let result = await AXMixerStripBinding.$current.withValue(binding) {
+                await AccessibilityChannel.setOutputVerified(params: params, runtime: f.logic, timing: .immediate)
+            }
+            return try #require(sharedJSONObject(result.message))
+        }
+        let forward = try await apply(0, ["index": "0", "destination": "physical:3-4"])
+        let inverse = try #require(forward["inverse"] as? [String: Any])
+        let params = try #require(inverse["params"] as? [String: Any])
+        let token = try #require(params["inverse_id"] as? String)
+        f.b.setAttribute(f.outputs[1], kAXDescriptionAttribute as String, "Output 3-4")
+        let calls = f.mutations.count
+        let stale = try await apply(1, ["index": "1", "destination": "stereo_output",
+                                       "expected_current": "physical:3-4", "inverse_id": token])
+        #expect(stale["error"] as? String == "stale_snapshot")
+        #expect(f.mutations.count == calls)
+    }
+
     @Test func publishedReferenceSurvivesSamePhysicalStripReorderForOutput() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let fixture = try Fixture()
@@ -2360,6 +2389,26 @@ struct Issue291PhysicalStripReferenceTests {
             "lost project custody must not authorize cancelling a popup in the new scope")
     }
 
+    @Test func physicalOutputRefusesForeignEditWhileMenuIsOpen() async throws {
+        let f = try Fixture()
+        defer { f.onAttributeRead = nil; f.removeBundle() }
+        let owner = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer, strip: f.strips[0],
+            document: f.bundle.absoluteString)
+        f.onAttributeRead = { element, key in
+            if CFEqual(element, f.pair), key == kAXEnabledAttribute as String {
+                f.b.setAttribute(f.outputs[0], kAXDescriptionAttribute as String, "Bus 9")
+            }
+        }
+        let result = await AXMixerStripBinding.$current.withValue(owner) {
+            await AccessibilityChannel.setOutputVerified(params: ["index": "0", "destination": "physical:3-4",
+                "expected_current": "stereo_output"], runtime: f.logic, timing: .immediate)
+        }
+        let receipt = try #require(sharedJSONObject(result.message))
+        #expect(receipt["state"] as? String == "C")
+        #expect(f.b.attributeValue(f.outputs[0], kAXDescriptionAttribute as String) as? String == "Bus 9")
+        #expect(!f.mutations.contains { CFEqual($0.0, f.pair) })
+    }
+
     @Test(arguments: ["source", "slot"])
     func physicalOutputRenewsControlsAfterFinalHelpRead(replacement: String) async throws {
         let fixture = try Fixture()
@@ -2369,7 +2418,6 @@ struct Issue291PhysicalStripReferenceTests {
         let successor = fixture.b.element(2_916_000)
         if replacement == "source" {
             fixture.b.setRole(successor, kAXLayoutItemRole as String)
-            fixture.b.setChildren(successor, fixture.b.makeAXRuntime().children(fixture.strips[0]))
         } else {
             fixture.b.setButton(successor, description: "Stereo Output", help: "Output slot. Choose the channel strip output.",
                 x: 0, y: 150, width: 60, height: 20)
@@ -2381,6 +2429,8 @@ struct Issue291PhysicalStripReferenceTests {
                   fixture.mutations.contains(where: { CFEqual($0.0, fixture.outputs[0]) && $0.1 == kAXPressAction as String }),
                   !fixture.mutations.contains(where: { CFEqual($0.0, fixture.pair) }), drift.take() else { return }
             if replacement == "source" {
+                // setChildren also transfers AXParent. Keep the original strip intact until this read.
+                fixture.b.setChildren(successor, fixture.b.makeAXRuntime().children(fixture.strips[0]))
                 fixture.b.setChildren(fixture.mixer, [successor, fixture.strips[1], fixture.root])
             } else {
                 let children = fixture.b.makeAXRuntime().children(fixture.strips[0])

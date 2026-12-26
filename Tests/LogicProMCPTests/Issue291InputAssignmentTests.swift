@@ -137,6 +137,8 @@ struct Issue291InputAssignmentTests {
                     guard CFEqual(node, one), let lateFault else { return nil }
                     lateFaultObserved = true
                     switch lateFault {
+                    case "changed_mark": currentBus = 1; refreshInputMarks()
+                    case "disabled_leaf": f.b.setAttribute(one, kAXEnabledAttribute as String, false)
                     case "detached_leaf": f.b.setChildren(f.b.element(291_987), [last])
                     case "source_changed": f.b.setAttribute(input, kAXDescriptionAttribute as String, "Bus 1")
                     case "wrong_project": f.b.setAttribute(f.window, kAXDocumentAttribute as String, "file:///wrong.logicx")
@@ -159,7 +161,7 @@ struct Issue291InputAssignmentTests {
                 }, postPopupMenuEscape: { Issue.record("Escape forbidden") },
                 focusedApplicationPID: base.focusedApplicationPID, observeFrontmost: base.observeFrontmost)
         }
-        func write(_ destination: Int, expected: Int = 256, replacement: Bool = true) async -> ChannelResult {
+        func write(_ destination: Int, expected: Int = 256, replacement: Bool = true, inverseID: String? = nil) async -> ChannelResult {
             let owner = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer,
                 strip: f.strips[0], document: f.bundle.absoluteString)
             let gate = LogicMutationGate()
@@ -171,7 +173,8 @@ struct Issue291InputAssignmentTests {
             return await OperationTraceContext.$current.withValue(context) {
               await AXMixerStripBinding.$current.withValue(owner) {
                 await AccessibilityChannel.setInputBusVerified(params: ["destination": "bus:\(destination)",
-                    "expected_current": "bus:\(expected)", "replace_existing": replacement ? "true" : "false"],
+                    "expected_current": "bus:\(expected)", "replace_existing": replacement ? "true" : "false"]
+                    .merging(inverseID.map { ["inverse_id": $0] } ?? [:]) { _, new in new },
                     runtime: runtime, timing: .immediate)
               }
             }
@@ -198,6 +201,22 @@ struct Issue291InputAssignmentTests {
         #expect(f.currentBus == before)
         #expect(f.open == nil)
     }
+    @Test func returnedInputInverseIsBoundAndSingleUse() async throws {
+        let f = try Fixture()
+        let body = try #require(sharedJSONObject(await f.write(1).message))
+        let inverse = try #require(body["inverse"] as? [String: Any])
+        let params = try #require(inverse["params"] as? [String: Any])
+        let token = try #require(params["inverse_id"] as? String)
+        let restored = try #require(sharedJSONObject(await f.write(256, expected: 1, inverseID: token).message))
+        #expect(restored["state"] as? String == "A")
+        #expect(f.currentBus == 256)
+        let forward = try #require(sharedJSONObject(await f.write(1).message))
+        #expect(forward["state"] as? String == "A")
+        let stale = try #require(sharedJSONObject(await f.write(256, expected: 1, inverseID: token).message))
+        #expect(stale["state"] as? String == "C")
+        #expect(f.leafPresses == [1, 256, 1])
+    }
+
     @Test func koreanInputAliasWriterUsesCheckedBeforeAndActualAfter() async throws {
         let f = try Fixture(); f.koreanInputAlias = true; f.refreshInputMarks()
         for (destination, before) in [(1, 256), (256, 1)] {
@@ -267,6 +286,17 @@ struct Issue291InputAssignmentTests {
         #expect(f.open == nil)
         #expect(body["popup_menu_state"] as? String == "closed" || body["popup_menu_state"] as? String == "dismissed")
     }
+    @Test(arguments: ["changed_mark", "disabled_leaf"])
+    func finalInputChoiceStillRequiresExpectedMarkAndEnabledLeaf(_ fault: String) async throws {
+        let f = try Fixture()
+        f.lateFault = fault
+        let body = try #require(sharedJSONObject(await f.write(1).message))
+        #expect(f.lateFaultObserved)
+        #expect(body["state"] as? String == "C")
+        #expect(f.leafPresses.isEmpty)
+        #expect(f.open == nil)
+    }
+
     @Test("Late destination, source, project and foreground changes cannot press a leaf",
           arguments: ["detached_leaf", "source_changed", "wrong_project", "foreground_lost"])
     func rejectsLateCustodyChange(_ fault: String) async throws {

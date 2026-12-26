@@ -239,6 +239,7 @@ extension OperationRegistry {
                 "channel_configuration": .unconstrained("read as text and checked by the channel against the strip's menu"),
             ], required: [["track", "track_index", "index", "target_ref"], ["plugin_name", "plugin", "name"]]),
             "mixer.set_output_verified": .init(params: [
+                "inverse_id": .enforced(.string, .string("receipt")),
                 "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "destination": .enforced(.object, .object(["kind": "bus", "number": .int(1)])),
                 "expected_current": .enforced(.object, .object(["kind": "bus", "number": .int(2)])),
@@ -250,6 +251,7 @@ extension OperationRegistry {
                 "target_ref": .enforced(.string, .string("mix_lpm_contract_291")), "project_ref": projectRef,
             ], required: [["target_ref"]]),
             "mixer.set_input_bus_verified": .init(params: [
+                "inverse_id": .enforced(.string, .string("receipt")),
                 "target_ref": .enforced(.string, .string("mix_lpm_contract_291")), "project_ref": projectRef,
                 "destination": .enforced(.object, .object(["kind": "bus", "number": .int(1)])),
                 "expected_current": .enforced(.object, .object(["kind": "bus", "number": .int(256)])),
@@ -279,6 +281,7 @@ extension OperationRegistry {
                 "expected_current": .enforced(.string, .string("post_fader")),
             ], required: [["target_ref"], ["ordinal"], ["mode"], ["expected_current"]]),
             "mixer.set_send_output_verified": .init(params: [
+                "inverse_id": .enforced(.string, .string("receipt")),
                 "target_ref": .enforced(.string, .string("mix_lpm_contract_291")), "project_ref": projectRef,
                 "ordinal": .enforced(.integer, .int(1)),
                 "destination": .enforced(.object, .object(["kind": "physical", "ports": .array([.int(3), .int(4)])])),
@@ -309,6 +312,7 @@ extension OperationRegistry {
                 "slot": index(), "plugin_name": .enforced(.string, .string("Compressor")),
             ], required: [["track", "target_ref"], ["slot"], ["plugin_name"]]),
             "mixer.set_side_chain_verified": .init(params: [
+                "inverse_id": .enforced(.string, .string("receipt")),
                 "track": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "slot": index(), "plugin_name": .enforced(.string, .string("Compressor")),
                 "source": .enforced(.object, .object(["kind": "bus", "number": .int(1)])),
