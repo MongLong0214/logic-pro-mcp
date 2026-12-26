@@ -124,8 +124,7 @@ enum MIDIKeyCommandLearnSession {
     static func run(entry: Entry, runtime: Runtime) async -> Result {
         let ax = runtime.ax
         @Sendable func authorized() -> Bool { !Task.isCancelled && runtime.permitsMutation() }
-        guard authorized(), entry.operation == "transport.toggle_metronome",
-              MIDIKeyCommandBindingCatalog.entries.contains(entry),
+        guard authorized(), MIDIKeyCommandBindingCatalog.learnable.contains(entry),
               MIDIKeyCommandsChannel.mappingTable[entry.operation] == entry.cc,
               (1...16).contains(entry.channel), entry.value == 127,
               let target = resolve(entry, runtime) else {

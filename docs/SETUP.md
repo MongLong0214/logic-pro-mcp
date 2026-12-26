@@ -157,6 +157,25 @@ The server refuses an occupied row and never approves reassignment. A successful
 source-unverified and does not enable background execution. If setup stops, check the assignment and
 turn off Learn before retrying. Recording and playback are separate checks.
 
+For an optional MIDI-only Split in English Logic, obtain consent to persist channel 16 CC 35, make
+sure it is unused and disconnect other controllers. Start the server with
+`LOGIC_PRO_MCP_MIDI_SPLIT_PROJECT=/absolute/path/Session.logicx` using the exact path of your copy.
+Apply verifies Metronome first, then learns Split in the same session. Check inspects all six rows.
+Both calls may bring Logic forward. Split requires a readable, unchanged preset identity.
+
+```
+logic_system { "command": "setup_midi_key_commands", "params": { "consent": "true", "mode": "apply" } }
+logic_system { "command": "setup_midi_key_commands", "params": { "consent": "true", "mode": "check" } }
+```
+
+Learn and check leave the project untouched. The first requested MIDI split is the functional test
+and edits the project. Use a copy. Show hidden tracks, expand stacks and zoom out until both
+Tracks scrollbars are disabled. Focus the Tracks group, select one whole-bar MIDI region and
+stop at a whole bar inside it with all four position fields displayed. Call `logic_edit split`
+with no parameters. An existing label, a restart or a saved history
+entry cannot authorize this edit. After a failed send or uncertain outcome, inspect the arrangement
+and assignment before retrying. Setup leaves assignments in Logic and never replaces an existing CC.
+
 The Key Commands channel in health and the keycmd/full doctor check
 (`channels.keycmd_reference.recorded_binding_count` in the check evidence) count historical
 bindings from `~/Library/Application Support/LogicProMCP/midi-key-commands.json`.

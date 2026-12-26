@@ -219,6 +219,11 @@ struct MIDIKeyCommandBindingCatalog {
         ),
     ]
 
+    // Apple's Main Window, Tracks and Various Editors table. Only the English row is pinned.
+    static let split = Entry(operation: "edit.split", commandName: "Split Regions/Events at Playhead Position",
+                             cc: 35, channel: 16, value: 127)
+    static let learnable = entries + [split]
+
     // Inspection is broader than the list eligible for functional verification.
     // Adding a query must never grant a command a route through the MIDI channel.
     private struct Query: Sendable {
@@ -245,6 +250,7 @@ struct MIDIKeyCommandBindingCatalog {
     }
 
     static func searchQuery(for entry: Entry, locale: String?) -> String? {
+        if entry == split { return locale == "en-US" || locale == "en" ? split.commandName : nil }
         guard checkEntries.contains(entry), !entry.commandName.isEmpty else { return nil }
         let language = locale ?? "en-US"
         if entries.contains(entry) { return AXLocalePolicy.metronomeSearchNames[language] }
@@ -253,12 +259,15 @@ struct MIDIKeyCommandBindingCatalog {
 
 
     static func disagreements(with mapping: [String: UInt8]) -> [String] {
-        checkEntries.compactMap { entry in
+        (checkEntries + [split]).compactMap { entry in
             if regionQueries.contains(where: { $0.operation == entry.operation }) {
                 guard mapping[entry.operation] == nil, !mapping.values.contains(entry.cc) else {
                     return "\(entry.operation): inspection-only operation or CC \(entry.cc) already mapped"
                 }
                 return nil
+            }
+            if entry == split, mapping.contains(where: { $0.key != entry.operation && $0.value == entry.cc }) {
+                return "Split controller already in use"
             }
             guard mapping[entry.operation] != entry.cc else { return nil }
             let actual = mapping[entry.operation].map(String.init) ?? "missing"
@@ -351,20 +360,24 @@ struct MIDIKeyCommandBindingHistory: Sendable {
     }
 
     var operations: Set<String> {
-        guard let current = identity(),
-              let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+        guard let current = identity() else { return [] }
+        return operations(for: current)
+    }
+
+    func operations(for current: Identity) -> Set<String> {
+        guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
               info.isRegularFile == true, info.isSymbolicLink != true,
               let size = info.fileSize, size <= 64 * 1024,
               let data = try? Data(contentsOf: url),
               let record = try? JSONDecoder().decode(Record.self, from: data),
               record.identity == current, record.port == Self.port else { return [] }
-        return Set(MIDIKeyCommandBindingCatalog.entries.compactMap { entry in
+        return Set(MIDIKeyCommandBindingCatalog.learnable.compactMap { entry in
             record.bindings.contains(entry) ? entry.operation : nil
         })
     }
 
     func save(_ verified: Set<String>, for current: Identity) throws {
-        let bindings = MIDIKeyCommandBindingCatalog.entries.filter { verified.contains($0.operation) }
+        let bindings = MIDIKeyCommandBindingCatalog.learnable.filter { verified.contains($0.operation) }
         let data = try JSONEncoder().encode(Record(identity: current, port: Self.port, bindings: bindings))
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
