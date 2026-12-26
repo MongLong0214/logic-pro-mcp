@@ -457,6 +457,35 @@ extension OSCChannel {
             let message = Self.merging(["replayed": true], into: earlier.response)
             return earlier.succeeded ? .success(message) : .error(message)
         }
+        if params["plugin"] == "Raum" {
+            guard requests.count == 1, let request = requests.first,
+                  let change = Self.raumChange(request), !listStopped else {
+                return batchFailure(operation, .invalidParams, "Raum accepts one bound Mix row in percent",
+                                    written: false, extras: [:])
+            }
+            var record = AppliedParameters(digest: digest, target: target, written: [], response: "{}", succeeded: false)
+            applied[key] = record
+            let result = await raumWrite(params, ref: change.ref, value: change.value, expected: change.expected)
+            guard result.isSuccess, let data = Self.raumReceipt(result, ref: change.ref, value: change.value) else {
+                let failed = Self.raumFailure(operation, result)
+                record.response = failed.message
+                applied[key] = record
+                return failed
+            }
+            if data.before != change.value { record.written = [data.item] }
+            let entry: [String: Any] = ["param": change.ref, "before": data.before, "observed_after": change.value,
+                                        "status": record.written.isEmpty ? "unchanged" : "applied"]
+            let message = HonestContract.encodeV2StateA(extras: [
+                "operation": operation, "idempotency_key": key, "plan_digest": digest, "entries": [entry],
+                "provider": "controls_view_ax", "written_count": record.written.count,
+                "write_attempted": !record.written.isEmpty, "target_identity": data.identity,
+                "undo": record.written.isEmpty ? NSNull() : ["command": "undo_parameters_verified", "idempotency_key": key] as Any,
+            ])
+            record.response = message
+            record.succeeded = true
+            applied[key] = record
+            return .success(message)
+        }
         let plugin: FocusedPlugin
         switch await focus(operation, params, write: true) {
         case .refused(let result): return result
@@ -558,6 +587,57 @@ extension OSCChannel {
         return result
     }
 
+    // #306 uses this engine's target, digest, replay ledger and inverse records.
+    // One qualified row means an uncertain action must stop without compensation.
+    static func raumChange(_ row: [String: Any]) -> (ref: String, value: Int, expected: Int?)? {
+        guard row.keys.allSatisfy({ ["param", "unit", "value", "expected_before"].contains($0) }),
+              let ref = row["param"] as? String, ref.hasPrefix("mix@"), row["unit"] as? String == "%",
+              let value = JSONInspector.number(of: row["value"] ?? NSNull()), RaumMix.raw(percent: value) != nil
+        else { return nil }
+        if let prior = row["expected_before"] {
+            guard let number = JSONInspector.number(of: prior), RaumMix.raw(percent: number) != nil else { return nil }
+            return (ref, Int(value), Int(number))
+        }
+        return (ref, Int(value), nil)
+    }
+
+    private func raumWrite(_ params: [String: String], ref: String, value: Int, expected: Int?) async -> ChannelResult {
+        var scalar = params
+        scalar["param"] = ref
+        scalar["unit"] = "%"
+        scalar["value"] = String(value)
+        scalar["expected_mix_percent"] = expected.map { String($0) }
+        let path = await host.frontDocumentPath()
+        guard !listStopped, !Task.isCancelled, AccessibilityChannel.pluginOperationIsCurrent() else {
+            return refuse("logic_plugins.set_param_verified", "batch cancelled")
+        }
+        return await AccessibilityChannel.defaultSetParamVerified(params: scalar, frontDocumentPath: { path })
+    }
+
+    static func raumReceipt(_ result: ChannelResult, ref: String, value: Int)
+        -> (before: Int, item: WrittenParameter, identity: [String: Any])? {
+        guard result.isSuccess,
+              let body = try? JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any],
+              body["build_fingerprint"] as? String == RaumMix.build, body["unit"] as? String == "%",
+              body["param"] as? String == ref, body["observed"] as? Int == value,
+              let identity = body["target_identity"] as? [String: Any],
+              let before = body["before"] as? Int, RaumMix.raw(percent: Double(before)) != nil,
+              body["write_attempted"] as? Bool == (before != value) else { return nil }
+        let item = WrittenParameter(param: ref, position: 8, name: "Mix",
+                                    before: .init(control: Double(before)/100, display: "\(before).0 %"),
+                                    after: .init(control: Double(value)/100, display: "\(value).0 %"))
+        return (before, item, identity)
+    }
+
+    private static func raumFailure(_ operation: String, _ result: ChannelResult) -> ChannelResult {
+        let body = try? JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any]
+        let attempted = result.isSuccess || body?["write_attempted"] as? Bool != false
+        return .error(HonestContract.encodeV2StateC(error: .readbackUnavailable, extras: [
+            "operation": operation, "write_attempted": attempted, "safe_to_retry": false, "fallback_unsafe": true,
+            "restoration": ["outcome": attempted ? "outcome_unknown" : "nothing_written"],
+            "detail": body?["what_was_observed"] as? String ?? "no verified Mix receipt"]))
+    }
+
     private static func namesType(_ request: [String: Any], plugin: String?) -> Bool {
         guard let param = request["param"] as? String, let id = plugin.flatMap(OSCPluginTarget.init(requested:))?.identity else { return false }
         return (OSCParameterTable.entry(plugin: id, param: param) ?? OSCParameterTable.entry(plugin: id, surfaceName: param))?.key
@@ -634,6 +714,28 @@ extension OSCChannel {
         }
         guard record.target == Self.appliedTarget(params) else {
             return batchFailure(operation, .staleTargetReference, "that list was applied to another insert or project", written: false, extras: [:])
+        }
+        if params["plugin"] == "Raum" {
+            guard record.succeeded, !listStopped else {
+                return batchFailure(operation, .readbackUnavailable, "no verified Raum inverse", written: false, extras: [:])
+            }
+            guard let item = record.written.first else {
+                return .success(HonestContract.encodeV2StateA(extras: [
+                    "operation": operation, "idempotency_key": key, "no_op": true, "write_attempted": false,
+                    "restoration": ["outcome": "nothing_to_undo"]]))
+            }
+            let original = Int(item.before.control * 100)
+            let expected = Int(item.after.control * 100)
+            let result = await raumWrite(params, ref: item.param, value: original, expected: expected)
+            guard result.isSuccess, let receipt = Self.raumReceipt(result, ref: item.param, value: original),
+                  receipt.before == expected else { return Self.raumFailure(operation, result) }
+            record.written = []
+            applied[key] = record
+            return .success(HonestContract.encodeV2StateA(extras: [
+                "operation": operation, "idempotency_key": key, "write_attempted": true,
+                "target_identity": receipt.identity, "provider": "controls_view_ax",
+                "restoration": ["outcome": "fully_restored", "entries": [
+                    ["param": item.param, "status": "restored", "observed": original] as [String: Any]] ] as [String: Any]]))
         }
         let plugin: FocusedPlugin
         switch await focus(operation, params, write: true) {
