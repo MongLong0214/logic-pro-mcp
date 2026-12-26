@@ -144,24 +144,29 @@ extension AccessibilityChannel {
                 return regions.restore(runtime: runtime, effects: &effects)
             }
         }
-        func interruptedInput() -> ChannelResult? {
-            guard direct, !OperationTraceContext.canPrepareMenu else { return nil }
-            let error = OperationTraceContext.menuChoiceError
+        // Even a read that rejects expected_current can clear the Arrange
+        // selection while borrowing the Mixer. Finish the loan after popup
+        // cleanup and before encoding any pre-press refusal.
+        func refuseAfterRead(_ error: HonestContract.FailureError, _ hint: String) -> ChannelResult {
             if let restored = restoreInputSelection() {
                 extras["region_selection_restored"] = restored
                 if !restored { extras["safe_to_retry"] = false }
             }
-            return refusal(error, "Stopped before selecting the input.")
+            return refusal(error, hint)
+        }
+        func interruptedInput() -> ChannelResult? {
+            guard direct, !OperationTraceContext.canPrepareMenu else { return nil }
+            return refuseAfterRead(OperationTraceContext.menuChoiceError, "Stopped before selecting the input.")
         }
         let before: CheckedOutputReading
         if let ownedCreation {
             guard let checked = ownedCreation.retainedCheckedRead() else {
-                return refusal(.staleTargetReference, "The actual created input observation is no longer current.")
+                return refuseAfterRead(.staleTargetReference, "The actual created input observation is no longer current.")
             }
             before = checked; recordRead(before, key: "retained_created_input_acquisition")
         } else if let ownedInverse {
             guard let checked = ownedInverse.retainedCheckedRead() else {
-                return refusal(.staleTargetReference, "The independently checked changed input is no longer current.")
+                return refuseAfterRead(.staleTargetReference, "The independently checked changed input is no longer current.")
             }
             before = checked
             recordRead(before, key: "retained_before_acquisition")
@@ -182,14 +187,14 @@ extension AccessibilityChannel {
         if let bus = observed?.busOutputAssignment { extras["before"] = bus.json }
         if let stopped = interruptedInput() { return stopped }
         guard let observed, ownedCreation != nil || observed.busOutputAssignment != nil else {
-            return refusal(.readbackUnavailable, "The current input did not have agreeing checked-bus evidence; no destination was pressed.")
+            return refuseAfterRead(.readbackUnavailable, "The current input did not have agreeing checked-bus evidence; no destination was pressed.")
         }
         if observed.busOutputAssignment == nil {
             extras["creation_owned_initialization"] = true
             extras["initial_input"] = String(describing: observed)
         }
         guard observed == expected else {
-            return refusal(.staleSnapshot, "expected_current does not match the checked input; no destination was pressed.")
+            return refuseAfterRead(.staleSnapshot, "expected_current does not match the checked input; no destination was pressed.")
         }
         let owner = before.inputRenewal?.pair.strip ?? original
         let formats = RouteFormats(owner.strip, receivers: [], runtime: runtime.ax)
@@ -199,7 +204,7 @@ extension AccessibilityChannel {
         // Its historical renewal has already been consumed by the name owner.
         if ownedInverse == nil, let source = before.inputRenewal, let observer = InputBusSagaAdapter.sourceRenewalObserver,
            !(await observer(source)) {
-            return refusal(.staleTargetReference, "Owned name continuity ended during input acquisition; no destination was pressed.")
+            return refuseAfterRead(.staleTargetReference, "Owned name continuity ended during input acquisition; no destination was pressed.")
         }
         if before.inputRenewal != nil {
             extras["reference_reread_required"] = true
@@ -207,14 +212,14 @@ extension AccessibilityChannel {
         }
         guard let heldInput = before.inputSlot, heldInput.owner.matches(owner),
               let population = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: owner.mixer, runtime: runtime.ax) else {
-            return refusal(.staleTargetReference, "The checked input has no current physical source/control binding.")
+            return refuseAfterRead(.staleTargetReference, "The checked input has no current physical source/control binding.")
         }
         extras["strip_count_before"] = population.strips.count
         let inverseProtection: ChangedInputObservation?
         if let ownedInverse {
             guard ownedInverse.current.strip.matches(owner), ownedInverse.control.matches(heldInput),
                   ownedInverse.sink == sink, ownedInverse.permits() else {
-                return refusal(.staleTargetReference, "The original changed input control is no longer current.")
+                return refuseAfterRead(.staleTargetReference, "The original changed input control is no longer current.")
             }
             inverseProtection = ownedInverse
         } else { inverseProtection = nil }
@@ -234,7 +239,7 @@ extension AccessibilityChannel {
         recordRead(renewedOutput, key: "output_before_write")
         if let stopped = interruptedInput() { return stopped }
         guard renewedOutput.assignment == sink else {
-            return refusal(.routingDependencyUnknown, "The current receiver's checked physical output changed during input acquisition.")
+            return refuseAfterRead(.routingDependencyUnknown, "The current receiver's checked physical output changed during input acquisition.")
         }
         @Sendable func sinkStillCurrent(_ source: AXMixerStripBinding.Binding) -> Bool {
             guard let label = AXLogicProElements.outputSlotDestination(in: source.strip, runtime: runtime.ax),
@@ -293,7 +298,7 @@ extension AccessibilityChannel {
             return true
         }
         guard ownerStillCurrent() else {
-            return refusal(.routingDependencyUnknown, "The source must remain a stopped physical-output sink with every send observed empty.")
+            return refuseAfterRead(.routingDependencyUnknown, "The source must remain a stopped physical-output sink with every send observed empty.")
         }
         if observed == .bus(destination) {
             extras["after"] = OutputAssignment.bus(destination).json; extras["changed"] = false
@@ -310,7 +315,7 @@ extension AccessibilityChannel {
                     || InputBusSagaAdapter.writePermission != nil),
               // The canonical context's exact held passive-focus proof is
               // renewed by ownerStillCurrent; default scalar focus is unchanged.
-              ownerStillCurrent() else { return refusal(.staleTargetReference, "Original input custody changed before its popup opened.") }
+              ownerStillCurrent() else { return refuseAfterRead(.staleTargetReference, "Original input custody changed before its popup opened.") }
         if let stopped = interruptedInput() { return stopped }
         #if FAULT_TEST_SEAM
         OperationTraceContext.traceMenuProbe("input_popup")
@@ -328,7 +333,7 @@ extension AccessibilityChannel {
         } while !Task.isCancelled && Date() < deadline
         guard let menus, menus.count == 1, let root = menus.first else {
             extras["popup_menu_state"] = menus?.isEmpty == true ? "not_observed" : "unknown"
-            return refusal(.readbackUnavailable, "The original input did not expose one owned popup; no destination was pressed.")
+            return refuseAfterRead(.readbackUnavailable, "The original input did not expose one owned popup; no destination was pressed.")
         }
         @Sendable func popupOwned() -> Bool {
             guard let current = checkedOutputPopupMenus(in: owner.mixer, runtime: runtime.ax),
@@ -412,7 +417,7 @@ extension AccessibilityChannel {
             }
             extras.merge(cleanup) { _, new in new }
             if let stopped = interruptedInput() { return stopped }
-            return refusal(error, hint)
+            return refuseAfterRead(error, hint)
         }
         if direct && !OperationTraceContext.canPrepareMenu {
             return await refuseAndClose(OperationTraceContext.menuChoiceError, "Stopped with the input menu open.")

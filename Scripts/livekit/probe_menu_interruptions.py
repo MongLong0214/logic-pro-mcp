@@ -116,24 +116,6 @@ def patch_prefix(count, read):
     return names
 
 
-def chord_request():
-    # Successive chords within a bar share one AXLayoutItem. Use a fresh
-    # bar at its first beat so AXHelp identifies the new chord.
-    return dict(ROWS["edit.write_chord"]["params"], beat=1)
-
-
-def chord_position(help_text):
-    # English Logic puts the start before the end. Ignore digits in the name.
-    bar = re.search(r"([0-9]+)\s+bars?\b", help_text or "", re.I)
-    if not bar:
-        raise ValueError(f"unreadable chord position {help_text!r}")
-    tail = help_text[bar.end():]
-    next_unit = re.search(r"([0-9]+)\s+(\w+)", tail)
-    if next_unit and next_unit[2].lower() not in ("bar", "bars", "beat", "beats"):
-        raise ValueError("ambiguous chord start")
-    return int(bar[1]), int(next_unit[1]) if next_unit and next_unit[2].lower().startswith("beat") else 1
-
-
 def agrees(op, old, new, body, deadline=False):
     """Compare observed fields, never the requested target or success flag."""
     if not deadline and body.get("cancel_received") != "after_change":
@@ -145,17 +127,19 @@ def agrees(op, old, new, body, deadline=False):
     if op == "edit.quantize":
         return body["after"] == new["grid"] and body["before"] == old["grid"]
     if op == "edit.write_chord":
-        (chord, bar, beat), = added(old, new)
-        name, = body["observed_at_bar"]
-        steps = body["steps_confirmed"]
-        params = chord_request()
-        return (not added(new, old) and bar == body["created_at_bar"] == params["bar"]
-                and beat == body["created_at_beat"] == params.get("beat", 1)
-                and bool(name) and any(chord.casefold() == fmt.replace("%@", name).casefold()
-                                       for fmt in [CHORD["canonical"], *CHORD["variants"]])
+        changes = added(old, new)
+        if len(changes) != 1 or added(new, old):
+            return False
+        bar, beat, name = changes[0]
+        steps = body.get("steps_confirmed")
+        params = ROWS[op]["params"]
+        return (bar == body.get("created_at_bar") == params["bar"]
+                and beat == body.get("created_at_beat") == params.get("beat", 1)
+                and bool(name.strip()) and body.get("observed_at_bar") == [name]
                 and steps in ([], ["root"], ["root", "quality"], ["root", "quality", "bass"])
-                and (not steps or name.split()[0].casefold() == params["root"].casefold())
-                and (len(steps) < 2 or name.casefold() == (params["root"] + " " + params["quality"]).casefold())
+                and (not steps or name.split()[0] == params["root"].lower())
+                and (len(steps) != 2 or name == params["root"].lower() + " " + params["quality"])
+                and (len(steps) < 3 or changes[0] in ROWS[op]["expect"]["equals"])
                 and (body.get("state") != "A" or len(steps) == 3))
     if op == "navigate.delete_marker":
         return (added(new, old) == [body["target_name"]] and not added(old, new)
@@ -693,8 +677,6 @@ class LiveMenu(Probe):
         if op == "project.new":
             return {}
         row = ROWS[op]
-        if op == "edit.write_chord":
-            return chord_request()
         if not prepared and op == "edit.quantize":
             self.set_pane("inspector", True)
             self.vertical_zoom(0.0)
@@ -1096,7 +1078,9 @@ SAMPLES = {
     "edit.create_region": ([], ["untitled"], dict(name="untitled", name_applied=False,
                                                   observed_track=2, observed_start_bar=7)),
     "edit.quantize": (dict(grid="off"), dict(grid="quarter"), dict(before="off", after="quarter")),
-    "edit.write_chord": ([], [(CHORD["canonical"].replace("%@", "d major"), 3, 1)], dict(created_at_bar=3, created_at_beat=1, steps_confirmed=["root"], observed_at_bar=["d major"])),
+    "edit.write_chord": ([[3, 1, "c major"]], [[3, 1, "c major"], [3, 3, "d major/f sharp"]],
+                         dict(created_at_bar=3, created_at_beat=3, steps_confirmed=["root", "quality", "bass"],
+                              observed_at_bar=["d major/f sharp"])),
     "navigate.delete_marker": (["old", "new"], ["old"], dict(marker_count_before=2, marker_count_after=1, target_name="new")),
     "navigate.toggle_view": (False, True, dict(visible=True)),
     "mixer.set_output_verified": (STEREO, BUS, dict(after=BUS)),
@@ -1413,6 +1397,11 @@ def check_edges():
     assert judge("edit.write_chord", "after", late_chord) == "failed"
     assert chord_rows(LABELS, "Chord group c major", "3 bars 1 beat") == [[3, 1, "c major"]]
     old, new, body = SAMPLES["edit.write_chord"]
+    grouped = chord_rows(LABELS, "Chord group c major, c major", "c major 3 bars 1 beat, c major 3 bars 3 beats")
+    interrupted = dict(created_at_bar=3, created_at_beat=3, observed_at_bar=["c major"],
+                       state="B", steps_confirmed=[], cancel_received="after_change")
+    assert agrees("edit.write_chord", old, grouped, interrupted)
+    assert not agrees("edit.write_chord", old, grouped, dict(interrupted, steps_confirmed=["root"]))
     for rows, receipt in [(old + [[4, 3, new[1][2]]], body), (old + [[3, 1, new[1][2]]], body),
                           (old + [[3, 3, "d major"]], dict(body, observed_at_bar=["d major"])),
                           (new, dict(body, steps_confirmed=["root", "quality"])),
