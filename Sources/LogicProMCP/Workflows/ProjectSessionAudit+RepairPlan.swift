@@ -212,7 +212,11 @@ extension ProjectSessionAudit {
         // Steps that create a receiving aux come before the outputs that need one
         // (destination before source), and each bus gets at most one.
         var auxSteps: [Value] = []
-        var inventory: [Value] = []
+        var inventory = ApprovedSessionRepair.creationInventory(policy: policy, names: names, source: capture, request: request)
+        let coupledCreation = !inventory.isEmpty
+        if coupledCreation, !policy.sends.isEmpty, !options.allowReplaceSend {
+            reasons.insert("replace_send_not_allowed")
+        }
         var auxStepForBus: [Int: String] = [:]
         // A question per bus whose receiver the policy does not settle, or settles against what
         // was observed. Each offers only answers that settle it on a rebuild (#1090 supplementary
@@ -291,6 +295,13 @@ extension ProjectSessionAudit {
         // onto its bus needs changing (#1090 supplementary review S001).
         for bus in policy.receivers.keys.sorted() {
             guard let intent = policy.receivers[bus] else { continue }
+            if coupledCreation {
+                // Logic creates the receiver with the source assignment. The native
+                // preview must prove this exact bus free before crossing the leaf.
+                if observedReceiver(bus) == .present { receiverQuestion(bus, observed: .present) }
+                if !options.allowCreateAux { reasons.insert("create_aux_not_allowed") }
+                continue
+            }
             let observed = observedReceiver(bus)
             switch (observed, intent) {
             case (.unverified, _):
@@ -515,12 +526,16 @@ extension ProjectSessionAudit {
         if let localOutputStep, !names.isEmpty {
             // The coupled name is independently owned before output actuation.
             // Its explicit dependency is also bound by this canonical digest.
-            steps.removeAll { $0.objectValue?["kind"] == .string("local_output") }
+            steps.removeAll { $0 == localOutputStep }
             steps.append(localOutputStep)
         }
         if let localSendStep, !names.isEmpty {
             steps.removeAll { $0.objectValue?["kind"] == .string("local_send_output") }
             steps.append(localSendStep)
+            if coupledCreation, let localOutputStep {
+                steps.removeAll { $0 == localOutputStep }
+                steps.append(localOutputStep)
+            }
         }
         if let localInputStep, !names.isEmpty {
             steps.removeAll { $0.objectValue?["kind"] == .string("input_assignment") }

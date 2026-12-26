@@ -56,6 +56,7 @@ enum SessionPopulationObservation {
         /// Request-held menu observations, never reconstructed from cached labels or JSON.
         var checkedOutputs: [HeldCheckedOutput] = []
         var checkedInputs: [HeldCheckedInput] = []
+        var routingFormats: [AccessibilityChannel.RoutingFormat] = []
     }
 
     struct HeldCheckedInput: Sendable {
@@ -87,6 +88,7 @@ enum SessionPopulationObservation {
         var sendMode: AccessibilityChannel.SendModeState? = nil
         /// Complete agreeing menu entries, not availability or allocation authority.
         var observedBusNumbers: [Int]? = nil
+        var allocationCandidates: [Int]? = nil
         /// Original native Send control; never encoded or restored from report JSON.
         var sendControl: AXLogicProElements.AssignedSendMenuControl? = nil
     }
@@ -1073,6 +1075,7 @@ enum SessionPopulationObservation {
         let graph: RoutingCoverage
         let nodes: [RoutingNode]
         let edges: [RoutingEdge]
+        var observations: [String: RoutingGraphPublication.StripObservation]? = nil
         let snapshotId: String
 
         enum CodingKeys: String, CodingKey {
@@ -1081,6 +1084,7 @@ enum SessionPopulationObservation {
             case graph
             case nodes
             case edges
+            case observations
             case snapshotId = "snapshot_id"
         }
     }
@@ -1168,9 +1172,11 @@ enum SessionPopulationObservation {
             result.checkedNonRoutingTitles = nil; result.nonRoutingSource = nil
             result.mode = nil; result.independentPan = nil; result.modeSource = nil
             if result.state == .occupiedKnownDestination { result.state = .occupiedUnknownDestination }
-            guard qualified, capture.freshPopulation?.stable == true,
-                  let owner = strip.physicalBinding,
-                  capture.channelStrips.filter({ $0.physicalBinding?.matches(owner) == true }).count == 1,
+            guard qualified, let owner = strip.physicalBinding,
+                  RoutingGraphPublication.hasFreshOwner(owner, in: capture),
+                  capture.freshPopulation?.strips?.first(where: {
+                      $0.physicalBinding?.matches(owner) == true
+                  })?.sendSlots == slots,
                   slot.state == .occupiedUnknownDestination, slot.ordinal >= 0,
                   slots.filter({ $0.ordinal == slot.ordinal }).count == 1 else { return result }
             let checked = capture.freshPopulation?.checkedOutputs.filter {
@@ -1224,6 +1230,7 @@ enum SessionPopulationObservation {
               let observed = strip.inputObservation, observed.state == .observedSource,
               observed.source?.utf8.elementsEqual(slot.source.utf8) == true,
               capture.channelStrips.filter({ $0.physicalBinding?.matches(owner) == true }).count == 1,
+              fresh.strips?.filter({ $0.physicalBinding?.matches(owner) == true }).count == 1,
               fresh.strips?.filter({ $0.physicalBinding?.matches(owner) == true
                   && $0.inputSlotBinding?.matches(slot) == true }).count == 1 else { return nil }
         let held = fresh.checkedInputs.filter { $0.receiver.matches(owner) }
@@ -1724,6 +1731,8 @@ enum SessionPopulationObservation {
             graph: graph.coverage,
             nodes: graph.nodes,
             edges: graph.edges,
+            observations: coverage == .partial || coverage == .complete
+                ? RoutingGraphPublication.observations(capture: capture, graph: graph) : nil,
             snapshotId: graph.snapshotId
         )
     }

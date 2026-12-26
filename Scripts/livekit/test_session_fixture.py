@@ -1,0 +1,158 @@
+"""Offline checks against the saved Logic menu observations. No application or server."""
+import inspect
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import recipe_runner as runner
+import session_fixture as fixture
+
+
+class SessionFixtureTests(unittest.TestCase):
+    def test_setup_commands_are_unique_in_both_recorded_track_menus(self):
+        for locale, title in (("en-US", "Track"), ("ko-KR", "트랙")):
+            track, = [item for item in runner.census_menus(locale).kids if item.title == title]
+            for commands in (fixture.SHARE, fixture.HIDE):
+                items = [item.title for item in runner.everything_below(track) if item.title in commands]
+                self.assertEqual(len(items), 1, (locale, commands, items))
+
+    def test_never_opens_or_overwrites_an_existing_session(self):
+        self.assertEqual(str(inspect.signature(fixture.make)), "(live, folder, *, tracks=32)")
+        with tempfile.TemporaryDirectory() as folder:
+            live = Mock(server=None)
+            for documents in ("", "1", "0"):
+                if documents == "0":
+                    (Path(folder) / "Session.logicx").mkdir()
+                live.osa.return_value = documents
+                with self.assertRaises(RuntimeError):
+                    fixture.make(live, folder)
+            live.start.assert_not_called()
+            live.send.assert_not_called()
+
+    def test_population_reserves_two_headers_and_one_shared_track(self):
+        for size in (32, 128):
+            with self.subTest(size=size), tempfile.TemporaryDirectory() as tmp:
+                seed = Path(tmp) / "Standard.logicx"
+                seed.mkdir()
+                marker = seed / "fixture"
+                marker.write_text("unchanged")
+                live = Mock(server=True)
+                live.osa.return_value = "0"
+                live.send.return_value = {"result": {}}
+                initial = [dict(name=f"Original {i}", channel=f"Audio {i}", depth=0) for i in range(1, 5)]
+                live.record_reply.side_effect = [({"result": initial}, False), ({"error": "stop here"}, True)]
+                folder = Path(tmp).resolve() / "work"
+                with patch.object(fixture, "FIXTURE", seed), self.assertRaisesRegex(RuntimeError, "stop here"):
+                    fixture.make(live, folder, tracks=size)
+                self.assertEqual(live.send.call_count, 2)
+                request = live.send.call_args.args[1]["arguments"]
+                self.assertEqual(request["command"], "offline_edit")
+                params = request["params"]
+                self.assertEqual(Path(params["source"]), folder / "Seed.logicx")
+                self.assertEqual(Path(params["destination"]), folder / "Flat.logicx")
+                created = [e["name"] for e in params["edits"] if e["field"] == "track_create"]
+                self.assertEqual(len(created), size-len(initial)-3)
+                self.assertEqual(len(set(created)), len(created))
+                self.assertEqual(marker.read_text(), "unchanged")
+                live.start.assert_not_called()
+
+    def test_occupied_refusal_checks_the_project_even_when_the_server_refuses(self):
+        import probe_967 as probe
+        live = Mock()
+        live.call.return_value = (dict(error="stale_snapshot", reason="allocation_bus_occupied", bus=7, write_attempted=False), True)
+        before = dict(tracks=["Source", "Peer"], strips=[dict(name="Source", input=None), dict(name="Peer", input=None)],
+                      selected=[0], mixer=[0])
+        route = dict(kind="bus", number=7)
+        occupied = dict(before, strips=[dict(name="Source", input=None, output=route), dict(name="Peer", input=None),
+                                        dict(name="Return", input=route)])
+        changed = dict(occupied, selected=[1])
+
+        def check(point, ok, _actual):
+            self.assertTrue(ok, point)
+
+        replies = [dict(executable=True, plan_id="p", digest="d"),
+                   dict(idempotency_key="child", confirmed_plan_hash="hash"), dict(receipt="child")]
+        with patch.object(probe, "inspect", return_value=({"snapshot_id": "s"}, {})), \
+                patch.object(probe, "call", side_effect=replies), patch.object(probe, "owned"), patch.object(probe, "bus_leaf"), \
+                patch.object(probe, "observe", side_effect=[before, occupied, changed]), \
+                self.assertRaisesRegex(AssertionError, "occupied_refusal"):
+            probe.collision(live, check, dict(peer="Peer", missing_bus=7))
+
+    def test_wrong_route_replay_detects_a_changed_peer(self):
+        import probe_971 as probe
+        live = Mock()
+        live.read_tracks.return_value = ["Source", "Peer"]
+        goal = dict(track="Source", actual=dict(kind="bus", number=2), expected=dict(kind="stereo_output"))
+        before = dict(selected=[0], mixer=[0], strips=[dict(name="Source", output=goal["actual"]), dict(name="Peer")])
+        after = dict(before, strips=[dict(name="Source", output=goal["expected"]), dict(name="Peer")])
+        changed = dict(after, strips=[after["strips"][0], dict(name="Edited")])
+
+        def check(point, ok, _actual):
+            self.assertTrue(ok, point)
+
+        with patch.object(probe, "inspect", return_value=({"snapshot_id": "s"}, {})), \
+                patch.object(probe, "call", return_value=dict(executable=True, plan_id="p", digest="d")), \
+                patch.object(probe, "replay"), patch.object(probe, "observe", side_effect=[before, after, changed]), \
+                self.assertRaisesRegex(AssertionError, "route_replay"):
+            probe.wrong_route(live, check, dict(wrong_route=goal))
+
+    def test_replay_needs_the_retained_disposition_and_no_host_edits(self):
+        from probe_967 import verify_duplicate
+        outcome = dict(idempotency_key="k", plan_id="p", digest="d", duplicate=False,
+                       final_disposition="cancelled", aux_compensation={"aux_removed": True})
+        duplicate = dict(outcome, duplicate=True)
+        verify_duplicate(outcome, duplicate, True, "cancelled", [], False)
+        for change in (dict(duplicate=False), dict(idempotency_key="other"), dict(plan_id="expired"),
+                       dict(final_disposition="stale"), dict(aux_compensation=None)):
+            with self.assertRaises(RuntimeError):
+                verify_duplicate(outcome, dict(duplicate, **change), True, "cancelled", [], False)
+        for events, undo in ((["AXMenuItemSelected"], False), ([], True)):
+            with self.assertRaises(RuntimeError):
+                verify_duplicate(outcome, duplicate, True, "cancelled", events, undo)
+
+    def test_one_plan_must_change_name_send_and_create_return(self):
+        import probe_967 as probe
+        source = dict(name="Source", input=None, output=dict(kind="stereo_output"),
+                      sends=[[dict(kind="bus", number=1), False]])
+        state = dict(tracks=["Source"], selected=[0], mixer=[0], strips=[source])
+        row = dict(name="Source", send_slots=[dict(state="occupied", ordinal=2)])
+        report = dict(snapshot_id="s", strips=dict(rows=[row]))
+        live = Mock(names={})
+        live.read_send0_mode.return_value = {"mode": "post_fader"}
+        wrong = dict(state, tracks=["Group Source"], strips=[dict(source, name="Group Source")])
+
+        def check(point, ok, _actual):
+            self.assertTrue(ok, point)
+
+        with patch.object(probe, "seed_wrong_send", return_value=2), \
+                patch.object(probe, "bus_leaf", return_value=("Bus 7", False)), \
+                patch.object(probe, "inspect", return_value=(report, {})), \
+                patch.object(probe, "observe", side_effect=[state, state, wrong]), \
+                patch.object(probe, "call", return_value=dict(executable=True, plan_id="p", digest="d")) as call, \
+                self.assertRaisesRegex(AssertionError, "combined_send_name"):
+            probe.lifecycle(live, check, dict(missing_bus=7), with_name=True)
+        request = call.call_args_list[0].args[2]
+        self.assertEqual(request["names"], [dict(target="source", name="Group Source")])
+        self.assertEqual(request["policy"]["sends"], [dict(target="source", observed_ordinal=2, bus=2)])
+        self.assertEqual(request["policy"]["receivers"], [dict(bus=7, aux="new")])
+        self.assertTrue(request["allow_replace_send"] and request["allow_create_aux"])
+
+    def test_invalid_last_step_must_reach_plan_and_apply(self):
+        import probe_971 as probe
+        state = dict(tracks=["Source"], selected=[0], mixer=[0], strips=[dict(name="Source")])
+        report = dict(snapshot_id="s", tracks=dict(rows=[dict(track_ref="trk_s")]))
+        blocked = dict(executable=False, plan_id="p", digest="d", steps=[dict(kind="name"), dict(kind="track_sort")],
+                       reasons=["sort_preservation_adapter_unavailable"])
+        live = Mock()
+        live.call.return_value = ({"write_attempted": True}, True)
+
+        def check(point, ok, _actual):
+            self.assertTrue(ok, point)
+
+        with patch.object(probe, "inspect", return_value=(report, {})), patch.object(probe, "owned"), \
+                patch.object(probe, "observe", return_value=state), patch.object(probe, "call", return_value=blocked) as plan, \
+                self.assertRaisesRegex(AssertionError, "invalid_final_action"):
+            probe.repair(live, check, {})
+        self.assertEqual(plan.call_args.args[2]["policy"]["presentation"]["sort"]["expected_order"], ["trk_s"])
+        self.assertEqual(live.call.call_args.args[0], "project.apply_session_repair")

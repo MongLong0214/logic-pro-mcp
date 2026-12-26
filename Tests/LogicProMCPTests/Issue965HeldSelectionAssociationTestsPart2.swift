@@ -184,6 +184,10 @@ extension Issue965HeldSelectionAssociationTests {
         }
     }
 
+    @Test func approvedAuxAllocationIsOneConditionalOutputAndRejectsOccupiedBus() async throws {
+        try await assertCanonicalPhysicalOutput(mode: "bus_departure_arrival_aux")
+    }
+
     func assertCanonicalPhysicalOutput(mode requestedMode: String, fixture: Fixture? = nil,
                                                foreignFocusAfterNameEditorOpen: Int? = nil,
                                                refusingSampledTrackOwnership: Bool = false,
@@ -209,7 +213,8 @@ extension Issue965HeldSelectionAssociationTests {
                                             lateCheckedOutputChange: Bool,
                                             lateUnreadablePeerRouting: Bool) async throws {
         let terminalCustodyDiagnostic = requestedMode == "terminal_late_project"
-        let normalizedMode = terminalCustodyDiagnostic ? "forward" : requestedMode
+        let allocation = requestedMode == "bus_departure_arrival_aux"
+        let normalizedMode = allocation ? "bus_departure_arrival" : terminalCustodyDiagnostic ? "forward" : requestedMode
         let survivingSource = normalizedMode.hasPrefix("surviving_")
         let profile = survivingSource ? String(normalizedMode.dropFirst("surviving_".count)) : normalizedMode
         let busDeparture = profile.hasPrefix("bus_departure_")
@@ -1270,6 +1275,74 @@ extension Issue965HeldSelectionAssociationTests {
                             : busDeparture == "no_output" || mode == "preview_no_output" || (noOutput && !noOutputReturn) ? .string("no_output")
                             : busDeparture == "stereo" || noOutputReturn || mode == "stereo" || mode == "no_op" ? .object(["kind": .string("stereo_output")])
                             : .object(["kind": .string("physical"), "ports": .array([.int(3), .int(4)])])])])]
+                if allocation {
+                    var population = try #require(capture.freshPopulation)
+                    var presentation = SessionPopulationObservation.MixerPresentation(mode: "all")
+                    presentation.typeFilters = presentation.typeFilters.mapValues { _ in true }
+                    population.mixerPresentation = presentation
+                    population.hiddenTracksShown = true
+                    population.ownedMixerSelectedPopulation = capture.channelStrips.compactMap { $0.physicalBinding }
+                    var request = retained.request
+                    request.scope = .wholeProject
+                    let all = SessionPopulationObservation.Capture(before: capture.before, after: capture.after,
+                        projectEpoch: capture.projectEpoch, project: capture.project, tracks: capture.tracks,
+                        tracksFetchedAt: capture.tracksFetchedAt, channelStrips: capture.channelStrips,
+                        mixerFetchedAt: capture.mixerFetchedAt, fileTrackCount: capture.fileTrackCount,
+                        projectFileNotBound: capture.projectFileNotBound, requestedProjectMatches: capture.requestedProjectMatches,
+                        referencesEnabled: capture.referencesEnabled, targetSnapshot: capture.targetSnapshot,
+                        issued: capture.issued, projectIssuance: capture.projectIssuance, beganAt: capture.beganAt,
+                        endedAt: capture.endedAt, freshPopulation: population, mixerReferences: capture.mixerReferences)
+                    #expect(await cache.retainSessionReport(id: all.captureID, json: "{}", capturedEpoch: all.projectEpoch,
+                        capturedPath: all.project.filePath, capture: all, request: request))
+                    for (bus, allowed) in [(3, true), (2, true), (3, false), (7, true)] {
+                        raw["outputs"] = .array([.object(["target": .string("source"), "bus": .int(bus)])])
+                        raw["receivers"] = .array([.object(["bus": .int(bus), "aux": .string("new")])])
+                        guard case .accepted(let intent) = ProjectSessionAudit.parseIntentPolicy(raw) else {
+                            Issue.record("New receiver policy rejected"); return
+                        }
+                        let partial = try ProjectSessionAudit.buildCanonicalRepairPlan(policy: intent, policyValue: .object(raw),
+                            names: [], capture: capture, request: retained.request, snapshotCurrent: true,
+                            options: .init(allowCreateAux: allowed))
+                        let blocked = try #require(sharedJSONObject(partial.json))
+                        let blockedExecutable = try #require(blocked["executable"] as? Bool)
+                        #expect(!blockedExecutable)
+                        let plan = try ProjectSessionAudit.buildCanonicalRepairPlan(policy: intent, policyValue: .object(raw),
+                            names: [], capture: all, request: request, snapshotCurrent: true,
+                            options: .init(allowCreateAux: allowed))
+                        let preview = try #require(sharedJSONObject(plan.json))
+                        let eligible = allowed && bus == 3
+                        let previewExecutable = try #require(preview["executable"] as? Bool)
+                        #expect(eligible ? previewExecutable : !previewExecutable)
+                        #expect(await cache.retainRepairPlan(plan, snapshotID: all.captureID))
+                        let approval = await ApprovedSessionRepair.retained(id: plan.id, digest: plan.digest,
+                            key: "repair-allocation", cache: cache, registry: registry, journal: SagaJournal())
+                        #expect(eligible ? (approval != nil) : !(approval != nil))
+                        if eligible {
+                            let steps = try #require(preview["steps"] as? [[String: Any]])
+                            #expect(steps.compactMap { $0["kind"] as? String } == ["create_aux_by_output"])
+                            #expect((preview["new_object_inventory"] as? [[String: Any]])?.count == 1)
+                            let sourceName = try #require(capture.tracks.first?.name)
+                            for goal in [sourceName, sourceName + " changed"] {
+                                let combined = try ProjectSessionAudit.buildCanonicalRepairPlan(policy: intent,
+                                    policyValue: .object(raw), names: [.init(target: "source", name: goal)],
+                                    capture: all, request: request, snapshotCurrent: true,
+                                    options: .init(allowCreateAux: true))
+                                let report = try #require(sharedJSONObject(combined.json))
+                                let reportExecutable = try #require(report["executable"] as? Bool)
+                                #expect(reportExecutable)
+                                if goal != sourceName {
+                                    let combinedSteps = try #require(report["steps"] as? [[String: Any]])
+                                    #expect(combinedSteps.compactMap { $0["kind"] as? String } == ["name", "create_aux_by_output"])
+                                    #expect(combinedSteps.last?["dependencies"] as? [String] == ["name_source"])
+                                } else {
+                                    #expect(report["unchanged_tasks"] as? [String] == ["name_source"])
+                                    #expect((report["steps"] as? [[String: Any]])?.count == 1)
+                                }
+                            }
+                        }
+                    }
+                    return
+                }
                 if busArrival {
                     raw["outputs"] = .array([.object(["target": .string("source"), "bus": .int(2)])])
                 }
