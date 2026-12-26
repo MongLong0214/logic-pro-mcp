@@ -20,6 +20,51 @@ class Probe302Tests(unittest.TestCase):
         it.call.assert_called_once_with("tracks.rename", {"index": 3, "name": "Lane302Owner"})
         it.save_rail.assert_called_once_with(force=True)
 
+    def test_mixer_is_ready_before_rename_and_restored_on_refusal(self):
+        from contextlib import contextmanager
+        it = Mock()
+        events = []
+
+        @contextmanager
+        def mixer():
+            events.append("open")
+            try:
+                yield
+            finally:
+                events.append("close")
+
+        def refuse(_):
+            events.append("rename")
+            raise RuntimeError("mixer_view_unread")
+
+        it.mixer_for_read = mixer
+        with patch.object(probe, "prepare_mixer", side_effect=lambda _: events.append("tracks")), \
+                patch.object(probe, "distinguish_owner", side_effect=refuse):
+            with self.assertRaisesRegex(RuntimeError, "mixer_view_unread"):
+                probe.record_take(it)
+        self.assertEqual(events, ["open", "tracks", "rename", "close"])
+        it.call.assert_not_called()
+
+    def test_refused_setup_keeps_diagnostic_and_reaches_control_without_retry(self):
+        it = Mock()
+        it.read_region_names.return_value = ["Lane302Test"]
+        results = dict.fromkeys(("second-owner", "authored-match", "manual-velocity-mismatch",
+                                 "wrong-owner", "wrong-sequence", "ordinary-read"))
+        with patch.object(probe, "window_reading"), \
+                patch.object(probe, "measure_take", side_effect=RuntimeError("mixer_view_unread")) as take, \
+                patch.object(probe, "open_events") as events, \
+                patch.object(probe, "select", return_value="Region starts at 3 bars and ends at 4 bars"), \
+                patch.object(probe, "live_events", side_effect=RuntimeError("control reached")) as read:
+            with self.assertRaisesRegex(RuntimeError, "control reached"):
+                probe.measure(it, Counter(), results)
+        take.assert_called_once()
+        events.assert_called_once_with(it, "Lane302Test")
+        read.assert_called_once_with(it, 1000)
+        self.assertIsNone(results["ordinary-read"])
+        for key in ("second-owner", "authored-match", "manual-velocity-mismatch", "wrong-owner", "wrong-sequence"):
+            self.assertFalse(results[key][0])
+            self.assertIn("mixer_view_unread", results[key][1])
+
     def test_empty_selection_uses_project_zoom_minimum(self):
         it = Mock()
         it.get.side_effect = [.05, .05]
