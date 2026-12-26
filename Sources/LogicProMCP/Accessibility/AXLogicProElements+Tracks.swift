@@ -943,6 +943,9 @@ extension AXLogicProElements {
             return strips.allSatisfy { strip in now.contains { CFEqual($0, strip) } }
         }
         let aligned = mixerHolds(originalChildren)
+        // Undo may leave additional Mixer strips selected independently of Arrange.
+        let originalMixer: [AXUIElement]? = aligned ? originalChildren : AXHelpers.getAttribute(
+            mixer, kAXSelectedChildrenAttribute as String, runtime: runtime.ax)
         if let anchor {
             guard aligned, original.count == 1, original[0].index == anchor.index,
                   CFEqual(original[0].header, anchor.header), CFEqual(window, anchor.binding.window),
@@ -1023,7 +1026,14 @@ extension AXLogicProElements {
                 let restored = ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
                     settled(original) && mixerHolds(strips, in: now)
                 }
-                onRestore?(restored ? "restored" : "restore_unconfirmed")
+                if restored, let originalMixer {
+                    let sameMembers = originalMixer.count == strips.count && strips.allSatisfy { strip in
+                        originalMixer.contains { CFEqual($0, strip) }
+                    }
+                    onRestore?(sameMembers ? "restored" : "rail_restored_mixer_changed")
+                } else {
+                    onRestore?("restore_unconfirmed")
+                }
                 return .unsettled
             }
         }
@@ -1254,12 +1264,12 @@ extension AXLogicProElements {
             }
             guard headerName.utf8.elementsEqual(stripName.utf8) else { return "mixer_strips_differ_from_track_headers" }
             let unique = names.insert(headerName).inserted
+            guard unique || !folded else { return "mixer_view_folded_and_names_not_unique" }
             if scoped {
                 if unique && !headerName.isEmpty { uniqueRows[headerName] = row }
                 else { uniqueRows.removeValue(forKey: headerName) }
                 continue
             }
-            guard unique || !folded else { return "mixer_view_folded_and_names_not_unique" }
             if requireUniqueMapping && (!unique || headerName.isEmpty) { return "mixer_names_not_unique" }
         }
         if scoped { selectionRows?(Dictionary(uniqueKeysWithValues: uniqueRows.values.map { ($0, headers[$0]) })) }

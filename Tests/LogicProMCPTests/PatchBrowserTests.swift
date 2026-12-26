@@ -404,7 +404,7 @@ struct PatchBrowserTests {
         #expect(logic.fieldText == "pending" && !logic.filtered && logic.shown)
     }
 
-    @Test(arguments: ["ordinary", "chipRedraw", "retained", "noSetting", "slow", "duplicate", "descending", "windowMenu", "lateMenu", "duplicateMenu", "changedTrack", "changedSetting"])
+    @Test(arguments: ["ordinary", "unreadScroll", "chipRedraw", "retained", "noSetting", "slow", "duplicate", "descending", "windowMenu", "lateMenu", "duplicateMenu", "changedTrack", "changedSetting"])
     func sortedBrowserUsesRangesAndAccountsForEveryLoad(_ mode: String) async throws {
         let logic = Logic()
         logic.shown = true
@@ -460,7 +460,7 @@ struct PatchBrowserTests {
         }
         b.setAttribute(logic.table, kAXParentAttribute, e(37))
         b.setAttribute(e(37), "AXVerticalScrollBar", e(38))
-        b.setAttribute(e(38), kAXValueAttribute, 0.3)
+        if mode != "unreadScroll" { b.setAttribute(e(38), kAXValueAttribute, 0.3) }
         logic.sortedMode = mode
         if mode == "chipRedraw" {
             logic.priorChip = true
@@ -488,7 +488,14 @@ struct PatchBrowserTests {
             return
         }
         let restored = try #require(answer["browser_restored"] as? Bool)
-        #expect(restored, "\(answer["browser_unrestored"] ?? "")")
+        if mode == "unreadScroll" {
+            let unread = try #require(answer["scroll_unreadable"] as? Bool)
+            #expect(unread && !restored)
+            #expect(answer["browser_unrestored"] as? [String] == ["scroll_unreadable"])
+        } else {
+            #expect(restored, "\(answer["browser_unrestored"] ?? "")")
+            if mode == "chipRedraw" { #expect(answer["scroll_unreadable"] == nil) }
+        }
         #expect(logic.sortWrites == (mode == "descending" ? [] : ["Name", "Relevance"]))
         switch mode {
         case "duplicate", "changedTrack", "changedSetting":
