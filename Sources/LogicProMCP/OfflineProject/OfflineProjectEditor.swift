@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// #1906 phase 3: edit a closed project's file, then prove the edit in Logic.
@@ -154,6 +155,8 @@ enum OfflineProjectEditor {
         /// The product's live tempo read while the document is open; nil when unreadable.
         var liveTempo: @Sendable () async -> Double?
         var sleep: @Sendable (Double) async -> Void
+        var beforeStageCheck: (@Sendable (URL) throws -> Void)?
+        var beforeRestoreSwap: (@Sendable () throws -> Void)?
         var openTimeout: Double = 60
         /// Where the editor records the projects it created (see `defaultOwnershipLedger`).
         var ownershipLedger: URL = OfflineProjectEditor.defaultOwnershipLedger
@@ -662,17 +665,47 @@ enum OfflineProjectEditor {
         return true
     }
 
-    /// Put `backup` back at `target` with one atomic replace, checking each step.
-    static func restore(_ target: URL, from backup: URL) -> String? {
+    private static func itemID(_ url: URL, directory: Bool = true) -> String? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG) else { return nil }
+        return "\(info.st_dev):\(info.st_ino)"
+    }
+
+    static func restore(_ target: URL, from backup: URL,
+                        expected: (directory: String, last: Data, original: Data)? = nil,
+                        session: Session? = nil) -> String? {
         let fm = FileManager.default
         let staged = backup.deletingLastPathComponent().appendingPathComponent(".lpm-restore-\(UUID().uuidString).logicx")
         do {
             try fm.copyItem(at: backup, to: staged)
-            _ = try fm.replaceItemAt(target, withItemAt: staged)
+            guard let expected, let stagedID = itemID(staged) else { return "Cannot identify the recovery copies" }
+            func matches(_ url: URL, _ id: String, _ bytes: Data) -> Bool {
+                itemID(url) == id && (try? Data(contentsOf: projectDataURL(url))) == bytes
+            }
+            func intactCopy() -> Bool {
+                matches(staged, stagedID, expected.original) && fm.contentsEqual(atPath: staged.path, andPath: backup.path)
+            }
+            try session?.beforeStageCheck?(staged)
+            guard intactCopy() else { return "Staged project does not match the backup. Kept \(staged.path)" }
+            // After a swap this path may hold somebody else's work. Never clean it up blindly.
+            defer { if intactCopy() { try? fm.removeItem(at: staged) } }
+            guard matches(target, expected.directory, expected.last) else {
+                return "Project directory, alternatives or ProjectData changed during verification"
+            }
+            try session?.beforeRestoreSwap?()
+            guard renamex_np(staged.path, target.path, UInt32(RENAME_SWAP)) == 0 else {
+                return "Atomic restore failed: \(String(cString: strerror(errno)))"
+            }
+            guard matches(staged, expected.directory, expected.last) else {
+                guard renamex_np(staged.path, target.path, UInt32(RENAME_SWAP)) == 0 else {
+                    return "Swap back failed. The displaced project is at \(staged.path)"
+                }
+                return "Project changed during the restore exchange. Swapped back"
+            }
+            try? fm.removeItem(at: staged)
             return nil
         } catch {
-            try? fm.removeItem(at: staged)
-            return error.localizedDescription
+            return "Could not stage or verify the backup at \(staged.path): \(error.localizedDescription)"
         }
     }
 
@@ -689,6 +722,7 @@ enum OfflineProjectEditor {
             // A missing project is the world's state, not a malformed parameter.
             return refuse("element_not_found", "source must be an existing absolute .logicx path")
         }
+        guard let sourceID = itemID(source) else { return refuse("stale_snapshot", "Cannot identify the project directory") }
         let target: URL
         if let d = request.destination {
             let raw = URL(fileURLWithPath: d).standardizedFileURL
@@ -759,6 +793,7 @@ enum OfflineProjectEditor {
         }
 
         // Write: a copy we create, or the owned project after a backup beside it.
+        var lastWritten = Data(edited.bytes)
         var backup: URL?
         var copied = false
         do {
@@ -772,18 +807,44 @@ enum OfflineProjectEditor {
                 try fm.copyItem(at: source, to: b)
                 backup = b
             }
+            guard let targetID = itemID(target), copied || targetID == sourceID else {
+                return refuse("stale_snapshot", "The project directory changed", ["backup": backup?.path as Any? ?? NSNull()])
+            }
+            var newMedia: [(file: URL, source: String, id: String)] = []
+            var newFolders: [(URL, String)] = []
             // A WAV import's file goes into the edited bundle's media folder (the name as Logic keeps it, NFD).
             for case let .audioImport(_, _, wav, folder) in request.operations {
+                let audio = URL(fileURLWithPath: folder)
+                let missing = [audio.deletingLastPathComponent(), audio].filter { !fm.fileExists(atPath: $0.path) }
                 try fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
+                for dir in missing {
+                    if let id = itemID(dir) { newFolders.append((dir, id)) }
+                }
                 let dest = URL(fileURLWithPath: folder).appendingPathComponent(URL(fileURLWithPath: wav).lastPathComponent.decomposedStringWithCanonicalMapping)
                 if !fm.fileExists(atPath: dest.path) {
                     try fm.copyItem(atPath: wav, toPath: dest.path)
+                    if let id = itemID(dest, directory: false) { newMedia.append((dest, wav, id)) }
                 } else if !fm.contentsEqual(atPath: dest.path, andPath: wav) {
                     // The new region's file record describes `wav`; a different file under that name would play instead.
                     throw LogicProjectData.Failure.outOfRange("the project's media folder already holds a different file named \(dest.lastPathComponent); rename the WAV before importing it")
                 }
             }
-            try Data(edited.bytes).write(to: projectDataURL(target), options: .atomic)
+            let documents = await session.openDocuments()
+            guard documents == [], itemID(target) == targetID,
+                  (try? Data(contentsOf: projectDataURL(target))) == Data(original.bytes) else {
+                // Undo only our unchanged imports. rmdir cannot remove a populated directory.
+                for media in newMedia where itemID(media.file, directory: false) == media.id
+                    && fm.contentsEqual(atPath: media.file.path, andPath: media.source) {
+                    _ = unlink(media.file.path)
+                }
+                for (dir, id) in newFolders.reversed() where itemID(dir) == id { _ = rmdir(dir.path) }
+                var extra: [String: Any] = ["path": target.path, "write_attempted": copied]
+                if let backup { extra["backup"] = backup.path }
+                let reason = documents == [] ? "stale_snapshot" : (documents == nil ? "readback_unavailable" : "invalid_params")
+                return refuse(reason, "Cannot confirm an unchanged project and no open documents. ProjectData was not replaced."
+                              + (backup.map { " Backup kept at \($0.path)" } ?? ""), extra)
+            }
+            try lastWritten.write(to: projectDataURL(target), options: .atomic)
             if request.destination != nil { recordOwned(target, ledger: ownershipLedger) }
         } catch {
             // The destination copy exists once copied: that is a write, even if the edit then failed.
@@ -796,7 +857,7 @@ enum OfflineProjectEditor {
         var leftOpen = false
         var verified: LogicProjectData?
         for round in 1...2 where failure == nil {
-            let r = await roundTrip(target: target, ops: request.operations, expected: expected, session: session, verified: &verified)
+            let r = await roundTrip(target: target, ops: request.operations, expected: expected, session: session, verified: &verified, lastWritten: &lastWritten)
             rounds.append(r.report.merging(["round": round]) { a, _ in a })
             failure = r.failure
             leftOpen = r.stillOpen
@@ -834,6 +895,7 @@ enum OfflineProjectEditor {
         if let failure {
             // Sorted JSON previews otherwise end in the full expected snapshot, before the hint.
             json["diagnostic"] = "Round \(rounds.count): \(failure)"
+            var hint = failure
             var error = "readback_mismatch"
             if leftOpen {
                 // Never replace a bundle under an open document: its next save would overwrite it.
@@ -841,8 +903,8 @@ enum OfflineProjectEditor {
                 json["document_left_open"] = true
                 json["restored_from_backup"] = false
             } else if let backup {
-                // An owned project that failed verification goes back to what it was.
-                if let why = restore(target, from: backup) {
+                if let why = restore(target, from: backup, expected: (sourceID, lastWritten, Data(original.bytes)), session: session) {
+                    hint += ". Automatic restore failed: \(why). Check \(target.path) and backup \(backup.path) before retrying."
                     json["restored_from_backup"] = false
                     json["restore_error"] = why
                 } else {
@@ -853,7 +915,7 @@ enum OfflineProjectEditor {
                 }
             }
             json["state_after"] = (try? load(target)).map(snapshot) ?? NSNull()
-            json.merge(["success": false, "verified": false, "state": "C", "error": error, "hint": failure]) { _, b in b }
+            json.merge(["success": false, "verified": false, "state": "C", "error": error, "hint": hint]) { _, b in b }
             return Outcome(success: false, json: json)
         }
         json["state_after"] = verified.map(snapshot) ?? NSNull()
@@ -881,7 +943,7 @@ enum OfflineProjectEditor {
 
     /// Open in Logic, read live, save, close, then read the file Logic wrote.
     static func roundTrip(target: URL, ops: [Operation], expected: [String: String],
-                          session: Session, verified: inout LogicProjectData?) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
+                          session: Session, verified: inout LogicProjectData?, lastWritten: inout Data) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
         var report: [String: Any] = [:]
         func fail(_ why: String) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
             let left = await abandon(target, session)
@@ -913,17 +975,22 @@ enum OfflineProjectEditor {
         }
         // One close, not repeated: its result is read, and a refusal or an unknown result leaves the document as it is.
         let notClosed = await session.close(target.path)
+        // Capture Logic's save before the next asynchronous inventory can observe a later save.
+        let saved = notClosed == nil ? (try? Data(contentsOf: projectDataURL(target))) : nil
         let stillOpen = await isOpen(target, session) != false
         guard notClosed == nil, !stillOpen else {
             report["document_left_open"] = stillOpen
             return (report, "Logic did not close the edited project" + (notClosed.map { ". \($0)" } ?? ""), stillOpen)
         }
         report["saved_and_closed"] = true
+        if let saved { lastWritten = saved }
         let after = dataURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
         guard let after, before.map({ after > $0 }) ?? true else {
             return (report, "Logic's save did not rewrite the project file, so it proves nothing", false)
         }
-        guard let resaved = try? load(target) else { return (report, "the file Logic saved could not be read", false) }
+        guard let saved, let resaved = try? load(target), Data(resaved.bytes) == saved else {
+            return (report, "the file Logic saved changed or could not be read", false)
+        }
         guard (try? resaved.requireSupportedFormat()) != nil else {
             return (report, "Logic saved the project in file format \(resaved.fileFormat), not one these edits were measured on", false)
         }

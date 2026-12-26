@@ -7,11 +7,7 @@ extension OfflineProjectEditor.Session {
     /// process; `target` is the edition to open the project in when none runs.
     static func live(
         router: ChannelRouter,
-        running: @escaping @Sendable () -> [String] = {
-            LogicProTarget.knownBundleIDs.flatMap { id in
-                NSRunningApplication.runningApplications(withBundleIdentifier: id).map { _ in id }
-            }
-        },
+        running: @escaping @Sendable () -> [String]? = { ProcessUtils.runningLogicBundleIDs() },
         target: @escaping @Sendable () -> String = { LogicProTarget.current.bundleID },
         script: @escaping @Sendable (String) -> String? = { source in
             guard let out = BoundedProcessRunner.run(
@@ -30,18 +26,18 @@ extension OfflineProjectEditor.Session {
         }
     ) -> Self {
         // A script that names an edition that is not installed does not even compile (#1984).
-        @Sendable func edition() -> String { running().first ?? target() }
+        @Sendable func edition() -> String { running()?.first ?? target() }
         @Sendable func app() -> String { "application id \"\(AppleScriptSafety.escapeForScript(edition()))\"" }
         return .init(
             openDocuments: {
                 // With two Logics running, of one edition or of both, one script reaches only one of
                 // them, so the other's documents are unreadable rather than absent.
-                let logics = running()
-                guard logics.count <= 1 else { return nil }
-                guard !logics.isEmpty else { return [] }
+                guard let logics = running(), logics.count <= 1 else { return nil }
+                guard let id = logics.first else { return [] }
+                let application = "application id \"\(AppleScriptSafety.escapeForScript(id))\""
                 guard let out = script("""
-                    if \(app()) is not running then return ""
-                    tell \(app())
+                    if \(application) is not running then error
+                    tell \(application)
                         set AppleScript's text item delimiters to linefeed
                         return (path of every document) as text
                     end tell

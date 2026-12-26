@@ -8,7 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.23.0 source candidate.
+- `offline_edit` with `owned: true` no longer overwrites work that was saved while the edit was being checked. If the check fails and the project has changed meanwhile, nothing is put back: the current project and the backup both stay, and the answer names them.
+- `offline_edit` looks again whether a project is open in Logic right before it replaces the file. If that cannot be read, it refuses and changes nothing.
 
 ---
 
