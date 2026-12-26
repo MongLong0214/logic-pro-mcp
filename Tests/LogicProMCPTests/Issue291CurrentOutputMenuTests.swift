@@ -1077,14 +1077,14 @@ struct Issue291OwnedCurrentOutputTests {
         let f = try Issue291PhysicalStripReferenceTests.Fixture(), probe = Probe()
         defer { try? FileManager.default.removeItem(at: f.bundle) }
         prepare(f)
-        f.requirePopupFocus = false
-        f.changeExtraFocus = nil
+        f.b.setAttribute(f.app, kAXFrontmostAttribute as String, true)
+        f.b.setAttribute(f.root, kAXParentAttribute as String, f.mixer)
         let frame = CGRect(x: 420, y: 160, width: 220, height: 280)
         f.b.setFrame(f.root, x: frame.origin.x, y: frame.origin.y, width: frame.width, height: frame.height)
         f.popupFrame = frame
         let stranger = f.b.element(291_999)
         f.b.setRole(stranger, kAXMenuRole as String)
-        let cancelled = { f.mutations.contains { CFEqual($0.0, f.root) && $0.1 == kAXCancelAction as String } }
+        let cancelled: @Sendable () -> Bool = { f.mutations.contains { CFEqual($0.0, f.root) && $0.1 == kAXCancelAction as String } }
         f.attributeReadResult = { node, attribute in
             if cancelled(), scenario == "read fails once", CFEqual(node, f.root), attribute == kAXRoleAttribute as String,
                !probe.failed {
@@ -1116,7 +1116,7 @@ struct Issue291OwnedCurrentOutputTests {
                     kCGWindowLayer as String: LogicOnScreenWindows.popupMenuLevel,
                     kCGWindowBounds as String: frame.dictionaryRepresentation])
                 return windows
-            }, isTrusted: base.isTrusted, focusedApplicationPID: base.focusedApplicationPID)
+            }, focusedApplicationPID: base.focusedApplicationPID)
         let binding = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer, strip: f.strips[0], document: f.bundle.absoluteString)
         let timing = AccessibilityChannel.OutputAssignmentTiming(popupOpenTimeoutMs: 0, popupCloseTimeoutMs: 100,
                                                                 readbackTimeoutMs: 0, pollIntervalMs: 1)
