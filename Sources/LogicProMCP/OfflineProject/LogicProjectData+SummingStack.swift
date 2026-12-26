@@ -142,7 +142,7 @@ extension LogicProjectData {
         guard let top = objectIDs.max() else { throw Failure.outOfRange("the project has no track objects") }
         let auxes = objectIDs.filter(isAux)
         let patternAux = auxes.max { owners[$0]! < owners[$1]! }
-        let tableAt = try indexTable(), seqs = sequenceTriples()
+        let tableAt = try indexTable(), seqs = indexedSequences(sequenceTriples(), table: records[tableAt])
         let table = Array(bytes[records[tableAt].payload..<records[tableAt].end])
         let candidates = [patternAux ?? top] + auxes.sorted(by: >) + objectIDs.sorted(by: >)
         guard let like = try candidates.first(where: { try soundEntry(table, seqs, $0) }) else {
