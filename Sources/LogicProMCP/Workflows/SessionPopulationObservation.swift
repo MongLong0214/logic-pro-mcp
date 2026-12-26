@@ -922,6 +922,7 @@ enum SessionPopulationObservation {
         let pluginCount: Int?
         let pluginsSource: String?
         var mixerStripRef: String? = nil
+        var reason: String? = nil
         var sendSlots: [SendSlotObservation]? = nil
         var observedTypeLabel: StripTypeLabelObservation? = nil
         var checkedInput: CheckedInputObservation? = nil
@@ -940,7 +941,7 @@ enum SessionPopulationObservation {
             case inputStatus = "input_status"
             case pluginCount = "plugin_count"
             case pluginsSource = "plugins_source"
-            case mixerStripRef = "mixer_strip_ref"
+            case mixerStripRef = "mixer_strip_ref", reason
             case sendSlots = "send_slots"
             case observedTypeLabel = "observed_type_label"
             case checkedInput = "checked_input"
@@ -967,6 +968,7 @@ enum SessionPopulationObservation {
             try container.encodeIfPresent(pluginCount, forKey: .pluginCount)
             try container.encodeIfPresent(pluginsSource, forKey: .pluginsSource)
             try container.encodeIfPresent(mixerStripRef, forKey: .mixerStripRef)
+            try container.encodeIfPresent(reason, forKey: .reason)
             try container.encodeIfPresent(sendSlots, forKey: .sendSlots)
             try container.encodeIfPresent(observedTypeLabel, forKey: .observedTypeLabel)
             try container.encodeIfPresent(checkedInput, forKey: .checkedInput)
@@ -1423,6 +1425,14 @@ enum SessionPopulationObservation {
                     ? [.countIsTheOnlyEndWitness] : [.mixerPresentationFiltered, .countIsTheOnlyEndWitness]
             } else { stripsReasons = [.mixerFiltersUnread] }
         }
+        func refusal(at row: Int, strip: ChannelStripState) -> String? {
+            guard capture.mixerReference(at: row) == nil else { return nil }
+            guard let owner = strip.physicalBinding else { return "physical_binding_missing" }
+            guard capture.channelStrips.filter({ $0.physicalBinding?.matches(owner) == true }).count == 1
+            else { return "physical_binding_nonunique" }
+            if moved { return "live_population_moved" }
+            return referencesStale ? "references_stale" : "mixer_strip_ref_unavailable"
+        }
         let strips = StripsSection(
             coverage: stripsCoverage,
             reasons: stripsReasons,
@@ -1443,6 +1453,7 @@ enum SessionPopulationObservation {
                         && strip.pluginsReadError == nil ? nil : strip.plugins.count,
                     pluginsSource: strip.pluginsSource,
                     mixerStripRef: capture.mixerReference(at: row)?.rawValue,
+                    reason: refusal(at: row, strip: strip),
                     sendSlots: reportedSendSlots(of: strip, capture: capture,
                         qualified: !moved && !referencesStale),
                     observedTypeLabel: reportedTypeLabel(of: strip, capture: capture),

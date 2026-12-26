@@ -2283,8 +2283,8 @@ extension AccessibilityChannel {
         }
 
         // All interleaves trackless strips with tracks in a different order.
-        // A unique label proposes one probe only. Never probe an arbitrary
-        // unclaimed strip when the proposal is missing or ambiguous.
+        // A unique label can prioritize a Mixer fallback. It is not a
+        // prerequisite for the rail's independent reciprocal selection proof.
         private func allViewCandidates(_ population: SessionPopulationObservation.FreshPopulation)
             -> [Int: AXUIElement] {
             guard let tracks = population.tracks, let rows = population.strips,
@@ -2358,7 +2358,8 @@ extension AccessibilityChannel {
                             stoppingWhen stop: @Sendable () -> Bool,
                             requiresNonStackHeader: Bool = false,
                             earlierStackStrip: AXUIElement? = nil,
-                            requestedMixerCandidates: [AXUIElement] = []) async -> Bool {
+                            requestedMixerCandidates: [AXUIElement] = [],
+                            allView: Bool = false) async -> Bool {
             beginDiagnosticStep(index == originalIndex ? "inverse_rail_write" : "rail_write")
             if !railSelectionProvenNoEffect {
                 guard AXHelpers.isAttributeSettable(rail, kAXSelectedChildrenAttribute as String,
@@ -2376,7 +2377,7 @@ extension AccessibilityChannel {
                     runtime: logic.ax).isStackHeader == false && owned() && selectedChildCustodyMatches()) else { return false }
             if railSelectionProvenNoEffect {
                 return await selectThroughHeldMixer(index, referenceIsCurrent: referenceIsCurrent,
-                    stoppingWhen: stop, requestedCandidates: requestedMixerCandidates)
+                    stoppingWhen: stop, requestedCandidates: requestedMixerCandidates, allView: allView)
             }
             // The selected-child read is a new deciding read. Renew the request
             // reference after it, then check the pure lease without another AX
@@ -2511,8 +2512,9 @@ extension AccessibilityChannel {
             }
             settlingSelection = false
             railSelectionProvenNoEffect = true
+            if allView && index != originalIndex && requestedMixerCandidates.isEmpty && earlierStackStrip == nil { return false }
             return await selectThroughHeldMixer(index, referenceIsCurrent: referenceIsCurrent,
-                stoppingWhen: stop, requestedCandidates: requestedMixerCandidates, earlierStackStrip: earlierStackStrip)
+                stoppingWhen: stop, requestedCandidates: requestedMixerCandidates, allView: allView, earlierStackStrip: earlierStackStrip)
         }
 
         private func canExploreFromSelectedHeader() -> Bool {
@@ -2526,7 +2528,8 @@ extension AccessibilityChannel {
         private func selectThroughHeldMixer(_ index: Int,
                                             referenceIsCurrent: @Sendable () async -> Bool,
                                             stoppingWhen stop: @Sendable () -> Bool,
-                                            requestedCandidates: [AXUIElement], earlierStackStrip: AXUIElement? = nil) async -> Bool {
+                                            requestedCandidates: [AXUIElement], allView: Bool,
+                                            earlierStackStrip: AXUIElement? = nil) async -> Bool {
             beginDiagnosticStep(index == originalIndex ? "inverse_mixer_fallback" : "mixer_fallback")
             // The very first rail write may have been a no-op on an expanded
             // parent. Returning to the original selection is never exploration.
@@ -2553,7 +2556,10 @@ extension AccessibilityChannel {
                 guard !candidates.isEmpty else { return false }
             }
             if let known = mixerSelectionByHeader[index] { appendUnique(known) }
-            requestedCandidates.forEach(appendUnique)
+            if !allView || index != originalIndex { requestedCandidates.forEach(appendUnique) }
+            // All may interleave arbitrary trackless strips. Never substitute
+            // an unrelated child if the physical candidate has gone away.
+            if allView && candidates.isEmpty { return false }
             // A strip this request already observed as another held header's
             // selected child is the least likely relationship for this header.
             // Order only: there is still one write, and only the verified
@@ -3117,14 +3123,14 @@ extension AccessibilityChannel {
             let allView = allHeldHeaders && challengePopulation?.mixerPresentation?.mode == "all"
             if allView, let population = challengePopulation {
                 proposals = allViewCandidates(population)
-                eligibleChallenges.removeAll { proposals[$0] == nil }
-                // An expanded parent can end exploration. Visit it last unless
-                // the existing stack rule requires it as the first challenge.
-                if preferredIndex == nil, let tracks = population.tracks {
-                    eligibleChallenges = eligibleChallenges.filter { tracks[$0].isStackHeader != true }
-                        + eligibleChallenges.filter { tracks[$0].isStackHeader == true }
+                if !proposals.isEmpty, preferredIndex == nil, let tracks = population.tracks {
+                    // Try a known candidate first in case the rail is inert.
+                    // An expanded parent can end Mixer exploration.
+                    let hinted = eligibleChallenges.filter { proposals[$0] != nil }
+                    eligibleChallenges = hinted.filter { tracks[$0].isStackHeader != true }
+                        + hinted.filter { tracks[$0].isStackHeader == true }
+                        + eligibleChallenges.filter { proposals[$0] == nil }
                 }
-                if eligibleChallenges.isEmpty { return [] }
             }
             let firstChallenge = eligibleChallenges.first
             guard let firstChallenge else {
@@ -3263,22 +3269,30 @@ extension AccessibilityChannel {
                 let precedingStrip = associationStrip
                 // Order the one fallback write for this header only. Keep the
                 // full peer walk and reciprocal proof even when the hint lands.
-                var candidates = requestedMixerCandidates
+                // An All-view peer list alone cannot identify this header's strip.
+                var candidates = allView ? [] : requestedMixerCandidates
                 if challenge == preferredIndex, let hint = prioritizingMixerStrip,
                    CFEqual(hint.window, window), CFEqual(hint.mixer, mixer),
-                   hint.document.utf8.elementsEqual(document.utf8) {
+                   hint.document.utf8.elementsEqual(document.utf8),
+                   !allView || (!CFEqual(hint.strip, precedingStrip)
+                       && strips.filter({ CFEqual($0, hint.strip) }).count == 1
+                       && !mixerSelectionByHeader.values.contains(where: { CFEqual($0, hint.strip) })) {
                     candidates.insert(hint.strip, at: 0)
                 }
                 if let proposal = proposals[challenge] {
                     let candidate = renewed(proposal)
-                    guard !CFEqual(candidate, precedingStrip),
-                          !mixerSelectionByHeader.values.contains(where: { CFEqual($0, candidate) }) else { continue }
-                    candidates = [candidate]
+                    if !CFEqual(candidate, precedingStrip),
+                       !mixerSelectionByHeader.values.contains(where: { CFEqual($0, candidate) }) {
+                        candidates = [candidate]
+                    }
                 }
+                let railOnly = allView && candidates.isEmpty && earlierStack?.index != challenge
+                if railOnly && railSelectionProvenNoEffect { continue }
                 let advanced = await select(challenge, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop,
                     requiresNonStackHeader: !allHeldHeaders,
                     earlierStackStrip: earlierStack?.index == challenge ? earlierStack?.strip : nil,
-                    requestedMixerCandidates: candidates)
+                    requestedMixerCandidates: candidates, allView: allView)
+                if railOnly && !advanced && railSelectionProvenNoEffect { continue }
                 let challengeStrip = associationStrip
                 if allHeldHeaders {
                     guard advanced else {
@@ -3297,7 +3311,7 @@ extension AccessibilityChannel {
                         // not change strip, leave just this association unknown.
                         guard await referenceIsCurrent(),
                               await select(originalIndex, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop,
-                                requestedMixerCandidates: requestedMixerCandidates) else {
+                                requestedMixerCandidates: requestedMixerCandidates, allView: allView) else {
                             selectionsVerified = false; break
                         }
                         if !CFEqual(associationStrip, originalAssociationStrip) {
@@ -3310,7 +3324,7 @@ extension AccessibilityChannel {
                         originalPairVerified = true
                         guard await referenceIsCurrent(),
                               await select(challenge, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop,
-                                requestedMixerCandidates: allView ? candidates : requestedMixerCandidates) else {
+                                requestedMixerCandidates: allView ? candidates : requestedMixerCandidates, allView: allView) else {
                             failedChallenge = (diagnosticStep, diagnosticSelectionBefore)
                             selectionsVerified = false; break
                         }
@@ -3340,7 +3354,7 @@ extension AccessibilityChannel {
                 if expectedIndex == originalIndex, selectedChildRestored() {
                     restored = permitsRead() && observationFocusIsRestored() && selectedChildRestored()
                 } else if await referenceIsCurrent() {
-                    restored = await select(originalIndex, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop)
+                    restored = await select(originalIndex, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop, allView: allView)
                         && observationFocusIsRestored() && selectedChildRestored()
                 } else { restored = false }
                 if !restored, !lost, expectedIndex == originalIndex, selectedChildRestored() {
@@ -3372,7 +3386,7 @@ extension AccessibilityChannel {
                     // witness; restoring the child under an already original
                     // header is cleanup alone.
                     let headerWasOriginal = expectedIndex == originalIndex
-                    let returned = await select(originalIndex, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop)
+                    let returned = await select(originalIndex, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop, allView: allView)
                     if returned, !headerWasOriginal, CFEqual(associationStrip, originalAssociationStrip),
                        !CFEqual(renewed(precedingStrip), originalAssociationStrip) { originalPairVerified = true }
                     restored = returned && observationFocusIsRestored() && selectedChildRestored()
