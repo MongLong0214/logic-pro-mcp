@@ -1527,9 +1527,13 @@ RunLoop.main.run()
             return [e for parent in (popup, editor) for e in self.ax.children(parent)
                     if self.get(e, "AXRole") == "AXMenu"]
 
-        if menus() or self.ax.perform(popup, "AXPress") != 0:
-            raise RuntimeError("cannot open a fresh side chain menu")
-        menu, = wait_for(menus, bool, 2)
+        if menus():
+            raise RuntimeError("side chain menu already open")
+        status = self.ax.perform(popup, "AXPress")
+        roots = wait_for(menus, bool, 2)
+        if len(roots) != 1:
+            raise RuntimeError(f"expected one fresh side chain menu, found {len(roots)}, AXPress={status}")
+        menu = roots[0]
         try:
             leaves = []
             def visit(parent, depth):
@@ -1720,11 +1724,14 @@ RunLoop.main.run()
         if self.overlays() or menus() or not held():
             raise RuntimeError("unowned popup or changed Mixer before Bus setup")
         frame = self.ax.frame(button)
-        if not frame or self.ax.perform(button, "AXPress") != 0:
-            raise RuntimeError("cannot open the held Bus control")
+        if not frame:
+            raise RuntimeError("held Bus control has no frame")
+        # Logic can return cannotComplete (-25204) while the menu is up.
+        # Only the new menu anchored to this button proves the press landed.
+        status = self.ax.perform(button, "AXPress")
         roots = wait_for(menus, bool, 5)
         if len(roots) != 1:
-            raise RuntimeError(f"expected one new Bus popup, found {len(roots)}")
+            raise RuntimeError(f"expected one new Bus popup, found {len(roots)}, AXPress={status}")
         menu = roots[0]
 
         def attached():
@@ -1739,9 +1746,9 @@ RunLoop.main.run()
             return (min(w, h, width, height) > 0 and left <= x + w and x <= left + width
                     and top <= y + h and y <= top + height)
 
-        if not attached():
-            raise RuntimeError(f"new menu not anchored to held Bus control: {frame}, {self.ax.frame(menu)}")
         try:
+            if not attached():
+                raise RuntimeError(f"new menu not anchored to held Bus control: {frame}, {self.ax.frame(menu)}")
             parent, = [e for e in self.ax.children(menu) if self.L.matches(self.get(e, "AXTitle") or "", "outputPopupBusSubmenuTitle")]
             def leaves():
                 return [e for e, _ in self.ax.walk(parent, 4) if self.get(e, "AXRole") == "AXMenuItem"
@@ -1753,6 +1760,8 @@ RunLoop.main.run()
         finally:
             if menu in self.ax.children(area) and attached():
                 self.ax.perform(menu, "AXCancel")
+                if menu in wait_for(menus, lambda roots: menu not in roots, 2):
+                    raise RuntimeError("owned Bus popup did not close")
         if send:
             expected = [[bus, False]]
             sends = self.settle("strip0.sends", lambda value: value == expected)
@@ -2048,8 +2057,9 @@ RunLoop.main.run()
                 button = next((e for e, _ in self.ax.walk(window, 12) if self.get(e, "AXRole") == "AXButton"
                                and any(self.L.matches(self.get(e, k), "cancelButton")
                                        for k in ("AXTitle", "AXDescription", "AXValue"))), None)
-            if button is not None and self.ax.perform(button, "AXPress") == 0:
-                return
+            if button is not None:
+                self.ax.perform(button, "AXPress")
+                return  # cleanup rechecks the held dialog before any fallback
         self.ax.perform(window, "AXCancel")
 
     @timed

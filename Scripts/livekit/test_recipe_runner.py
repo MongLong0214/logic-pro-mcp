@@ -56,7 +56,7 @@ class FastRunTests(unittest.TestCase):
             it.mixer_area()
 
     def test_bus_setup_only_chooses_a_new_menu_on_the_held_strip(self):
-        for fault in ("none","existing","moved","wrong_strip","replaced","wrong_owner","foreign"):
+        for fault in ("none","existing","moved","wrong_strip","replaced","wrong_owner","foreign","missing_leaf","late_ack"):
             with self.subTest(fault=fault):
                 it = R.Live.__new__(R.Live)
                 it.ax, it.L = Mock(), L
@@ -75,11 +75,14 @@ class FastRunTests(unittest.TestCase):
                 tree = {"area":["strip","other"],"strip":["button"],"menu":["parent"],"parent":["leaf"]}
                 if fault=="existing": tree["area"].append("menu")
                 it.ax.children = lambda e: tree.get(e,[])
-                it.ax.walk = lambda e,d: [("leaf",1)]
+                it.ax.walk = lambda e,d: [] if fault=="missing_leaf" else [("leaf",1)]
                 def press(e, action):
                     if e=="button":
                         tree["area"].append("menu")
                         if fault=="moved": tree["strip"].clear()
+                        return -25204 if fault in ("late_ack", "missing_leaf") else 0
+                    if (e, action)==("menu","AXCancel"):
+                        tree["area"].remove("menu")
                     return 0
                 it.ax.perform.side_effect = press
                 it.ax.frame = lambda e: (500,500,80,80) if e=="menu" and fault=="wrong_owner" else (1,1,20,20)
@@ -89,14 +92,19 @@ class FastRunTests(unittest.TestCase):
                     if k=="AXParent": return {"menu":"area","button":"strip","strip":"area"}.get(e)
                     if k=="AXTitle": return "Bus" if e=="parent" else "Bus 5"
                 it.get = get
-                if fault=="none":
+                if fault=="missing_leaf":
+                    with self.assertRaises((RuntimeError, ValueError)):
+                        it.prepare_bus_input()
+                    self.assertNotIn("menu", tree["area"])
+                    it.ax.perform.assert_called_with("menu", "AXCancel")
+                elif fault in ("none", "late_ack"):
                     it.prepare_bus_input()
                 else:
                     with self.assertRaises(RuntimeError):
                         it.prepare_bus_input()
                 presses = [c.args[0] for c in it.ax.perform.call_args_list if c.args[1]=="AXPress"]
-                self.assertEqual(presses, ["button","leaf"] if fault=="none" else
-                                 ["button"] if fault in ("moved","wrong_owner") else [])
+                self.assertEqual(presses, ["button","leaf"] if fault in ("none", "late_ack") else
+                                 ["button"] if fault in ("moved","wrong_owner","missing_leaf") else [])
 
     def test_only_explicit_current_retry_supersedes_a_failure(self):
         table = R.read_table()
@@ -881,14 +889,17 @@ class Recipes(unittest.TestCase):
     def test_side_chain_uses_checked_menu_leaf_even_when_button_text_is_stale(self):
         live = R.Live.__new__(R.Live)
         live.ax, live.L = Mock(), L
-        for marked, result in (({"own"}, {"kind": "none"}), ({"repeat", "source"}, {"kind": "input", "ports": [1]}),
-                               ({"repeat"}, None), ({"own", "source"}, None), (set(), None)):
+        from itertools import product
+        cases = (({"own"}, {"kind": "none"}), ({"repeat", "source"}, {"kind": "input", "ports": [1]}),
+                 ({"repeat"}, None), ({"own", "source"}, None), (set(), None))
+        for status, (marked, result) in product((0, -25204), cases):
             children = {"editor": ["popup"], "popup": [], "menu": ["own", "group", "repeat"],
                         "group": ["submenu"], "submenu": ["source"]}
             live.ax.children.side_effect = lambda e: children.get(e, [])
             def press(element, action):
                 if (element, action) == ("popup", "AXPress"):
                     children["popup"].append("menu")
+                    return status
                 elif (element, action) == ("menu", "AXCancel"):
                     children["popup"].remove("menu")
                 else:
@@ -1543,6 +1554,13 @@ class Recipes(unittest.TestCase):
                 (root / source.name).write_bytes(source.read_bytes())
             digest = R.sha256(__file__)
             op = "audio.analyze_file"
+            # Keep this promotion test independent of which operations have
+            # already qualified. Seed only the temporary copy, preserving the
+            # list size that the copied README independently checks.
+            data = json.loads(ledger.read_text())
+            if not any(entry["operation"] == op for entry in data["entries"]):
+                data["entries"][0]["operation"] = op
+                ledger.write_text(json.dumps(data))
             results = {op: "pass", "plugins.get_param_verified": "pass",
                        "edit.undo": "pass", "edit.paste": "parser only"}
             for loc in R.LOCALES:
