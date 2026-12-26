@@ -406,7 +406,7 @@ def chord_rows(labels, description, help_text):
     else:
         raise ValueError(f"unknown chord group {description}")
     rest, rows = help_text or "", []
-    for name in names:
+    for index, name in enumerate(names):
         start = (re.search(re.escape(name) + r"\s+(?=\d+" + bar + ")", rest, re.I)
                  if len(names) > 1 else re.match(r"\D*", rest))
         if not start:
@@ -416,8 +416,15 @@ def chord_rows(labels, description, help_text):
         if not pos:
             raise ValueError(f"unknown position {rest}")
         rest = rest[pos.end():]
-        following = re.search(r"\d+", rest)
-        if following and not re.match(bar, rest[following.end():], re.I):
+        # Undo can expose an extension (sharp 9) in the next member's name.
+        tail = rest
+        if index + 1 < len(names):
+            next_member = re.search(re.escape(names[index + 1]) + r"\s+(?=\d+" + bar + ")", rest, re.I)
+            if not next_member:
+                raise ValueError(f"missing {names[index + 1]} in {help_text}")
+            tail = rest[:next_member.start()]
+        following = re.search(r"\d+", tail)
+        if following and not re.match(bar, tail[following.end():], re.I):
             raise ValueError(f"unverified whole beat {rest}")
         rows.append([int(pos[1]), int(pos[2] or 1), name.strip()])
     return rows
@@ -1811,7 +1818,10 @@ RunLoop.main.run()
                 if role in ("AXLayoutItem", "AXGroup"):
                     pair = [self.get(item, key) for key in ("AXDescription", "AXHelp")]
                     groups.append(pair)
-                    parsed = chord_rows(self.labels, *pair)
+                    try:
+                        parsed = chord_rows(self.labels, *pair)
+                    except ValueError as exc:
+                        raise ValueError(f"{exc} AX group={pair}") from exc
                     rows.extend(parsed)
                     members.extend((row, row[2] if len(parsed) > 1 else pair[0]) for row in parsed)
             self.chord_members = [description for _, description in sorted(members)]
