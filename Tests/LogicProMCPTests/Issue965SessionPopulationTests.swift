@@ -406,6 +406,7 @@ struct Issue965StripsAndDomainsTests {
         for row in stripRows {
             #expect(row["name"] is NSNull)
             #expect(row["name_status"] as? String == "not_read")
+            #expect(row["reason"] as? String == "physical_binding_missing")
             #expect(row["strip_ref"] == nil)
             #expect(row["type"] == nil)
         }

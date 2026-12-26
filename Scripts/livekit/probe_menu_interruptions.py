@@ -5,16 +5,20 @@ One serial request per observation interval. The server records receipt, not
 the client's send time. Never infer placement from a tool result or a delay.
 """
 import argparse
+import hashlib
 from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
+import re
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 from probe_automation_interruptions import Probe, logic, popup_ids
 from recipe_runner import FIXTURE, LEDGER, added, fill, label_matches, read_table
@@ -28,7 +32,10 @@ navigate.toggle_view mixer.set_output_verified mixer.set_input_bus_verified
 mixer.set_send_output_verified mixer.set_send_mode_verified mixer.ensure_aux_bus_verified
 mixer.remove_aux_bus_verified mixer.insert_plugin mixer.remove_plugin
 plugins.get_inventory tracks.list_library project.new""".split()
-EOF_OPS = {"edit.create_region", "mixer.set_output_verified", "mixer.insert_plugin"}
+# Each deadline case has its own child and a shortened admission timer.
+DEADLINES = {"edit.create_region", "project.new", "mixer.set_input_bus_verified",
+             "mixer.insert_plugin", "navigate.toggle_view"}
+LATE = {"after", "eof_after", "deadline_after"}
 ROWS = {r["op"]: r for r in TABLE["recipes"] if r["op"] in OPS}
 ROWS["mixer.set_input_bus_verified"] = dict(state="bus_input", read="strip0.input", params={
     "target_ref": "$strip0", "destination": {"kind": "bus", "number": 6},
@@ -37,15 +44,78 @@ ROWS["tracks.list_library"] = dict(read="library_visible")
 ROWS["plugins.get_inventory"] = dict(ROWS["plugins.get_inventory"], params={"track": 0, "reveal_mixer": True})
 AUX_NAME = ROWS["mixer.ensure_aux_bus_verified"]["params"]["name"]
 RETRIES = 5
-# Prefer exercising dismissal with an open popup. Some paths use an AX
-# control or have no visible menu session, so retry at guarded dispatch.
+# These paths must be interrupted while the popup is visible on every attempt.
 POPUP_OPS = {op for op in OPS if op.startswith("mixer.")} | {
-    "edit.create_region", "edit.quantize", "navigate.delete_marker"}
+    "edit.create_region", "edit.quantize", "navigate.delete_marker", "project.new"}
 
 
-def agrees(op, old, new, body):
+def failure(exc):
+    frames = traceback.extract_tb(exc.__traceback__)[-2:]
+    where = " -> ".join(f"{Path(frame.filename).name}:{frame.lineno}" for frame in frames)
+    return f"{where} {exc!r}"
+
+
+def window_reading(host):
+    def windows():
+        items = host.get(host.app(), "AXWindows")
+        if items is None:
+            raise RuntimeError("AXWindows unavailable")
+        result = []
+        for w in items:
+            row = {key: host.get(w, key) for key in ("AXTitle", "AXSubrole", "AXMain", "AXModal")}
+            result.append(row)
+            dialogs = list(host.get(w, "AXSheets") or [])
+            if row["AXModal"] or row["AXSubrole"] in ("AXDialog", "AXSystemDialog"):
+                dialogs.append(w)
+            if dialogs:
+                row["text"] = [host.get(e, "AXValue") or host.get(e, "AXTitle")
+                               for dialog in dialogs for e, _ in host.ax.walk(dialog, 5)
+                               if host.get(e, "AXRole") in ("AXStaticText", "AXButton")]
+        return result
+
+    seen = {}
+    readers = dict(windows=windows, front=host.front)
+    if not host.apart:
+        readers.update(headers=host.read_tracks, strips=host.read_strip_names)
+    for key, read in readers.items():
+        try:
+            seen[key] = read()
+        except Exception as exc:
+            seen[key] = failure(exc)
+    return seen
+
+
+def probe_image(binary):
+    # Inspect the payload, but never pass its path to Popen.
+    sibling = binary.with_name(binary.name + "-gated")
+    image = sibling if sibling.exists() else binary
+    data = image.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    if b"LOGIC_MCP_MENU_PROBE" not in data:
+        raise RuntimeError(f"missing LOGIC_MCP_MENU_PROBE in {image} sha256={digest}")
+    return dict(launcher=str(binary), image=str(image), sha256=digest,
+                marker="LOGIC_MCP_MENU_PROBE", deadline_marker=b"LOGIC_MCP_MENU_PROBE_DEADLINE" in data)
+
+
+def probe_ready(stderr):
+    return re.search(rb"(?m)^menu-probe [0-9]+ ready\r?$", stderr) is not None
+
+
+def chord_position(help_text):
+    # English Logic puts the start before the end. Ignore digits in the name.
+    bar = re.search(r"([0-9]+)\s+bars?\b", help_text or "", re.I)
+    if not bar:
+        raise ValueError(f"unreadable chord position {help_text!r}")
+    tail = help_text[bar.end():]
+    next_unit = re.search(r"([0-9]+)\s+(\w+)", tail)
+    if next_unit and next_unit[2].lower() not in ("bar", "bars", "beat", "beats"):
+        raise ValueError("ambiguous chord start")
+    return int(bar[1]), int(next_unit[1]) if next_unit and next_unit[2].lower().startswith("beat") else 1
+
+
+def agrees(op, old, new, body, deadline=False):
     """Compare observed fields, never the requested target or success flag."""
-    if body.get("cancel_received") != "after_change":
+    if not deadline and body.get("cancel_received") != "after_change":
         return False
     if op == "edit.create_region":
         return (added(old, new) == [body["name"]] and not added(new, old)
@@ -54,12 +124,18 @@ def agrees(op, old, new, body):
     if op == "edit.quantize":
         return body["after"] == new["grid"] and body["before"] == old["grid"]
     if op == "edit.write_chord":
-        chord, = added(old, new)
+        (chord, bar, beat), = added(old, new)
         name, = body["observed_at_bar"]
-        return (not added(new, old) and body["created_at_bar"] == ROWS[op]["params"]["bar"]
+        steps = body["steps_confirmed"]
+        params = ROWS[op]["params"]
+        return (not added(new, old) and bar == body["created_at_bar"] == params["bar"]
+                and beat == body["created_at_beat"] == params.get("beat", 1)
                 and bool(name) and any(chord == fmt.replace("%@", name)
                                        for fmt in [CHORD["canonical"], *CHORD["variants"]])
-                and body.get("steps_confirmed", []) in ([], ["root"], ["root", "quality"], ["root", "quality", "bass"]))
+                and steps in ([], ["root"], ["root", "quality"], ["root", "quality", "bass"])
+                and (not steps or name.split()[0] == params["root"])
+                and (len(steps) < 2 or name == params["root"] + " " + params["quality"])
+                and (body.get("state") != "A" or len(steps) == 3))
     if op == "navigate.delete_marker":
         return (added(new, old) == [body["target_name"]] and not added(old, new)
                 and body["marker_count_after"] == len(new) and body["marker_count_before"] == len(old))
@@ -102,7 +178,7 @@ def agrees(op, old, new, body):
 
 def exchange(host, op, params, side):
     tool, command = op.split(".")
-    trigger = "choice" if side == "after" else "route"
+    trigger = "choice" if side in LATE else "route"
     with (host.out / "server.stderr").open("rb") as log:
         log.seek(0, 2)  # discard initialization and recipe setup
         request = host.submit("tools/call", {"name": "logic_" + tool, "arguments": {
@@ -118,17 +194,23 @@ def exchange(host, op, params, side):
                     _, stamp, kind = line.split()
                     events.append((int(stamp), kind.decode()))
 
-        end = time.monotonic() + 90
+        end = time.monotonic() + 90 + (8 if side.startswith("deadline") else 0)
         fired = False
         popup = []
         while time.monotonic() < end:
             drain()
             ready = any(kind == trigger for _, kind in events)
-            if ready and host.seek_popup and not any(kind == "choice" for _, kind in events):
+            if ready and host.seek_popup:
+                if any(kind == "choice" for _, kind in events):
+                    break
                 popup = sorted(host.open_popups())
                 ready = bool(popup)
             if ready:
-                if side == "eof":
+                if side.startswith("deadline"):
+                    if side not in LATE and any(kind == "choice" for _, kind in events):
+                        break
+                    host.expire(8, drain, events)
+                elif side.startswith("eof"):
                     host.server.stdin.close()
                 else:
                     host.notify("notifications/cancelled", {"requestId": request, "reason": "menu probe"})
@@ -140,44 +222,49 @@ def exchange(host, op, params, side):
         error = None
         try:
             reply = host.receive(request, max(.1, end - time.monotonic()))
-            if side == "eof" and fired:
+            if side.startswith("eof") and fired:
                 host.server.wait(timeout=10)
             body = json.loads(reply["result"]["content"][0]["text"])
             if not isinstance(body, dict):
                 raise ValueError("missing receipt")
         except (TimeoutError, EOFError, ValueError, KeyError, IndexError, subprocess.TimeoutExpired) as exc:
-            error = repr(exc)
+            error = failure(exc)
         drain()
     return dict(events=events, fired=fired, popup_ids=popup, reply=body, error=error)
 
 
 def judge(op, side, result):
     events = [kind for _, kind in result["events"]]
-    received = result["fired"] and "cancel" in events and "route" in events
-    late = received and "choice" in events and events.index("choice") < events.index("cancel")
-    placed = received and late == (side == "after")
+    interrupt = "deadline" if side.startswith("deadline") else "cancel"
+    received = result["fired"] and interrupt in events and "route" in events and events.index("route") < events.index(interrupt)
+    late = received and "choice" in events and events.index("choice") < events.index(interrupt)
+    placed = received and late == (side in LATE)
+    if op in POPUP_OPS and side not in LATE and not result.get("popup_ids"):
+        placed = False
+        result["reason"] = "no witnessed open popup"
     result["placed"] = placed
     if result["error"]:
         return "failed"
-    if received and "choice" in events[events.index("cancel")+1:]:
-        result["error"] = "choice admitted after cancellation"
+    if received and "choice" in events[events.index(interrupt)+1:]:
+        result["error"] = "choice admitted after interruption"
         return "failed"
     if not placed:
-        result["reason"] = "wrong side" if received else "no witnessed cancellation on guarded route"
+        result.setdefault("reason", "wrong side" if received else "no witnessed interruption on guarded route")
         return "not placed"
     before, after, body = result["before"], result["after"], result["reply"]
     try:
         if late:
-            ok = agrees(op, before, after, body)
+            ok = agrees(op, before, after, body, deadline=side == "deadline_after")
             if op == "plugins.get_inventory":
                 ok = ok and not result["ui_before"]["mixer"] and result["ui_after"]["mixer"]
             if op == "tracks.list_library":
                 ok = ok and not result["ui_before"]["library"] and not result["ui_after"]["library"]
         else:
             ok = (before == after and result["ui_before"] == result["ui_after"]
-                  and body["state"] == "C" and body["error"] == "cancelled" and body["write_attempted"] is False)
+                  and body["state"] == "C" and body["error"] == ("operation_timeout" if side.startswith("deadline") else "cancelled")
+                  and body["write_attempted"] is False and body.get("effect_unknown", False) is False)
     except (ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
-        result["error"] = f"missing readback or step evidence: {exc!r}"
+        result["error"] = f"missing readback or step evidence: {failure(exc)}"
         return "failed"
     if not ok:
         result["error"] = "receipt, completed steps or independent readings disagree"
@@ -188,10 +275,10 @@ def run_case(op, side, attempt):
     missed = []
     for _ in range(RETRIES + 1):
         try:
-            result = attempt(op, side, not missed and side != "after" and op in POPUP_OPS)
+            result = attempt(op, side, side not in LATE and op in POPUP_OPS)
             status = judge(op, side, result)
         except Exception as exc:
-            result = dict(placed=False, error=repr(exc))
+            result = dict(placed=False, error=failure(exc))
             status = "failed"
         if status != "not placed" or len(missed) == RETRIES:
             return dict(op=op, case=side, status=status, retries=missed, **result)
@@ -199,7 +286,46 @@ def run_case(op, side, attempt):
 
 
 class LiveMenu(Probe):
+    record_probe = False
+
+    def expire(self, seconds, drain, events):
+        if not any(kind == "start" for _, kind in events):
+            raise RuntimeError("no shortened deadline start event for this command")
+        # Only stop our own server, never Logic. Drain the admission log
+        # after the OS confirms suspension so a raced choice cannot pass.
+        try:
+            self.server.send_signal(signal.SIGSTOP)
+            _, status = os.waitpid(self.server.pid, os.WUNTRACED)
+            if not os.WIFSTOPPED(status):
+                raise RuntimeError("server did not suspend")
+            drain()
+            start, = [stamp for stamp, kind in events if kind == "start"]
+            # DispatchTime and Python monotonic use mach_absolute_time on macOS.
+            # Resume inside the two-second readback allowance. Only a logged
+            # server deadline can establish placement.
+            delay = start / 1e9 + seconds + .08 - time.monotonic()
+            if 0 < delay <= seconds + .2:
+                time.sleep(delay)
+        finally:
+            self.server.send_signal(signal.SIGCONT)
+
+    def wait_closed(self):
+        # LB-188: the AX menu can disappear 190 ms before the popup window.
+        end = time.monotonic() + 3
+        while self.overlays() or self.open_popups():
+            if time.monotonic() >= end:
+                raise RuntimeError("AX overlay or popup window remained open")
+            time.sleep(.05)
+
     def open_popups(self):
+        if self.apart:
+            # Before File opens, an empty host can have no windows at all.
+            import Quartz as q
+            windows = q.CGWindowListCopyWindowInfo(q.kCGWindowListOptionOnScreenOnly, 0)
+            if windows is None:
+                raise RuntimeError("WindowServer unreadable")
+            return {int(w[q.kCGWindowNumber]) for w in windows
+                    if w.get(q.kCGWindowOwnerPID) == self.pid and w.get(q.kCGWindowLayer) == 101}
         return popup_ids(self.pid)
 
     def set_pane(self, name, wanted):
@@ -261,6 +387,34 @@ class LiveMenu(Probe):
         finally:
             self.set_pane("library", False)
 
+    def playhead(self):
+        group, = [e for e, _ in self.ax.walk(self.window(), 12)
+                  if self.get(e, "AXRole") == "AXGroup"
+                  and self.L.matches(self.get(e, "AXDescription"), "playheadPositionGroupLabel")]
+        values = [(self.get(e, "AXDescription"), self.get(e, "AXValue"))
+                  for e, _ in self.ax.walk(group, 8) if self.get(e, "AXRole") == "AXSlider"]
+        if not any(self.L.matches(label, "barSliderLabel") for label, _ in values) or any(
+                value is None for _, value in values):
+            raise RuntimeError("playhead unreadable")
+        return values
+
+    def read_chords(self):
+        path = ["trackMenuBar", "chordTrackGlobalTracksMenuItem", "chordTrackMenuItem"]
+        hidden = self.chord_track() is None
+        if hidden:
+            self.press_menu(path)
+            time.sleep(1)
+        try:
+            lane = self.chord_track()
+            if lane is None:
+                raise RuntimeError("chord lane unreadable")
+            return [(self.get(e, "AXDescription"), *chord_position(self.get(e, "AXHelp")))
+                    for e, _ in self.ax.walk(lane, 1)
+                    if self.get(e, "AXRole") == "AXLayoutItem"]
+        finally:
+            if hidden and self.chord_track() is not None:
+                self.press_menu(path)
+
     def documents(self):
         count = int(logic("count documents"))
         if count != self.read_document_count():
@@ -305,6 +459,8 @@ class LiveMenu(Probe):
                 raise RuntimeError("lost fixture")
             if not state["windows"]:
                 raise RuntimeError("no visible project window")
+            if self.op == "edit.create_region":
+                state["playhead"] = self.playhead()
             state.update(self.snapshot(), library=self.read_library_visible(), inspector=self.read_inspector_visible(),
                          editors=self.read_editors_visible(), playing=self.read_playing(), recording=self.read_recording())
         return state
@@ -313,8 +469,8 @@ class LiveMenu(Probe):
         return (logic("count documents") == "1"
                 and Path(logic("get path of front document")).resolve() == self.copy)
 
-    def prepare(self, op):
-        self.apart = op == "project.new"
+    def open_fixture(self, apart=False):
+        self.apart = apart
         if self.L.logic_pid() != self.pid or logic("count documents") != "0" or self.overlays():
             raise RuntimeError("need the original empty host without overlays")
         if not self.apart:
@@ -324,9 +480,16 @@ class LiveMenu(Probe):
             if not self.owns_copy() or self.read_playing() or self.read_recording() or self.overlays():
                 raise RuntimeError("need only the stopped fixture")
         self.start()
+        if self.record_probe:
+            # Earlier debug servers emit events only during the command.
+            self.note(probe_ready=probe_ready((self.out / "server.stderr").read_bytes()))
         if not self.apart:
             self.call("navigate.capture_markers")
             self.learn()
+
+    def prepare(self, op):
+        self.op = op
+        self.open_fixture(op == "project.new")
         return self.parameters(op)
 
     def parameters(self, op):
@@ -385,8 +548,14 @@ class LiveMenu(Probe):
 def live_attempt(binary, out, pid, op, side, seek_popup):
     evidence = Path(tempfile.mkdtemp(prefix=f"{op}-{side}-", dir=out))
     host = LiveMenu(binary, evidence, False)
+    host.record_probe = True
     host.pid, host.copy, host.seek_popup = pid, out / FIXTURE.name, seek_popup
-    return dict(measure(host, op, side), evidence=str(evidence))
+    if side.startswith("deadline"):
+        os.environ["LOGIC_MCP_MENU_PROBE_DEADLINE"] = "logic_" + op
+    try:
+        return dict(measure(host, op, side), evidence=str(evidence))
+    finally:
+        os.environ.pop("LOGIC_MCP_MENU_PROBE_DEADLINE", None)
 
 
 def measure(host, op, side):
@@ -399,15 +568,25 @@ def measure(host, op, side):
         if op == "project.new" and isinstance(result["reply"], dict):
             host.remember_created_document(result["reply"], result["reply"].get("state") == "C")
         # Check for leaks before any independent reader borrows or closes a pane.
+        host.wait_closed()
         result["ui_after"] = host.ui()
         result["after"] = host.observe(op)
+    except BudgetExpired:
+        signal.alarm(35)
+        raise
     except Exception as exc:
-        result["error"] = repr(exc)
+        result["error"] = failure(exc)
     finally:
         try:
-            host.finish()
-        except Exception as exc:
-            result["error"] = f"{result['error'] or ''} cleanup: {exc!r}"
+            if result["error"] and host.record_probe:
+                result["window"] = window_reading(host)
+        finally:
+            try:
+                host.finish()
+            except Exception as exc:
+                result["error"] = f"{result['error'] or ''} cleanup: {failure(exc)}"
+                if host.record_probe:
+                    result["cleanup_window"] = window_reading(host)
     return result
 
 
@@ -419,7 +598,7 @@ SAMPLES = {
     "edit.create_region": ([], ["untitled"], dict(name="untitled", name_applied=False,
                                                   observed_track=2, observed_start_bar=7)),
     "edit.quantize": (dict(grid="off"), dict(grid="quarter"), dict(before="off", after="quarter")),
-    "edit.write_chord": ([], [CHORD["canonical"].replace("%@", "C major")], dict(created_at_bar=3, observed_at_bar=["C major"])),
+    "edit.write_chord": ([], [(CHORD["canonical"].replace("%@", "C major"), 3, 1)], dict(created_at_bar=3, created_at_beat=1, steps_confirmed=["root"], observed_at_bar=["C major"])),
     "navigate.delete_marker": (["old", "new"], ["old"], dict(marker_count_before=2, marker_count_after=1, target_name="new")),
     "navigate.toggle_view": (False, True, dict(visible=True)),
     "mixer.set_output_verified": (STEREO, BUS, dict(after=BUS)),
@@ -450,18 +629,20 @@ assert request["params"]["arguments"]["command"] == command
 def log(name, n):
     print("menu-probe", n, name, file=sys.stderr, flush=True)
 log("route", 1)
-if side == "after" or fault == "late":
+if side in ("after", "eof_after", "deadline_after") or fault == "late":
     log("choice", 2)
 if op == "mixer.ensure_aux_bus_verified":
     assert request["params"]["arguments"]["params"]["confirmed_plan_hash"] == "hash"
-if fault != "no choice":
+if fault not in ("no choice", "late"):
     line = sys.stdin.readline()
-    if side == "eof":
+    if side.startswith("deadline"):
+        assert line.strip() == "expire"
+    elif side.startswith("eof"):
         assert line == ""
     else:
         msg = json.loads(line)
         assert msg["method"] == "notifications/cancelled" and msg["params"]["requestId"] == request["id"]
-    if fault != "finished":
+    if fault != "finished" and not side.startswith("deadline"):
         log("cancel", 3)
     if fault == "crossed":
         log("choice", 4)
@@ -478,6 +659,15 @@ class FakeMenu(LiveMenu):
         self.last = {"navigate.create_marker": {"observed_marker_id": 3}}
         self.samples = iter([old, new])
         self.side = side
+
+    def expire(self, seconds, drain, events):
+        assert self.op in DEADLINES and seconds == 8
+        events.append((3, "deadline"))
+        self.server.stdin.write("expire\n")
+        self.server.stdin.flush()
+
+    def wait_closed(self):
+        pass
 
     def open_popups(self):
         return {42}
@@ -498,7 +688,7 @@ class FakeMenu(LiveMenu):
         return {"mode": "post_pan"}
 
     def ui(self):
-        return dict(library=False, mixer=self.op == "plugins.get_inventory" and self.number > 0 and self.side == "after")
+        return dict(library=False, mixer=self.op == "plugins.get_inventory" and self.number > 0 and self.side in LATE)
 
     def read(self, what=None):
         return next(self.samples)
@@ -523,10 +713,10 @@ class FakeMenu(LiveMenu):
 
 def fake_attempt(op, side, seek_popup=False, fault=""):
     old, new, receipt = SAMPLES[op]
-    if side == "after" or fault == "late":
-        body = dict(receipt, cancel_received="after_change")
+    if side in LATE or fault == "late":
+        body = dict(receipt) if side == "deadline_after" else dict(receipt, cancel_received="after_change")
     else:
-        body = dict(state="C", error="cancelled", write_attempted=False)
+        body = dict(state="C", error="operation_timeout" if side.startswith("deadline") else "cancelled", write_attempted=False)
         new = old
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
@@ -542,7 +732,44 @@ def fake_attempt(op, side, seek_popup=False, fault=""):
 
 
 def check_edges():
-    assert set(OPS) == set(ROWS) == set(SAMPLES)
+    with tempfile.TemporaryDirectory() as tmp:
+        gate = Path(tmp) / "server"
+        payload = Path(tmp) / "server-gated"
+        gate.write_bytes(b"#!/bin/bash")
+        payload.write_bytes(b"LOGIC_MCP_MENU_PROBE")
+        info = probe_image(gate)
+        assert info["launcher"] == str(gate) and info["image"] == str(payload)
+        assert info["sha256"] == hashlib.sha256(payload.read_bytes()).hexdigest()
+        gate.write_bytes(payload.read_bytes())
+        payload.write_bytes(b"no logging")
+        try:
+            probe_image(gate)
+        except RuntimeError as exc:
+            assert str(payload) in str(exc)
+        else:
+            raise AssertionError("accepted marker from launcher instead of payload")
+        payload.unlink()
+        assert probe_image(gate)["image"] == str(gate)
+
+    class Window:
+        apart = True
+
+        def app(self):
+            return {"AXWindows": [{"AXTitle": "Marker List", "AXMain": 1}]}
+
+        get = staticmethod(dict.get)
+
+        def front(self):
+            raise RuntimeError("front unreadable")
+
+    snapshot = window_reading(Window())
+    assert snapshot["windows"][0]["AXTitle"] == "Marker List"
+    assert "probe_menu_interruptions.py:" in snapshot["front"]
+    assert probe_ready(b"launcher log\nmenu-probe 42 ready\n")
+    assert not probe_ready(b"LOGIC_MCP_MENU_PROBE\nmenu-probe 1 route\n")
+    assert not probe_ready(b"unrelated menu-probe 42 ready\n")
+    assert len(OPS) == 16 and set(OPS) == set(ROWS) == set(SAMPLES)
+    assert len(DEADLINES) == 5 and DEADLINES <= set(OPS)
     op = "edit.create_region"
     faults = iter(["late", ""])
     retried = run_case(op, "before", lambda o, s, popup: fake_attempt(o, s, popup, next(faults)))
@@ -552,12 +779,31 @@ def check_edges():
         assert missed["status"] == "not placed" and len(missed["retries"]) == RETRIES
     for fault in ("lost", "crossed"):
         assert judge(op, "before", fake_attempt(op, "before", fault=fault)) == "failed"
+    for name in DEADLINES:
+        sample = fake_attempt(name, "deadline", True)
+        assert judge(name, "deadline", dict(sample, events=[(1, "route")])) != "passed"
+        assert judge(name, "deadline", dict(sample, reply=dict(sample["reply"], error="cancelled"))) == "failed"
+        assert judge(name, "deadline", fake_attempt(name, "deadline", True, "crossed")) == "failed"
+        late = fake_attempt(name, "deadline_after")
+        assert judge(name, "deadline_after", dict(late, reply={})) == "failed"
+        assert judge(name, "deadline_after", dict(late, events=[(1, "route"), (2, "choice")])) == "not placed"
+    late_chord = fake_attempt("edit.write_chord", "after")
+    del late_chord["reply"]["steps_confirmed"]
+    assert judge("edit.write_chord", "after", late_chord) == "failed"
+    assert chord_position("3 bars 1 beat") == (3, 1)
+    old, new, body = SAMPLES["edit.write_chord"]
+    for rows, receipt in [([(new[0][0], 4, 1)], body), (new, dict(body, steps_confirmed=None))]:
+        assert not agrees("edit.write_chord", old, rows, dict(receipt, cancel_received="after_change"))
     clean = fake_attempt(op, "before", True)
+    assert judge(op, "before", dict(clean, popup_ids=[])) == "not placed"
+    assert judge(op, "before", dict(clean, ui_before={"playhead": 1}, ui_after={"playhead": 7})) == "failed"
     assert clean["popup_ids"] == [42]
     for change in (dict(after=["unexpected"]), dict(ui_after={"window": 1}),
                    dict(reply=dict(clean["reply"], write_attempted=True)), dict(reply={})):
         assert judge(op, "before", dict(clean, **change)) == "failed"
     for name in OPS:
+        disconnected = fake_attempt(name, "eof_after")
+        assert judge(name, "eof_after", dict(disconnected, reply={})) == "failed"
         late = fake_attempt(name, "after")
         assert judge(name, "after", dict(late, after=None)) == "failed"
         assert judge(name, "after", dict(late, reply={"cancel_received": "after_change"})) == "failed"
@@ -565,9 +811,18 @@ def check_edges():
         cancel_received="after_change", phase="created_project_window_observed", document_path="new", selection="direct", mandatory_track_created=True))
 
 
+class BudgetExpired(BaseException):
+    pass
+
+
+def expire_budget(*_):
+    raise BudgetExpired()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path)
+    parser.add_argument("--out", type=Path)
     parser.add_argument("--only", help="comma-separated operation IDs or command names")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--check", action="store_true", help="offline fake-server checks")
@@ -577,41 +832,83 @@ def main():
     if unknown:
         parser.error(f"unknown commands {sorted(unknown)}")
     cases = [(op, side) for op in OPS if op in selected or op.split(".")[1] in selected
-             for side in (["before", "after", "eof"] if op in EOF_OPS else ["before", "after"])]
+             for side in (["before", "after", "eof", "eof_after"] + (["deadline", "deadline_after"] if op in DEADLINES else []))]
     if args.list:
         for op, side in cases:
             print(op, side)
         return 0
+    out = None
+    blocked = None
+    if args.binary:
+        try:
+            image = probe_image(args.binary)
+            print(json.dumps(image), file=sys.stderr, flush=True)
+        except Exception as exc:
+            blocked = failure(exc)
     if args.check:
         check_edges()
         attempt = fake_attempt
-    else:
-        if not args.binary:
-            parser.error("live mode requires --binary")
-        binary = args.binary.resolve(strict=True)
-        if b"LOGIC_MCP_MENU_PROBE" not in binary.read_bytes():
-            parser.error("binary lacks menu probe logging")
-        if logic("count documents") != "0":
-            parser.error("need an empty running Logic host")
-        import logic_live_ax
-        pid = logic_live_ax.logic_pid()
-        if not pid:
-            parser.error("unreadable Logic pid")
-        os.environ["LOGIC_MCP_MENU_PROBE"] = "1"
-        out = Path(tempfile.mkdtemp(prefix="menu-interruptions-")).resolve()
-        print(f"Evidence in {out}", file=sys.stderr)
-        shutil.copytree(FIXTURE, out / FIXTURE.name)
-        attempt = lambda op, side, popup: live_attempt(binary, out, pid, op, side, popup)
-    placed = failed = 0
-    for op, side in cases:
-        start = time.monotonic()
-        result = run_case(op, side, attempt)
-        placed += result["placed"]
-        failed += result["status"] == "failed"
-        result["seconds"] = round(time.monotonic() - start, 3)
-        print(json.dumps(result, ensure_ascii=False, default=str), flush=True)
-    print(f"{placed} of {len(cases)} placed, {failed} failed")
-    return int(bool(failed or placed != len(cases)))
+    elif not blocked:
+        if not args.binary or not args.out:
+            parser.error("live mode requires --binary and --out")
+        signal.signal(signal.SIGALRM, expire_budget)
+        signal.alarm(850)
+        try:
+            os.environ.pop("LOGIC_MCP_MENU_PROBE_DEADLINE", None)
+            import logic_live_ax
+            pid = logic_live_ax.logic_pid()
+            if not pid:
+                raise RuntimeError("unreadable Logic pid")
+            if logic("count documents") != "0":
+                raise RuntimeError("need empty Logic, open windows: " + logic("get name of every window"))
+            os.environ["LOGIC_MCP_MENU_PROBE"] = "1"
+            args.out.mkdir(parents=True, exist_ok=True)
+            out = Path(tempfile.mkdtemp(prefix="menu-interruptions-", dir=args.out)).resolve()
+            print(f"Evidence in {out}", file=sys.stderr)
+            shutil.copytree(FIXTURE, out / FIXTURE.name)
+            attempt = lambda op, side, popup: live_attempt(args.binary, out, pid, op, side, popup)
+        except (Exception, BudgetExpired) as exc:
+            blocked = failure(exc)
+    passed = 0
+    try:
+        for op, side in cases:
+            start = time.monotonic()
+            try:
+                if not blocked:
+                    result = run_case(op, side, attempt)
+                    result["seconds"] = round(time.monotonic() - start, 3)
+                    if out:
+                        with (out / "results.jsonl").open("a") as log:
+                            print(json.dumps(result, ensure_ascii=False, default=str), file=log)
+                    if result["status"] == "passed":
+                        print("PASS", op, side, flush=True)
+                        passed += 1
+                        continue
+                    reason = result.get("error") or "not placed: " + result["reason"]
+                    for field in ("window", "cleanup_window", "ui_after", "after"):
+                        if field in result:
+                            reason += f" {field}=" + json.dumps(result[field], ensure_ascii=False, default=str)
+                    if result.get("evidence"):
+                        reason = f"{reason} evidence={result['evidence']}"
+                    if "cleanup:" in str(reason):
+                        blocked = "previous cleanup failed"
+                else:
+                    reason = blocked
+            except BudgetExpired:
+                signal.alarm(0)
+                reason = blocked = "15 minute budget exhausted"
+            print("FAIL", op, side, str(reason).replace("\n", " "), flush=True)
+    finally:
+        signal.alarm(0)
+        if out and (out / FIXTURE.name).exists() and blocked != "previous cleanup failed":
+            try:
+                if not blocked or logic("count documents") == "0":
+                    shutil.rmtree(out / FIXTURE.name)
+            except Exception as exc:
+                print(f"Fixture cleanup failed: {failure(exc)}", file=sys.stderr)
+                blocked = "fixture cleanup failed"
+    print(f"RESULT {passed}/{len(cases)}")
+    return int(passed != len(cases) or bool(blocked))
 
 
 if __name__ == "__main__":

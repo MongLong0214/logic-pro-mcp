@@ -494,6 +494,16 @@ final class LogicMutationGate: @unchecked Sendable {
         defer { lock.unlock() }
         return epoch == claim.epoch && activeOperation != nil
     }
+
+    /// A successor may reclaim stale preparation. Once the choice wins, keep
+    /// the same epoch through readback, with no gap between checking and pinning.
+    func retainForMenuChoice(_ claim: Claim) -> Bool {
+        lock.withLock {
+            guard epoch == claim.epoch, activeOperation != nil, timedOutAt == nil else { return false }
+            activeReclaimPolicy = .releaseOnly
+            return true
+        }
+    }
 }
 
 /// Main MCP server for Logic Pro integration.
@@ -1306,7 +1316,6 @@ actor LogicProServer {
         deadlineClock: DeadlineClock = .system,
         work: @escaping @Sendable () async -> CallTool.Result
     ) async -> CallTool.Result {
-        let deadline = deadlineOverride ?? commandDeadlineSeconds(tool: tool, command: command)
         let singleStep = isSingleStepMutation(tool: tool, command: command)
         let operationID = OperationRegistry.spec(tool: tool, command: command)?.id
         let automation = operationID == .tracksSetAutomation
@@ -1331,8 +1340,22 @@ actor LogicProServer {
         default: menuRoute = nil
         }
         let menu = menuRoute != nil
+        let normalDeadline = commandDeadlineSeconds(tool: tool, command: command)
+        #if FAULT_TEST_SEAM
+        // Only the private serial probe child opts in for one exact command.
+        // Exercise the real admission timer without spending minutes per case.
+        let probe = ProcessInfo.processInfo.environment
+        let shortened = menu && probe["LOGIC_MCP_MENU_PROBE"] == "1"
+            && probe["LOGIC_MCP_MENU_PROBE_DEADLINE"] == "\(tool).\(command)"
+        let deadline = deadlineOverride ?? (shortened ? min(8, normalDeadline) : normalDeadline)
+        #else
+        let deadline = deadlineOverride ?? normalDeadline
+        #endif
         let admissionOnly = singleStep || automation || menu
         let requestStart = deadlineClock.now()
+        #if FAULT_TEST_SEAM
+        if menu && shortened { OperationTraceContext.traceMenuProbe("start") }
+        #endif
         let operationDeadline = outerAbsoluteDeadline ?? requestStart.advanced(by: .seconds(deadline))
         let operation = operationName(tool: tool, command: command)
         let heldMutationGate: LogicMutationGate?
@@ -1373,10 +1396,9 @@ actor LogicProServer {
                 extras: ["write_attempted": false, "navigation_performed": false])
         }
         if (mutatingCommand || ownedObservationRead), let mutationGate {
-            // A single-step mutation that has started a physical effect drains under its own
-            // claim: no TTL or grace reclaim may hand Logic to a successor meanwhile.
+            // Menu preparation remains reclaimable until the choice is admitted.
             switch mutationGate.acquire(operation: operation,
-                                        reclaimPolicy: admissionOnly ? .releaseOnly : .automatic) {
+                                        reclaimPolicy: singleStep || automation ? .releaseOnly : .automatic) {
             case .contended(let contention):
                 return mutationInProgressResult(
                     tool: tool,
@@ -1396,7 +1418,12 @@ actor LogicProServer {
             guard let heldMutationGate, let heldClaim else { return true }
             return heldMutationGate.stillOwns(heldClaim)
         }
+        let retainMenuGate: @Sendable () -> Bool = { [heldMutationGate, heldClaim] in
+            guard let heldMutationGate, let heldClaim else { return true }
+            return heldMutationGate.retainForMenuChoice(heldClaim)
+        }
         let race = DeadlineRace(singleStep: singleStep, automation: automation, menu: menu, ownsGate: ownsGate,
+                                retainMenuGate: retainMenuGate,
                                 admissionDeadline: admissionOnly ? operationDeadline : nil,
                                 now: deadlineClock.now)
         let disconnect = automation || menu ? ClientDisconnect.observeChoices { race.cancelChoice() } : nil
@@ -1709,14 +1736,17 @@ actor LogicProServer {
         private var menuChoiceStarted = false
         private var menuExpired = false
         private let ownsGate: @Sendable () -> Bool
+        private let retainMenuGate: @Sendable () -> Bool
 
         init(singleStep: Bool = false, automation: Bool = false, menu: Bool = false, ownsGate: @escaping @Sendable () -> Bool = { true },
+             retainMenuGate: @escaping @Sendable () -> Bool,
              admissionDeadline: ContinuousClock.Instant? = nil,
              now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
             self.singleStep = singleStep
             self.automation = automation
             self.menu = menu
             self.ownsGate = ownsGate
+            self.retainMenuGate = retainMenuGate
             self.admissionDeadline = admissionDeadline
             self.menuReadbackEnd = menu
                 ? admissionDeadline?.advanced(by: .seconds(OperationTraceContext.menuReadbackSeconds)) : nil
@@ -1753,10 +1783,12 @@ actor LogicProServer {
                     if menu { menuExpired = true }
                     return .operationTimeout
                 }
-                guard ownsGate() else { return .staleSnapshot }
+                guard menu && committing ? retainMenuGate() : ownsGate() else { return .staleSnapshot }
                 if menu && committing {
                     menuChoiceStarted = true
+                    #if FAULT_TEST_SEAM
                     OperationTraceContext.traceMenuProbe("choice")
+                    #endif
                     effect.writeAttempted = true
                     effect.lastStage = "menu_choice"
                 }
@@ -1770,7 +1802,9 @@ actor LogicProServer {
                 if automation { effect.automationCancelled = true }
                 if menu && !effect.menuCancelled {
                     effect.menuCancelled = true
+                    #if FAULT_TEST_SEAM
                     OperationTraceContext.traceMenuProbe("cancel")
+                    #endif
                 }
             }
         }
@@ -1791,6 +1825,15 @@ actor LogicProServer {
             defer { lock.unlock() }
             guard !resumed else { return false }
             if singleStep { return true }
+            // An unguarded channel can write at dispatch without an AX choice.
+            if menu {
+                guard !effect.menuCancelled else { return false }
+                if let admissionDeadline, now() >= admissionDeadline {
+                    menuExpired = true
+                    return false
+                }
+                guard retainMenuGate() else { return false }
+            }
             if automation {
                 // Channel routing and opening the list are preparation. Only
                 // the mode press competes with cancellation for the change.
@@ -1828,6 +1871,9 @@ actor LogicProServer {
             guard !resumed, !physicalStarted else { return .ignore }
             // Decide under the same lock as the press. Repeated choices cannot
             // move this end, even if the original timer was delivered late.
+            #if FAULT_TEST_SEAM
+            if menu { OperationTraceContext.traceMenuProbe("deadline") }
+            #endif
             if let end = menuReadbackEnd, menuChoiceStarted {
                 if instant < end, now() < end { return .readback(end) }
                 effect.menuReadbackTimedOut = true
@@ -1847,6 +1893,11 @@ actor LogicProServer {
                 return false
             }
             resumed = true
+            #if FAULT_TEST_SEAM
+            if menu, let admissionDeadline, now() >= admissionDeadline {
+                OperationTraceContext.traceMenuProbe("deadline")
+            }
+            #endif
             let menuCancelled = effect.menuCancelled
             let cancelled = effect.automationCancelled || (menuCancelled && menuChoiceStarted)
             let changed = effect.writeAttempted
@@ -2264,6 +2315,9 @@ actor LogicProServer {
     }
 
     func start() async throws {
+        #if FAULT_TEST_SEAM
+        OperationTraceContext.traceMenuProbe("ready")
+        #endif
         await sagaJournal.clear()
         OperationHandlerRegistry.validate()
         if let cleanupStartupArtifacts = runtimeOverrides?.cleanupStartupArtifacts {

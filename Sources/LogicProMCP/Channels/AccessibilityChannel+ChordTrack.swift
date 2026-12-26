@@ -560,7 +560,7 @@ extension AccessibilityChannel {
                 extras: ["operation": "chord.write", "write_attempted": false]))
         }
         let replace = params["replace_existing"] == "true"
-        var extras: [String: Any] = ["operation": "chord.write", "bar": request.bar, "beat": request.beat, "requested": request.expectedName,
+        var extras: [String: Any] = ["operation": "chord.write", "bar": request.bar, "beat": request.beat, "requested": request.expectedName, "steps_confirmed": [String](),
                                      "write_attempted": false]
         let drive = injected ?? ChordDrive.live(runtime)
         var wasShown = true

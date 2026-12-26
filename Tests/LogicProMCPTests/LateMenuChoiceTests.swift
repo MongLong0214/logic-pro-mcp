@@ -290,6 +290,60 @@ final class LateMenuClock: @unchecked Sendable {
         #expect(body["last_write_boundary"] as? String == "routed_write")
     }
 
+    @Test(arguments: [false, true])
+    func menuGateBecomesReleaseOnlyAtChoice(reclaimFirst: Bool) async {
+        let gate = LogicMutationGate(staleHolderTTL: 0)
+        _ = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_send_output_verified",
+            mutationGate: gate) {
+            #expect(OperationTraceContext.canPrepareMenu)
+            if reclaimFirst {
+                #expect(gate.tryAcquire(operation: "successor") != nil)
+                #expect(!OperationTraceContext.admitMenuChoice())
+                #expect(OperationTraceContext.menuChoiceError == .staleSnapshot)
+            } else {
+                #expect(OperationTraceContext.admitMenuChoice())
+                #expect(gate.tryAcquire(operation: "successor") == nil)
+            }
+            return toolTextResult(HonestContract.encodeStateA())
+        }
+        #expect(gate.currentOperation() == (reclaimFirst ? "successor" : nil))
+    }
+
+    @Test func unguardedMenuRouteRetainsGateAtDispatch() async {
+        let gate = LogicMutationGate(staleHolderTTL: 0)
+        _ = await LogicProServer.runWithDeadline(tool: "logic_project", command: "new", mutationGate: gate) {
+            #expect(OperationTraceContext.claimDeadlineEffect("routed_write"))
+            #expect(gate.tryAcquire(operation: "successor") == nil)
+            return toolTextResult(HonestContract.encodeStateA())
+        }
+        #expect(gate.currentOperation() == nil)
+    }
+
+    @Test(arguments: [false, true])
+    func inventoryCannotDispatchAfterInterruption(cancel: Bool) async {
+        let clock = LateMenuClock()
+        let (ready, entered) = AsyncStream<Void>.makeStream()
+        let (resume, release) = AsyncStream<Void>.makeStream()
+        let task = Task {
+            await LogicProServer.runWithDeadline(tool: "logic_plugins", command: "get_inventory",
+                commandParams: ["reveal_mixer": .bool(true)], deadlineClock: clock.clock) {
+                entered.yield(())
+                for await _ in resume { break }
+                let osc = StaticResultChannel(id: .osc, results: [:])
+                let allowed = await OperationTraceWriteBoundaryArm.commitIfArmed(route: ("plugin.get_inventory", osc))
+                #expect(!allowed)
+                return toolTextResult(HonestContract.encodeStateA())
+            }
+        }
+        for await _ in ready { break }
+        if cancel { task.cancel() } else { clock.expire() }
+        release.finish()
+        let result = await task.value
+        let body = sharedJSONObject(sharedToolText(result))
+        #expect(body?["write_attempted"] as? Bool == false)
+        #expect(body?["error"] as? String == (cancel ? "cancelled" : "operation_timeout"))
+    }
+
     @Test func lostGateBlocksOnlyTheChoice() {
         let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { false })
         OperationTraceContext.$current.withValue(context) {
