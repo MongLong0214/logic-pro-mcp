@@ -591,11 +591,40 @@ enum AXLogicProElements {
         blockingModalFinding(window, runtime: runtime).isBlocking
     }
 
+    private static func isModalGoToPosition(_ window: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
+        guard let role = AXHelpers.getRole(window, runtime: runtime),
+              let title = AXHelpers.getTitle(window, runtime: runtime) else {
+            OperationTraceContext.current?.dialogPreflightUnread = "Floating window: AXRole or AXTitle unavailable"
+            return false
+        }
+        guard role == (kAXWindowRole as String),
+              AXLocalePolicy.goToPositionDialogTitle.matches(title, mode: .exactStrict) else { return false }
+        let modal: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+            window, kAXModalAttribute as String, runtime: runtime)
+        guard case .success(.some(let value)) = modal, CFGetTypeID(value) == CFBooleanGetTypeID(),
+              let flag = value as? Bool else {
+            OperationTraceContext.current?.dialogPreflightUnread = "Go To Position: AXModal missing or not Boolean"
+            return false
+        }
+        return flag
+    }
+
     private static func blockingModalFinding(
         _ window: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> BlockingModalFinding {
-        if isBlockingDialogWindow(window, runtime: runtime) { return .sawModal(window) }
+        // Go To Position is a floating window on Logic 13. Only a positive
+        // modal bit and the exact localized title distinguish it from a palette.
+        let subrole: String? = AXHelpers.getAttribute(window, kAXSubroleAttribute, runtime: runtime)
+        if CensusRecorder.current != nil {
+            if subrole == nil {
+                OperationTraceContext.current?.dialogPreflightUnread = "Floating window identification: AXSubrole unavailable"
+            } else if subrole == (kAXFloatingWindowSubrole as String),
+                      isModalGoToPosition(window, runtime: runtime) {
+                return .sawModal(window)
+            }
+        }
+        if isBlockingDialogWindow(window, observedSubrole: subrole, runtime: runtime) { return .sawModal(window) }
         switch AXHelpers.childrenResult(window, runtime: runtime) {
         case .failure(let error)
             where error.raw == AXError.attributeUnsupported.rawValue
@@ -969,6 +998,12 @@ enum AXLogicProElements {
         runtime: AXHelpers.Runtime
     ) -> Bool {
         let subrole: String? = AXHelpers.getAttribute(window, kAXSubroleAttribute, runtime: runtime)
+        return isBlockingDialogWindow(window, observedSubrole: subrole, runtime: runtime)
+    }
+
+    private static func isBlockingDialogWindow(
+        _ window: AXUIElement, observedSubrole subrole: String?, runtime: AXHelpers.Runtime
+    ) -> Bool {
         guard subrole == (kAXDialogSubrole as String)
                 || subrole == (kAXSystemDialogSubrole as String)
         else { return false }

@@ -123,6 +123,12 @@ final class OperationTraceContext: @unchecked Sendable {
     @TaskLocal static var current: OperationTraceContext?
 
     private let lock = NSLock()
+    private var unreadDialogAttribute: String?
+    var dialogPreflightUnread: String? {
+        get { lock.withLock { unreadDialogAttribute } }
+        set { lock.withLock { unreadDialogAttribute = newValue } }
+    }
+
     private var registeredTraceID: TraceID?
 
     /// Parent saga trace, set when this box scopes a saga child dispatch.

@@ -12,6 +12,92 @@ DUMPS = R.REPO / "docs/observations/evidence/2026-09-27-send-slot-strip-dumps-ko
 
 
 class FastRunTests(unittest.TestCase):
+    def test_organize_renews_stale_snapshot_before_binding(self):
+        it = R.Live.__new__(R.Live)
+        it.names, it.whole, it.read_tracks = {}, Mock(return_value={}), Mock(return_value=["A"])
+        stale = dict(snapshot_retention=dict(retained=True), snapshot_id="old",
+                     tracks=dict(coverage="unstable", reasons=["target_snapshot_stale"], rows=[]))
+        fresh = dict(stale, snapshot_id="new", tracks=dict(coverage="complete",
+                      rows=[dict(name="A", track_index=0, track_ref="fresh")]))
+        it.call = Mock(side_effect=[(stale,False), (dict(refreshed=True),False), (fresh,False)])
+        it.prepare_plan("project.organize_plan")
+        self.assertEqual(it.names["organize_ref"], "fresh")
+        self.assertEqual(it.names["snapshot"], "new")
+        self.assertEqual(it.call.call_args_list[1].args[0], "system.refresh_cache")
+
+        it.call = Mock(side_effect=[(stale,False), (dict(refreshed=False),False), (fresh,False)])
+        it.prepare_plan("project.organize_plan")
+        self.assertEqual(it.call.call_count, 3)
+        it.call = Mock(side_effect=[(stale,False), (dict(refreshed=True),False), (stale,False)])
+        with self.assertRaisesRegex(RuntimeError, "target_snapshot_stale"):
+            it.prepare_plan("project.organize_plan")
+
+    def test_position_requires_stable_ticks_and_supports_compact_lcd(self):
+        it = R.Live.__new__(R.Live)
+        it.pane, it.get = Mock(), Mock(return_value=0)
+        it.current_position_dialog = Mock(return_value=[4,1,1,17])
+        with patch.object(R.time, "sleep"):
+            it.position_part = Mock(side_effect=[4,1,1,17,4,1,1,18])
+            with self.assertRaises(ValueError):
+                it.read_stopped_position()
+            it.position_part = Mock(side_effect=[4,None,None,None]*2)
+            self.assertEqual(it.read_stopped_position(), [4,1,1,17,False])
+            it.current_position_dialog.assert_called_once()
+
+    def test_modal_negative_records_window_before_attempting_write(self):
+        it = R.Live.__new__(R.Live)
+        it.L, it.note, it.dialog_window = L, Mock(), Mock(return_value="window")
+        attrs = dict(AXRole="AXWindow", AXSubrole="AXFloatingWindow", AXTitle="Go To Position", AXModal=True)
+        it.get = lambda e,k: attrs[k]
+        self.assertEqual(it.owned_go_to(), "window")
+        it.note.assert_called_once_with(go_to_window=attrs)
+        attrs["AXTitle"] = "Unrelated"
+        with self.assertRaises(RuntimeError):
+            it.owned_go_to()
+
+    def test_position_uses_disabled_current_not_editable_new_value(self):
+        it = R.Live.__new__(R.Live)
+        it.ax, it.L, it.by_menu = Mock(), L, Mock()
+        it.dialog_window = Mock(side_effect=[None,"dialog","dialog"])
+        it.ax.walk.return_value = [("current",1),("new",1),("clock",1)]
+        values = {"current":"\t4\t1\t2\t17", "new":"\t4\t1\t1\t1", "clock":"01:00:02:00.00"}
+        it.get = lambda e,k: {"AXTitle":"Go To Position","AXRole":"AXGroup",
+                              "AXEnabled":int(e=="new"),"AXValue":values.get(e)}.get(k)
+        self.assertEqual(it.current_position_dialog(), [4,1,2,17])
+        it.by_menu.assert_called_with(["cancel"])
+
+    def test_autopunch_title_is_not_hidden_by_description(self):
+        it = R.Live.__new__(R.Live)
+        it.L, it.ax, it.window = L, Mock(), Mock()
+        it.get = lambda e,k: "Auto Punch" if k=="AXTitle" else None
+        with patch.object(L,"control_bar_boxes",return_value=[("mode",0,"box")]):
+            self.assertIs(it.read_autopunch(), False)
+
+    def test_mixer_selection_requires_reciprocal_header(self):
+        it = R.Live.__new__(R.Live)
+        it.ax, it.note = Mock(), Mock()
+        it.ax.set.return_value = 0
+        it.whole = Mock(return_value=dict(tracks=[dict(name="A"),dict(name="B")], mixer=True, tracks_selected=[1]))
+        it.restore_selection, it.window_evidence = Mock(), Mock()
+        it.read_tracks, it.headers = Mock(return_value=["A","B"]), Mock(return_value=["ha","hb"])
+        it.window, it.project_mixers = Mock(return_value="window"), Mock(return_value=["area"])
+        it.named_strips = Mock(return_value=[("A","a"),("B","b")])
+        it.L, it.ax.walk.return_value = Mock(), [("rail",1)]
+        active = [1]
+        it.get = lambda e,k: [["a","b"][active[0]]] if k=="AXSelectedChildren" else None
+        def select(e,k,children):
+            if e=="area":
+                active[0] = ["a","b"].index(children[0])
+            return 0
+        it.ax.set.side_effect = select
+        it.read_tracks_selected = lambda: active.copy()
+        with patch.object(R.time,"sleep"):
+            self.assertEqual(it.read_population()["pairs"], [0,1])
+            self.assertEqual(active, [1])
+            it.read_tracks_selected = lambda: [1]
+            with self.assertRaises(ValueError):
+                it.read_population()
+
     def test_selection_can_renew_only_the_selected_strip_with_same_frame_and_name(self):
         old = [("A","a"), ("B","b")]
         new = [("A","a2"), ("B","b")]
@@ -564,6 +650,8 @@ class Recipes(unittest.TestCase):
                 it.read = Mock(side_effect=[pos(5), pos(5), pos(5), pos(final)])
                 it.settle = Mock(side_effect=[pos(after), pos(5)])
                 it.by_menu, it.dialog_window = Mock(), Mock(side_effect=[None, 1, 1])
+                it.L, it.get = L, Mock(side_effect=lambda e,k: {"AXRole":"AXWindow", "AXSubrole":"AXFloatingWindow",
+                                                             "AXTitle":"Go To Position", "AXModal":True}[k])
                 it.recipe_call = Mock(return_value=({}, False))
                 it.call = Mock(side_effect=[(dict(write_attempted=False, unknown_params=["recipe_unknown"]), parser),
                                             (dict(write_attempted=False, error="unsupported_state", operation=op,
@@ -655,6 +743,8 @@ class Recipes(unittest.TestCase):
             it.read, it.settle = Mock(side_effect=[False, after, False, False]), Mock(side_effect=[after, False])
             it.by_menu = Mock()
             it.dialog_window = Mock(side_effect=[None, 1, dialog])
+            it.L, it.get = L, Mock(side_effect=lambda e,k: {"AXRole":"AXWindow", "AXSubrole":"AXFloatingWindow",
+                                                         "AXTitle":"Go To Position", "AXModal":True}[k])
             it.recipe_call = Mock(return_value=(dict(state="A", previous=False, observed=True, action="axpress"), False))
             it.call = Mock(return_value=(dict(error="unsupported_state", write_attempted=False,
                                                refusal_names_an_actual_dialog=refusal,
@@ -674,13 +764,13 @@ class Recipes(unittest.TestCase):
             for root in (first, second):
                 (root / "Bass/Punchy Bottom.patch").mkdir(parents=True)
             (second / "Bass/Other.patch").mkdir()
-            (second / "Keyboard/Keys.patch").mkdir(parents=True)
+            (second / "Keyboard/Acoustic Piano/Keys.patch").mkdir(parents=True)
             with patch.object(R, "PATCH_ROOTS", (first, second)):
                 seen = it.read_patch_inventory()
-                self.assertEqual(seen, dict(count=3, categories={"Bass":["Other", "Punchy Bottom"], "Keyboard":["Keys"]}))
+                self.assertEqual(seen, dict(count=3, categories={"Bass":["Other", "Punchy Bottom"], "Acoustic Piano":["Keys"]}))
                 expect = rows["tracks.scan_library"]["expect"]
                 root = dict(candidatePatchCount=3, skippedDirectoryCount=0,
-                            presetsByCategory={"Bass": ["Punchy Bottom", "Other"], "Keyboard":["Keys"]})
+                            presetsByCategory={"Bass": ["Punchy Bottom", "Other"], "Acoustic Piano":["Keys"]})
                 for change in ({}, dict(candidatePatchCount=4), dict(presetsByCategory={"Bass":["Punchy Bottom","Other"]}), dict(skippedDirectoryCount=1),
                                dict(presetsByCategory={"Bass": ["Other", "Fake"]})):
                     reply = dict(source="disk", root={**root, **change})
