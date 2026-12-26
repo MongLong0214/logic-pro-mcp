@@ -70,7 +70,8 @@ def routing(it, report, state):
                 observed = slot()
                 require(observed == new and not refused and body.get("after") == new
                         and body.get("state") == "A" and body.get("verified") is True,
-                        f"{op} {direction} AX={observed} receipt={body}")
+                        f"{op} {direction} AX={observed} checkpoint={body.get('verification_checkpoint')} "
+                        f"state={body.get('state')} verified={body.get('verified')} receipt={body}")
                 report(op+"."+direction, dict(before=previous, after=observed))
                 require(state() == baseline, "view, selection or scroll changed after " + op)
     if hasattr(it, "errors"):

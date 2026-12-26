@@ -3369,6 +3369,9 @@ extension Issue965HeldSelectionAssociationTests {
                 #expect(!verified)
                 #expect(body["after"] == nil)
                 #expect(f.routingDestinationPresses == 1, "No guessed retry or inverse after a lost correspondence")
+                if fault == "deciding_level" {
+                    #expect(body["verification_checkpoint"] as? String == "deciding_footprint")
+                }
                 if fault.hasPrefix("deciding_") { #expect(f.routingLateScopeInjected, "The actual deciding control read must reach the fault") }
                 #expect(!gate.isHeldByEntitledHolder())
                 return
