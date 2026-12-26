@@ -102,7 +102,7 @@ def _expose_tail(live, hit_test=None):
     _scroll_outputs(live, window, area, parent)
 
 
-def _scroll_outputs(live, window, area, parent):
+def _scroll_outputs(live, window, area, parent, *, audio=False):
     """Use the embedded Mixer's View menu when Logic hides the native bar."""
     siblings = live.ax.children(parent) if parent is not None else None
     if not isinstance(siblings, list) or area not in siblings:
@@ -158,12 +158,13 @@ def _scroll_outputs(live, window, area, parent):
     try:
         branches = items(root, "mixerScrollToMenuItem")
         sub = children(branches[0], "AXMenu") if len(branches) == 1 else []
-        leaves = items(sub[0], "mixerScrollToOutputsMenuItem") if len(sub) == 1 else []
+        key = "mixerTypeFilterAudio" if audio else "mixerScrollToOutputsMenuItem"
+        leaves = items(sub[0], key) if len(sub) == 1 else []
         if (len(leaves) != 1 or not live.get(leaves[0], "AXEnabled") or not held()
                 or children(view, "AXMenu") != [root]):
             return
         status = live.ax.perform(leaves[0], "AXPress")
-        live.note(mixer_scroll_outputs=dict(status=status))
+        live.note(mixer_scroll_outputs=dict(status=status, destination=key))
         time.sleep(.6)
     finally:
         if children(view, "AXMenu") == [root] and held():
@@ -173,7 +174,9 @@ def _scroll_outputs(live, window, area, parent):
             raise RuntimeError("Mixer View menu did not close")
     owned(live)
     count = len(_strips(live, area))
-    _route_sample(live, "scroll_outputs", sorted(set(range(8)) | set(range(count-10, count))))
+    _route_sample(live, "scroll_audio" if audio else "scroll_outputs",
+                  sorted(set(range(8)) | set(range(count-10, count))))
+    return True
 
 
 def _fit_strips(live):
@@ -402,6 +405,67 @@ def select_track(live, name, *, flat=False):
     return index
 
 
+def _verify_share(live, before, expected, first):
+    """Check the one added header and every field of the original Mixer."""
+    full = live.read_tracks()
+    after = live.strips()
+    live.note(shared_track=dict(first=first, expected=expected, headers=full, before=before, after=after))
+    if full != expected:
+        print("DIAG shared headers", full, "expected", expected, flush=True)
+        # The first read can precede the new header. Never press Share twice.
+        if full != expected[:first+1] + expected[first+2:]:
+            raise RuntimeError("shared header order differs")
+        full = live.read_tracks()
+        live.note(shared_headers_settled=full)
+        if full != expected:
+            raise RuntimeError("shared header did not appear in order")
+    if before == after:
+        return full
+    if [r["name"] for r in before] != [r["name"] for r in after]:
+        raise RuntimeError("shared track changed Mixer strip count, names or order")
+    changes = {i: {k: [a.get(k), b.get(k)] for k in a.keys() | b.keys()
+                   if k not in a or k not in b or a[k] != b[k]}
+               for i, (a, b) in enumerate(zip(before, after)) if a != b}
+    print("DIAG shared strip changes", changes, flush=True)
+    _route_sample(live, "after_share", changes)
+    window = owned(live)
+    area, = live.project_mixers(window)
+    rows = _strips(live, area)
+    frame = live.ax.frame(area)
+    if not frame or len(rows) != len(before):
+        raise RuntimeError("shared strip population unavailable")
+    first_rect = live.ax.frame(rows[0])
+    for i in changes:
+        rect = live.ax.frame(rows[i])
+        if not rect or rect[0] + rect[2] > frame[0]:
+            raise RuntimeError(f"shared track changed drawn strip {i}: {changes[i]}")
+
+    # A redraw can leave the clipped audio bank with placeholder slots.
+    # Require exact agreement both in view and back at Outputs.
+    parent = live.get(area, "AXParent")
+    if not _scroll_outputs(live, window, area, parent, audio=True):
+        raise RuntimeError("could not expose shared strip differences")
+    try:
+        if _strips(live, area) != rows:
+            raise RuntimeError("shared strip identities changed during exposure")
+        for i in changes:
+            rect = live.ax.frame(rows[i])
+            if not rect or not frame[0] <= rect[0] <= frame[0]+frame[2]-rect[2]:
+                raise RuntimeError(f"strip {i} still clipped")
+            seen = live.strip(rows[i])
+            live.note(shared_exposed=dict(index=i, strip=seen))
+            if seen != before[i]:
+                raise RuntimeError(f"shared strip {i} differs in view: {seen}")
+    finally:
+        if not _scroll_outputs(live, window, area, parent) or _strips(live, area) != rows:
+            raise RuntimeError("could not restore Mixer Outputs")
+    restored = live.strips()
+    live.note(shared_restored=restored, shared_origin_before=first_rect, shared_origin_after=live.ax.frame(rows[0]))
+    if restored != before or live.read_tracks() != expected:
+        raise RuntimeError("shared strip or header changed on return to Outputs")
+    return full
+
+
 def _return_bus(live, reply, label, parallel):
     strips = live.strips()
     receivers = [s for s in strips if s["name"] == label]
@@ -563,10 +627,11 @@ def make(live, folder, *, tracks=32):
             first = select_track(live, shared)
             before = live.strips()
             menu(*SHARE)
-            full = live.read_tracks()
-            if (len(full) != tracks or full.count(duplicate) != 2 or live.strips() != before
-                    or full[:first+1] + full[first+2:] != [r["name"] for r in arranged]):
-                raise RuntimeError("shared track changed the mixer or unexpected track count")
+            expected = [r["name"] for r in arranged]
+            expected.insert(first+1, shared)
+            if len(expected) != tracks or expected.count(duplicate) != 2 or expected[first] != shared:
+                raise RuntimeError("invalid shared track inventory")
+            full = _verify_share(live, before, expected, first)
             for name in hidden:
                 index = select_track(live, name)
                 expected = live.read_tracks()
