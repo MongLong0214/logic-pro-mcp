@@ -29,6 +29,7 @@ import Testing
         let folders = TrackFolderReceipts()
         let ax = FakeAXRuntimeBuilder()
         var ids: [ObjectIdentifier: Int] = [:]
+        var document: String? = "fixture"
         var complete = true
         var failMixerOnce = false
         var onRoutes: ((FakeLogic) -> Void)?
@@ -82,7 +83,7 @@ import Testing
                                      selected: selected.contains(ObjectIdentifier(n)), muted: n.name == unreadMute ? nil : n.muted)
                 let key = ObjectIdentifier(n)
                 if ids[key] == nil { ids[key] = ids.count + 2 }
-                row.binding = .init(window: ax.element(1), document: "fixture", header: ax.element(ids[key]!))
+                row.binding = .init(window: ax.element(1), document: document, header: ax.element(ids[key]!))
                 if n.kind == .folder { row.pan = nil }
                 row.controlsReadable = n.name != unreadControls
                 return row
@@ -361,6 +362,30 @@ import Testing
         #expect(logic.stackCounter == 1)
     }
 
+    @Test func missingProjectCannotAuthorizeSelectionOrDisclosure() {
+        let logic = FakeLogic(["A", "B", "C"])
+        logic.document = nil
+        let result = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        #expect(!result.isSuccess)
+        #expect(logic.selected.isEmpty && logic.log.isEmpty)
+        logic.document = "fixture"
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let toggles = logic.toggles
+        logic.document = nil
+        #expect(!TrackStackEngine.flatten(logic, index: 0).isSuccess)
+        #expect(logic.toggles == toggles)
+    }
+
+    @Test func unreadPeerDuringSelection() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        logic.afterSelection = { $0.unreadMute = "C" }
+        let result = TrackStackEngine.flatten(logic, index: 0)
+        #expect(result.isSuccess)
+        let unread = try #require(Self.json(result)["unverified_relationships"] as? [String])
+        #expect(unread.contains("C: mute unread after"))
+    }
+
     @Test func replacedBeforeSelection() {
         let logic = FakeLogic(["A", "B", "C"])
         logic.onRoutes = { live in
@@ -400,8 +425,12 @@ import Testing
         _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
         if unreadable { logic.unreadMute = "B" }
         let result = TrackStackEngine.flatten(logic, index: 0)
-        if unreadable { #expect(!result.isSuccess) } else { #expect(result.isSuccess) }
-        if unreadable { #expect(!logic.log.contains("flattened Sub 2")) }
+        #expect(result.isSuccess)
+        #expect(logic.log.contains("flattened Sub 2"))
+        if unreadable {
+            let unread = try #require(Self.json(result)["unverified_relationships"] as? [String])
+            #expect(unread.contains("B: mute unread before and after"))
+        }
     }
 
     @Test func changedAfterRouteSample() {

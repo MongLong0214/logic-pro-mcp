@@ -10,6 +10,7 @@ import re
 import shutil
 import signal
 import subprocess
+import traceback
 from pathlib import Path
 
 from probe_slot_kinds import area, owned, require, select_mode
@@ -53,7 +54,15 @@ def observe_legend(it, passed):
     passed.add("hidden-track-legend")
 
 
-def measure(it, passed):
+def failure(it, error):
+    frames = traceback.extract_tb(error.__traceback__)
+    frame = next((f for f in reversed(frames) if Path(f.filename).name == Path(__file__).name), frames[-1])
+    seen = it.window_evidence()
+    it.note(error=str(error), frames=traceback.format_list(frames), window=seen)
+    return f"{frame.filename}:{frame.lineno} {type(error).__name__} {error} window={json.dumps(seen, ensure_ascii=False, default=str)}"
+
+
+def measure(it, passed, errors, summing):
     def stack(**params):
         owned(it)
         require(it.get(it.pane("play"), "AXValue") == 0, "transport not stopped")
@@ -67,6 +76,7 @@ def measure(it, passed):
         require(names == expected, f"AX order {names}, expected {expected}")
 
     def disclose(index, name):
+        owned(it)
         strips = [e for e in it.ax.children(area(it)) if it.get(e, "AXRole") == "AXLayoutItem"]
         strip = strips[index]
         require(it.strip(strip)["name"] == name, "stack strip changed")
@@ -92,35 +102,83 @@ def measure(it, passed):
     original = it.read_tracks()
     require(len(original) == 4 and all(original) and len(set(original)) == 4,
             f"expected the four R11 tracks: {original}")
+    # AX objects are rebuilt across disclosure. Give each disposable source
+    # an independently readable fader value and follow it through both views.
     headers = it.headers()
-    baseline = region(headers[3])
-    strips = it.strips()
-    require([s["name"] for s in strips[:4]] == original, "Mixer mapping unavailable")
-    require(all(s["output"] for s in strips[:4]), "missing track output")
-    for inverse in (False, True):
-        before = it.read_tracks()
-        order = [0, 1, 2, 3] if inverse else [0, 1, 3, 2]
-        expected = [original[i] for i in order]
-        physical = [headers[i] for i in order]
-        stack(action="create", kind="folder", indices=[1, 3])
-        folded = it.read_tracks()
-        require(len(folded) == 3 and folded[1] and folded[1] not in before
-                and folded[::2] == [before[0], before[2]], f"folded rail {folded}")
-        folder = it.headers()[1]
-        disclose(1, folded[1])
-        read_order(expected[:1] + [folded[1]] + expected[1:])
-        require(it.headers() == physical[:1] + [folder] + physical[1:], "wrong physical folder members")
-        require(region(headers[3]) == baseline, "region changed while grouped")
-        passed.add("L3-exact-folder-members")
-        stack(action="flatten", stack_index=1)
-        read_order(expected)
-        require(it.headers() == physical, "physical header continuity lost")
-        require(region(headers[3]) == baseline, "moved region changed")
+    levels = [-6, -9, -12, -15]
+    for index, level in enumerate(levels):
+        owned(it)
+        require(it.get(it.pane("play"), "AXValue") == 0 and it.read_tracks() == original
+                and [s["name"] for s in it.strips()[:4]] == original, "marker target changed")
+        it.call("mixer.set_volume", dict(track=index, level_db=f"{level:.1f}"))
+        observed = it.strips()[index].get("volume")
+        it.note(marker=index, requested_db=level, observed=observed)
+        require(observed and float(observed.split()[0].replace(",", ".").replace("−", "-")) == level,
+                f"marker {index} expected {level} dB, observed {observed}")
+
+    def verify(stage, order):
+        owned(it)
+        current = it.headers()
         actual = it.strips()
-        it.note(strips=actual)
-        require(actual == [strips[i] for i in order] + strips[4:], "Mixer controls or routes changed")
-    passed.add("folder-round-trip")
-    passed.add("observed-routes-and-regions")
+        names = it.read_tracks()
+        matched = [[j for j, old in enumerate(headers) if old == h] for h in current]
+        it.note(stage=stage, headers=names, original_header_matches=matched, strips=actual, order=order)
+        require(len(current) == len(order) == len(names) and [s["name"] for s in actual[:len(order)]] == names,
+                f"{stage} rail/Mixer disagree: {names} {actual}")
+        for i, source in enumerate(order):
+            if source is None:
+                continue
+            value = actual[i].get("volume") or ""
+            require(names[i] == original[source] and value and
+                    float(value.split()[0].replace(",", ".").replace("−", "-")) == levels[source],
+                    f"{stage} row {i} expected source {source}, {levels[source]} dB, saw {actual[i]}")
+        return current, actual
+
+    _, strips = verify("baseline", list(range(4)))
+    if not summing:
+        point = "observed-routes-and-regions"
+
+        def preservation(owner, order=None):
+            if point in errors:
+                return
+            try:
+                if order is not None:
+                    require(it.strips() == [strips[i] for i in order] + strips[4:], "Mixer controls or routes changed")
+                require(region(owner) == baseline, "region owner, position or duration changed")
+            except (TimeoutError, KeyboardInterrupt):
+                raise
+            except Exception as error:
+                errors[point] = failure(it, error)
+
+        try:
+            require(all(s["output"] for s in strips[:4]), "missing track output")
+            baseline = region(it.headers()[3])
+        except TimeoutError:
+            raise
+        except Exception as error:
+            errors[point] = failure(it, error)
+        for inverse in (False, True):
+            before = it.read_tracks()
+            order = [0, 1, 2, 3] if inverse else [0, 1, 3, 2]
+            expected = [original[i] for i in order]
+            stack(action="create", kind="folder", indices=[1, 3])
+            folded = it.read_tracks()
+            require(len(folded) == 3 and folded[1] and folded[1] not in before
+                    and folded[::2] == [before[0], before[2]], f"folded rail {folded}")
+            verify("folded", [0, None, order[3]])
+            disclose(1, folded[1])
+            read_order(expected[:1] + [folded[1]] + expected[1:])
+            current, _ = verify("expanded", [0, None] + order[1:])
+            passed.add("L3-exact-folder-members")
+            preservation(current[order.index(3) + 1])
+            stack(action="flatten", stack_index=1)
+            read_order(expected)
+            current, _ = verify("flattened", order)
+            preservation(current[order.index(3)], order)
+        passed.add("folder-round-trip")
+        if point not in errors:
+            passed.add(point)
+        return
 
     stack(action="create", kind="summing", indices=[0, 1])
     names = it.read_tracks()
@@ -134,18 +192,17 @@ def measure(it, passed):
             and sum(s["input"] == bus for s in actual) == 1, f"unexpected bus routing {actual[:3]}")
     require(all(actual[i+1]["sends"] == strips[i]["sends"] for i in range(len(strips))),
             "sends changed during summing")
-    expanded = it.headers()
-    require(expanded[1:] == headers, "summing member identity lost")
+    verify("summing", [None, 0, 1, 2, 3])
     disclose(0, names[0])
     read_order(names[:1] + original[2:])
-    require(it.headers() == expanded[:1] + headers[2:], "wrong summing members disappeared")
+    verify("summing folded", [None, 2, 3])
     disclose(0, names[0])
     read_order(names)
-    require(it.headers() == expanded, "summing members did not return")
+    verify("summing reopened", [None, 0, 1, 2, 3])
     passed.add("L3-one-summing-return")
 
 
-def run(args, passed):
+def run(args, passed, errors):
     out = args.out.resolve()
     out.mkdir(parents=True)
     it = Live(args.binary, out, False)
@@ -158,24 +215,37 @@ def run(args, passed):
         require(count.stdout.strip() in ("", "0"), "another project is open")
         shutil.copytree(FIXTURE, it.copy)
         opened = True
-        subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(it.copy)], check=True, timeout=30)
-        it.bring(it.L.LOGIC_BUNDLE)
         it.pinned_document = str(it.copy)
-        it.ready()
-        owned(it)
-        it.note(locale=it.locale())
-        observe_legend(it, passed)
-        # Discard the hide experiment. Exercise stack creation with no Hide button.
-        owned(it)
-        it.close_own()
-        it.held = None
-        subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(it.copy)], check=True, timeout=30)
-        it.bring(it.L.LOGIC_BUNDLE)
-        it.ready()
-        owned(it)
-        it.start()
-        with it.mixer_for_read():
-            measure(it, passed)
+        for phase, points in [
+            ("legend", ["hidden-track-legend"]),
+            ("folder", ["L3-exact-folder-members", "folder-round-trip", "observed-routes-and-regions"]),
+            ("summing", ["L3-one-summing-return"]),
+        ]:
+            it.held = None
+            subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(it.copy)], check=True, timeout=30)
+            it.bring(it.L.LOGIC_BUNDLE)
+            it.ready()
+            owned(it)
+            it.note(phase=phase, locale=it.locale())
+            try:
+                if phase == "legend":
+                    observe_legend(it, passed)
+                else:
+                    if not it.server:
+                        it.start()
+                    with it.mixer_for_read():
+                        measure(it, passed, errors, phase == "summing")
+            except TimeoutError:
+                raise
+            except Exception as error:
+                detail = failure(it, error)
+                for point in points:
+                    if point not in passed:
+                        errors.setdefault(point, detail)
+            owned(it)
+            it.close_own()
+    except Exception as error:
+        raise RuntimeError(failure(it, error)) from error
     finally:
         signal.alarm(75)
         try:
@@ -187,13 +257,17 @@ def run(args, passed):
                     it.server.kill()
                     it.server.wait(5)
         finally:
-            it.record.close()
-            if opened and it.read_document_count():
-                owned(it)
-                it.close_own()
-            if it.copy.exists():
-                shutil.rmtree(it.copy)
-            passed.add("cleanup")
+            try:
+                if opened and it.read_document_count():
+                    owned(it)
+                    it.close_own()
+                if opened and it.copy.exists():
+                    shutil.rmtree(it.copy)
+                passed.add("cleanup")
+            except Exception as error:
+                errors["cleanup"] = failure(it, error)
+            finally:
+                it.record.close()
 
 
 def main():
@@ -203,7 +277,7 @@ def main():
     args = parser.parse_args()
     points = ("hidden-track-legend", "L3-exact-folder-members", "L2-anchor-move", "L4-owned-inverse", "folder-round-trip",
               "observed-routes-and-regions", "L3-one-summing-return", "cleanup")
-    passed = set()
+    passed, errors = set(), {}
 
     def stop(*_):
         raise TimeoutError("probe interrupted or timed out")
@@ -213,7 +287,7 @@ def main():
     signal.alarm(510)
     reason = "not measured"
     try:
-        run(args, passed)
+        run(args, passed, errors)
     except Exception as error:
         if len(passed) == len(points):
             passed.discard("cleanup")
@@ -223,7 +297,8 @@ def main():
     blocked = {"L2-anchor-move": "blocked, no qualified physical anchor mover",
                "L4-owned-inverse": "blocked, folder round trip is not caller-owned compensation"}
     for point in points:
-        reason_seen = blocked.get(point, reason)
+        reason_seen = blocked.get(point, errors.get(point, reason))
+        reason_seen = " ".join(reason_seen.splitlines())
         print(f"PASS {point}" if point in passed else f"FAIL {point} {reason_seen}")
     print(f"RESULT {len(passed)}/{len(points)}")
     return int(len(passed) != len(points))
