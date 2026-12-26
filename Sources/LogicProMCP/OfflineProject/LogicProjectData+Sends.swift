@@ -241,6 +241,10 @@ extension LogicProjectData {
               bytes[count.payload + 60] == old, mixers.allSatisfy({ recordClass($0) == Route.mixerClass }) else {
             throw Failure.outOfRange("the project does not prove one Logic 13 slot base")
         }
+        // The base changes on every strip, even when it owns only sends.
+        guard mixers.allSatisfy({ $0.payloadSize == 201 + 4 * Self.u16(bytes, $0.payload + KeyFlags.countAt) }) else {
+            throw Failure.outOfRange("the channel's flag count disagrees with its size")
+        }
         let delta = new - old
         var moved = Set<Int>()
         for r in records where r.tag == Send.tag && r.key != 0xFFFF && !isSendRecord(r) {
@@ -252,9 +256,6 @@ extension LogicProjectData {
             Self.put16(&bytes, r.start + TrackAdd.keyAt, r.key + delta)
         }
         for r in mixers {
-            if moved.contains(r.owner), r.payloadSize != 201 + 4 * Self.u16(bytes, r.payload + KeyFlags.countAt) {
-                throw Failure.outOfRange("the channel's flag count disagrees with its size")
-            }
             Self.put16(&bytes, r.payload + SendWrite.channelBaseAt, new)
         }
         bytes[count.payload + 60] = UInt8(new)

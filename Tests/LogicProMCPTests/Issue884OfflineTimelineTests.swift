@@ -201,6 +201,35 @@ struct Issue884OfflineTimelineTests {
         Self.refuses(edit, d, "ambiguous markers")
     }
 
+    @Test("Parameter automation proves a single component and verifies it again on save")
+    func automationComponent() throws {
+        var d = try Self.project()
+        try d.insertPlugin(channel: "Audio 1", at: 1, plugin: "Gain")
+        let fields: [String: Any] = ["field": "automation_set", "channel": "Audio 1", "slot": 1,
+            "parameter": "Gain", "points": [["bar": 1, "value": 0], ["bar": 2, "value": 1]]]
+        let edit = try #require(try TimelineEdit.parse(field: "automation_set", fields))
+        try edit.apply(to: &d)
+        let keys = Set(try edit.touchedKeys(in: d))
+        let expected = OfflineProjectEditor.resaveExpectation(after: OfflineProjectEditor.state(d),
+            requested: [:], touched: keys)
+        let key = "plugins:Audio 1#0"
+        let inventory = try #require(expected[key])
+        let records = OfflinePlugins.records(d.bytes)
+        let owner = try d.channel("Audio 1").owner
+        let slots = OfflinePlugins.channelSlots(records, owner, base: try OfflinePlugins.propertyKeyBase(records),
+            first: OfflinePlugins.slotIndexBase(records))
+        let slot = try #require(slots.first)
+        let identity = try #require(OfflinePlugins.pluginIdentity(slot.payload))
+        #expect(inventory.contains("[\(identity)]"))
+        var bytes = d.bytes + slot.raw
+        LogicProjectData.put32(&bytes, 16, bytes.count - 24)
+        let duplicate = try LogicProjectData(bytes: bytes)
+        #expect(throws: LogicProjectData.Failure.self) {
+            _ = try duplicate.laneTarget(channel: "Audio 1", parameter: "Gain", slot: 1)
+        }
+        #expect(OfflineProjectEditor.observe([key], in: duplicate)[key] != inventory)
+    }
+
     @Test("Gain automation matches Logic 13 Controls and trims each saved point in dB")
     func issue1723GainScale() throws {
         var d = try Self.project()

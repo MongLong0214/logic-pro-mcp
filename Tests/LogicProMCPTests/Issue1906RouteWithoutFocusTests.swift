@@ -300,6 +300,22 @@ func issue1906SingleHeaderNeedsNoSecondView(operation: String) async {
     #expect(result.isSuccess)
 }
 
+@Test(arguments: ["older", "playing", "subdivision"])
+func issue1906InapplicableSliderUsesDialog(_ scenario: String) async throws {
+    let p = Issue1516ViewTests.Position(1, 1, playing: scenario == "playing")
+    let fake = p.b.makeLogicRuntime(appElement: p.app)
+    let runtime = AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: fake.ax,
+        focusedApplicationPID: { 6000 }, observeHost: { _ in
+            .init(logicVersion: scenario == "older" ? "12.3" : "13.0", logicBuild: "7801")
+        })
+    let result = await AccessibilityChannel.gotoPositionViaBarSlider(
+        params: ["position": scenario == "subdivision" ? "3.1.2.1" : "3.1.1.1"],
+        runtime: runtime, isFrontmost: { true }, activateLogic: { false }, sleepMicros: { _ in },
+        executeDialogScript: { _ in .success(#"{"result":"OK"}"#) })
+    #expect(decode(result.message)["via"] as? String == "dialog")
+    #expect(p.writes == 0)
+}
+
 @Test func issue1906ForegroundSeekWithUnreadPID() async throws {
     typealias Fixture = Issue942PostLeafSettlementTests
     let server = Issue942ScriptedWindowServer([Fixture.Screen.logicFront.windows])

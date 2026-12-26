@@ -988,9 +988,11 @@ extension AccessibilityChannel {
             }
             return .error(HonestContract.encodeStateC(error: .readbackUnavailable, hint: why, extras: extras))
         }
-        guard target.count == 4, clear(), let first = reading(), target.dropFirst(first.values.count).allSatisfy({ $0 == 1 }) else {
-            return refusal("A background seek needs a stopped project and a display showing every requested non-default component.")
+        guard target.count == 4, allowed() else { return refusal("Background seek is no longer safe.") }
+        guard let first = reading(), target.dropFirst(first.values.count).allSatisfy({ $0 == 1 }) else {
+            return .notSent(refusal("A background seek needs a stopped project and a display showing every requested non-default component.").message)
         }
+        guard clear() else { return refusal("Background seek is no longer safe.") }
         let wanted = Array(target.prefix(first.values.count))
         var held = first.values
         extras["observed_before"] = held.map(String.init).joined(separator: ".")
@@ -1101,19 +1103,26 @@ extension AccessibilityChannel {
         }
         let unreadFocus = runtime.focusedPIDReader != nil && focusedPID == nil
         if let pid = logicPID, let front = focusedPID, front != pid {
-            guard runtime.observeHost(pid)?.logicVersion?.hasPrefix("13.") == true else {
+            guard let version = runtime.observeHost(pid)?.logicVersion, !version.isEmpty else {
                 return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
-                    hint: "Background position writes require a known Logic 13 process.", extras: ["write_attempted": false]))
+                    hint: "Background position writes require a known Logic process.", extras: ["write_attempted": false]))
             }
-            guard let lock = GoToPositionDialogExecutionLock.acquire(path: dialogExecutionLockPath) else {
-                return .error(HonestContract.encodeStateC(error: .mutatingOperationInProgress,
-                    hint: "Another seek owns the playhead.", extras: ["write_attempted": false]))
+            if version.hasPrefix("13.") {
+                guard let lock = GoToPositionDialogExecutionLock.acquire(path: dialogExecutionLockPath) else {
+                    return .error(HonestContract.encodeStateC(error: .mutatingOperationInProgress,
+                        hint: "Another seek owns the playhead.", extras: ["write_attempted": false]))
+                }
+                defer { lock.release() }
+                let attempt = await backgroundSeek(requestedPosition, runtime: runtime, clear: {
+                    runtime.logicProPID() == pid && runtime.focusedApplicationPID() == front
+                        && observeTempoModal(runtime: runtime).refusalLabel == nil
+                })
+                guard case .notSent = attempt else { return attempt }
             }
-            defer { lock.release() }
-            return await backgroundSeek(requestedPosition, runtime: runtime, clear: {
-                runtime.logicProPID() == pid && runtime.focusedApplicationPID() == front
-                    && observeTempoModal(runtime: runtime).refusalLabel == nil
-            })
+            guard runtime.logicProPID() == pid, runtime.focusedApplicationPID() == front else {
+                return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+                    hint: "Focus changed before dialog preparation.", extras: ["write_attempted": false]))
+            }
         }
         var baseExtras: [String: Any] = ["requested": requestedPosition]
 

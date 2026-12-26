@@ -187,8 +187,8 @@ extension LogicProjectData {
             throw Failure.outOfRange("object \(like)'s sequence triple (slot \(found.slot)) is missing")
         }
         if reuse { return try planReuse(seqs, tableAt: tableAt, table: table, objectID: objectID, index: found.index + 1) }
-        guard found.index < 255 else {
-            throw Failure.outOfRange("object \(like)'s index-table place is 255; the next place does not fit the entry's byte")
+        guard !Self.tableEntries(table).contains(where: { $0.index == 255 }) else {
+            throw Failure.outOfRange("an occupied index-table place is 255; the next place does not fit the entry's byte")
         }
         let index = found.index + 1
         let used = Set(Self.tableEntries(table).map(\.slot)).union(seqs.map(\.slot))
@@ -224,7 +224,7 @@ extension LogicProjectData {
         Self.put16(&qsve, TrackAdd.slotAt, slot)
 
         var bumped: [Int] = []
-        for e in Self.tableEntries(table) where index <= e.index && e.index < 255 {
+        for e in Self.tableEntries(table) where index <= e.index {
             table[e.at + TrackAdd.entryIndexAt] += 1
             bumped.append(e.slot)
         }
@@ -274,7 +274,8 @@ extension LogicProjectData {
             else if old < e.index && e.index <= index { new = e.index - 1 }
             else if index <= e.index && e.index < old { new = e.index + 1 }
             else { continue }
-            table[e.at + TrackAdd.entryIndexAt] = UInt8(truncatingIfNeeded: new)
+            guard let place = UInt8(exactly: new) else { throw Failure.outOfRange("mixer place exceeds 255") }
+            table[e.at + TrackAdd.entryIndexAt] = place
             if let t = seqs.first(where: { $0.slot == e.slot }) {
                 renumbered[t.start] = -new
             }
@@ -828,18 +829,31 @@ extension LogicProjectData {
     /// its own triple's `+242` with it (`sync_indices`).
     mutating func syncIndexPlaces() throws {
         let run = try arrangeRun()
-        guard let flat = try? flatRun(run), flat.count > run.count else { return }
         var places: [Int: Int] = [:]
-        for (k, i) in flat.enumerated() where places[rowObject(records[i])] == nil { places[rowObject(records[i])] = k + 1 }
-        let tableAt = try indexTable(), seqs = sequenceTriples(), base = records[tableAt].payload
+        if let flat = try? flatRun(run), flat.count > run.count {
+            for (k, i) in flat.enumerated() where places[rowObject(records[i])] == nil {
+                places[rowObject(records[i])] = k + 1
+            }
+        }
+        let tableAt = try indexTable(), base = records[tableAt].payload
+        let triples = Dictionary(grouping: sequenceTriples(), by: \.slot)
+        var ids = Set<Int>(), indices = Set<Int>(), slots = Set<Int>()
         for e in Self.tableEntries(Array(bytes[base..<records[tableAt].end])) {
-            guard let place = places[e.id], place != e.index, place <= 255 else { continue }
-            bytes[base + e.at + TrackAdd.entryIndexAt] = UInt8(place)
-            if let t = seqs.first(where: { $0.slot == e.slot }) {
-                let q = records[t.start], shift = try sequenceShift(q)
-                if Self.u16(bytes, q.payload + TrackAdd.seqObjectAt + shift) == e.id {
-                    Self.put16(&bytes, q.payload + TrackAdd.seqIndexAt + shift, -place)
-                }
+            let place = places[e.id] ?? e.index
+            guard (1...255).contains(place), ids.insert(e.id).inserted, indices.insert(place).inserted,
+                  slots.insert(e.slot).inserted, let matches = triples[e.slot], matches.count == 1,
+                  let triple = matches.first else {
+                throw Failure.outOfRange("mixer places must map uniquely to sequence slots within 1...255")
+            }
+            let q = records[triple.start], shift = try sequenceShift(q)
+            let indexAt = q.payload + TrackAdd.seqIndexAt + shift
+            guard Self.u16(bytes, q.payload + TrackAdd.seqObjectAt + shift) == e.id,
+                  Self.s16(bytes, indexAt) == -e.index else {
+                throw Failure.outOfRange("index-table object or place disagrees with its sequence")
+            }
+            if place != e.index {
+                bytes[base + e.at + TrackAdd.entryIndexAt] = UInt8(place)
+                Self.put16(&bytes, indexAt, -place)
             }
         }
     }
