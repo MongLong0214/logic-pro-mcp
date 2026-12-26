@@ -1084,6 +1084,7 @@ extension AXLogicProElements {
             controls.append(contentsOf: inner)
         }
         var hasMenu = false
+        var hasWidthGroup = false
         var modeGroups: [[AXUIElement]] = []
         var filterGroups: [[AXUIElement]] = []
         for control in controls {
@@ -1093,7 +1094,25 @@ extension AXLogicProElements {
             guard let members = children(control) else { return "mixer_view_unread" }
             let roles = members.map(role)
             if controlRole == kAXRadioGroupRole as String {
-                guard members.count == 3, roles.allSatisfy({ $0 == kAXRadioButtonRole as String }) else { return "mixer_view_unread" }
+                guard roles.allSatisfy({ $0 == kAXRadioButtonRole as String }) else { return "mixer_view_unread" }
+                // LB-162/LB-189: the toolbar can end in a second radio group
+                // for strip width. Never accept two remaining mode radios as width.
+                if members.count == 2 && !hasWidthGroup {
+                    let values = members.map(flag)
+                    guard values == [true, false] || values == [false, true] else { return "mixer_view_unread" }
+                    for member in members {
+                        let description: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                            member, kAXDescriptionAttribute as String, runtime: ax)
+                        switch description {
+                        case .success(let text) where (text ?? "").isEmpty: break
+                        case .failure(let error) where error.isDefinitiveAbsence: break
+                        default: return "mixer_view_unread"
+                        }
+                    }
+                    hasWidthGroup = true
+                    continue
+                }
+                guard members.count == 3 else { return "mixer_view_unread" }
                 modeGroups.append(members)
             }
             if controlRole == kAXGroupRole as String,
@@ -1107,7 +1126,7 @@ extension AXLogicProElements {
         // the Browser. Check every visible group and require unique names if either folds.
         let folded = modeGroups.isEmpty || filterGroups.isEmpty
         if modeGroups.isEmpty {
-            guard hasMenu else { return "mixer_view_unread" }
+            guard hasMenu, !hasWidthGroup else { return "mixer_view_unread" }
         } else {
             guard modeGroups.count == 1, let modes = modeGroups.first else { return "mixer_view_unread" }
             let modeLabels = [AXLocalePolicy.mixerPresentationSingle, AXLocalePolicy.mixerPresentationTracks,

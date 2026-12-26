@@ -11,8 +11,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from recipe_runner import Live, label_matches
-from session_fixture import make, report_window, select_track, unexpected
-from probe_slot_kinds import modes, owned, select_mode
+from session_fixture import make, prepare_mixer, report_window, select_track, unexpected
+from probe_slot_kinds import modes, owned
 
 
 def observe(it):
@@ -378,15 +378,8 @@ def run(points, body, variants=()):
             it.pinned_document = str(it.copy)
             it.ready()
             owned(it)
-            # Whole-project capture reads the filter checkboxes without opening
-            # a menu. Make room on the disposable copy, as in Live.learn().
-            lists = it.pane("listEditors")
-            if lists is not None and it.get(lists, "AXValue") == 1:
-                it.ax.perform(lists, "AXPress")
-                time.sleep(1)
-                owned(it)
             with it.mixer_for_read(), report_window(it):
-                select_mode(it, "mixerPresentationAll")
+                prepare_mixer(it)
                 if scenario != "sort":
                     names = it.read_tracks()
                     if names != info["visible"]:
