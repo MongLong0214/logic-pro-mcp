@@ -61,6 +61,14 @@ import Testing
         let delta = try #require(f0["deltaSemitones"] as? Double)
         #expect(abs(delta - 2) < 0.01)
         #expect(body["dominantPeakComparison"] != nil)
+        let high = try write(2000)
+        let unsupported = AudioDispatcher.handle(command: "compare_spectra", params: [
+            "before_path": .string(before), "after_path": .string(high), "comparison_mode": .string("dominant_peak")
+        ])
+        let report = try #require(sharedJSONObject(sharedToolText(unsupported)))
+        #expect(report["dominantPeakComparison"] != nil)
+        #expect(report["isolatedTone"] == nil)
+        #expect(report["isolatedToneUnread"] as? String != nil)
     }
 }
 
@@ -271,5 +279,40 @@ extension FlexPitchAnalysisTests {
         #expect(logic.log == ["open", "close"])
         #expect(try OfflineProjectEditor.load(target).bytes == original.bytes)
         #expect(try OfflineProjectEditor.load(source).bytes == original.bytes)
+    }
+}
+
+extension FlexPitchAnalysisTests {
+    @Test func savedTargetNeedsNoEditorAndCannotFollowReplacement() async throws {
+        typealias Base = Issue1906OfflineEditorTests
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let original = try Fixture.flexed()
+        let source = try Base.makeProject(in: dir, bytes: original.bytes)
+        let target = dir.appendingPathComponent("Saved.logicx")
+        let params: [String: Any] = [
+            "confirmed": true, "source": source.path, "destination": target.path,
+            "edits": [["field":"flex_notes", "region":"#1", "note":2, "change":["pitch_by":2]]]
+        ]
+        let reading = OfflineProjectEditor.read(path: source.path)
+        #expect(reading.success)
+        let request = try OfflineProjectEditor.parse(params)
+        let logic = Base.FakeLogic()
+        let result = await OfflineProjectEditor.run(request, session: logic.session())
+        #expect(result.success)
+        let saved = try #require(result.json["saved_values_verified"] as? Bool)
+        #expect(saved)
+        #expect(result.json["flex_render_unread"] != nil)
+        let replacement = try OfflineProjectEditor.load(target)
+        try Data(replacement.bytes).write(to: OfflineProjectEditor.projectDataURL(source), options: .atomic)
+        #expect(throws: LogicProjectData.Failure.self) {
+            _ = try OfflineProjectEditor.parse(params)
+        }
+        let other = dir.appendingPathComponent("Stale.logicx")
+        let pending = OfflineProjectEditor.Request(source: source.path, destination: other.path, owned: false,
+                        operations: request.operations, flexSource: request.flexSource)
+        let stopped = await OfflineProjectEditor.run(pending, session: logic.session())
+        #expect(!stopped.success)
+        #expect(!FileManager.default.fileExists(atPath: other.path))
     }
 }

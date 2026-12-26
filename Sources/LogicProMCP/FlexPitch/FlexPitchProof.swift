@@ -10,6 +10,7 @@ struct FlexPitchProof: Equatable, Sendable {
     let start: Int
     let count: Int
     let media: String
+    var renderUnread: String?
 
     static func matches(_ before: Double, _ after: Double, pitch: Double, delta: Double) -> Bool {
         let a = 69 + 12 * log2(before / 440), b = 69 + 12 * log2(after / 440)
@@ -32,9 +33,15 @@ struct FlexPitchProof: Equatable, Sendable {
         guard candidates.count == 1, let n = candidates.first, number == nil || number == n.number else { throw failure }
         let audio = try data.flexAudioFile(entryHead: r.entryHead, project: source.path)
         let file = try AVAudioFile(forReading: audio.url)
-        guard file.processingFormat.sampleRate == 44100 || file.processingFormat.sampleRate == 48000,
-              file.length <= 480000 * 6, !r.muted, !r.looped else { throw failure }
         let media = try mediaDigest(audio.url)
+        func savedOnly(_ reason: String) -> Self {
+            Self(region: region, number: n.number, reference: reference, pitch: n.pitch,
+                 delta: delta, start: 0, count: 0, media: media, renderUnread: reason)
+        }
+        guard file.processingFormat.sampleRate == 44100 || file.processingFormat.sampleRate == 48000,
+              file.length <= 480000 * 6, !r.muted, !r.looped else {
+            return savedOnly("Render needs short 44.1 or 48 kHz audio in an unmuted, unlooped region")
+        }
         // A constant tempo binds the measured note interval to the project bounce.
         let rate = file.processingFormat.sampleRate
         let tempo = data.tempo()
@@ -42,13 +49,17 @@ struct FlexPitchProof: Equatable, Sendable {
         var start = 0
         let count = Int(Double(n.frames) * 48000 / rate)
         if let delta {
-            guard tempo?.eventCount == 1, ticksPerSecond >= 1 else { throw failure }
+            guard tempo?.eventCount == 1, ticksPerSecond >= 1, ticksPerSecond.isFinite else {
+                return savedOnly("Cannot establish one constant tempo for the render interval")
+            }
             start = Int((Double(n.tick - 38400) * 48000 / ticksPerSecond).rounded())
             let next = n.at + LogicProjectData.FlexLayout.block
             let ticks = LogicProjectData.u32(data.bytes, next + 12) - (n.tick - r.start)
             let frames = LogicProjectData.u32(data.bytes, next) - n.frame
-            guard abs(delta) > 0.2, start >= 0, count >= 16320, count <= 480000,
-                  abs(Double(ticks) / ticksPerSecond - Double(frames) / rate) < 0.002,
+            guard abs(delta) > 0.2, start >= 0, count >= 16320, count <= 480000 else {
+                return savedOnly("Render needs a 0.34–10 second note and a shift over 0.2 semitones")
+            }
+            guard abs(Double(ticks) / ticksPerSecond - Double(frames) / rate) < 0.002,
                   abs(Double(n.tick - r.start) / ticksPerSecond - Double(n.frame) / rate) < 0.002 else { throw failure }
         }
         return Self(region: region, number: n.number, reference: reference, pitch: n.pitch, delta: delta,
@@ -83,7 +94,7 @@ struct FlexPitchProof: Equatable, Sendable {
         }
     }
 
-    func measure(_ target: URL, expected: LogicProjectData, session: OfflineProjectEditor.Session) async throws -> Double {
+    func measure(_ target: URL, expected: LogicProjectData, session: OfflineProjectEditor.Session) async throws -> Double? {
         let failure = LogicProjectData.Failure.outOfRange("could not verify the isolated Flex render or close its project")
         try checkCopy(target, expected: expected)
         guard let bounce = session.flexBounce, await session.openDocuments() == [] else { throw failure }
@@ -96,14 +107,14 @@ struct FlexPitchProof: Equatable, Sendable {
         while !Task.isCancelled, ContinuousClock.now < end, !(await OfflineProjectEditor.isFront(target, session)) {
             await session.sleep(0.25)
         }
-        var hz: Double?
+        var render: FlexPitchTone.Render?
         if !Task.isCancelled, await OfflineProjectEditor.isFront(target, session) {
-            hz = await bounce(target.path, start, count)
+            render = await bounce(target.path, start, count)
         }
         let closed = await OfflineProjectEditor.abandon(target, session)
-        guard !closed.open, let hz else { throw failure }
+        guard !closed.open, let render else { throw failure }
         try checkCopy(target, expected: expected)
         try Task.checkCancellation()
-        return hz
+        return render.hz
     }
 }
