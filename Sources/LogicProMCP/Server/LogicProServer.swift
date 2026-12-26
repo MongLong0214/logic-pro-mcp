@@ -448,6 +448,16 @@ final class LogicMutationGate: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// Race a successor's stale reclaim under the same lock as acquire().
+    /// A retired worker must never pin the successor's claim.
+    func protectForMenuChoice(_ claim: Claim) -> Bool {
+        lock.withLock {
+            guard epoch == claim.epoch, activeOperation != nil, timedOutAt == nil else { return false }
+            activeReclaimPolicy = .releaseOnly
+            return true
+        }
+    }
+
     func release(_ claim: Claim) {
         lock.lock()
         if epoch == claim.epoch {
@@ -1414,9 +1424,19 @@ actor LogicProServer {
                 extras: ["write_attempted": false, "navigation_performed": false])
         }
         if (mutatingCommand || ownedObservationRead), let mutationGate {
+<<<<<<< HEAD
             // Menu preparation remains reclaimable until the choice is admitted.
             switch mutationGate.acquire(operation: operation,
                                         reclaimPolicy: singleStep || automation ? .releaseOnly : .automatic) {
+=======
+            // A single-step mutation that has started a physical effect drains under its own
+            // claim: no TTL or grace reclaim may hand Logic to a successor meanwhile.
+            // Send routing still has to prove custody through its last protected-value
+            // walk. Pin its claim only when the destination choice is admitted.
+            let protectAtEntry = admissionOnly && operationID != .mixerSetSendOutputVerified
+            switch mutationGate.acquire(operation: operation,
+                                        reclaimPolicy: protectAtEntry ? .releaseOnly : .automatic) {
+>>>>>>> 18d0d3784c9eae690289ffa74b7dc856377792a6
             case .contended(let contention):
                 return mutationInProgressResult(
                     tool: tool,
@@ -1486,7 +1506,13 @@ actor LogicProServer {
                     automationStop: automationStop,
                     claimDeadlineEffect: deadlineEffectClaim,
                     allowRouteAfterDeadlineEffect: deadlineRoutePermission,
-                    menuChoiceRefusal: { race.choiceRefusal(before: $0 ?? operationDeadline, committing: $1) },
+                    menuChoiceRefusal: { deadline, committing in
+                        race.choiceRefusal(before: deadline ?? operationDeadline, committing: committing) {
+                            guard operationID == .mixerSetSendOutputVerified,
+                                  let heldMutationGate, let heldClaim else { return true }
+                            return heldMutationGate.protectForMenuChoice(heldClaim)
+                        }
+                    },
                     menuRoute: menuRoute,
                     reserveMenuCleanup: { race.reserveMenuCleanup(input: operationID == .mixerSetInputBusVerified) },
                     menuReadbackDeadline: menuReadbackDeadline,
@@ -1520,6 +1546,11 @@ actor LogicProServer {
                     if case .text(let text, _, _)? = result.content.first,
                        let answer = InputCutOff.answer(text, for: input.seen) {
                         result = toolTextResult(answer.text, isError: answer.isError)
+                    }
+                    if let reason = traceContext.dialogPreflightUnread {
+                        var metadata = result._meta ?? .init()
+                        metadata.fields["dialog_preflight_unread"] = .string(reason)
+                        result._meta = metadata
                     }
                     callerCancellation.clear()
                     // Invalidate before the gate opens, so no reader or successor sees an
@@ -1806,7 +1837,8 @@ actor LogicProServer {
 
         // The caller, EOF, timer and final AX decision all serialize here.
         // Never cancel the worker: it owns dismissal, restoration and readback.
-        func choiceRefusal(before deadline: ContinuousClock.Instant, committing: Bool) -> HonestContract.FailureError? {
+        func choiceRefusal(before deadline: ContinuousClock.Instant, committing: Bool,
+                           protectClaim: () -> Bool) -> HonestContract.FailureError? {
             lock.withLock {
                 if effect.menuCancelled { return .cancelled }
                 // Nested traces may have copied the longer readback deadline.
@@ -1817,6 +1849,7 @@ actor LogicProServer {
                 }
                 guard menu && committing ? retainMenuGate() : ownsGate() else { return .staleSnapshot }
                 if menu && committing {
+                    guard protectClaim() else { return .staleSnapshot }
                     menuChoiceStarted = true
                     #if FAULT_TEST_SEAM
                     OperationTraceContext.traceMenuProbe("choice")

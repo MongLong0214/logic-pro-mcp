@@ -1,5 +1,6 @@
 @preconcurrency import ApplicationServices
 import Foundation
+import MCP
 import Testing
 @testable import LogicProMCP
 
@@ -45,6 +46,73 @@ struct Issue1084NonmodalDialogTests {
             #expect(builder.setCalls.isEmpty)
             #expect(builder.actionCalls.isEmpty)
         }
+    }
+
+    @Test func goToPositionFloatingWindowBlocksOnlyWithPositiveModalEvidence() {
+        let cases: [(NSNumber?, Bool)] = [(nil, false), (NSNumber(value: 1), false),
+                                         (NSNumber(value: false), false), (NSNumber(value: true), true)]
+        for (modal, expected) in cases {
+            let f = Fixture(modal: modal)
+            f.builder.setAttribute(f.dialog, kAXSubroleAttribute as String, kAXFloatingWindowSubrole as String)
+            // Keep numeric 1 distinct from CFBoolean true across the fake AX bridge.
+            let runtime = f.builder.makeLogicRuntime(appElement: f.app,
+                attributeValueResultHandler: { element, attribute in
+                    guard CFEqual(element, f.dialog), attribute == (kAXModalAttribute as String),
+                          let modal else { return nil }
+                    return .success(modal)
+                }, setAttributeHandler: nil, performActionHandler: nil)
+            let unrelated = DialogGate { AXLogicProElements.dialogPresent(runtime: runtime) }
+            #expect(!unrelated.blocked())
+            f.builder.setAttribute(f.dialog, kAXTitleAttribute as String, "Go To Position")
+            let gate = DialogGate { AXLogicProElements.dialogPresent(runtime: runtime) }
+            let blocked = gate.blocked()
+            if expected {
+                #expect(blocked)
+                #expect(gate.census?.reason == .blockingWindowFound)
+            } else {
+                #expect(!blocked)
+            }
+            f.noActions()
+        }
+    }
+
+    @Test func unreadFloatingModalReportsMissingBitWithoutSuppressingDispatch() async {
+        let f = Fixture(modal: nil)
+        f.builder.setAttribute(f.dialog, kAXSubroleAttribute as String, kAXFloatingWindowSubrole as String)
+        f.builder.setAttribute(f.dialog, kAXTitleAttribute as String, "Go To Position")
+        let result = await LogicProServer.runWithDeadline(tool: "logic_transport", command: "record") {
+            let gate = DialogGate { AXLogicProElements.dialogPresent(runtime: f.runtime) }
+            if gate.blocked() { return gate.refusal(operation: "transport.record") }
+            return toolTextResult("continued", isError: false)
+        }
+        #expect(sharedToolText(result) == "continued")
+        let note = result._meta?["dialog_preflight_unread"]?.stringValue ?? ""
+        #expect(note.contains("AXModal") && note.contains("Go To Position"))
+        f.noActions()
+    }
+
+    @Test(arguments: ["create_audio", "create_instrument", "create_drummer", "create_external_midi",
+                      "record", "rewind_continuous", "fast_forward_continuous", "rewind", "fast_forward", "toggle_autopunch"])
+    func goToPositionStopsDispatchBeforeWrite(command: String) async throws {
+        let f = Fixture(modal: NSNumber(value: true))
+        f.builder.setAttribute(f.dialog, kAXSubroleAttribute as String, kAXFloatingWindowSubrole as String)
+        f.builder.setAttribute(f.dialog, kAXTitleAttribute as String, "Go To Position")
+        let check: @Sendable () -> Bool = { AXLogicProElements.dialogPresent(runtime: f.runtime) }
+        let result: CallTool.Result
+        if command.hasPrefix("create_") {
+            result = await TrackDispatcher.handle(command: command, params: [:], router: ChannelRouter(),
+                                                  cache: StateCache(), dialogPresent: check)
+        } else {
+            result = await TransportDispatcher.handle(command: command, params: [:], router: ChannelRouter(),
+                                                      cache: StateCache(), dialogPresent: check)
+        }
+        let body = try #require(sharedJSONObject(sharedToolText(result)))
+        #expect(body["failure_stage"] as? String == "preflight_blocking_dialog")
+        let attempted = try #require(body["write_attempted"] as? Bool)
+        let observed = try #require(body["refusal_names_an_actual_dialog"] as? Bool)
+        #expect(!attempted)
+        #expect(observed)
+        f.noActions()
     }
 
     @Test(arguments: [true, false])
