@@ -1922,6 +1922,21 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/chord%20group%20%25%40#value"
     )
 
+    /// ChordsKit Localizable.strings (Logic 13): es/it/fr use fixed Do with the same accidental suffix.
+    static func chordNoteSymbol(_ title: String) -> String {
+        let suffix = title.hasSuffix("♯") || title.hasSuffix("♭") ? String(title.suffix(1)) : ""
+        switch title.dropLast(suffix.count) {
+        case "Do": return "C" + suffix
+        case "Re", "Ré": return "D" + suffix
+        case "Mi": return "E" + suffix
+        case "Fa": return "F" + suffix
+        case "Sol": return "G" + suffix
+        case "La": return "A" + suffix
+        case "Si": return "B" + suffix
+        default: return title
+        }
+    }
+
     static let chordEditorRootNote = LabelSet(
         canonical: "Root Note",
         variants: ["근음", "ルートノート", "Grundton", "Tónica", "Note fondamentale", "Nota fondamentale", "Fundamental", "根音符", "根音"],

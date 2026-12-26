@@ -16,8 +16,8 @@ import Foundation
 /// - In the popover the root and bass buttons (`<label>, <note>`) open a native AXMenu on AXPress, and
 ///   AXPress on a menu item picks it. The root menu is C, C♯, D♭, D, D♯, E♭, E, F, F♯, G♭, G, G♯, A♭, A,
 ///   A♯, B♭, B, No Chord; the bass menu is None followed by the same 17 notes. French and other locales
-///   spell notes differently (Apple's ChordsKit rows), so items are chosen by that measured position and
-///   the menu is recognised by its No Chord / None item.
+///   spell notes differently (Apple's ChordsKit rows). Check the localized note at the measured
+///   position as well as the menu's No Chord / None item.
 /// - The chord-type and extension toggles answer AXPress with success and do nothing; a mouse click at
 ///   the toggle's centre works. Their descriptions carry a trailing space. Escape closes the popover and
 ///   the edit persists.
@@ -1004,8 +1004,17 @@ extension AccessibilityChannel {
             }
             return matches.count == 1 ? matches[0] : nil
         }
-        /// Open one note menu and press its item at `index`; the menu is recognised by `witness` at `witnessIndex`.
-        func pickNote(_ label: AXLocalePolicy.LabelSet, witness: AXLocalePolicy.LabelSet, witnessIndex: Int, index: Int) async -> Bool {
+        func shownRoot() -> Int? {
+            let label = AXLocalePolicy.chordEditorRootNote
+            guard let button = menuButton(label),
+                  let description = AXHelpers.getDescription(button, runtime: runtime.ax) else { return nil }
+            let parts = chordListParts(description)
+            guard parts.count == 2, label.matches(parts[0]) else { return nil }
+            return chordNoteIndex(AXLocalePolicy.chordNoteSymbol(parts[1]))
+        }
+        /// The bass menu starts with None, whereas the root menu ends with No Chord.
+        func pickNote(_ label: AXLocalePolicy.LabelSet, witness: AXLocalePolicy.LabelSet, witnessIndex: Int, note: Int?) async -> Bool {
+            let index = note.map { witnessIndex == 0 ? $0 + 1 : $0 } ?? witnessIndex
             guard let button = menuButton(label),
                   let window = AXLogicProElements.mainWindow(runtime: runtime) else { return false }
             let watch = injected == nil ? PopupWatch(runtime) : nil
@@ -1026,13 +1035,16 @@ extension AccessibilityChannel {
                   live.count == items.count, zip(live, items).allSatisfy({ CFEqual($0.0, $0.1) }) else { return false }
             let item = items[index]
             guard AXHelpers.getRole(item, runtime: runtime.ax) == kAXMenuItemRole as String,
-                  let title = AXHelpers.getTitle(item, runtime: runtime.ax), !title.isEmpty,
+                  let title = AXHelpers.getTitle(item, runtime: runtime.ax),
+                  note.map({ chordNoteSpellings.firstIndex(of: AXLocalePolicy.chordNoteSymbol(title)) == $0 }) ?? witness.matches(title),
+                  case .success(.some(true)) = AXHelpers.getAttributeResult(item, kAXEnabledAttribute as String,
+                    runtime: runtime.ax) as Result<Bool?, AXHelpers.AXStatusError>,
                   drive.frontmost() else { return false }
             guard OperationTraceContext.admitMenuChoice() else {
                 _ = AXHelpers.performAction(menu, kAXCancelAction, runtime: runtime.ax)
                 return false
             }
-            // The chord read from the lane at the end decides whether the note was taken (#1991).
+            // AXPress can report failure even when the selection takes (#1991).
             Press.once(item, runtime: runtime.ax)
             await sleep(500_000_000)
             return true
@@ -1079,16 +1091,13 @@ extension AccessibilityChannel {
 
         // Of three or more chords in a group the editor's place says less, so it has to show this chord's root.
         if let existing = occupants.first, existing.place == nil {
-            let shown = menuButton(AXLocalePolicy.chordEditorRootNote)
-                .flatMap { AXHelpers.getDescription($0, runtime: runtime.ax).map(chordListParts)?.last }
-                .flatMap(chordNoteIndex)
-            guard let shown, existing.name?.hasPrefix(chordReadbackNote(shown) + " ") == true else {
+            guard let shown = shownRoot(), existing.name?.hasPrefix(chordReadbackNote(shown) + " ") == true else {
                 return await refuse(.staleSnapshot, "The editor that opened shows another chord of the group; nothing was changed in it.")
             }
         }
         var steps: [String] = [] { didSet { extras["steps_confirmed"] = steps } }
         guard await pickNote(AXLocalePolicy.chordEditorRootNote, witness: AXLocalePolicy.chordTrackNoChordMenuItem,
-                             witnessIndex: 17, index: request.root) else {
+                             witnessIndex: 17, note: request.root), shownRoot() == request.root else {
             return await refuse(.axWriteFailed, "Root selection was not verified.")
         }
         steps.append("root")
@@ -1109,7 +1118,7 @@ extension AccessibilityChannel {
             }
         }
         guard await pickNote(AXLocalePolicy.chordEditorBassNote, witness: AXLocalePolicy.chordEditorBassNone,
-                             witnessIndex: 0, index: request.bass.map { $0 + 1 } ?? 0) else {
+                             witnessIndex: 0, note: request.bass) else {
             return await refuse(.axWriteFailed, "Bass selection was not verified.")
         }
         steps.append("bass")
