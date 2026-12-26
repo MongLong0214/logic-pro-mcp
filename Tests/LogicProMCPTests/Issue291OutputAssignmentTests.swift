@@ -1251,6 +1251,16 @@ func outputAssignmentAllowsAChainThatDoesNotLoop() async throws {
     #expect(envelope["bus_receivers"] as? [Int] == [1])
 }
 
+@Test func blankSourceInputCannotExcludeSendReturn() async throws {
+    let fixture = R2Fixture(.init(sourceInput: "", auxInput: "Bus 2", auxSend: .occupied))
+    let body = try await runChannel(fixture, destination: .bus(2), byStripReference: true)
+    #expect(body["state"] as? String == "C")
+    #expect(body["error"] as? String == "routing_dependency_unknown")
+    #expect(body["dependency_strip"] as? Int == 0)
+    #expect(body["dependency_unread"] as? String == "input")
+    #expect(fixture.presses.isEmpty)
+}
+
 @Test(arguments: ["Bus 1 → Return", "Bus 3 → Other", "Stereo Output", "unread"])
 func outputFollowsReachableSend(_ display: String) async throws {
     let fixture = R2Fixture(.init(sourceInput: "Bus 1", thirdInput: "", auxInput: "Bus 2", auxSend: .occupied))
