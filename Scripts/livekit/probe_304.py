@@ -8,6 +8,7 @@ import shutil
 import signal
 import subprocess
 import time
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -71,6 +72,39 @@ def samples_preserved(samples, baseline, index, refusal):
     return all(preserves(rows, baseline, index) for rows in observed)
 
 
+def window_evidence(it):
+    attrs = ("AXTitle", "AXDocument", "AXRole", "AXSubrole", "AXMain", "AXFocused", "AXModal")
+    return [dict({key: it.get(w, key) for key in attrs}, sheets=len(it.get(w, "AXSheets") or []))
+            for w in it.get(it.app(), "AXWindows") or []]
+
+
+def generation(it, window):
+    params = {"uri": "logic://tempo/map"}
+    before = read(it, window)
+    it.note(method="resources/read", params=params, windows=window_evidence(it), rows=before)
+    response = it.send("resources/read", params)
+    # Live.send bypasses Live.call's recorder. Flush even malformed replies before decoding.
+    it.note(method="resources/read", response=response)
+    after = read(it, window)
+    it.note(method="resources/read", windows=window_evidence(it), rows=after)
+    print("AX Tempo List", json.dumps(after, ensure_ascii=False), flush=True)
+    require(before == after, f"Tempo List changed during map read {before} -> {after}")
+    if "error" in response:
+        raise RuntimeError(f"map RPC failed {response['error']}")
+    body = json.loads(response["result"]["contents"][0]["text"])
+    token = body.get("generation") if isinstance(body, dict) else None
+    if not isinstance(token, str) or not token:
+        raise RuntimeError(f"map missing generation, AX rows={after}, response={body}")
+    return token
+
+
+def diagnostic(exc):
+    frames = traceback.extract_tb(exc.__traceback__)
+    frame = next((f for f in reversed(frames) if f.filename == __file__), frames[-1])
+    traceback.print_exception(type(exc), exc, exc.__traceback__)
+    return f"{frame.filename}:{frame.lineno} {exc!r}"
+
+
 def run(it, passed):
     def check(name, ok, detail):
         require(ok, f"{name} {detail}")
@@ -94,10 +128,6 @@ def run(it, passed):
         second = read(it, window)
         require(first == second and not it.overlays(), f"unstable or blocked {first} {second}")
         return second
-
-    def generation():
-        result = it.send("resources/read", {"uri": "logic://tempo/map"})["result"]
-        return json.loads(result["contents"][0]["text"])["generation"]
 
     def trial(name, params, expected, refusal=False, derived=False):
         baseline = stable()
@@ -172,13 +202,13 @@ def run(it, passed):
         target = before[-1]
         bpm = int(target["tempo"])
         require(bpm == target["tempo"] and 100 <= bpm <= 969, target)
-        params = dict(path=str(it.copy), generation=generation(),
+        params = dict(path=str(it.copy), generation=generation(it, window),
                       confirmed=True, events=before, position=target["position"], bpm=bpm+20.1)
         if size == 1:
             trial("wrong-project", dict(params, path=str(it.out / "Other.logicx")), before, True)
             trial("precision", dict(params, bpm=bpm+.0001), before, True)
             old_params = params
-            params = dict(params, generation=generation())
+            params = dict(params, generation=generation(it, window))
             trial("stale-generation", old_params, before, True)
         else:
             stale = [dict(before[0], tempo=before[0]["tempo"]+1), target]
@@ -227,7 +257,14 @@ def main():
         it.start()
         run(it, passed)
     except Exception as exc:
-        errors.append(repr(exc))
+        errors.append(diagnostic(exc))
+        if it.server and not isinstance(exc, TimeoutError):
+            try:
+                windows = window_evidence(it)
+                print("AX windows", json.dumps(windows, ensure_ascii=False, default=str))
+                it.note(failure=errors[-1], windows=windows)
+            except Exception as observation:
+                errors.append(diagnostic(observation))
     finally:
         signal.alarm(90)
         try:
@@ -244,7 +281,7 @@ def main():
                 shutil.rmtree(it.copy)
             passed.add("cleanup")
         except Exception as exc:
-            errors.append(repr(exc))
+            errors.append(diagnostic(exc))
         signal.alarm(0)
     for name in points:
         print("PASS " + name if name in passed else f"FAIL {name} {' '.join(errors)[:400]}")
