@@ -48,6 +48,20 @@ class Probe302Tests(unittest.TestCase):
         it.call.assert_called_once_with("tracks.rename", {"index": 3, "name": "Lane302Owner"})
         it.save_rail.assert_called_once_with(force=True)
 
+    def test_record_refreshes_project_after_save_before_import(self):
+        from contextlib import nullcontext
+        it = Mock()
+        it.mixer_for_read.return_value = nullcontext()
+        it.read_tracks.return_value = ["A", "B", "C"]
+        events = []
+        it.call.side_effect = lambda op: events.append(op)
+        with patch.object(probe, "prepare_mixer"), \
+                patch.object(probe, "distinguish_owner", side_effect=lambda _: events.append("save")), \
+                patch.object(probe, "observed_call", side_effect=lambda _, op, params:
+                             (events.append(op) or {"verified": True}, False)):
+            probe.record_take(it)
+        self.assertEqual(events, ["save", "system.refresh_cache", "tracks.record_sequence"])
+
     def test_mixer_is_ready_before_rename_and_restored_on_refusal(self):
         from contextlib import contextmanager
         it = Mock()
