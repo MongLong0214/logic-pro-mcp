@@ -1760,6 +1760,16 @@ struct Issue291SideChainTests {
         #expect(f.sideChain == (fault == "same" ? "오디오 2 (Audio 2)  (오디오 2)" : "Bus 7  (버스 7)"))
     }
 
+    @Test func offeredSourceWithoutAnActualTrackCannotBeSelected() async throws {
+        let f = FakeMixer()
+        f.sideChainEntries[0].1.append("Absent (Audio 9)")
+        let result = try await run(f, ["source": "track:Absent"])
+        #expect(result["state"] as? String == "C")
+        let attempted = try #require(result["write_attempted"] as? Bool)
+        #expect(!attempted)
+        #expect(f.sideChain == "내부")
+    }
+
     @Test func unknownCheckedSourceIsReadableOnly() async throws {
         let f = FakeMixer()
         f.sideChain = "External CV"

@@ -144,6 +144,8 @@ struct Issue291InputAssignmentTests {
                     switch lateFault {
                     case "changed_mark": currentBus = 1; refreshInputMarks()
                     case "disabled_leaf": f.b.setAttribute(one, kAXEnabledAttribute as String, false)
+                    case "unread_enabled": f.b.removeAttribute(one, kAXEnabledAttribute as String)
+                    case "missing_mark": f.b.setAttribute(last, "AXMenuItemMarkChar", "")
                     case "detached_leaf": f.b.setChildren(f.b.element(291_987), [last])
                     case "source_changed": f.b.setAttribute(input, kAXDescriptionAttribute as String, "Bus 1")
                     case "wrong_project": f.b.setAttribute(f.window, kAXDocumentAttribute as String, "file:///wrong.logicx")
@@ -224,6 +226,15 @@ struct Issue291InputAssignmentTests {
         #expect(f.currentBus == before)
         #expect(f.open == nil)
     }
+    @Test func unreadInputFormatDoesNotBlockTheCheckedWrite() async throws {
+        let f = try Fixture()
+        f.f.b.removeAttribute(f.f.modes[0], kAXValueAttribute as String)
+        let body = try #require(sharedJSONObject(await f.write(1).message))
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(body["dependency_check"] as? String == "unverified")
+        #expect(f.leafPresses == [1])
+    }
+
     @Test func returnedInputInverseIsBoundAndSingleUse() async throws {
         let f = try Fixture()
         let body = try #require(sharedJSONObject(await f.write(1).message))
@@ -309,7 +320,7 @@ struct Issue291InputAssignmentTests {
         #expect(f.open == nil)
         #expect(body["popup_menu_state"] as? String == "closed" || body["popup_menu_state"] as? String == "dismissed")
     }
-    @Test(arguments: ["changed_mark", "disabled_leaf"])
+    @Test(arguments: ["changed_mark", "disabled_leaf", "unread_enabled", "missing_mark"])
     func finalInputChoiceStillRequiresExpectedMarkAndEnabledLeaf(_ fault: String) async throws {
         let f = try Fixture()
         f.lateFault = fault
