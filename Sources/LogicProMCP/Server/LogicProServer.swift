@@ -633,6 +633,17 @@ actor LogicProServer {
                 return AXValueExtractors.extractButtonState(button)
             },
             reconcileModal: AccessibilityChannel.automationModalReconciler(),
+            mixerReading: { [oscChannel] track, pan, since in
+                if let header = AXLogicProElements.findTrackHeader(at: track) {
+                    if pan, let value = AXValueExtractors.trackHeaderPanIfReadable(from: header, runtime: .production) {
+                        return value
+                    }
+                    if !pan, let value = AXValueExtractors.trackHeaderLevelDB(from: header, runtime: .production) {
+                        return AccessibilityChannel.level(value)
+                    }
+                }
+                return await oscChannel.selectedMixerReading(track: track, pan: pan, since: since)
+            },
             // #1906 WP1: the header name the MCU LCD cell of the strip is compared with.
             readTrackName: { track in AXLogicProElements.trackName(at: track) }
         )

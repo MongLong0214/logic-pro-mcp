@@ -397,7 +397,10 @@ extension AccessibilityChannel {
                    index >= 0, index < headers.count {
                     header = headers[index]
                     resolved = AXHelpers.deadlineSearch { control(in: headers[index]) }
-                    if resolved == nil, !AXHelpers.controlLookupStopped,
+                    let mayRaise = runtime.observeFrontmost == nil || runtime.logicProPID().map {
+                        runtime.focusedApplicationPID() == $0
+                    } == true
+                    if resolved == nil, mayRaise, !AXHelpers.controlLookupStopped,
                        AXHelpers.performAction(
                         arrangeWindow, kAXRaiseAction as String, runtime: runtime.ax
                        ) {

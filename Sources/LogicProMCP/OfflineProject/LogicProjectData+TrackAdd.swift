@@ -147,12 +147,21 @@ extension LogicProjectData {
         tableEntries(t).first { $0.id == id }.map { ($0.index, $0.slot, Array(t[$0.at..<($0.at + TrackAdd.entry)])) }
     }
 
+    // Automation sequence fields follow a UTF-8 title padded to an even
+    // length. The 309-byte reference has 12 title bytes, R11 has 16.
+    func sequenceShift(_ record: Record) -> Int {
+        guard record.payloadSize >= 297 else { return 0 }
+        let title = (Self.u16(bytes, record.payload + 16) + 1) & ~1
+        guard record.payloadSize == 297 + title else { return 0 }
+        return title - 12
+    }
+
     /// Whether `id`'s table entry leads to a track triple carrying `id` (`_sound_entry`).
     func soundEntry(_ t: [UInt8], _ seqs: [Triple], _ id: Int) -> Bool {
         guard let e = Self.entry(t, id), let tr = seqs.first(where: { $0.slot == e.slot }) else { return false }
         let q = records[tr.start]
         guard bytes[q.start + TrackAdd.groupKindAt] != TrackAdd.groupKind, q.payloadSize >= TrackAdd.seqObjectAt + 2 else { return false }
-        return Self.u16(bytes, q.payload + TrackAdd.seqObjectAt) == id
+        return Self.u16(bytes, q.payload + sequenceShift(q) + TrackAdd.seqObjectAt) == id
     }
 
     // MARK: - Sequence (sequence.plan_sequence, the fresh-object case)
@@ -180,14 +189,15 @@ extension LogicProjectData {
         var qesm = raw(ref.start)
         Self.put16(&qesm, TrackAdd.slotAt, slot)
         Self.put32(&qesm, Self.recordHeader + TrackAdd.seqIDAt, seqID)
-        if qesm.count >= Self.recordHeader + TrackAdd.seqIndexAt + 2 {
-            Self.put16(&qesm, Self.recordHeader + TrackAdd.seqObjectAt, objectID)
-            Self.put16(&qesm, Self.recordHeader + TrackAdd.seqIndexAt, -index)
+        let start = Self.recordHeader + sequenceShift(records[ref.start])
+        if qesm.count >= start + TrackAdd.seqIndexAt + 2 {
+            Self.put16(&qesm, start + TrackAdd.seqObjectAt, objectID)
+            Self.put16(&qesm, start + TrackAdd.seqIndexAt, -index)
         }
-        if qesm.count >= Self.recordHeader + TrackAdd.seqFreshAt + 4 {
-            Self.put32(&qesm, Self.recordHeader + TrackAdd.seqFreshAt, freshWord)
+        if qesm.count >= start + TrackAdd.seqFreshAt + 4 {
+            Self.put32(&qesm, start + TrackAdd.seqFreshAt, freshWord)
         }
-        if let kindByte, qesm.count > Self.recordHeader + TrackAdd.seqKindAt { qesm[Self.recordHeader + TrackAdd.seqKindAt] = kindByte }
+        if let kindByte, qesm.count > start + TrackAdd.seqKindAt { qesm[start + TrackAdd.seqKindAt] = kindByte }
         guard let markerSource = ref.marker ?? seqs.first(where: { $0.marker != nil })?.marker else {
             throw Failure.outOfRange("no sequence marker to clone")
         }
@@ -216,7 +226,7 @@ extension LogicProjectData {
         var decremented: [Int: Int] = [:]
         for s in bumped {
             if let t = seqs.first(where: { $0.slot == s }), records[t.start].payloadSize >= TrackAdd.seqIndexAt + 2 {
-                decremented[t.start] = Self.s16(bytes, records[t.start].payload + TrackAdd.seqIndexAt) - 1
+                decremented[t.start] = Self.s16(bytes, records[t.start].payload + sequenceShift(records[t.start]) + TrackAdd.seqIndexAt) - 1
             }
         }
         let size = records[ref.start].end - records[ref.start].start
@@ -280,7 +290,7 @@ extension LogicProjectData {
         let table = Array(bytes[records[try indexTable()].payload..<records[try indexTable()].end])
         guard let e = Self.entry(table, id), let t = sequenceTriples().first(where: { $0.slot == e.slot }),
               records[t.start].payloadSize > TrackAdd.seqKindAt else { return nil }
-        return bytes[records[t.start].payload + TrackAdd.seqKindAt]
+        return bytes[records[t.start].payload + sequenceShift(records[t.start]) + TrackAdd.seqKindAt]
     }
 
     static func s16(_ b: [UInt8], _ at: Int) -> Int { Int(Int16(bitPattern: UInt16(u16(b, at)))) }
@@ -589,7 +599,7 @@ extension LogicProjectData {
                 continue
             }
             var chunk = raw(i)
-            if let v = plan.decremented[i] { Self.put16(&chunk, hdr + TrackAdd.seqIndexAt, v) }
+            if let v = plan.decremented[i] { Self.put16(&chunk, hdr + sequenceShift(records[i]) + TrackAdd.seqIndexAt, v) }
             if i == plan.tableAt {
                 chunk = Array(chunk[..<hdr]) + plan.table
                 Self.put32(&chunk, 28, plan.table.count)
@@ -814,8 +824,9 @@ extension LogicProjectData {
             guard let place = places[e.id], place != e.index, place <= 255 else { continue }
             bytes[base + e.at + TrackAdd.entryIndexAt] = UInt8(place)
             if let t = seqs.first(where: { $0.slot == e.slot }), records[t.start].payloadSize >= TrackAdd.seqIndexAt + 2,
-               Self.u16(bytes, records[t.start].payload + TrackAdd.seqObjectAt) == e.id {
-                Self.put16(&bytes, records[t.start].payload + TrackAdd.seqIndexAt, -place)
+               Self.u16(bytes, records[t.start].payload + sequenceShift(records[t.start]) + TrackAdd.seqObjectAt) == e.id {
+                let at = records[t.start].payload + sequenceShift(records[t.start]) + TrackAdd.seqIndexAt
+                Self.put16(&bytes, at, -place)
             }
         }
     }
@@ -1019,7 +1030,7 @@ extension LogicProjectData {
             }
             if flatPos < 0 && i == flat[0] { out += flatRow }
             var chunk = raw(i)
-            if let v = plan.decremented[i] { Self.put16(&chunk, hdr + TrackAdd.seqIndexAt, v) }
+            if let v = plan.decremented[i] { Self.put16(&chunk, hdr + sequenceShift(records[i]) + TrackAdd.seqIndexAt, v) }
             if i == plan.tableAt {
                 chunk = Array(chunk[..<hdr]) + plan.table
                 Self.put32(&chunk, 28, plan.table.count)

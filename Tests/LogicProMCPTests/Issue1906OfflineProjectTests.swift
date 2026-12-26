@@ -189,6 +189,12 @@ struct Issue1906OfflineProjectTests {
         #expect(!out.success && out.json["error"] as? String == "readback_mismatch" && out.json["state"] as? String == "C")
     }
 
+    @Test("the verification open leaves the typing application in front")
+    func backgroundOpen() {
+        let args = OfflineProjectEditor.Session.verificationArguments("/tmp/A B.logicx", edition: "com.apple.logic10")
+        #expect(args == ["-g", "-b", "com.apple.logic10", "/tmp/A B.logicx"])
+    }
+
     @Test("new copies a template by absolute path or by name from the templates folder")
     func newFromTemplate() async throws {
         let (dir, scratch) = try Base.tempDir()

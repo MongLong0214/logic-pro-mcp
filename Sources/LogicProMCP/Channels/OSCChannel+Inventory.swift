@@ -90,15 +90,35 @@ extension OSCChannel {
     /// What Logic last sent this surface for transport, the current bank and the selected strip.
     /// nil when the surface is not connected: no stale cache is published as a reading.
     /// Returned as JSON text so it can leave the actor.
-    func echoSnapshot(now: Date = Date()) async -> String? {
+    func echoSnapshot(now: Date? = nil) async -> String? {
         guard (await healthCheck()).available, !feedbackPending else { return nil }
-        var values: [String: OSCEcho] = [:]
-        for address in Self.echoAddresses {
-            if let echo = await link.latest(address) { values[address] = echo }
-        }
-        let snapshot = Self.echoSnapshot(values, maxAgeMs: host.echoMaxAgeMs, now: now)
+        guard let values = await link.resourceValues(Self.echoAddresses), !feedbackPending else { return nil }
+        let snapshot = Self.echoSnapshot(values, maxAgeMs: host.echoMaxAgeMs, now: now ?? Date())
         guard let data = try? JSONSerialization.data(withJSONObject: snapshot, options: [.sortedKeys]) else { return nil }
         return String(data: data, encoding: .utf8)
+    }
+
+    // A hidden header can omit the sliders. Read page 3 without moving
+    // selection, and require the display echo to postdate the MCU packet.
+    func selectedMixerReading(track: Int, pan: Bool, since: Date) async -> Double? {
+        let field = pan ? "/3/trkpanval" : "/3/trkvolval"
+        let addresses = ["/3/trackname", "/3/track#", field]
+        guard (await healthCheck()).available, !feedbackPending,
+              let headers = await host.trackNames(), let name = headers[track], !name.isEmpty,
+              headers.values.filter({ $0 == name }).count == 1,
+              let page = await link.resourceValues(addresses), page.count == addresses.count,
+              page["/3/trackname"]?.arguments.first?.text == name,
+              let number = page["/3/track#"]?.arguments.first, Self.trackNumber(number) == track + 1,
+              let echo = page[field], echo.receivedAt > since, let text = echo.arguments.first?.text,
+              let value = AccessibilityChannel.level(text) else { return nil }
+        let now = Date()
+        for item in page.values {
+            let age = now.timeIntervalSince(item.receivedAt) * 1000
+            guard age >= 0, age <= Double(host.echoMaxAgeMs) else { return nil }
+        }
+        if !pan { return value }
+        guard (-64...63).contains(value), value.rounded() == value else { return nil }
+        return value / (value < 0 ? 64 : 63)
     }
 
     static let echoAddresses: [String] = {
@@ -120,11 +140,16 @@ extension OSCChannel {
             guard let echo = values[address], let argument = echo.arguments.first else { return NSNull() }
             let age = Int(now.timeIntervalSince(echo.receivedAt) * 1_000)
             let value: Any
-            if flag, let number = argument.number { value = number >= 0.5 }
-            else if let number = argument.number { value = number }
+            if address.hasPrefix("/3/track#") || address.hasPrefix("/1/track#") {
+                guard let number = trackNumber(argument) else { return NSNull() }
+                value = number
+            } else if flag {
+                guard let number = argument.number, number == 0 || number == 1 else { return NSNull() }
+                value = number == 1
+            } else if let number = argument.number { value = number }
             else if let text = argument.text { value = text }
             else { value = NSNull() }
-            return age > maxAgeMs ? ["value": NSNull(), "last_value": value, "age_ms": age, "stale": true]
+            return echo.receivedAt > now || age > maxAgeMs ? ["value": NSNull(), "last_value": value, "age_ms": age, "stale": true]
                 : ["value": value, "age_ms": age, "stale": false]
         }
         let transport: [String: Any] = [

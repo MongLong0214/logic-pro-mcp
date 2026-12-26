@@ -210,6 +210,7 @@ actor MCUChannel: Channel {
         /// track, and nothing is sent. `nil` (no reader, or an unread name) leaves the Select probe
         /// as the only identity proof.
         let readTrackName: (@Sendable (Int) async -> String?)?
+        let mixerReading: @Sendable (Int, Bool, Date) async -> Double?
         init(
             readAutomationMode: @escaping @Sendable (Int) async -> AutomationMode? = { _ in nil },
             readSelectedTrack: @escaping @Sendable () async -> Int? = { nil },
@@ -218,8 +219,10 @@ actor MCUChannel: Channel {
             readSoloed: @escaping @Sendable (Int) async -> Bool? = { _ in nil },
             readArmed: @escaping @Sendable (Int) async -> Bool? = { _ in nil },
             reconcileModal: (@Sendable (_ request: AccessibilityChannel.ModalWatchRequest) async -> AccessibilityChannel.ModalReconcileOutcome)? = nil,
+            mixerReading: @escaping @Sendable (Int, Bool, Date) async -> Double? = { _, _, _ in nil },
             readTrackName: (@Sendable (Int) async -> String?)? = nil
         ) {
+            self.mixerReading = mixerReading
             self.readTrackName = readTrackName
             self.readAutomationMode = readAutomationMode
             self.readSelectedTrack = readSelectedTrack
@@ -247,6 +250,11 @@ actor MCUChannel: Channel {
     private let mmcSend: (@Sendable ([UInt8]) async -> Bool)?
     /// What Logic draws on the surface, kept by this channel and cleared on every start / stop:
     /// a reading from before a reconnect is never taken for the state now (#1906 WP1).
+    private var motors: [Int: (raw: Int, at: ContinuousClock.Instant)] = [:]
+    private var rings: [Int: MCUProtocol.VPotLEDState] = [:]
+    private var selectedStrips = Set<Int>()
+    private var panAssigned = false
+    private var flipped: Bool?
     private(set) var timeDisplay = MCUTimeDisplay()
     private(set) var transportLEDs = MCUTransportLEDs()
     /// When a seek last found Logic not following MMC locate. Seeks are skipped for
@@ -390,6 +398,8 @@ actor MCUChannel: Channel {
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         switch operation {
+        case "mixer.set_volume", "mixer.set_pan":
+            return await withBankExclusion { await self.moveMixer(operation, params) }
         case "mixer.bank":
             return await executeBank(params)
         case "mixer.set_send":
@@ -927,6 +937,92 @@ actor MCUChannel: Channel {
             cells: Self.bankWindowStrips(snapshot.row),
             strip: strip
         )
+    }
+
+    // Stay on the selected strip. The LCD and selection LED must independently
+    // identify the AX selection. Pitch bend is a motor position, never a dB scale.
+    private func moveMixer(_ op: String, _ params: [String: String]) async -> ChannelResult {
+        let pan = op == "mixer.set_pan"
+        func declined() -> ChannelResult {
+            .notSent(HonestContract.encodeStateC(error: .surfaceNotApplicable,
+                hint: "No matching selected MCU strip with current motor feedback.",
+                extras: ["operation": op, "write_attempted": false]))
+        }
+        guard AXMixerStripBinding.current == nil, let reader = axReadback,
+              let track = params["index"].flatMap(Int.init), (0...255).contains(track),
+              !bankPositionUntrusted, !windowOffsetUnaligned, track / 8 == currentBank else { return declined() }
+        let strip = track % 8
+        let target: Double
+        if pan {
+            guard let value = params["pan"].flatMap(Double.init), (-1...1).contains(value) else { return declined() }
+            let steps = value < 0 ? 64.0 : 63.0
+            target = (value * steps).rounded() / steps
+        } else {
+            guard let level = params["level_db"].flatMap(AccessibilityChannel.level),
+                  AccessibilityChannel.levelBetweenSteps(level, on: .fader, extras: [:]) == nil else { return declined() }
+            target = level
+        }
+        func read(since: Date) async -> Double? {
+            guard !Task.isCancelled, await reader.readSelectedTrack() == track,
+                  await lcdIdentity(track: track, strip: strip) == .match,
+                  let value = await reader.mixerReading(track, pan, since), flipped == false,
+                  selectedStrips == [strip], let motor = motors[strip],
+                  motor.at.duration(to: .now) < .seconds(5) else { return nil }
+            if pan {
+                guard panAssigned, (-1...1).contains(value), let ring = rings[strip],
+                      ring.position == MCUProtocol.panToVPotPosition(value) else { return nil }
+            }
+            return value
+        }
+        var since = Date.distantPast
+        guard let start = await read(since: since), let initial = motors[strip] else { return declined() }
+        var current = start
+        var raw = initial.raw
+        var attempted = false
+        var fields: [String: Any] = ["operation": op, "track": track, "strip": strip, "lcd_identity": "match",
+                                     "verify_source": "mcu_and_ax", "write_attempted": false]
+        // Walk from the echoed position. Bisect when a fader step crosses the
+        // requested display value. A missing echo ends the walk immediately.
+        var low = 0, high = 16383
+        while low <= high, let held = await read(since: since), held == current, motors[strip]?.raw == raw {
+            if held == target {
+                fields["changed"] = start != held
+                fields["motor_position"] = raw
+                if pan { fields["observed"] = held }
+                else { fields["level_db"] = AccessibilityChannel.levelText(held) }
+                return .success(HonestContract.encodeStateA(extras: fields))
+            }
+            let up = current < target
+            let packet: [UInt8]
+            var next = raw
+            if pan {
+                packet = MCUProtocol.encodeVPot(strip: strip, direction: up ? .clockwise : .counterClockwise)
+            } else {
+                if up { low = raw + 1 } else { high = raw - 1 }
+                guard low <= high else { break }
+                next = up ? min(raw + 64, (low + high + 1) / 2) : max(raw - 64, (low + high) / 2)
+                packet = [0xE0 | UInt8(strip), UInt8(next & 127), UInt8(next >> 7)]
+            }
+            let mark = ContinuousClock.now
+            since = Date()
+            guard await sendCommand(packet) else { break }
+            attempted = true
+            fields["write_attempted"] = true
+            var landed: Double?
+            for _ in 0..<10 {
+                await sleep(.milliseconds(10))
+                guard let motor = motors[strip], motor.raw == next, pan || motor.at > mark,
+                      let value = await read(since: since), !pan || value != current else { continue }
+                landed = value
+                break
+            }
+            guard let value = landed, up ? value >= current : value <= current else { break }
+            if pan, abs(value - target) >= abs(current - target) { break }
+            current = value
+            raw = next
+        }
+        guard attempted else { return declined() }
+        return .error(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: fields))
     }
 
     // MARK: - Strip buttons as a set (#1020)
@@ -2263,6 +2359,11 @@ extension MCUChannel {
         switch event {
         case .controlChange(let channel, let cc, let value) where channel == 0:
             timeDisplay.apply(cc: cc, value: value)
+            if let ring = MCUProtocol.decodeVPotLEDRing(cc: cc, value: value) {
+                rings[ring.strip] = value & 15 <= 11 ? ring : nil
+            }
+        case .pitchBend(let strip, let raw) where strip < 8:
+            motors[Int(strip)] = raw <= 16383 ? (Int(raw), ContinuousClock.now) : nil
         case .noteOn(_, let note, let velocity):
             recordLED(note: note, on: velocity > 0)
         case .noteOff(_, let note, _):
@@ -2273,6 +2374,12 @@ extension MCUChannel {
     }
 
     private func recordLED(note: UInt8, on: Bool) {
+        if (0x18...0x1F).contains(note) {
+            let strip = Int(note - 0x18)
+            if on { selectedStrips.insert(strip) } else { selectedStrips.remove(strip) }
+        }
+        if note == 0x32 { flipped = on }
+        if note == 0x2A || (on && (0x28...0x2D).contains(note)) { panAssigned = note == 0x2A && on }
         // SMPTE / BEATS LEDs (0x71 / 0x72) say which mode the time display is in.
         switch note {
         case 0x71: if on { timeDisplay.mode = .smpte } else if timeDisplay.mode == .smpte { timeDisplay.mode = nil }
@@ -2282,6 +2389,11 @@ extension MCUChannel {
     }
 
     fileprivate func resetSurfaceReadback() {
+        motors.removeAll()
+        rings.removeAll()
+        selectedStrips.removeAll()
+        panAssigned = false
+        flipped = nil
         timeDisplay = MCUTimeDisplay()
         transportLEDs = MCUTransportLEDs()
     }
