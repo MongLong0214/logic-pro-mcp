@@ -100,20 +100,20 @@ struct Issue291AssignedSendMenuTests {
     }
 
     @Test(arguments: ["filter", "receiver", "source"])
-    func busSendReportsMissingCoverageAndRefusesIncompatibleFormats(_ fault: String) async throws {
+    func busSendReportsMissingCoverageAndDifferingFormats(_ fault: String) async throws {
         let p = try prepare(), probe = SendWriterProbe(p, withBus: true)
         describeStrips(p.f)
         if fault == "filter" { p.f.b.setAttribute(p.f.b.element(8291022), kAXValueAttribute as String, 0) }
         else { p.f.b.setAttribute(p.f.b.element(fault == "receiver" ? 8291101 : 8291100), kAXValueAttribute as String, "Mono") }
         let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1").message))
+        #expect(body["state"] as? String == "A")
+        #expect(probe.pressed == ["Bus 1 → Aux 1"])
         if fault == "filter" {
-            #expect(body["state"] as? String == "A")
             #expect(body["dependency_check"] as? String == "unverified")
-            #expect(probe.pressed == ["Bus 1 → Aux 1"])
-            return
+        } else {
+            #expect(body["source_format"] as? String == (fault == "source" ? "mono" : "stereo"))
+            #expect(body["bus_receiver_formats"] as? [String] == [fault == "receiver" ? "mono" : "stereo"])
         }
-        #expect(body["state"] as? String == "C")
-        #expect(probe.pressed.isEmpty)
     }
 
     private func read(_ p: Prepared, ordinal: Int = 1, document: String? = nil) async -> ChannelResult {

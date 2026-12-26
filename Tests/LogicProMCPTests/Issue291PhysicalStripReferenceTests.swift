@@ -392,7 +392,7 @@ struct Issue291PhysicalStripReferenceTests {
     }
 
     @Test("A held No Output source recovers only through its owned checked popup and current source",
-          arguments: ["owned", "legacy", "missing_expected", "other_destination", "missing_press",
+          arguments: ["owned", "cancel_choice", "legacy", "missing_expected", "other_destination", "missing_press",
                       "label_changed_at_capability", "contradictory_check", "late_source_label",
                       "late_document", "late_transport", "late_slot", "late_popup", "disabled_leaf"])
     func physicalNoOutputRecoveryUsesOwnedNativePopup(fault: String) async throws {
@@ -453,13 +453,22 @@ struct Issue291PhysicalStripReferenceTests {
         let params = ["index": "0",
             "destination": fault == "other_destination" ? OutputAssignment.physical(3, 4).token : OutputAssignment.stereoOutput.token]
             .merging(fault == "missing_expected" ? [:] : ["expected_current": OutputAssignment.noOutput.token]) { _, value in value }
-        let reading = await AXMixerStripBinding.$current.withValue(fault == "legacy" ? nil : binding) {
-            await AccessibilityChannel.setOutputVerified(params: params, runtime: f.logic, timing: .immediate,
-                popupCleaner: { _ in
-                    Issue.record("A native popup must not use generic cleanup")
-                    return .couldNotDismiss(initialPopupCount: 1, remainingPopupCount: 1)
-                })
-        }
+        let reading = await Task { @Sendable in
+            let context = OperationTraceContext(menuChoiceRefusal: { _, committing in
+                guard fault == "cancel_choice", committing else { return nil }
+                withUnsafeCurrentTask { $0?.cancel() }
+                return .cancelled
+            })
+            return await OperationTraceContext.$current.withValue(context) {
+                await AXMixerStripBinding.$current.withValue(fault == "legacy" ? nil : binding) {
+                    await AccessibilityChannel.setOutputVerified(params: params, runtime: f.logic, timing: .immediate,
+                        popupCleaner: { _ in
+                            Issue.record("A native popup must not use generic cleanup")
+                            return .couldNotDismiss(initialPopupCount: 1, remainingPopupCount: 1)
+                        })
+                }
+            }
+        }.value
         let body = try #require(sharedJSONObject(reading.message))
         let attempted = try #require(body["write_attempted"] as? Bool)
         if fault != "owned" {
@@ -467,6 +476,15 @@ struct Issue291PhysicalStripReferenceTests {
             #expect(!attempted)
             #expect(f.mutations.allSatisfy { (CFEqual($0.0, f.outputs[0]) && $0.1 == kAXPressAction as String)
                 || (CFEqual($0.0, f.root) && $0.1 == kAXCancelAction as String) })
+            if fault == "cancel_choice" {
+                #expect(body["popup_menu_state"] as? String == "dismissed")
+                #expect(f.mutations.count == 2)
+                let last = try #require(f.mutations.last)
+                #expect(CFEqual(last.0, f.root))
+                #expect(last.1 == kAXCancelAction as String)
+                let windows = try #require(f.logic.onScreenWindowList())
+                #expect(LogicOnScreenWindows.popupMenuCount(windows, logicPID: f.pid) == 0)
+            }
             if ["legacy", "missing_expected", "other_destination", "missing_press", "label_changed_at_capability"].contains(fault) {
                 #expect(f.mutations.isEmpty)
             }
