@@ -128,6 +128,41 @@ class ObserverTests(TestCase):
             self.assertEqual(seen, [None, "/tmp/Split.logicx"])
             self.assertEqual(probe.os.environ[key], "/tmp/Inherited.logicx")
 
+    def test_typist_wait_pumps_events_and_checks_the_owned_field(self):
+        it = self.it
+        it.typist.pid = 42
+        it.typist.poll.return_value = None
+        it.ax.f["AXUIElementCreateApplication"] = lambda pid: f"app-{pid}"
+        self.fields.update({"app-42": dict(AXFocusedWindow="typing", AXFocusedUIElement="field"),
+                            "typing": dict(AXTitle="Recipe typing"),
+                            "field": dict(AXRole="AXTextArea", AXWindow="typing")})
+        front = it.AppKit.NSWorkspace.sharedWorkspace.return_value.frontmostApplication.return_value
+        front.bundleIdentifier.return_value = "com.apple.python3"
+        front.processIdentifier.return_value = 41
+        def pump():
+            front.processIdentifier.return_value = 42
+        with patch.object(probe, "pump_events", side_effect=pump) as events:
+            probe.bring_typist(it)
+            events.assert_called_once()
+        self.fields["field"]["AXWindow"] = "elsewhere"
+        self.assertFalse(probe.typist_state(it)["ready"])
+        front.processIdentifier.return_value = 41
+        self.fields["field"]["AXWindow"] = "typing"
+        self.assertFalse(probe.typist_state(it)["ready"])
+
+    def test_typist_timeout_reports_both_pids_and_window(self):
+        it = self.it
+        it.typist.pid = 42
+        it.typist.poll.return_value = None
+        it.ax.f["AXUIElementCreateApplication"] = lambda pid: "app"
+        self.fields["app"]["AXFocusedWindow"] = "window"
+        front = it.AppKit.NSWorkspace.sharedWorkspace.return_value.frontmostApplication.return_value
+        front.processIdentifier.return_value = 41
+        front.bundleIdentifier.return_value = "com.apple.python3"
+        with patch.object(probe, "launch_services_front", return_value="pid=41"):
+            with self.assertRaisesRegex(RuntimeError, "42.*41.*Split - Tracks"):
+                probe.bring_typist(it, limit=0)
+
     def test_diagnostic_includes_origin_and_window(self):
         self.it.front.return_value = "com.apple.logic10"
         try:

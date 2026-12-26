@@ -16,7 +16,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from recipe_runner import FIXTURE, Live, read_table
+from recipe_runner import FIXTURE, Live, TYPIST, read_table
 
 SPLIT_PROJECT = "LOGIC_PRO_MCP_MIDI_SPLIT_PROJECT"
 POINTS = ("consent", "apply_metronome", "apply_split", "check_metronome", "check_split",
@@ -200,9 +200,69 @@ def setup(it, pool, mode, consent=True):
                 (observed, sent, reply))
 
 
+def pump_events():
+    # NSWorkspace activation updates need a running main loop during the wait.
+    from Foundation import NSDate, NSRunLoop
+    NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(.1))
+
+
+def launch_services_front():
+    asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=2).stdout.strip()
+    return subprocess.run(["lsappinfo", "info", "-only", "pid", asn],
+                          capture_output=True, text=True, timeout=2).stdout.strip()
+
+
+def typist_state(it):
+    pid = it.typist.pid
+    status = it.typist.poll()
+    app = it.ax.f["AXUIElementCreateApplication"](pid)
+    window = it.get(app, "AXFocusedWindow")
+    field = it.get(app, "AXFocusedUIElement")
+    title = it.get(window, "AXTitle") if window is not None else None
+    role = it.get(field, "AXRole") if field is not None else None
+    owned = window is not None and field is not None and it.get(field, "AXWindow") == window
+    front = it.AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+    actual = front.processIdentifier() if front is not None else None
+    return dict(expected_pid=pid, front_pid=actual, bundle=front.bundleIdentifier() if front is not None else None,
+                exit_status=status, title=title, focus=role, field_in_window=owned,
+                ready=status is None and actual == pid and title == "Recipe typing" and role == "AXTextArea" and owned)
+
+
+def bring_typist(it, limit=15):
+    if it.typist is None:
+        it.typist = subprocess.Popen(["/usr/bin/python3", "-c", TYPIST, str(it.out / "typed.txt")])
+    end = time.monotonic() + limit
+    previous = None
+    activation = None
+    while True:
+        state = typist_state(it)
+        if state != previous:
+            it.note(typist=state, activation=activation)
+            previous = state
+        if state["ready"]:
+            return
+        if state["exit_status"] is not None or time.monotonic() >= end:
+            state["activation"] = activation
+            try:
+                state["launch_services"] = launch_services_front()
+                if state["bundle"] == "com.apple.python3":
+                    front = it.ax.f["AXUIElementCreateApplication"](state["front_pid"])
+                    window = it.get(front, "AXFocusedWindow")
+                    state["front_title"] = it.get(window, "AXTitle") if window is not None else None
+            except (OSError, subprocess.SubprocessError) as error:
+                state["diagnostic_error"] = repr(error)
+            it.note(typist_timeout=state)
+            raise RuntimeError(f"Typing window not ready {state}")
+        if state["front_pid"] != it.typist.pid:
+            app = it.AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(it.typist.pid)
+            if app is not None:
+                activation = bool(app.activateWithOptions_(2))
+        pump_events()
+
+
 def background(it, pool, op, params, expected, internal=None):
     from Foundation import NSDate, NSRunLoop
-    it.other()
+    bring_typist(it)
     def check_focus():
         if internal is not None:
             verify_internal_focus(it, project_window, internal)
@@ -222,6 +282,8 @@ def background(it, pool, op, params, expected, internal=None):
     try:
         loop = NSRunLoop.currentRunLoop()
         start = len(packets(it))
+        typing = typist_state(it)
+        require(typing["ready"], ("lost typing focus before dispatch", typing))
         call = pool.submit(it.type_while, lambda: it.call(op, params))
         stayed = True
         while not call.done():
@@ -233,9 +295,10 @@ def background(it, pool, op, params, expected, internal=None):
         sent = packets(it)[start:]
         check_focus()
         arrived = it.arrived()
-        it.note(op=op, activations=activations, stayed=stayed, sent=sent, typed=it.sent, arrived=arrived)
-        require(stayed and it.stayed() and all(pid == it.typist.pid for pid in activations)
-                and it.sent and arrived, ("focus or typing", activations, it.sent, arrived))
+        typing = typist_state(it)
+        it.note(op=op, typist=typing, activations=activations, stayed=stayed, sent=sent, typed=it.sent, arrived=arrived)
+        require(typing["ready"] and stayed and it.stayed() and all(pid == it.typist.pid for pid in activations)
+                and it.sent and arrived, ("focus or typing", typing, activations, it.sent, arrived))
         require(sent == expected, (op, "MIDI", sent))
         if expected:
             require(not refused and reply.get("verified") is True, (op, reply.get("state"), reply.get("hint")))
