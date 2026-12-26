@@ -264,7 +264,7 @@ import Testing
         #expect(await menu.executedOps.isEmpty)
     }
 
-    @Test(arguments: ["verified", "selection_changed", "wrong_effect"])
+    @Test(arguments: ["verified", "selection_changed", "wrong_effect", "partial_position"])
     func onlyRequestedSplitCanCertifyTheLearn(_ outcome: String) async throws {
         let router = ChannelRouter()
         let transport = MockKeyCmdTransport()
@@ -293,12 +293,17 @@ import Testing
             #expect(body["state"] as? String == "B")
             #expect(!(await channel.isReady(operation: "edit.split")))
             let result = await Split.run(project: "/tmp/Test.logicx", router: router, observation: {
-                reads.value.isEmpty ? nil : (reads.value.removeFirst(), "2.1.1.1")
+                reads.value.isEmpty ? nil : (reads.value.removeFirst(), outcome == "partial_position" ? "2.1" : "2.1.1.1")
             })
             #expect(result.isSuccess == (outcome == "verified"))
             let ready = await channel.isReady(operation: "edit.split")
             #expect(ready == (outcome == "verified"))
-            let expected: [[UInt8]] = outcome == "selection_changed"
+            if outcome == "partial_position" {
+                let refusal = try #require(sharedJSONObject(result.message))
+                #expect(refusal["stage"] as? String == "position_precision")
+                #expect(refusal["write_attempted"] as? Bool == false)
+            }
+            let expected: [[UInt8]] = outcome == "selection_changed" || outcome == "partial_position"
                 ? [[0xBF, 35, 127]] : [[0xBF, 35, 127], [0xBF, 35, 127], [0xBF, 35, 0]]
             let press: [[UInt8]] = [[0xBF, 98, 127], [0xBF, 98, 0]]
             let packets = [press[0]] + press + press + expected
