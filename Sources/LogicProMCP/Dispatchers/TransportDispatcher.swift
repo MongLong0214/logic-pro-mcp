@@ -367,15 +367,19 @@ struct TransportDispatcher: OperationTraceDispatching {
         // wind pending (a stale flag must not block a normal playback stop).
         let initial = await cache.currentVersion(for: .transport)
         let winding = await windState.isActive()
-        let beforeState = await readTransportState(router: router)
-        let beforeWrite = await cache.currentVersion(for: .transport)
-        guard beforeWrite.projectEpoch == initial.projectEpoch,
-              beforeState == nil || beforeWrite.sectionRevision == initial.sectionRevision else {
+        var beforeState = await readTransportState(router: router)
+        var beforeWrite = await cache.currentVersion(for: .transport)
+        // A resource poll advances the revision even for identical observations.
+        // Refresh once, but never wait for a quiet cache before sending Stop.
+        if beforeWrite.projectEpoch == initial.projectEpoch, beforeWrite.sectionRevision != initial.sectionRevision {
+            beforeState = await readTransportState(router: router)
+            beforeWrite = await cache.currentVersion(for: .transport)
+        }
+        guard beforeWrite.projectEpoch == initial.projectEpoch else {
             return toolTextResult(HonestContract.encodeStateC(
                 error: .staleSnapshot, hint: "Transport changed before Stop.",
                 extras: ["write_attempted": false]), isError: true)
         }
-        guard beforeState != nil || winding else { return stateUnreadBeforeWrite("transport.stop") }
         let playbackObserved = beforeState.map { $0.isPlaying || $0.isRecording } ?? false
         if winding && !playbackObserved {
             return await verifiedWindStopResult(
@@ -409,6 +413,7 @@ struct TransportDispatcher: OperationTraceDispatching {
         }
         let writePayload = jsonValue(from: writeResult.message)
 
+        var retriedObservation = false
         var attempts = 0
         var afterState: TransportState?
         var refreshError: String?
@@ -427,12 +432,16 @@ struct TransportDispatcher: OperationTraceDispatching {
                 continue
             }
 
-            guard await cache.updateTransport(liveState, ifCurrent: version) else {
-                return toolTextResult(HonestContract.encodeStateC(
-                    error: .staleSnapshot,
-                    hint: "Transport changed during stop verification. Check playback before another write.",
-                    extras: ["write_attempted": true, "safe_to_retry": false]
-                ), isError: true)
+            if !(await cache.updateTransport(liveState, ifCurrent: version)) {
+                guard await cache.currentVersion(for: .transport).projectEpoch == initial.projectEpoch else {
+                    return toolTextResult(HonestContract.encodeStateC(
+                        error: .staleSnapshot, hint: "Project changed during stop verification.",
+                        extras: ["write_attempted": true, "safe_to_retry": false]), isError: true)
+                }
+                if !retriedObservation, attempt < 12 {
+                    retriedObservation = true
+                    continue
+                }
             }
             afterState = liveState
             var observedExtras = stopObservedExtras(
@@ -440,6 +449,7 @@ struct TransportDispatcher: OperationTraceDispatching {
                 pollAttempts: attempts,
                 writePayload: writePayload
             )
+            if beforeState == nil { observedExtras["unread"] = ["transport_pre_read_unavailable"] }
             if beforeState?.isRecording == true { observedExtras["recording_note"] = recordingLeftBehind }
 
             if liveState.isPlaying == false, liveState.isRecording == false {
@@ -458,6 +468,7 @@ struct TransportDispatcher: OperationTraceDispatching {
                 cachedState: cachedState,
                 refreshError: refreshError ?? "live_transport_read_failed"
             )
+            if beforeState == nil { extras["unread"] = ["transport_pre_read_unavailable"] }
             extras["poll_attempts"] = attempts
             extras["write_result"] = writePayload
             extras["write_attempted"] = true
@@ -479,6 +490,7 @@ struct TransportDispatcher: OperationTraceDispatching {
             pollAttempts: attempts,
             writePayload: writePayload
         )
+        if beforeState == nil { observedExtras["unread"] = ["transport_pre_read_unavailable"] }
         observedExtras["safe_to_retry"] = true
         observedExtras["automatic_read_attempts_exhausted"] = true
         observedExtras["human_intervention_required"] = false

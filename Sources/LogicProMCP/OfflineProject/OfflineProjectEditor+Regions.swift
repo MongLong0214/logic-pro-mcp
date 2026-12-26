@@ -76,6 +76,24 @@ extension LogicProjectData {
             && e.lines[0] == e.head + 16 && e.lines[3] == e.head + 64
     }
 
+    /// Deletion must account for placements even when the region reader cannot decode their contents.
+    func requireEmptyTrack(_ id: Int, song: Record, objects: [Int]) throws {
+        let failure = Failure.outOfRange("track_delete needs an empty track and resolved song placements")
+        let slots = Dictionary(grouping: sequences(), by: { Self.u16(bytes, $0.header.start + Markers.slotAt) })
+        var cursor = song.payload
+        for e in events(of: song) {
+            guard e.head == cursor, isEntry(e) else { throw failure }
+            let object = Self.u16(bytes, e.head + Regions.objectAt)
+            guard object != id, objects.filter({ $0 == object }).count == 1 else { throw failure }
+            if e.type == Regions.midiEntry {
+                let slot = Self.u32(bytes, e.head + Regions.slotAt)
+                guard slots[slot]?.count == 1 else { throw failure }
+            }
+            cursor += 16 * (1 + e.lines.count)
+        }
+        guard cursor + 16 == song.end, Self.u16(bytes, cursor) == 0xF1 else { throw failure }
+    }
+
     private func placesRegion(_ e: Event) -> Bool {
         guard isEntry(e) else { return false }
         if e.type == Regions.audioEntry { return true }

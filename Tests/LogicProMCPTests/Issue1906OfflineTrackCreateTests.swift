@@ -286,6 +286,65 @@ struct Issue1906OfflineTrackCreateTests {
         return head + body
     }
 
+    @Test("An insertion before occupied places 254 and 255 cannot alias their indices")
+    func overflowingSuffix() throws {
+        var d = try LogicProjectData(bytes: Self.addProjectBytes())
+        let table = d.records[try d.indexTable()]
+        for i in 2...3 {
+            d.bytes[table.payload + 80 * i + 20] = UInt8(252 + i)
+            let triple = try #require(d.sequenceTriples().first(where: { $0.slot == Self.slots[i].slot }))
+            LogicProjectData.put16(&d.bytes, d.records[triple.start].payload + 242, -(252 + i))
+        }
+        #expect(throws: LogicProjectData.Failure.self) { _ = try d.planSequence(like: 40, objectID: 100) }
+    }
+
+    @Test("A table entry cannot share a sequence with another object")
+    func ambiguousSequence() throws {
+        var d = try LogicProjectData(bytes: Self.addProjectBytes())
+        let table = d.records[try d.indexTable()]
+        d.bytes[table.payload + 80 + 32] = 20
+        #expect(throws: LogicProjectData.Failure.self) { try d.syncIndexPlaces() }
+    }
+
+    @Test("Delete refuses empty or unsupported MIDI placements and unresolved song entries")
+    func rawPlacements() throws {
+        var d = try LogicProjectData(bytes: Self.addProjectBytes())
+        let run = try d.arrangeRun()
+        for i in run { d.bytes[d.records[i].payload + 14] = 0 }
+        let triples = d.sequenceTriples()
+        let song = d.records[try #require(triples.first).end]
+        let region = d.records[try #require(triples.first(where: { $0.slot == 20 })).end]
+        let inst = d.records[try #require(triples.first(where: { $0.slot == 24 })).start]
+        // Measured 309-byte English automation header for the top-level instrument.
+        d.bytes[inst.payload + 16] = 11
+        d.bytes.replaceSubrange((inst.payload + 18)..<(inst.payload + 29), with: "*Automation".utf8)
+        LogicProjectData.put32(&d.bytes, inst.start + 28, 309)
+        d.bytes.removeSubrange((inst.payload + 309)..<inst.end)
+        LogicProjectData.put32(&d.bytes, 16, d.bytes.count - 24)
+        d = try LogicProjectData(bytes: d.bytes)
+        d.bytes[song.payload] = 0x20
+        for line in 1...4 { d.bytes[song.payload + 16 * line + 7] = 0x88 }
+        d.bytes[song.payload + 32] = 20
+        d.bytes[song.payload + 80] = 0xf1
+        d.bytes.replaceSubrange(region.payload..<region.end, with: [0xf1] + [UInt8](repeating: 0, count: 15))
+        var control = d
+        try control.deleteTrack("Inst 1") // the placement belongs to Audio 2
+        d.bytes[song.payload + 16] = 44
+        d.bytes[song.payload + 20] = 3
+        for event: UInt8 in [0xf1, 0x60] {
+            d.bytes[region.payload] = event
+            #expect(d.regions().isEmpty)
+            let before = d.bytes
+            #expect(throws: Failure.self) { try d.deleteTrack("Inst 1") }
+            #expect(d.bytes == before)
+        }
+        d.bytes[song.payload + 16] = 48
+        d.bytes[song.payload + 32] = 99
+        #expect(throws: Failure.self) { try d.deleteTrack("Inst 1") }
+        d.bytes[song.payload] = 0x28
+        #expect(throws: Failure.self) { try d.deleteTrack("Inst 1") }
+    }
+
     @Test("malformed: a place of 255 refuses instead of trapping")
     func planSequenceAtPlace255() throws {
         var d = try LogicProjectData(bytes: Self.addProjectBytes())

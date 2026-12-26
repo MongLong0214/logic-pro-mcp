@@ -50,18 +50,23 @@ extension LogicProjectData {
     /// The channel's insert slots in key order, read back from the records.
     func insertSlots(_ channel: String) throws -> [InsertSlot] {
         let owner = try self.channel(channel).owner
-        return try insertSlotsByOwner()[owner] ?? []
+        return try insertSlotsByOwner(includingIdentity: false)[owner] ?? []
     }
 
     /// The occupied insert slots of every channel, by owner, in slot order: one pass over the file.
-    func insertSlotsByOwner() throws -> [Int: [InsertSlot]] {
+    func insertSlotsByOwner(includingIdentity: Bool = true) throws -> [Int: [InsertSlot]] {
         let recs = OfflinePlugins.records(bytes)
         let first = OfflinePlugins.slotIndexBase(recs), base = try OfflinePlugins.propertyKeyBase(recs)
         let slots = Dictionary(grouping: recs.filter { OfflinePlugins.isPluginSlot($0, base: base, first: first) }, by: \.owner)
         return slots.mapValues { $0.sorted { $0.key < $1.key }.map { r in
             let p = r.payload
             let head = OfflinePlugins.slotHeader(p)
-            return InsertSlot(position: r.key - first + 1, key: r.key, name: OfflinePlugins.displayName(p),
+            // Save comparisons must distinguish components with the same display name.
+            var name = OfflinePlugins.displayName(p)
+            if includingIdentity, let identity = OfflinePlugins.pluginIdentity(p) {
+                name += " [\(identity)]"
+            }
+            return InsertSlot(position: r.key - first + 1, key: r.key, name: name,
                               shortName: head?.name ?? "", maker: head?.maker ?? "",
                               instrument: OfflinePlugins.isInstrumentPlugin(p), bypassed: p.count > OfflinePlugins.bypassAt && p[OfflinePlugins.bypassAt] == 1)
         } }
