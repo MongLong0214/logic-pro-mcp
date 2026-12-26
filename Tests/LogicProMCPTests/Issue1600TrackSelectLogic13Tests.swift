@@ -608,7 +608,11 @@ struct Issue1600TrackSelectLogic13Tests {
         let body = try #require(decodedJSONObject(sharedToolText(answer)))
         #expect(body["state"] as? String == "A", "\(body)")
         #expect(f.events.filter { $0.hasPrefix("mixer_write:") } == (selected == 2 ? [] : ["mixer_write:2"]))
+<<<<<<< HEAD
         #expect((command == "rename") ? f.events.contains("rename:2") : !f.events.contains("rename:2"))
+=======
+        if command == "rename" { #expect(f.events.contains("rename:2")) } else { #expect(!f.events.contains("rename:2")) }
+>>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
     }
 
     @Test func partiallyFoldedMixerReportsTheLayoutEvenOnTheSelectedRow() {
@@ -624,6 +628,11 @@ struct Issue1600TrackSelectLogic13Tests {
         check(duplicate, "mixer_view_folded_and_names_not_unique", target: 0)
 
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        let partial = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        partial.foldMixerToolbar(showMode: true)
+        partial.b.setChildren(partial.b.element(1_600_007), [partial.b.element(1_600_010), partial.b.element(1_600_011)])
+        check(partial, "mixer_view_unread")
+
         f.foldMixerToolbar(showMode: true, menu: false)
         check(f, "mixer_type_filters_unread")
         f.foldMixerToolbar(showFilters: true, menu: false)

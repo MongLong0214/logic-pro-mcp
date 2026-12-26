@@ -103,6 +103,10 @@ struct PatchBrowserTests {
                     for i in [35, 36] {
                         b.setAttribute(b.element(i), "AXMenuItemMarkChar", CFEqual(element, b.element(i)) ? "✓" : "")
                     }
+                    if sortedMode == "changedTrack" && sortWrites.isEmpty {
+                        tracks[1] = "Ba\u{301}ss"
+                        drawTracks()
+                    }
                     sortWrites.append(CFEqual(element, b.element(35)) ? "Relevance" : "Name")
                 }
                 if CFEqual(element, menuItem) { menuPresses += 1; shown.toggle(); draw(filter: nil) }
@@ -345,12 +349,43 @@ struct PatchBrowserTests {
         #expect(logic.confirmations == 1 && !logic.filtered)
     }
 
+<<<<<<< HEAD
     @Test(arguments: ["ordinary", "retained", "recover", "stranded", "duplicate", "descending"])
+=======
+    @Test func unavailableSortFallsBackToExactSearchOnTheSameTrack() async throws {
+        let logic = Logic()
+        logic.shown = true
+        logic.userNamed = true
+        logic.patches = ["Other", "Punchy Bottom"]
+        logic.draw(filter: nil)
+        let b = logic.b
+        let more = b.element(30), instruments = b.element(31)
+        b.setAttribute(more, kAXRoleAttribute, "AXButton")
+        b.setAttribute(more, kAXDescriptionAttribute, AXLocalePolicy.patchBrowserMore.canonical)
+        b.setAttribute(instruments, kAXRoleAttribute, "AXCheckBox")
+        b.setAttribute(instruments, kAXDescriptionAttribute, AXLocalePolicy.patchBrowserInstruments.canonical)
+        b.setAttribute(instruments, kAXValueAttribute, 1)
+        b.setChildren(logic.panel, [logic.toggle, logic.field, more, instruments, logic.table])
+        b.setAttribute(logic.field, kAXValueAttribute, "pending")
+        let path = "Bass/Punchy Bottom"
+        let answer = await logic.load(path, disk: [path])
+        #expect(answer["state"] as? String == "A")
+        #expect(answer["lookup_method"] as? String == "browser_search")
+        let unavailable = try #require(answer["sort_unavailable"] as? Bool)
+        #expect(unavailable)
+        #expect(logic.confirmations == 1 && logic.selections == 1)
+        #expect(logic.strip.first == "Punchy Bottom")
+        #expect(logic.fieldText == "pending" && !logic.filtered && logic.shown)
+    }
+
+    @Test(arguments: ["ordinary", "retained", "recover", "stranded", "duplicate", "descending", "windowMenu", "duplicateMenu", "changedTrack"])
+>>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
     func sortedBrowserUsesRangesAndAccountsForEveryLoad(_ mode: String) async throws {
         let logic = Logic()
         logic.shown = true
         logic.userNamed = true
         logic.patches = ["", "7th Player", "8-Bit Grit", "Studio Grand", "Sub Bass", "Warm Pad", ""]
+        if mode == "changedTrack" { logic.tracks[1] = "Báss" }
         if mode == "descending" { logic.patches.reverse() }
         if mode == "duplicate" { logic.patches[5] = "Sub Bass" }
         logic.draw(filter: nil)
@@ -364,14 +399,25 @@ struct PatchBrowserTests {
         b.setAttribute(e(31), kAXDescriptionAttribute, "Instruments")
         b.setAttribute(e(31), kAXValueAttribute, 1)
         b.setChildren(logic.panel, [logic.toggle, logic.field, e(30), e(31), logic.table])
-        b.setChildren(logic.app, [e(32)])
+        if mode == "windowMenu" {
+            b.setChildren(logic.window, b.makeAXRuntime().children(logic.window) + [e(32)])
+            b.setAttribute(e(30), kAXDescriptionAttribute, "추가")
+            b.setAttribute(e(31), kAXDescriptionAttribute, "악기")
+        } else {
+            b.setChildren(logic.app, [e(32)])
+        }
         b.setAttribute(e(32), kAXRoleAttribute, "AXMenu")
+        b.setAttribute(e(34), kAXRoleAttribute, "AXMenu")
+        for id in [33, 35, 36, 39, 40] {
+            b.setAttribute(e(id), kAXRoleAttribute, "AXMenuItem")
+            b.setAttribute(e(id), kAXEnabledAttribute, true)
+        }
         b.setChildren(e(32), [e(33)])
-        b.setAttribute(e(33), kAXTitleAttribute, "Sort By")
+        b.setAttribute(e(33), kAXTitleAttribute, mode == "windowMenu" ? "정렬 기준" : "Sort By")
         b.setChildren(e(33), [e(34)])
         b.setChildren(e(34), [e(35), e(36)])
-        b.setAttribute(e(35), kAXTitleAttribute, "Relevance")
-        b.setAttribute(e(36), kAXTitleAttribute, "Name")
+        b.setAttribute(e(35), kAXTitleAttribute, mode == "windowMenu" ? "관련도" : "Relevance")
+        b.setAttribute(e(36), kAXTitleAttribute, mode == "windowMenu" ? "이름" : "Name")
         if mode == "descending" {
             b.setChildren(e(34), [e(35), e(36), e(39)])
             b.setAttribute(e(39), kAXTitleAttribute, "Descending")
@@ -380,31 +426,51 @@ struct PatchBrowserTests {
         } else {
             b.setAttribute(e(35), "AXMenuItemMarkChar", "✓")
         }
+        if mode == "duplicateMenu" {
+            b.setAttribute(e(40), kAXTitleAttribute, AXLocalePolicy.patchBrowserName.canonical)
+            b.setChildren(e(34), [e(35), e(36), e(40)])
+        }
         b.setAttribute(logic.table, kAXParentAttribute, e(37))
         b.setAttribute(e(37), "AXVerticalScrollBar", e(38))
         b.setAttribute(e(38), kAXValueAttribute, 0.3)
         logic.sortedMode = mode
         let path = "Bass/Sub Bass"
-        let answer = await logic.load(path, disk: [path, "Piano/Studio Grand"])
+        let answer = await logic.load(path, name: logic.tracks[1], disk: [path, "Piano/Studio Grand"])
         #expect(logic.confirmations == 0)
         #expect(logic.rowReads == 0)
+        #expect(answer["lookup_method"] as? String == "sorted_name")
         #expect(logic.fieldText == "pending")
+<<<<<<< HEAD
         let browserRestored = try #require(answer["browser_restored"] as? Bool)
         #expect(browserRestored)
+=======
+        if mode == "duplicateMenu" {
+            #expect(answer["state"] as? String == "C")
+            #expect(logic.sortWrites.isEmpty && logic.selections == 0)
+            return
+        }
+        let restored = try #require(answer["browser_restored"] as? Bool)
+        #expect(restored)
+>>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
         #expect(logic.sortWrites == (mode == "descending" ? [] : ["Name", "Relevance"]))
         switch mode {
-        case "duplicate":
+        case "duplicate", "changedTrack":
             #expect(answer["state"] as? String == "C")
             #expect(logic.selections == 0)
         case "recover", "stranded":
             #expect(logic.selections == 3)
             #expect(answer["state"] as? String == "B")
+<<<<<<< HEAD
             let originalPatchRestored = try #require(answer["original_patch_restored"] as? Bool)
             if mode == "recover" {
                 #expect(originalPatchRestored)
             } else {
                 #expect(!originalPatchRestored)
             }
+=======
+            let recovered = try #require(answer["original_patch_restored"] as? Bool)
+            if mode == "recover" { #expect(recovered) } else { #expect(!recovered) }
+>>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
             #expect(logic.strip[0] == (mode == "recover" ? "Studio Grand" : "Warm Pad"))
             if mode == "stranded" { #expect(answer["remaining_patch"] as? String == "Warm Pad") }
         default:

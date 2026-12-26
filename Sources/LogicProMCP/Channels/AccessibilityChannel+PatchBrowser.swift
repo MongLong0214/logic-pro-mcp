@@ -58,13 +58,16 @@ struct PatchBrowser {
     }
 
     var more: AXUIElement? {
-        let matches = filterButtons("More")
+        let matches = buttons.filter { AXLocalePolicy.patchBrowserMore.matches(description($0)) }
         return matches.count == 1 ? matches[0] : nil
     }
     var categories: [AXUIElement] {
-        Self.elements(below: panel, runtime: runtime).filter {
-            AXHelpers.getRole($0, runtime: runtime) == "AXCheckBox" &&
-            ["All", "Loops & One-Shots", "Instruments", "Effects", "Plug-in Presets"].contains(description($0))
+        let labels = [AXLocalePolicy.patchBrowserAll, AXLocalePolicy.patchBrowserLoops, AXLocalePolicy.patchBrowserInstruments,
+                      AXLocalePolicy.patchBrowserEffects, AXLocalePolicy.patchBrowserPresets]
+        return Self.elements(below: panel, runtime: runtime).filter { control in
+            guard AXHelpers.getRole(control, runtime: runtime) == "AXCheckBox" else { return false }
+            let label = description(control)
+            return labels.contains(where: { $0.matches(label) })
         }
     }
     func description(_ e: AXUIElement) -> String { AXHelpers.getDescription(e, runtime: runtime) ?? "" }
@@ -76,12 +79,14 @@ struct PatchBrowser {
         let controls = buttons
         guard controls.contains(where: { AXHelpers.getIdentifier($0, runtime: runtime) == Self.clearFiltersIdentifier }) else { return [] }
         let labels = controls.map { description($0) }
-        let names = labels.filter {
-            !$0.isEmpty && !$0.hasPrefix("Sound Library,") &&
-            !["More", "Search", "cancel", "Remove All Active Filters", "Add location, collection or smart search"].contains($0)
+        let fixed = [AXLocalePolicy.patchBrowserMore, AXLocalePolicy.patchBrowserSearch, AXLocalePolicy.patchBrowserCancel,
+                     AXLocalePolicy.patchBrowserClear, AXLocalePolicy.patchBrowserAdd]
+        let names = labels.filter { label in
+            !label.isEmpty && !AXLocalePolicy.patchBrowserSoundLibrary.hasPrefixAny(label) &&
+            !fixed.contains(where: { $0.matches(label) })
         }
         guard !names.isEmpty, names.count == Set(names).count,
-              names.count == labels.filter({ $0 == "cancel" }).count else { return nil }
+              names.count == labels.filter({ AXLocalePolicy.patchBrowserCancel.matches($0) }).count else { return nil }
         return names
     }
 
@@ -91,9 +96,25 @@ struct PatchBrowser {
     }
     // The More menu also contains a Name item under Show Columns.
     // Only inspect direct children of Sort By.
-    func sort(_ more: AXUIElement, app: AXUIElement, to desired: Sort? = nil) async -> Sort? {
+    enum SortError: Error { case ambiguousTarget }
+    func sort(_ more: AXUIElement, app: AXUIElement, window: AXUIElement, to desired: Sort? = nil) async throws -> Sort? {
         func children(_ e: AXUIElement) -> [AXUIElement] { AXHelpers.getChildren(e, runtime: runtime) }
-        func title(_ e: AXUIElement) -> String { AXHelpers.getTitle(e, runtime: runtime) ?? "" }
+        let known = [AXLocalePolicy.patchBrowserName, AXLocalePolicy.patchBrowserRelevance,
+                     AXLocalePolicy.patchBrowserAscending, AXLocalePolicy.patchBrowserDescending]
+        func title(_ e: AXUIElement) -> String {
+            let raw = AXHelpers.getTitle(e, runtime: runtime) ?? ""
+            return known.first(where: { $0.matches(raw) })?.canonical ?? raw
+        }
+        // Menu attachments can be siblings of any ancestor of More. Never
+        // descend through the window's content tables to discover them.
+        var hosts = [more, panel, window, app]
+        var parent = more
+        for _ in 0..<12 {
+            guard let next: AXUIElement = AXHelpers.getAttribute(parent, "AXParent", runtime: runtime),
+                  !CFEqual(next, window) else { break }
+            if !CFEqual(next, panel) { hosts.append(next) }
+            parent = next
+        }
         func marked(_ e: AXUIElement) -> Bool {
             let mark: String? = AXHelpers.getAttribute(e, "AXMenuItemMarkChar", runtime: runtime)
             return !(mark ?? "").isEmpty
@@ -102,24 +123,45 @@ struct PatchBrowser {
             guard press(more) else { return nil }
             var root: AXUIElement?
             var items: [AXUIElement] = []
+<<<<<<< HEAD
             _ = await AccessibilityChannel.waitForEffect(0.45) {
                 for menu in children(more) + children(app) + children(panel) where AXHelpers.getRole(menu, runtime: runtime) == "AXMenu" {
                     if let sort = children(menu).first(where: { title($0) == "Sort By" }) {
                         root = menu
                         items = children(sort).flatMap { children($0) }
                         if items.contains(where: { AXLocalePolicy.browserSortByNameItem.labels.contains(title($0)) }) { return true }
+=======
+            var ambiguous = false
+            _ = await AccessibilityChannel.waitForEffect(1.0) {
+                root = nil
+                items = []
+                for menu in hosts.lazy.flatMap({ children($0) }) where AXHelpers.getRole(menu, runtime: runtime) == "AXMenu" {
+                    if let root, CFEqual(root, menu) { continue }
+                    let groups = children(menu).filter { AXLocalePolicy.patchBrowserSortBy.matches(title($0)) }
+                    guard let group = groups.first else { continue }
+                    guard root == nil, groups.count == 1 else {
+                        ambiguous = true
+                        return true
+>>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
                     }
+                    guard AXHelpers.getRole(group, runtime: runtime) == "AXMenuItem" else { continue }
+                    root = menu
+                    let submenus = children(group).filter { AXHelpers.getRole($0, runtime: runtime) == "AXMenu" }
+                    guard submenus.count == 1 else { continue }
+                    items = children(submenus[0]).filter { AXHelpers.getRole($0, runtime: runtime) == "AXMenuItem" }
                 }
-                return false
+                return items.contains(where: { title($0) == AXLocalePolicy.patchBrowserName.canonical })
             }
+            guard !ambiguous else { throw SortError.ambiguousTarget }
             guard let root else { return nil }
             let checked = items.filter { marked($0) }.map { title($0) }
-            let directions = ["Ascending", "Descending"]
+            let directions = [AXLocalePolicy.patchBrowserAscending.canonical, AXLocalePolicy.patchBrowserDescending.canonical]
             let keys = checked.filter { !directions.contains($0) }
             let order = checked.filter { directions.contains($0) }
             Log.info("Browser Sort By marked=\(checked) items=\(items.count)", subsystem: "ax")
             if keys.count == 1, order.count <= 1 {
                 let current = Sort(key: keys[0], direction: order.first)
+<<<<<<< HEAD
                 let nameItems = items.map(title).filter { AXLocalePolicy.browserSortByNameItem.labels.contains($0) }
                 guard nameItems.count == 1 else {
                     _ = AXHelpers.performAction(root, "AXCancel", runtime: runtime)
@@ -128,10 +170,21 @@ struct PatchBrowser {
                 let target = desired ?? Sort(key: nameItems[0], direction: nil)
                 let next = current.key != target.key ? target.key : target.direction
                 if next == nil || current == target || (desired == nil && current.key == nameItems[0]) {
+=======
+                let target = desired ?? Sort(key: AXLocalePolicy.patchBrowserName.canonical, direction: nil)
+                let next = current.key != target.key ? target.key : target.direction
+                if next == nil || current == target || (desired == nil && current.key == AXLocalePolicy.patchBrowserName.canonical) {
+>>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
                     guard AXHelpers.performAction(root, "AXCancel", runtime: runtime) else { return nil }
                     return current
                 }
-                if let chosen = items.first(where: { title($0) == next }), press(chosen) {
+                let candidates = items.filter { title($0) == next }
+                guard candidates.count <= 1 else {
+                    _ = AXHelpers.performAction(root, "AXCancel", runtime: runtime)
+                    throw SortError.ambiguousTarget
+                }
+                if let chosen = candidates.first,
+                   AXHelpers.getAttribute(chosen, "AXEnabled", runtime: runtime) as Bool? == true, press(chosen) {
                     if desired == nil { return current }
                     try? await Task.sleep(for: .milliseconds(60))
                     continue
@@ -165,7 +218,11 @@ struct PatchBrowser {
             else { continue }
             let header: AXUIElement? = AXHelpers.getAttribute(column, kAXHeaderAttribute, runtime: runtime)
             let title = AXHelpers.getTitle(column, runtime: runtime) ?? header.flatMap { AXHelpers.getTitle($0, runtime: runtime) }
+<<<<<<< HEAD
             guard let title, AXLocalePolicy.browserNameColumn.labels.contains(title) else { return nil }
+=======
+            guard AXLocalePolicy.patchBrowserName.matches(title) else { return nil }
+>>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
             return direction == kAXAscendingSortDirectionValue as String
         }
         return nil
@@ -341,15 +398,17 @@ extension AccessibilityChannel {
             // patch must not replace his sound.
             return refuse(.unsupportedState, "the Browser's \"replace on selection\" is off or could not be read, and Logic then loads nothing when a patch is selected. Switch it on in the Browser", ["browser_restored": closed])
         }
-        if let more = sortButton {
+        sortedLookup: if let more = sortButton {
+            extras["lookup_method"] = "sorted_name"
             let ax = runtime.ax
             let table = browser.table
             let old = before.names[index]
             let categories = browser.categories
+            let instrumentControls = categories.filter { AXLocalePolicy.patchBrowserInstruments.matches(browser.description($0)) }
             let active = categories.filter { PatchBrowser.number($0, runtime: ax) == 1 }
             guard let app = AXLogicProElements.appRoot(runtime: runtime),
                   let typed = browser.searchText, let chips = browser.chips, active.count == 1,
-                  let instruments = categories.first(where: { browser.description($0) == "Instruments" }) else {
+                  instrumentControls.count == 1, let instruments = instrumentControls.first else {
                 let closed = await close()
                 return refuse(.readbackUnavailable, "Browser filters could not be identified", ["browser_restored": closed])
             }
@@ -364,12 +423,17 @@ extension AccessibilityChannel {
             func text(_ value: String) -> Bool {
                 browser.searchText == value || (AXHelpers.setAttribute(browser.field, "AXValue", value as CFString, runtime: ax) && browser.searchText == value)
             }
-            func restoreSorted() async -> [String: Any] {
+            func restoreSorted(forFallback: Bool = false) async -> [String: Any] {
                 mark("restore_start")
                 var failed: [String] = []
                 if let saved {
+<<<<<<< HEAD
                     if !AXLocalePolicy.browserSortByNameItem.labels.contains(saved.key), await browser.sort(more, app: app, to: saved) != saved { failed.append("sort_or_direction") }
                 } else { failed.append("sort_unverified") }
+=======
+                    if saved.key != AXLocalePolicy.patchBrowserName.canonical, (try? await browser.sort(more, app: app, window: window, to: saved)) != saved { failed.append("sort_or_direction") }
+                } else if !forFallback { failed.append("sort_unverified") }
+>>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
                 if switched && PatchBrowser.number(category, runtime: ax) != 1 {
                     _ = browser.press(category)
                 }
@@ -387,7 +451,7 @@ extension AccessibilityChannel {
                     if position() != offset { _ = AXHelpers.setAttribute(bar, "AXValue", offset, runtime: ax) }
                     if position() != offset { failed.append("scroll") }
                 } else { failed.append("scroll_unreadable") }
-                if !(await close()) { failed.append("visibility") }
+                if !forFallback, !(await close()) { failed.append("visibility") }
                 mark("restore_end")
                 return ["browser_restored": failed.isEmpty, "browser_unrestored": failed]
             }
@@ -404,8 +468,25 @@ extension AccessibilityChannel {
             guard await waitForEffect(0.5, { PatchBrowser.number(instruments, runtime: ax) == 1 }),
                   browser.chips == [], browser.searchText == "" else { return await stop("Instruments view unavailable") }
             mark("filters_clear")
-            saved = await browser.sort(more, app: app)
-            guard let saved else { return await stop("More > Sort By > Name unavailable") }
+            do {
+                saved = try await browser.sort(more, app: app, window: window)
+            } catch {
+                return await stop("Ambiguous Browser sort menu", .ambiguousTargetName)
+            }
+            guard let saved else {
+                // No row has been selected. Undo our filter changes before
+                // entering the original exact-match search on this same panel.
+                let restored = await restoreSorted(forFallback: true)
+                let failed = restored["browser_unrestored"] as? [String] ?? ["unknown"]
+                guard failed.allSatisfy({ $0 == "scroll_unreadable" }),
+                      !Task.isCancelled, !AXHelpers.requestDeadlineReached else {
+                    _ = await close()
+                    return refuse(.readbackUnavailable, "Could not restore the Browser before retrying", restored)
+                }
+                extras["sort_unavailable"] = true
+                mark("sort_unavailable")
+                break sortedLookup
+            }
             mark("sort_selected")
             var count = 0
             var ascending = true
@@ -422,7 +503,11 @@ extension AccessibilityChannel {
                 guard permitted(), count >= 4, count == previous,
                       let first = name(1), let last = name(count - 2) else { return false }
                 ascending = first.localizedStandardCompare(last) == .orderedAscending
+<<<<<<< HEAD
                 if AXLocalePolicy.browserSortByNameItem.labels.contains(saved.key), let direction = saved.direction, ascending != (direction == "Ascending") { return false }
+=======
+                if saved.key == AXLocalePolicy.patchBrowserName.canonical, let direction = saved.direction, ascending != (direction == AXLocalePolicy.patchBrowserAscending.canonical) { return false }
+>>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
                 guard let mid = name(count / 2) else { return false }
                 return ascending ? first.localizedStandardCompare(mid) != .orderedDescending && mid.localizedStandardCompare(last) != .orderedDescending :
                     first.localizedStandardCompare(mid) != .orderedAscending && mid.localizedStandardCompare(last) != .orderedAscending
@@ -467,7 +552,9 @@ extension AccessibilityChannel {
             guard unique(hit, patch) else { return await stop("Patch neighbours ambiguous", .ambiguousTargetName) }
             mark("found index=\(hit)")
             func target() -> String? {
-                guard let current = TrackRows(in: window, runtime: runtime), current.selected == before.selected,
+                guard case .found(let liveWindow) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
+                      CFEqual(window, liveWindow),
+                      let current = TrackRows(in: window, runtime: runtime), current.selected == before.selected,
                       current.names.count == before.names.count,
                       current.names.indices.allSatisfy({ $0 == index || current.names[$0] == before.names[$0] }) else { return nil }
                 return current.names[index]
@@ -486,7 +573,11 @@ extension AccessibilityChannel {
                 let settings = AXHelpers.getChildren(strip, runtime: ax).filter { button in
                     guard AXHelpers.getRole(button, runtime: ax) == "AXButton",
                           let help: String = AXHelpers.getAttribute(button, "AXHelp", runtime: ax) else { return false }
+<<<<<<< HEAD
                     return AXLocalePolicy.matchesBrowserSettingHelp(help)
+=======
+                    return AXLocalePolicy.patchBrowserSetting.hasPrefixAny(help)
+>>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
                 }
                 guard settings.count == 1 else { return nil }
                 return AXHelpers.getDescription(settings[0], runtime: ax)
@@ -499,8 +590,9 @@ extension AccessibilityChannel {
             var expectedSetting = original
             var attempted = false
             func load(_ i: Int, _ wanted: String) async -> Bool {
-                guard setting(expectedName) == expectedSetting, target() == expectedName,
-                      let item = currentRow(i, wanted), permitted() else { return false }
+                guard setting(expectedName) == expectedSetting, let item = currentRow(i, wanted),
+                      unique(i, wanted), let liveName = target(), liveName.utf8.elementsEqual(expectedName.utf8),
+                      permitted() else { return false }
                 if !attempted {
                     guard OperationTraceContext.claimDeadlineEffect("set_instrument", rejectTaskCancellationWithoutContext: true) else { return false }
                 }
@@ -509,7 +601,7 @@ extension AccessibilityChannel {
                 extras["select_returned"] = answered
                 mark("selected index=\(i)")
                 return await waitForEffect(min(seconds, 1.2)) {
-                    guard let now = target(), now == expectedName || now == wanted,
+                    guard let now = target(), now.utf8.elementsEqual(expectedName.utf8) || now.utf8.elementsEqual(wanted.utf8),
                           setting(now) == wanted, expectedSetting != wanted else { return false }
                     expectedName = now
                     expectedSetting = wanted
@@ -565,6 +657,7 @@ extension AccessibilityChannel {
             }
             return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
         }
+        extras["lookup_method"] = "browser_search"
         let originalCount = browser.rows.count
         guard originalCount > 0 else {
             let closed = await close()

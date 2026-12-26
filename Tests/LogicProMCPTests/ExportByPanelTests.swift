@@ -59,12 +59,22 @@ struct ExportByPanelTests {
         #expect(outcome.stage == "folder_key_withheld")
         #expect(model.keys.isEmpty && model.presses == 0)
         #expect(model.sheetCancels == (replaced ? 0 : 1))
+<<<<<<< HEAD
         #expect(replaced ? model.panelIsOpen() : !model.panelIsOpen())
         if replaced {
             let hintMentionsOpenPanel = try #require(outcome.hint?.contains("left open"))
             #expect(hintMentionsOpenPanel)
             let hintMentionsChangedSheet = try #require(outcome.hint?.contains("The sheet changed."))
             #expect(hintMentionsChangedSheet)
+=======
+        if replaced {
+            #expect(model.panelIsOpen())
+            let hint = try #require(outcome.hint)
+            #expect(hint.contains("left open"))
+            #expect(hint.contains("The sheet changed."))
+        } else {
+            #expect(!model.panelIsOpen())
+>>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
         }
     }
 
@@ -89,7 +99,7 @@ struct ExportByPanelTests {
         #expect(outcome.stage == "folder_key_withheld")
         #expect(model.keys.isEmpty && model.presses == 0)
         #expect(model.sheetCancels == (value.isEmpty ? 1 : 0))
-        #expect(model.panelIsOpen() == !value.isEmpty)
+        if value.isEmpty { #expect(!model.panelIsOpen()) } else { #expect(model.panelIsOpen()) }
     }
 
     @Test(arguments: ["", "/another/folder/"])
@@ -100,11 +110,18 @@ struct ExportByPanelTests {
         model.editedPath = path
         let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
         #expect(outcome.stage == "folder_key_withheld")
+<<<<<<< HEAD
         let hintMentionsOpenPanel = try #require(outcome.hint?.contains("left open"))
         #expect(hintMentionsOpenPanel)
         let detail = path.isEmpty ? "The original path was cleared." : "The original path changed."
         let hintMentionsDetail = try #require(outcome.hint?.contains(detail))
         #expect(hintMentionsDetail)
+=======
+        let hint = try #require(outcome.hint)
+        #expect(hint.contains("left open"))
+        let detail = path.isEmpty ? "The original path was cleared." : "The original path changed."
+        #expect(hint.contains(detail))
+>>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
         #expect(model.panelIsOpen() && model.sheetCancels == 0)
         #expect(model.keys.isEmpty && model.presses == 0)
     }
