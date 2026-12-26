@@ -2583,6 +2583,9 @@ private func makeTempoSliderFixture(
     builder.setAttribute(table, kAXRowsAttribute as String, rows)
     let count = made(kAXStaticTextRole as String, "항목 수")
     builder.setAttribute(count, kAXValueAttribute as String, "\(events.count)개의 이벤트")
+    // Rebuilt digit sliders reuse 7_400 onward. Keep the persistent header in the table's allocation.
+    let header = made(group, nil, ["위치", "템포", "SMPTE 위치"].map { made(kAXButtonRole as String, $0) })
+    builder.setAttribute(table, kAXHeaderAttribute as String, header)
     builder.setChildren(window, [controlBar, table, count])
     return (app, tempoSlider)
 }

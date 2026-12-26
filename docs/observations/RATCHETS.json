@@ -9,14 +9,6 @@
       "horizontalZoomSlider→가로 확대/축소",
       "keyCommandsControlSurfaceColumnTitle→控制介面",
       "midiImportTempoAlertText→Tempo-Informationen",
-      "mutedRegionDescription→%@, muta",
-      "mutedRegionDescription→%@, silenciado",
-      "mutedRegionDescription→%@, son désactivé",
-      "mutedRegionDescription→%@, stummgeschaltet",
-      "mutedRegionDescription→%@, 음소거",
-      "mutedRegionDescription→%@、ミュート中",
-      "mutedRegionDescription→%@，已静音",
-      "mutedRegionDescription→%@，已靜音",
       "projectOrSectionMenuItem→Project or Section...",
       "projectOrSectionMenuItem→프로젝트 또는 섹션...",
       "projectPickerWindow→choose project",
@@ -43,31 +35,25 @@
     ],
     "unmeasured_coverage": {
       "en-US": [
-        "mutedRegionDescription",
         "transportRecordArmExclusion"
       ],
       "ko-KR": [
-        "automationModeTrim",
-        "mutedRegionDescription"
+        "automationModeTrim"
       ],
       "ja-JP": [
         "automationModeTrim",
-        "mutedRegionDescription",
         "transportRecordArmExclusion"
       ],
       "de-DE": [
         "automationModeTrim",
-        "mutedRegionDescription",
         "transportRecordArmExclusion"
       ],
       "es-ES": [
         "automationModeTrim",
-        "mutedRegionDescription",
         "transportRecordArmExclusion"
       ],
       "fr-FR": [
         "automationModeTrim",
-        "mutedRegionDescription",
         "sendLevelKnobHelpKeyword",
         "sideChainPopupHelp"
       ],
@@ -76,7 +62,6 @@
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
         "midiEffectSlotHelpKeyword",
-        "mutedRegionDescription",
         "outputSlotHelpKeyword",
         "sendLevelKnobHelpKeyword",
         "sendSlotHelpKeyword",
@@ -89,7 +74,6 @@
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
         "midiEffectSlotHelpKeyword",
-        "mutedRegionDescription",
         "outputSlotHelpKeyword",
         "sendLevelKnobHelpKeyword",
         "sendSlotHelpKeyword",
@@ -98,7 +82,6 @@
       ],
       "zh-CN": [
         "automationModeTrim",
-        "mutedRegionDescription",
         "transportRecordArmExclusion"
       ],
       "zh-TW": [
@@ -106,7 +89,6 @@
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
         "midiEffectSlotHelpKeyword",
-        "mutedRegionDescription",
         "nonInsertButtonText",
         "outputSlotHelpKeyword",
         "sendLevelKnobHelpKeyword",

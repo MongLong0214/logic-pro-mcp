@@ -78,8 +78,37 @@ def window_evidence(it):
             for w in it.get(it.app(), "AXWindows") or []]
 
 
+def discovery_evidence(it, tempo):
+    # Keep raw labels, including whitespace. The server prunes tables/outlines
+    # and checks both title and description without trimming either.
+    def visit(node, path, inside, selected):
+        role = it.get(node, "AXRole")
+        path = path + [role]
+        if role in ("AXTable", "AXOutline", "AXStaticText"):
+            item = dict(path=path, outsideContentTables=not inside,
+                        title=it.get(node, "AXTitle"), description=it.get(node, "AXDescription"))
+            if role == "AXTable":
+                header = it.get(node, "AXHeader")
+                item["columns"] = [it.get(c, "AXTitle") or it.get(c, "AXDescription")
+                                   for c in it.ax.children(header)] if header else None
+            if role == "AXStaticText" and selected:
+                item["value"] = it.get(node, "AXValue")
+            yield item
+        inside = inside or role in ("AXTable", "AXOutline")
+        if len(path) < 12 and (selected or not inside):
+            for child in it.ax.children(node):
+                yield from visit(child, path, inside, selected)
+
+    for index, w in enumerate(it.get(it.app(), "AXWindows") or []):
+        nodes = [item for child in it.ax.children(w) for item in visit(child, [], False, w == tempo)]
+        it.note(window=index, title=it.get(w, "AXTitle"), discovery=nodes)
+        columns = [item["columns"] for item in nodes if "columns" in item]
+        print(f"AX window[{index}] columns", json.dumps(columns, ensure_ascii=False), flush=True)
+
+
 def generation(it, window):
     params = {"uri": "logic://tempo/map"}
+    discovery_evidence(it, window)
     before = read(it, window)
     it.note(method="resources/read", params=params, windows=window_evidence(it), rows=before)
     response = it.send("resources/read", params)

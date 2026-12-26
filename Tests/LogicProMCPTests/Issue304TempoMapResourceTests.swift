@@ -4,6 +4,20 @@ import MCP
 import Testing
 @testable import LogicProMCP
 
+extension FakeAXRuntimeBuilder {
+    func setTempoTestHeader(_ table: AXUIElement, base: Int,
+                            titles: [String] = ["Position", "Tempo", "SMPTE Position"]) {
+        let header = element(base)
+        setAttribute(table, kAXHeaderAttribute as String, header)
+        let columns = titles.enumerated().map { index, title in
+            let column = element(base + index + 1)
+            setAttribute(column, index == 1 ? kAXDescriptionAttribute as String : kAXTitleAttribute as String, title)
+            return column
+        }
+        setChildren(header, columns)
+    }
+}
+
 @Suite("#304 target-bound Tempo List resource")
 struct Issue304TempoMapResourceTests {
     @Test func actualTempoListProducerIsPubliclyReadableWithoutOpeningOrWriting() async throws {
@@ -46,6 +60,51 @@ struct Issue304TempoMapResourceTests {
         #expect(fixture.builder.setCalls.isEmpty)
         if mode.hasPrefix("late_") { #expect(fixture.rowReads == 2) }
         if mode == "late_final_arrange" { #expect(fixture.finalMutations == 1) }
+    }
+
+    @Test(arguments: ["event_beside", "event_only", "ambiguous", "help_tag", "unreadable_header", "wrong_order"])
+    func tempoWindowRequiresOrderedHeaders(mode: String) async throws {
+        let fixture = TempoResourceFixture(mode: mode)
+        let body = try resourceBody(try await ResourceHandlers.read(uri: "logic://tempo/map",
+            cache: StateCache(), router: await fixture.router()))
+        if mode == "event_beside" || mode == "help_tag" {
+            #expect(body["generation"] is String)
+            #expect(fixture.rowReads == 2)
+        } else {
+            #expect(body["state"] as? String == "C")
+            #expect(body["write_attempted"] as? Bool == false)
+            #expect(fixture.rowReads == 0)
+            if mode == "ambiguous" {
+                #expect(body["reason"] as? String == "tempo_list_ambiguous")
+                #expect(body["candidate_count"] as? Int == 2)
+            }
+            if mode == "unreadable_header" {
+                let hint = try #require(body["hint"] as? String)
+                #expect(hint.contains("AXHeader"))
+            }
+            if mode == "event_only" || mode == "wrong_order" {
+                let hint = try #require(body["hint"] as? String)
+                #expect(hint.contains("candidates=0"))
+                #expect(hint.contains("tempoColumns=false"))
+            }
+        }
+        #expect(fixture.builder.actionCalls.isEmpty)
+        #expect(fixture.builder.setCalls.isEmpty)
+    }
+
+    @Test(arguments: ["closed", "missing_label", "ambiguous"])
+    func discoveryReportsTheRejectedWindowCensus(mode: String) async throws {
+        let fixture = TempoResourceFixture(mode: mode)
+        let body = try resourceBody(try await ResourceHandlers.read(uri: "logic://tempo/map",
+            cache: StateCache(), router: await fixture.router()))
+        let hint = try #require(body["hint"] as? String)
+        #expect(hint.contains(mode == "ambiguous" ? "candidates=2" : "candidates=0"))
+        #expect(hint.contains("window[0] tables=0"))
+        if mode == "missing_label" { #expect(hint.contains("window[1] tables=1 countLabels=0")) }
+        if mode == "ambiguous" { #expect(hint.contains("window[2] tables=1 countLabels=1")) }
+        #expect(body["write_attempted"] as? Bool == false)
+        #expect(body["generation"] == nil)
+        #expect(fixture.builder.actionCalls.isEmpty)
     }
 
     @Test func observedEmptyTempoListRemainsDistinctFromUnavailableAndGlobalCompletion() async throws {
@@ -118,6 +177,10 @@ private final class TempoResourceFixture: @unchecked Sendable {
         builder.setChildren(rail, [])
         builder.setChildren(arrange, [rail])
         builder.setRole(table, kAXTableRole as String)
+        builder.setTempoTestHeader(table, base: 304_100)
+        if mode == "wrong_order" {
+            builder.setTempoTestHeader(table, base: 304_110, titles: ["Position", "SMPTE Position", "Tempo"])
+        }
         builder.setRole(count, kAXStaticTextRole as String)
         builder.setAttribute(count, kAXDescriptionAttribute as String, AXLocalePolicy.tempoListNumberOfItemsLabel.canonical)
         builder.setAttribute(count, kAXValueAttribute as String, "1 event")
@@ -138,6 +201,26 @@ private final class TempoResourceFixture: @unchecked Sendable {
         builder.setChildren(table, [row])
         builder.setAttribute(table, "AXRows", [row])
         builder.setChildren(count, [])
+        if ["event_beside", "event_only", "unreadable_header", "help_tag"].contains(mode) {
+            let other = builder.element(304_120)
+            let label = builder.element(304_121)
+            builder.setRole(other, kAXTableRole as String)
+            builder.setRole(label, kAXStaticTextRole as String)
+            builder.setAttribute(label, kAXDescriptionAttribute as String, "Number of Items")
+            builder.setAttribute(label, kAXValueAttribute as String, "4 Events")
+            if mode == "help_tag" {
+                let tag = builder.element(304_122)
+                builder.setRole(tag, kAXHelpTagRole as String)
+                builder.setChildren(tag, [other, label])
+                builder.setAttribute(app, kAXWindowsAttribute as String, [tag, tempoWindow, arrange])
+            } else {
+                builder.setChildren(arrange, [rail, other, label])
+                builder.setTempoTestHeader(other, base: 304_130,
+                    titles: ["L", "M", "Position", "Status", "Ch", "Num", "Val", "Length/Info"])
+                builder.setAttribute(app, kAXWindowsAttribute as String, mode == "event_only" ? [arrange] : [tempoWindow, arrange])
+            }
+        }
+        if mode == "missing_label" { builder.setChildren(tempoWindow, [table]) }
         if mode == "closed" { builder.setAttribute(app, kAXWindowsAttribute as String, [arrange]) }
         if mode == "foreign_document" { builder.setAttribute(tempoWindow, kAXDocumentAttribute as String, "file:///tmp/foreign.logicx/") }
         if mode == "missing_document" { builder.removeAttribute(tempoWindow, kAXDocumentAttribute as String) }
@@ -154,9 +237,16 @@ private final class TempoResourceFixture: @unchecked Sendable {
             builder.setRole(competing, kAXWindowRole as String)
             builder.setAttribute(competing, kAXDocumentAttribute as String,
                 mode == "foreign_competitor" ? "file:///tmp/foreign.logicx/" : document)
-            // Both windows structurally offer the existing table/count; a foreign
-            // candidate must not be filtered to turn ambiguous discovery into success.
-            builder.setChildren(competing, [table, count])
+            // A foreign candidate must not be filtered to turn ambiguous discovery into success.
+            let secondTable = builder.element(304_140)
+            builder.setRole(secondTable, kAXTableRole as String)
+            builder.setTempoTestHeader(secondTable, base: 304_141)
+            let secondCount = builder.element(304_145)
+            builder.setRole(secondCount, kAXStaticTextRole as String)
+            builder.setAttribute(secondCount, kAXDescriptionAttribute as String, "Number of Items")
+            builder.setAttribute(secondCount, kAXValueAttribute as String, "1 Event")
+            builder.setAttribute(secondTable, kAXRowsAttribute as String, [row])
+            builder.setChildren(competing, [secondTable, secondCount])
             builder.setAttribute(app, kAXWindowsAttribute as String, [arrange, tempoWindow, competing])
         }
     }
@@ -184,6 +274,10 @@ private final class TempoResourceFixture: @unchecked Sendable {
                 }
                 return nil
             }, attributeValueResultHandler: { [self] element, attribute in
+                if mode == "unreadable_header", CFEqual(element, builder.element(304_120)),
+                   attribute == kAXHeaderAttribute as String {
+                    return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                }
                 if mode == "late_final_arrange", rowReads == 2, finalMutations == 0,
                    CFEqual(element, tempoWindow), attribute == kAXDocumentAttribute as String {
                     finalMutations += 1

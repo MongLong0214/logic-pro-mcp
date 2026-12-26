@@ -1210,7 +1210,7 @@ def check_edges():
     assert not reusable(op, "after", fake_attempt(op, "after"))
     with tempfile.TemporaryDirectory() as tmp:
         cache = Path(tmp) / "run.resume.json"
-        identity = dict(sha256="abc", build="7801", language="en-US")
+        identity = dict(sha256="abc", build="1", language="en-US")
         passed = {(op, "before"), (op, "eof")}
         save_cases(cache, identity, passed)
         assert resumed_cases(cache, identity) == passed
