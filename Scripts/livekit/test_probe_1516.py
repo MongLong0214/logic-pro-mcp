@@ -15,6 +15,8 @@ class ObserverTests(TestCase):
         self.tree = {"window": ["bar"], "bar": ["play", "group"], "group": ["click"]}
         self.fields = {
             "app": {"AXWindows": ["window"]},
+            "setup": {"AXRole": "AXWindow", "AXTitle": "Key Commands"},
+            "tag": {"AXRole": "AXHelpTag"},
             "window": {"AXRole": "AXWindow", "AXTitle": "Split - Tracks"},
             "bar": {"AXRole": "AXGroup", "AXDescription": "Control Bar"},
             "play": {"AXRole": "AXCheckBox", "AXDescription": "Play", "AXValue": 0},
@@ -92,6 +94,87 @@ class ObserverTests(TestCase):
         with self.assertRaisesRegex(RuntimeError, "region identity changed.*different"):
             probe.select_exact(it, rows, [0])
         it.ax.set.assert_not_called()
+
+    @patch.object(probe.time, "sleep")
+    def test_setup_census_ignores_tags_and_waits_for_close(self, sleep):
+        self.fields["app"]["AXWindows"] = ["window", "tag"]
+        initial = probe.windows(self.it)
+        self.assertEqual(initial, ["window"])
+        self.assertEqual(len(probe.window_state(self.it)["windows"]), 1)
+        self.fields["app"]["AXWindows"] = ["window", "setup"]
+        def settle(_):
+            self.fields["app"]["AXWindows"] = ["tag", "window"]
+        sleep.side_effect = settle
+        probe.wait_for_windows(self.it, initial, probe.describe_windows(self.it, initial))
+        sleep.assert_called_once()
+        self.fields["app"]["AXWindows"] = ["setup"]
+        with self.assertRaisesRegex(RuntimeError, "before.*Split - Tracks.*after.*Key Commands"):
+            probe.wait_for_windows(self.it, initial, probe.describe_windows(self.it, initial), limit=0)
+
+    @patch.object(probe, "failure", return_value="missed flip")
+    @patch.object(probe, "packets", side_effect=[[], ["BF627F", "BF627F", "BF6200", "BF627F", "BF6200", "BF237F"]])
+    @patch.object(probe.time, "sleep")
+    def test_missed_flip_still_scores_split(self, *_):
+        pool = Mock()
+        def sample():
+            self.fields["app"]["AXWindows"] = ["window", "setup"]
+            return False
+        def finish():
+            self.fields["app"]["AXWindows"] = ["window"]
+            return True
+        steps = iter([sample, finish])
+        pool.submit.return_value.done.side_effect = lambda: next(steps)()
+        pool.submit.return_value.result.return_value = (
+            dict(bound_operations=["transport.toggle_metronome"], source_unverified_operations=["edit.split"]), False)
+        passed, errors = set(), {}
+        probe.setup(self.it, pool, "apply", results=(passed, errors))
+        self.assertEqual(passed, {"apply_split"})
+        self.assertEqual(errors, {"apply_metronome": "missed flip"})
+        pool.submit.assert_called_once()
+
+    @patch.object(probe, "failure", return_value="observation failed")
+    @patch.object(probe, "split_once", return_value=["pieces"])
+    @patch.object(probe, "select_exact")
+    @patch.object(probe, "wrong_focus", side_effect=[RuntimeError("pane"), None])
+    @patch.object(probe, "open_copy")
+    @patch.object(probe, "prepare", return_value=["a", "b"])
+    @patch.object(probe, "regions", return_value=["a", "b"])
+    @patch.object(probe, "background")
+    @patch.object(probe, "click", side_effect=[0, 1, 0])
+    @patch.object(probe, "setup")
+    def test_independent_points_continue_after_failed_observations(self, setup, *_):
+        it = self.it
+        it.out = probe.Path("/tmp/probe")
+        it.copy = it.out / "Other.logicx"
+        it.read_logic_version.return_value = "13.0"
+        it.locale.return_value = "en-US"
+        it.read_document_count.return_value = 1
+        it.osa.return_value = str(it.copy)
+        self.fields["app"]["AXFocusedWindow"] = "window"
+        def run(it, pool, mode, consent=True, results=None):
+            if not consent:
+                return
+            if mode == "apply":
+                raise RuntimeError("window census")
+            results[0].update({"check_metronome", "check_split"})
+        setup.side_effect = run
+        passed, errors = set(), {}
+        probe.exercise(it, None, passed, errors)
+        self.assertEqual(set(errors), {"apply_metronome", "apply_split", "piano_roll"})
+        self.assertEqual(passed, set(probe.POINTS) - set(errors) - {"cleanup"})
+        self.assertEqual(setup.call_count, 3)
+
+    @patch.object(probe, "packets", return_value=[])
+    def test_observer_failure_waits_for_inflight_request(self, _packets):
+        pool = Mock()
+        def lose_windows():
+            self.fields["app"]["AXWindows"] = None
+            return False
+        pool.submit.return_value.done.side_effect = lose_windows
+        pool.submit.return_value.result.return_value = ({}, False)
+        with self.assertRaisesRegex(RuntimeError, "census unreadable"):
+            probe.setup(self.it, pool, "apply", False)
+        pool.submit.return_value.result.assert_called_once()
 
     def test_nested_button_when_first_group_only_has_play(self):
         self.assertEqual(probe.click(self.it), 1)
