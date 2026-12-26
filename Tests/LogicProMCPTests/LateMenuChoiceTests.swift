@@ -217,7 +217,8 @@ final class LateMenuClock: @unchecked Sendable {
             return toolStateCResult(.operationTimeout, extras: ["playhead_restored": true])
         }
         let body = try #require(sharedJSONObject(sharedToolText(reply)))
-        #expect(body["playhead_restored"] as? Bool == true)
+        let playheadRestored = try #require(body["playhead_restored"] as? Bool)
+        #expect(playheadRestored)
         #expect(body["state"] as? String == (chosen ? "B" : "C"))
         if chosen { #expect(body["name"] as? String == "Deluxe Classic") }
     }
