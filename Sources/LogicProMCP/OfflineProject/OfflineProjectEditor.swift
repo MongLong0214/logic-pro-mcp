@@ -1381,7 +1381,14 @@ enum OfflineProjectEditor {
             }
         }
         // Save only while the front document is still ours.
-        guard await isFront(target, session), !(flex && Task.isCancelled), await session.save(target.path) else {
+        guard let front = await session.frontDocument() else {
+            return await fail("Front document unreadable before save")
+        }
+        guard canonical(URL(fileURLWithPath: front)).path == canonical(target).path else {
+            return await fail("Front document changed before save")
+        }
+        if flex && Task.isCancelled { return await fail("cancelled before save") }
+        guard await session.save(target.path) else {
             return await fail("Logic did not save the edited project")
         }
         // One close, not repeated: its result is read, and a refusal or an unknown result leaves the document as it is.

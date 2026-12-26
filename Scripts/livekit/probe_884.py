@@ -214,6 +214,7 @@ def closing_scan(sample, empty, witnessed, after, count):
 def monitored_edit(it, source, name, edits):
     # Keep AX on the main thread while Live waits for the two Logic saves.
     samples, failures = [], []
+    last_windows = []
     witnessed = None
     app = it.app()
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -225,6 +226,8 @@ def monitored_edit(it, source, name, edits):
             if witnessed is not None and witnessed not in windows:
                 witnessed = None
             seen = snapshot(it, windows)
+            if seen:
+                last_windows = seen
             dialog = any(modal or role in ("AXDialog", "AXSystemDialog") or it.get(w, "AXSheets")
                          for w, (_, role, _, modal) in zip(windows, seen))
             if dialog:
@@ -266,7 +269,15 @@ def monitored_edit(it, source, name, edits):
                         samples.append((None, None, (), False))
                         failures.append((seen, failure(error)))
             time.sleep(.025)
-        result = pending.result()
+        try:
+            result = pending.result()
+        except Exception as error:
+            try:
+                volume = saved(it.copy.parent / (name + ".logicx"))[TRACK].get(VOLUME, [])
+            except Exception as unreadable:
+                volume = failure(unreadable)
+            it.note(failed_edit=name, last_windows=last_windows, saved_volume=volume)
+            raise RuntimeError(f"{failure(error)} last_windows={last_windows} saved_volume={volume}") from error
     if failures or not safe_samples(samples):
         raise RuntimeError(f"{name} unsafe or unreadable mutation samples {failures[:2] or 'no samples'}")
     return result

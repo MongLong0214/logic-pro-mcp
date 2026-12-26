@@ -3576,6 +3576,9 @@ def promote(directory, binary):
     old = len(entries)
     entries[:] = [e for e in entries if e["operation"] not in operations]
     if len(entries) == old:
+        if operations:
+            print(f"{old} -> {old} (all eligible operations already off the list)")
+            return
         raise SystemExit("no listed operation passed all ten locales on this binary")
 
     # Match QualificationNotQualifiedList.markdown, preserving its static introduction.

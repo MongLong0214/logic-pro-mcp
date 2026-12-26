@@ -9,7 +9,7 @@ An operation with a row in the recipe table that the gate cannot read itself is 
 `Scripts/livekit/recipe_runner.py`, which the same qualification runs on the same binary.
 Nothing listed here is reported as qualified.
 
-Listed operations: 121
+Listed operations: 122
 
 ## By reason
 
