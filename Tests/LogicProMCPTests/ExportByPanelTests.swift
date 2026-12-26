@@ -48,6 +48,54 @@ struct ExportByPanelTests {
         #expect(lines[index - 1].contains("if frontmost is false then return"))
     }
 
+    @Test(arguments: [true, false])
+    func focusLossClosesOnlyTheOriginalFolderSheet(replaced: Bool) throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.focusStaysAway = true
+        model.changeEditorOnBlur = !replaced
+        model.replaceSheetOnBlur = replaced
+        let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
+        #expect(outcome.stage == "folder_key_withheld")
+        #expect(model.keys.isEmpty && model.presses == 0)
+        #expect(model.sheetCancels == (replaced ? 0 : 1))
+        #expect(replaced ? model.panelIsOpen() : !model.panelIsOpen())
+        if replaced {
+            let hintMentionsOpenPanel = try #require(outcome.hint?.contains("left open"))
+            #expect(hintMentionsOpenPanel)
+            let hintMentionsChangedSheet = try #require(outcome.hint?.contains("The sheet changed."))
+            #expect(hintMentionsChangedSheet)
+        }
+    }
+
+    @Test func foreignFrontWindowStopsWaitingBeforeAppKitClearsThePath() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.focusStaysAway = true
+        model.backgroundDuringSheet = true
+        let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
+        #expect(outcome.stage == "folder_key_withheld")
+        #expect(model.keys.isEmpty && model.presses == 0)
+        #expect(!model.panelIsOpen())
+    }
+
+    @Test(arguments: ["", "/another/folder/"])
+    func editedFolderIsLeftOpen(_ path: String) throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.focusStaysAway = true
+        model.editedPath = path
+        let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
+        #expect(outcome.stage == "folder_key_withheld")
+        let hintMentionsOpenPanel = try #require(outcome.hint?.contains("left open"))
+        #expect(hintMentionsOpenPanel)
+        let detail = path.isEmpty ? "The original path was cleared." : "The original path changed."
+        let hintMentionsDetail = try #require(outcome.hint?.contains(detail))
+        #expect(hintMentionsDetail)
+        #expect(model.panelIsOpen() && model.sheetCancels == 0)
+        #expect(model.keys.isEmpty && model.presses == 0)
+    }
+
     @Test("a project behind another one is bounced to the given folder and name, with the settings read from the window")
     func bouncesTheNamedProject() throws {
         let place = try Place(), model = place.logic()

@@ -911,10 +911,12 @@ extension AXLogicProElements {
             return strips.allSatisfy { strip in now.contains { CFEqual($0, strip) } }
         }
         let aligned = mixerHolds(originalChildren)
-        if aligned && original.map(\.index) == [index] { return .refused("target_already_selected_row") }
         if let layout = mixerTrackLayoutRefusal(mixer: mixer, census: census, runtime: runtime,
                                                 requireUniqueMapping: !aligned) {
             return .refused(layout)
+        }
+        if aligned && original.map(\.index) == [index] {
+            return permitted() ? .selected : .custodyLost
         }
         let sources = originalChildren.map { AXMixerStripBinding.Binding(window: window, mixer: mixer, strip: $0, document: document) }
         func sourcesHeld() -> Bool {
@@ -1051,25 +1053,32 @@ extension AXLogicProElements {
             guard let inner = children(sibling) else { return "mixer_view_unread" }
             controls.append(contentsOf: inner)
         }
+        var hasMenu = false
         var modeGroups: [[AXUIElement]] = []
         var filterGroups: [[AXUIElement]] = []
         for control in controls {
             guard let controlRole = role(control) else { return "mixer_view_unread" }
+            if controlRole == kAXMenuButtonRole as String { hasMenu = true }
             guard controlRole == kAXRadioGroupRole as String || controlRole == kAXGroupRole as String else { continue }
             guard let members = children(control) else { return "mixer_view_unread" }
             let roles = members.map(role)
-            if controlRole == kAXRadioGroupRole as String, members.count == 3,
-               roles.allSatisfy({ $0 == kAXRadioButtonRole as String }) { modeGroups.append(members) }
-            if controlRole == kAXGroupRole as String, members.count == 8,
-               roles.allSatisfy({ $0 == kAXCheckBoxRole as String }) { filterGroups.append(members) }
+            if controlRole == kAXRadioGroupRole as String, members.count == 3 {
+                guard roles.allSatisfy({ $0 == kAXRadioButtonRole as String }) else { return "mixer_view_unread" }
+                modeGroups.append(members)
+            }
+            if controlRole == kAXGroupRole as String,
+               members.count == 8 || roles.contains(kAXCheckBoxRole as String) {
+                guard members.count == 8, roles.allSatisfy({ $0 == kAXCheckBoxRole as String })
+                else { return "mixer_type_filters_unread" }
+                filterGroups.append(members)
+            }
         }
-        // Single, Tracks, All: Tracks is the selected radio at position 1, and the three titles are
-        // those labels in that order.
-        // A narrow Mixer, as beside an open Browser, folds both away into one menu button (measured on Logic
-        // 13.0). The names below then have to say which strip is whose, so no two tracks may share one.
-        let folded = modeGroups.isEmpty && filterGroups.isEmpty
-            && controls.contains { role($0) == kAXMenuButtonRole as String }
-        if !folded {
+        // Logic can fold just the filters beside the Inspector, or both groups beside
+        // the Browser. Check every visible group and require unique names if either folds.
+        let folded = modeGroups.isEmpty || filterGroups.isEmpty
+        if modeGroups.isEmpty {
+            guard hasMenu else { return "mixer_view_unread" }
+        } else {
             guard modeGroups.count == 1, let modes = modeGroups.first else { return "mixer_view_unread" }
             let modeLabels = [AXLocalePolicy.mixerPresentationSingle, AXLocalePolicy.mixerPresentationTracks,
                               AXLocalePolicy.mixerPresentationAll]
@@ -1079,6 +1088,10 @@ extension AXLogicProElements {
             else { return "mixer_view_unread" }
             guard selected[1] == true || (allowAll && requireUniqueMapping && selected[2] == true)
             else { return "mixer_not_in_tracks_view" }
+        }
+        if filterGroups.isEmpty {
+            guard hasMenu else { return "mixer_type_filters_unread" }
+        } else {
             guard filterGroups.count == 1, let filters = filterGroups.first else { return "mixer_type_filters_unread" }
             let filterValues = filters.map(flag)
             guard filterValues.allSatisfy({ $0 != nil }) else { return "mixer_type_filters_unread" }
@@ -1116,8 +1129,8 @@ extension AXLogicProElements {
             }
             guard headerName.utf8.elementsEqual(stripName.utf8) else { return "mixer_strips_differ_from_track_headers" }
             let unique = names.insert(headerName).inserted
-            if requireUniqueMapping && (!unique || headerName.isEmpty) { return "mixer_names_not_unique" }
             guard unique || !folded else { return "mixer_view_folded_and_names_not_unique" }
+            if requireUniqueMapping && (!unique || headerName.isEmpty) { return "mixer_names_not_unique" }
         }
         return nil
     }
@@ -1721,11 +1734,11 @@ extension AXLogicProElements {
         // and record-arm, and vice versa. Derived from the policy sets rather than passed in, so a
         // caller cannot pair a label set with the wrong identity.
         let id: SelectorID
-        if labels == AXLocalePolicy.trackSoloButton.labels {
+        if labels == UIFlow.solo.labels {
             id = .trackHeaderSoloToggle
-        } else if labels == AXLocalePolicy.trackRecordEnableCheckbox.labels {
+        } else if labels == UIFlow.arm.labels {
             id = .trackHeaderArmToggle
-        } else if labels == AXLocalePolicy.trackInputMonitoringButton.labels {
+        } else if labels == UIFlow.monitor.labels {
             id = .trackHeaderInputMonitoringToggle
         } else {
             id = .trackHeaderMuteToggle
@@ -1822,7 +1835,7 @@ extension AXLogicProElements {
         in header: AXUIElement, ax: AXHelpers.Runtime, observingExposure: AXTrackBinding.Exposure? = nil
     ) -> AXUIElement? {
         findTrackToggleControl(
-            in: header, labels: AXLocalePolicy.trackRecordEnableCheckbox.labels, legacyTitle: "R", ax: ax,
+            in: header, labels: UIFlow.arm.labels, legacyTitle: "R", ax: ax,
             observingExposure: observingExposure
         )
     }
@@ -1831,7 +1844,7 @@ extension AXLogicProElements {
     static func findTrackMuteButton(trackIndex: Int, runtime: Runtime = .production) -> AXUIElement? {
         guard let header = findTrackHeader(at: trackIndex, runtime: runtime) else { return nil }
         return findTrackToggleControl(
-            in: header, labels: AXLocalePolicy.trackMuteButton.labels, legacyTitle: AXLocalePolicy.legacyMuteTitle, runtime: runtime
+            in: header, labels: UIFlow.mute.labels, legacyTitle: AXLocalePolicy.legacyMuteTitle, runtime: runtime
         )
     }
 
@@ -1839,7 +1852,7 @@ extension AXLogicProElements {
     static func findTrackSoloButton(trackIndex: Int, runtime: Runtime = .production) -> AXUIElement? {
         guard let header = findTrackHeader(at: trackIndex, runtime: runtime) else { return nil }
         return findTrackToggleControl(
-            in: header, labels: AXLocalePolicy.trackSoloButton.labels, legacyTitle: AXLocalePolicy.legacySoloTitle, runtime: runtime
+            in: header, labels: UIFlow.solo.labels, legacyTitle: AXLocalePolicy.legacySoloTitle, runtime: runtime
         )
     }
 
@@ -1878,7 +1891,7 @@ extension AXLogicProElements {
             switch AXHelpers.getAttributeResult(checkbox, kAXDescriptionAttribute as String, runtime: ax)
                 as Result<String?, AXHelpers.AXStatusError> {
             case .success(let description):
-                if AXLocalePolicy.trackInputMonitoringButton.matches(description, mode: .exact) {
+                if UIFlow.monitor.matches(description, mode: .exact) {
                     candidates.append(checkbox)
                 }
             case .failure(let error) where error.isDefinitiveAbsence:

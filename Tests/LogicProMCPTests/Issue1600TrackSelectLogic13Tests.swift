@@ -304,11 +304,15 @@ final class Logic13SelectFixture: @unchecked Sendable {
     static let firstRefusal = HonestContract.encodeStateC(error: .unsupportedState, hint: "first toggle",
         extras: ["selection_error": "selection_not_exclusive", "write_attempted": false])
 
-    func foldMixerToolbar() {
+    func foldMixerToolbar(showMode: Bool = false, showFilters: Bool = false, menu: Bool = true) {
         let more = b.element(1_600_070)
         b.setAttribute(more, kAXRoleAttribute as String, kAXMenuButtonRole as String)
         b.setChildren(more, [])
-        b.setChildren(b.element(1_600_006), [more])
+        var controls: [AXUIElement] = []
+        if showMode { controls.append(b.element(1_600_007)) }
+        if showFilters { controls.append(b.element(1_600_008)) }
+        if menu { controls.append(more) }
+        b.setChildren(b.element(1_600_006), controls)
     }
 
     func setDocument(_ document: String) { b.setAttribute(window, kAXDocumentAttribute as String, document) }
@@ -583,6 +587,73 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(AccessibilityChannel.isNotSelectedAlone(f.rows[1], runtime: f.runtime))
         f.alsoSelect(1)
         #expect(AccessibilityChannel.isNotSelectedAlone(f.rows[3], runtime: f.runtime))
+    }
+
+    @Test(arguments: [2, 3], ["select", "rename"])
+    func inspectorFoldsOnlyFilters(selected: Int, command: String) async throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: selected)
+        f.foldMixerToolbar(showMode: true)
+        f.renamePeers = []
+        let logic = AXLogicProElements.Runtime(logicProPID: { 1_600_900 }, ax: f.runtime.ax,
+            observeHost: { _ in .init(logicVersion: "13.0", logicBuild: "7801") })
+        let router = ChannelRouter()
+        await router.register(AccessibilityChannel(runtime: .axBacked(
+            isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true }, logicRuntime: logic,
+            trackRenameMouseRuntime: .init(postMouseEvent: { _, _, _ in false }, postKeyEvent: { _ in false },
+                postUnicodeScalar: { _ in false }, sleepMicros: { _ in }, canPost: { false }),
+            processRuntime: f.processRuntime, canPostEvents: { false })))
+        let answer = await TrackDispatcher.handle(command: command,
+            params: command == "rename" ? ["index": .int(2), "name": .string("Probe A")] : ["index": .int(2)],
+            router: router, cache: StateCache())
+        let body = try #require(decodedJSONObject(sharedToolText(answer)))
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(f.events.filter { $0.hasPrefix("mixer_write:") } == (selected == 2 ? [] : ["mixer_write:2"]))
+        #expect((command == "rename") ? f.events.contains("rename:2") : !f.events.contains("rename:2"))
+    }
+
+    @Test func partiallyFoldedMixerReportsTheLayoutEvenOnTheSelectedRow() {
+        func check(_ f: Logic13SelectFixture, _ reason: String, target: Int = 2) {
+            let outcome = AXLogicProElements.selectTrackOutcome(at: target, runtime: f.runtime, requireMixer: true)
+            #expect(outcome == .mixerRefused(reason))
+            #expect(f.events.isEmpty)
+        }
+        let shared = ["Keys", "Keys", "Bass"]
+        let duplicate = Logic13SelectFixture(headers: shared, strips: inOrder(shared), selected: 2)
+        duplicate.foldMixerToolbar(showMode: true)
+        check(duplicate, "mixer_view_folded_and_names_not_unique")
+        check(duplicate, "mixer_view_folded_and_names_not_unique", target: 0)
+
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.foldMixerToolbar(showMode: true, menu: false)
+        check(f, "mixer_type_filters_unread")
+        f.foldMixerToolbar(showFilters: true, menu: false)
+        check(f, "mixer_view_unread")
+        f.foldMixerToolbar(showMode: true)
+        f.showMixerInAllView()
+        check(f, "mixer_not_in_tracks_view", target: 3)
+
+        // An additional Aux prevents the stronger proof that permits All on a singleton.
+        let all = Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Aux", nil)], selected: 2, mode: 2)
+        all.foldMixerToolbar(showMode: true)
+        check(all, "mixer_not_in_tracks_view")
+
+        // Name fields follow strip owners. Swap two peers while row 2 stays aligned.
+        var peers = inOrder(names)
+        peers.swapAt(0, 1)
+        let mismatch = Logic13SelectFixture(headers: names, strips: peers, selected: 2)
+        mismatch.foldMixerToolbar(showMode: true)
+        #expect(mismatch.mixerSelectedStrip == 2)
+        #expect(mismatch.b.attributeValue(mismatch.b.element(1_600_400), kAXValueAttribute) as? String == names[1])
+        check(mismatch, "mixer_strips_differ_from_track_headers")
+
+        let off = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2, filtersOff: [1])
+        off.foldMixerToolbar(showFilters: true)
+        check(off, "mixer_type_filter_off")
+        off.foldMixerToolbar(showMode: true, showFilters: true)
+        off.b.setChildren(off.b.element(1_600_008), [off.b.element(1_600_020)])
+        check(off, "mixer_type_filters_unread")
+        f.foldMixerToolbar(showFilters: true)
+        #expect(f.outcome(3) == .selected)
     }
 
     /// Beside an open Browser the Mixer is narrow and folds its view switch and type filters into a menu button.
