@@ -8,28 +8,46 @@ import shutil
 import signal
 import subprocess
 import time
+import traceback
 from pathlib import Path
 
 from recipe_runner import FIXTURE, Live
+from probe_slot_kinds import select_mode
 
 POINTS = ("manual-selection", "repeat-selection", "automatic-rebank", "ambiguous-prefix", "wrong-cell", "undo-stale")
 TARGET = 18
 NEAR = (2, 10, 17, 18, 19)
 
 
-def wait_for(read, limit=5):
+def wait_for(label, read, matches=bool, limit=5):
     end = time.monotonic() + limit
-    while time.monotonic() < end:
-        result = read()
-        if result:
-            return result
+    while True:
+        try:
+            last = read()
+        except (RuntimeError, ValueError, StopIteration) as exc:
+            raise RuntimeError(f"waiting for {label}, last read failed: {exc}") from exc
+        if matches(last):
+            return last
+        if time.monotonic() >= end:
+            raise RuntimeError(f"waiting for {label}, last read {last!r}")
         time.sleep(.1)
-    raise RuntimeError(f"no settled reading for {read.__name__}")
+
+
+def failure(it, exc):
+    frame = traceback.extract_tb(exc.__traceback__)[-1]
+    window = it.window_evidence()
+    it.note(failure=str(exc), file=frame.filename, line=frame.lineno, window=window)
+    return f"{frame.filename}:{frame.lineno} {exc}, window={window}"
+
+
+def setup_call(it, op, **params):
+    reply, refused = it.call(op, params)
+    if refused:
+        raise RuntimeError(f"{op} {params} refused: {reply}")
 
 
 def strip(it, name):
-    row, = [e for e in it.ax.children(it.mixer_area()) if it.get(e, "AXRole") == "AXLayoutItem"
-            and it.strip(e)["name"] == name]
+    row, = [e for label, e in it.named_strips(it.mixer_area()) if label == name]
     return row
 
 
@@ -46,10 +64,10 @@ def gain(it, name):
     old = windows()
     if not old or it.ax.perform(button, "AXPress"):
         raise RuntimeError(f"cannot open EQ on {name}")
-    editor, = wait_for(lambda: [w for w in windows() if w not in old and not it.get(w, "AXDocument")
+    editor, = wait_for(f"{name} new EQ editor", lambda: [w for w in windows() if w not in old and not it.get(w, "AXDocument")
                                 and not it.get(w, "AXModal")])
     try:
-        slider, = wait_for(lambda: [e for e, _ in it.ax.walk(editor, 12) if it.get(e, "AXRole") == "AXSlider"
+        slider, = wait_for(f"{name} Peak 1 Gain slider", lambda: [e for e, _ in it.ax.walk(editor, 12) if it.get(e, "AXRole") == "AXSlider"
                                     and it.get(e, "AXDescription") == "Peak 1 Gain"])
         value = float(it.get(slider, "AXValue"))
         if not value.is_integer() or not 0 <= value <= 480:
@@ -57,12 +75,13 @@ def gain(it, name):
         return int(value)
     finally:
         it.ax.perform(it.get(editor, "AXCloseButton"), "AXPress")
-        wait_for(lambda: editor not in windows())
+        wait_for(f"{name} EQ editor closed", windows, lambda rows: editor not in rows)
 
 
 def rename(it, index, name):
-    it.call("tracks.rename", dict(index=index, name=name))
-    wait_for(lambda: it.read_tracks()[index] == name)
+    if it.read_tracks()[index] != name:
+        setup_call(it, "tracks.rename", index=index, name=name)
+    wait_for(f"header {index} named {name}", it.read_tracks, lambda rows: rows[index:index+1] == [name])
 
 
 def prepare(it):
@@ -70,8 +89,9 @@ def prepare(it):
     rename(it, 0, "T00000")
     for i in range(1, 24):
         before = it.read_tracks()
-        it.call("tracks.duplicate", dict(index=i-1, expected_name=before[i-1]))
-        wait_for(lambda: len(it.read_tracks()) == len(before) + 1)
+        setup_call(it, "tracks.duplicate", index=i-1, expected_name=before[i-1])
+        wait_for(f"{len(before)+1} tracks after duplicating {i-1}", it.read_tracks,
+                 lambda rows: len(rows) == len(before) + 1)
         if it.read_tracks()[i+1:] != before[i:]:
             raise RuntimeError("duplicate was not placed next to its source")
         rename(it, i, f"T{i:05}")
@@ -101,22 +121,28 @@ def bank_cells(data):
              for i in range(0, 56, 7)] for row in banks]
 
 
-def selected(it, names, index):
-    children = list(it.get(it.mixer_area(), "AXSelectedChildren") or [])
-    return it.read_tracks_selected() == [index] and children == [strip(it, names[index])]
+def selection(it):
+    area = it.mixer_area()
+    children = it.get(area, "AXSelectedChildren")
+    rows = list(it.named_strips(area))
+    return (it.read_tracks_selected(), None if children is None else
+            [next((label for label, row in rows if row == child), None) for child in children])
 
 
 def measure(it, point):
-    if point == "ambiguous-prefix":
-        rename(it, 17, "T00018X")
+    # Re-establish both names even if the preceding point failed halfway.
+    rename(it, 17, "T00018X" if point == "ambiguous-prefix" else "T00017")
     if point == "wrong-cell":
-        rename(it, 17, "T00017")
-        rename(it, TARGET, "Studio Grand")  # Logic draws StdGrn, not Studio.
+        # Keep Studio Grand unique in AX even when R11 names the instrument after its patch.
+        for index, name in enumerate(it.read_tracks()):
+            if name == "Studio Grand" and index != TARGET:
+                rename(it, index, f"I{index:05}")
+    rename(it, TARGET, "Studio Grand" if point == "wrong-cell" else "T00018")
     if point == "undo-stale":
-        rename(it, TARGET, "T00018")
         rename(it, TARGET, "OLD862")
-        it.call("edit.undo")
-        wait_for(lambda: it.read_tracks()[TARGET] == "T00018")
+        setup_call(it, "edit.undo")
+        wait_for("Undo restored header 18 to T00018", it.read_tracks,
+                 lambda rows: rows[TARGET:TARGET+1] == ["T00018"])
     names = it.read_tracks()
     before = {i: gain(it, names[i]) for i in NEAR}
     start = {"manual-selection": 1, "repeat-selection": TARGET, "automatic-rebank": 11,
@@ -124,11 +150,11 @@ def measure(it, point):
     for i in (22, start):
         if it.ax.set(it.mixer_area(), "AXSelectedChildren", [strip(it, names[i])]):
             raise RuntimeError(f"cannot select strip {i}")
-        wait_for(lambda: selected(it, names, i))
+        wait_for(f"Arrange [{i}] and Mixer [{names[i]}]", lambda: selection(it),
+                 lambda observed: observed == ([i], [names[i]]))
     time.sleep(.4)
     wanted = before[TARGET] + (1 if before[TARGET] < 480 else -1)
-    log = it.out / "midi.txt"
-    mark = log.stat().st_size
+    mark = len(it.read_midi_in(surface=True))
     incoming = it.out / "server.stderr"
     lcd_mark = incoming.stat().st_size
     old = list(it.get(it.app(), "AXWindows") or [])
@@ -136,9 +162,9 @@ def measure(it, point):
         track=TARGET, insert=0, plugin="Channel EQ", param="peak_1_gain",
         unit="mcu_raw_ax_value", value=wanted, mode="duplicate_applyback", project_expected_path=str(it.copy)))
     time.sleep(.5)
-    wire = [line[4:] for line in log.read_bytes()[mark:].decode().splitlines() if line.startswith("MCU:")]
+    wire = [line[4:] for line in it.read_midi_in(surface=True)[mark:]]
     pots = [m for m in wire if m.startswith("B01")]
-    restored = selected(it, names, start)
+    restored = selection(it) == ([start], [names[start]])
     banks = bank_cells(incoming.read_bytes()[lcd_mark:])
     progressed = (wire.count("902F7F") == 2 and len(banks) == 2 and
                   banks[0][2] == names[10] and banks[1][2] and banks[1][2] != banks[0][2] and
@@ -148,7 +174,8 @@ def measure(it, point):
         if editor not in old and not it.get(editor, "AXDocument") and not it.get(editor, "AXModal"):
             if any(it.get(e, "AXDescription") == "Peak 1 Gain" for e, _ in it.ax.walk(editor, 12)):
                 it.ax.perform(it.get(editor, "AXCloseButton"), "AXPress")
-                wait_for(lambda: editor not in (it.get(it.app(), "AXWindows") or []))
+                wait_for("server EQ editor closed", lambda: it.get(it.app(), "AXWindows"),
+                         lambda rows: rows and editor not in rows)
     after = {i: gain(it, names[i]) for i in NEAR}
     expected = dict(before)
     if point in ("ambiguous-prefix", "wrong-cell", "undo-stale"):
@@ -188,8 +215,11 @@ def main():
     results = {}
     opened = False
 
+    class StopProbe(Exception):
+        pass
+
     def stop(number, frame):
-        raise RuntimeError(f"signal {number}")
+        raise StopProbe(f"signal {number}")
 
     for sig in (signal.SIGALRM, signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, stop)
@@ -211,15 +241,34 @@ def main():
             it.start()
         finally:
             os.environ.pop("LOGIC_MCP_PROBE_862_LCD", None)
-        it.call("mixer.bank", {"direction": "left"})
-        wait_for(lambda: "connected LogicProMCP-MCU-Internal" in (out / "listen.log").read_text())
-        prepare(it)
+        it.ax.perform(it.window(), "AXRaise")
         with it.mixer_for_read():
+            select_mode(it, "mixerPresentationTracks")
+            headers = it.read_tracks()
+            wait_for(f"Tracks Mixer matching {headers}", it.read_strip_names,
+                     lambda rows: bool(headers) and rows[:len(headers)] == headers)
+            it.note(setup="Tracks Mixer ready", window=it.window_evidence())
+            # The first call starts deferred MCU. Its handshake can precede the LCD.
+            it.call("mixer.bank", {"direction": "left"})
+            wait_for("MCU listener connection", lambda: (out / "listen.log").read_text(),
+                     lambda log: "connected LogicProMCP-MCU-Internal" in log)
+            wait_for("initial debug MCU LCD packet",
+                     lambda: [line for line in (out / "server.stderr").read_text().splitlines()
+                              if line.startswith("LCD862 ")])
+            prepare(it)
             for point in POINTS:
-                results[point] = measure(it, point)
+                try:
+                    results[point] = measure(it, point)
+                except StopProbe:
+                    raise
+                except Exception as exc:
+                    results[point] = False, failure(it, exc)
     except Exception as exc:
+        reason = failure(it, exc)
+        if len(results) == len(POINTS):
+            results[POINTS[-1]] = False, f"{results[POINTS[-1]]}, teardown failed {reason}"
         for point in POINTS:
-            results.setdefault(point, (False, str(exc)))
+            results.setdefault(point, (False, reason))
     finally:
         signal.alarm(0)
         if it.server:
@@ -243,15 +292,17 @@ def main():
             if opened:
                 if it.read_document_count() == 1 and Path(it.osa("get path of front document")).resolve() == it.copy:
                     it.osa("close front document saving no")
-                wait_for(lambda: it.read_document_count() == 0)
+                wait_for("zero open documents", it.read_document_count, lambda count: count == 0)
             shutil.rmtree(work)
         except Exception as exc:
-            results[POINTS[-1]] = False, f"cleanup failed {exc}"
+            results[POINTS[-1]] = False, f"{results.get(POINTS[-1])}, cleanup failed {failure(it, exc)}"
         it.record.close()
     for point, (ok, seen) in results.items():
         print(f"PASS {point}" if ok else f"FAIL {point} {str(seen).replace(chr(10), ' ')}")
-    print(f"RESULT {sum(ok for ok, _ in results.values())}/{len(POINTS)}")
+    passed = sum(bool(ok) for ok, _ in results.values())
+    print(f"RESULT {passed}/{len(POINTS)}")
+    return int(passed != len(POINTS))
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

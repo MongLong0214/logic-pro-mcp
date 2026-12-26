@@ -796,6 +796,20 @@ struct MCUStripIdentityTests {
                                             MCUProtocol.encodeButton(.bankLeft, on: false)])
     }
 
+    @Test func unreadPreviousSelectionDoesNotHideAnIdentifiedDestination() async throws {
+        let surface = LCDBankSurface(response: .windows(fourWindows))
+        let channel = MCUChannel(transport: surface, cache: StateCache(),
+            axReadback: .init(readSelectedTrack: { await surface.buttonPresses.last?.track }),
+            stripNames: { indexedLCDNames(fourWindows) }, sleep: { _ in })
+        await surface.attach(channel: channel)
+        await surface.seedUpperRow(bank0Row)
+        let result = await channel.execute(operation: "track.select", params: ["index": "2"])
+        #expect(channelResultIsVerified(result))
+        #expect(await surface.buttonPresses == [.init(function: .select, track: 2)])
+        let fields = try #require(decodedJSONObject(result.message))
+        #expect(fields["selection_before_unread"] as? String != nil)
+    }
+
     @Test func identicalBanksDoNotProveTheLeftEdge() async {
         let windows = Array(repeating: bank0Row, count: 4)
         let surface = LCDBankSurface(response: .windows(windows, start: 3))
