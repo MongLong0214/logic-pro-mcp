@@ -32,7 +32,8 @@ def require(condition, detail):
 
 def packets(it):
     require(it.listener.poll() is None, "MIDI listener exited")
-    return [s for s in (it.out / "midi.txt").read_text().splitlines() if not s.startswith("MCU:")]
+    require((it.out / "midi.txt").is_file(), "MIDI listener output missing")
+    return it.read_midi_in()
 
 
 def windows(it):
@@ -520,6 +521,31 @@ def track_menu(it, title):
     require(it.get(item, "AXEnabled") == 1 and it.ax.perform(item, "AXPress") == 0, (title, "unavailable"))
 
 
+def text_refusal(it, pool, field):
+    # Logic ends inline rename on deactivation. Keep the editor active throughout
+    # this refusal test and never inject typing into the project.
+    window = it.window()
+
+    def editing():
+        verify_internal_focus(it, window, field)
+        require(it.front() == it.L.LOGIC_BUNDLE and text_entry(it, field), "rename editor lost focus")
+
+    editing()
+    start = len(packets(it))
+    call = pool.submit(it.call, "edit.split", {})
+    try:
+        while not call.done():
+            editing()
+            time.sleep(.02)
+    finally:
+        reply, refused = call.result()
+    time.sleep(.2)
+    sent = packets(it)[start:]
+    it.note(case="text_entry", sent=sent, **window_state(it))
+    editing()
+    require(not sent and refused and reply.get("write_attempted") is False, ("text entry", sent, reply))
+
+
 def wrong_focus(it, pool, before, point):
     it.bring(it.L.LOGIC_BUNDLE)
     focus(it)
@@ -545,7 +571,10 @@ def wrong_focus(it, pool, before, point):
     it.note(case=point, **window_state(it))
     _, _, flags = selection(it, point, before)
     require(flags == [True, False], (point, "selection changed", flags))
-    background(it, pool, "edit.split", {}, [], internal)
+    if point == "text_entry":
+        text_refusal(it, pool, internal)
+    else:
+        background(it, pool, "edit.split", {}, [], internal)
     require(regions(it) == before, (point, "arrangement changed"))
     it.bring(it.L.LOGIC_BUNDLE)
     if point == "piano_roll":
