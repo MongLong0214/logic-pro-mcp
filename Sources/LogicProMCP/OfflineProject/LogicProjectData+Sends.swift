@@ -197,7 +197,7 @@ extension LogicProjectData {
     /// (logicxkit `sync_key_flags`); a record whose size disagrees with its +26 is left alone.
     private mutating func syncKeyFlags(trim: Int = 0, moved: Set<Int> = []) throws {
         var keys: [Int: Set<Int>] = [:]
-        for r in records where r.tag == Send.tag && r.key != 0xFFFF { keys[r.owner, default: []].insert(r.key) }
+        for r in records where r.tag == Send.tag { keys[r.owner, default: []].insert(r.key) }
         var changed = false
         var chunks: [[UInt8]] = []
         for r in records {
@@ -209,7 +209,7 @@ extension LogicProjectData {
                 var n = Self.u16(p, KeyFlags.countAt)
                 if p.count == base + 4 * n {
                     let want = keys[r.owner] ?? []
-                    let need = (want.max() ?? -1) + 1
+                    let need = try OfflinePlugins.keyFlagCount(want)
                     if need > n {
                         p.insert(contentsOf: [UInt8](repeating: 0, count: 4 * (need - n)), at: KeyFlags.flagsAt + 4 * n)
                         n = need

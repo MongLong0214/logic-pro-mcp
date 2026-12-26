@@ -218,10 +218,10 @@ struct Issue291InputAssignmentTests {
 
     @Test(arguments: [true, false])
     func verifiedInputFinishesRegionRestoration(restored: Bool) throws {
-        var selected = false
+        var restorationCalls = 0
         let reply = AccessibilityChannel.finishVerifiedInput(["after": 6]) {
-            selected = restored
-            return selected
+            restorationCalls += 1
+            return restored
         }
         let body = try #require(sharedJSONObject(reply.message))
         #expect(body["state"] as? String == (restored ? "A" : "B"))

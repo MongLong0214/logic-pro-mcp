@@ -103,7 +103,7 @@ struct PatchBrowser {
                      AXLocalePolicy.patchBrowserAscending, AXLocalePolicy.patchBrowserDescending]
         func title(_ e: AXUIElement) -> String {
             let raw = AXHelpers.getTitle(e, runtime: runtime) ?? ""
-            return known.first(where: { $0.matches(raw) })?.canonical ?? raw
+            return known.first(where: { $0.labels.contains(raw) })?.canonical ?? raw
         }
         // Menu attachments can be siblings of any ancestor of More. Never
         // descend through the window's content tables to discover them.
