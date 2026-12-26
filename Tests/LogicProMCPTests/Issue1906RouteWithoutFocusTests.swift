@@ -50,10 +50,10 @@ func issue1906RouteOrder(operation: String, expected: [ChannelID]) {
 
 private func bindingChannel(
     _ helper: WriteFollowingAXReadback
-) -> (MCUChannel, MockMCUTransport) {
+) async -> (MCUChannel, MockMCUTransport) {
     let transport = MockMCUTransport()
     helper.sent = { await transport.sentBytes }
-    let channel = MCUChannel(
+    let channel = await singleBankMCU(
         transport: transport, cache: StateCache(), axReadback: helper.readback, sleep: { _ in }
     )
     return (channel, transport)
@@ -72,7 +72,7 @@ private func bindingChannel(
 }
 
 @Test func issue1906MCUSelectOnAWrongTrackRestoresAndFallsThrough() async throws {
-    let (channel, transport) = bindingChannel(WriteFollowingAXReadback(stripOffset: 1))
+    let (channel, transport) = await bindingChannel(WriteFollowingAXReadback(stripOffset: 1))
 
     let result = await channel.execute(operation: "track.select", params: ["index": "2"])
     #expect(!result.isSuccess)
@@ -110,7 +110,7 @@ func onlyRestoredMCUSelectMayContinueToAX(restored: Bool) async {
 
 @Test func verifiedZeroAnchorResumesStripAddressingWithoutAnExtraPress() async throws {
     let reader = WriteFollowingAXReadback(originalSelection: 2, stripOffset: 1)
-    let (channel, transport) = bindingChannel(reader)
+    let (channel, transport) = await bindingChannel(reader)
     // The offset sends strip 1 to 2, even after the one focus detour.
     // Being back on 2 proves restoration, never the zero anchor.
     let mismatch = await channel.execute(operation: "track.select", params: ["index": "1"])
@@ -124,7 +124,7 @@ func onlyRestoredMCUSelectMayContinueToAX(restored: Bool) async {
     _ = await channel.execute(operation: "track.select", params: ["index": "1"])
     #expect(await transport.sentBytes.count == before)
     let select = try #require(reader.readback.selectTrack)
-    #expect(await select(0))
+    #expect(channelResultIsVerified(await select(0)))
     await channel.observeAXBankZero()
     #expect(await transport.sentBytes.count == before)
     _ = await channel.execute(operation: "track.select", params: ["index": "1"])
@@ -132,7 +132,7 @@ func onlyRestoredMCUSelectMayContinueToAX(restored: Bool) async {
 }
 
 @Test func issue1906MCUSelectConfirmedIsStateA() async throws {
-    let (channel, _) = bindingChannel(WriteFollowingAXReadback())
+    let (channel, _) = await bindingChannel(WriteFollowingAXReadback())
 
     let result = await channel.execute(operation: "track.select", params: ["index": "2"])
     let obj = decode(result.message)

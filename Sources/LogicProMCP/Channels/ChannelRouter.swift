@@ -556,6 +556,8 @@ actor ChannelRouter {
         // How many channels actually ran `execute` (#1906): one that answered alone is quoted
         // verbatim, whatever the length of the table row.
         var executedChannelCount = 0
+        var axRefusal: String?
+        var compensatedSelect: String?
 
         for channelID in chain {
             if operation == "track.set_automation", executedChannelCount > 0,
@@ -581,7 +583,7 @@ actor ChannelRouter {
 
             if channelID == .mcu && mcuDeferred {
                 if let failure = await startMCUForUse() {
-                    if let refusal = mcuRefusal(operation) { return refusal }
+                    if let refusal = mcuRefusal(operation) { return refusal.reportingAXRefusal(axRefusal) }
                     lastError = "Channel MCU: \(failure)"
                     continue
                 }
@@ -643,8 +645,8 @@ actor ChannelRouter {
                 continue
             }
 
-            if channelID == .mcu, let refusal = mcuRefusal(operation) { return refusal }
-            let result: ChannelResult
+            if channelID == .mcu, let refusal = mcuRefusal(operation) { return refusal.reportingAXRefusal(axRefusal) }
+            var result: ChannelResult
             if operationReadyChannels.contains(channelID) {
                 guard let provider = channel as? any OperationReadinessProviding else {
                     return .error(Self.operationReadinessInvalidated(operation: operation))
@@ -691,7 +693,7 @@ actor ChannelRouter {
                         extras: ["operation": operation, "write_attempted": false]
                     ))
                 }
-                if channelID == .mcu, let refusal = mcuRefusal(operation) { return refusal }
+                if channelID == .mcu, let refusal = mcuRefusal(operation) { return refusal.reportingAXRefusal(axRefusal) }
                 if channelID == .mcu, operation == "track.select" {
                     let ax = channels[.accessibility] as? AccessibilityChannel
                     result = await ControlSelection.$selectRuntime.withValue(ax?.selectionRuntime) {
@@ -700,6 +702,11 @@ actor ChannelRouter {
                 } else {
                     result = await channel.execute(operation: operation, params: params)
                 }
+            }
+            if channelID == .accessibility, chain.contains(.mcu), case .notSent(let message) = result {
+                axRefusal = message
+            } else if channelID == .mcu {
+                result = result.reportingAXRefusal(axRefusal)
             }
             executedChannelCount += 1
             var completedAttributes = [
@@ -714,14 +721,14 @@ actor ChannelRouter {
                     message = initialRegions.reportingChange(to: after, in: message)
                 }
                 Log.debug("\(operation) succeeded via \(channelID.rawValue)", subsystem: "router")
-                // ADDITIVE ONLY. The state, the verified flag and every field the answering channel
-                // wrote stay exactly as they were; this appends what the SKIPPED channel said so the
-                // caller can see the precondition it named. `addExtras` leaves State C envelopes
-                // untouched of its own accord, so a refusal is never decorated with another
-                // channel's story.
+                // Keep the answering channel's state and verification flag. A prior compensated
+                // Select belongs to the probe, not to the final AX selection.
                 if channelID == .accessibility, operation == "track.select", params["index"] == "0",
                    channelResultIsVerified(result), let mcu = channels[.mcu] as? MCUChannel {
                     await mcu.observeAXBankZero()
+                }
+                if let compensatedSelect, let probe = decodedJSONObject(compensatedSelect) {
+                    message = HonestContract.addExtras(["mcu_select_probe": probe], into: message)
                 }
                 guard let walkedPastRefusal else { return .success(message) }
                 return .success(HonestContract.addExtras([
@@ -731,8 +738,10 @@ actor ChannelRouter {
                 ], into: message))
             case .error(let msg) where channelID == .mcu && operation == "track.select"
                 && Self.restoredSelectProbe(msg):
+                if axRefusal != nil { return result }
                 // Select did reach Logic. The stale-bank probe has already put back the
                 // verified prior selection. Only this compensated press can fall through.
+                compensatedSelect = msg
                 lastError = msg
                 if let typed = Self.typedRefusal(from: msg) {
                     walkedPastRefusal = (channelID.rawValue, typed.error, typed.hint)
@@ -756,6 +765,7 @@ actor ChannelRouter {
             }
         }
 
+        if let compensatedSelect { return ChannelResult.error(compensatedSelect).reportingAXRefusal(axRefusal) }
         if executedChannelCount == 1, HonestContract.stateCErrorCode(lastError) != nil {
             return .error(lastError)
         }
@@ -765,10 +775,11 @@ actor ChannelRouter {
             extras["failed_error"] = typedReason.error
             if lastError != typedReason.message { extras["last_channel_error"] = lastError }
         }
-        return .error(Self.failureEnvelope(
+        let exhausted = ChannelResult.error(Self.failureEnvelope(
             operation: operation, hint: typedReason?.hint ?? lastError,
             lastError: typedReason?.message ?? lastError, extras: extras
         ))
+        return executedChannelCount > 1 ? exhausted.reportingAXRefusal(axRefusal) : exhausted
     }
 
     private static func restoredSelectProbe(_ message: String) -> Bool {
@@ -840,5 +851,14 @@ actor ChannelRouter {
             }
         }
         return report
+    }
+}
+
+extension ChannelResult {
+    func reportingAXRefusal(_ refusal: String?) -> ChannelResult {
+        guard let refusal, var body = decodedJSONObject(message) else { return self }
+        if let fields = decodedJSONObject(refusal) { body["ax_refusal"] = fields }
+        else { body["ax_refusal"] = refusal }
+        return with(message: HonestContract.jsonString(body))
     }
 }

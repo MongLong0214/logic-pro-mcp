@@ -11,7 +11,7 @@ import Foundation
     // follows the press onto the wire. The LED echo below is not a header reading and does not
     // land in the cache's `isMuted` (#1040): the confirmation is the AX read, not the LED.
     let mutePress = MCUProtocol.encodeButton(.mute, strip: 3, on: true)
-    let channel = MCUChannel(
+    let channel = await singleBankMCU(
         transport: transport,
         cache: cache,
         axReadback: MCUChannel.AXReadback(

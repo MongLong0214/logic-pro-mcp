@@ -603,8 +603,7 @@ actor LogicProServer {
             selectTrack: { [axChannel] track in
                 // An MCU probe can need restoration while the Mixer is hidden.
                 // Use the AX channel directly, without routing back through MCU.
-                let result = await axChannel.execute(operation: "track.select", params: ["index": String(track)])
-                return channelResultIsVerified(result)
+                await axChannel.execute(operation: "track.select", params: ["index": String(track)])
             },
             // #1020: the same track-header button the Accessibility channel reads for its own
             // mute / solo / arm. `extractButtonState` answers nil for a failed read and for a mixed
@@ -630,6 +629,7 @@ actor LogicProServer {
         // for MMC; the MCU port is its control-surface input.
         self.mcuChannel = MCUChannel(
             transport: mcuTransport, cache: cache, axReadback: mcuAXReadback,
+            stripNames: { AXLogicProElements.trackNames() },
             mmcSend: { bytes in
                 do { try await midiEngine.sendSysEx(bytes); return true } catch { return false }
             }
