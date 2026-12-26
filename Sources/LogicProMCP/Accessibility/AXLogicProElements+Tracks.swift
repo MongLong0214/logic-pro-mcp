@@ -1084,6 +1084,8 @@ extension AXLogicProElements {
             controls.append(contentsOf: inner)
         }
         var hasMenu = false
+        let modeLabels = [AXLocalePolicy.mixerPresentationSingle, AXLocalePolicy.mixerPresentationTracks,
+                          AXLocalePolicy.mixerPresentationAll]
         var modeGroups: [[AXUIElement]] = []
         var filterGroups: [[AXUIElement]] = []
         for control in controls {
@@ -1093,6 +1095,12 @@ extension AXLogicProElements {
             guard let members = children(control) else { return "mixer_view_unread" }
             let roles = members.map(role)
             if controlRole == kAXRadioGroupRole as String {
+                // LB-189: the unnamed width pair is independent of Single/Tracks/All.
+                // A partial group naming any view must still fail the complete check.
+                guard members.count == 3 || members.contains(where: { member in
+                    let label = string(member, kAXDescriptionAttribute as String)
+                    return modeLabels.contains(where: { $0.containsNormalized(label) })
+                }) else { continue }
                 guard members.count == 3, roles.allSatisfy({ $0 == kAXRadioButtonRole as String }) else { return "mixer_view_unread" }
                 modeGroups.append(members)
             }
@@ -1110,8 +1118,6 @@ extension AXLogicProElements {
             guard hasMenu else { return "mixer_view_unread" }
         } else {
             guard modeGroups.count == 1, let modes = modeGroups.first else { return "mixer_view_unread" }
-            let modeLabels = [AXLocalePolicy.mixerPresentationSingle, AXLocalePolicy.mixerPresentationTracks,
-                              AXLocalePolicy.mixerPresentationAll]
             let selected = modes.map(flag)
             guard selected.allSatisfy({ $0 != nil }), selected.filter({ $0 == true }).count == 1,
                   zip(modes, modeLabels).allSatisfy({ $1.containsNormalized(string($0, kAXDescriptionAttribute as String)) })
