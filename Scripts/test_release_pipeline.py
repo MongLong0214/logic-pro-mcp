@@ -664,6 +664,7 @@ esac
             "import hashlib, sys\n"
             "if sys.argv[1] == 'claims':\n    print('tracks.mute,tracks.solo')\n    sys.exit()\n"
             "if sys.argv[1] == 'pack':\n    assert '--sha256' in sys.argv\n    print('packed')\n    sys.exit()\n"
+            "if sys.argv[1] == 'notes':\n    assert '--summary' in sys.argv\n    sys.exit()\n"
             "assert '--results' in sys.argv\n"
             "if sys.argv[1] == 'build':\n    open(sys.argv[sys.argv.index('--out') + 1], 'w').write('{}')\n"
             "else:\n    print(hashlib.sha256(b'{}').hexdigest())\n")
@@ -701,6 +702,33 @@ esac
         self.assertEqual(self.tags(tmp), [])
         self.assertEqual(git("tag", "--list").stdout.split(), [])
 
+    def test_pending_locale_qualifies_same_binary_once_before_tag(self):
+        tmp, git = self.sandbox(qualifier_exit=0)
+        scripts = tmp / "work/Scripts"
+        summary = scripts / "qualification_summary.py"
+        summary.write_text("import os, sys\nif sys.argv[1] == 'build' and not os.path.exists('peer'):\n"
+                           "    print('ko-KR')\n    sys.exit(75)\n"
+                           + summary.read_text())
+        (scripts / "release_pipeline.py").write_text(
+            "import pathlib\ndef qualify_peer(locale, binary):\n"
+            "    assert locale == 'ko-KR' and pathlib.Path(binary).read_bytes() == b'binary'\n"
+            "    pathlib.Path('peer').touch()\n    return 0\n")
+        (scripts / "release-qualify.sh").write_text('mkdir "$LPM_NATIVE_RESULTS"\n')
+        (tmp / "work/.gitignore").write_text(".build/\npeer\n__pycache__/\n")
+        git("add", "-A")
+        git("commit", "-qm", "pending locale")
+        git("push", "-q", "origin", "main")
+        done = self.release(tmp)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue((tmp / "work/peer").exists())
+        self.assertEqual(self.tags(tmp), ["v1.0.0"])
+
+    def test_other_language_restored_on_failure(self):
+        with mock.patch.object(P, "restart_logic") as restart, mock.patch.object(P, "prepare_logic"), \
+                mock.patch.object(P, "close_fixture"), mock.patch.object(P.subprocess, "run", return_value=cp(1)):
+            self.assertEqual(P.qualify_peer("ko-KR", "candidate"), 1)
+            self.assertEqual(restart.call_args_list, [mock.call("ko-KR"), mock.call("en-US")])
+
     def test_a_passing_qualification_tags_in_the_same_invocation(self):
         tmp, git = self.sandbox(qualifier_exit=0)
         done = self.release(tmp)
@@ -709,6 +737,20 @@ esac
         message = git("for-each-ref", "--format=%(contents)", "refs/tags/v1.0.0").stdout
         self.assertIn("Native-qualified:", message)
         self.assertIn("Qualification-summary-sha256: " + hashlib.sha256(b"{}").hexdigest(), message)
+
+        self.assertIn("Qualification-summary-data: packed", message)
+
+    def test_rejected_push_removes_only_new_tag_and_preserves_summary(self):
+        tmp, git = self.sandbox(qualifier_exit=0)
+        hook = tmp / "origin.git/hooks/pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.assertNotEqual(self.release(tmp).returncode, 0)
+        self.assertFalse(git("tag", "--list").stdout)
+        digest = hashlib.sha256(b"{}").hexdigest()
+        self.assertEqual((tmp / "work/.build/qualification-summary" / (digest + ".json")).read_bytes(), b"{}")
+        hook.unlink()
+        self.assertEqual(self.release(tmp).returncode, 0)
 
     def test_a_hold_stops_after_qualification_and_before_the_tag(self):
         tmp, git = self.sandbox(qualifier_exit=0)
@@ -996,6 +1038,18 @@ class LandTests(unittest.TestCase):
                 self.assertIn(reason, caught.exception.detail)
                 self.assertIn(world.head, caught.exception.detail)
                 self.assertEqual(world.merges(), [])
+
+    def test_native_wait_and_cancelled_build(self):
+        detail = dict(headSha="a", status="in_progress", jobs=[
+            dict(name="native-logic-e2e", conclusion="success")])
+        self.assertIsNone(P.native_state(detail, "a", None))
+        detail.update(status="completed", conclusion="failure")
+        detail["jobs"][0]["conclusion"] = "failure"
+        detail["jobs"].append(dict(name="release-build", conclusion="cancelled"))
+        self.assertEqual(P.native_state(detail, "a", None), "upstream")
+        detail["jobs"][1]["conclusion"] = "success"
+        with self.assertRaises(P.Stop):
+            P.native_state(detail, "a", None)
 
     def test_failed_native_is_not_retried_as_an_unrelated_ci_failure(self):
         world = World(self, [], ci_status="completed", ci_conclusion="failure")

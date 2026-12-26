@@ -330,6 +330,13 @@ extension ResourceHandlers {
             "complete": complete,
             "verified_empty": observedLive && complete && tracksOut.isEmpty,
         ]
+        let unreadPan = tracksOut.indices.filter { tracksOut[$0].panObserved == false }
+        if !unreadPan.isEmpty {
+            extras["pan_unread"] = [
+                "track_indices": unreadPan,
+                "reason": "slider_range_or_value_unavailable",
+            ] as [String: Any]
+        }
         if source != "default" || FeatureFlags.adr006VersionedCache {
             extras["acquisition"] = liveTracks.isEmpty ? source : "cache"
         }

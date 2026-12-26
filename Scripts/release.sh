@@ -156,7 +156,8 @@ MANIFEST_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[
 CANDIDATE_SHA="$(shasum -a 256 "$CANDIDATE_DIR/LogicProMCP" | awk '{print $1}')"
 
 export LPM_RELEASE_VERSION="$VERSION" LPM_SOURCE_COMMIT="$QUALIFIED"
-export LPM_NATIVE_AXES="$REPO_ROOT/.build/qualification-summary/$QUALIFIED/$CANDIDATE_SHA"
+AXES="$REPO_ROOT/.build/qualification-summary/$QUALIFIED/$CANDIDATE_SHA"
+export LPM_NATIVE_AXES="$EVIDENCE_DIR/pending"
 LPM_CLAIMED_OPERATIONS="$(python3 Scripts/qualification_summary.py claims --version "$VERSION")"
 export LPM_CLAIMED_OPERATIONS
 LPM_NATIVE_RESULTS="$EVIDENCE_DIR/native" bash Scripts/release-qualify.sh "$CANDIDATE_DIR/LogicProMCP"
@@ -167,12 +168,36 @@ python3 Scripts/release-verify-candidate.py package \
   --expected-manifest-sha "$MANIFEST_SHA" > "$EVIDENCE_DIR/package-after.json"
 # The qualification summary of this native run (#816). It must belong to the binary just qualified;
 # the publish job uploads it and the train checks it again.
-python3 Scripts/qualification_summary.py build --binary "$CANDIDATE_DIR/LogicProMCP" --commit "$QUALIFIED" \
-  --results "$EVIDENCE_DIR/native" --out "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json"
+build_summary() {
+  python3 Scripts/qualification_summary.py build --binary "$CANDIDATE_DIR/LogicProMCP" --commit "$QUALIFIED" \
+    --results "$EVIDENCE_DIR/native" --out "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json"
+}
+status=0
+peer="$(build_summary)" || status=$?
+if [ "$status" != 0 ]; then
+  [ "$status" = 75 ] || exit "$status"
+  case "$peer" in en-US|ko-KR) ;; *) exit 1 ;; esac
+  mv "$EVIDENCE_DIR/native" "$EVIDENCE_DIR/first"
+  LPM_NATIVE_RESULTS="$EVIDENCE_DIR/native" python3 -c 'import sys
+sys.path.insert(0, "Scripts")
+from release_pipeline import qualify_peer
+sys.exit(qualify_peer(*sys.argv[1:]))' "$peer" "$CANDIDATE_DIR/LogicProMCP"
+  git diff --exit-code Package.resolved
+  build_summary
+fi
 SUMMARY_SHA="$(python3 Scripts/qualification_summary.py check --summary "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json" \
   --binary "$CANDIDATE_DIR/LogicProMCP" --commit "$QUALIFIED" --results "$EVIDENCE_DIR/native")"
+python3 Scripts/qualification_summary.py notes --summary "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json" > "$EVIDENCE_DIR/notes"
+if [ -d "$LPM_NATIVE_AXES" ]; then
+  mkdir -p "$AXES"
+  for locale in en-US ko-KR; do
+    key="$(cat "$LPM_NATIVE_AXES/$locale")"
+    if [ ! -d "$AXES/$key" ]; then mv "$LPM_NATIVE_AXES/$key" "$AXES/$key"; fi
+    mv "$LPM_NATIVE_AXES/$locale" "$AXES/$locale"
+  done
+fi
 mkdir -p "$REPO_ROOT/.build/qualification-summary"
-cp "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json" "$REPO_ROOT/.build/qualification-summary/$VERSION.json"
+cp "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json" "$REPO_ROOT/.build/qualification-summary/$SUMMARY_SHA.json"
 
 git fetch --quiet origin main --tags
 require_clean_main
@@ -208,11 +233,10 @@ if [ -n "$hold_reason" ]; then
   exit 3
 fi
 
-# The publish job must receive the accepted bytes independently of the annotated tag.
-# Repository Actions variables are outside the tag push and the job's contents permission.
+# Carry the compressed public projection with its digest in the annotated tag.
 ACCEPTED_SUMMARY="$(python3 Scripts/qualification_summary.py pack --summary "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json" \
   --sha256 "$SUMMARY_SHA")"
-gh variable set "LPM_QUALIFIED_$SUMMARY_SHA" --repo "$REPO" --body "$ACCEPTED_SUMMARY"
+created_tag=""
 
 if [ "$LOCAL_TAG_PRESENT" = 0 ]; then
   git tag --no-sign -a "$VERSION" "$QUALIFIED" \
@@ -224,10 +248,18 @@ if [ "$LOCAL_TAG_PRESENT" = 0 ]; then
     -m "Candidate-artifact-digest: $ARTIFACT_DIGEST" \
     -m "Candidate-source: $QUALIFIED" \
     -m "Candidate-manifest-sha256: $MANIFEST_SHA" \
-    -m "Qualification-summary-sha256: $SUMMARY_SHA"
+    -m "Qualification-summary-sha256: $SUMMARY_SHA" \
+    -m "Qualification-summary-data: $ACCEPTED_SUMMARY"
+  created_tag="$(git rev-parse "refs/tags/$VERSION")"
 else
   echo "Reusing the exact canonical local tag after requalification."
 fi
 verify_local_tag_binding
-git push origin "$VERSION"
+cp "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json" "$REPO_ROOT/.build/qualification-summary/$VERSION.json"
+if ! git push origin "$VERSION"; then
+  if [ -n "$created_tag" ] && remote="$(git ls-remote --tags origin "refs/tags/$VERSION")" && [ -z "$remote" ]; then
+    git update-ref -d "refs/tags/$VERSION" "$created_tag"
+  fi
+  exit 1
+fi
 echo "Tag submitted. Hosted exact-artifact install and publication checks are now running."

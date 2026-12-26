@@ -3,11 +3,6 @@
   "platform": "Logic Pro 13.0 (7801)",
   "entries": [
     {
-      "operation": "audio.analyze_file",
-      "reason": "readback_not_compared",
-      "detail": "the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared"
-    },
-    {
       "operation": "audio.analyze_spectrum",
       "reason": "readback_not_compared",
       "detail": "the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared"

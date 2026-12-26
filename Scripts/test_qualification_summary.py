@@ -200,6 +200,32 @@ class PublicEvidenceTests(unittest.TestCase):
     def verify(self):
         return q.validate(self.summary, self.binary, self.commit, self.version, self.files)
 
+    def test_pending_locale_and_rejected_refresh_preserve_prior_pointer(self):
+        axes = self.root / "pending"
+        results = self.root / "new"
+        results.mkdir()
+        (results / "gate.json").write_text('{"peer":{}}')
+        binary = self.directory / "LogicProMCP"
+        en = self.summary["projections"]["en-US"]
+        with patch.dict("os.environ", LPM_NATIVE_AXES=str(axes)), patch.object(q, "build", return_value=self.summary), \
+                patch.object(q, "native_axis", side_effect=[en, self.ko, en]):
+            with self.assertRaisesRegex(q.PendingLocale, "ko-KR"):
+                q.attach_projections(self.summary, binary, results, save=True)
+            old = axes / "ko-KR"
+            old.write_text("a"*64)
+            with self.assertRaisesRegex(ValueError, "unreplayed"):
+                q.attach_projections(self.summary, binary, results, save=True)
+            self.assertEqual(old.read_text(), "a"*64)
+
+    def test_coverage_from_both_axes(self):
+        notes = q.release_notes(self.summary, self.root)
+        self.assertIn("Verified on: Logic Pro " + LOGIC_VERSION, notes)
+        self.assertIn("Not verified: ", notes)
+        self.assertIn("Fixed", notes)
+        del self.summary["projections"]["ko-KR"]
+        with self.assertRaises(ValueError):
+            q.release_notes(self.summary, self.root)
+
     def test_release_notes_require_mappings_without_environment_claims(self):
         with patch.object(q, "registry_ops", return_value=set(self.gate)):
             self.assertEqual(q.declared_claims(self.version, self.root), {"tracks.mute", "tracks.solo"})
@@ -252,6 +278,16 @@ class PublicEvidenceTests(unittest.TestCase):
         self.assertLess(q.release_number("v3.24.0-rc.2"), q.release_number("3.24.0-rc.10+abc"))
         self.assertLess(q.release_number(self.version), q.release_number("v3.24.0"))
 
+    def test_embedded_summary_must_match_tag_digest(self):
+        verifier = __import__("release-verify-candidate")
+        data = q.encode(self.summary)
+        digest = q.hashlib.sha256(data).hexdigest()
+        text = (self.fixture.valid_tag_text() + f"Qualification-summary-sha256: {digest}\n"
+                + f"Qualification-summary-data: {q.pack(data, digest)}\n")
+        self.assertEqual(verifier.parse_tag(text, self.version, self.commit)["summary_sha256"], digest)
+        with self.assertRaises(verifier.VerificationError):
+            verifier.parse_tag(text.replace(digest, "f"*64), self.version, self.commit)
+
     def test_candidate_public_round_trip_and_substituted_summary(self):
         path = self.directory / q.NAME
         path.write_bytes(q.encode(self.summary))
@@ -268,7 +304,11 @@ class PublicEvidenceTests(unittest.TestCase):
     def test_publish_requires_separate_accepted_evidence_before_creation(self):
         workflow = (q.ROOT / ".github/workflows/release.yml").read_text().split("\n  publish:", 1)[1]
         self.assertLess(workflow.index("--accepted-summary-sha"), workflow.index("gh release create"))
-        self.assertIn("vars[format('LPM_QUALIFIED_", workflow)
+        self.assertNotIn("LPM_QUALIFIED_", workflow)
+        self.assertIn("Qualification-summary-data:", workflow)
+        self.assertIn("--draft", workflow)
+        self.assertLess(workflow.index("--allow-missing-actual"), workflow.index("gh release upload"))
+        self.assertLess(workflow.index("--actual-directory published"), workflow.index("--draft=false"))
         manifest = q.sha256(self.directory / "release-artifacts.sha256")
         data = q.encode(self.summary)
         digest = q.hashlib.sha256(data).hexdigest()

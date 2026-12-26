@@ -906,12 +906,16 @@ def native_state(detail, head, exemption):
         return "required" if job.get("status") == "in_progress" else None
     if exemption and result in (None, "skipped"):
         return "exempt" if detail["status"] == "completed" else None
+    if result == "failure" and detail["status"] == "completed" and [
+            j.get("conclusion") for j in detail["jobs"] if j["name"] == "release-build"] == ["cancelled"]:
+        # ci.yml exits before polling native status when release-build was cancelled.
+        return "upstream"
     if result != "success":
         raise Stop("failed", f"native for {head}: native-logic-e2e {result or 'missing'}")
     if any(step["name"].startswith("Require successful exact-artifact") and step.get("conclusion") == "skipped"
            for step in job.get("steps", [])):
         raise Stop("failed", f"native for {head}: qualification step skipped")
-    return "verify"
+    return "verify" if detail["status"] == "completed" else None
 
 
 def run_bound(found, pr):
@@ -1178,6 +1182,30 @@ def release_sh(ctx, run_id, env):
     return done
 
 
+def restart_logic(locale):
+    # Never quit with a foreign (or unclosed fixture) document. A launch argument
+    # lasts for this process only and leaves the user's AppleLanguages untouched.
+    run(["osascript", "-e", 'tell application "Logic Pro"', "-e",
+         'if (count of documents) is not 0 then error "Logic still has documents open"',
+         "-e", "quit", "-e", "end tell"])
+    poll("Logic quit", lambda: run(["osascript", "-e", 'application "Logic Pro" is running']).stdout.strip()
+         == "false" or None, interval=1, limit=60)
+    run(["open", "-a", "Logic Pro", "--args", "-AppleLanguages", f"({locale[:2]})"])
+    poll("Logic launch", lambda: run(["osascript", "-e", 'application "Logic Pro" is running']).stdout.strip()
+         == "true" or None, interval=1, limit=60)
+
+
+def qualify_peer(locale, binary):
+    close_fixture()
+    try:
+        restart_logic(locale)
+        prepare_logic()
+        return subprocess.run(["bash", "Scripts/release-qualify.sh", binary]).returncode
+    finally:
+        close_fixture()
+        restart_logic("en-US" if locale == "ko-KR" else "ko-KR")
+
+
 def stage_qualify_and_tag(ctx):
     fetch(ctx)
     sha = main_head(ctx)
@@ -1282,7 +1310,7 @@ def stage_publish_verify(ctx):
 def attach_qualification_summary(ctx, tag=None):
     """Never overwrite an existing receipt. Public verification checks it on retries too."""
     summary = ctx.root / ".build" / "qualification-summary" / f"{ctx.version}.json"
-    if not summary.is_file():
+    if not summary.is_file() and not tag:
         raise Stop("failed", "no qualification summary from release.sh for this version")
     verifier = script_module("release-verify-candidate.py")
     tag = tag or remote_tag(ctx)
@@ -1291,7 +1319,8 @@ def attach_qualification_summary(ctx, tag=None):
         message = git(["--no-replace-objects", "cat-file", "tag", tag[0]], ctx.root).stdout.partition("\n\n")[2]
         try:
             binding = verifier.parse_tag(message, ctx.version, tag[1])
-            data = verifier.snapshot(summary, verifier.MEMBER_LIMIT)
+            pinned = summary.with_name(binding["summary_sha256"] + ".json")
+            data = verifier.snapshot(pinned if pinned.is_file() else summary, verifier.MEMBER_LIMIT)
             verifier.verify_summary(data, binding, sha256_file(Path(tmp) / "LogicProMCP"))
         except verifier.VerificationError as error:
             raise Stop("failed", str(error)) from error

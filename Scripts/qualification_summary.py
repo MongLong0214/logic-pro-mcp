@@ -139,14 +139,18 @@ def registry_ops(root):
     return set(re.findall(r'^    case \w+ = "([^"]+)"', registry, re.M))
 
 
-def declared_claims(version, root=ROOT):
-    operations = registry_ops(root)
+def release_section(version, root):
     notes = (root / "CHANGELOG.md").read_text()
     sections = re.split(r"(?m)^## \[([^\]]+)\].*$", notes)
     matches = [body for name, body in zip(sections[1::2], sections[2::2]) if name == version.lstrip("v")]
     require(len(matches) == 1, "missing or duplicate release notes")
+    return matches[0]
+
+
+def declared_claims(version, root=ROOT):
+    operations = registry_ops(root)
     claims = set()
-    for bullet in re.split(r"(?m)^\s*[-*+]\s+", matches[0])[1:]:
+    for bullet in re.split(r"(?m)^\s*[-*+]\s+", release_section(version, root))[1:]:
         mapped = set()
         for term in re.findall(r"`([^`\n]+)`", bullet):
             name = re.sub(r"^logic_(\w+)[ .]", r"\1.", term)
@@ -272,6 +276,19 @@ def matrix(summary):
                 locale_exceptions=exceptions)
 
 
+class PendingLocale(ValueError):
+    pass
+
+
+def release_notes(summary, root=ROOT):
+    matrix(summary)
+    body = release_section(summary["release_version"], root)
+    body = re.sub(r"(?m)^(Verified on|Not verified): .*?$", "", body).strip().removesuffix("---").strip()
+    require(body and re.fullmatch(r"[0-9.]+ \([0-9A-Za-z.]+\)", summary["logic_version"]), "invalid coverage")
+    return (f"Verified on: Logic Pro {summary['logic_version']}, English and Korean on the qualification Mac.\n"
+            "Not verified: other Logic Pro builds, languages and macOS configurations.\n\n" + body + "\n")
+
+
 def attach_projections(summary, binary, results, *, save=False):
     directory = Path(binary).parent
     metadata = read_object(directory / "RELEASE-METADATA.json")
@@ -284,6 +301,7 @@ def attach_projections(summary, binary, results, *, save=False):
     root = Path(os.environ["LPM_NATIVE_AXES"])
     result = dict(summary, schema=3, release_version=version, artifacts=files)
     check_axis(current, loc, result)
+    peer = root / other
     if save:
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Keep the completed run local for the complementary locale. Never promote a partial run.
@@ -293,10 +311,9 @@ def attach_projections(summary, binary, results, *, save=False):
             shutil.copytree(results, target)
             if not (root / key).exists():
                 target.rename(root / key)
-            pointer = Path(tmp) / "axis"
-            pointer.write_text(key)
-            pointer.replace(root / loc)
-    peer = root / other
+            if not peer.exists() and not peer.is_symlink():
+                (root / loc).write_text(key)
+                raise PendingLocale(other)
     require(peer.is_file() and not peer.is_symlink(), f"{loc} stored, need completed {other} run for same candidate")
     key = peer.read_text()
     require(digest_string(key), "invalid native run reference")
@@ -310,6 +327,11 @@ def attach_projections(summary, binary, results, *, save=False):
     result.update(projections=axes, accepted_manifests={k: axis_digest(v) for k, v in axes.items()})
     result.update(matrix(result))
     validate(result, files["LogicProMCP"], summary["source_commit"], version, files)
+    if save:
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            pointer = Path(tmp) / "axis"
+            pointer.write_text(axis_digest(current))
+            pointer.replace(root / loc)
     return result
 
 
@@ -384,7 +406,7 @@ def encode(summary):
 def pack(data, digest):
     require(hashlib.sha256(data).hexdigest() == digest, "changed qualification before publication")
     packed = base64.b64encode(zlib.compress(data, 9)).decode()
-    require(len(packed) <= 48 * 1024, "native summary exceeds Actions variable limit")
+    require(len(packed) <= 48 * 1024, "native summary exceeds tag payload limit")
     return packed
 
 
@@ -425,6 +447,8 @@ def main():
     packer = sub.add_parser("pack")
     packer.add_argument("--summary", type=Path, required=True)
     packer.add_argument("--sha256", required=True)
+    notes = sub.add_parser("notes")
+    notes.add_argument("--summary", type=Path, required=True)
     sub.add_parser("claims").add_argument("--version", required=True)
     for command in ("build", "check"):
         p = sub.add_parser(command)
@@ -434,6 +458,9 @@ def main():
         p.add_argument("--out" if command == "build" else "--summary", required=True, type=Path)
     args = parser.parse_args()
     try:
+        if args.command == "notes":
+            print(release_notes(read_object(args.summary)), end="")
+            return
         if args.command == "pack":
             print(pack(args.summary.read_bytes(), args.sha256), end="")
             return
@@ -452,6 +479,9 @@ def main():
             raise ValueError("summary differs from the native run")
         else:
             print(hashlib.sha256(data).hexdigest())
+    except PendingLocale as pending:
+        print(pending)
+        sys.exit(75)
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
         sys.exit(f"qualification summary refused: {error}")
 

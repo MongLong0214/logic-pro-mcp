@@ -1623,6 +1623,8 @@ enum SemanticOracleTable {
         strength: .shapeAndDomain,
         constraints: [
             .valueEquals(key: "schema", expected: .string("logic_pro_mcp_audio_analysis.v1")),
+            .crossCheck(responseKey: "file_size_bytes", readbackKey: "file_size_bytes"),
+            .crossCheck(responseKey: "frame_count", readbackKey: "frame_count"),
             // {pass, warn} only — NOT fail. AudioDispatcher sets
             // `isError: result.verification.status == .fail`, so a fail body
             // always arrives with isError and the runner classifies it
