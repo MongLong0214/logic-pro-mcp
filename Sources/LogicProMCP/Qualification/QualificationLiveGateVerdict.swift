@@ -473,6 +473,20 @@ enum QualificationLiveGateVerdict {
         switch result.status {
         case .passed, .protocolSmoke:
             guard result.isError == false else { return verdict(.notQualified(.refused)) }
+            if spec.id == .audioAnalyzeFile, result.status == .passed {
+                // BS.1770 K gain at 8 kHz is ~4 dB. Mean power is
+                // (0.5² + 0.5²/10)/4, both levels above the relative gate.
+                guard let data = result.responseData,
+                      let body = JSONInspector.parse(data) as? [String: Any],
+                      let levels = body["loudness"] as? [String: Any],
+                      let integrated = levels["integrated_lufs"] as? Double, abs(integrated + 8.32) < 0.1,
+                      let range = levels["loudness_range_lu"] as? Double, abs(range - 10) < 0.1,
+                      let peak = levels["true_peak_dbtp"] as? Double, abs(peak + 6.02) < 0.1,
+                      body["true_peak_dbfs"] as? Double == peak else {
+                    return verdict(.notQualified(.valueCheckFailed), ["\(id): loudness or true peak differs from the two-level reference"])
+                }
+                return verdict(.exercised)
+            }
             if valueChecked, let fixture {
                 // The fixture-bound value check is the compared witness for these operations.
                 let found = valueCheck(spec.id, result: result, fixture: fixture)

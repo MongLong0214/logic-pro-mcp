@@ -9,7 +9,7 @@ An operation with a row in the recipe table that the gate cannot read itself is 
 `Scripts/livekit/recipe_runner.py`, which the same qualification runs on the same binary.
 Nothing listed here is reported as qualified.
 
-Listed operations: 122
+Listed operations: 121
 
 ## By reason
 
@@ -18,7 +18,7 @@ Listed operations: 122
 | `consent_probe_only` | 3 |
 | `env_precondition` | 1 |
 | `needs_fixture_value_check` | 2 |
-| `readback_not_compared` | 22 |
+| `readback_not_compared` | 21 |
 | `readback_not_independent` | 1 |
 | `semantic_validator_unavailable` | 11 |
 | `unknown_param_probe_only` | 81 |
@@ -34,7 +34,6 @@ Listed operations: 122
 | `tracks.scan_plugin_presets` | `env_precondition` | requires an open plug-in window with a Setting dropdown and has no target identity (needs product P5) |
 | `midi.read_selected_region_events` | `needs_fixture_value_check` | credit needs the fixture-bound value check: raw_rows.count == N and the Event List count text == N (measured M4: empty rows next to '0개의 이벤트'); no fixture is built yet (DESIGN 3/4) |
 | `plugins.get_inventory` | `needs_fixture_value_check` | credit needs the fixture-bound value check: the SI track's inventory is State A and complete; the response is otherwise never compared with logic://mixer, and no fixture is built yet (DESIGN 3/4) |
-| `audio.analyze_file` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `audio.analyze_spectrum` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `audio.compare_spectra` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `audio.recommend_compressor` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
