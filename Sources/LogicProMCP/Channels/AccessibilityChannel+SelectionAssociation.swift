@@ -2559,8 +2559,31 @@ extension AccessibilityChannel {
                 return false
             }
             guard let precedingChild = expectedSelectedChild else { return refused("no_selected_child") }
-            guard AXHelpers.isAttributeSettable(mixer, kAXSelectedChildrenAttribute as String,
-                    runtime: logic.ax) == true else { return refused("selection_not_settable") }
+            let selection = kAXSelectedChildrenAttribute as String
+            var writable = AXHelpers.isAttributeSettable(mixer, selection, runtime: logic.ax)
+            if writable != true, railSelectionProvenNoEffect {
+                // Wait for the held Mixer after the rail gesture. No setter is
+                // retried and the full native custody proof still follows.
+                let initial = writable
+                for delay in Self.selectionSettlementDelays {
+                    guard !lost, !stop(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return false }
+                    do { try await Task.sleep(for: delay) } catch { return false }
+                    guard !stop(), await referenceIsCurrent(), permitsRead(),
+                          (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return false }
+                    writable = AXHelpers.isAttributeSettable(mixer, selection, runtime: logic.ax)
+                    if writable == true { break }
+                }
+                // Compare a freshly returned handle for the selected strip's
+                // parent without adopting it or authorizing a write through it.
+                if writable != true, !stop(), permitsRead(),
+                   let parent: AXUIElement = AXHelpers.getAttribute(precedingChild, kAXParentAttribute as String, runtime: logic.ax) {
+                    let same = CFEqual(parent, mixer)
+                    let fresh = AXHelpers.isAttributeSettable(parent, selection, runtime: logic.ax)
+                    Log.info("association_mixer_parent same=\(same) settable=\(String(describing: fresh))", subsystem: "ax")
+                }
+                Log.info("association_mixer_capability requested=\(index) initial=\(String(describing: initial)) settled=\(String(describing: writable))", subsystem: "ax")
+            }
+            guard writable == true else { return refused("selection_not_settable") }
             var candidates: [AXUIElement] = []
             func appendUnique(_ candidate: AXUIElement) {
                 guard !CFEqual(candidate, precedingChild),
