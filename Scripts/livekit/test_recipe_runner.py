@@ -12,6 +12,128 @@ DUMPS = R.REPO / "docs/observations/evidence/2026-09-27-send-slot-strip-dumps-ko
 
 
 class FastRunTests(unittest.TestCase):
+    def test_recovery_only_closes_individually_owned_paths(self):
+        it = R.Live.__new__(R.Live)
+        it.out, it.created_document = Path("/tmp/run"), None
+        it.owned_documents = {"/tmp/run/Recipes.logicx", "/tmp/run/Second.logicx"}
+        for foreign in ("missing value", "/tmp/run/Other.logicx", "/tmp/run/Saved.logicx", ""):
+            it.osa = Mock(return_value=foreign)
+            it.read_document_count = Mock(return_value=1)
+            with self.assertRaises(RuntimeError):
+                it.close_own()
+            self.assertEqual(len(it.osa.call_args_list), 1)
+        it.osa = Mock(return_value=", ".join(sorted(it.owned_documents)))
+        it.read_document_count = Mock(side_effect=[2,0])
+        it.close_own()
+        self.assertEqual([c.args[0] for c in it.osa.call_args_list[1:]],
+                         [f'close (first document whose path is "{p}") saving no' for p in sorted(it.owned_documents)])
+
+    def test_standalone_live_probe_closes_only_its_declared_copy(self):
+        it = R.Live.__new__(R.Live)
+        it.copy = Path("/tmp/run/Probe.logicx")
+        it.created_document, it.owned_documents = None, set()
+        it.osa, it.read_document_count = Mock(return_value=str(it.copy)), Mock(side_effect=[1,0])
+        it.close_own()
+        it.osa.assert_called_with('close (first document whose path is "/tmp/run/Probe.logicx") saving no')
+
+    def test_region_event_partial_oracle_is_excluded(self):
+        rows = R.read_table()["recipes"]
+        self.assertNotIn("midi.read_region_events", [r["op"] for r in R.select_rows(rows, None, True)])
+        self.assertIn("midi.read_region_events", [r["op"] for r in rows])
+        entry, = [e for e in json.loads(R.LIST.read_text())["entries"] if e["operation"] == "midi.read_region_events"]
+        self.assertEqual(entry["reason"], "semantic_validator_unavailable")
+
+    def test_mixer_must_be_in_the_fixture_window(self):
+        it = R.Live.__new__(R.Live)
+        it.copy = Path("/tmp/Recipes.logicx")
+        it.app, it.window = Mock(return_value="app"), Mock(return_value="fixture")
+        it.project_mixers = lambda w: [w+" mixer"]
+        attrs = {"AXWindows":["foreign","fixture"],"AXDocument":it.copy.as_uri()}
+        it.get = lambda e,k: attrs[k]
+        self.assertEqual(it.mixer_area(), "fixture mixer")
+        attrs["AXDocument"] = "file:///tmp/Other.logicx"
+        with self.assertRaises(RuntimeError):
+            it.mixer_area()
+
+    def test_bus_setup_only_chooses_a_new_menu_on_the_held_strip(self):
+        for fault in ("none","existing","moved","wrong_strip","replaced","wrong_owner","foreign"):
+            with self.subTest(fault=fault):
+                it = R.Live.__new__(R.Live)
+                it.ax, it.L = Mock(), L
+                it.mixer_area, it.window = Mock(return_value="area"),Mock(return_value="fixture")
+                it.app, it.front = Mock(return_value="app"),Mock(return_value="com.apple.logic10")
+                it.copy = Path("/tmp/Recipes.logicx")
+                it.osa, it.read_document_count = Mock(return_value=str(it.copy)), Mock(return_value=1)
+                it.names = dict(track0="Audio")
+                it.read_population = Mock(return_value=dict(names=["Audio"], strips=["Audio","B"],
+                                             pairs=[int(fault=="wrong_strip")], elements=["old" if fault=="replaced" else "strip","other"]))
+                it.named_strips = Mock(return_value=[("Audio","strip"),("B","other")])
+                it.target_strip = Mock(return_value=("strip",dict(input=None),["Audio","B"]))
+                it.slot_kinds = Mock(return_value=["input"])
+                it.overlays = Mock(return_value=["menu"] if fault=="existing" else [])
+                it.settle = Mock(return_value=dict(kind="bus",number=5))
+                tree = {"area":["strip","other"],"strip":["button"],"menu":["parent"],"parent":["leaf"]}
+                if fault=="existing": tree["area"].append("menu")
+                it.ax.children = lambda e: tree.get(e,[])
+                it.ax.walk = lambda e,d: [("leaf",1)]
+                def press(e, action):
+                    if e=="button":
+                        tree["area"].append("menu")
+                        if fault=="moved": tree["strip"].clear()
+                    return 0
+                it.ax.perform.side_effect = press
+                it.ax.frame = lambda e: (500,500,80,80) if e=="menu" and fault=="wrong_owner" else (1,1,20,20)
+                def get(e,k):
+                    if k=="AXMainWindow": return "foreign" if fault=="foreign" else "fixture"
+                    if k=="AXRole": return {"button":"AXButton","menu":"AXMenu","leaf":"AXMenuItem"}.get(e,"AXLayoutItem")
+                    if k=="AXParent": return {"menu":"area","button":"strip","strip":"area"}.get(e)
+                    if k=="AXTitle": return "Bus" if e=="parent" else "Bus 5"
+                it.get = get
+                if fault=="none":
+                    it.prepare_bus_input()
+                else:
+                    with self.assertRaises(RuntimeError):
+                        it.prepare_bus_input()
+                presses = [c.args[0] for c in it.ax.perform.call_args_list if c.args[1]=="AXPress"]
+                self.assertEqual(presses, ["button","leaf"] if fault=="none" else
+                                 ["button"] if fault in ("moved","wrong_owner") else [])
+
+    def test_only_explicit_current_retry_supersedes_a_failure(self):
+        table = R.read_table()
+        op = "edit.copy"
+        rows = R.select_rows(table["recipes"],op,False)
+        keys = R.recipe_fingerprints(rows,table["states"])
+        digest = R.sha256(__file__)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for locale in R.LOCALES:
+                path = root / locale / "results.json"
+                path.parent.mkdir()
+                report = dict(mode="front", locale=locale, sha256=digest, complete=True,
+                              selected=[op], results={op:"pass"}, fingerprints=keys)
+                path.write_text(json.dumps(report))
+            bad = root / "results.json"
+            for change in (dict(mode="behind"), dict(fingerprints={op:"0"*64},complete=False,
+                                                     results={op:"not run"})):
+                bad.write_text(json.dumps({**report,"results":{op:"fail"},**change}))
+                self.assertIn(op,R.eligible(root,digest))
+                self.assertFalse(R.remaining_rows(root,locale,digest,"front",rows,keys))
+            bad.write_text(json.dumps(dict(report,results={op:"fail"})))
+            self.assertNotIn(op,R.eligible(root,digest))
+            args = SimpleNamespace(out=root/"retry", binary=__file__, only=op, release=False,
+                                   resume=root, locale=locale, behind=False, typing=False)
+            def session(args,out,rows,states,report):
+                report["locale"] = locale
+                report["results"][op] = "pass"
+                return True
+            with patch.object(R,"session",side_effect=session):
+                self.assertEqual(R.live(args),0)
+            self.assertIn(op,R.eligible(root,digest))
+            self.assertFalse(R.remaining_rows(root,locale,digest,"front",rows,keys))
+            bad.write_text(json.dumps(dict(report,results={op:"fail"},error="new failure")))
+            self.assertNotIn(op,R.eligible(root,digest))
+            self.assertEqual(R.remaining_rows(root,locale,digest,"front",rows,keys),rows)
+
     def test_bus_output_uses_matching_physical_format_through_inverse(self):
         it = R.Live.__new__(R.Live)
         it.ax, it.L, it.note = Mock(), L, Mock()
@@ -411,7 +533,7 @@ class PinnedMixerTests(unittest.TestCase):
             live.osa.return_value = "/tmp/Recipes.logicx, /tmp/Second.logicx"
             self.assertEqual(R.Live.compare_open_mixer(live, True, opened, closed), not opened and not closed)
             live.ax.perform.assert_called_once()
-            live.osa.assert_called_with('close document "Second.logicx" saving no')
+            live.osa.assert_called_with('close (first document whose path is "/tmp/Second.logicx") saving no')
 
     def test_inspector_and_repeated_paths_are_not_second_mixers(self):
         live = R.Live.__new__(R.Live)

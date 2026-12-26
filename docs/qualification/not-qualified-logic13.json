@@ -108,6 +108,11 @@
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; send-only MIDI (State B): only a wire-level CoreMIDI listener readback is possible, and a listener recipe does not exist (DESIGN 6a)"
     },
     {
+      "operation": "midi.read_region_events",
+      "reason": "semantic_validator_unavailable",
+      "detail": "The scoped Event List read is partial. Independent fixture verification of region ownership, timing and traversal is still required."
+    },
+    {
       "operation": "midi.read_selected_region_events",
       "reason": "needs_fixture_value_check",
       "detail": "credit needs the fixture-bound value check: raw_rows.count == N and the Event List count text == N (measured M4: empty rows next to '0개의 이벤트'); no fixture is built yet (DESIGN 3/4)"

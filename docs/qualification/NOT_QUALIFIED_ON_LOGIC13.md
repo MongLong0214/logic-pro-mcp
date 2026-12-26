@@ -20,7 +20,7 @@ Listed operations: 121
 | `needs_fixture_value_check` | 2 |
 | `readback_not_compared` | 21 |
 | `readback_not_independent` | 1 |
-| `semantic_validator_unavailable` | 11 |
+| `semantic_validator_unavailable` | 12 |
 | `unknown_param_probe_only` | 81 |
 | `unsupported_by_contract` | 1 |
 
@@ -56,6 +56,7 @@ Listed operations: 121
 | `tracks.resolve_path` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `tracks.scan_library` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `system.health` | `readback_not_independent` | the readback is a second read of the SAME producer (logic://system/health), so equality is an echo, not an independent observation (SemanticOracleTable.bespokeOperationIDs) |
+| `midi.read_region_events` | `semantic_validator_unavailable` | The scoped Event List read is partial. Independent fixture verification of region ownership, timing and traversal is still required. |
 | `mixer.get_input_bus_verified` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); needs a fixture Aux; logic13_strip_parent_unreadable: under strip focus the passive Mixer witness cannot be built because the focused strip's AXParent reads -25212 (R4/L32-strip-pm); no new witness shape in v3.19.0 (CTO decision); with track-group focus it refuses 'no exact held selection scope', whose failing checkpoint is not yet named (D1 not built), although the Mixer route it needs does move the selection (R5/M4-write-S1-1..3) |
 | `mixer.get_output_verified` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); the product's own strip listing does supply a physical mix_ target_ref on Logic 13 (inspect_session strips: six strips, each audio strip with an observed output) and the read answered with it (current_output stereo_output), but the sweep's classifier of the listing's output label does not recognise the Korean label of the Stereo Output slot, so the gate sent no target_ref and the read refused with invalid_params; even with a target_ref the oracle's best status here is protocolSmoke |
 | `mixer.get_send_bypass_verified` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); needs an occupied send; readback_unavailable 3/3 on Logic 13 (P10); logic13_strip_parent_unreadable: under strip focus the passive Mixer witness cannot be built because the focused strip's AXParent reads -25212 (R4/L32-strip-pm); no new witness shape in v3.19.0 (CTO decision) |
