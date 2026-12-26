@@ -995,7 +995,11 @@ extension Issue965HeldSelectionAssociationTests {
                 #expect(held.restoredIdentityDifference(before, after) == "strip_owner[2]")
             }
             after.stable = held.restoredIdentityDifference(before, after) == nil
-            #expect(after.stable == (profile != "moved"))
+            if profile == "moved" {
+                #expect(!after.stable)
+            } else {
+                #expect(after.stable)
+            }
             let cache = StateCache()
             let boundary = await cache.captureBoundary(watching: SessionPopulationObservation.watchedSections)
             let accepted = try #require(await cache.acceptFreshPopulation(after, ifCurrent: boundary, stoppingWhen: { false }))

@@ -1062,8 +1062,8 @@ extension AXLogicProElements {
             guard controlRole == kAXRadioGroupRole as String || controlRole == kAXGroupRole as String else { continue }
             guard let members = children(control) else { return "mixer_view_unread" }
             let roles = members.map(role)
-            if controlRole == kAXRadioGroupRole as String, members.count == 3 {
-                guard roles.allSatisfy({ $0 == kAXRadioButtonRole as String }) else { return "mixer_view_unread" }
+            if controlRole == kAXRadioGroupRole as String {
+                guard members.count == 3, roles.allSatisfy({ $0 == kAXRadioButtonRole as String }) else { return "mixer_view_unread" }
                 modeGroups.append(members)
             }
             if controlRole == kAXGroupRole as String,

@@ -2794,6 +2794,92 @@ enum AXLocalePolicy {
     )
     static let markerCellPlaceholders = Set(markerCellPlaceholder.labels)
 
+    static let patchBrowserMore = LabelSet(
+        canonical: "More", variants: ["추가", "その他", "Mehr", "Más", "Plus", "Altro", "Mais", "更多"],
+        rationale: "Identifies the More control when loading a patch through the Browser.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAContentBrowserUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/ContentBrowser_MoreMenu_Title#value"
+    )
+    static let patchBrowserSortBy = LabelSet(
+        canonical: "Sort By", variants: ["정렬 기준", "並び順序", "Sortieren nach", "Ordenar por", "Trier par", "Ordina per", "排序方式"],
+        rationale: "Identifies the SortBy control when loading a patch through the Browser.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAContentBrowserUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/ContentBrowser_MenuAction_SortBy#value"
+    )
+    static let patchBrowserName = LabelSet(
+        canonical: "Name", variants: ["이름", "名前", "Nombre", "Nom", "Nome", "名称", "名稱"],
+        rationale: "Identifies the Name control when loading a patch through the Browser.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAContentBrowserUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/ContentBrowser_MenuAction_SortByName#value"
+    )
+    static let patchBrowserRelevance = LabelSet(
+        canonical: "Relevance", variants: ["관련도", "関連度", "Häufigkeit", "Relevancia", "Pertinence", "Pertinenza", "Relevância", "相关性", "關聯性"],
+        rationale: "Identifies the Relevance control when loading a patch through the Browser.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAContentBrowserUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/ContentBrowser_MenuAction_SortByRelevance#value"
+    )
+    static let patchBrowserAscending = LabelSet(
+        canonical: "Ascending", variants: ["오름차순", "昇順", "Aufsteigend", "Ascendente", "Croissant", "Crescente", "升序", "升冪排序"],
+        rationale: "Identifies the Ascending control when loading a patch through the Browser.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAContentBrowserUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/ContentBrowser_MenuAction_SortAscending#value"
+    )
+    static let patchBrowserDescending = LabelSet(
+        canonical: "Descending", variants: ["내림차순", "降順", "Absteigend", "Descendente", "Décroissant", "Decrescente", "降序", "降冪排序"],
+        rationale: "Identifies the Descending control when loading a patch through the Browser.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAContentBrowserUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/ContentBrowser_MenuAction_SortDescending#value"
+    )
+    static let patchBrowserAll = LabelSet(
+        canonical: "All", variants: ["모두", "すべて", "Alle", "Todo", "Tout", "Tutto", "Tudo", "全部"],
+        rationale: "Identifies the All control when loading a patch through the Browser.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAContentBrowserUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/ContentBrowser_NavigationSection_Global#value"
+    )
+    static let patchBrowserInstruments = LabelSet(
+        canonical: "Instruments", variants: ["악기", "音源", "Instrumente", "Instrumentos", "Strumenti", "乐器", "樂器"],
+        rationale: "Identifies the Instruments control when loading a patch through the Browser.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAContentBrowserUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/ContentBrowser_NavigationSection_Instruments#value"
+    )
+    static let patchBrowserEffects = LabelSet(
+        canonical: "Effects", variants: ["이펙트", "エフェクト", "Effekte", "Efectos", "Effets", "Effetti", "Efeitos", "效果"],
+        rationale: "Identifies the Effects control when loading a patch through the Browser.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAContentBrowserUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/ContentBrowser_NavigationSection_Effects#value"
+    )
+    static let patchBrowserLoops = LabelSet(
+        canonical: "Loops & One-Shots", variants: ["루프 및 원샷", "ループとワンショット", "Loops und One-Shots", "Loops y one-shots", "Boucles et one shots", "Loop e one-Shot", "Loops e disparos completos", "乐段与单次采样", "循環樂段與單次取樣"],
+        rationale: "Identifies the Loops control when loading a patch through the Browser.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAContentBrowserUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/ContentBrowser_NavigationSection_Sounds#value"
+    )
+    static let patchBrowserPresets = LabelSet(
+        canonical: "Plug-in Presets", variants: ["플러그인 프리셋", "プラグインプリセット", "Plug-in-Presets", "Preajustes de módulo", "Préréglages de module", "Preset di plugin", "Pré‑ajustes de plug‑ins", "插件预置", "外掛模組預設組"],
+        rationale: "Identifies the Presets control when loading a patch through the Browser.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAContentBrowserUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/ContentBrowser_NavigationSection_PluginPresets#value"
+    )
+    static let patchBrowserSearch = LabelSet(
+        canonical: "Search", variants: ["검색", "検索", "Suchen", "Buscar", "Recherche", "Cerca", "搜索", "搜尋"],
+        rationale: "Identifies the Search control when loading a patch through the Browser.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAContentBrowserUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/ContentBrowser_Search_Placeholder#value"
+    )
+    static let patchBrowserCancel = LabelSet(
+        canonical: "Cancel", variants: ["취소", "キャンセル", "Abbrechen", "Cancelar", "Annuler", "Annulla", "取消"],
+        rationale: "Identifies the Cancel control when loading a patch through the Browser.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAContentBrowserUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/ContentBrowser_MenuAction_Cancel#value"
+    )
+    static let patchBrowserClear = LabelSet(
+        canonical: "Remove All Active Filters", variants: ["모든 활성 필터 제거", "すべてのアクティブなフィルタを削除", "Alle aktiven Filter entfernen", "Eliminar todos los filtros activos", "Supprimer tous les filtres actifs", "Rimuovi tutti i filtri attivi", "Remover Todos os Filtros Ativos", "移除所有活跃的过滤器", "移除所有現用過濾條件"],
+        rationale: "Identifies the Clear control when loading a patch through the Browser.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAContentBrowserUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/ContentBrowser_ActiveFilters_RemoveAll#value"
+    )
+    static let patchBrowserSoundLibrary = LabelSet(
+        canonical: "Sound Library", variants: ["사운드 라이브러리", "サウンドライブラリ", "Biblioteca de sonidos", "Bibliothèque de sons", "Libreria suoni", "Biblioteca de Sons", "声音资源库", "聲音資料庫"],
+        rationale: "Identifies the SoundLibrary control when loading a patch through the Browser.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAContentBrowserUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/ContentBrowser_SoundLibrary#value"
+    )
+    static let patchBrowserAdd = LabelSet(
+        canonical: "Add location, collection or smart search", variants: ["위치, 모음 또는 스마트 검색 추가", "場所、コレクション、またはスマート検索を追加", "Ort, Sammlung oder intelligente Suche hinzufügen", "Añadir ubicación, colección o búsqueda inteligente", "Ajouter un emplacement, une collection ou une recherche intelligente", "Aggiungi posizione, raccolta o ricerca intelligente", "Adicionar local, coleção ou busca inteligente", "添加位置、合集或智能搜索", "加入位置、合集或智慧型搜尋"],
+        rationale: "Identifies the Add control when loading a patch through the Browser.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAContentBrowserUI.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/AX_ContentBrowser_Sidebar_AddMenu#value"
+    )
+    static let patchBrowserSetting = LabelSet(
+        canonical: "Setting button", variants: ["설정 버튼", "「設定」ボタン", "Taste „Setting“", "Botón Ajuste", "Bouton Réglage ", "“设置”按钮"],
+        rationale: "Identifies the Setting control when loading a patch through the Browser.",
+        derivedFrom: "logic-canon://quickhelp/QuickHelp/en/INS_007_SettingButton#Title"
+    )
+
     /// View > Browser, the panel that holds the patches since Logic 13.
     static let browserMenuItem = LabelSet(
         canonical: "Browser",
@@ -4732,6 +4818,23 @@ enum AXLocalePolicy {
         automationModeOff,
         settingPopupValue,
         markerContainerKeywords,
+        patchBrowserMore,
+        patchBrowserSortBy,
+        patchBrowserName,
+        patchBrowserRelevance,
+        patchBrowserAscending,
+        patchBrowserDescending,
+        patchBrowserAll,
+        patchBrowserInstruments,
+        patchBrowserEffects,
+        patchBrowserLoops,
+        patchBrowserPresets,
+        patchBrowserSearch,
+        patchBrowserCancel,
+        patchBrowserClear,
+        patchBrowserSoundLibrary,
+        patchBrowserAdd,
+        patchBrowserSetting,
         browserMenuItem,
         showBrowserMenuItem,
         hideBrowserMenuItem,
