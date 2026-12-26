@@ -16,6 +16,7 @@ struct Issue1601GotoReadableDisplayTests {
             value: value,
             observedComponents: Array(all.prefix(value.split(separator: ".").count))
         )
+        if value.isEmpty { state.positionReadback = nil }
         state.lastUpdated = Date(timeIntervalSince1970: 0)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -67,6 +68,12 @@ struct Issue1601GotoReadableDisplayTests {
             )
         }
         return try #require(sharedJSONObject(sharedToolText(result)))
+    }
+
+    @Test func issue1906SeekRereadsIncompleteBaseline() async throws {
+        let reply = try await run(["", "4.1", "5.1"], position: "5.1.1.1")
+        #expect(reply["observed_before"] as? String == "4.1")
+        #expect(reply["state"] as? String == "A")
     }
 
     @Test("goto_bar is State A when bar and beat read back as requested")

@@ -90,10 +90,16 @@ extension LogicProjectData {
         let channels = routedChannels()
         let hits = channels.filter { $0.label == label }
         guard hits.count == 1, let bus = hits.first, bus.own.starts(with: SummingStack.placeholder) else { return }
-        guard fileFormat == 2514, let number = Int(label.dropFirst(4)), (1...256).contains(number),
+        guard let number = Int(label.dropFirst(4)), (1...256).contains(number),
               bus.own == SummingStack.placeholder + [5, 0, UInt8(number - 1), 0, 0, 0, 0],
+              channels.filter({ $0.own == bus.own }).count == 1 else {
+            throw Failure.outOfRange("the bus placeholder does not uniquely identify this bus")
+        }
+        // An existing bound return needs no allocation proof. The original
+        // route writer still checks the bus and the receiving Aux.
+        if channels.contains(where: { $0.inUse && $0.label.hasPrefix("Aux ") && $0.input == bus.own }) { return }
+        guard fileFormat == 2514,
               channels.allSatisfy({ $0.isClass7 && $0.destination != bus.own && $0.input != bus.own }),
-              channels.filter({ $0.own == bus.own }).count == 1,
               !sendsByOwner().values.joined().contains(where: { $0.bus == number }),
               records.filter(isChannelCountRecord).count == 1,
               deviceInputs() != nil else {

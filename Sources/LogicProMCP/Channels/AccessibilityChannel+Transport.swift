@@ -1093,12 +1093,13 @@ extension AccessibilityChannel {
 
         let logicPID = runtime.logicProPID()
         let focusedPID = runtime.focusedApplicationPID()
-        // A failed focus read must stop the seek. Without a PID reader the explicit
-        // ownership gate below is the only source of frontmost evidence.
-        if runtime.focusedPIDReader != nil && (logicPID == nil || focusedPID == nil) {
+        // A missing auxiliary PID must not veto two positive keyboard-owner
+        // observations. It can never authorize bringing Logic to the front.
+        if runtime.focusedPIDReader != nil && logicPID == nil {
             return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
-                hint: "Cannot establish focus before seeking.", extras: ["write_attempted": false]))
+                hint: "Cannot identify Logic before seeking.", extras: ["write_attempted": false]))
         }
+        let unreadFocus = runtime.focusedPIDReader != nil && focusedPID == nil
         if let pid = logicPID, let front = focusedPID, front != pid {
             guard runtime.observeHost(pid)?.logicVersion?.hasPrefix("13.") == true else {
                 return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
@@ -1122,10 +1123,16 @@ extension AccessibilityChannel {
         // fake gate. Production dispatch passes its observer explicitly.
         let observedPreparation = FrontmostGate.prepareObserved(
             observe: observeFrontmost, isFrontmost: isFrontmost,
-            activate: activateLogic, sleepMicros: sleepMicros
+            activate: { !unreadFocus && activateLogic() }, sleepMicros: sleepMicros
         )
+        if unreadFocus { baseExtras["focus_pid_unread"] = "Focused application PID unavailable" }
         let preparation = observedPreparation.preparation
         baseExtras.merge(observedPreparation.diagnosticExtras) { _, new in new }
+        if unreadFocus && !preparation.isReady {
+            baseExtras["write_attempted"] = false
+            return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+                hint: "Cannot establish keyboard ownership before seeking.", extras: baseExtras))
+        }
         guard preparation.isReady else {
             return .notSent(HonestContract.encodeStateC(
                 error: .axWriteFailed,
@@ -1249,13 +1256,41 @@ extension AccessibilityChannel {
             )
             dialogRouteExtras.merge(settlement.receiptFields) { _, new in new }
         }
+        // A script can report CLOSED while the window server still shows
+        // the modal. Keep the execution lock through the independent check.
+        var cleanupUnconfirmed = false
+        let checkDialog: Bool
+        switch dialogResult {
+        case .driven: checkDialog = true
+        case .failed(let classification, _):
+            checkDialog = classification.dialogActuationMayHaveOccurred && !classification.requiresPostLeafScreenSettlement
+        }
+        if checkDialog, let baseline = postLeafBaseline, let pid = logicPID, runtime.logicProPID() == pid,
+           let app = AXLogicProElements.appRoot(runtime: runtime),
+           let focused: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedWindowAttribute as String, runtime: runtime.ax),
+           AXLocalePolicy.goToPositionDialogTitle.matches(AXHelpers.getTitle(focused, runtime: runtime.ax), mode: .exactStrict) {
+            let screen = readPostLeafScreen(baseline: baseline, logicPID: pid,
+                windows: runtime.onScreenWindowList(), focusedApplicationPID: runtime.focusedApplicationPID())
+            if screen.reading.dialog == .identifiedOurs {
+                let settlement = settlePostLeafScreen(baseline: baseline, runtime: runtime,
+                    policy: .current, sleepMicros: sleepMicros)
+                dialogRouteExtras.merge(settlement.receiptFields) { _, new in new }
+                cleanupUnconfirmed = !settlement.settled
+                if cleanupUnconfirmed, case .driven = dialogResult {
+                    dialogRouteExtras["dialog_cleanup"] = "unobserved"
+                    dialogRouteExtras["dialog_submission_attempted"] = true
+                    dialogRouteExtras["write_attempted"] = true
+                    dialogRouteExtras["safe_to_retry"] = false
+                    return .error(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: dialogRouteExtras))
+                }
+            }
+        }
         if case let .driven(payload) = dialogResult {
             // The dialog rung builds its own envelope, so without this the same operation reports
             // the frontmost gate on one path and stays silent on the other — a receipt field you
             // cannot rely on is worse than none.
             return .success(mergingJSONFields(
-                payload, fields: ["frontmost_preparation": preparation.rawValue]
-                    .merging(observedPreparation.diagnosticExtras) { _, new in new }
+                payload, fields: dialogRouteExtras
             ))
         }
         if case let .failed(classification, scriptResult) = dialogResult,
@@ -1263,7 +1298,7 @@ extension AccessibilityChannel {
             // A normal global-input result or a dead child after a durable UI/input boundary leaves
             // the target indeterminate, so another position actuator remains unsafe. The boundary
             // does not prove a Return was sent: only a normal script result can claim a submission.
-            let dialogState = classification.dialogCleanupObservedClosed ? "closed" : "unobserved"
+            let dialogState = classification.dialogCleanupObservedClosed && !cleanupUnconfirmed ? "closed" : "unobserved"
             var extras = dialogRouteExtras.merging([
                 "operation": "transport.goto_position",
                 "method": "dialog",
@@ -1344,7 +1379,7 @@ extension AccessibilityChannel {
                     // "we typed and cannot confirm". A field that appears on one refusal and is
                     // absent on the neighbouring one is not a contract.
                     "dialog_submission_attempted": false,
-                    "dialog_cleanup": classification.dialogCleanupObservedClosed ? "closed" : "unobserved",
+                    "dialog_cleanup": classification.dialogCleanupObservedClosed && !cleanupUnconfirmed ? "closed" : "unobserved",
                     "write_attempted": false,
                     "safe_to_retry": false,
                     "fallback_unsafe": true,

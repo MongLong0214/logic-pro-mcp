@@ -1306,6 +1306,11 @@ actor MCUChannel: Channel {
                 hint: "No matching selected MCU strip with current motor feedback.",
                 extras: ["operation": op, "write_attempted": false]))
         }
+        guard !ControlSelection.headerOnly else {
+            return .notSent(HonestContract.encodeStateC(error: .surfaceNotApplicable,
+                hint: "Arrange selection unreadable. Only a directly verified header can be used.",
+                extras: ["operation": op, "write_attempted": false]))
+        }
         guard AXMixerStripBinding.current == nil, let reader = axReadback,
               let track = params["index"].flatMap(Int.init), (0...255).contains(track),
               !bankPositionUntrusted, !windowOffsetUnaligned, track / 8 == currentBank else { return declined() }

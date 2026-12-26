@@ -249,7 +249,7 @@ private actor MixerEchoPort: MCUTransportProtocol {
     }
 }
 
-@Test(arguments: ["volume", "pan", "wrongLCD", "lostEcho"])
+@Test(arguments: ["volume", "pan", "wrongLCD", "unreadRail", "lostEcho"])
 func issue1906MCUMixerProof(scenario: String) async {
     let port = MixerEchoPort(), cache = StateCache()
     let ax = MCUChannel.AXReadback(readSelectedTrack: { 0 }, mixerReading: { _, pan, _ in
@@ -265,11 +265,67 @@ func issue1906MCUMixerProof(scenario: String) async {
     await channel.handleFeedback(.pitchBend(channel: 0, value: 8192))
     await channel.handleFeedback(.controlChange(channel: 0, controller: 0x30, value: 6))
     let pan = scenario == "pan"
-    let result = await channel.execute(operation: pan ? "mixer.set_pan" : "mixer.set_volume",
+    let result = await ControlSelection.$headerOnly.withValue(scenario == "unreadRail") {
+        await channel.execute(operation: pan ? "mixer.set_pan" : "mixer.set_volume",
                                        params: ["index": "0", pan ? "pan" : "level_db": pan ? "0" : "-6"])
+    }
+    let declined = scenario == "wrongLCD" || scenario == "unreadRail"
     let packets = await port.packets
-    #expect(packets.count == (scenario == "wrongLCD" ? 0 : 1))
-    let expected = scenario == "wrongLCD" ? "C" : scenario == "lostEcho" ? "B" : "A"
+    #expect(packets.count == (declined ? 0 : 1))
+    let expected = declined ? "C" : scenario == "lostEcho" ? "B" : "A"
     #expect(decode(result.message)["state"] as? String == expected)
     await port.stop()
+}
+
+@Test(arguments: ["mixer.set_volume", "mixer.set_pan"])
+func issue1906SingleHeaderNeedsNoSecondView(operation: String) async {
+    let f = ControlSelectionTests().fixture(.single)
+    let channel = AccessibilityChannel(runtime: .axBacked(
+        isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true },
+        logicRuntime: f.runtime, processRuntime: f.processRuntime, canPostEvents: { false }))
+    let field: ControlSelection.Field = operation == "mixer.set_volume" ? .volume : .pan
+    let result = await channel.protectSurfaceChain(field, operation: operation, params: ["index": "0"]) {
+        #expect(ControlSelection.covered == field)
+        return .success(HonestContract.encodeStateA())
+    }
+    #expect(result.isSuccess)
+}
+
+@Test func issue1906ForegroundSeekWithUnreadPID() async throws {
+    typealias Fixture = Issue942PostLeafSettlementTests
+    let server = Issue942ScriptedWindowServer([Fixture.Screen.logicFront.windows])
+    let result = await AccessibilityChannel.gotoPositionViaBarSlider(
+        params: ["position": "5.1.1.1"], runtime: Fixture.runtime(server), isFrontmost: { true },
+        activateLogic: { Issue.record("unexpected activation"); return false }, sleepMicros: { _ in },
+        executeDialogScript: { _ in .success(#"{"result":"OK"}"#) })
+    let reply = try Fixture.envelope(result)
+    #expect(result.isSuccess)
+    #expect(reply["via"] as? String == "dialog")
+    #expect(reply["focus_pid_unread"] != nil)
+}
+
+@Test(arguments: ["OK", "DIALOG_SUBMISSION_ISSUED: failure after opening"])
+func issue1906DialogStillPresentAfterScript(output: String) async throws {
+    typealias Fixture = Issue942PostLeafSettlementTests
+    let server = Issue942ScriptedWindowServer([Fixture.Screen.logicFront.windows])
+    let builder = FakeAXRuntimeBuilder()
+    let app = builder.element(19061), modal = builder.element(19062)
+    builder.setAttribute(modal, "AXTitle", Fixture.ourDialogTitle)
+    let base = builder.makeLogicRuntime(pid: Fixture.logicPID, appElement: app)
+    let runtime = AXLogicProElements.Runtime(logicProPID: base.logicProPID, ax: base.ax,
+        onScreenWindowList: { server.windowList() }, postPopupMenuEscape: { server.postEscape() })
+    let result = await AccessibilityChannel.gotoPositionViaBarSlider(
+        params: ["bar": "5"], runtime: runtime, isFrontmost: { true },
+        activateLogic: { false }, sleepMicros: { _ in },
+        executeDialogScript: { _ in
+            builder.setAttribute(builder.element(19061), "AXFocusedWindow", builder.element(19062))
+            let dialog = Fixture.Screen.appearedOnly(name: Fixture.ourDialogTitle).windows
+            server.replaceSequence([dialog, dialog, dialog, Fixture.Screen.logicFront.windows])
+            return .success(#"{"result":""# + output + #""}"#)
+        })
+    let reply = try Fixture.envelope(result)
+    #expect(server.escapeCount == 1)
+    let settlement = try #require(reply["post_leaf_settlement"] as? [String: Any])
+    let settled = try #require(settlement["settled"] as? Bool)
+    #expect(settled)
 }

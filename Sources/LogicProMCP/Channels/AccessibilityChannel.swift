@@ -2191,8 +2191,16 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     nonisolated func protectSurfaceChain(_ field: ControlSelection.Field, operation: String, params: [String: String],
                                          write: @escaping @Sendable () async -> ChannelResult) async -> ChannelResult {
         await admitted { actor in
-            await ControlSelection.protect(field, params: params, runtime: actor.runtime.logicRuntime, surface: true,
-                                           operation: operation, isolation: actor, write: write)
+            // Fixed-strip writes never press Select. Keep the original AX group
+            // isolation without requiring a second, unrelated view to be visible.
+            guard field == .volume || field == .pan || field == .sendLevel else {
+                return await ControlSelection.protect(field, params: params, runtime: actor.runtime.logicRuntime,
+                    surface: true, operation: operation, isolation: actor, write: write)
+            }
+            return await ControlSelection.protect(field, params: params, runtime: actor.runtime.logicRuntime,
+                                                  surface: false, operation: operation, isolation: actor) {
+                await ControlSelection.$covered.withValue(field) { await write() }
+            }
         }
     }
 
