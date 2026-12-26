@@ -72,6 +72,56 @@ def reset_reference(it):
     return snapshot(it, new, 41, track=other)
 
 
+def restart_feedback(it):
+    """LB-52. A retained socket can stay silent when the new server asks for the same page."""
+    traffic = trace(it)
+    it.note(restart_page_requests=sum(line.split()[1:] == ["T", "/3"] for line in traffic),
+            restart_received=sum(" R " in line for line in traffic), restart_window=it.window_evidence())
+    if any(" R /3/track# " in line for line in traffic):
+        return
+    require(any(" T /3 " in line for line in traffic), "no page 3 request after restart")
+    window = it.window()
+    area, = it.project_mixers(window)
+    names = it.read_tracks()
+    original, = it.read_tracks_selected()
+    require(original in (0, 1) and all(names[i] == it.names[f"track{i}"] and names.count(names[i]) == 1
+                                       for i in (0, 1)), ("expected fixture audio tracks", original, names))
+
+    def strip(index):
+        require(it.read_document_count() == 1 and Path(it.osa("get path of front document")).resolve() == it.copy
+                and it.get(it.pane("play"), "AXValue") == 0 and it.window() == window
+                and list(it.project_mixers(window)) == [area] and it.read_tracks() == names,
+                "lost stopped fixture or Mixer during restart")
+        candidate, = [e for name, e in it.named_strips(area) if name == names[index]]
+        return candidate
+
+    def select(index):
+        candidate = strip(index)
+        mark = len(trace(it))
+        require(it.ax.set(area, "AXSelectedChildren", [candidate]) == 0, ("Mixer selection failed", index))
+        deadline = time.monotonic() + 3
+        while True:
+            time.sleep(.1)
+            selected = it.read_tracks_selected()
+            held = list(it.get(area, "AXSelectedChildren") or []) == [strip(index)]
+            echoes = [line for line in trace(it)[mark:] if " R /3/track" in line]
+            fields = dict(line.split(" R ", 1)[1].split(" ", 1) for line in echoes)
+            ready = (selected == [index] and held and fields.get("/3/track#") == str(index + 1)
+                     and fields.get("/3/trackname") == names[index])
+            if ready or time.monotonic() >= deadline:
+                it.note(restart_selection=index, headers=selected, mixer_matches=held, track_echoes=echoes)
+                require(ready, ("restart track feedback", index, selected, held, echoes))
+                return
+
+    require(list(it.get(area, "AXSelectedChildren") or []) == [strip(original)], "Mixer and header disagree")
+    try:
+        select(1 - original)
+    finally:
+        if it.read_tracks_selected() == [1 - original]:
+            select(original)
+    require(it.read_tracks_selected() == [original], "original track not restored")
+
+
 def measure(it, check):
     # Inserting a plug-in can retire existing bindings. Finish fixture changes
     # before acquiring the one reference used through plan, reset and both undos.
@@ -176,9 +226,15 @@ def measure(it, check):
     start_surface(it)
     call(it, "project.inspect_session", scope="whole_project", domains=["tracks"])
     ref = insert_ref(it, 0)
+    restart_feedback(it)
     require(snapshot(it, ref, 41) == expected, "host changed on restart")
+    mark = len(trace(it))
     result, error = it.call("plugins.undo_parameters_verified", dict(target_ref=ref, idempotency_key="restart"))
-    check("restart", result.get("error") == "invalid_params" and snapshot(it, ref, 41) == expected, result)
+    held = snapshot(it, ref, 41)
+    writes = [line for line in trace(it)[mark:] if re.search(r" T /3/par\d+ ", line)]
+    check("restart", error and result.get("error") == "invalid_params" and result.get("write_attempted") is False
+          and "this server has applied no list" in result.get("hint", "") and not writes and held == expected,
+          (result, writes))
 
 
 if __name__ == "__main__":
