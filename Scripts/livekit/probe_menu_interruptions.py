@@ -635,7 +635,7 @@ class LiveMenu(Probe):
                       ax=[{k: self.get(w, k) for k in ("AXRole", "AXSubrole", "AXTitle", "AXMain", "AXModal",
                                                        "AXIdentifier", "AXDocument")} for w in windows],
                       layers=[(w.get(q.kCGWindowNumber), w.get(q.kCGWindowLayer)) for w in owned])
-        state = dict(ax_windows=len(windows), windows=sorted(int(w[q.kCGWindowNumber]) for w in owned
+        state = dict(ax_windows=window_count(self, windows), windows=sorted(int(w[q.kCGWindowNumber]) for w in owned
                                                             if w.get(q.kCGWindowLayer) == 0))
         if not self.apart:
             if not self.owns_copy():
@@ -716,7 +716,7 @@ class LiveMenu(Probe):
         if not prepared and op == "mixer.set_output_verified":
             self.show_bus_receivers()
             if self.record_probe:
-                self.match_bus_format(0, row["params"]["destination"])
+                self.match_bus_format(self.names["bus_source"], row["params"]["destination"])
         if op == "plugins.get_inventory":
             self.set_pane("mixer", False)
         if op == "navigate.delete_marker":
@@ -1040,6 +1040,12 @@ def save_cases(path, identity, passed):
     temp.replace(path)
 
 
+def window_count(host, windows):
+    # A pointer tooltip (AXHelpTag, WindowServer layer 103) can appear
+    # independently of the command. Keep every other window, even unknowns.
+    return sum(host.get(w, "AXRole") != "AXHelpTag" for w in windows)
+
+
 def only_window_count_changed(before, after):
     return ("ax_windows" in before and "ax_windows" in after and before != after
             and dict(after, ax_windows=before["ax_windows"]) == before)
@@ -1296,6 +1302,9 @@ def case_order(selected):
 
 
 def check_edges():
+    reader = type("Reader", (), {"get": staticmethod(dict.get)})()
+    assert window_count(reader, [dict(AXRole="AXWindow"), dict(AXRole="AXHelpTag")]) == 1
+    assert window_count(reader, [dict(AXRole="AXWindow"), dict(AXRole="AXMenu"), {}]) == 3
     assert patch_prefix(4, [None, "one", "two", None].__getitem__) == ["one", "two"]
     assert len(patch_prefix(5833, lambda i: str(i) if i else None)) == 199
     try:

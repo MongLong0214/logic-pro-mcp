@@ -592,11 +592,19 @@ extension AccessibilityChannel {
             creation = nil
             physicalOrdinal = ordinal
         }
+        // A standalone replacement needs the source's reciprocal return.
+        // Walking unrelated headers after that proof can enter an expanded
+        // stack and lose the singleton needed for the inverse. Preserve all
+        // explicit receiver requests and the complete physical census.
+        let standaloneReplacement = OperationTraceContext.current?.menuRoute == "mixer.set_send_output_verified"
+            && !creating && !createAux && params["destination"] != "no_send"
+            && SendRemovalSagaAdapter.checkedSourcePair == nil
+        let peers = SendRemovalSagaAdapter.checkedReadPeerHeaders
         return await getCheckedRoutingDestination(params: [:], sendOrdinal: physicalOrdinal,
             runtime: runtime, timing: timing, sendReplacement: .init(expected: expected,
                 destination: params["destination"].flatMap(OutputAssignment.init(token:)), creation: creation,
                 createAux: createAux),
-            observingPeerHeaders: SendRemovalSagaAdapter.checkedReadPeerHeaders,
+            observingPeerHeaders: standaloneReplacement && peers == nil ? [] : peers,
             readingOriginalScope: SendRemovalSagaAdapter.checkedReadRenewal?.observation).result
     }
 
