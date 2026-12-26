@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -227,25 +228,87 @@ class CutTests(unittest.TestCase):
         with self.assertRaises(P.Stop):
             P.changelog_cut(once, "1.4.0", "2026-03-03")
 
-    def test_version_file_discovery_equals_the_files_of_pr_1656(self):
-        probe = subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", "2935b271"], capture_output=True)
-        if probe.returncode != 0:
-            self.skipTest("commit 2935b271 (the tree PR #1656 cut from) is not in this clone")
-        found = P.discover(REPO, "3.20.0", "2026-11-29", tree="2935b271")
-        self.assertEqual(sorted(found), sorted([
-            "CHANGELOG.md", "README.md", "Scripts/install.sh",
-            "Sources/LogicProMCP/Resources/ResourceProvider.swift", "Sources/LogicProMCP/Server/ServerConfig.swift",
-            "Tests/LogicProMCPTests/LogicProServerTransportTests.swift", "Tests/LogicProMCPTests/ResourceProviderTests.swift",
-            "Tests/LogicProMCPTests/VersionConsistencyTests.swift", "docs/SETUP.md", "manifest.json"]))
+    def test_real_cut_matches_corrected_3230_diff(self):
+        # Independent oracle: every changed line from #2014, including the relative
+        # counterexamples. Hold the date fixed and supply our own unreleased notes.
+        base, corrected = "ee68446e5", "716294699"
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(REPO), *args], text=True)
 
-    def test_version_matrix_moves_relative_counterexamples(self):
-        text = '("3.21.0", "3.20.0", "3.21.0")\n("3.20.1", "3.20.0", "3.20.1")\n("3.19.0", "3.20.0", "3.19.0")\n'
-        self.assertEqual(P.matrix_version(text, "3.20.0", "3.20.1"),
-                         '("3.21.0", "3.20.1", "3.21.0")\n("3.20.2", "3.20.1", "3.20.2")\n("3.19.0", "3.20.1", "3.19.0")\n')
-        self.assertIn('("3.22.0", "3.21.0", "3.22.0")', P.matrix_version('("3.21.0", "3.20.1", "3.21.0")', "3.20.1", "3.21.0"))
+        for revision in (base, corrected):
+            if subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", revision], capture_output=True).returncode:
+                self.skipTest(f"release snapshot {revision} unavailable in this clone")
+        paths = git("grep", "-lIF", "3.22.1", base).splitlines()
+        originals = {item.split(":", 1)[1]: git("show", item) for item in paths}
+        originals["Sources/LogicProMCP/Resources/ResourceProvider.swift"] = git(
+            "show", base + ":Sources/LogicProMCP/Resources/ResourceProvider.swift")
+        originals["Tests/LogicProMCPTests/ResourceProviderTests.swift"] = git(
+            "show", base + ":Tests/LogicProMCPTests/ResourceProviderTests.swift")
+        originals["CHANGELOG.md"] = CHANGELOG
+        expected = {}
+        for path in git("diff", "--name-only", base, corrected).splitlines():
+            if path != "CHANGELOG.md":
+                out = git("show", f"{corrected}:{path}").replace("2026-12-26T00:00:00Z", "2026-12-22T00:00:00Z")
+                if out != originals[path]:
+                    expected[path] = out
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write_tree(tmp, originals)
+            c = ctx("v3.23.0")
+            c.date = "2026-12-22"
+            changed = P.apply_cut(tmp, c, "3.22.1", c.date)
+            self.assertEqual(set(changed), set(expected) | {"CHANGELOG.md"})
+            for path, text in originals.items():
+                if path != "CHANGELOG.md":
+                    self.assertEqual(Path(tmp, path).read_text(), expected.get(path, text), path)
+
+    def test_current_tree_changes_only_the_25_version_lines_from_3230(self):
+        # Keep this inventory independent of DECLARATIONS. Compare whole lines
+        # by their leading text so unrelated edits above them don't shift the test.
+        expected = {
+            "README.md": ["| Server version |", "`v"],
+            "Scripts/build_mcpb.py": ["python3 Scripts/build_mcpb.py"],
+            "Scripts/install.sh": ["VERSION="],
+            "Sources/LogicProMCP/Server/ServerConfig.swift": ["static let serverVersion"],
+            "Sources/LogicProMCPListing/Listing.swift": ['"version":'],
+            "Tests/LogicProMCPTests/LogicProServerTransportTests.swift": [
+                "#expect(snapshot.startupBanner", "#expect(banner", "#expect(snapshot.startupBanner"],
+            "Tests/LogicProMCPTests/VersionConsistencyTests.swift": [
+                "formulaVersion:", "formulaVersion:", "registryVersion:", *['("'] * 7, "#expect(sourceCandidateVersion"],
+            "docs/SETUP.md": ["Minimal install", "curl -fsSL", "# inspect install.sh"],
+            "manifest.json": ['"version":', '"download_url":'],
+        }
+        old = P.server_version((REPO / P.SERVER_CONFIG).read_text())
+        date = P.previous_release_date((REPO / "CHANGELOG.md").read_text(), old)
+        c = ctx("v" + P.bump_versions(old)["minor"])
+        c.date = date
+        paths = P.git(["grep", "-lIF", old, "--", "."], REPO).stdout.splitlines()
+        paths += ["Sources/LogicProMCP/Resources/ResourceProvider.swift", "Tests/LogicProMCPTests/ResourceProviderTests.swift"]
+        files = {path: (REPO / path).read_text() for path in paths}
+        files["CHANGELOG.md"] = CHANGELOG
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write_tree(tmp, files)
+            changed = P.apply_cut(tmp, c, old, date)
+            self.assertEqual(set(changed), set(expected) | {"CHANGELOG.md"})
+            # A new declaration outside the table would otherwise leave the diff unchanged.
+            declaration = re.compile(r'(?i)(?:^\s*(?:\w+\s+)*"?\w*version"?\s*[:=]|--version |/releases/download/v)')
+            for path in files:
+                if path in ("README.md", "CHANGELOG.md", "server.json") or path.startswith(("Formula/", "docs/observations/")):
+                    continue
+                for line in Path(tmp, path).read_text().splitlines():
+                    if old in line and "publishedVersion ==" not in line and not line.strip().startswith(("//", "# ")):
+                        self.assertIsNone(declaration.search(line), f"Review possible unlisted declaration in {path}: {line}")
+            for path, prefixes in expected.items():
+                before = files[path].splitlines()
+                after = Path(tmp, path).read_text().splitlines()
+                self.assertEqual(len(before), len(after), path)
+                edits = [(a.strip(), b) for a, b in zip(before, after) if a != b]
+                self.assertEqual(len(edits), len(prefixes), path)
+                for (a, b), prefix in zip(edits, prefixes):
+                    self.assertTrue(a.startswith(prefix), (path, a))
+                    self.assertIn(c.ver, b)
 
     def test_a_duplicated_server_version_row_is_refused(self):
-        row = "| Server version | 1.2.0 (`ServerConfig.serverVersion`), not yet published |\nThe source is at 1.2.0, which is not published yet.\n"
+        row = self.PUBLISHED_ROW + self.PUBLISHED_PARAGRAPH
         with self.assertRaises(P.Stop):
             P.readme_cut(row + row, "1.2.0", "1.3.0")
 
@@ -292,39 +355,82 @@ class CutTests(unittest.TestCase):
             self.cut_run(list_ids=["M.ReadsDocsTests/a()"] + self.WITNESS_IDS[1:])
         self.assertIn("witness test not in the selection", caught.exception.detail)
 
-    def test_replace_version_does_not_touch_longer_numbers(self):
-        self.assertEqual(P.replace_version("v3.20.0 3.20.01 13.20.0 3.20.0.1", "3.20.0", "3.20.1"), "v3.20.1 3.20.01 13.20.0 3.20.0.1")
-
     def test_readme_cut_needs_both_pins(self):
-        text = "| Server version | 1.2.0 (`ServerConfig.serverVersion`), not yet published |\nThe source is at 1.2.0, which is not published yet.\n"
+        text = self.PUBLISHED_ROW + self.PUBLISHED_PARAGRAPH
         out = P.readme_cut(text, "1.2.0", "1.3.0")
         self.assertIn("| Server version | 1.3.0 (", out)
         self.assertIn("The source is at 1.3.0,", out)
         with self.assertRaises(P.Stop):
             P.readme_cut("nothing here", "1.2.0", "1.3.0")
 
-    def test_apply_cut_bumps_a_tree_and_stamps_the_date(self):
+    @staticmethod
+    def write_tree(tmp, files):
+        for name, text in files.items():
+            path = Path(tmp, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(text.encode())
+        subprocess.run(["git", "-C", tmp, "init", "-q"], check=True)
+        subprocess.run(["git", "-C", tmp, "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "add", "-A"], check=True)
+
+    def small_tree(self, version, date):
+        fields = dict(v=version, date=date, **P.bump_versions(version))
+        files = {"CHANGELOG.md": CHANGELOG, "README.md": self.PUBLISHED_ROW + self.PUBLISHED_PARAGRAPH}
+        for path, forms in P.DECLARATIONS.items():
+            if path != "README.md":
+                files[path] = "".join((form.format(**fields) + "\n") * (19 if '"lastModified"' in form else 1)
+                                      for form in forms)
+        files["Scripts/install.sh"] += "# Python helpers of releases up to v1.2.0\n"
+        files[P.VERSION_TEST] += '    #expect(publishedVersion == "1.2.0")\n// 1.2.0 reported a bad age\n'
+        files.update({
+            "Tests/LogicProMCPTests/InstallScriptLocalArchiveTests.swift": '@Test("an archive from v1.2.0")\n',
+            "Scripts/livekit/probe.py": 'note = "v1.2.0 answered 42"\n',
+            "Scripts/song_rebuild/dv11.py": "# v1.2.0 shifted each part\r\n",
+            "Scripts/score_song.py": "# v1.2.0\n",
+            "docs/observations/old.json": '"v1.2.0"',
+            "Sources/Only.swift": "// 1.2.0 was the release that broke this\n",
+            "docs/observations/history.md": "13.2.0 1.2.01 1.2.0.1\n",
+        })
+        return files
+
+    def test_cut_only_changes_declarations_and_reports_retained_versions(self):
+        files = self.small_tree("1.2.0", "2026-01-02")
+        expected = self.small_tree("1.3.0", "2026-02-03")
+        expected["README.md"] = P.readme_cut(files["README.md"], "1.2.0", "1.3.0")
+        expected["CHANGELOG.md"] = P.changelog_cut(CHANGELOG, "1.3.0", "2026-02-03")
         with tempfile.TemporaryDirectory() as tmp:
-            files = {
-                "Sources/Server/ServerConfig.swift": 'static let serverVersion = "1.2.0"\n',
-                "Sources/Res.swift": 'let stamp = "2026-01-02T00:00:00Z"\n',
-                "manifest.json": '{"version": "1.2.0"}\n',
-                "README.md": "| Server version | 1.2.0 (`ServerConfig.serverVersion`), not yet published |\nThe source is at 1.2.0, which is not published yet.\n",
-                "CHANGELOG.md": CHANGELOG,
-                "docs/observations/old.json": '"v1.2.0"',
-            }
-            for name, text in files.items():
-                path = Path(tmp) / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text)
-            subprocess.run(["git", "-C", tmp, "init", "-q"], check=True)
-            subprocess.run(["git", "-C", tmp, "add", "-A"], check=True)
-            changed = P.apply_cut(tmp, ctx(), "1.2.0", "2026-01-02")
-            self.assertEqual(sorted(changed), ["CHANGELOG.md", "README.md", "Sources/Res.swift",
-                                               "Sources/Server/ServerConfig.swift", "manifest.json"])
-            self.assertIn('"1.3.0"', (Path(tmp) / "manifest.json").read_text())
-            self.assertIn("2026-02-03T00:00:00Z", (Path(tmp) / "Sources/Res.swift").read_text())
-            self.assertEqual((Path(tmp) / "docs/observations/old.json").read_text(), '"v1.2.0"')
+            self.write_tree(tmp, files)
+            c = ctx()
+            changed = P.apply_cut(tmp, c, "1.2.0", "2026-01-02")
+            for path, text in expected.items():
+                self.assertEqual(Path(tmp, path).read_bytes(), text.encode(), path)
+            self.assertEqual(changed, sorted(path for path in files if files[path] != expected[path]))
+            body = P.cut_body(c, "1.2.0", changed, [], P.retained_versions(tmp, "1.2.0"))
+            for path, text in expected.items():
+                for number, line in enumerate(text.splitlines(), 1):
+                    if "1.2.0" in line and path != "docs/observations/history.md":
+                        self.assertIn(f"`{path}:{number}`", body)
+            self.assertNotIn("docs/observations/history.md", body)
+            self.assertIn('publishedVersion == "1.3.0"', P.pin_published_version(expected[P.VERSION_TEST], "1.2.0", "1.3.0"))
+            with self.assertRaises(P.Stop):
+                P.pin_published_version("nothing", "1.2.0", "1.3.0")
+
+    def test_missing_or_changed_declaration_stops_before_writing(self):
+        files = self.small_tree("1.2.0", "2026-01-02")
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write_tree(tmp, files)
+            for path, broken, name in [("manifest.json", None, "manifest.json"),
+                                       (P.VERSION_TEST, files[P.VERSION_TEST].replace("sourceCandidateVersion", "other"),
+                                        "sourceCandidateVersion"),
+                                       ("Scripts/install.sh", files["Scripts/install.sh"] * 2, "LOGIC_PRO_MCP_VERSION")]:
+                target = Path(tmp, path)
+                if broken is None:
+                    target.unlink()
+                else:
+                    target.write_text(broken)
+                with self.assertRaisesRegex(P.Stop, name):
+                    P.apply_cut(tmp, ctx(), "1.2.0", "2026-01-02")
+                self.assertEqual(Path(tmp, "README.md").read_text(), files["README.md"])
+                target.write_text(files[path])
 
     def test_test_names_are_derived_from_the_tests_that_read_docs(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -409,33 +515,6 @@ class CutTests(unittest.TestCase):
         with mock.patch.object(P, "verify_release", return_value="a" * 64):
             self.assertTrue(complete(c, formula, server, published))
 
-    def test_the_cut_leaves_history_and_the_published_pin_and_metadata_moves_the_pin(self):
-        swift = ('// 1.2.0 labelled a stale snapshot live\n/// 1.2.0 reported a bad age\nstatic let serverVersion = "1.2.0"\n'
-                 '    #expect(sourceCandidateVersion == "1.2.0")\n    #expect(publishedVersion == "1.1.0")\n')
-        only_comment = "// 1.2.0 was the release that broke this\nlet x = 1\n"
-        with tempfile.TemporaryDirectory() as tmp:
-            for name, text in {"Sources/A.swift": swift, "Sources/Only.swift": only_comment,
-                               "Tests/V/VersionConsistencyTests.swift": swift.replace('publishedVersion == "1.1.0"', 'publishedVersion == "1.2.0"'),
-                               "README.md": "| Server version | 1.2.0 (`ServerConfig.serverVersion`), not yet published |\nThe source is at 1.2.0, which is not published yet.\n",
-                               "CHANGELOG.md": CHANGELOG}.items():
-                path = Path(tmp) / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(text)
-            subprocess.run(["git", "-C", tmp, "init", "-q"], check=True)
-            subprocess.run(["git", "-C", tmp, "add", "-A"], check=True)
-            changed = P.apply_cut(tmp, ctx(), "1.2.0", "2026-01-02")
-            self.assertNotIn("Sources/Only.swift", changed, "a file whose only mention is a comment is not a pin")
-            a = (Path(tmp) / "Sources/A.swift").read_text()
-            self.assertIn("// 1.2.0 labelled a stale snapshot live", a)
-            self.assertIn("/// 1.2.0 reported a bad age", a)
-            self.assertIn('serverVersion = "1.3.0"', a)
-            cut = (Path(tmp) / "Tests/V/VersionConsistencyTests.swift").read_text()
-            self.assertIn('sourceCandidateVersion == "1.3.0"', cut)
-            self.assertIn('publishedVersion == "1.2.0"', cut, "the last published version is not the cut's to move")
-            self.assertIn('publishedVersion == "1.3.0"', P.pin_published_version(cut, "1.2.0", "1.3.0"))
-            with self.assertRaises(P.Stop):
-                P.pin_published_version("nothing", "1.2.0", "1.3.0")
-
     def test_ci_doc_checks_are_read_from_ci_yml(self):
         found = P.ci_doc_checks(Path(REPO / ".github/workflows/ci.yml").read_text())
         self.assertIn("python3 Scripts/check-readme-release-notes.py", found)
@@ -511,6 +590,16 @@ class HoldAndTagTests(unittest.TestCase):
         self.assertEqual(status, "failed")
         self.assertIn(f"exit 137: {FailureCauseTests.KILLED}", detail)
         self.assertTrue(detail.endswith("END"), detail)
+
+    def test_the_whole_output_of_release_sh_is_kept(self):
+        """v3.23.0: the stage reported the last line of stdout, and the refusal that ended it was on stderr."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"LPM_WORK_DIR": tmp}), \
+                mock.patch.object(P, "run", return_value=cp(1, "356 labels agree\n", "inventory: blank entry\n")):
+            c = ctx()
+            self.assertEqual(P.release_sh(c, 42, {}).returncode, 1)
+            kept = (c.work / "release.sh.log").read_text(encoding="utf-8")
+        self.assertIn("356 labels agree", kept)
+        self.assertIn("inventory: blank entry", kept)
 
     def test_a_tag_for_another_sha_is_refused(self):
         (status, detail), _ = self.run_stage(cp(0), remote=("t" * 40, "c" * 40))

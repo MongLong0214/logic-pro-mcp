@@ -255,57 +255,60 @@ def worktree(ctx, name, ref):
 
 # ---------------------------------------------------------------- 2. cut: what changes
 
-# Version references that are history or evidence, never a pin of the version being cut.
-HISTORICAL = ("CHANGELOG.md", "Formula/", "server.json", "README.md", "docs/observations/",
-              "docs/qualification/", "docs/roadmap/", "docs/demo/", "docs/media/", "Scripts/demo/",
-              "Scripts/ci-verify-formula-sha.sh", "Scripts/test_")
 PLACEHOLDER = re.compile(r"^- No caller-facing changes have landed after the v\S+ source candidate\.$")
+VERSION_TEST = "Tests/LogicProMCPTests/VersionConsistencyTests.swift"
+SERVER_CONFIG = "Sources/LogicProMCP/Server/ServerConfig.swift"
 
-
-def grep_files(root, needle, paths, tree=None):
-    args = ["grep", "-l", "-F", needle] + ([tree] if tree else []) + ["--", *paths]
-    out = git(args, str(root), check=False).stdout.split("\n")
-    return {line.split(":", 1)[1] if tree else line for line in out if line.strip()}
-
-
-def historical_line(path, line):
-    """A line the cut leaves alone even though it names the previous version.
-
-    A Swift `//` comment says what an earlier release did ("X.Y.Z labelled a stale snapshot ..."), so it is
-    history. `publishedVersion == "X"` pins the last *published* release, which the metadata stage moves after
-    publication; at the cut it still is the previous version."""
-    return path.endswith(".swift") and (line.lstrip().startswith("//") or "publishedVersion ==" in line)
-
-
-def map_pins(path, text, change):
-    return "".join(line if historical_line(path, line) else change(line) for line in text.splitlines(keepends=True))
-
-
-def names_pin(root, path, old, tree):
-    """Whether `path` names `old` on a line the cut would change."""
-    if tree:
-        text = git(["show", f"{tree}:{path}"], str(root)).stdout
-    else:
-        text = (Path(root) / path).read_text(encoding="utf-8")
-    return any(old in line and not historical_line(path, line) for line in text.splitlines())
-
-
-def discover(root, old, old_date, tree=None):
-    """{path: kinds} for every file the cut edits, found from the previous version string and date.
-
-    A tracked file that still contains the previous version is a pin unless it is history; a
-    release-date stamp in Sources or Tests is a pin of the changelog date. VersionConsistencyTests
-    also holds counterexamples written relative to the version, so it is rewritten as a matrix.
-    """
-    found = {}
-    for path in grep_files(root, old, ["."], tree):
-        if not path.startswith(HISTORICAL) and names_pin(root, path, old, tree):
-            found.setdefault(path, set()).add("matrix" if path.endswith("VersionConsistencyTests.swift") else "replace")
-    for path in grep_files(root, f"{old_date}T00:00:00Z", ["Sources", "Tests"], tree):
-        found.setdefault(path, set()).add("stamp")
-    found["README.md"] = {"readme"}
-    found["CHANGELOG.md"] = {"changelog"}
-    return found
+# Whole lines, ignoring surrounding whitespace. README has published and candidate
+# forms, so capture the published wording and keep it verbatim.
+DECLARATIONS = {
+    "README.md": (
+        r"\| Server version \| {v} \(`ServerConfig\.serverVersion`\)(?:, not yet published)? \|",
+        r"(`v[0-9.]+` is the current published stable[^.\n]*\. )"
+        r"(?:The source is at {v}(?:, which is not published yet)?\. )?"
+        r"(The Formula and `server\.json` name .*)",
+    ),
+    SERVER_CONFIG: ('static let serverVersion = "{v}"',),
+    "Scripts/install.sh": ('VERSION="${{LOGIC_PRO_MCP_VERSION:-v{v}}}"',),
+    "Scripts/build_mcpb.py": (
+        'python3 Scripts/build_mcpb.py --binary LogicProMCP --version v{v} --out LogicProMCP.mcpb',
+    ),
+    "manifest.json": (
+        '"version": "{v}",',
+        '"download_url": "https://github.com/MongLong0214/logic-pro-mcp/releases/download/v{v}/LogicProMCP",',
+    ),
+    "docs/SETUP.md": (
+        'Minimal install and Logic Pro integration guide for Logic Pro MCP v{v}.',
+        'curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v{v}/Scripts/install.sh -o install.sh',
+        '# inspect install.sh, then copy the archive pin from the v{v} release:',
+    ),
+    "Sources/LogicProMCPListing/Listing.swift": (
+        '"version": "{v}"',
+        '"lastModified": "{date}T00:00:00Z",',
+    ),
+    "Sources/LogicProMCP/Resources/ResourceProvider.swift": (
+        'private static let versionReleaseTimestamp: String = "{date}T00:00:00Z"',
+    ),
+    "Tests/LogicProMCPTests/ResourceProviderTests.swift": ('#expect(timestamps == ["{date}T00:00:00Z"])',),
+    "Tests/LogicProMCPTests/LogicProServerTransportTests.swift": (
+        r'#expect(snapshot.startupBanner == "Starting logic-pro-mcp v{v} — 10 tools, \(snapshot.resourceURIs.count) resources, 4 channels")',
+        r'#expect(banner == "Starting logic-pro-mcp v{v} — 10 tools, \(ResourceProvider.resources.count) resources, 7 channels")',
+        r'#expect(snapshot.startupBanner == "Starting logic-pro-mcp v{v} — 10 tools, \(ResourceProvider.resources.count) resources, 8 channels")',
+    ),
+    VERSION_TEST: (
+        'formulaVersion: "3.19.0", sourceVersion: "{v}",',
+        'formulaVersion: "{v}", sourceVersion: "{v}",',
+        'registryVersion: "{v}", registryReleaseURL: release("{v}")).isEmpty)',
+        '("{minor}", "{v}", "{minor}", release("{minor}")),',
+        '("{patch}", "{v}", "{patch}", release("{patch}")),',
+        '("{major}", "{v}", "{major}", release("{major}")),',
+        '("3.18.0", "{v}", "3.19.0", release("3.19.0")),',
+        '("3.19.0", "{v}", "3.20.0", release("3.20.0")),',
+        '("3.19.0", "{v}", "3.19.0", release("3.18.0")),',
+        '("3.19", "{v}", "3.19", release("3.19")),',
+        '#expect(sourceCandidateVersion == "{v}")',
+    ),
+}
 
 
 def bump_versions(v):
@@ -313,36 +316,36 @@ def bump_versions(v):
     return {"patch": f"{major}.{minor}.{patch + 1}", "minor": f"{major}.{minor + 1}.0", "major": f"{major + 1}.0.0"}
 
 
-def replace_version(text, old, new):
-    return re.sub(rf"(?<![0-9.]){re.escape(old)}(?![0-9]|\.[0-9])", new, text)
-
-
-def matrix_version(text, old, new):
-    """Counterexamples are written as the version, and the next patch, minor and major above it."""
-    ours, theirs = bump_versions(old), bump_versions(new)
-    mapping = {old: new, **{ours[key]: theirs[key] for key in ours}}
-    pattern = "|".join(re.escape(key) for key in sorted(mapping, key=len, reverse=True))
-    return re.sub(rf"(?<![0-9.])({pattern})(?![0-9]|\.[0-9])", lambda m: mapping[m.group(1)], text)
-
-
 def readme_cut(text, old, new):
-    """Source-candidate wording for `new`, from either the candidate form or the published form."""
-    row = re.compile(rf"(\| Server version \| ){re.escape(old)}( \(`ServerConfig\.serverVersion`\))(, not yet published)?( \|)")
-    if len(row.findall(text)) != 1:
-        raise Stop("failed", "README must have exactly one server-version row naming the previous version")
-    text = row.sub(rf"\g<1>{new}\2, not yet published\4", text, count=1)
-    text, sentence = re.subn(rf"(The source is at ){re.escape(old)}(, which is not published yet)", rf"\g<1>{new}\2", text)
-    if sentence == 0:
-        # Published form: `vP` is the current published stable[ on Homebrew, ...]. [The source is at OLD.] The Formula
-        # and `server.json` name it / `vP`, ... The generated form has no "source" sentence and says "it"; the
-        # hand-written one after publication names where it is published and says "The source is at OLD.".
-        text, sentence = re.subn(
-            rf"^(`v[0-9.]+` is the current published stable[^.\n]*\.) (?:The source is at {re.escape(old)}\. )?"
-            r"(The Formula and `server\.json` name )",
-            rf"\1 The source is at {new}, which is not published yet. \2", text, count=1, flags=re.M)
-    if sentence != 1:
-        raise Stop("failed", "README published-stable paragraph not found")
+    row, paragraph = DECLARATIONS["README.md"]
+    for pattern, replacement, name in (
+        (row, f"| Server version | {new} (`ServerConfig.serverVersion`), not yet published |", "server-version row"),
+        (paragraph, rf"\g<1>The source is at {new}, which is not published yet. \2", "published-stable paragraph"),
+    ):
+        text, count = re.subn("^" + pattern.format(v=re.escape(old)) + "$", replacement, text, flags=re.M)
+        if count != 1:
+            raise Stop("failed", f"README.md: expected exactly one {name} for {old}")
     return text
+
+
+def update_declarations(path, text, before, after):
+    if path == "README.md":
+        return readme_cut(text, before["v"], after["v"])
+    lines = text.splitlines(keepends=True)
+    positions = {}
+    for index, line in enumerate(lines):
+        positions.setdefault(line.strip(), []).append(index)
+    for form in DECLARATIONS[path]:
+        expected = form.format(**before)
+        matches = positions.get(expected, [])
+        # One stamp per published resource, however many there are; each of them carries the release date.
+        stamps = sum(line.strip().startswith('"lastModified":') for line in lines)
+        count = max(1, stamps) if form.startswith('"lastModified"') else 1
+        if len(matches) != count:
+            raise Stop("failed", f"{path}: expected {count} occurrence(s) of {expected}, found {len(matches)}")
+        for index in matches:
+            lines[index] = lines[index].replace(expected, form.format(**after))
+    return "".join(lines)
 
 
 def changelog_cut(text, version, date):
@@ -364,29 +367,47 @@ def changelog_cut(text, version, date):
             + entries + "\n\n" + rest)
 
 
-def apply_cut(root, ctx, old, old_date, tree=None):
-    """Edit the tree under `root`; returns the changed paths."""
-    plan = discover(root, old, old_date, tree)
-    changed = []
-    for path, kinds in sorted(plan.items()):
-        target = Path(root) / path
-        text = target.read_text(encoding="utf-8")
-        new = text
-        if "replace" in kinds:
-            new = map_pins(path, new, lambda line: replace_version(line, old, ctx.ver))
-        if "matrix" in kinds:
-            new = map_pins(path, new, lambda line: matrix_version(line, old, ctx.ver))
-        if "stamp" in kinds:
-            new = new.replace(f"{old_date}T00:00:00Z", f"{ctx.date}T00:00:00Z")
-        if "readme" in kinds:
-            new = readme_cut(new, old, ctx.ver)
-        if "changelog" in kinds:
-            new = changelog_cut(new, ctx.ver, ctx.date)
-        if new == text:
-            raise Stop("failed", f"{path}: found as a pin but nothing changed")
-        target.write_text(new, encoding="utf-8")
-        changed.append(path)
-    return changed
+def apply_cut(root, ctx, old, old_date):
+    """Validate the entire cut before writing any file."""
+    before = dict(v=old, date=old_date, **bump_versions(old))
+    after = dict(v=ctx.ver, date=ctx.date, **bump_versions(ctx.ver))
+    edits = {}
+    root = Path(root).resolve()
+    for path in [*DECLARATIONS, "CHANGELOG.md"]:
+        target = root / path
+        if path.startswith(("Scripts/song_rebuild/", "Scripts/score_")) or target.resolve() != target:
+            raise Stop("failed", f"{path}: unsafe cut target")
+        if not target.is_file():
+            raise Stop("failed", f"{path}: missing declaration file")
+        text = target.read_bytes().decode("utf-8")
+        if path == "CHANGELOG.md":
+            new = changelog_cut(text, ctx.ver, ctx.date)
+        else:
+            new = update_declarations(path, text, before, after)
+        if new != text:
+            edits[path] = new
+    for path, text in edits.items():
+        (root / path).write_bytes(text.encode("utf-8"))
+    return sorted(edits)
+
+
+def retained_versions(root, old, tree=None):
+    """Report tracked text locations after the cut, including history and published pins."""
+    args = ["grep", "-znIF", old]
+    version = re.compile(rf"(?<![0-9.]){re.escape(old)}(?![0-9]|\.[0-9])")
+    result = git(args + ([tree] if tree else []) + ["--", "."], root, check=False)
+    if result.returncode not in (0, 1):
+        raise Stop("failed", f"cannot list retained versions: {failure_cause(result)}")
+    locations = []
+    for line in result.stdout.split("\n"):
+        if not line:
+            continue
+        if tree:
+            line = line[len(tree) + 1:]
+        path, number, content = line.split("\0", 2)
+        if version.search(content):
+            locations.append(f"{path}:{number}")
+    return locations
 
 
 def previous_release_date(changelog, old):
@@ -507,14 +528,16 @@ def cut_checks(ctx, wt, body_path, changed):
     return checks
 
 
-def cut_body(ctx, old, changed, results):
+def cut_body(ctx, old, changed, results, retained):
+    references = "\n".join(f"- `{location}`" for location in retained) or "None"
     notes = [f"- `{path}`" for path in changed]
     checks = "\n".join(f"- `{label}`: {state}" for label, state in results)
-    return (f"## Summary\n\nSource cut for {ctx.version}, generated by `Scripts/release-pipeline.sh`: every file "
-            f"that pinned {old} moves to {ctx.ver}, and `## [Unreleased]` becomes `## [{ctx.ver}] — {ctx.date}` "
+    return (f"## Summary\n\nSource cut for {ctx.version}, generated by `Scripts/release-pipeline.sh`: current version "
+            f"declarations move from {old} to {ctx.ver}, and `## [Unreleased]` becomes `## [{ctx.ver}] — {ctx.date}` "
             f"with the placeholder line `Issue425ContractTests` requires left under it. "
             f"`Formula/logic-pro-mcp.rb` and `server.json` are not touched; the metadata pull request after "
-            f"publication moves them.\n\n## Files bumped\n\n" + "\n".join(notes) + f"\n\n## Checks\n\n{checks}\n\n"
+            f"publication moves them.\n\n## Files bumped\n\n" + "\n".join(notes) +
+            f"\n\n## References kept at {old}\n\n{references}\n\n## Checks\n\n{checks}\n\n"
             "No Logic drive; this states no fact about Logic.\n")
 
 
@@ -569,7 +592,9 @@ def sync_checkout(ctx):
 
 def stage_cut(ctx):
     fetch(ctx)
-    old = server_version(main_file(ctx, "Sources/LogicProMCP/Server/ServerConfig.swift"))
+    old = server_version(main_file(ctx, SERVER_CONFIG))
+    if not old or not SEMVER.fullmatch("v" + old):
+        raise Stop("failed", f"{SERVER_CONFIG}: missing or invalid serverVersion")
     state = None
     if old == ctx.ver:
         state = f"main-already-at-{ctx.ver}"
@@ -600,7 +625,8 @@ def stage_cut(ctx):
             return "skipped", f"dry-run: {stat[-1].strip() if stat else 'no change'}; patch {patch}; world={state or 'no-branch'}"
         body = ctx.work / f"cut-{ctx.version}-body.md"
         results = []
-        body.write_text(cut_body(ctx, old, changed, [("(pending)", "")]), encoding="utf-8")
+        retained = retained_versions(wt, old)
+        body.write_text(cut_body(ctx, old, changed, [("(pending)", "")], retained), encoding="utf-8")
         for label, argv, env in cut_checks(ctx, wt, body, changed):
             if label == "tests":
                 ran, skipped = run_cut_tests(wt)
@@ -610,7 +636,7 @@ def stage_cut(ctx):
             if done.returncode != 0:
                 raise Stop("failed", f"pre-cut check '{label}' failed: {failure_cause(done)}")
             results.append((label, "pass"))
-        body.write_text(cut_body(ctx, old, changed, results), encoding="utf-8")
+        body.write_text(cut_body(ctx, old, changed, results, retained), encoding="utf-8")
         git(["checkout", "--quiet", "-b", ctx.branch], wt)
         git(["add", "-A"], wt)
         git(["commit", "--quiet", "-m", f"release: cut source {ctx.version}"], wt)
@@ -621,8 +647,10 @@ def stage_cut(ctx):
 def open_cut_pr(ctx, old, changed, results):
     ctx.work.mkdir(parents=True, exist_ok=True)
     body = ctx.work / f"cut-{ctx.version}-body.md"
-    if not body.exists():
-        body.write_text(cut_body(ctx, old, changed, results), encoding="utf-8")
+    if not body.exists() or f"## References kept at {old}" not in body.read_text(encoding="utf-8"):
+        git(["fetch", "--quiet", "origin", ctx.branch], ctx.root)
+        retained = retained_versions(ctx.root, old, "FETCH_HEAD")
+        body.write_text(cut_body(ctx, old, changed, results, retained), encoding="utf-8")
     url = gh(["pr", "create", "-R", REPO, "--base", "main", "--head", ctx.branch,
               "--title", f"release: cut source {ctx.version}", "--body-file", str(body)]).stdout.strip()
     return "done", f"pr {url}"
@@ -1143,7 +1171,11 @@ def stage_candidate(ctx):
 
 
 def release_sh(ctx, run_id, env):
-    return run(["bash", "Scripts/release.sh", ctx.version, str(run_id)], cwd=str(ctx.root), check=False, env=env)
+    done = run(["bash", "Scripts/release.sh", ctx.version, str(run_id)], cwd=str(ctx.root), check=False, env=env)
+    # The stage reports one line. The rest names the test or check that failed, so all of it is kept.
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    (ctx.work / "release.sh.log").write_text(f"{done.stdout or ''}\n--- stderr ---\n{done.stderr or ''}", encoding="utf-8")
+    return done
 
 
 def stage_qualify_and_tag(ctx):
@@ -1173,7 +1205,7 @@ def stage_qualify_and_tag(ctx):
         reason = next((l for l in reversed(result.stderr.splitlines()) if l.startswith("HELD:")), "HELD: (no reason printed)")
         raise Stop("held", f"qualified; tag withheld: {reason[6:]}"[:160])
     if result.returncode != 0:
-        raise Stop("failed", f"release.sh: {failure_cause(result)}")
+        raise Stop("failed", f"release.sh ({ctx.work / 'release.sh.log'}): {failure_cause(result)}")
     fetch(ctx)
     pushed = remote_tag(ctx)
     note = git(["for-each-ref", "--format=%(contents)", f"refs/tags/{ctx.version}"], str(ctx.root)).stdout
@@ -1370,7 +1402,6 @@ def pr_stage(ctx, name, branch, title, edit, checks, body, allowed, complete):
     return status, f"{url} {detail}"
 
 
-VERSION_TEST = "Tests/LogicProMCPTests/VersionConsistencyTests.swift"
 
 
 def metadata_complete(ctx, formula, server, readme, version_test):
