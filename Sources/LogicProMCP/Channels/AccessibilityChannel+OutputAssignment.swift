@@ -1743,7 +1743,7 @@ extension AccessibilityChannel {
                     + "check had to follow from Bus \(number), did not say where its signal goes (\(part))"
             let facts: [String: Any] = ["dependency_strip": ordinal, "dependency_unread": part]
             // A reachable receiver with an unresolved output or Send could return to the source.
-            guard part == "input", report != nil else { return .refused(.routingDependencyUnknown, unread, facts) }
+            guard ordinal != index, part == "input", report != nil else { return .refused(.routingDependencyUnknown, unread, facts) }
             diagnostics.merge(facts) { _, new in new }
             unverified(unread, &diagnostics)
         }
