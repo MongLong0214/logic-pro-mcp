@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 176, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 169, "unmeasured": 1, "retired": 1, "not_measured_on_current": 181},
-  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 172, "unmeasured": 1, "retired": 1, "not_measured_on_current": 180},
-  "ja-JP": {"current": 168, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 186, "unmeasured": 2, "retired": 1, "not_measured_on_current": 189},
-  "de-DE": {"current": 169, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 183, "unmeasured": 2, "retired": 1, "not_measured_on_current": 188},
-  "es-ES": {"current": 170, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 183, "unmeasured": 2, "retired": 1, "not_measured_on_current": 187},
-  "fr-FR": {"current": 166, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 187, "unmeasured": 3, "retired": 1, "not_measured_on_current": 191},
-  "it-IT": {"current": 162, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 184, "unmeasured": 10, "retired": 1, "not_measured_on_current": 195},
-  "pt-BR": {"current": 141, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 207, "unmeasured": 9, "retired": 1, "not_measured_on_current": 216},
-  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 187, "unmeasured": 2, "retired": 1, "not_measured_on_current": 191},
-  "zh-TW": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 189, "unmeasured": 12, "retired": 1, "not_measured_on_current": 202}
+  "en-US": {"current": 176, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 172, "unmeasured": 15, "retired": 1, "not_measured_on_current": 198},
+  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 177, "unmeasured": 13, "retired": 1, "not_measured_on_current": 197},
+  "ja-JP": {"current": 168, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 191, "unmeasured": 14, "retired": 1, "not_measured_on_current": 206},
+  "de-DE": {"current": 169, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 186, "unmeasured": 16, "retired": 1, "not_measured_on_current": 205},
+  "es-ES": {"current": 170, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 186, "unmeasured": 16, "retired": 1, "not_measured_on_current": 204},
+  "fr-FR": {"current": 166, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 190, "unmeasured": 17, "retired": 1, "not_measured_on_current": 208},
+  "it-IT": {"current": 162, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 188, "unmeasured": 23, "retired": 1, "not_measured_on_current": 212},
+  "pt-BR": {"current": 141, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 210, "unmeasured": 23, "retired": 1, "not_measured_on_current": 233},
+  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 191, "unmeasured": 15, "retired": 1, "not_measured_on_current": 208},
+  "zh-TW": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 193, "unmeasured": 25, "retired": 1, "not_measured_on_current": 219}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -3453,6 +3453,130 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e"},
    "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "zh-CN": "current"}
+  },
+  "patchBrowserAdd": {
+   "canonical": "Add location, collection or smart search",
+   "variants": ["위치, 모음 또는 스마트 검색 추가", "場所、コレクション、またはスマート検索を追加", "Ort, Sammlung oder intelligente Suche hinzufügen", "Añadir ubicación, colección o búsqueda inteligente", "Ajouter un emplacement, une collection ou une recherche intelligente", "Aggiungi posizione, raccolta o ricerca intelligente", "Adicionar local, coleção ou busca inteligente", "添加位置、合集或智能搜索", "加入位置、合集或智慧型搜尋"],
+   "rationale": "Identifies the Add control when loading a patch through the Browser.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "patchBrowserAll": {
+   "canonical": "All",
+   "variants": ["모두", "すべて", "Alle", "Todo", "Tout", "Tutto", "Tudo", "全部"],
+   "rationale": "Identifies the All control when loading a patch through the Browser.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:All", "ko-KR": "niblabels:ko:ships_up_to_case:모두", "ja-JP": "niblabels:ja:ships_up_to_case:すべて", "de-DE": "quickhelp:de:ships_up_to_case:Alle", "es-ES": "quickhelp:es:ships_up_to_case:Todo", "fr-FR": "strings:fr:ships_up_to_case:Tout", "it-IT": "strings:it:ships_up_to_case:Tutto", "pt-BR": "strings:pt:ships_up_to_case:Tudo", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:全部", "zh-TW": "strings:zh_TW:ships_up_to_case:全部"}
+  },
+  "patchBrowserAscending": {
+   "canonical": "Ascending",
+   "variants": ["오름차순", "昇順", "Aufsteigend", "Ascendente", "Croissant", "Crescente", "升序", "升冪排序"],
+   "rationale": "Identifies the Ascending control when loading a patch through the Browser.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "patchBrowserCancel": {
+   "canonical": "Cancel",
+   "variants": ["취소", "キャンセル", "Abbrechen", "Cancelar", "Annuler", "Annulla", "取消"],
+   "rationale": "Identifies the Cancel control when loading a patch through the Browser.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Cancel", "ko-KR": "niblabels:ko:ships_up_to_case:취소", "ja-JP": "niblabels:ja:ships_up_to_case:キャンセル", "de-DE": "niblabels:de:ships_up_to_case:Abbrechen", "es-ES": "niblabels:es:ships_up_to_case:Cancelar", "fr-FR": "niblabels:fr:ships_up_to_case:Annuler", "it-IT": "niblabels:it:ships_up_to_case:Annulla", "pt-BR": "niblabels:pt:ships_up_to_case:Cancelar", "zh-CN": "niblabels:zh_CN:ships_up_to_case:取消", "zh-TW": "niblabels:zh_TW:ships_up_to_case:取消"}
+  },
+  "patchBrowserClear": {
+   "canonical": "Remove All Active Filters",
+   "variants": ["모든 활성 필터 제거", "すべてのアクティブなフィルタを削除", "Alle aktiven Filter entfernen", "Eliminar todos los filtros activos", "Supprimer tous les filtres actifs", "Rimuovi tutti i filtri attivi", "Remover Todos os Filtros Ativos", "移除所有活跃的过滤器", "移除所有現用過濾條件"],
+   "rationale": "Identifies the Clear control when loading a patch through the Browser.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "patchBrowserDescending": {
+   "canonical": "Descending",
+   "variants": ["내림차순", "降順", "Absteigend", "Descendente", "Décroissant", "Decrescente", "降序", "降冪排序"],
+   "rationale": "Identifies the Descending control when loading a patch through the Browser.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "patchBrowserEffects": {
+   "canonical": "Effects",
+   "variants": ["이펙트", "エフェクト", "Effekte", "Efectos", "Effets", "Effetti", "Efeitos", "效果"],
+   "rationale": "Identifies the Effects control when loading a patch through the Browser.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "patchBrowserInstruments": {
+   "canonical": "Instruments",
+   "variants": ["악기", "音源", "Instrumente", "Instrumentos", "Strumenti", "乐器", "樂器"],
+   "rationale": "Identifies the Instruments control when loading a patch through the Browser.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"ko-KR": "niblabels:ko:ships_up_to_case:악기", "ja-JP": "niblabels:ja:ships_up_to_case:音源", "zh-CN": "niblabels:zh_CN:ships_up_to_case:乐器", "zh-TW": "niblabels:zh_TW:ships_up_to_case:樂器"}
+  },
+  "patchBrowserLoops": {
+   "canonical": "Loops & One-Shots",
+   "variants": ["루프 및 원샷", "ループとワンショット", "Loops und One-Shots", "Loops y one-shots", "Boucles et one shots", "Loop e one-Shot", "Loops e disparos completos", "乐段与单次采样", "循環樂段與單次取樣"],
+   "rationale": "Identifies the Loops control when loading a patch through the Browser.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "patchBrowserMore": {
+   "canonical": "More",
+   "variants": ["추가", "その他", "Mehr", "Más", "Plus", "Altro", "Mais", "更多"],
+   "rationale": "Identifies the More control when loading a patch through the Browser.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "derived", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"},
+   "coverage_derived": {"ko-KR": "niblabels:ko:ships_up_to_case:추가", "ja-JP": "strings:ja:ships_up_to_case:その他", "it-IT": "niblabels:it:ships_up_to_case:Altro"}
+  },
+  "patchBrowserName": {
+   "canonical": "Name",
+   "variants": ["이름", "名前", "Nombre", "Nom", "Nome", "名称", "名稱"],
+   "rationale": "Identifies the Name control when loading a patch through the Browser.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Name", "ko-KR": "niblabels:ko:ships_up_to_case:이름", "ja-JP": "niblabels:ja:ships_up_to_case:名前", "de-DE": "niblabels:de:ships_up_to_case:Name", "es-ES": "niblabels:es:ships_up_to_case:Nombre", "fr-FR": "niblabels:fr:ships_up_to_case:Nom", "it-IT": "niblabels:it:ships_up_to_case:Nome", "pt-BR": "niblabels:pt:ships_up_to_case:Nome", "zh-CN": "niblabels:zh_CN:ships_up_to_case:名称", "zh-TW": "niblabels:zh_TW:ships_up_to_case:名稱"}
+  },
+  "patchBrowserPresets": {
+   "canonical": "Plug-in Presets",
+   "variants": ["플러그인 프리셋", "プラグインプリセット", "Plug-in-Presets", "Preajustes de módulo", "Préréglages de module", "Preset di plugin", "Pré‑ajustes de plug‑ins", "插件预置", "外掛模組預設組"],
+   "rationale": "Identifies the Presets control when loading a patch through the Browser.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "patchBrowserRelevance": {
+   "canonical": "Relevance",
+   "variants": ["관련도", "関連度", "Häufigkeit", "Relevancia", "Pertinence", "Pertinenza", "Relevância", "相关性", "關聯性"],
+   "rationale": "Identifies the Relevance control when loading a patch through the Browser.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "patchBrowserSearch": {
+   "canonical": "Search",
+   "variants": ["검색", "検索", "Suchen", "Buscar", "Recherche", "Cerca", "搜索", "搜尋"],
+   "rationale": "Identifies the Search control when loading a patch through the Browser.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "patchBrowserSetting": {
+   "canonical": "Setting button",
+   "variants": ["설정 버튼", "「設定」ボタン", "Taste „Setting“", "Botón Ajuste", "Bouton Réglage ", "“设置”按钮"],
+   "rationale": "Identifies the Setting control when loading a patch through the Browser.",
+   "match": "prefix",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "patchBrowserSortBy": {
+   "canonical": "Sort By",
+   "variants": ["정렬 기준", "並び順序", "Sortieren nach", "Ordenar por", "Trier par", "Ordina per", "排序方式"],
+   "rationale": "Identifies the SortBy control when loading a patch through the Browser.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "patchBrowserSoundLibrary": {
+   "canonical": "Sound Library",
+   "variants": ["사운드 라이브러리", "サウンドライブラリ", "Biblioteca de sonidos", "Bibliothèque de sons", "Libreria suoni", "Biblioteca de Sons", "声音资源库", "聲音資料庫"],
+   "rationale": "Identifies the SoundLibrary control when loading a patch through the Browser.",
+   "match": "prefix",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
   },
   "physicalOutputLabelPrefix": {
    "canonical": "output",

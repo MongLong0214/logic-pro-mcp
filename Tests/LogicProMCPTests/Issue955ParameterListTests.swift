@@ -38,6 +38,8 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     func echoWithoutHolding(_ name: String) { echoOnly = name }
     private var silentAfter: Int?
     private var mute = false
+    private var unreadOnSecond: String?
+    func dropDisplayOnSecondPage(_ name: String) { unreadOnSecond = name }
     private var dropPage = false
     private var overlapEdit = false
     private var silentEdit = false
@@ -108,6 +110,7 @@ private actor PluginPagesSurface: OSCSurfaceLink {
             let last = on ? parameters[index].texts.count - 1 : 1
             emit("/3/par\(slot)", .float(on ? Float(steps[selected][index]) / Float(last) : 0))
             emit("/3/parname\(slot)", .string(on ? parameters[index].name : ""))
+            if on && page == 2 && parameters[index].name == unreadOnSecond { continue }
             emit("/3/value\(slot)", .string(on ? parameters[index].texts[steps[selected][index]] : ""))
         }
     }
@@ -349,6 +352,8 @@ struct Issue955ParameterListTests {
             }
             let undo = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: params))
             #expect(undo["error"] as? String == "stale_target_reference")
+            let differences = path == listProject ? ["project_epoch"] : ["project_epoch", "project_expected_path"]
+            #expect(undo["target_mismatch_fields"] as? [String] == differences)
             do {
                 let held = undo["write_attempted"] as? Bool == false
                 #expect(held)
@@ -584,6 +589,38 @@ struct Issue955ParameterListTests {
         let attempted = try #require(undo["write_attempted"] as? Bool)
         #expect(!attempted)
         #expect(await fake.writes.isEmpty)
+    }
+
+    @Test("An unread overlap value is reported for a peer but blocks that target")
+    func unreadPeer() async throws {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        await fake.dropDisplayOnSecondPage("P7")
+        let channel = listChannel(fake)
+        let blocked = await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "blocked", changes: [["param": "P7", "value": 0.7]]))
+        #expect(!blocked.isSuccess)
+        #expect(await fake.writes.isEmpty)
+        let result = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "peer", changes: [two[0]])))
+        #expect(result["state"] as? String == "A")
+        let unread = try #require(result["unread_peers"] as? [[String: Any]])
+        #expect(unread.first?["param"] as? String == "P7")
+        let undo = body(await channel.execute(operation: "plugin.undo_parameters_verified",
+            params: request("Phat FX", key: "peer")))
+        #expect(undo["state"] as? String == "A")
+        let restoration = try #require(undo["restoration"] as? [String: Any])
+        #expect(statuses(restoration)["P7"] == "unread")
+        #expect(await fake.writes == ["P3", "P3"])
+    }
+
+    @Test("An unproven page end can return a partial read without authorizing writes")
+    func partialRead() async {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        await fake.dropAdvance()
+        let read = body(await listChannel(fake).execute(operation: "plugin.get_parameters_verified", params: request("Phat FX")))
+        #expect(read["state"] as? String == "B")
+        #expect((read["parameters"] as? [[String: Any]])?.count == 16)
+        #expect(read["unread_reason"] as? String == "last parameter page not confirmed")
     }
 
     @Test("control-only movement is collateral even when the display rounded to the same text")
