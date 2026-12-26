@@ -305,6 +305,20 @@ struct Issue1621TransportStopLogic13Tests {
         #expect(envelope["state"] as? String == "A")
     }
 
+    @Test("An unread Play or Record must not send a blind MCU Stop", arguments: [16_213, 16_214])
+    func unreadStopCannotFallThrough(_ checkbox: Int) async {
+        let bar = Logic13Bar(playing: false)
+        bar.builder.setAttribute(bar.builder.element(checkbox), "AXValue", NSNumber(value: 2))
+        let router = await bar.router()
+        let mcu = MockChannel(id: .mcu)
+        await router.register(mcu)
+        _ = await TransportDispatcher.handle(command: "stop", params: [:], router: router,
+            cache: StateCache(), sleep: { _ in })
+        #expect(bar.stopPresses == 0)
+        #expect(bar.goToBeginnings == 0)
+        #expect(await mcu.executedOps.isEmpty)
+    }
+
     @Test("Stop distinguishes an unread pre-read from a changed project", arguments: [false, true])
     func stopProjectBoundary(_ changed: Bool) async throws {
         let cache = StateCache(), router = ChannelRouter()
