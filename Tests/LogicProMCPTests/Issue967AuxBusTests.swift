@@ -582,12 +582,15 @@ private final class FakeMixer: @unchecked Sendable {
 struct Issue967AuxBusTests {
     private let timing = AccessibilityChannel.MixerPopupTiming(popup: 0.2, landing: 0.4, poll: 0.001)
     private func request(_ f: FakeMixer, _ journal: SagaJournal, _ params: [String: Value],
-                         removing: Bool = false, epoch: UInt64 = 0, compensatingRepair: Bool = false, strictSettings: Bool = false) async throws -> [String: Any] {
+                         removing: Bool = false, epoch: UInt64 = 0, compensatingRepair: Bool = false, strictSettings: Bool = false,
+                         deadline: ContinuousClock.Instant? = nil,
+                         cancelled: @escaping @Sendable () -> Bool = { false }) async throws -> [String: Any] {
         let args = params.compactMapValues { $0.stringValue }
         let gate = LogicMutationGate()
         let claim = try #require(gate.tryAcquire(operation: "967-aux-bus"))
         defer { gate.release(claim) }
-        let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { gate.stillOwns(claim) })
+        let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { gate.stillOwns(claim) },
+                                            deadline: deadline, cancellationRequested: cancelled)
         let result = await OperationTraceContext.$current.withValue(context) {
             await MixerDispatcher.auxRequest(removing ? "remove_aux_bus_verified" : "ensure_aux_bus_verified",
                                              params, journal, projectEpoch: epoch) {
@@ -989,6 +992,59 @@ struct Issue967AuxBusTests {
             let unread = try #require(result["side_chain_unread"] as? [String])
             #expect(unread.contains(where: { $0.contains("Compressor") }))
         }
+    }
+
+    @Test func removalDoesNotOpenNinetySixGainEditors() async throws {
+        let names = (1...12).map { "오디오 \($0)" }
+        let rows = names.map { FakeMixer.Strip(name: $0, input: "입력 1", output: "스테레오 출력",
+                                               plugins: Array(repeating: "Gain", count: 8)) }
+        let f = FakeMixer(tracks: names, strips: rows + [.init(name: "Stereo Out", input: nil, output: nil, slots: false)])
+        let journal = SagaJournal()
+        let made = try await ensure(f, journal, ["bus": "7", "via": "output"])
+        let result = try await remove(f, journal, made)
+        #expect(result["state"] as? String == "A")
+        #expect(f.insertPresses == 0)
+        let unread = try #require(result["side_chain_unread"] as? [String])
+        #expect(unread.count == 96)
+    }
+
+    @Test func removalSkipsStockEditorsWithoutSideChainsButFindsLaterConsumer() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.strips[0].plugins = ["Gain", "Channel EQ", "ChromaVerb", "Compressor"]
+        let made = try await ensure(f, journal, ["bus": "7", "via": "output"])
+        f.sideChain = "Bus 7  (버스 7)"
+        let result = try await remove(f, journal, made)
+        #expect(f.insertPresses == 1)
+        #expect(result["side_chain_consumer"] as? String == "strip 0 slot 3 Compressor")
+        let unread = try #require(result["side_chain_unread"] as? [String])
+        #expect(unread.count == 3)
+    }
+
+    @Test func removalReservesTimeForUnlinkAndReportsUninspectedSlots() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        let made = try await ensure(f, journal, ["bus": "7", "via": "output"])
+        let id = try #require(made["receipt"] as? String)
+        let result = try await request(f, journal, ["receipt": .string(id), "confirmed": .bool(true)],
+                                       removing: true, deadline: ContinuousClock.now.advanced(by: .seconds(4)))
+        #expect(f.insertPresses == 0)
+        #expect(result["state"] as? String == "A")
+        let unread = try #require(result["side_chain_unread"] as? [String])
+        #expect(unread.contains(where: { $0.contains("budget") }))
+    }
+
+    @Test func detachedRemovalStopsBeforeRetryAndNextEditorOnCancellation() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.strips[1].plugins = ["Compressor"]
+        let made = try await ensure(f, journal, ["bus": "7", "via": "output"])
+        let id = try #require(made["receipt"] as? String)
+        let pressed = f.pressed
+        f.firstOpenDoesNothing = true
+        let result = try await request(f, journal, ["receipt": .string(id), "confirmed": .bool(true)],
+                                       removing: true, cancelled: { f.insertPresses > 0 })
+        #expect(f.insertPresses == 1)
+        #expect(f.pressed == pressed)
+        #expect(result["state"] as? String == "C")
+        #expect(!f.editorIsOpen)
     }
 
     @Test func unreadInsertDoesNotMaskALaterConsumer() async throws {

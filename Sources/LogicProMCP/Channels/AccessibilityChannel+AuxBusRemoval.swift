@@ -8,7 +8,19 @@ extension AccessibilityChannel {
                                    document: String, runtime: AXLogicProElements.Runtime,
                                    timing: MixerPopupTiming) async -> (consumer: String?, unread: [String]) {
         var unread: [String] = []
+        // Share one budget across all inserts. Leave two landing intervals
+        // for the connection and receiver changes and their readbacks.
+        let reserve = Duration.seconds(2 * MixerPopupTiming.live.landing)
+        let limit = ContinuousClock.now.advanced(by: reserve)
+        let end = min(limit, OperationTraceContext.current?.deadline.map { $0 - reserve } ?? limit)
+        func stopped() -> String? {
+            if !OperationTraceContext.canPrepareMenu { return "interrupted" }
+            return ContinuousClock.now >= end ? "budget exhausted" : nil
+        }
         for (index, element) in drawing.elements.enumerated() {
+            if let reason = stopped() {
+                return (nil, unread + ["strip \(index) onward uninspected: \(reason)"])
+            }
             guard let slots = AXLogicProElements.audioPluginInsertSlots(in: element, runtime: runtime.ax) else {
                 unread.append("strip \(index) insert slots unavailable")
                 continue
@@ -19,14 +31,23 @@ extension AccessibilityChannel {
                     unread.append(location + " plug-in name unavailable")
                     continue
                 }
+                let label = location + " " + plugin
+                // These stock editors have no Side Chain selector. A display
+                // name alone cannot certify absence, so disclose the skip.
+                if ["Gain", "Channel EQ", "ChromaVerb"].contains(plugin) {
+                    unread.append(label + " not inspected (no stock Side Chain selector)")
+                    continue
+                }
+                if let reason = stopped() {
+                    return (nil, unread + [label + " onward uninspected: " + reason])
+                }
                 let owner = AXMixerStripBinding.Binding(window: whole.window, mixer: whole.mixer,
                     strip: element, document: document)
                 let result = await AXMixerStripBinding.$current.withValue(owner) {
                     await sideChain(params: ["slot": String(slot.index), "plugin_name": plugin],
-                        writing: false, runtime: runtime, timing: timing)
+                        writing: false, runtime: runtime, timing: timing, scanDeadline: end)
                 }
                 let body = SagaWire.jsonObject(result.message) as? [String: Any]
-                let label = location + " " + plugin
                 guard result.isSuccess, body?["state"] as? String == "A",
                       let source = body?["source"] as? [String: Any], let kind = source["kind"] as? String else {
                     unread.append(label + " " + (body?["error"] as? String ?? "source unavailable"))
