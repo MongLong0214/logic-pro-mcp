@@ -86,15 +86,14 @@ struct TrackStackRow: Equatable, Sendable {
     // and can veto a write, but never certifies a mutation.
     func sameProjectRow(_ other: TrackStackRow) -> Bool {
         guard sameRow(other) else { return false }
-        switch (binding, other.binding) {
-        case (nil, nil): return true
-        case let (.some(a), .some(b)): return CFEqual(a.window, b.window) && a.document == b.document
-        default: return false
-        }
+        guard let a = binding, let b = other.binding else { return true }
+        return CFEqual(a.window, b.window) && (a.document == nil || b.document == nil || a.document == b.document)
     }
 
     func stillBound(to other: TrackStackRow) -> Bool {
-        binding == other.binding && sameRow(other)
+        guard sameProjectRow(other) else { return false }
+        guard let a = binding, let b = other.binding else { return false }
+        return CFEqual(a.header, b.header)
     }
 
     /// Identity used to prove a rail came back unchanged.
@@ -107,7 +106,7 @@ struct TrackStackRow: Equatable, Sendable {
 protocol TrackStackSurface {
     /// Visible track headers in order, or nil when the rail did not read whole.
     func rows() -> [TrackStackRow]?
-    func routes(for rail: [TrackStackRow]) -> [AuxBus.Strip]?
+    func routes(for rail: [TrackStackRow], range: Range<Int>) -> [AuxBus.Strip]?
     func populationFailure(_ rows: [TrackStackRow]) -> TrackStackEngine.Failure?
     var folders: TrackFolderReceipts { get }
     /// Press the Mixer's `Track Stack` switch of the stack whose main track is visible row `row`.
@@ -212,7 +211,7 @@ final class TrackFolderReceipts: @unchecked Sendable {
         lock.withLock {
             entries.last { receipt in
                 let prior = receipt.grouped.entries[receipt.position].row
-                return prior.binding == row.binding || prior.sameProjectRow(row)
+                return (prior.binding != nil && prior.binding == row.binding) || prior.sameProjectRow(row)
             }
         }
     }
@@ -257,17 +256,29 @@ enum TrackStackEngine {
         guard var rows = surface.rows() else { return .failure(.railUnreadable) }
         if routing {
             if let failure = surface.populationFailure(rows) { return .failure(failure) }
-            attachRoutes(surface, to: &rows)
         }
         var entries: [TrackStackStructure.Entry] = []
         var stacks: [TrackStackNode] = []
         do {
-            try walk(surface, rail: rows, range: 0..<rows.count, visible: true, parent: nil, depth: 0,
+            try walk(surface, routing: routing, rail: rows, range: 0..<rows.count, visible: true, parent: nil, depth: 0,
                      entries: &entries, stacks: &stacks)
         } catch let failure as Failure {
             return .failure(failure)
         } catch {
             return .failure(.railUnreadable)
+        }
+        if routing {
+            if !stacks.isEmpty {
+                guard let settled = surface.rows(), settled.elementsEqual(rows, by: { $0.sameRow($1) }) else {
+                    return .failure(.railUnreadable)
+                }
+                if let failure = surface.populationFailure(settled) { return .failure(failure) }
+                rows = settled
+            }
+            attachRoutes(surface, to: &rows)
+            for i in entries.indices {
+                if let index = entries[i].visibleIndex { entries[i].row = rows[index] }
+            }
         }
         let all = entries.map(\.row)
         for i in entries.indices { entries[i].kind = kind(of: entries[i].row, among: all) }
@@ -276,10 +287,12 @@ enum TrackStackEngine {
         return .success(TrackStackStructure(entries: entries, stacks: stacks))
     }
 
-    private static func attachRoutes(_ surface: TrackStackSurface, to rail: inout [TrackStackRow]) {
-        guard let routes = surface.routes(for: rail), routes.count == rail.count else { return }
-        for i in rail.indices where routes[i].complete && routes[i].name?.utf8.elementsEqual(rail[i].name.utf8) == true {
-            rail[i].route = routes[i]
+    private static func attachRoutes(_ surface: TrackStackSurface, to rail: inout [TrackStackRow], range: Range<Int>? = nil) {
+        let indices = range ?? rail.indices
+        for i in indices { rail[i].route = nil }
+        guard let routes = surface.routes(for: rail, range: indices), routes.count == indices.count else { return }
+        for (i, route) in zip(indices, routes) where route.name?.utf8.elementsEqual(rail[i].name.utf8) == true {
+            rail[i].route = route
         }
     }
 
@@ -287,7 +300,7 @@ enum TrackStackEngine {
     /// `visible` says whether `rail` is the caller's original rail, whose indices are logic://tracks
     /// indices; rows revealed by expanding a collapsed stack have no visible index.
     private static func walk(
-        _ surface: TrackStackSurface, rail: [TrackStackRow], range: Range<Int>, visible: Bool,
+        _ surface: TrackStackSurface, routing: Bool, rail: [TrackStackRow], range: Range<Int>, visible: Bool,
         parent: Int?, depth: Int, entries: inout [TrackStackStructure.Entry], stacks: inout [TrackStackNode]
     ) throws {
         var i = range.lowerBound
@@ -316,12 +329,26 @@ enum TrackStackEngine {
                 }
                 let count = open.count - rail.count
                 do {
-                    if row.route != nil {
+                    if routing {
                         if let failure = surface.populationFailure(open) { throw failure }
-                        attachRoutes(surface, to: &open)
+                        attachRoutes(surface, to: &open, range: (i + 1)..<(i + 1 + count))
                     }
-                    try walk(surface, rail: open, range: (i + 1)..<(i + 1 + count), visible: false,
+                    let start = entries.count
+                    try walk(surface, routing: routing, rail: open, range: (i + 1)..<(i + 1 + count), visible: false,
                              parent: position, depth: depth + 1, entries: &entries, stacks: &stacks)
+                    // Sample again before these rows disappear, without reopening the stack.
+                    if routing {
+                        attachRoutes(surface, to: &open, range: (i + 1)..<(i + 1 + count))
+                        var index = i + 1
+                        var expandedParents: Set<Int> = [position]
+                        for j in start..<entries.count {
+                            guard let parent = entries[j].parent, expandedParents.contains(parent) else { continue }
+                            if entries[j].row.collapsed == false { expandedParents.insert(j) }
+                            guard index < open.count, open[index].sameRow(entries[j].row) else { throw Failure.railUnreadable }
+                            entries[j].row.route = open[index].route
+                            index += 1
+                        }
+                    }
                 } catch {
                     // Close what this level opened before reporting the inner failure (#1687 STACK-3).
                     try restore(surface, row: i, to: rail)
@@ -345,7 +372,7 @@ enum TrackStackEngine {
                 let count = rail.count - shut.count
                 try restore(surface, row: i, to: rail)
                 guard count < range.upperBound - i else { throw Failure.railUnreadable }
-                try walk(surface, rail: rail, range: (i + 1)..<(i + 1 + count), visible: visible,
+                try walk(surface, routing: routing, rail: rail, range: (i + 1)..<(i + 1 + count), visible: visible,
                          parent: position, depth: depth + 1, entries: &entries, stacks: &stacks)
                 i += 1 + count
             }
@@ -398,6 +425,7 @@ enum TrackStackEngine {
                        action: String, written: Bool, residual: Any? = nil, extras: [String: Any] = [:]) -> ChannelResult {
         var details: [String: Any] = [
             "operation": "track.stack", "action": action, "reason": reason,
+            "failed_checks": [["field": reason, "detail": hint]],
             "write_attempted": written, "terminal": true, "terminal_scope": "mcp_request_only",
             "human_intervention_required": false, "human_intervention_requests": 0,
             "human_dependent_transitions": 0, "safe_to_retry": !written,
@@ -452,18 +480,125 @@ enum TrackStackEngine {
         }
     }
 
-    private static func routesSettled(_ surface: TrackStackSurface, _ expected: TrackStackStructure) -> Bool {
-        guard case .success(let fresh) = readStructure(surface, routing: true),
-              fresh.entries.elementsEqual(expected.entries, by: { a, b in
-                  a.parent == b.parent && a.kind == b.kind && a.visibleIndex == b.visibleIndex
-                      && a.row.stillBound(to: b.row) && a.row.sameAttributes(b.row)
-                      && a.row.route != nil && a.row.route == b.row.route
-              }), let rail = surface.rows(), surface.completePopulation(rail),
-              rail.elementsEqual(fresh.entries.filter { $0.visibleIndex != nil }.map(\.row),
-                                 by: { $0.stillBound(to: $1) }),
-              let routes = surface.routes(for: rail) else { return false }
-        return routes.elementsEqual(fresh.entries.filter { $0.visibleIndex != nil },
-                                    by: { route, entry in route.complete && entry.row.route == route })
+    /// Only the hierarchy is mandatory after a host edit. Keep positive
+    /// contradictions separate from evidence that disappeared during redraw.
+    struct Checks {
+        var failed: [[String: String]] = []
+        var unread = ["sidechains", "automation"]
+        var routesVerified = true
+
+        mutating func difference(_ row: String, _ field: String, _ old: Any, _ new: Any) {
+            failed.append(["row": row, "field": field, "before": String(describing: old), "after": String(describing: new)])
+        }
+
+        mutating func compare<T: Equatable>(_ row: String, _ field: String, _ old: T?, _ new: T?, route: Bool = false) {
+            guard let old, let new else {
+                let when = old == nil ? (new == nil ? "before and after" : "before") : "after"
+                unread.append("\(row): \(field) unread \(when)")
+                if route { routesVerified = false }
+                return
+            }
+            if old != new { difference(row, field, old, new) }
+        }
+
+        mutating func survivor(_ original: TrackStackStructure.Entry, _ current: TrackStackStructure.Entry,
+                               depth: Int, rerouted: Bool = false, main: AuxBus.Strip? = nil) {
+            let a = original.row, b = current.row, name = a.name
+            if !name.utf8.elementsEqual(b.name.utf8) {
+                difference(name, "order", name, b.name)
+                return
+            }
+            compare(name, "depth", depth, current.depth)
+            compare(name, "stack_header", a.isStackHeader, b.isStackHeader)
+            if a.isStackHeader == true {
+                compare(name, "kind", original.kind, current.kind)
+                compare(name, "collapsed", a.collapsed, b.collapsed)
+            }
+            if original.kind == .folder || current.kind == .folder {
+                unread.append("\(name): folder has no routing slots")
+            }
+            if original.visibleIndex == nil || current.visibleIndex == nil {
+                unread.append("\(name): header inside collapsed stack, sampled only during disclosure")
+            }
+            if let first = a.binding, let last = b.binding {
+                if !CFEqual(first.window, last.window) {
+                    difference(name, "window", CFHash(first.window), CFHash(last.window))
+                }
+                compare(name, "document", first.document, last.document)
+                if !CFEqual(first.header, last.header) { unread.append("\(name): header rebuilt by Logic") }
+            } else {
+                unread.append("\(name): header/window binding unread")
+            }
+            compare(name, "mute", a.muted, b.muted)
+            compare(name, "solo", a.soloed, b.soloed)
+            compare(name, "volume", a.levelDB, b.levelDB)
+            if original.kind != .folder { compare(name, "pan", a.pan, b.pan) }
+            routes(name, a.route, b.route, rerouted: rerouted, main: main)
+        }
+
+        mutating func routes(_ name: String, _ before: AuxBus.Strip?, _ after: AuxBus.Strip?,
+                             rerouted: Bool = false, main: AuxBus.Strip? = nil) {
+            guard let a = before, let b = after else {
+                compare(name, "Mixer strip", before, after, route: true)
+                return
+            }
+            if a.identifier != nil || b.identifier != nil {
+                compare(name, "strip identifier", a.identifier, b.identifier, route: true)
+            }
+            compare(name, "input", a.input == .unreadable ? nil : a.input,
+                    b.input == .unreadable ? nil : b.input, route: true)
+            if rerouted {
+                compare(name, "output bus", (main?.inputBus).map(OutputAssignment.bus), b.outputAssignment, route: true)
+                compare(name, "main output", a.outputAssignment, main?.outputAssignment, route: true)
+            } else {
+                compare(name, "output", a.output == .unreadable ? nil : a.output,
+                        b.output == .unreadable ? nil : b.output, route: true)
+            }
+            func sends(_ strip: AuxBus.Strip) -> [SendSlotObservation]? {
+                guard let slots = strip.sends, !slots.contains(where: { $0.state == .unreadable }) else { return nil }
+                return strip.content.groups
+            }
+            guard let old = sends(a), let new = sends(b) else {
+                unread.append("\(name): sends unread")
+                routesVerified = false
+                return
+            }
+            guard old.count == new.count else {
+                difference(name, "sends", old.map { $0.destinationDisplay ?? "unread" },
+                           new.map { $0.destinationDisplay ?? "unread" })
+                return
+            }
+            for (i, pair) in zip(old, new).enumerated() {
+                let (x, y) = pair
+                let key = "send \(i + 1)"
+                compare(name, key + " destination", x.destinationDisplay, y.destinationDisplay, route: true)
+                if x.checkedDestination != nil || y.checkedDestination != nil {
+                    compare(name, key + " checked destination", x.checkedDestination, y.checkedDestination, route: true)
+                }
+                if x.checkedNonRoutingTitles != nil || y.checkedNonRoutingTitles != nil {
+                    compare(name, key + " menu checks", x.checkedNonRoutingTitles, y.checkedNonRoutingTitles, route: true)
+                }
+                compare(name, key + " bypass", x.bypassed, y.bypassed, route: true)
+                compare(name, key + " level", x.levelRaw, y.levelRaw, route: true)
+                compare(name, key + " display", x.levelDescription, y.levelDescription, route: true)
+                compare(name, key + " mode", x.mode, y.mode, route: true)
+                compare(name, key + " independent pan", x.independentPan, y.independentPan, route: true)
+            }
+            if a.knobs.allSatisfy(\.isRead), b.knobs.allSatisfy(\.isRead) {
+                compare(name, "send knobs", a.content.clusters, b.content.clusters, route: true)
+            } else {
+                unread.append("\(name): send knobs unread")
+                routesVerified = false
+            }
+        }
+
+        func report(into body: inout [String: Any]) {
+            body["failed_checks"] = failed
+            body["verification_scope"] = "track_hierarchy_inputs_outputs_sends"
+            body["unverified_relationships"] = unread
+            body["preservation_verified"] = false
+            body["track_routes_verified"] = routesVerified && failed.isEmpty
+        }
     }
 
     // MARK: Create
@@ -504,14 +639,10 @@ enum TrackStackEngine {
         }
         let names = positions.map { before.entries[$0].row.name }
         if let refusal = refuseAmbiguousNames(names, in: before, action: action) { return refusal }
-        guard before.entries.allSatisfy({ $0.row.route != nil && $0.row.binding != nil }) else {
-            return stateC(.readbackUnavailable, reason: "routing_unreadable", hint: "Cannot establish the original track routes.",
-                          action: action, written: false)
-        }
         if kind == .summing {
             let inputs = sources(positions, in: before)
-            guard let first = inputs.first, let output = before.entries[first].row.route?.outputAssignment,
-                  inputs.allSatisfy({ before.entries[$0].row.route?.outputAssignment == output }) else {
+            let outputs = inputs.compactMap { before.entries[$0].row.route?.outputAssignment }
+            if let first = outputs.first, outputs.contains(where: { $0 != first }) {
                 return stateC(.unsupportedMode, reason: "no_common_output",
                               hint: "One summing channel cannot preserve these output assignments.",
                               action: action, written: false)
@@ -541,7 +672,7 @@ enum TrackStackEngine {
             guard !original.isEmpty, initial.allSatisfy({ $0.selected != nil }), stillSelected() else { return }
             _ = surface.select(rows: original)
         }
-        guard surface.completePopulation(initial), surface.select(rows: rows), stillSelected() else {
+        guard surface.completePopulation(initial), surface.select(rows: rows) else {
             restoreSelection()
             return stateC(.trackSelectionFailed, reason: "selection_not_exact",
                           hint: "The requested tracks could not be made the exact selection through the Mixer; no stack command was sent.",
@@ -549,8 +680,12 @@ enum TrackStackEngine {
         }
         guard let selected = surface.rows(), surface.completePopulation(selected),
               selected.elementsEqual(initial, by: { $0.stillBound(to: $1) }),
-              selected.indices.allSatisfy({ selected[$0].selected == rows.contains($0) }),
-              surface.pressCreateTrackStack(), surface.wait(3, until: surface.sheetIsOpen) else {
+              selected.indices.allSatisfy({ selected[$0].selected == rows.contains($0) }) else {
+            restoreSelection()
+            return stateC(.trackSelectionFailed, reason: "selection_not_exact",
+                          hint: "The selected headers changed.", action: action, written: true, residual: residualRows(surface))
+        }
+        guard surface.pressCreateTrackStack(), surface.wait(3, until: surface.sheetIsOpen) else {
             restoreSelection()
             return stateC(.dialogNotFound, reason: "create_sheet_not_shown",
                           hint: "Track > Create Track Stack… did not open its sheet; nothing was created.",
@@ -587,7 +722,7 @@ enum TrackStackEngine {
             guard let rail = surface.rows(), let first = before.entries[positions[0]].visibleIndex,
                   rail.indices.contains(first) else { return false }
             return rail[first].isStackHeader == true
-                && !rail[first].stillBound(to: before.entries[positions[0]].row)
+                && !rail[first].sameRow(before.entries[positions[0]].row)
         }
         let after: TrackStackStructure
         switch readStructure(surface, routing: true) {
@@ -597,9 +732,14 @@ enum TrackStackEngine {
         let firstPosition = positions[0]
         let created = after.stacks.first { $0.position == firstPosition }
         guard let node = created, after.entries.count == before.entries.count + 1 else {
+            var checks = Checks()
+            checks.compare("rail", "row count", before.entries.count + 1, after.entries.count)
+            if created == nil {
+                checks.difference(memberNames[0], "new stack position", firstPosition, after.stacks.map(\.position))
+            }
             return stateC(.readbackMismatch, reason: "created_stack_not_found",
-                          hint: "No new stack main track was read where the first member was; the residual track list is reported.",
-                          action: action, written: true, residual: after.json)
+                          hint: "The stack position or total row count differs from the requested result.",
+                          action: action, written: true, residual: after.json, extras: ["failed_checks": checks.failed])
         }
         let members = node.members.map { after.entries[$0].row.name }
         var body = extras
@@ -621,49 +761,60 @@ enum TrackStackEngine {
         let main = after.entries[firstPosition].row.route
         let bus = main?.inputBus
         let rerouted: Set<Int> = kind == .summing ? sources(positions, in: before) : []
-        let preserved = zip(survivors, order).allSatisfy { current, index in
-            let original = before.entries[index]
-            guard let old = original.row.route, let new = current.element.row.route else { return false }
-            if rerouted.contains(index) {
-                guard let bus, new.outputBus == bus, old.input == new.input, old.sameSends(as: new),
-                      old.identifier == new.identifier, old.outputAssignment == main?.outputAssignment else { return false }
-            } else if old != new { return false }
-            return current.element.row.stillBound(to: original.row)
-                && current.element.kind == original.kind
-                && current.element.depth == original.depth + (grouped.contains(index) ? 1 : 0)
-        }
-        let routingMatches: Bool
-        switch kind {
-        case .folder:
-            routingMatches = main?.input == .noSlot && main?.output == .noSlot
-        case .summing:
-            routingMatches = bus.map { number in
-                main?.outputAssignment != nil && main?.outputBus != number
-                    && !before.entries.contains { $0.row.route?.inputBus == number || $0.row.route?.feeds(number) == true }
-            } ?? false
-        }
-        guard routingMatches, main?.occupiedSends.isEmpty == true,
-              !header.isEmpty, header != "0", node.kind == kind,
-              members.elementsEqual(memberNames, by: { $0.utf8.elementsEqual($1.utf8) }),
-              preserved, after.entries[firstPosition].depth == before.entries[firstPosition].depth,
-              let index = after.entries[firstPosition].visibleIndex,
-              routesSettled(surface, after),
-              let settled = surface.rows(), settled.indices.contains(index),
-              settled[index].isStackHeader == true, settled[index].name.utf8.elementsEqual(node.header.utf8),
-              settled.elementsEqual(after.entries.filter { $0.visibleIndex != nil }.map(\.row),
-                                    by: { $0.stillBound(to: $1) }) else {
-            return stateC(.readbackMismatch, reason: "created_stack_mismatch",
-                          hint: "A stack was created but its hierarchy, member routes or sends could not be verified.",
+        var checks = Checks()
+        if header.isEmpty || header == "0" { checks.difference(node.header, "header", "nonempty name", header) }
+        guard let observedKind = node.kind else {
+            return stateC(.readbackUnavailable, reason: "stack_kind_unreadable",
+                          hint: "Cannot establish the kind of '\(node.header)' after Create.",
                           action: action, written: true, residual: after.json, extras: body)
         }
-        body["verification_scope"] = "track_hierarchy_inputs_outputs_sends"
-        body["unverified_relationships"] = ["sidechains", "automation"]
-        body["preservation_verified"] = false
-        body["track_routes_verified"] = true
+        checks.compare(node.header, "kind", kind.rawValue, observedKind.rawValue)
+        if !members.elementsEqual(memberNames, by: { $0.utf8.elementsEqual($1.utf8) }) {
+            checks.difference(node.header, "members", memberNames, members)
+        }
+        checks.compare(node.header, "depth", before.entries[firstPosition].depth, after.entries[firstPosition].depth)
+        if after.entries[firstPosition].visibleIndex == nil {
+            checks.difference(node.header, "position", firstPosition, "not visible")
+        }
+        for (current, index) in zip(survivors, order) {
+            let original = before.entries[index]
+            checks.survivor(original, current.element, depth: original.depth + (grouped.contains(index) ? 1 : 0),
+                            rerouted: rerouted.contains(index), main: main)
+        }
+        if kind == .folder {
+            checks.unread.append("\(node.header): folder has no routing slots")
+            if let main {
+                if main.input != .unreadable && main.input != .noSlot { checks.difference(node.header, "input", "none", main.input) }
+                if main.output != .unreadable && main.output != .noSlot { checks.difference(node.header, "output", "none", main.output) }
+            }
+        } else if let bus {
+            if main?.outputBus == bus { checks.difference(node.header, "output", "non-feedback", bus) }
+            for row in before.entries.map(\.row) where row.route?.inputBus == bus || row.route?.feeds(bus) == true {
+                checks.difference(row.name, "bus already used", "unused", bus)
+            }
+        } else {
+            checks.unread.append("\(node.header): summing bus unread")
+            checks.routesVerified = false
+        }
+        if main == nil {
+            checks.unread.append("\(node.header): Mixer strip unavailable")
+            checks.routesVerified = false
+        } else if let sends = main?.sends, !sends.contains(where: { $0.state == .unreadable }) {
+            if let occupied = main?.occupiedSends, !occupied.isEmpty { checks.difference(node.header, "sends", "[]", occupied) }
+        } else {
+            checks.unread.append("\(node.header): sends unread")
+            checks.routesVerified = false
+        }
+        checks.report(into: &body)
+        guard checks.failed.isEmpty else {
+            return stateC(.readbackMismatch, reason: "created_stack_mismatch",
+                          hint: "The created stack differs from the requested result. See failed_checks.",
+                          action: action, written: true, residual: after.json, extras: body)
+        }
         body["before"] = before.json
         body["after"] = after.json
         body["reread_required"] = true
-        if kind == .folder {
+        if kind == .folder, after.entries[firstPosition].row.binding != nil {
             let receipt = TrackFolderReceipts.Receipt(original: before, grouped: after, position: firstPosition)
             surface.folders.retain(receipt)
             body["folder_receipt"] = receipt.id.uuidString
@@ -694,16 +845,11 @@ enum TrackStackEngine {
         let names = [node.header] + before.entries.indices
             .filter { isDescendant($0, of: node.position, in: before) }.map { before.entries[$0].row.name }
         if let refusal = refuseAmbiguousNames(names, in: before, action: action) { return refusal }
-        guard before.entries.allSatisfy({ $0.row.route != nil && $0.row.binding != nil }) else {
-            return stateC(.readbackUnavailable, reason: "routing_unreadable", hint: "Cannot establish the original track routes.",
-                          action: action, written: false)
-        }
         let header = before.entries[node.position].row
         let owned = surface.folders.matching(header)
         if let id {
-            // Flatten promotes members in place. Noncontiguous creation also
-            // needs an anchor mover and cannot be compensated by Flatten alone.
-            guard let owned, owned.id == id,
+            // A noncontiguous group needs an anchor mover as well as Flatten.
+            guard let owned, owned.id == id, header.binding != nil,
                   before.entries.enumerated().filter({ $0.offset != node.position })
                     .elementsEqual(owned.original.entries, by: { $0.element.row.stillBound(to: $1.row) }) else {
                 return stateC(.readbackMismatch, reason: "inverse_unavailable",
@@ -715,9 +861,10 @@ enum TrackStackEngine {
                   before.entries.elementsEqual(receipt.grouped.entries, by: { current, prior in
                       var expected = prior.row
                       if prior.row.binding == header.binding { expected.collapsed = current.row.collapsed }
-                      return (id == nil || current.row.sameAttributes(expected))
-                          && current.row.stillBound(to: expected) && current.parent == prior.parent
-                          && current.kind == prior.kind && current.row.route == prior.row.route
+                      guard current.parent == prior.parent, current.kind == prior.kind else { return false }
+                      if id == nil { return current.row.sameProjectRow(expected) }
+                      return current.row.stillBound(to: expected) && current.row.sameAttributes(expected)
+                          && current.row.route?.complete == true && current.row.route == prior.row.route
                   }) else {
                 return stateC(.readbackMismatch, reason: "membership_changed",
                               hint: "The created folder or its hierarchy changed since creation.",
@@ -791,7 +938,7 @@ enum TrackStackEngine {
             expanded[index].collapsed = false
             expanded.insert(contentsOf: descendants, at: index + 1)
         }
-        guard rail.elementsEqual(expanded, by: { $0.stillBound(to: $1) }) else {
+        guard rail.elementsEqual(expanded, by: { $0.sameProjectRow($1) }) else {
             return close("membership_changed", .readbackMismatch, "The folder or surrounding tracks changed.", written: false)
         }
         let members = Array(rail.dropFirst(index + 1).prefix(descendants.count))
@@ -803,21 +950,21 @@ enum TrackStackEngine {
                          written: false)
         }
         guard surface.completePopulation(rail), surface.select(rows: [index]), let selected = surface.rows(), surface.completePopulation(selected),
-              selected.elementsEqual(rail, by: { $0.stillBound(to: $1) }),
+              selected.elementsEqual(rail, by: { $0.stillBound(to: $1) && $0.sameAttributes($1) }),
               selected.indices.allSatisfy({ selected[$0].selected == ($0 == index) }) else {
             return close("selection_not_exact", .trackSelectionFailed,
                          "The stack's main track could not be made the only selection; Flatten Stack was not sent.", written: true)
         }
-        guard case .success(let check) = readStructure(surface, routing: true),
+        // Selection can move the membership boundary without changing a
+        // single visible row. Recheck the hierarchy, without polling routes.
+        guard case .success(let check) = readStructure(surface),
               check.entries.elementsEqual(before.entries, by: { current, prior in
                   var expected = prior.row
-                  if expected.binding == before.entries[node.position].row.binding { expected.collapsed = false }
-                  return current.row.stillBound(to: expected) && current.kind == prior.kind
-                      && current.parent == prior.parent && current.row.route == prior.row.route
-                      && current.row.sameAttributes(prior.row)
-              }), let final = surface.rows(), surface.completePopulation(final), final.elementsEqual(selected, by: {
-                  $0.stillBound(to: $1) && $0.selected == $1.selected
-              }) else {
+                  if prior.visibleIndex == index { expected.collapsed = false }
+                  return current.row.sameProjectRow(expected) && current.kind == prior.kind
+                      && current.parent == prior.parent && current.row.sameAttributes(prior.row)
+              }), let final = surface.rows(), surface.completePopulation(final),
+              final.elementsEqual(selected, by: { $0.sameProjectRow($1) && $0.selected == $1.selected }) else {
             return close("membership_changed", .readbackMismatch, "The selected hierarchy changed.", written: true)
         }
         guard surface.pressFlattenStack() else {
@@ -829,35 +976,30 @@ enum TrackStackEngine {
             return stateC(.readbackUnavailable, reason: "track_rail_unreadable", hint: "The track headers did not read after Flatten Stack.",
                           action: action, written: true)
         }
-        // The main track is gone and every member is where the stack was, attributes unchanged.
-        var expected = rail
-        expected.remove(at: index)
-        let landed = now.count == expected.count
-            && now.elementsEqual(expected, by: { $0.stillBound(to: $1) })
-            && zip(now[index...], members).allSatisfy { $0.sameAttributes($1) }
         var body: [String: Any] = [
             "operation": "track.stack", "action": action, "stack": before.nodeJSON(node),
             "members_before": members.map(\.preserved),
             "members_after": Array(now[min(index, now.count)...].prefix(members.count)).map(\.preserved),
         ]
         let survivors = before.entries.indices.filter { $0 != node.position }
-        guard landed, case .success(let after) = readStructure(surface, routing: true),
-              after.entries.elementsEqual(survivors, by: { entry, position in
-                  let prior = before.entries[position]
-                  let promoted = isDescendant(position, of: node.position, in: before)
-                  return entry.row.stillBound(to: prior.row) && entry.kind == prior.kind
-                      && entry.row.route == prior.row.route
-                      && entry.depth == prior.depth - (promoted ? 1 : 0)
-                      && (!promoted || (entry.row.observed(kind: entry.kind) && entry.row.sameAttributes(prior.row)))
-              }), routesSettled(surface, after), let settled = surface.rows(), settled.elementsEqual(now, by: { $0.stillBound(to: $1) }) else {
-            return stateC(.readbackMismatch, reason: "flatten_readback_mismatch",
-                          hint: "After Flatten Stack the members or their attributes do not read as they were; the residual track list is reported.",
-                          action: action, written: true, residual: residualRows(surface), extras: body)
+        let after: TrackStackStructure
+        switch readStructure(surface, routing: true) {
+        case .failure(let failure): return failureResult(failure, action: action, written: true, surface: surface)
+        case .success(let structure): after = structure
         }
-        body["verification_scope"] = "track_hierarchy_inputs_outputs_sends"
-        body["unverified_relationships"] = ["sidechains", "automation"]
-        body["preservation_verified"] = false
-        body["track_routes_verified"] = true
+        var checks = Checks()
+        checks.compare(node.header, "row count", survivors.count, after.entries.count)
+        for (entry, position) in zip(after.entries, survivors) {
+            let prior = before.entries[position]
+            let promoted = isDescendant(position, of: node.position, in: before)
+            checks.survivor(prior, entry, depth: prior.depth - (promoted ? 1 : 0))
+        }
+        checks.report(into: &body)
+        guard checks.failed.isEmpty else {
+            return stateC(.readbackMismatch, reason: "flatten_readback_mismatch",
+                          hint: "The flattened hierarchy or observed relationships changed. See failed_checks.",
+                          action: action, written: true, residual: after.json, extras: body)
+        }
         body["before"] = before.json
         body["after"] = after.json
         body["reread_required"] = true
@@ -905,8 +1047,8 @@ struct AXTrackStackSurface: TrackStackSurface {
 
     func rows() -> [TrackStackRow]? {
         guard let owner = window(),
-              case .success(let document) = AXLogicProElements.projectPickerDocumentRead(owner, runtime: runtime),
               case .read(let headers) = AXLogicProElements.allTrackHeadersRead(in: owner, runtime: runtime) else { return nil }
+        let document = try? AXLogicProElements.projectPickerDocumentRead(owner, runtime: runtime).get()
         var out: [TrackStackRow] = []
         for (index, header) in headers.enumerated() {
             guard case .success(let children) = AXHelpers.childrenResult(header, runtime: ax) else { return nil }
@@ -942,7 +1084,7 @@ struct AXTrackStackSurface: TrackStackSurface {
     func populationFailure(_ rows: [TrackStackRow]) -> TrackStackEngine.Failure? {
         let headers = rows.compactMap { $0.binding?.header }
         guard headers.count == rows.count, let owner = window(), let first = rows.first?.binding,
-              CFEqual(first.window, owner), first.document?.isEmpty == false else { return .hiddenTracksUnreadable }
+              CFEqual(first.window, owner) else { return .hiddenTracksUnreadable }
         switch AXLogicProElements.hiddenTrackVisibility(headers: headers, in: owner, runtime: runtime) {
         case .absent: return nil
         case .button(let view): return view.shown ? nil : .hiddenTracksOutOfSight
@@ -950,19 +1092,12 @@ struct AXTrackStackSurface: TrackStackSurface {
         }
     }
 
-    func routes(for rail: [TrackStackRow]) -> [AuxBus.Strip]? {
-        // A disclosure may temporarily leave the Mixer without strip names.
-        var result: [AuxBus.Strip]?
-        _ = wait(1.5) {
-            guard let mixer = mixerStrips(matching: rail) else { return false }
-            let routes = mixer.strips.prefix(rail.count).map { AccessibilityChannel.routing(of: $0, runtime: ax) }
-            guard let fresh = mixerStrips(matching: rail), CFEqual(fresh.mixer, mixer.mixer),
-                  fresh.strips.elementsEqual(mixer.strips, by: { CFEqual($0, $1) }),
-                  let current = rows(), current.elementsEqual(rail, by: { $0.stillBound(to: $1) }) else { return false }
-            result = routes
-            return true
-        }
-        return result
+    func routes(for rail: [TrackStackRow], range: Range<Int>) -> [AuxBus.Strip]? {
+        guard let mixer = mixerStrips(matching: rail) else { return nil }
+        let routes = mixer.strips[range].map { AccessibilityChannel.routing(of: $0, runtime: ax) }
+        guard let fresh = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer.mixer, runtime: ax),
+              fresh.strips.elementsEqual(mixer.strips, by: { CFEqual($0, $1) }) else { return nil }
+        return routes
     }
 
     static func permitsStripNameMismatch(
@@ -1164,6 +1299,24 @@ extension AccessibilityChannel {
         return receiver
     }
 
+    static func receiverChecks(before: [AuxBus.Strip], after: [AuxBus.Strip], bus: Int,
+                               name: String, sources: [String]) -> TrackStackEngine.Checks {
+        var checks = TrackStackEngine.Checks()
+        let receivers = AuxBus.receivers(of: bus, in: after)
+        checks.compare(name, "Mixer strip count", before.count + 1, after.count)
+        checks.compare(name, "Bus \(bus) receivers", [name], receivers.compactMap { after[$0].name })
+        for strip in before where strip.inputBus == bus || strip.feeds(bus) {
+            checks.difference(strip.name ?? name, "bus already used", "unused", bus)
+        }
+        guard receivers.count == 1, let index = receivers.first else { return checks }
+        for (a, i) in zip(before, after.indices.filter({ $0 != index })) {
+            let b = after[i], label = a.name ?? "strip \(i)"
+            checks.compare(label, "Mixer order", a.name, b.name)
+            checks.routes(label, a, b, rerouted: sources.contains(label), main: after[index])
+        }
+        return checks
+    }
+
     /// `track.stack`: params `action` (read | create | flatten), `kind`, `indices` (comma-separated),
     /// `stack_index`.
     static func trackStack(params: [String: String], runtime: AXLogicProElements.Runtime) async -> ChannelResult {
@@ -1187,10 +1340,6 @@ extension AccessibilityChannel {
                     hint: "The project window must be readable and free of sheets.", action: action, written: false)
             }
             let before = kind == .summing ? await stackDrawing(runtime, owner: owner) : nil
-            guard kind != .summing || before != nil else {
-                return TrackStackEngine.stateC(.readbackUnavailable, reason: "whole_mixer_unavailable",
-                    hint: "Cannot verify every Mixer receiver.", action: action, written: false)
-            }
             let creating = AXTrackStackSurface(runtime: runtime, watch: watch)
             let result = TrackStackEngine.create(creating, kind: kind, indices: indices)
             guard watch.additions()?.isEmpty == true else {
@@ -1199,17 +1348,27 @@ extension AccessibilityChannel {
                     action: action, written: true, residual: TrackStackEngine.residualRows(surface)) : result
                 return watch.reporting(failure, key: "sheet_closed", closed: watch.close())
             }
-            guard result.isSuccess, let before else { return result }
-            guard let body = SagaWire.jsonObject(result.message) as? [String: Any],
-                  let bus = body["summing_bus"] as? Int, let sources = body["summing_sources"] as? [String],
-                  let stack = body["stack"] as? [String: Any], let name = stack["header"] as? String,
-                  let after = await stackDrawing(runtime, owner: owner),
-                  let index = stackReceiver(before: before.routes, after: after.routes, bus: bus, name: name, sources: sources),
-                  after.follows(before, inserted: index) else {
-                return TrackStackEngine.stateC(.readbackMismatch, reason: "summing_receiver_unverified",
-                    hint: "Could not prove one new, exclusive Mixer receiver. Inspect the created stack.",
-                    action: action, written: true, residual: TrackStackEngine.residualRows(surface))
+            guard result.isSuccess, kind == .summing,
+                  let body = SagaWire.jsonObject(result.message) as? [String: Any],
+                  let stack = body["stack"] as? [String: Any], let name = stack["header"] as? String else { return result }
+            func unverified(_ reason: String) -> ChannelResult {
+                let unread = (body["unverified_relationships"] as? [String] ?? []) + ["\(name): \(reason)"]
+                return mergingInventoryExtras(["unverified_relationships": unread, "track_routes_verified": false,
+                                               "aux_removal_authorized": false], into: result)
             }
+            guard let before, let bus = body["summing_bus"] as? Int, let sources = body["summing_sources"] as? [String],
+                  let after = await stackDrawing(runtime, owner: owner) else {
+                return unverified("complete Mixer receiver census unavailable")
+            }
+            guard let index = stackReceiver(before: before.routes, after: after.routes, bus: bus, name: name, sources: sources) else {
+                let checks = receiverChecks(before: before.routes, after: after.routes, bus: bus, name: name, sources: sources)
+                guard !checks.failed.isEmpty else { return unverified("Mixer receiver continuity unread") }
+                return TrackStackEngine.stateC(.readbackMismatch, reason: "summing_receiver_mismatch",
+                    hint: "The Mixer differs from the expected single new receiver. See failed_checks.",
+                    action: action, written: true, residual: body["after"], extras: ["failed_checks": checks.failed,
+                        "unverified_relationships": (body["unverified_relationships"] as? [String] ?? []) + Array(checks.unread.dropFirst(2))])
+            }
+            guard after.follows(before, inserted: index) else { return unverified("Mixer elements remapped") }
             // A multi-source return is not a disposable single-source Aux.
             let created: [String: Any] = ["strip_index": index, "bus": bus, "name": name, "creator": "track.stack"]
             return mergingInventoryExtras(["created_aux": created, "aux_removal_authorized": false], into: result)

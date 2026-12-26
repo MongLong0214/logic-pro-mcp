@@ -89,21 +89,29 @@ import Testing
             }
         }
         var unreadableRoutes = false
+        var rebuild = false
+        var missingFolderStrip = false
+        var missingOutput = false
+        var withSend = false
         var misrouteAfterCreate = false
         var differentOutput = false
-        func routes(for rail: [TrackStackRow]) -> [AuxBus.Strip]? {
+        func routes(for rail: [TrackStackRow], range: Range<Int>) -> [AuxBus.Strip]? {
             onRoutes?(self)
-            guard !unreadableRoutes else { return nil }
-            return visible.map { node in
+            guard !unreadableRoutes, visible.count == rail.count else { return nil }
+            return visible[range].map { node in
                 if node.kind == .folder {
+                    if missingFolderStrip { return AuxBus.Strip(name: nil, input: .unreadable, output: .unreadable, sends: nil) }
                     return AuxBus.Strip(name: node.name, input: .noSlot, output: .noSlot, sends: [])
                 }
                 var parent = node.parent
                 while parent?.kind == .folder { parent = parent?.parent }
                 let output = parent?.kind == .summing ? "Bus \(parent?.bus ?? 0)" : "Stereo Output"
                 let changed = (differentOutput || (misrouteAfterCreate && stackCounter > 0)) && node.name == "A"
+                let send = SendSlotObservation(ordinal: 1, state: .occupiedUnknownDestination, levelRaw: 0,
+                                               levelDescription: "-∞", bypassed: false, destinationDisplay: "Bus 8")
                 return AuxBus.Strip(name: node.name, input: node.kind == .summing ? .source("Bus \(node.bus)") : .noSlot,
-                                    output: .destination(changed ? "Bus 27" : output), sends: [])
+                                    output: missingOutput && node.name == "A" ? .unreadable : .destination(changed ? "Bus 27" : output),
+                                    sends: withSend && node.name == "A" ? [send] : [])
             }
         }
 
@@ -148,6 +156,7 @@ import Testing
             let chosen = visible.filter { selected.contains(ObjectIdentifier($0)) }
             guard let first = chosen.first, let parent = first.parent, let at = parent.children.firstIndex(where: { $0 === first }) else { return false }
             stackCounter += 1
+            if rebuild { ids = ids.mapValues { $0 + 100 } }
             let header = Node(createdName ?? (kind == .folder ? "Sub \(stackCounter)" : "Sum \(stackCounter)"), kind: kind)
             header.bus = stackCounter
             header.collapsed = kind == .folder
@@ -243,12 +252,15 @@ import Testing
     @Test func relationshipScope() throws {
         let logic = FakeLogic(["A", "B", "C"])
         let creation = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        #expect(logic.visible.map(\.name) == ["Sub 1", "C"])
         let removal = TrackStackEngine.flatten(logic, index: 0)
         for result in [creation, removal] {
             let body = Self.json(result)
             let preserved = try #require(body["preservation_verified"] as? Bool)
             #expect(!preserved)
-            #expect(body["unverified_relationships"] as? [String] == ["sidechains", "automation"])
+            let missing = try #require(body["unverified_relationships"] as? [String])
+            #expect(missing.contains("sidechains") && missing.contains("automation"))
+            #expect(missing.contains(where: { $0.contains("A:") && $0.contains("collapsed") }))
         }
     }
 
@@ -259,6 +271,9 @@ import Testing
         let other = AuxBus.Strip(name: "Other", input: .source("Bus 1"), output: .destination("Stereo Output"), sends: [])
         #expect(AccessibilityChannel.stackReceiver(before: [source], after: [aux, changed],
                                                     bus: 1, name: "Sum", sources: ["A"]) == 0)
+        let collision = AccessibilityChannel.receiverChecks(before: [source, other], after: [aux, changed, other],
+                                                             bus: 1, name: "Sum", sources: ["A"])
+        #expect(collision.failed.contains(where: { $0["row"] == "Other" }))
         #expect(AccessibilityChannel.stackReceiver(before: [source, other], after: [aux, changed, other],
                                                     bus: 1, name: "Sum", sources: ["A"]) == nil)
     }
@@ -399,13 +414,48 @@ import Testing
         #expect(!TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]).isSuccess)
     }
 
-    @Test("969: missing routes stop creation before selection")
-    func unavailableRouting() {
+    @Test(arguments: ["strip", "output", "header", "all"])
+    func unreadRelationships(field: String) throws {
         let logic = FakeLogic(["A", "B", "C"])
-        logic.unreadableRoutes = true
-        let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]))
-        #expect(body["reason"] as? String == "routing_unreadable")
-        #expect(logic.log.isEmpty && logic.selected.isEmpty)
+        logic.missingFolderStrip = field == "strip"
+        logic.rebuild = field == "header"
+        logic.unreadableRoutes = field == "all"
+        logic.onRoutes = { live in
+            if live.stackCounter > 0 { live.missingOutput = field == "output" }
+        }
+        let creation = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        #expect(creation.isSuccess)
+        #expect(logic.toggles == 2)
+        let missing = try #require(Self.json(creation)["unverified_relationships"] as? [String])
+        #expect(missing.contains(where: { $0.contains(field == "all" ? "strip" : field) }))
+        logic.afterFlatten = { live in
+            live.ids = live.ids.mapValues { $0 + 100 }
+            live.unreadMute = "A"
+        }
+        let flat = TrackStackEngine.flatten(logic, index: 0)
+        #expect(flat.isSuccess)
+        let unread = try #require(Self.json(flat)["unverified_relationships"] as? [String])
+        #expect(unread.contains(where: { $0.contains("A: header") }))
+        #expect(unread.contains(where: { $0.contains("A: mute") }))
+    }
+
+    @Test(arguments: [true, false])
+    func lostSend(creating: Bool) throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        logic.withSend = true
+        logic.onRoutes = { live in
+            if creating && live.stackCounter > 0 { live.withSend = false }
+        }
+        let creation = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        logic.afterFlatten = { $0.withSend = false }
+        let result = creating ? creation : TrackStackEngine.flatten(logic, index: 0)
+        #expect(!result.isSuccess)
+        let failures = try #require(Self.json(result)["failed_checks"] as? [[String: String]])
+        let send = try #require(failures.first(where: { $0["field"] == "sends" }))
+        #expect(send["row"] == "A")
+        let previous = try #require(send["before"])
+        #expect(previous.contains("Bus 8"))
+        #expect(send["after"] == "[]")
     }
 
     @Test("969: membership alone cannot verify a changed output", arguments: [TrackStackKind.folder, .summing])
@@ -455,6 +505,32 @@ import Testing
         #expect(logic.root.children.first === folder)
         #expect(folder.children.map(\.name) == ["A", "B", "External"])
         #expect(folder.collapsed)
+    }
+
+    @Test func changedMembershipWithoutReordering() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let folder = try #require(logic.node("Sub 1"))
+        logic.afterSelection = { live in
+            let peer = live.root.children.removeLast()
+            live.add(peer, to: folder)
+        }
+        let body = Self.json(TrackStackEngine.flatten(logic, index: 0))
+        #expect(body["reason"] as? String == "membership_changed")
+        #expect(logic.root.children.first === folder)
+        #expect(folder.collapsed)
+    }
+
+    @Test func unreadFlattenOutput() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        logic.afterFlatten = { $0.missingOutput = true }
+        let flat = TrackStackEngine.flatten(logic, index: 0)
+        #expect(flat.isSuccess)
+        let unread = try #require(Self.json(flat)["unverified_relationships"] as? [String])
+        #expect(unread.contains("A: output unread after"))
+        let verified = try #require(Self.json(flat)["track_routes_verified"] as? Bool)
+        #expect(!verified)
     }
 
     @Test("969: flatten must also preserve descendants of a folded child")
