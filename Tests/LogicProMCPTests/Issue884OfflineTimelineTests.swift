@@ -178,8 +178,11 @@ struct Issue884OfflineTimelineTests {
     @Test("a fade glides in single fader steps between its two values, and the lane before the range keeps its course")
     func fade() throws {
         var fresh = try Self.project()
+        try fresh.setFader("Audio 1", decibels: -6)
         try Self.apply(Self.volume("automation_fade", ["from_bar": 2, "to_bar": 4, "from_value": 0, "to_value": "-inf"]), to: &fresh)
-        let faded = try Self.points(fresh)
+        let lane = try Self.points(fresh)
+        #expect(lane.first == .init(position: 38400 << 16, value: 64))
+        let faded = Array(lane.dropFirst())
         #expect(faded.first == .init(position: 42240 << 16, value: 90) && faded.last == .init(position: 49920 << 16, value: 0))
         #expect(faded.map(\.value) == (0...90).reversed().map(Double.init))
         #expect(Self.glides(faded, from: 42240, to: 49920, step: 1.01) { 90 - 90 * Double($0 - 42240) / 7680 })
@@ -190,6 +193,24 @@ struct Issue884OfflineTimelineTests {
         d = try Self.project(Self.fader(38400, 90) + Self.fader(46080, 70) + Self.fader(61440, 90))
         try Self.apply(Self.volume("automation_fade", ["from_tick": 42240, "to_tick": 49920, "to_value": -6]), to: &d)
         #expect(try Self.at([38400, 42239.5, 42240, 49920, 61440], Self.points(d)) == [90, 80, 80, 64, 90])
+    }
+
+    @Test func denseFadePreservesTheLeadAndReportsOnlyTheStartPoint() async throws {
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let fade = Self.volume("automation_fade", ["from_tick": 67200, "to_tick": 76800,
+                                                  "from_value": 0, "to_value": "-inf"])
+        let (out, dst) = try await run(in: dir, [fade], Base.FakeLogic())
+        #expect(out.success)
+        let saved = try OfflineProjectEditor.load(dst)
+        let events = try saved.automationHome(channel: "Audio 1").events
+        let lead = Self.fader(38400, 90) + Self.fader(67200, 90)
+        #expect(Array(saved.bytes[events.payload..<(events.payload + lead.count)]) == lead)
+        #expect(try Self.points(saved).count == 92)
+        let added = try #require(out.json["added_points"] as? [[String: Any]])
+        try #require(added.count == 1)
+        #expect(added[0]["tick"] as? Int == 38400)
+        #expect(added[0]["raw"] as? Double == 90)
     }
 
     @Test("a trim moves a range by dB and leaves the lane on both sides alone")

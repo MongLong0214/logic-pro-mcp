@@ -288,12 +288,18 @@ enum TimelineEdit: Equatable {
             let home = try d.automationHome(channel: lane.channel)
             let old = d.lanes(of: home).first { $0.id == target.id }?.points ?? []
             var new = try points(from: old, target: target, lane: lane, in: d)
-            // Logic retains the last playback level until it crosses a point. A late
-            // volume pair needs a start value. Raw sets replay exact saved snapshots.
+            // Logic retains the last playback level until it crosses a point, even
+            // for a dense fade. Raw sets replay exact saved snapshots.
             let start = Data.Regions.barOne << 16
-            if case .automationSet = self, !lane.raw,
-               target.id == .fader(number: Data.AutomationFormat.volume, relative: false),
-               new.count == 2, new[0].value != new[1].value, new.allSatisfy({ $0.position > start }) {
+            let fade: Bool
+            switch self {
+            case .automationSet: fade = !lane.raw && new.count == 2 && new[0].value != new[1].value
+            case .automationFade: fade = true
+            default: fade = false
+            }
+            let addStart = fade && target.id == .fader(number: Data.AutomationFormat.volume, relative: false)
+                && new.allSatisfy { $0.position > start }
+            if addStart {
                 let level: Double
                 if let held = old.last(where: { $0.position <= start }) {
                     level = held.value
@@ -312,7 +318,7 @@ enum TimelineEdit: Equatable {
             }) else {
                 throw Failure.outOfRange("the automation of \(target.name) did not read back as written")
             }
-            if case let .automationSet(_, requested) = self, back.count > requested.count, let point = back.first {
+            if addStart, let point = back.first {
                 let shown = target.scale.shown(point.value)
                 let value: Any = shown == -.infinity ? "-inf" : (shown * 1e4).rounded() / 1e4
                 addedPoint(["channel": lane.channel, "parameter": target.name, "tick": point.tick,
