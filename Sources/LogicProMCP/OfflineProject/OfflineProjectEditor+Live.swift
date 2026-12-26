@@ -18,11 +18,18 @@ extension OfflineProjectEditor.Session {
         },
         target: @escaping @Sendable () -> String = { LogicProTarget.current.bundleID },
         script: @escaping @Sendable (String) -> String? = { source in
-            guard let out = BoundedProcessRunner.run(
+            let result = BoundedProcessRunner.run(
                 executable: "/usr/bin/osascript", arguments: ["-e", source],
                 timeout: ServerConfig.appleScriptTimeout, outputLimitBytes: 64 * 1024
-            ).output, out.exitCode == 0 else { return nil }
-            return out.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+            switch result {
+            case .completed(let out) where out.exitCode == 0:
+                return out.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            case .completed(let out): Log.warn("offline osascript exit=\(out.exitCode)", subsystem: "project")
+            case .timedOut: Log.warn("offline osascript timed out", subsystem: "project")
+            case .spawnFailed: Log.warn("offline osascript failed to start", subsystem: "project")
+            }
+            return nil
         },
         launch: @escaping @Sendable (String, String) -> Bool = { path, edition in
             guard let out = BoundedProcessRunner.run(
@@ -65,20 +72,36 @@ extension OfflineProjectEditor.Session {
                     """).flatMap { $0.isEmpty ? nil : $0 }
             },
             save: { path in
-                guard running().count == 1 else { return false }
-                return script("""
-                    tell \(app())
+                let logics = running()
+                guard logics.count == 1, let id = logics.first else {
+                    Log.warn("offline save: running_count=\(logics.count)", subsystem: "project")
+                    return false
+                }
+                let result = script("""
+                    set saveStage to "lookup"
+                    try
+                      tell application id "\(AppleScriptSafety.escapeForScript(id))"
                         considering case
                             set wantedPath to "\(AppleScriptSafety.escapeForScript(path))"
                             set matchingDocs to every document whose path is wantedPath
-                            if (count of matchingDocs) is not 1 then return "refused"
+                            if (count of matchingDocs) is not 1 then return "match_count=" & ((count of matchingDocs) as text)
+                            set saveStage to "path"
                             set targetDoc to item 1 of matchingDocs
-                            if (path of targetDoc as text) is not wantedPath then return "refused"
+                            if (path of targetDoc as text) is not wantedPath then return "path_mismatch"
+                            set saveStage to "save"
                             save targetDoc
                             return "saved"
                         end considering
-                    end tell
-                    """) == "saved"
+                      end tell
+                    on error number errNum
+                        return saveStage & " error=" & (errNum as text)
+                    end try
+                    """)
+                guard result == "saved" else {
+                    Log.warn("offline save: \(result ?? "osascript unavailable")", subsystem: "project")
+                    return false
+                }
+                return true
             },
             // The product's own close: by path, once, and never while Logic bounces or has a dialog open.
             close: { path in

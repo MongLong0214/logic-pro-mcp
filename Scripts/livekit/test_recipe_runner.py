@@ -1784,6 +1784,24 @@ class ReviewTests(unittest.TestCase):
 
 
 class AutomationProbeTests(unittest.TestCase):
+    def test_failed_change_reports_last_window_and_saved_volume(self):
+        import probe_884 as p
+        it = Mock()
+        it.copy = Path("/tmp/run/copies/Source.logicx")
+        it.get.return_value = ["window"]
+        seen = [["Change.logicx - Tracks", "AXStandardWindow", "file:///Change.logicx/", False]]
+        pending = Mock()
+        pending.done.side_effect = [False, True]
+        pending.result.side_effect = RuntimeError("save refused")
+        it.window.side_effect = RuntimeError("closed")
+        it.osa.return_value = "0"
+        with patch.object(p, "ThreadPoolExecutor") as pool, patch.object(p, "snapshot", return_value=seen), \
+                patch.object(p, "saved", return_value={p.TRACK: {p.VOLUME: [(67200, 0, 64 << 24)]}}) as read:
+            pool.return_value.__enter__.return_value.submit.return_value = pending
+            with self.assertRaisesRegex(RuntimeError, r"save refused.*Change.logicx - Tracks.*1073741824"):
+                p.monitored_edit(it, it.copy, "Change", [])
+            read.assert_called_once_with(it.copy.parent / "Change.logicx")
+
     def test_only_a_confirmed_close_can_interrupt_a_strip_scan(self):
         from probe_884 import closing_scan
         modes = ("read", "read", None, None, None, None)
