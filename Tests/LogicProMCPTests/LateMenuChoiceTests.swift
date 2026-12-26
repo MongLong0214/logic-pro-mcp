@@ -84,16 +84,13 @@ final class LateMenuClock: @unchecked Sendable {
         let reply = await caller.value
         let body = try #require(sharedJSONObject(sharedToolText(reply)))
         #expect(body["open_menus"] as? [String] == ["borrowed"])
-        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
-        #expect(after ? bodyWriteAttempted : !bodyWriteAttempted)
+        #expect(body["write_attempted"] as? Bool == after)
         #expect(body["observed"] as? String == (after ? "picked" : "original"))
         if after {
-            #expect(writeAttempted)
             #expect(body["state"] as? String == "A")
             #expect(body["steps_confirmed"] as? [String] == ["picked"])
             #expect(body["cancel_received"] as? String == "after_change")
         } else {
-            #expect(!writeAttempted)
             #expect(body["state"] as? String == "C")
             #expect(body["error"] as? String == "cancelled")
         }
@@ -122,14 +119,11 @@ final class LateMenuClock: @unchecked Sendable {
         #expect(fixture.cleanups == 1)
         #expect(fixture.leafPresses == (after ? 1 : 0))
         #expect(fixture.currentValue == (after ? "1/16 Note" : "Off"))
-        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
-        #expect(after ? bodyWriteAttempted : !bodyWriteAttempted)
+        #expect(body["write_attempted"] as? Bool == after)
         if after {
-            #expect(writeAttempted)
             #expect(body["state"] as? String == "A")
             #expect(body["after"] as? String == fixture.currentValue)
         } else {
-            #expect(!writeAttempted)
             #expect(body["state"] as? String == "C")
             #expect(body["error"] as? String == "cancelled")
         }
@@ -184,11 +178,9 @@ final class LateMenuClock: @unchecked Sendable {
         let body = try #require(sharedJSONObject(sharedToolText(reply)))
         #expect(body["state"] as? String == "B")
         #expect(body["error"] as? String == "operation_timeout")
-        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
-        #expect(bodyWriteAttempted)
+        #expect(body["write_attempted"] as? Bool == true)
         #expect(body["last_write_boundary"] as? String == "menu_choice")
-        let bodySafeToRetry = try #require(body["safe_to_retry"] as? Bool)
-        #expect(!bodySafeToRetry)
+        #expect(body["safe_to_retry"] as? Bool == false)
         #expect(body["gate_reclaim_after_sec"] == nil)
         let recovery = try #require(body["recovery_hint"] as? String)
         #expect(recovery.contains("Read back before retrying"))
@@ -271,10 +263,8 @@ final class LateMenuClock: @unchecked Sendable {
         }
         let body = try #require(sharedJSONObject(sharedToolText(reply)))
         #expect(body["state"] as? String == "B")
-        let bodyRegionMayExist = try #require(body["region_may_exist"] as? Bool)
-        #expect(bodyRegionMayExist)
-        let bodyNameApplied = try #require(body["name_applied"] as? Bool)
-        #expect(!bodyNameApplied)
+        #expect(body["region_may_exist"] as? Bool == true)
+        #expect(body["name_applied"] as? Bool == false)
     }
 
     // Same operation, same channel ID. Only the concrete AX implementation
@@ -319,22 +309,15 @@ final class LateMenuClock: @unchecked Sendable {
         release.finish()
         var choices = done.makeAsyncIterator()
         let allowed = await choices.next()
-        let choiceAllowed = try #require(allowed)
-        #expect(!choiceAllowed)
+        #expect(allowed == false)
         let body = try #require(sharedJSONObject(sharedToolText(reply)))
         #expect(body["error"] as? String == "operation_timeout")
         #expect(body["state"] as? String == (guarded ? "C" : "B"))
-        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
-        #expect(guarded ? !bodyWriteAttempted : bodyWriteAttempted)
-        let bodyEffectUnknown = try #require(body["effect_unknown"] as? Bool)
-        #expect(guarded ? !bodyEffectUnknown : bodyEffectUnknown)
+        #expect(body["write_attempted"] as? Bool == !guarded)
+        #expect(body["effect_unknown"] as? Bool == !guarded)
         if guarded {
-            #expect(!writeAttempted)
-            #expect(!effectUnknown)
             #expect(body["last_write_boundary"] == nil)
         } else {
-            #expect(writeAttempted)
-            #expect(effectUnknown)
             #expect(body["last_write_boundary"] as? String == "routed_write")
         }
     }
@@ -352,12 +335,9 @@ final class LateMenuClock: @unchecked Sendable {
         }
         let body = try #require(sharedJSONObject(sharedToolText(reply)))
         #expect(body["state"] as? String == "B")
-        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
-        #expect(bodyWriteAttempted)
-        let bodyEffectUnknown = try #require(body["effect_unknown"] as? Bool)
-        #expect(bodyEffectUnknown)
-        let bodySafeToRetry = try #require(body["safe_to_retry"] as? Bool)
-        #expect(!bodySafeToRetry)
+        #expect(body["write_attempted"] as? Bool == true)
+        #expect(body["effect_unknown"] as? Bool == true)
+        #expect(body["safe_to_retry"] as? Bool == false)
         #expect(body["last_write_boundary"] as? String == "routed_write")
     }
 
@@ -391,7 +371,7 @@ final class LateMenuClock: @unchecked Sendable {
     }
 
     @Test(arguments: [false, true])
-    func inventoryCannotDispatchAfterInterruption(cancel: Bool) async throws {
+    func inventoryCannotDispatchAfterInterruption(cancel: Bool) async {
         let clock = LateMenuClock()
         let (ready, entered) = AsyncStream<Void>.makeStream()
         let (resume, release) = AsyncStream<Void>.makeStream()
@@ -411,8 +391,7 @@ final class LateMenuClock: @unchecked Sendable {
         release.finish()
         let result = await task.value
         let body = sharedJSONObject(sharedToolText(result))
-        let bodyWriteAttempted = try #require(body?["write_attempted"] as? Bool)
-        #expect(!bodyWriteAttempted)
+        #expect(body?["write_attempted"] as? Bool == false)
         #expect(body?["error"] as? String == (cancel ? "cancelled" : "operation_timeout"))
     }
 
