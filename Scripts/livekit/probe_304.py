@@ -134,7 +134,7 @@ def diagnostic(exc):
     return f"{frame.filename}:{frame.lineno} {exc!r}"
 
 
-def run(it, passed):
+def run(it, passed, failures):
     def check(name, ok, detail):
         require(ok, f"{name} {detail}")
         passed.add(name)
@@ -217,6 +217,33 @@ def run(it, passed):
             require(status == 0 and pairs == 2 and stable() == goal, (action, log[-2:]))
         check(name, stable() == before, log[-2:])
 
+    def attempt(names, action):
+        try:
+            return action()
+        except TimeoutError:
+            raise
+        except Exception as exc:
+            detail = diagnostic(exc)
+            for name in names:
+                if name not in passed:
+                    failures[name] = detail
+            windows_now = window_evidence(it)
+            print("AX windows", json.dumps(windows_now, ensure_ascii=False, default=str))
+            it.note(points=names, failure=detail, windows=windows_now)
+            # Only a clean, independently restored fixture can serve the next point.
+            require(owned(it, it.window()) and stable() == before, "fixture baseline lost")
+            return None
+
+    def round_trip(name, params, expected, derived=False):
+        reply = trial(name, params, expected, derived=derived)
+        # trial checks the inverse against the independently read map, including derived SMPTE.
+        trial(name+"-inverse", reply["inverse"], before)
+
+    def renew(previous):
+        token = generation(it, window)
+        require(token != previous, "generation did not rotate")
+        return token
+
     for size, kind in [(1, "single"), (2, "multiple")]:
         if size == 2:
             it.call("transport.goto_position", {"bar": 5})
@@ -231,28 +258,32 @@ def run(it, passed):
         target = before[-1]
         bpm = int(target["tempo"])
         require(bpm == target["tempo"] and 100 <= bpm <= 969, target)
-        params = dict(path=str(it.copy), generation=generation(it, window),
-                      confirmed=True, events=before, position=target["position"], bpm=bpm+20.1)
-        if size == 1:
-            trial("wrong-project", dict(params, path=str(it.out / "Other.logicx")), before, True)
-            trial("precision", dict(params, bpm=bpm+.0001), before, True)
-            old_params = params
-            params = dict(params, generation=generation(it, window))
-            trial("stale-generation", old_params, before, True)
-        else:
-            stale = [dict(before[0], tempo=before[0]["tempo"]+1), target]
-            trial("stale-peer", dict(params, events=stale), before, True)
-        after = before[:-1] + [dict(target, tempo=bpm+20.1)]
-        reply = trial(kind, params, after)
-        inverse = reply.get("inverse")
-        require(inverse == dict(params, events=after, bpm=bpm), f"unexpected inverse {inverse}")
-        trial(kind+"-inverse", inverse, before)
-        if size == 2:
-            first = dict(params, position=before[0]["position"], bpm=before[0]["tempo"]+20.1)
-            changed = [dict(before[0], tempo=first["bpm"]), before[1]]
-            forward = trial("first", first, changed, derived=True)
-            trial("first-inverse", forward["inverse"], before)
-        timing(kind+"-settle", before, before[:-1] + [dict(target, tempo=bpm-1)])
+        pair = [kind, kind+"-inverse"]
+        dependent = (["wrong-project", "precision", "stale-generation"] if size == 1
+                     else ["stale-peer", "first", "first-inverse"]) + pair
+        token = attempt(dependent, lambda: generation(it, window))
+        if token:
+            params = dict(path=str(it.copy), generation=token, confirmed=True, events=before,
+                          position=target["position"], bpm=bpm+20.1)
+            if size == 1:
+                wrong = dict(params, path=str(it.out / "Other.logicx"))
+                attempt(["wrong-project"], lambda: trial("wrong-project", wrong, before, True))
+                attempt(["precision"], lambda: trial("precision", dict(params, bpm=bpm+.0001), before, True))
+                renewed = attempt(["stale-generation"], lambda: renew(token))
+                if renewed:
+                    attempt(["stale-generation"], lambda: trial("stale-generation", params, before, True))
+                    params = dict(params, generation=renewed)
+            else:
+                stale = [dict(before[0], tempo=before[0]["tempo"]+1), target]
+                attempt(["stale-peer"], lambda: trial("stale-peer", dict(params, events=stale), before, True))
+            after = before[:-1] + [dict(target, tempo=bpm+20.1)]
+            attempt(pair, lambda: round_trip(kind, params, after))
+            if size == 2:
+                first = dict(params, position=before[0]["position"], bpm=before[0]["tempo"]+20.1)
+                changed = [dict(before[0], tempo=first["bpm"]), before[1]]
+                attempt(["first", "first-inverse"], lambda: round_trip("first", first, changed, derived=True))
+        lower = before[:-1] + [dict(target, tempo=bpm-1)]
+        attempt([kind+"-settle"], lambda: timing(kind+"-settle", before, lower))
 
 
 def main():
@@ -267,7 +298,7 @@ def main():
     it.pinned_document = str(it.copy)
     points = ["wrong-project", "precision", "stale-generation", "single", "single-inverse", "stale-peer",
               "multiple", "multiple-inverse", "first", "first-inverse", "single-settle", "multiple-settle", "cleanup"]
-    passed, errors = set(), []
+    passed, errors, failures = set(), [], {}
 
     def stop(*_):
         raise TimeoutError("probe time limit")
@@ -284,7 +315,7 @@ def main():
         (out / "run.json").write_text(json.dumps(dict(locale=it.locale(), binary=str(args.binary),
             sha256=hashlib.sha256(args.binary.read_bytes()).hexdigest(), fixture=str(FIXTURE))))
         it.start()
-        run(it, passed)
+        run(it, passed, failures)
     except Exception as exc:
         errors.append(diagnostic(exc))
         if it.server and not isinstance(exc, TimeoutError):
@@ -313,7 +344,8 @@ def main():
             errors.append(diagnostic(exc))
         signal.alarm(0)
     for name in points:
-        print("PASS " + name if name in passed else f"FAIL {name} {' '.join(errors)[:400]}")
+        detail = failures.get(name, " ".join(errors))
+        print("PASS " + name if name in passed else f"FAIL {name} {detail[:400]}")
     print(f"RESULT {len(passed)}/{len(points)}")
     return int(len(passed) != len(points))
 
