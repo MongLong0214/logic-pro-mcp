@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from .package import fingerprint, require, revision
 from ..score_performance.wire import read_song
 from ..score_rebuild import midi
-from ..score_rebuild_roundtrip import events, without_ramps
+from ..score_rebuild_roundtrip import events, without_ramps, wire_difference
 
 BAR_ONE = 38400
 
@@ -186,7 +186,7 @@ def bounce_set(session, directory, targets):
     return captured
 
 
-def matrices(session, primary, empty, plan, levels, verify, *, deterministic):
+def matrices(session, primary, empty, plan, levels, verify, *, deterministic, exports=None):
     """Reopen both projects twice. Check the exported score before and after every mute series."""
     from ..score_bounces.plan import jobs, check, digest
     from ..score_bounces.revision import score_pair
@@ -210,13 +210,17 @@ def matrices(session, primary, empty, plan, levels, verify, *, deterministic):
                 check_strips(session, levels)
                 label = turn + "-" + slot
                 data = export(session, label)
-                check(sha256(data).hexdigest() == plan[slot], "changed_score")
+                if sha256(data).hexdigest() != plan[slot]:
+                    detail = wire_difference(exports[slot], data) if exports else ""
+                    check(False, "changed_score " + detail)
                 pair.append(data)
                 if slot == "empty_score":
                     ids = score_pair(*pair, plan["parts"])
                     check(ids["controls"] == plan["controls"], "control_mismatch")
                 captured.update(bounce_set(session, directory, subset))
-                check(data == export(session, label + "-after"), "changed_score")
+                after = export(session, label + "-after")
+                if data != after:
+                    check(False, "changed_score " + wire_difference(data, after))
             finally:
                 if session.in_project() and session.doc(session.own) == path:
                     session.close()
@@ -230,7 +234,7 @@ def matrices(session, primary, empty, plan, levels, verify, *, deterministic):
 def check_cleanup(marked, cleaned, helpers):
     """Only the explicitly named, silent marker regions may vanish during cleanup."""
     from .exchange import _read, _without_helpers, _text
-    from ..score_performance.sequence import compare_export
+    from ..score_rebuild_roundtrip import checked_export
 
     full, clean = _read(marked), _read(cleaned)
     require(full["ticksPerQuarter"] == clean["ticksPerQuarter"] == 480, "wrong_ppq")
@@ -241,13 +245,13 @@ def check_cleanup(marked, cleaned, helpers):
         require(len(hits) == 1 and hits[0] not in slots, "ambiguous_helpers")
         slot = hits[0]
         slots.append(slot)
-        # Logic adds the strip's display name to the controller-only helper.
-        lane = [e for e in full["tracks"][slot] if e["bytes"][:2] != [255, 4]]
+        # Logic 13.0 writes a channel prefix and the strip's display name into the controller-only helper.
+        lane = [e for e in full["tracks"][slot] if e["bytes"][:2] not in ([255, 32], [255, 4])]
         require(len(lane) == 4 and 2*lane[1]["tick"] == tick, "unexpected_helper")
         full["tracks"][slot] = lane
     music = _without_helpers(full, slots)
     require(len(music["tracks"]) == len(clean["tracks"]), "changed_layout")
-    compare_export(music, clean)
+    checked_export(music, clean, exact=True)
 
 
 def observed(session, source, copy, raw, roles):

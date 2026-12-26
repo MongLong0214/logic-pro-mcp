@@ -4,6 +4,7 @@ from functools import partial
 from probe_1752 import run
 from probe_1754 import bind, diagnostics, POINTS
 from Scripts.score_bounces.revision import score_pair
+from Scripts.score_rebuild_roundtrip import wire_difference
 from Scripts.score_project import populated as project
 from Scripts.score_rebuild import locales, proof
 from Scripts.score_rebuild.storage import digest, key, put_json, require
@@ -25,6 +26,8 @@ def capture(s, live, folder, hashes, passed, primary, levels, markers, initial):
     sample = lambda t: round(score.clock.seconds(t)*44100)
     parts = {l.name: dict(tracks=[l.region], spans=[[sample(a), sample(b)] for a,b,_,_ in l.rows])
              for l in score.lines}
+    difference = wire_difference(primary, cleared, delete_notes=True)
+    require(not difference, "control_mismatch " + difference)
     ids = score_pair(primary, cleared, parts)
     passed.add("controls-without-notes")
     def inputs():
@@ -38,7 +41,8 @@ def capture(s, live, folder, hashes, passed, primary, levels, markers, initial):
         require(proof.package(bound, score, hashes) == initial and proof.package(empty, score, hashes) == silent
                 and inputs() == plan["inputs"], "revision_changed")
 
-    result = project.matrices(s, bound, empty, plan, levels, verify, deterministic=True)
+    result = project.matrices(s, bound, empty, plan, levels, verify, deterministic=True,
+                              exports={"score": primary, "empty_score": cleared})
     passed.update(("two-pcm-matrices", "audible-parts-and-removals", "both-silences", "sample-repeat"))
     readings = [diagnostics(s.root/name) for name in ("first", "second")]
     put_json(folder/"measurements.json", dict(result, diagnostics=readings))

@@ -99,51 +99,102 @@ def without_ramps(expected, actual):
 def _logic_tracks(doc, titles, exported):
     """Validate Logic's strip labels before comparing performance and conductor events."""
     from .score_performance.wire import payload
-    seen = []
+    ordered = list(titles)
     for i, lane in enumerate(doc["tracks"]):
+        for index, event in enumerate(lane):
+            event["wire_index"] = index
         def labels(kind):
             return [bytes(payload(e["bytes"])).decode("utf8") for e in lane if e["bytes"][:2] == [255, kind]]
         require(lane and lane[-1]["bytes"] == [255, 47, 0] and
                 sum(e["bytes"][:2] == [255, 47] for e in lane) == 1, "invalid_end")
         if i:
             names = labels(3)
-            require(len(names) == 1 and names[0] in titles, "regions_changed")
-            seen.append(names[0])
-            if exported:
-                require(labels(4) == [titles[names[0]]], "instrument_changed")
+            wanted = ordered[i-1:i]
+            if not wanted or names != wanted:
+                index = next((j for j,e in enumerate(lane) if e["bytes"][:2] == [255,3]), 0)
+                raise Refuse(f"regions_changed track={i} index={index} expected={wanted!r} actual={names!r}")
+            if exported and labels(4) != [titles[names[0]]]:
+                index = next((j for j,e in enumerate(lane) if e["bytes"][:2] == [255,4]), 0)
+                raise Refuse(f"instrument_changed track={i} index={index} "
+                             f"expected={titles[names[0]]!r} actual={labels(4)!r}")
         # End-of-chunk, file attribution and display labels are not timed performance events.
         lane[:] = [e for e in lane if e["bytes"][0] != 255 or e["bytes"][1] not in
                    (1, 2, 3, 4, 47)]
         if not i:
             require(all(e["bytes"][0] == 255 for e in lane), "music_in_conductor")
             lane.sort(key=lambda e: (e["tick"], e["bytes"][1]))
-    require(seen == list(titles), "regions_changed")
+    require(len(doc["tracks"]) == len(ordered)+1, "regions_changed")
 
 
-def aligned_export(raw, plan, exported, *, titles=None):
+def first_difference(expected, actual, *, tolerance=0):
+    from itertools import zip_longest
+    a, b = expected["ticksPerQuarter"], actual["ticksPerQuarter"]
+    def show(event):
+        return "END" if event is None else f"{event['tick']}@{bytes(event['bytes']).hex()}"
+    for track, (left, right) in enumerate(zip_longest(expected["tracks"], actual["tracks"], fillvalue=[])):
+        for index, (x, y) in enumerate(zip_longest(left, right)):
+            if x and y and abs(x["tick"]*b - y["tick"]*a) <= tolerance*a:
+                u, v = x["bytes"], y["bytes"]
+                if u == v:
+                    continue
+            position = (y or x).get("wire_index", index)
+            return f"track={track} index={position} expected={show(x)} actual={show(y)} ppq={a}/{b}"
+    return ""
+
+
+def wire_difference(before, after, *, delete_notes=False):
+    from .score_performance.wire import inspect_song
+    left, right = map(inspect_song, (before, after))
+    if delete_notes:
+        for track in left["tracks"]:
+            track[:] = [e for e in track if e["bytes"][0] >> 4 not in (8, 9)]
+    return first_difference(left, right)
+
+
+def checked_export(expected, actual, *, exact=False):
+    from .score_performance import InvalidScore
+    from .score_performance.sequence import compare_export
+    try:
+        worst = compare_export(expected, actual)
+    except InvalidScore as error:
+        detail = first_difference(expected, actual, tolerance=0 if exact else 1)
+        error.args = (f"{error.code} {detail}",)
+        raise
+    if exact:
+        difference = first_difference(expected, actual)
+        if difference:
+            raise InvalidScore("changed_event " + difference)
+    return worst
+
+
+def aligned_export(raw, plan, exported, *, titles=None, exact=False):
     """Compare an align_project result to the reopened SMF, retaining its coverage evidence."""
     from hashlib import sha256
-    from .score_performance.sequence import compare_export, inspect_song
+    from .score_performance.sequence import inspect_song
     require(sha256(raw).hexdigest() == plan["sha256"], "alignment_changed")
     expected, actual = map(inspect_song, (raw, exported))
     source_ppq = 480 if plan.get("baseline") and plan.get("ppq") == 480 else 960
     require((expected["ticksPerQuarter"], actual["ticksPerQuarter"]) == (source_ppq, 480), "wrong_ppq")
-    require(expected["format"] == actual["format"] == 1 and
-            len(expected["tracks"]) == len(actual["tracks"]), "changed_layout")
+    require(expected["format"] == actual["format"] == 1, "changed_layout")
+    if len(expected["tracks"]) != len(actual["tracks"]):
+        i = min(len(expected["tracks"]), len(actual["tracks"]))
+        x, y = [d["tracks"][i][0] if i < len(d["tracks"]) else "END" for d in (expected, actual)]
+        raise Refuse(f"changed_layout track={i} index=0 expected={x} actual={y}")
     if titles is not None:
         _logic_tracks(expected, titles, False)
         _logic_tracks(actual, titles, True)
     ramps = []
     for left, right in zip(expected["tracks"], actual["tracks"]):
         if titles is not None and any(e["bytes"][0] != 255 for e in right):
-            require(len({e["bytes"][0] & 15 for e in right if e["bytes"][0] != 255}) == 1,
-                    "ambiguous_channel")
+            if len({e["bytes"][0] & 15 for e in right if e["bytes"][0] != 255}) != 1:
+                raise Refuse("ambiguous_channel " + first_difference(expected, actual))
         def expression(track):
             return [(e["tick"], "cc", 11, b[2], b[0] & 15) for e in track
                     if (b := e["bytes"])[0] >> 4 == 11 and b[1] == 11]
         points, observed = expression(left), expression(right)
-        if source_ppq == 480:
-            points = [(2*r[0], *r[1:]) for r in points]
+        if exact or source_ppq == 480:
+            ramps.append(0)
+            continue
         kept, count = without_ramps(points, observed)
         ramps.append(count)
         if count:
@@ -152,7 +203,7 @@ def aligned_export(raw, plan, exported, *, titles=None):
             rows = iter(observed)
             right[:] = [e for e in right if (b := e["bytes"])[0] >> 4 != 11 or
                         b[1] != 11 or id(next(rows)) in retained]
-    worst = compare_export(expected, actual)
+    worst = checked_export(expected, actual, exact=exact or source_ppq == 480)
     return dict(maxTicks=float(worst), rampValuesAdded=ramps, alignment=plan,
                 reopened=sha256(exported).hexdigest())
 
