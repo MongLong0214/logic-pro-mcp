@@ -1774,6 +1774,7 @@ struct QualificationTransport: Sendable {
         try session.start()
 
         do {
+            try session.prepareHandshake(timeout: handshakeTimeout)
             let handshake = try initialize(session)
             // The UI locale comes from a MENU-BAR read (`AXLogicProElements+Menu.swift:25`): the
             // observed top-level titles must contain one language's full set. That read is
@@ -7655,6 +7656,7 @@ final class QualificationSubprocessSession: @unchecked Sendable {
     private let frames = QualificationFrameQueue()
     private let stderr = QualificationStderrBuffer()
     private let readers = DispatchGroup()
+    private let readersReady = DispatchGroup()
     private var readerStop: QualificationReaderStop?
     private let exit = QualificationProcessExit()
     private let stateLock = NSLock()
@@ -7727,6 +7729,39 @@ final class QualificationSubprocessSession: @unchecked Sendable {
         startReaders(stop: stop)
     }
 
+    // Process.run() can return with a PID before the child has run any
+    // user code. A fresh executable can spend seconds in that state. Finish
+    // local launch before sending initialize, while both pipes are draining.
+    // No protocol traffic is sent or retried during this bounded wait.
+    func prepareHandshake(timeout: TimeInterval) throws {
+        let start = DispatchTime.now()
+        let limit = start + timeout
+        guard readersReady.wait(timeout: limit) == .success else {
+            Log.warn("Qualification pipe readers did not start", subsystem: "qualification")
+            throw QualificationTransportError.requestTimeout(phase: "handshake")
+        }
+        // If the OS cannot supply accounting, use the normal timed exchange.
+        // Accounting is only a scheduling hint, never a protocol verdict.
+        while childUserTicks() == 0 {
+            guard DispatchTime.now() < limit else {
+                Log.warn("Qualification child still has zero reported user CPU at launch deadline", subsystem: "qualification")
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.005)
+        }
+        let elapsed = (DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000
+        if elapsed >= 100 {
+            Log.info("Qualification subprocess launch readiness took \(elapsed) ms", subsystem: "qualification")
+        }
+    }
+
+    private func childUserTicks() -> UInt64? {
+        var info = proc_taskinfo()
+        let size = Int32(MemoryLayout<proc_taskinfo>.size)
+        guard proc_pidinfo(process.processIdentifier, PROC_PIDTASKINFO, 0, &info, size) == size else { return nil }
+        return info.pti_total_user
+    }
+
     private func verifyExecutableIdentity() throws {
         guard let expected = request.expectedExecutableSHA256 else { return }
         let data = try Data(contentsOf: request.executableURL, options: .mappedIfSafe)
@@ -7750,7 +7785,17 @@ final class QualificationSubprocessSession: @unchecked Sendable {
             "method": method,
             "params": params,
         ], direction: .request, operationID: phase)
-        let data = try frames.response(id: id, phase: phase, deadline: deadline)
+        let data: Data
+        do {
+            data = try frames.response(id: id, phase: phase, deadline: deadline)
+        } catch QualificationTransportError.requestTimeout(phase: "handshake") {
+            var output = pollfd(fd: outputPipe.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&output, 1, 0)
+            Log.warn("Qualification initialize timeout: userTicks=\(String(describing: childUserTicks())) "
+                     + "stdoutPoll=\(ready) events=\(output.revents) stderrBytes=\(stderrTail.utf8.count)",
+                     subsystem: "qualification")
+            throw QualificationTransportError.requestTimeout(phase: phase)
+        }
         record(direction: .response, operationID: phase, data: data)
         let response: RPCResponse<Result>
         do {
@@ -7929,7 +7974,11 @@ final class QualificationSubprocessSession: @unchecked Sendable {
         qualityOfService: QualityOfService,
         _ body: @escaping @Sendable () -> Void
     ) {
-        let thread = Thread(block: body)
+        readersReady.enter()
+        let thread = Thread(block: { [readersReady] in
+            readersReady.leave()
+            body()
+        })
         thread.name = "logic-pro-mcp.qualification.\(name)"
         thread.qualityOfService = qualityOfService
         thread.start()
