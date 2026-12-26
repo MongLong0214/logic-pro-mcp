@@ -1737,6 +1737,12 @@ RunLoop.main.run()
         # Only the new menu anchored to this button proves the press landed.
         status = self.ax.perform(button, "AXPress")
         roots = wait_for(menus, bool, 5)
+        evidence.update(menu_frames=[self.ax.frame(root) for root in roots],
+                        menu_in_mixer=[self.get(root, "AXParent") == area for root in roots])
+        if not roots:
+            evidence.update(mixer_children_read=self.get(area, "AXChildren") is not None,
+                            popup_windows=self.popup_windows())
+        self.note(bus_open=evidence)
         if len(roots) != 1:
             raise RuntimeError(f"expected one new Bus popup, found {len(roots)}, AXPress={status}")
         menu = roots[0]

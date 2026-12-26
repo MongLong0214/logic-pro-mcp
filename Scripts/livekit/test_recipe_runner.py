@@ -59,7 +59,8 @@ class FastRunTests(unittest.TestCase):
         for fault in ("none","existing","moved","wrong_strip","replaced","wrong_owner","foreign","missing_leaf","late_ack"):
             with self.subTest(fault=fault):
                 it = R.Live.__new__(R.Live)
-                it.ax, it.L = Mock(), L
+                it.ax, it.L, it.note = Mock(), L, Mock()
+                send = fault == "send_error"
                 it.mixer_area, it.window = Mock(return_value="area"),Mock(return_value="fixture")
                 it.app, it.front = Mock(return_value="app"),Mock(return_value="com.apple.logic10")
                 it.copy = Path("/tmp/Recipes.logicx")
@@ -68,24 +69,30 @@ class FastRunTests(unittest.TestCase):
                 it.read_population = Mock(return_value=dict(names=["Audio"], strips=["Audio","B"],
                                              pairs=[int(fault=="wrong_strip")], elements=["old" if fault=="replaced" else "strip","other"]))
                 it.named_strips = Mock(return_value=[("Audio","strip"),("B","other")])
-                it.target_strip = Mock(return_value=("strip",dict(input=None),["Audio","B"]))
-                it.slot_kinds = Mock(return_value=["input"])
+                it.target_strip = Mock(return_value=("strip",dict(input=None,sends=[]),["Audio","B"]))
+                it.slot_kinds = Mock(return_value=["send" if send else "input"])
                 it.overlays = Mock(return_value=["menu"] if fault=="existing" else [])
                 it.settle = Mock(return_value=dict(kind="bus",number=5))
+                if send:
+                    it.settle.side_effect = [[[dict(kind="bus", number=5), False]], ["Audio", "B", "Aux"]]
+                    it.bind_bus_output = Mock()
                 tree = {"area":["strip","other"],"strip":["button"],"menu":["parent"],"parent":["leaf"]}
                 if fault=="existing": tree["area"].append("menu")
                 it.ax.children = lambda e: tree.get(e,[])
                 it.ax.walk = lambda e,d: [] if fault=="missing_leaf" else [("leaf",1)]
                 def press(e, action):
                     if e=="button":
+                        if fault == "no_menu": return 0
                         tree["area"].append("menu")
+                        if fault in ("input_error","send_error","error_wrong_owner"): return -25204
                         if fault=="moved": tree["strip"].clear()
                         return -25204 if fault in ("late_ack", "missing_leaf") else 0
                     if (e, action)==("menu","AXCancel"):
                         tree["area"].remove("menu")
                     return 0
                 it.ax.perform.side_effect = press
-                it.ax.frame = lambda e: (500,500,80,80) if e=="menu" and fault=="wrong_owner" else (1,1,20,20)
+                it.ax.frame = lambda e: (500,500,80,80) if e=="menu" and fault.endswith("wrong_owner") else (1,1,20,20)
+                if fault=="no_frame": it.ax.frame = Mock(return_value=None)
                 def get(e,k):
                     if k=="AXMainWindow": return "foreign" if fault=="foreign" else "fixture"
                     if k=="AXRole": return {"button":"AXButton","menu":"AXMenu","leaf":"AXMenuItem"}.get(e,"AXLayoutItem")
