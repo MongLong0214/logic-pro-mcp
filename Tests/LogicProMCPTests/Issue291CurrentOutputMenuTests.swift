@@ -1067,6 +1067,79 @@ struct Issue291OwnedCurrentOutputTests {
         #expect(f.mutations.map(\.1) == [kAXPressAction as String, kAXCancelAction as String])
     }
 
+    /// #2017, LB-188: after the cancel the menu leaves the accessibility tree first and the screen later. Until the
+    /// existing limit that is "still closing"; another menu or window ends the wait and is never touched.
+    @Test("a closing Mixer menu is looked at again in either order of disappearance; anything else is refused untouched",
+          arguments: ["window later 1", "window later 5", "menu later 2", "read fails once", "windows unread once",
+                      "never closes", "another menu", "another window"])
+    func closingPopupIsNotAnUnknownState(_ scenario: String) async throws {
+        final class Probe: @unchecked Sendable { var looks = 0, failed = false }
+        let f = try Issue291PhysicalStripReferenceTests.Fixture(), probe = Probe()
+        defer { try? FileManager.default.removeItem(at: f.bundle) }
+        prepare(f)
+        f.requirePopupFocus = false
+        f.changeExtraFocus = nil
+        let frame = CGRect(x: 420, y: 160, width: 220, height: 280)
+        f.b.setFrame(f.root, x: frame.origin.x, y: frame.origin.y, width: frame.width, height: frame.height)
+        f.popupFrame = frame
+        let stranger = f.b.element(291_999)
+        f.b.setRole(stranger, kAXMenuRole as String)
+        let cancelled = { f.mutations.contains { CFEqual($0.0, f.root) && $0.1 == kAXCancelAction as String } }
+        f.attributeReadResult = { node, attribute in
+            if cancelled(), scenario == "read fails once", CFEqual(node, f.root), attribute == kAXRoleAttribute as String,
+               !probe.failed {
+                probe.failed = true
+                return .failure(.init(raw: AXError.invalidUIElement.rawValue))
+            }
+            guard f.mutations.contains(where: { CFEqual($0.0, f.outputs[0]) && $0.1 == kAXPressAction as String }), !cancelled(),
+                  CFEqual(node, f.mixer), attribute == kAXDescriptionAttribute as String else { return nil }
+            return .failure(.init(raw: AXError.cannotComplete.rawValue))
+        }
+        f.childrenReadResult = { node in
+            guard CFEqual(node, f.mixer), cancelled() else { return nil }
+            switch scenario {
+            case "menu later 2" where probe.looks < 3, "read fails once" where !probe.failed: return .success(f.strips + [f.root])
+            case "another menu": return .success(f.strips + [stranger])
+            default: return nil
+            }
+        }
+        let base = f.logic, later = ["window later 1": 1, "window later 5": 5][scenario] ?? 0
+        let runtime = AXLogicProElements.Runtime(logicProPID: base.logicProPID, ax: base.ax,
+            onScreenWindowList: {
+                guard var windows = base.onScreenWindowList() else { return nil }
+                guard cancelled() else { return windows }
+                probe.looks += 1
+                if scenario == "windows unread once", probe.looks == 1 { return nil }
+                guard probe.looks <= later || scenario == "never closes" || scenario == "another window" else { return windows }
+                windows.append([kCGWindowOwnerPID as String: f.pid,
+                    kCGWindowNumber as String: scenario == "another window" ? 291_902 : 291_901,
+                    kCGWindowLayer as String: LogicOnScreenWindows.popupMenuLevel,
+                    kCGWindowBounds as String: frame.dictionaryRepresentation])
+                return windows
+            }, isTrusted: base.isTrusted, focusedApplicationPID: base.focusedApplicationPID)
+        let binding = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer, strip: f.strips[0], document: f.bundle.absoluteString)
+        let timing = AccessibilityChannel.OutputAssignmentTiming(popupOpenTimeoutMs: 0, popupCloseTimeoutMs: 100,
+                                                                readbackTimeoutMs: 0, pollIntervalMs: 1)
+        let result = await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true)) {
+            await AXMixerStripBinding.$current.withValue(binding) {
+                await AccessibilityChannel.getOutputVerified(params: [:], runtime: runtime, timing: timing)
+            }
+        }
+        let body = try #require(sharedJSONObject(result.message))
+        // One press opens it and one cancel closes it, on our own menu, whatever happens.
+        #expect(f.mutations.map(\.1) == [kAXPressAction as String, kAXCancelAction as String])
+        #expect(!f.mutations.contains { CFEqual($0.0, stranger) })
+        if ["never closes", "another menu", "another window"].contains(scenario) {
+            #expect(body["state"] as? String == "C", "\(body)")
+            #expect(body["popup_menu_state"] as? String == "not_restored")
+            #expect(body["current_output"] == nil)
+        } else {
+            #expect(body["state"] as? String == "A", "\(body)")
+            #expect((body["current_output"] as? [String: Any])?["kind"] as? String == "stereo_output")
+            #expect(body["popup_menu_state"] as? String == "closed")
+        }
+    }
+
     @Test("Captured Mixer-child cleanup refuses changed identity, capability, gate and non-closure",
           arguments: ["parent_drift", "cg_drift", "duplicate_cg", "missing_cancel", "gate", "final_gate",
                       "action_failure", "ack_not_closed"])

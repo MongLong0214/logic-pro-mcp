@@ -1779,6 +1779,19 @@ extension AccessibilityChannel {
                   current.matches(nativePopup), nativePopupScope(current.root) else { return nil }
             return [nativePopup.root]
         }
+        /// LB-188: a cancelled menu leaves the accessibility tree about 15 ms before its window leaves the screen, and a
+        /// read of the dying menu can fail. Neither is an answer: only another menu, window or front app is.
+        @Sendable func closingShowsSomethingElse(_ root: AXUIElement) -> Bool {
+            if let current = runtime.logicProPID(), current != pid { return true }
+            if let front = runtime.focusedApplicationPID(), front != pid { return true }
+            let mine = mixerChildPopup?.window.number ?? topLevelPopup?.window.number ?? nativePopup?.window.number
+            if let mine, let windows = runtime.onScreenWindowList(),
+               let popups = Self.checkedLogicOutputPopupWindows(windows, logicPID: pid),
+               popups.contains(where: { $0.number != mine }) { return true }
+            let menus = [app.flatMap { Self.checkedTopLevelOutputPopupMenus(in: $0, runtime: runtime.ax) },
+                         checkedOutputPopupMenus(in: physical.mixer, runtime: runtime.ax)]
+            return menus.contains { $0?.contains { !CFEqual($0, root) } == true }
+        }
         if nativePopup == nil, let opened, opened.count == 1, let root = opened.first {
             observingPopupFocus {
                 // Permit guarded reads for this exact menu's search field, not arbitrary
@@ -2361,11 +2374,10 @@ extension AccessibilityChannel {
                 var closed = false
                 while true {
                     guard !interrupted(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
-                          runtime.logicProPID() == pid, runtime.focusedApplicationPID() == pid,
-                          let menus = checkedOutputPopupMenus(in: physical.mixer, runtime: runtime.ax),
-                          menus.isEmpty || (menus.count == 1 && CFEqual(menus[0], root)),
-                          let windows = runtime.onScreenWindowList() else { break }
-                    closed = menus.isEmpty && LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0
+                          !closingShowsSomethingElse(root) else { break }
+                    closed = runtime.logicProPID() == pid && runtime.focusedApplicationPID() == pid
+                        && checkedOutputPopupMenus(in: physical.mixer, runtime: runtime.ax)?.isEmpty == true
+                        && runtime.onScreenWindowList().map { LogicOnScreenWindows.popupMenuCount($0, logicPID: pid) == 0 } == true
                     if closed { break }
                     let deadline = closeDeadline ?? Date().addingTimeInterval(Double(timing.popupCloseTimeoutMs) / 1_000)
                     closeDeadline = deadline
@@ -2850,13 +2862,11 @@ extension AccessibilityChannel {
             // wait is followed by one more observation of the acquired root.
             var closeDeadline: Date?
             while true {
-                guard !interrupted(), runtime.logicProPID() == pid, runtime.focusedApplicationPID() == pid,
-                      let menus = currentPopupMenus(),
-                      menus.isEmpty || (menus.count == 1 && CFEqual(menus[0], root)),
-                      let windows = runtime.onScreenWindowList() else { break }
+                guard !interrupted(), !closingShowsSomethingElse(root) else { break }
                 if OperationTraceContext.current != nil,
                    (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil { break }
-                if menus.isEmpty && LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0 {
+                if runtime.logicProPID() == pid, runtime.focusedApplicationPID() == pid, currentPopupMenus()?.isEmpty == true,
+                   let windows = runtime.onScreenWindowList(), LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0 {
                     if (topLevelPopup != nil || mixerChildPopup != nil),
                        capturedPopupActionScopeCurrent() {
                         cleanupOnlyClosed = true
