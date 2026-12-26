@@ -56,10 +56,12 @@ class FastRunTests(unittest.TestCase):
             it.mixer_area()
 
     def test_bus_setup_only_chooses_a_new_menu_on_the_held_strip(self):
-        for fault in ("none","existing","moved","wrong_strip","replaced","wrong_owner","foreign"):
+        for fault in ("none","existing","moved","wrong_strip","replaced","wrong_owner","foreign",
+                      "no_frame","no_menu","input_error","send_error","error_wrong_owner"):
             with self.subTest(fault=fault):
                 it = R.Live.__new__(R.Live)
-                it.ax, it.L = Mock(), L
+                it.ax, it.L, it.note = Mock(), L, Mock()
+                send = fault == "send_error"
                 it.mixer_area, it.window = Mock(return_value="area"),Mock(return_value="fixture")
                 it.app, it.front = Mock(return_value="app"),Mock(return_value="com.apple.logic10")
                 it.copy = Path("/tmp/Recipes.logicx")
@@ -68,35 +70,56 @@ class FastRunTests(unittest.TestCase):
                 it.read_population = Mock(return_value=dict(names=["Audio"], strips=["Audio","B"],
                                              pairs=[int(fault=="wrong_strip")], elements=["old" if fault=="replaced" else "strip","other"]))
                 it.named_strips = Mock(return_value=[("Audio","strip"),("B","other")])
-                it.target_strip = Mock(return_value=("strip",dict(input=None),["Audio","B"]))
-                it.slot_kinds = Mock(return_value=["input"])
+                it.target_strip = Mock(return_value=("strip",dict(input=None,sends=[]),["Audio","B"]))
+                it.slot_kinds = Mock(return_value=["send" if send else "input"])
                 it.overlays = Mock(return_value=["menu"] if fault=="existing" else [])
                 it.settle = Mock(return_value=dict(kind="bus",number=5))
+                if send:
+                    it.settle.side_effect = [[[dict(kind="bus", number=5), False]], ["Audio", "B", "Aux"]]
+                    it.bind_bus_output = Mock()
                 tree = {"area":["strip","other"],"strip":["button"],"menu":["parent"],"parent":["leaf"]}
                 if fault=="existing": tree["area"].append("menu")
                 it.ax.children = lambda e: tree.get(e,[])
                 it.ax.walk = lambda e,d: [("leaf",1)]
                 def press(e, action):
                     if e=="button":
+                        if fault == "no_menu": return 0
                         tree["area"].append("menu")
+                        if fault in ("input_error","send_error","error_wrong_owner"): return -25204
                         if fault=="moved": tree["strip"].clear()
                     return 0
                 it.ax.perform.side_effect = press
-                it.ax.frame = lambda e: (500,500,80,80) if e=="menu" and fault=="wrong_owner" else (1,1,20,20)
+                it.ax.frame = lambda e: (500,500,80,80) if e=="menu" and fault.endswith("wrong_owner") else (1,1,20,20)
+                if fault=="no_frame": it.ax.frame = Mock(return_value=None)
                 def get(e,k):
                     if k=="AXMainWindow": return "foreign" if fault=="foreign" else "fixture"
                     if k=="AXRole": return {"button":"AXButton","menu":"AXMenu","leaf":"AXMenuItem"}.get(e,"AXLayoutItem")
                     if k=="AXParent": return {"menu":"area","button":"strip","strip":"area"}.get(e)
                     if k=="AXTitle": return "Bus" if e=="parent" else "Bus 5"
                 it.get = get
-                if fault=="none":
-                    it.prepare_bus_input()
+                success = fault in ("none","input_error","send_error")
+                if success:
+                    it.prepare_bus_input(send=send)
+                    if send:
+                        it.bind_bus_output.assert_called_once_with("Aux")
+                    if fault != "none":
+                        evidence = it.note.call_args.kwargs["bus_open"]
+                        self.assertEqual(evidence["press_status"], -25204)
+                        self.assertEqual(evidence["menu_frames"], [(1,1,20,20)])
+                elif fault=="no_menu":
+                    it.popup_windows = Mock(return_value=[])
+                    with patch.object(R,"wait_for",side_effect=lambda read,ready,limit: read()):
+                        with self.assertRaisesRegex(RuntimeError, r"press_status.*0.*menu_frames.*\[\]"):
+                            it.prepare_bus_input()
+                elif fault=="no_frame":
+                    with self.assertRaisesRegex(RuntimeError, "unreadable.*frame"):
+                        it.prepare_bus_input()
                 else:
                     with self.assertRaises(RuntimeError):
                         it.prepare_bus_input()
                 presses = [c.args[0] for c in it.ax.perform.call_args_list if c.args[1]=="AXPress"]
-                self.assertEqual(presses, ["button","leaf"] if fault=="none" else
-                                 ["button"] if fault in ("moved","wrong_owner") else [])
+                self.assertEqual(presses, ["button","leaf"] if success else
+                                 ["button"] if fault in ("moved","wrong_owner","no_menu","error_wrong_owner") else [])
 
     def test_only_explicit_current_retry_supersedes_a_failure(self):
         table = R.read_table()
@@ -1542,7 +1565,7 @@ class Recipes(unittest.TestCase):
             for source in (R.LIST, R.LIST.with_name(md.name), R.REPO / "README.md"):
                 (root / source.name).write_bytes(source.read_bytes())
             digest = R.sha256(__file__)
-            op = "audio.analyze_file"
+            op = "audio.analyze_spectrum"
             results = {op: "pass", "plugins.get_param_verified": "pass",
                        "edit.undo": "pass", "edit.paste": "parser only"}
             for loc in R.LOCALES:

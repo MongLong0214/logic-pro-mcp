@@ -1720,11 +1720,26 @@ RunLoop.main.run()
         if self.overlays() or menus() or not held():
             raise RuntimeError("unowned popup or changed Mixer before Bus setup")
         frame = self.ax.frame(button)
-        if not frame or self.ax.perform(button, "AXPress") != 0:
-            raise RuntimeError("cannot open the held Bus control")
+        evidence = dict(control=wanted, strip=self.names["track0"], button_frame=frame,
+                        description=self.get(button, "AXDescription"), enabled=self.get(button, "AXEnabled"))
+        if not frame:
+            evidence.update(position=self.get(button, "AXPosition"), size=self.get(button, "AXSize"))
+            self.note(bus_open=evidence)
+            raise RuntimeError(f"unreadable Bus control frame before press: {evidence}")
+        # Logic can open the popup even when AXPress reports an error. Press
+        # once and let the new menu and the held control prove what opened.
+        start = time.monotonic()
+        status = self.ax.perform(button, "AXPress")
+        evidence.update(press_status=status, press_seconds=round(time.monotonic() - start, 3))
         roots = wait_for(menus, bool, 5)
+        evidence.update(menu_frames=[self.ax.frame(root) for root in roots],
+                        menu_in_mixer=[self.get(root, "AXParent") == area for root in roots])
+        if not roots:
+            evidence.update(mixer_children_read=self.get(area, "AXChildren") is not None,
+                            popup_windows=self.popup_windows())
+        self.note(bus_open=evidence)
         if len(roots) != 1:
-            raise RuntimeError(f"expected one new Bus popup, found {len(roots)}")
+            raise RuntimeError(f"expected one new Bus popup: {evidence}")
         menu = roots[0]
 
         def attached():
@@ -1740,7 +1755,7 @@ RunLoop.main.run()
                     and top <= y + h and y <= top + height)
 
         if not attached():
-            raise RuntimeError(f"new menu not anchored to held Bus control: {frame}, {self.ax.frame(menu)}")
+            raise RuntimeError(f"new menu not anchored to held Bus control: {evidence}")
         try:
             parent, = [e for e in self.ax.children(menu) if self.L.matches(self.get(e, "AXTitle") or "", "outputPopupBusSubmenuTitle")]
             def leaves():
