@@ -49,6 +49,11 @@ class BrowserProbes(unittest.TestCase):
         for symbol in ("15readTrackStates4from", "17defaultGetRegions7runtime", "trackHeader"):
             self.assertFalse(timing.poller_root("_$s11LogicProMCP20AccessibilityChannelC" + symbol))
 
+    def test_unknown_stack_is_matched_to_its_own_request(self):
+        symbols = {0x100: "first", 0x200: "second", 0x300: "end"}
+        trace = ["AX other 12 101", "AX other 13 204 999"]
+        self.assertEqual(timing.other_stacks(trace, {"13"}, symbols), {"13": ["second"]})
+
     def test_child_and_parent_use_the_same_clock_origin(self):
         # The December trace had ~1.5e15 ns in the child but ~6e9 ns in
         # Python. This exercises seconds since boot even in a fresh process.
@@ -191,7 +196,7 @@ class BrowserProbes(unittest.TestCase):
                     self.assertEqual(results["load_only_B"], failure is None)
 
     def test_adjacent_dialog_or_missing_role_forbids_panel_cancel(self):
-        for extra in ("bounce", "unknown", "split", None):
+        for extra in ("bounce", "unknown", "split", "delayed", None):
             it = Mock()
             attrs = {"app": {"AXWindows": ["panel"] + ([extra] if extra else [])},
                      "panel": {"AXRole": "AXWindow", "AXIdentifier": "save-panel", "AXCancelButton": "cancel",
@@ -199,6 +204,9 @@ class BrowserProbes(unittest.TestCase):
                      "sheet": {"AXRole": "AXSheet", "AXIdentifier": "GoToWindow"},
                      "field": {"AXValue": "/owned/", "AXIdentifier": "PathTextField"},
                      "bounce": {"AXRole": "AXWindow", "AXModal": True, "AXChildren": []}, "unknown": {}}
+            if extra == "delayed":
+                attrs["app"]["AXWindows"] = ["panel"]
+                attrs["sheet"]["AXCancelButton"] = "close"
             if extra == "split":
                 attrs["app"]["AXWindows"] = ["panel"]
                 del attrs["panel"]["AXCancelButton"]
@@ -209,8 +217,15 @@ class BrowserProbes(unittest.TestCase):
             it.ax.walk.return_value = [("field", 1)]
             it.ax.f = {"AXUIElementCopyAttributeValue": lambda *a: (-25205, None)}
             it.ax.perform.return_value = 0
-            self.assertEqual(bounce.safe_cancel(it, "app", [], "panel", "sheet", "field", ["/owned/"]), extra in (None, "split"))
-            self.assertEqual(it.ax.perform.called, extra in (None, "split"))
+            def redraw(_):
+                if extra == "delayed" and sleep.call_count >= 2:
+                    attrs["panel"]["AXChildren"] = []
+            with patch.object(bounce.time, "sleep", side_effect=redraw) as sleep:
+                ok = bounce.safe_cancel(it, "app", [], "panel", "sheet", "field", ["/owned/"])
+            self.assertEqual(ok, extra in (None, "split", "delayed"))
+            self.assertEqual(it.ax.perform.called, extra in (None, "split", "delayed"))
+            if extra == "delayed":
+                self.assertEqual([c.args[0] for c in it.ax.perform.call_args_list], ["close", "cancel"])
 
 
 if __name__ == "__main__":

@@ -15,6 +15,8 @@ struct PatchBrowserTests {
         var shown = false, menuPresses = 0, selections = 0, replaces = true
         var patches = ["Soft Cinematic", "Sub Bass", "Easy"]
         var tracks = ["Drums", "Bass"], selected = 1
+        var onStripRead: ((Logic) -> Void)?
+        var rowReads = 0, confirmations = 0
         var onSearch: ((Logic) -> Void)?
         var loads = true, userNamed = false, menuWasOpened = false, strip = ["Studio Grand", "EQ"]
 
@@ -61,7 +63,10 @@ struct PatchBrowserTests {
         var filtered: Bool { AXHelpers.getChildren(panel, runtime: runtime.ax).contains { CFEqual($0, chip) } }
         var fieldText: String? { AXHelpers.getAttribute(field, kAXValueAttribute, runtime: runtime.ax) }
         var runtime: AXLogicProElements.Runtime {
-            b.makeLogicRuntime(appElement: app, setAttributeHandler: { [self] element, attribute, value in
+            b.makeLogicRuntime(appElement: app, attributeValueHandler: { [self] element, key in
+                if CFEqual(element, table), key == kAXRowsAttribute as String { rowReads += 1 }
+                return nil
+            }, setAttributeHandler: { [self] element, attribute, value in
                 if attribute == kAXSelectedAttribute as String, let i = patches.indices.first(where: { CFEqual(element, b.element(200 + $0 * 3)) }) {
                     selections += 1
                     if loads { strip[0] = patches[i]; if !userNamed { tracks[selected] = patches[i] }; drawTracks() }
@@ -70,7 +75,7 @@ struct PatchBrowserTests {
                 b.setAttribute(element, attribute, value); return true
             }, performActionHandler: { [self] element, action in
                 if CFEqual(element, menuItem) { menuPresses += 1; shown.toggle(); draw(filter: nil) }
-                if CFEqual(element, field), action == "AXConfirm" { let text = fieldText; b.setAttribute(field, kAXValueAttribute, ""); draw(filter: text); onSearch?(self) }
+                if CFEqual(element, field), action == "AXConfirm" { confirmations += 1; rowReads = 0; let text = fieldText; b.setAttribute(field, kAXValueAttribute, ""); draw(filter: text); onSearch?(self) }
                 if CFEqual(element, chip) { draw(filter: nil) }
                 return true
             })
@@ -78,7 +83,10 @@ struct PatchBrowserTests {
         func load(_ path: String = "Bass/Sub Bass", index: Int = 1, name: String = "Bass", disk: [String] = ["Bass/Sub Bass"], instrument: Bool? = true) async -> [String: Any] {
             let result = await AccessibilityChannel.setTrackInstrument(
                 params: ["index": String(index), "path": path, "name": name], library: { PatchBrowserTests.library(disk) },
-                runtime: runtime, instrument: { _ in instrument }, stripButtons: { [self] in $0 == tracks[selected] ? strip : nil }, seconds: 0.1)
+                runtime: runtime, instrument: { _ in instrument }, stripButtons: { [self] name in
+                    onStripRead?(self)
+                    return name == tracks[selected] ? strip : nil
+                }, seconds: 0.1)
             return sharedJSONObject(result.message) ?? [:]
         }
     }
@@ -244,6 +252,35 @@ struct PatchBrowserTests {
         let second = await inBrowser.load()
         #expect(second["error"] as? String == "ambiguous_target_name" && second["patches_with_this_name"] as? Int == 2)
         #expect(inBrowser.selections == 0 && !inBrowser.shown)
+    }
+
+    @Test(arguments: [1, 2])
+    func rebuiltListIsSearchedAgainOnlyOnceBeforeSelection(_ rebuilds: Int) async {
+        let logic = Logic()
+        logic.onStripRead = { model in
+            #expect(model.rowReads >= 2)
+            if model.patches.count == 3 || rebuilds == 2 {
+                model.patches.insert("New", at: 0)
+                model.draw(filter: "Sub Bass")
+            }
+        }
+        let result = await logic.load()
+        #expect(logic.confirmations == 1)
+        #expect(logic.selections == (rebuilds == 1 ? 1 : 0))
+        #expect(result["state"] as? String == (rebuilds == 1 ? "A" : "C"))
+        #expect(!logic.filtered && !logic.shown)
+    }
+
+    @Test func sameCountWithAReusedRowNeedsAFreshName() async {
+        let logic = Logic()
+        logic.onStripRead = { model in
+            model.onStripRead = nil
+            model.patches.swapAt(0, 1)
+            model.draw(filter: "Sub Bass")
+        }
+        let result = await logic.load()
+        #expect(result["state"] as? String == "A")
+        #expect(logic.selections == 1 && logic.strip.first == "Sub Bass")
     }
 
     /// Measured: 'Kick - Neo Soul' stood at row 471 of its own search.
