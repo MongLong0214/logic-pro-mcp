@@ -72,7 +72,8 @@ struct Issue304TempoMapResourceTests {
             #expect(fixture.rowReads == 2)
         } else {
             #expect(body["state"] as? String == "C")
-            #expect(body["write_attempted"] as? Bool == false)
+            let writeAttempted = try #require(body["write_attempted"] as? Bool)
+            #expect(!writeAttempted)
             #expect(fixture.rowReads == 0)
             if mode == "ambiguous" {
                 #expect(body["reason"] as? String == "tempo_list_ambiguous")
@@ -102,7 +103,8 @@ struct Issue304TempoMapResourceTests {
         #expect(hint.contains("window[0] tables=0"))
         if mode == "missing_label" { #expect(hint.contains("window[1] tables=1 countLabels=0")) }
         if mode == "ambiguous" { #expect(hint.contains("window[2] tables=1 countLabels=1")) }
-        #expect(body["write_attempted"] as? Bool == false)
+        let writeAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect(!writeAttempted)
         #expect(body["generation"] == nil)
         #expect(fixture.builder.actionCalls.isEmpty)
     }

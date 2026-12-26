@@ -1,0 +1,85 @@
+{
+  "schema": 3,
+  "id": "2026-12-26-en-US-tempo-list-headers",
+  "date": "2026-12-26",
+  "subject": "English Tempo List column order",
+  "question": "Which header texts distinguish the separate Tempo List from the Tracks window?",
+  "verdict": "works",
+  "surface": "editor.event_list",
+  "issues": [
+    304
+  ],
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "en-US",
+    "os": "macOS 26.3 (25D125)"
+  },
+  "reverify": {
+    "kind": "script",
+    "command": "python3 Scripts/livekit/probe_304.py --binary \"$BINARY\" --out \"$OUT\"",
+    "expected": "In the English Tempo window discovery log, the table columns are Position, Tempo and SMPTE Position in order.",
+    "cost": "Run on a disposable fixture with no open documents. The probe also writes and restores tempo events on the copy."
+  },
+  "depends": [
+    "Sources/LogicProMCP/SmartTempo/TempoMapAX.swift",
+    "Scripts/livekit/probe_304.py"
+  ],
+  "method": "At 23:57 on 2026-12-26 measure_tempo.py enumerated AXWindow tables before and after opening the Tempo List. For each AXHeader child it printed AXTitle or, if empty, AXDescription. This is the Tempo window from tempo-2357.log.",
+  "observations": [
+    {
+      "window": "T.logicx - Tempo",
+      "role": "AXTable",
+      "depth": 4,
+      "row_count": 1,
+      "header_texts": [
+        "Position",
+        "Tempo",
+        "SMPTE Position"
+      ],
+      "count_label": {
+        "role": "AXStaticText",
+        "description": "Number of Items",
+        "value": "1 Event"
+      }
+    }
+  ],
+  "conclusion": "The Tempo window exposed Position, Tempo and SMPTE Position in that order. The Tracks window retained eight Event List headers.",
+  "limits": [
+    "The probe did not record header child roles or distinguish titles from fallback descriptions. The reading establishes column text and order only."
+  ],
+  "supersedes": null,
+  "canon": [
+    {
+      "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Position#value",
+      "value": "Position",
+      "used_for": "Tempo List header",
+      "binding": {
+        "kind": "record",
+        "field": "observations"
+      }
+    },
+    {
+      "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Tempo#value",
+      "value": "Tempo",
+      "used_for": "Tempo List header",
+      "binding": {
+        "kind": "record",
+        "field": "observations"
+      }
+    },
+    {
+      "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/SMPTE%20Position#value",
+      "value": "SMPTE Position",
+      "used_for": "Tempo List header",
+      "binding": {
+        "kind": "record",
+        "field": "observations"
+      }
+    }
+  ],
+  "evidence": [
+    "evidence/2026-12-26-en-US-tempo-list-headers.log"
+  ]
+}

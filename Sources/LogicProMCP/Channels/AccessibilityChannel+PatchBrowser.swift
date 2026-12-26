@@ -61,7 +61,7 @@ struct PatchBrowser {
             else { continue }
             let header: AXUIElement? = AXHelpers.getAttribute(column, kAXHeaderAttribute, runtime: runtime)
             let title = AXHelpers.getTitle(column, runtime: runtime) ?? header.flatMap { AXHelpers.getTitle($0, runtime: runtime) }
-            guard title == "Name" || title == "이름" else { return nil }
+            guard let title, AXLocalePolicy.browserNameColumn.labels.contains(title) else { return nil }
             return direction == kAXAscendingSortDirectionValue as String
         }
         return nil
