@@ -75,7 +75,10 @@ extension OfflineProjectEditor.Session {
             // get_state can supply a default 120 when the slider was unreadable.
             liveTempo: { await TransportDispatcher.observedTempo(router: router) },
             sleep: { seconds in try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) },
-            logicVersion: { OfflineVersionGate.installedLogicVersion() }
+            logicVersion: { OfflineVersionGate.installedLogicVersion() },
+            flexBounce: { path, start, count in
+                await FlexPitchTone.rendered(path, start: start, count: count, router: router)
+            }
         )
     }
 }
