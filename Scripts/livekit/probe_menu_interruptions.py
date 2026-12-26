@@ -270,6 +270,8 @@ def judge(op, side, result):
     try:
         if late:
             ok = agrees(op, before, after, body, deadline=side == "deadline_after")
+            if op == "mixer.set_input_bus_verified":
+                ok = ok and result["ui_before"]["regions_selected"] == result["ui_after"]["regions_selected"]
             if op == "plugins.get_inventory":
                 ok = ok and not result["ui_before"]["mixer"] and result["ui_after"]["mixer"]
             if op == "tracks.list_library":
@@ -286,6 +288,13 @@ def judge(op, side, result):
     return "passed" if ok else "failed"
 
 
+def stale_reference_setup(result):
+    return (not result.get("fired") and not result.get("events")
+            and "no uniquely associated strip" in (result.get("error") or "")
+            and result.get("setup_track_reasons") == ["target_snapshot_stale"]
+            and not result.get("foreign_document") and "cleanup:" not in result["error"])
+
+
 def run_case(op, side, attempt):
     missed = []
     for _ in range(RETRIES + 1):
@@ -295,6 +304,9 @@ def run_case(op, side, attempt):
         except Exception as exc:
             result = dict(placed=False, error=failure(exc))
             status = "failed"
+        if stale_reference_setup(result) and len(missed) < RETRIES:
+            missed.append(dict(events=[], reason=result["error"], setup_track_reasons=result["setup_track_reasons"]))
+            continue
         if status != "not placed" or len(missed) == RETRIES:
             return dict(op=op, case=side, status=status, retries=missed, **result)
         missed.append(dict(events=result["events"], reason=result["reason"], popup_samples=result.get("popup_samples")))
@@ -430,7 +442,44 @@ class LiveMenu(Probe):
         finally:
             self.set_pane("library", False)
 
+    def show_bus_receivers(self):
+        from probe_slot_kinds import owned, require, select_mode
+        window = owned(self)
+        def shown():
+            controls = [e for e, _ in self.ax.walk(window, 9) if self.get(e, "AXRole") == "AXCheckBox"
+                        and self.L.matches((self.get(e, "AXDescription") or "").split("   ")[0],
+                                           "trackHiddenViewControl")]
+            require(len(controls) <= 1, "ambiguous hidden track control")
+            return self.get(controls[0], "AXValue") if controls else None
+
+        if shown() != 1:
+            bar = self.get(self.app(), "AXMenuBar")
+            track, = [e for e in self.ax.children(bar) if self.get(e, "AXTitle") == "Track"]
+            toggle, = [item for menu in self.ax.children(track) for item in self.ax.children(menu)
+                       if self.get(item, "AXTitle") == "Toggle Hide View"]
+            require(self.get(self.app(), "AXFocusedWindow") == window and self.get(toggle, "AXEnabled") == 1,
+                    "Toggle Hide View unavailable")
+            self.ax.perform(toggle, "AXPress")
+            time.sleep(.5)
+        select_mode(self, "mixerPresentationAll")
+        visible = shown()
+        self.note(hidden_tracks_shown=visible, headers=self.read_tracks(), strips=self.read_strip_names())
+        require(visible == 1, "hidden tracks are not exposed")
+
     def playhead(self):
+        samples = []
+        for _ in range(4):
+            try:
+                reading = self.playhead_sample()
+                samples.append(reading)
+                if len(samples) >= 2 and samples[-2] == reading:
+                    return reading
+            except (ValueError, RuntimeError) as exc:
+                samples.append(failure(exc))
+            time.sleep(.1)
+        raise RuntimeError(f"playhead did not settle: {samples}")
+
+    def playhead_sample(self):
         group, = [e for e, _ in self.ax.walk(self.window(), 12)
                   if self.get(e, "AXRole") == "AXGroup"
                   and self.L.matches(self.get(e, "AXDescription"), "playheadPositionGroupLabel")]
@@ -438,7 +487,7 @@ class LiveMenu(Probe):
                   for e, _ in self.ax.walk(group, 8) if self.get(e, "AXRole") == "AXSlider"]
         if not any(self.L.matches(label, "barSliderLabel") for label, _ in values) or any(
                 value is None for _, value in values):
-            raise RuntimeError("playhead unreadable")
+            raise RuntimeError(f"playhead unreadable: {values}")
         return values
 
     def chord_lane(self):
@@ -591,6 +640,8 @@ class LiveMenu(Probe):
             self.set_pane("library", False)
         if not prepared and "state" in row:
             self.steps([{"use": row["state"]}], TABLE["states"])
+        if not prepared and op == "mixer.set_output_verified":
+            self.show_bus_receivers()
         if op == "plugins.get_inventory":
             self.set_pane("mixer", False)
         if op == "navigate.delete_marker":
@@ -746,6 +797,9 @@ class MenuRun(LiveMenu):
         self.note(op=op, side=side, reuse=self.prepared == op)
         try:
             result = measure(self, op, side)
+            if result["error"] and "before" not in result:
+                report = self.last.get("project.inspect_session", {})
+                result["setup_track_reasons"] = (report.get("tracks") or {}).get("reasons")
         finally:
             os.environ.pop("LOGIC_MCP_MENU_PROBE_DEADLINE", None)
         try:
@@ -1006,8 +1060,11 @@ class FakeMenu(LiveMenu):
     def read_send0_mode(self):
         return {"mode": "post_pan"}
 
+    def show_bus_receivers(self):
+        assert self.op == "mixer.set_output_verified"
+
     def ui(self):
-        return dict(library=False, mixer=self.op == "plugins.get_inventory" and self.number > 0 and self.side in LATE)
+        return dict(library=False, regions_selected=[0], mixer=self.op == "plugins.get_inventory" and self.number > 0 and self.side in LATE)
 
     def read(self, what=None):
         return next(self.samples)
@@ -1080,6 +1137,15 @@ def case_order(selected):
 def check_edges():
     cases = case_order(set(OPS))
     assert len(cases) == len(set(cases)) == 74
+    stale = dict(events=[], fired=False, error="no uniquely associated strip", setup_track_reasons=["target_snapshot_stale"])
+    assert stale_reference_setup(stale)
+    assert not stale_reference_setup(dict(stale, events=[(1, "route")]))
+    assert not stale_reference_setup(dict(stale, setup_track_reasons=["other"]))
+    assert not stale_reference_setup(dict(stale, foreign_document=True))
+    input_op = "mixer.set_input_bus_verified"
+    changed = fake_attempt(input_op, "after")
+    changed["ui_after"]["regions_selected"] = []
+    assert judge(input_op, "after", changed) == "failed"
     actions = []
     class Recovery:
         pid = 7

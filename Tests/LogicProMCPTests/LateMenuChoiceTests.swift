@@ -227,6 +227,29 @@ final class LateMenuClock: @unchecked Sendable {
         if chosen { #expect(body["name"] as? String == "Deluxe Classic") }
     }
 
+    @Test func checkedInputKeepsItsReadbackPastEightSeconds() async throws {
+        let (timer, scheduled) = AsyncStream<MutableBox<DispatchWorkItem>>.makeStream()
+        let clock = LateMenuClock()
+        let deadline = LogicProServer.DeadlineClock(now: clock.clock.now, schedule: { _, item in
+            scheduled.yield(MutableBox(item))
+        })
+        let admission = clock.clock.now() + .seconds(10)
+        let reply = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_input_bus_verified",
+            deadlineOverride: 10, mutationGate: LogicMutationGate(), deadlineClock: deadline) {
+            OperationTraceContext.current?.reserveMenuCleanup?()
+            #expect(OperationTraceContext.admitMenuChoice())
+            clock.advance(to: admission + .seconds(12))
+            for await item in timer { item.value.perform(); break }
+            let nested = OperationTraceContext(deadline: OperationTraceContext.current?.deadline)
+            OperationTraceContext.$current.withValue(nested) {
+                #expect(!OperationTraceContext.admitMenuChoice())
+            }
+            return toolTextResult(HonestContract.encodeStateA(extras: ["after": 6]))
+        }
+        let body = try #require(sharedJSONObject(sharedToolText(reply)))
+        #expect(body["after"] as? Int == 6)
+    }
+
     @Test func deadlineAfterChoiceLeavesReadbackToWorker() async throws {
         let (timer, scheduled) = AsyncStream<MutableBox<DispatchWorkItem>>.makeStream()
         let clock = LateMenuClock()

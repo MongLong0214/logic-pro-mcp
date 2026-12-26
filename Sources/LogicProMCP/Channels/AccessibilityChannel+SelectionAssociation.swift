@@ -2302,7 +2302,20 @@ extension AccessibilityChannel {
             for index in headers.indices where index != originalIndex {
                 let name = tracks[index].name
                 guard !name.isEmpty, tracks.filter({ $0.name == name }).count == 1 else { continue }
-                let matches = rows.filter { $0.name == name }
+                var matches = rows.filter { $0.name == name }
+                // A return can share the name of an instrument with no input
+                // slot. Only propose that sole physical non-bus candidate.
+                // The reciprocal selection and inverse still decide the pair.
+                if matches.count > 1 {
+                    let withoutInput = matches.filter { $0.inputObservation?.state == .noSlot }
+                    let buses = matches.filter { row in
+                        guard let input = row.inputObservation, input.state == .observedSource,
+                              let label = input.source else { return false }
+                        return InputAssignment.classifiedMenuTitle(label)?.busOutputAssignment != nil
+                    }
+                    guard withoutInput.count == 1, buses.count == matches.count - 1 else { continue }
+                    matches = withoutInput
+                }
                 guard matches.count == 1, let strip = matches.first?.physicalBinding?.strip,
                       originalSelectedChild.map({ CFEqual($0, strip) }) != true else { continue }
                 result[index] = strip

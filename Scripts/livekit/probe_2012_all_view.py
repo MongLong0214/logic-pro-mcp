@@ -91,9 +91,31 @@ def layout(it, view):
     return names, [it.get(e, "AXValue") for e in boxes]
 
 
+def sample_complete(status, landed, readings):
+    # A single AX traversal took 995 ms in All. Always collect the second
+    # observation before applying the budget for additional settlement.
+    return status or landed or (len(readings) >= 2 and readings[-1]["ms"] >= 850)
+
+
 def selection_reader(it, view, names, tracks):
+    window = owned(it)
+    area, = it.project_mixers(window)
+    held = it.headers()
+    rail = it.get(held[0], "AXParent")
+    require(len(held) == len(tracks), "track rail changed")
+
+    def header_selection():
+        require([h for h in it.ax.children(rail) if it.get(h, "AXRole") == "AXLayoutItem"] == held,
+                "header identities moved")
+        flags = [it.get(h, "AXSelected") for h in held]
+        require(all(value in (0, 1) for value in flags), f"unreadable selection {flags}")
+        return [i for i, value in enumerate(flags) if value]
+
     def choose(index):
-        area, = it.project_mixers(owned(it))
+        require(owned(it) == window, "lost project window")
+        owner = it.get(area, "AXWindow")
+        require(owner == window or (owner is None and list(it.project_mixers(window)) == [area]),
+                "lost original Mixer")
 
         def rows():
             return [e for e in it.ax.children(area) if it.get(e, "AXRole") == "AXLayoutItem"]
@@ -109,13 +131,14 @@ def selection_reader(it, view, names, tracks):
             items = rows()
             selected = it.get(area, "AXSelectedChildren")
             indices = None if selected is None else [items.index(e) if e in items else -1 for e in selected]
-            headers = it.read_tracks_selected()
+            headers = header_selection()
             readings.append(dict(ms=round((time.monotonic()-start)*1000), strips=indices, headers=headers))
             landed = (status == 0 and indices == [index] and len(readings) > 1
                       and readings[-2]["strips"] == indices and readings[-2]["headers"] == headers)
-            if landed or status or time.monotonic()-start >= .85:
+            if sample_complete(status, landed, readings):
                 break
-        current = it.read_tracks()
+        current = [next((it.get(e, "AXDescription") for e in it.ax.children(h)
+                         if it.get(e, "AXRole") == "AXTextField"), None) for h in held]
         it.note(view=view, select=index, name=names[index], status=status, readings=readings,
                 headers=current, landed=landed)
         require(current == tracks and len(items) == len(names), f"population moved selecting {index}")
@@ -288,7 +311,22 @@ def measure(it, view, report):
                 emit(**summary)
                 report(view+f".inspect{run+1}", summary)
     if view == "All":
-        require(1 in pairs and choose(pairs[1]) == [1], "routing selection failed")
+        # Bus writes require every potential receiver exposed. Measure
+        # the folded census first, then establish a fresh routing baseline.
+        if "Probe track 3" not in tracks and "Probe track 4" not in tracks:
+            verify_folder(it, leave_open=True)
+        it.show_bus_receivers()
+        names, filters = layout(it, view)
+        check_layout(view, names, filters)
+        mixer, = it.project_mixers(owned(it))
+        headers = it.headers()
+        pane = it.pane("listEditors")
+        tracks = it.read_tracks()
+        require(tracks[:2] == [it.names["track0"], it.names["track1"]] and pane is not None,
+                f"routing rail changed: {tracks}")
+        choose = selection_reader(it, view, names, tracks)
+        first, second = (names.index(n) for n in tracks[:2] if names.count(n) == 1)
+        require(choose(first) == [0] and choose(second) == [1], "routing selection failed")
         def state():
             owned(it)
             return modes(it)[0], sample(bars(), True), it.get(pane, "AXValue")
@@ -307,7 +345,7 @@ def require_expansion(after, expected):
     require(after["status"] == 0 and after["headers"] == expected, f"folder expansion failed: {after}")
 
 
-def verify_folder(it, prior_routes=None):
+def verify_folder(it, prior_routes=None, *, leave_open=False):
     select_mode(it, "mixerPresentationTracks")
     tracks = it.read_tracks()
     members = ["Probe track 3", "Probe track 4"]
@@ -354,6 +392,8 @@ def verify_folder(it, prior_routes=None):
                 f"residual folder changed routing: {prior_routes} -> {now}")
         after, switches = snapshot("before_refold")
     require_switch(after, expected)
+    if leave_open:
+        return
     status = it.ax.perform(switches[0][1], "AXPress")
     end = time.monotonic() + 3
     while time.monotonic() < end and it.read_tracks() != tracks:
@@ -444,6 +484,10 @@ def live(args, report, errors):
 
 
 def check(report):
+    slow = dict(ms=995, strips=[5], headers=[5])
+    assert not sample_complete(0, False, [slow])
+    assert sample_complete(0, True, [slow, slow])
+    assert sample_complete(0, False, [slow, dict(slow, headers=[4])])
     folded = ["Probe track 1", "Probe track 2", "Sub 1", "Logic Pro Virtual Out 1"]
     expanded = folded[:3] + ["Probe track 3", "Probe track 4"] + folded[3:]
     before = dict(headers=folded, strips=folded + ["Aux"], arrows=[dict(index=2)],
