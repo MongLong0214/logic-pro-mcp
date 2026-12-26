@@ -399,6 +399,22 @@ struct Issue957ParameterContractCensusTests {
         return control
     }
 
+    /// The ratio sample is Compressor advice. Bind it to the sample insert before
+    /// changing one field. Reset cannot be combined with an issued recommendation.
+    private static func recommendationKindControl(_ params: [String: Value]) throws -> [String: Value] {
+        var control = params
+        let target = try #require(params["target_ref"]?.stringValue)
+        let changes = try #require(params["changes"])
+        let fingerprint = try #require(params["recommendation"]?.objectValue?["artifact_fingerprint"]?.stringValue)
+        let receipt = try #require(PluginsDispatcher.issueAdvice(
+            plugin: OSCParameterTable.compressor, fingerprint: fingerprint,
+            changes: ResourceHandlers.jsonObject(changes), target: target))
+        control["recommendation"] = .object(receipt.mapValues { .string($0) })
+        control["confirmed"] = .bool(true)
+        if control["reset"] != nil { control["reset"] = .bool(false) }
+        return control
+    }
+
     @Test func malformedAuxFieldsAreDiagnosedBeforeMissingApproval() async throws {
         let spec = try #require(OperationRegistry.spec(tool: "logic_mixer", command: "ensure_aux_bus_verified"))
         let contract = try #require(OperationRegistry.parameterContracts[spec.id])
@@ -438,6 +454,9 @@ struct Issue957ParameterContractCensusTests {
                     control = dependencyComplete
                     if spec.id == .systemSagaExecute, control["confirmed_plan_hash"] != nil {
                         control = try Self.confirmedSagaKindControl(control)
+                    }
+                    if spec.id == .pluginsApplyParametersVerified, control["recommendation"] != nil {
+                        control = try Self.recommendationKindControl(control)
                     }
                     // Change only the parameter being tested, preserving the valid
                     // cross-field control instead of testing two invalid requests.

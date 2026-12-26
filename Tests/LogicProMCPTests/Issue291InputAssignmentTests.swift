@@ -224,6 +224,7 @@ struct Issue291InputAssignmentTests {
             #expect(!reported)
         }
         #expect(body["after"] as? Int == 6)
+        #expect(restorationCalls == 1)
     }
 
     @Test("Actual checked input changes and explicitly requested inverse", arguments: [1, 256])
