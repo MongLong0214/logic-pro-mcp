@@ -123,14 +123,6 @@ struct PatchBrowser {
             guard press(more) else { return nil }
             var root: AXUIElement?
             var items: [AXUIElement] = []
-<<<<<<< HEAD
-            _ = await AccessibilityChannel.waitForEffect(0.45) {
-                for menu in children(more) + children(app) + children(panel) where AXHelpers.getRole(menu, runtime: runtime) == "AXMenu" {
-                    if let sort = children(menu).first(where: { title($0) == "Sort By" }) {
-                        root = menu
-                        items = children(sort).flatMap { children($0) }
-                        if items.contains(where: { AXLocalePolicy.browserSortByNameItem.labels.contains(title($0)) }) { return true }
-=======
             var ambiguous = false
             _ = await AccessibilityChannel.waitForEffect(1.0) {
                 root = nil
@@ -142,7 +134,6 @@ struct PatchBrowser {
                     guard root == nil, groups.count == 1 else {
                         ambiguous = true
                         return true
->>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
                     }
                     guard AXHelpers.getRole(group, runtime: runtime) == "AXMenuItem" else { continue }
                     root = menu
@@ -154,6 +145,12 @@ struct PatchBrowser {
             }
             guard !ambiguous else { throw SortError.ambiguousTarget }
             guard let root else { return nil }
+            let names = items.filter { title($0) == AXLocalePolicy.patchBrowserName.canonical }
+            guard names.count == 1 else {
+                _ = AXHelpers.performAction(root, "AXCancel", runtime: runtime)
+                if names.isEmpty { return nil }
+                throw SortError.ambiguousTarget
+            }
             let checked = items.filter { marked($0) }.map { title($0) }
             let directions = [AXLocalePolicy.patchBrowserAscending.canonical, AXLocalePolicy.patchBrowserDescending.canonical]
             let keys = checked.filter { !directions.contains($0) }
@@ -161,20 +158,9 @@ struct PatchBrowser {
             Log.info("Browser Sort By marked=\(checked) items=\(items.count)", subsystem: "ax")
             if keys.count == 1, order.count <= 1 {
                 let current = Sort(key: keys[0], direction: order.first)
-<<<<<<< HEAD
-                let nameItems = items.map(title).filter { AXLocalePolicy.browserSortByNameItem.labels.contains($0) }
-                guard nameItems.count == 1 else {
-                    _ = AXHelpers.performAction(root, "AXCancel", runtime: runtime)
-                    return nil
-                }
-                let target = desired ?? Sort(key: nameItems[0], direction: nil)
-                let next = current.key != target.key ? target.key : target.direction
-                if next == nil || current == target || (desired == nil && current.key == nameItems[0]) {
-=======
                 let target = desired ?? Sort(key: AXLocalePolicy.patchBrowserName.canonical, direction: nil)
                 let next = current.key != target.key ? target.key : target.direction
                 if next == nil || current == target || (desired == nil && current.key == AXLocalePolicy.patchBrowserName.canonical) {
->>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
                     guard AXHelpers.performAction(root, "AXCancel", runtime: runtime) else { return nil }
                     return current
                 }
@@ -218,11 +204,7 @@ struct PatchBrowser {
             else { continue }
             let header: AXUIElement? = AXHelpers.getAttribute(column, kAXHeaderAttribute, runtime: runtime)
             let title = AXHelpers.getTitle(column, runtime: runtime) ?? header.flatMap { AXHelpers.getTitle($0, runtime: runtime) }
-<<<<<<< HEAD
             guard let title, AXLocalePolicy.browserNameColumn.labels.contains(title) else { return nil }
-=======
-            guard AXLocalePolicy.patchBrowserName.matches(title) else { return nil }
->>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
             return direction == kAXAscendingSortDirectionValue as String
         }
         return nil
@@ -427,13 +409,8 @@ extension AccessibilityChannel {
                 mark("restore_start")
                 var failed: [String] = []
                 if let saved {
-<<<<<<< HEAD
-                    if !AXLocalePolicy.browserSortByNameItem.labels.contains(saved.key), await browser.sort(more, app: app, to: saved) != saved { failed.append("sort_or_direction") }
-                } else { failed.append("sort_unverified") }
-=======
                     if saved.key != AXLocalePolicy.patchBrowserName.canonical, (try? await browser.sort(more, app: app, window: window, to: saved)) != saved { failed.append("sort_or_direction") }
                 } else if !forFallback { failed.append("sort_unverified") }
->>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
                 if switched && PatchBrowser.number(category, runtime: ax) != 1 {
                     _ = browser.press(category)
                 }
@@ -503,11 +480,7 @@ extension AccessibilityChannel {
                 guard permitted(), count >= 4, count == previous,
                       let first = name(1), let last = name(count - 2) else { return false }
                 ascending = first.localizedStandardCompare(last) == .orderedAscending
-<<<<<<< HEAD
-                if AXLocalePolicy.browserSortByNameItem.labels.contains(saved.key), let direction = saved.direction, ascending != (direction == "Ascending") { return false }
-=======
                 if saved.key == AXLocalePolicy.patchBrowserName.canonical, let direction = saved.direction, ascending != (direction == AXLocalePolicy.patchBrowserAscending.canonical) { return false }
->>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
                 guard let mid = name(count / 2) else { return false }
                 return ascending ? first.localizedStandardCompare(mid) != .orderedDescending && mid.localizedStandardCompare(last) != .orderedDescending :
                     first.localizedStandardCompare(mid) != .orderedAscending && mid.localizedStandardCompare(last) != .orderedAscending
@@ -573,11 +546,7 @@ extension AccessibilityChannel {
                 let settings = AXHelpers.getChildren(strip, runtime: ax).filter { button in
                     guard AXHelpers.getRole(button, runtime: ax) == "AXButton",
                           let help: String = AXHelpers.getAttribute(button, "AXHelp", runtime: ax) else { return false }
-<<<<<<< HEAD
-                    return AXLocalePolicy.matchesBrowserSettingHelp(help)
-=======
-                    return AXLocalePolicy.patchBrowserSetting.hasPrefixAny(help)
->>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
+                    return AXLocalePolicy.patchBrowserSetting.labels.contains { help.hasPrefix($0 + ".") }
                 }
                 guard settings.count == 1 else { return nil }
                 return AXHelpers.getDescription(settings[0], runtime: ax)

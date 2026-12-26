@@ -17,15 +17,96 @@ import signal
 import subprocess
 import sys
 import time
+import traceback
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from Scripts import ui_flows as ui
-from Scripts.livekit.recipe_runner import FIXTURE, Live, fill, read_table, unmet
+from Scripts.livekit.recipe_runner import FIXTURE, Live, RowTiming, fill, read_table, unmet
 
 
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
+
+
+def diagnostic(it, error):
+    frames = traceback.extract_tb(error.__traceback__)
+    place = f"{Path(frames[-1].filename).name}:{frames[-1].lineno}" if frames else "unknown"
+    detail = f"{place} {type(error).__name__} {error}"
+    if it is None:
+        return detail
+    try:
+        window = it.window_evidence()
+        if not it.record.closed:
+            it.note(exception="".join(traceback.format_exception(type(error), error, error.__traceback__)),
+                    window=window)
+        return f"{detail} AX={window}"
+    except (AttributeError, RuntimeError, ValueError, OSError) as secondary:
+        return f"{detail} AX unreadable {secondary}"
+
+
+def describe(it, element):
+    return dict(frame=it.ax.frame(element), **{key: it.get(element, "AX" + key)
+                for key in ("Role", "Identifier", "Title", "Description", "Enabled", "Value", "ValueDescription")})
+
+
+@contextmanager
+def recipe_context(it, operation):
+    # Live.row uses the per-row state normally supplied by recipe_runner.run_rows.
+    it.prepared, it.share_next = None, False
+    it.timing = RowTiming(time.monotonic(), operation)
+    try:
+        yield
+    finally:
+        it.timing.switch(None)
+        it.timing = None
+
+
+def insert_params(plugin):
+    params = dict(track=0, plugin_name=plugin, slot=1, confirmed=True)
+    if plugin in ("ChromaVerb", "Gain"):
+        # The first audio strip is mono. Preserve its channel count.
+        params["configuration"] = "mono"
+    return params
+
+
+def mute_value(value):
+    if value in (0, 1):
+        return int(value)
+    if isinstance(value, str):
+        state = {"off": 0, "on": 1, "끔": 0, "켬": 1}.get(value.casefold())
+        if state is not None:
+            return state
+    raise RuntimeError(f"unknown mixer mute value {value!r}")
+
+
+def new_track(before, after, selected, prior_headers, headers):
+    index, = selected
+    require(len(after) == len(before) + 1 and 0 <= index < len(after) and after[index]
+            and after[:index] + after[index + 1:] == before, "new instrument track not uniquely selected")
+    if after.count(after[index]) > 1:
+        # Logic may create a second Deluxe Classic. Never infer its identity from the name.
+        require(len(headers) == len(after) and headers[index] not in prior_headers
+                and headers[:index] + headers[index + 1:] == prior_headers, "new header identity unproved")
+    return index
+
+
+@contextmanager
+def header_space(it):
+    # The saved Mixer's upper edge leaves only 110 pt for four headers.
+    shown = it.read_mixer_visible()
+    try:
+        if shown:
+            owned(it)
+            it.ax.perform(it.pane("mixer"), "AXPress")
+            require(it.settle("mixer_visible", lambda value: not value) is False, "Mixer still visible")
+        it.note(header_frames=[it.ax.frame(h) for h in it.headers()], window=it.window_evidence())
+        yield
+    finally:
+        if shown and not it.read_mixer_visible():
+            owned(it)
+            it.ax.perform(it.pane("mixer"), "AXPress")
+            require(it.settle("mixer_visible", bool), "Mixer did not return")
 
 
 def owned(it):
@@ -283,7 +364,12 @@ def toggle_trial(it, driver, stamp, name, path, resolve, observe, target):
     from unittest.mock import patch
     before = observe()
     require(before != target, "no state transition")
-    original = it.get(resolve(), "AXValue")
+    def read_value():
+        raw = it.get(resolve(), "AXValue")
+        return mute_value(raw) if name == "mixer_mute" else raw
+
+    it.note(control=name, path=path, target=describe(it, resolve()))
+    original = read_value()
     require(original in (0, 1), "unknown toggle value")
     caps = capabilities(it, resolve())
     require(caps["actions"] is not None and caps["settable"] is not None, "unknown toggle capabilities")
@@ -324,14 +410,14 @@ def toggle_trial(it, driver, stamp, name, path, resolve, observe, target):
 
     dispatch(1 - original)
     seen = observe()
-    require(seen == target and it.get(resolve(), "AXValue") == 1 - original, f"read {seen}, wanted {target}")
+    require(seen == target and read_value() == 1 - original, f"read {seen}, wanted {target}")
     if name == "track_focus":
         initial, = before["selected"]
         driver.drive_toggle(name, driver.own, lambda: element_for_focus(it, stamp, initial, refs), 1)
         time.sleep(.5)
     else:
         dispatch(original)
-    require(observe() == before and it.get(resolve(), "AXValue") == original, "restoration failed")
+    require(observe() == before and read_value() == original, "restoration failed")
     if any(recovered):
         it.note(**stamp, control=name, path=path, swallowed=True, recovered=True,
                 before=before, expected=target, observed=seen, restored=observe())
@@ -559,7 +645,8 @@ def run_trials(it, stamp, todo, report, deadline, forced=None):
         require(not original, "unexpected overlay before recipe")
         try:
             offset = (it.out / "server.stderr").stat().st_size
-            wrong, lost, before, after = it.row(recipe, states)
+            with recipe_context(it, recipe["op"]):
+                wrong, lost, before, after = it.row(recipe, states)
             expected = fill(recipe["expect"], it.names)
             verified = recipe_verified(recipe, expected, before, after) and not wrong and not lost
             # The chosen channel is unknowable from an independent UI reading
@@ -577,11 +664,19 @@ def run_trials(it, stamp, todo, report, deadline, forced=None):
             it.atlas_snapshot["outcomes"][control][path] = bool(verified)
             if not verified:
                 report(control + "/" + path, False, f"{recipe['read']} {before!s:.100} -> {after!s:.100} {wrong} {lost}")
-            if lost:
-                break
+        except (RuntimeError, ValueError, AttributeError, KeyError, TypeError, StopIteration, AssertionError) as exc:
+            path = forced or rows[control]["preferred"][0]["path"]
+            report(control + "/" + path, False, diagnostic(it, exc))
+            lost = ["exception"]
         finally:
             it.cleanup(original)
             it.pinned_document = str(it.copy)
+        if lost:
+            reopen_fixture(it)
+            if forced:
+                isolated(it, forced)
+            it.learn()
+            it.names["region_count"] = len(it.regions())
 
 
 def guard_trials(it, driver, stamp, report):
@@ -597,14 +692,15 @@ def guard_trials(it, driver, stamp, report):
                "missing clipped target or event posted")
     finally:
         it.vertical_zoom(zoom)
-    radio = focus_radio(it, locale, 0)
-    target = objc.pyobjc_id(radio)
-    driver.reveal(target, driver.own)
-    require(driver.hit(driver.ax.app, driver.point(target, driver.own), target) == (0, True), "wrong app hit")
-    foreign = it.ax.f["AXUIElementCreateApplication"](os.getpid())
-    status, pid = it.ax.f["AXUIElementGetPid"](foreign, None)
-    require(status == 0 and pid == os.getpid() and pid != driver.pid, "no distinct AX owner")
-    report("wrong-hit-refusal", refusal(driver, target, objc.pyobjc_id(foreign)), "foreign target received event")
+    with header_space(it):
+        radio = focus_radio(it, locale, 0)
+        target = objc.pyobjc_id(radio)
+        driver.reveal(target, driver.own)
+        require(driver.hit(driver.ax.app, driver.point(target, driver.own), target) == (0, True), "wrong app hit")
+        foreign = it.ax.f["AXUIElementCreateApplication"](os.getpid())
+        status, pid = it.ax.f["AXUIElementGetPid"](foreign, None)
+        require(status == 0 and pid == os.getpid() and pid != driver.pid, "no distinct AX owner")
+        report("wrong-hit-refusal", refusal(driver, target, objc.pyobjc_id(foreign)), "foreign target received event")
 
 
 def first_strip(it):
@@ -613,6 +709,11 @@ def first_strip(it):
     strip, = [e for e in it.ax.children(it.mixer_area()) if it.get(e, "AXRole") == "AXLayoutItem"
               and it.strip(e)["name"] == tracks[0]]
     return strip
+
+
+def header_trial(it, driver, stamp, key, path):
+    with header_space(it):
+        test_toggle(it, driver, stamp, key, path)
 
 
 def test_toggle(it, driver, stamp, key, path):
@@ -649,42 +750,65 @@ def test_toggle(it, driver, stamp, key, path):
 
     def value():
         seen = it.get(resolve(), "AXValue")
+        if key == "mixer_mute":
+            return mute_value(seen)
         require(seen in (0, 1), "unreadable " + key)
         return int(seen)
 
     with it.mixer_for_read(key != "cycle"):
+        it.note(control=key, path=path, initial=describe(it, resolve()), window=it.window_evidence())
         toggle_trial(it, driver, stamp, key, path, resolve, value, 1 - value())
+
+
+def view_kind(labels, value, title, tables, rows, described):
+    names = {kind for kind in ("Editor", "Controls") for text in (value, title)
+             if isinstance(text, str) and labels.matches(text, "pluginWindow" + kind + "ViewMenuItem")}
+    require(len(names) <= 1, f"conflicting view labels {names}")
+    if tables == 1 and rows and "Editor" not in names:
+        return "Controls"
+    if not tables and not rows and described and "Controls" not in names:
+        return "Editor"
+    raise RuntimeError(f"unknown editor view value={value!r} title={title!r} tables={tables} rows={rows} sliders={described}")
 
 
 @contextmanager
 def controls_view(it, window):
-    def switcher():
-        button, = [e for e, _ in it.ax.walk(window, 10) if it.get(e, "AXRole") == "AXMenuButton"
-                   and it.L.matches(it.get(e, "AXDescription") or "", "pluginWindowViewSwitcher")]
-        return button
+    def inspect():
+        nodes = [(e, it.get(e, "AXRole")) for e, _ in it.ax.walk(window, 12)]
+        buttons = [e for e, role in nodes if role == "AXMenuButton"]
+        tables = [e for e, role in nodes if role == "AXTable"]
+        rows = sum(len(it.get(table, "AXRows") or []) for table in tables)
+        sliders = [it.get(e, "AXDescription") for e, role in nodes if role == "AXSlider"]
+        it.note(editor=describe(it, window), switchers=[describe(it, b) for b in buttons],
+                tables=len(tables), rows=rows, sliders=sliders[:40])
+        button, = [e for e in buttons if it.L.matches(it.get(e, "AXDescription") or "", "pluginWindowViewSwitcher")]
+        kind = view_kind(it.L, it.get(button, "AXValue"), it.get(button, "AXTitle"),
+                         len(tables), rows, sum(bool(name) for name in sliders))
+        return button, kind
 
-    def change(match):
+    def change(button, kind):
         owned(it)
-        button = switcher()
         it.ax.perform(button, "AXPress")
         time.sleep(.5)
-        item, = [e for e, _ in it.ax.walk(window, 14) if it.get(e, "AXRole") == "AXMenuItem"
-                 and match(it.get(e, "AXTitle")) and it.get(e, "AXEnabled") == 1]
+        items = [e for e, _ in it.ax.walk(button, 5) if it.get(e, "AXRole") == "AXMenuItem"]
+        it.note(editor_menu=[describe(it, e) for e in items])
+        item, = [e for e in items if it.L.matches(it.get(e, "AXTitle") or "", "pluginWindow" + kind + "ViewMenuItem")
+                 and it.get(e, "AXEnabled") == 1]
         it.ax.perform(item, "AXPress")
         time.sleep(.8)
-        require(match(it.get(switcher(), "AXValue")), "editor view unchanged")
+        require(inspect()[1] == kind, "editor view unchanged")
 
-    before = it.get(switcher(), "AXValue")
-    require(before, "unknown editor view")
-    controls = lambda title: it.L.matches(title or "", "pluginWindowControlsViewMenuItem")
-    if controls(before):
+    button, before = inspect()
+    if before == "Controls":
         yield
     else:
-        change(controls)
+        change(button, "Controls")
         try:
             yield
         finally:
-            change(lambda value: value == before)
+            button, current = inspect()
+            require(current == "Controls", "editor changed before restoration")
+            change(button, before)
 
 
 @contextmanager
@@ -705,16 +829,18 @@ def editor(it, plugin):
         if not slots() and plugin not in ("Channel EQ", "Sampler"):
             require(original == [("Channel EQ", False)] or original == [["Channel EQ", False]], "unexpected insert state")
             owned(it)
-            it.call("mixer.insert_plugin", dict(track=0, plugin_name=plugin, slot=1, confirmed=True))
+            it.call("mixer.insert_plugin", insert_params(plugin))
             time.sleep(.6)
             require(sorted(n for n, _ in it.strip(first_strip(it))["inserts"]) == sorted(["Channel EQ", plugin]),
                     "insert failed")
             inserted = True
         button, = slots()
+        it.note(plugin=plugin, open_button=describe(it, button))
         baseline = list(it.get(it.app(), "AXWindows"))
         owned(it)
         it.ax.perform(button, "AXPress")
         time.sleep(1.3)
+        it.note(plugin=plugin, windows=[describe(it, w) for w in it.get(it.app(), "AXWindows")])
         opened, = [w for w in it.get(it.app(), "AXWindows") if w not in baseline
                    and not it.get(w, "AXModal") and not it.get(w, "AXDocument")]
         require(any(it.get(e, "AXValue") == plugin for e, _ in it.ax.walk(opened, 5)
@@ -790,6 +916,7 @@ def slider_trial(it, stamp, key, spec):
 
         element = resolve()
         caps = capabilities(it, element)
+        it.note(control=key, target=describe(it, element), capabilities=caps)
         require(caps["settable"] and caps["actions"] is not None, "no writable AXValue")
         raw, lo, hi, display = [it.get(element, "AX" + k) for k in ("Value", "MinValue", "MaxValue", "ValueDescription")]
         require(display and lo <= raw <= hi and lo < hi, "no slider range or display")
@@ -822,13 +949,16 @@ def reopen_fixture(it):
 def sampler_fixture(it, stamp, trial):
     from Scripts.score_rebuild.exchange import patch
     before = it.read_tracks()
+    prior_headers = it.headers()
     require(before and all(before) and patch not in before, "ambiguous instrument baseline")
     owned(it)
     it.call("tracks.create_instrument")
     names = it.settle("tracks", lambda value: len(value) == len(before) + 1)
-    index, = it.read_tracks_selected()
-    require(names[:index] + names[index + 1:] == before and names[index] and names.count(names[index]) == 1,
-            "new instrument track not uniquely selected")
+    selected = it.read_tracks_selected()
+    headers = it.headers()
+    it.note(control="sampler-fixture", before=before, after=names, selected=selected,
+            new_headers=[i for i, h in enumerate(headers) if h not in prior_headers])
+    index = new_track(before, names, selected, prior_headers, headers)
     owned(it)
     it.call("tracks.set_instrument", dict(index=index, expected_name=names[index], category="Bass", preset=patch))
     expected = names[:index] + [patch] + names[index + 1:]
@@ -878,8 +1008,9 @@ def measure(it, previous, report, deadline):
     (it.out / "remeasure.json").write_text(json.dumps(todo, indent=2))
     report("windows-menus-inspector", all(controls[k] for k in (
         "track_focus", "bounce_project", "mixer_fader", "controlBar/inspectorButton")), f"{len(nodes)} nodes")
-    report("capabilities", all(c["actions"] is not None and c["settable"] is not None
-                               for c in nodes if c["matches"]), "unreadable matched control")
+    unknown = Counter((c["role"], tuple(c["status"])) for c in nodes
+                      if c["matches"] and (c["actions"] is None or c["settable"] is None))
+    report("capabilities", not unknown, str(unknown))
     require(logic == ui.LOGIC, f"captured {logic}, no registered writes on this build")
     driver = native_driver(it, locale)
 
@@ -892,7 +1023,7 @@ def measure(it, previous, report, deadline):
             owned(it)
             outcomes[key][path] = True
         except (ValueError, RuntimeError, StopIteration, AssertionError) as exc:
-            report(key + "/" + path, False, repr(exc))
+            report(key + "/" + path, False, diagnostic(it, exc))
             owned(it)
             require(not it.overlays(), "unrestored overlay")
 
@@ -901,9 +1032,12 @@ def measure(it, previous, report, deadline):
             try:
                 guard_trials(it, driver, stamp, report)
             except (RuntimeError, StopIteration, ValueError) as exc:
-                report("guard-check", False, repr(exc))
+                report("guard-check", False, diagnostic(it, exc))
                 owned(it)
-        for key in ("cycle", "track_focus", "track_mute", "eq_bypass", "mixer_mute"):
+        for key in ("track_focus", "track_mute"):
+            for path in todo.get(key, []):
+                trial(key, path, lambda: header_trial(it, driver, stamp, key, path))
+        for key in ("cycle", "eq_bypass", "mixer_mute"):
             for path in todo.get(key, []):
                 trial(key, path, lambda: test_toggle(it, driver, stamp, key, path))
         for view in ("mixer", "inspector"):
@@ -918,7 +1052,7 @@ def measure(it, previous, report, deadline):
             try:
                 sampler_fixture(it, stamp, trial)
             except (RuntimeError, ValueError, StopIteration) as exc:
-                report("sampler-fixture", False, repr(exc))
+                report("sampler-fixture", False, diagnostic(it, exc))
             reopen_fixture(it)
         routed_trials(it, stamp, todo, report, deadline, trial)
         if trials(rows, todo) and time.monotonic() < deadline:
@@ -998,7 +1132,7 @@ def main():
         it.start()
         measure(it, previous, report, deadline)
     except Exception as exc:
-        report("measurement", False, repr(exc))
+        report("measurement", False, diagnostic(it, exc))
     finally:
         signal.alarm(105)
         try:
@@ -1016,7 +1150,7 @@ def main():
                 shutil.rmtree(it.copy)
             report("cleanup", True)
         except Exception as exc:
-            report("cleanup", False, repr(exc))
+            report("cleanup", False, diagnostic(it, exc))
         finally:
             signal.alarm(0)
             if it:
@@ -1024,7 +1158,7 @@ def main():
     try:
         finish(it, results, report)
     except Exception as exc:
-        report("qualification", False, repr(exc))
+        report("qualification", False, diagnostic(it, exc))
     print(f"RESULT {sum(results.values())}/{len(results)}")
     return int(not all(results.values()))
 

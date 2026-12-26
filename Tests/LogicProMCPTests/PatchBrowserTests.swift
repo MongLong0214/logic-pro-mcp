@@ -349,9 +349,6 @@ struct PatchBrowserTests {
         #expect(logic.confirmations == 1 && !logic.filtered)
     }
 
-<<<<<<< HEAD
-    @Test(arguments: ["ordinary", "retained", "recover", "stranded", "duplicate", "descending"])
-=======
     @Test func unavailableSortFallsBackToExactSearchOnTheSameTrack() async throws {
         let logic = Logic()
         logic.shown = true
@@ -378,8 +375,7 @@ struct PatchBrowserTests {
         #expect(logic.fieldText == "pending" && !logic.filtered && logic.shown)
     }
 
-    @Test(arguments: ["ordinary", "retained", "recover", "stranded", "duplicate", "descending", "windowMenu", "duplicateMenu", "changedTrack"])
->>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
+    @Test(arguments: ["ordinary", "retained", "recover", "stranded", "duplicate", "descending", "ascendingKO", "windowMenu", "duplicateMenu", "changedTrack"])
     func sortedBrowserUsesRangesAndAccountsForEveryLoad(_ mode: String) async throws {
         let logic = Logic()
         logic.shown = true
@@ -413,14 +409,15 @@ struct PatchBrowserTests {
             b.setAttribute(e(id), kAXEnabledAttribute, true)
         }
         b.setChildren(e(32), [e(33)])
-        b.setAttribute(e(33), kAXTitleAttribute, mode == "windowMenu" ? "정렬 기준" : "Sort By")
+        let korean = mode == "windowMenu" || mode == "ascendingKO"
+        b.setAttribute(e(33), kAXTitleAttribute, korean ? "정렬 기준" : "Sort By")
         b.setChildren(e(33), [e(34)])
         b.setChildren(e(34), [e(35), e(36)])
-        b.setAttribute(e(35), kAXTitleAttribute, mode == "windowMenu" ? "관련도" : "Relevance")
-        b.setAttribute(e(36), kAXTitleAttribute, mode == "windowMenu" ? "이름" : "Name")
-        if mode == "descending" {
+        b.setAttribute(e(35), kAXTitleAttribute, korean ? "관련도" : "Relevance")
+        b.setAttribute(e(36), kAXTitleAttribute, korean ? "이름" : "Name")
+        if mode == "descending" || mode == "ascendingKO" {
             b.setChildren(e(34), [e(35), e(36), e(39)])
-            b.setAttribute(e(39), kAXTitleAttribute, "Descending")
+            b.setAttribute(e(39), kAXTitleAttribute, mode == "ascendingKO" ? "오름차순" : "Descending")
             b.setAttribute(e(39), "AXMenuItemMarkChar", "✓")
             b.setAttribute(e(36), "AXMenuItemMarkChar", "✓")
         } else {
@@ -440,10 +437,6 @@ struct PatchBrowserTests {
         #expect(logic.rowReads == 0)
         #expect(answer["lookup_method"] as? String == "sorted_name")
         #expect(logic.fieldText == "pending")
-<<<<<<< HEAD
-        let browserRestored = try #require(answer["browser_restored"] as? Bool)
-        #expect(browserRestored)
-=======
         if mode == "duplicateMenu" {
             #expect(answer["state"] as? String == "C")
             #expect(logic.sortWrites.isEmpty && logic.selections == 0)
@@ -451,8 +444,7 @@ struct PatchBrowserTests {
         }
         let restored = try #require(answer["browser_restored"] as? Bool)
         #expect(restored)
->>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
-        #expect(logic.sortWrites == (mode == "descending" ? [] : ["Name", "Relevance"]))
+        #expect(logic.sortWrites == (["descending", "ascendingKO"].contains(mode) ? [] : ["Name", "Relevance"]))
         switch mode {
         case "duplicate", "changedTrack":
             #expect(answer["state"] as? String == "C")
@@ -460,17 +452,8 @@ struct PatchBrowserTests {
         case "recover", "stranded":
             #expect(logic.selections == 3)
             #expect(answer["state"] as? String == "B")
-<<<<<<< HEAD
-            let originalPatchRestored = try #require(answer["original_patch_restored"] as? Bool)
-            if mode == "recover" {
-                #expect(originalPatchRestored)
-            } else {
-                #expect(!originalPatchRestored)
-            }
-=======
             let recovered = try #require(answer["original_patch_restored"] as? Bool)
             if mode == "recover" { #expect(recovered) } else { #expect(!recovered) }
->>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
             #expect(logic.strip[0] == (mode == "recover" ? "Studio Grand" : "Warm Pad"))
             if mode == "stranded" { #expect(answer["remaining_patch"] as? String == "Warm Pad") }
         default:
