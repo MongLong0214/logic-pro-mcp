@@ -122,6 +122,9 @@ struct QualificationFaultInjectionTests {
         let data = try Data(contentsOf: Self.releaseExecutableURL, options: .mappedIfSafe)
         let needle = Data("LOGIC_PRO_MCP_FAULT_INJECT".utf8)
         #expect(data.range(of: needle) == nil)
+        for marker in ["LOGIC_MCP_PROBE_862_LCD", "LCD862 ", "TX862 "] {
+            #expect(data.range(of: Data(marker.utf8)) == nil, "Release contains MCU probe marker \(marker)")
+        }
     }
 
     /// TEST (B) — release behavior. Launching the release binary with the fault
