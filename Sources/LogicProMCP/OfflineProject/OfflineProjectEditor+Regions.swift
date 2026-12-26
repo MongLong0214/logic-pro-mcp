@@ -84,7 +84,9 @@ extension LogicProjectData {
         for e in events(of: song) {
             guard e.head == cursor, isEntry(e) else { throw failure }
             let object = Self.u16(bytes, e.head + Regions.objectAt)
-            guard object != id, objects.filter({ $0 == object }).count == 1 else { throw failure }
+            let row = Self.u16(bytes, e.head + SongEntries.rowAt)
+            guard objects.indices.contains(row - 1), objects[row - 1] == object,
+                  object != id, objects.filter({ $0 == object }).count == 1 else { throw failure }
             if e.type == Regions.midiEntry {
                 let slot = Self.u32(bytes, e.head + Regions.slotAt)
                 guard slots[slot]?.count == 1 else { throw failure }

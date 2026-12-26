@@ -298,6 +298,15 @@ struct Issue1906OfflineTrackCreateTests {
         #expect(throws: LogicProjectData.Failure.self) { _ = try d.planSequence(like: 40, objectID: 100) }
     }
 
+    @Test("A refused mixer sync identifies the conflicting object and slot")
+    func conflictingMixerSlotDiagnostic() throws {
+        var d = try LogicProjectData(bytes: Self.addProjectBytes())
+        let table = d.records[try d.indexTable()]
+        d.bytes[table.payload + 80 + 32] = 20
+        let why = Self.reason { try d.syncIndexPlaces() }
+        #expect(why == "object 44 shares sequence slot 20 with object 40")
+    }
+
     @Test("A table entry cannot share a sequence with another object")
     func ambiguousSequence() throws {
         var d = try LogicProjectData(bytes: Self.addProjectBytes())
@@ -329,6 +338,11 @@ struct Issue1906OfflineTrackCreateTests {
         d.bytes.replaceSubrange(region.payload..<region.end, with: [0xf1] + [UInt8](repeating: 0, count: 15))
         var control = d
         try control.deleteTrack("Inst 1") // the placement belongs to Audio 2
+        var conflict = d
+        conflict.bytes[song.payload + 20] = 3 // Audio 2's object, Inst 1's row
+        let unchanged = conflict.bytes
+        #expect(throws: Failure.self) { try conflict.deleteTrack("Inst 1") }
+        #expect(conflict.bytes == unchanged)
         d.bytes[song.payload + 16] = 44
         d.bytes[song.payload + 20] = 3
         for event: UInt8 in [0xf1, 0x60] {

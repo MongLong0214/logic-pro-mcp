@@ -124,7 +124,8 @@ def diagnostic(exc):
     if not getattr(exc, "_probe_reported", False):
         traceback.print_exception(type(exc), exc, exc.__traceback__)
         exc._probe_reported = True
-    frame = traceback.extract_tb(exc.__traceback__)[-1]
+    frames = traceback.extract_tb(exc.__traceback__)
+    frame = frames[-2] if len(frames) > 1 and frames[-1].name == "require" else frames[-1]
     return f"{frame.filename}:{frame.lineno} {exc!r}"
 
 
@@ -249,6 +250,16 @@ def run(points, measure, description=__doc__):
     return 128 + interrupted if interrupted else int(passed != len(points))
 
 
+def selection_capability(it, mixer):
+    import objc
+    from Foundation import NSBundle
+    api = {}
+    objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), api,
+                             [("AXUIElementIsAttributeSettable", b"i@@o^Z")])
+    status, writable = api["AXUIElementIsAttributeSettable"](mixer, "AXSelectedChildren", None)
+    return dict(status=status, writable=bool(writable) if status == 0 else None)
+
+
 def colours(it, row, api, strip=False):
     from Quartz import CGColorGetComponents, CGColorGetColorSpace, CGColorSpaceCopyName
     fields = [c for c in it.ax.children(row) if it.get(c, "AXRole") == "AXTextField"
@@ -272,8 +283,10 @@ def colours(it, row, api, strip=False):
     return dict(status=status, values=values, parameters=parameters, attributes=attributes(it, field, api))
 
 
-def attributes(it, element, api):
+def attributes(it, element, api, child=False):
     status, names = api["AXUIElementCopyAttributeNames"](element, None)
+    if child and (status != 0 or not names):
+        return {"attribute_names": dict(status=status, value=None)}
     require(status == 0 and names, f"attribute names unreadable {status}")
     values = {}
     for name in names:
@@ -354,8 +367,11 @@ def controls(it, shape, base, api, results):
                 strip = named_strip(mixer, name)
                 require(len(set(names)) == len(names) and visible == [n for n in names if n in visible]
                         and all(n in visible for n in pair), "ambiguous or missing visible controls")
-                require(it.read_tracks() == visible and it.ax.set(mixer, "AXSelectedChildren", [strip]) == 0,
-                        "changed rail or failed selection")
+                capability = selection_capability(it, mixer)
+                require(it.read_tracks() == visible, "changed rail")
+                status = it.ax.set(mixer, "AXSelectedChildren", [strip])
+                print("MIXER_SELECT", name, capability, "write", status, flush=True)
+                require(status == 0, f"failed selection {status}")
                 time.sleep(.5)
                 stopped(it)
                 require(it.read_tracks_selected() == [visible.index(name)], "selection mismatch")
@@ -367,6 +383,12 @@ def controls(it, shape, base, api, results):
                 require(selected == strips[pair.index(name)], "strip selection mismatch")
                 for surface, element in (("header", rows[visible.index("Target")]), ("strip", strips[0])):
                     values = attributes(it, element, api)
+                    # AXChildren itself only contains opaque element references.
+                    # Compare the actual child attributes as diagnostic evidence.
+                    stopped(it)
+                    for i, child in enumerate(it.ax.children(element)):
+                        for attr, entry in attributes(it, child, api, child=True).items():
+                            values[f"child[{i}].{attr}"] = entry
                     it.note(shape=shape, copy=label, selected=name, surface=surface, attributes=values)
                     if label == "baseline":
                         census[name, surface] = values
