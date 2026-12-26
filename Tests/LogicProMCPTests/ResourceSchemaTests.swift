@@ -78,7 +78,13 @@ private actor LiveTransportStateChannel: Channel {
     private let json: String
     private var operations: [String] = []
 
-    init(isPlaying: Bool = false, tempo: Double = 90.5, isCycleEnabled: Bool) {
+    private let delayedStop: Bool
+    private let duringRead: @Sendable () async -> Void
+
+    init(isPlaying: Bool = false, tempo: Double = 90.5, isCycleEnabled: Bool,
+         delayedStop: Bool = false, duringRead: @escaping @Sendable () async -> Void = {}) {
+        self.delayedStop = delayedStop
+        self.duringRead = duringRead
         self.json = """
             {"isPlaying":\(isPlaying),"isRecording":false,"tempo":\(tempo),"position":"1.1.1.1","timePosition":"00:00:00.000","sampleRate":44100,"isCycleEnabled":\(isCycleEnabled),"isMetronomeEnabled":true,"lastUpdated":"2026-06-19T02:17:42.000Z"}
             """
@@ -89,7 +95,14 @@ private actor LiveTransportStateChannel: Channel {
 
     func execute(operation: String, params _: [String: String]) async -> ChannelResult {
         operations.append(operation)
+        if operation == "transport.stop" { return .success("{}") }
         if operation == "transport.get_state" {
+            if operations.contains("transport.stop") {
+                await duringRead()
+                if delayedStop && operations.count == 3 { return .success(json) }
+                return .success(json.replacingOccurrences(of: "\"isPlaying\":true", with: "\"isPlaying\":false"))
+            }
+            await duringRead()
             return .success(json)
         }
         return .error("unexpected operation: \(operation)")
@@ -180,6 +193,44 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     #expect(json[0]["automationMode"] as? String == "trim")
 }
 
+@Test func testStopCannotAdoptAnotherProjectOnRetry() async {
+    let cache = StateCache()
+    let router = ChannelRouter()
+    await router.register(LiveTransportStateChannel(isPlaying: true, isCycleEnabled: true, delayedStop: true))
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: cache,
+        sleep: { _ in await cache.advanceProjectEpoch() })
+    #expect(toolText(result).contains("stale_snapshot"))
+}
+
+@Test func testTransportStopRejectsSupersededRead() async throws {
+    let cache = StateCache()
+    let router = ChannelRouter()
+    await router.register(LiveTransportStateChannel(isPlaying: true, isCycleEnabled: true, duringRead: {
+        await cache.advanceProjectEpoch()
+    }))
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: cache)
+    #expect(toolText(result).contains("stale_snapshot"))
+    let current = await cache.getTransport()
+    #expect(current.tempo != 90.5)
+}
+
+@Test func testTransportStateResourceRejectsSupersededRead() async throws {
+    for changeEpoch in [true, false] {
+        let cache = StateCache()
+        let router = ChannelRouter()
+        await router.register(LiveTransportStateChannel(isCycleEnabled: true, duringRead: {
+            if changeEpoch { await cache.advanceProjectEpoch() }
+            else { await cache.updateTransport(TransportState()) }
+        }))
+        let result = try await ResourceHandlers.read(uri: "logic://transport/state", cache: cache, router: router)
+        #expect(resourceText(result).contains("stale_snapshot"))
+        let routed = await TransportDispatcher.liveTransportState(router: router, cache: cache)
+        #expect(routed == nil)
+        let current = await cache.getTransport()
+        #expect(current.tempo != 90.5)
+    }
+}
+
 @Test func testTransportStateResourceIncludesCachedFields() async {
     let cache = StateCache()
     var transport = TransportState()
@@ -227,6 +278,7 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
 
     #expect(await channel.executedOperations() == ["transport.get_state", "transport.get_tempo"])
     #expect(envelope["observed_tempo"] == nil, "the declined tempo read must not promote the model's tempo")
+    #expect(envelope["acquisition"] as? String == "request")
     #expect(envelope["source"] as? String == "ax_live")
     #expect(!((state["isPlaying"] as? Bool)!))
     #expect(state["tempo"] as? Double == 90.5)

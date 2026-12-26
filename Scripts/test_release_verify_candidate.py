@@ -255,7 +255,7 @@ class CandidateVerifierTests(unittest.TestCase):
         (root / "LogicProMCP").chmod(0o755)
         for name in ["LogicProMCP-macOS-universal.tar.gz", "LogicProMCP-macOS-arm64.tar.gz"]:
             self.write_archive(root / name)
-        self.write_bundle(root / "LogicProMCP.mcpb")
+        self.write_bundle(root / "LogicProMCP.mcpb", version=VERSION)
         (root / "RELEASE-METADATA.json").write_text(json.dumps({
             "version": VERSION, "source_sha": SOURCE, "signing": "adhoc",
             "architectures": ["arm64", "x86_64"],
@@ -461,6 +461,20 @@ class CandidateVerifierTests(unittest.TestCase):
         meta.write_text(meta.read_text().replace("adhoc", "unsigned"))
         self.refresh(root)
         self.assert_both_reject(root, "signing mode mismatch")
+
+    def test_modern_public_download_cannot_downgrade_to_single_axis_qualification(self):
+        with mock.patch(__name__ + ".VERSION", "v3.24.0"):
+            root = self.make_package()
+            self.assert_rejected(self.public_args(root), "native qualification")
+            root = self.make_package()
+            path = root / "QUALIFICATION-SUMMARY.json"
+            path.write_text(json.dumps(dict(
+                schema=2, source_commit=SOURCE, binary_sha256=sha256(root / "LogicProMCP"),
+                logic_version="13", not_qualified_platform="Logic Pro 13", gate={"tracks.mute": "exercised"},
+                exercised=["tracks.mute"], recipes=None, not_qualified=[],
+                tests_passed={"release": ["a"], "debug": ["b"], "host-tests": ["c"]})))
+            self.assert_rejected(self.public_args(root, f"Qualification-summary-sha256: {sha256(path)}\n"),
+                                 "native qualification")
 
     def test_pinned_native_summary_is_required_and_cannot_be_replaced(self):
         root = self.make_package()

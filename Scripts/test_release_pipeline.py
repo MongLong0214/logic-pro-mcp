@@ -661,7 +661,10 @@ esac
         (tmp / "work/Scripts/release-verify-candidate.py").write_text(self.STUB_VERIFIER)
         (tmp / "work/Scripts/release-qualify.sh").write_text(f'#!/bin/sh\ntouch "{tmp}/qualified"\nexit {qualifier_exit}\n')
         (tmp / "work/Scripts/qualification_summary.py").write_text(
-            "import hashlib, sys\nassert '--results' in sys.argv\n"
+            "import hashlib, sys\n"
+            "if sys.argv[1] == 'claims':\n    print('tracks.mute,tracks.solo')\n    sys.exit()\n"
+            "if sys.argv[1] == 'pack':\n    assert '--sha256' in sys.argv\n    print('packed')\n    sys.exit()\n"
+            "assert '--results' in sys.argv\n"
             "if sys.argv[1] == 'build':\n    open(sys.argv[sys.argv.index('--out') + 1], 'w').write('{}')\n"
             "else:\n    print(hashlib.sha256(b'{}').hexdigest())\n")
         (tmp / "work/Package.resolved").write_text("{}")

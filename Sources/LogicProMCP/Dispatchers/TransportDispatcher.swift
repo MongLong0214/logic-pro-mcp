@@ -365,12 +365,18 @@ struct TransportDispatcher: OperationTraceDispatching {
         // so a pending wind stops through the MCU Stop alone instead of answering "already
         // stopped". Play or Record freshly observed ON takes the ordinary Stop route even with a
         // wind pending (a stale flag must not block a normal playback stop).
+        let initial = await cache.currentVersion(for: .transport)
         let winding = await windState.isActive()
         let beforeState = await readTransportState(router: router)
+        guard await cache.currentVersion(for: .transport) == initial else {
+            return toolTextResult(HonestContract.encodeStateC(
+                error: .staleSnapshot, hint: "Transport changed before Stop.",
+                extras: ["write_attempted": false]), isError: true)
+        }
         guard beforeState != nil || winding else { return stateUnreadBeforeWrite("transport.stop") }
         let playbackObserved = beforeState.map { $0.isPlaying || $0.isRecording } ?? false
         if winding && !playbackObserved {
-            return await verifiedWindStopResult(router: router, cache: cache, sleep: sleep,
+            return await verifiedWindStopResult(epoch: initial.projectEpoch, router: router, cache: cache, sleep: sleep,
                                                 traceID: traceID, windState: windState, now: now)
         }
         if !winding, let beforeState, !playbackObserved {
@@ -405,6 +411,12 @@ struct TransportDispatcher: OperationTraceDispatching {
         var refreshError: String?
         for attempt in 1...12 {
             attempts = attempt
+            let version = await cache.currentVersion(for: .transport)
+            guard version.projectEpoch == initial.projectEpoch else {
+                return toolTextResult(HonestContract.encodeStateC(
+                    error: .staleSnapshot, hint: "Project changed during Stop.",
+                    extras: ["write_attempted": true, "safe_to_retry": false]), isError: true)
+            }
             let liveRefresh = await ResourceHandlers.readLiveTransportState(router: router)
             guard let liveState = liveRefresh.state else {
                 refreshError = liveRefresh.errorCode
@@ -412,8 +424,14 @@ struct TransportDispatcher: OperationTraceDispatching {
                 continue
             }
 
+            guard await cache.updateTransport(liveState, ifCurrent: version) else {
+                return toolTextResult(HonestContract.encodeStateC(
+                    error: .staleSnapshot,
+                    hint: "Transport changed during stop verification. Check playback before another write.",
+                    extras: ["write_attempted": true, "safe_to_retry": false]
+                ), isError: true)
+            }
             afterState = liveState
-            await cache.updateTransport(liveState)
             var observedExtras = stopObservedExtras(
                 for: liveState,
                 pollAttempts: attempts,
@@ -478,6 +496,7 @@ struct TransportDispatcher: OperationTraceDispatching {
     /// prove stillness give State A and clear the wind; anything else is State B with the wind kept
     /// pending and nothing more pressed. The receipt lists exactly the presses that went out.
     private static func verifiedWindStopResult(
+        epoch: UInt64,
         router: ChannelRouter,
         cache: StateCache,
         sleep: @escaping (UInt64) async -> Void,
@@ -512,7 +531,7 @@ struct TransportDispatcher: OperationTraceDispatching {
             ), isError: true)
         }
         await sleep(windStopSettleNanoseconds)
-        let motion = await sampleWindMotion(router: router, cache: cache, sleep: sleep, now: now, extras: &extras)
+        let motion = await sampleWindMotion(epoch: epoch, router: router, cache: cache, sleep: sleep, now: now, extras: &extras)
         guard motion == .still else {
             extras["stillness"] = motion == .moving ? "moving" : "unproven"
             return toolTextResult(HonestContract.encodeStateB(
@@ -552,12 +571,14 @@ struct TransportDispatcher: OperationTraceDispatching {
     /// the wind stays pending. Moving needs the same components on both reads with different
     /// values, or Play on.
     private static func sampleWindMotion(
+        epoch: UInt64,
         router: ChannelRouter,
         cache: StateCache,
         sleep: @escaping (UInt64) async -> Void,
         now: () -> ContinuousClock.Instant,
         extras: inout [String: Any]
     ) async -> WindMotion {
+        guard await cache.currentVersion(for: .transport).projectEpoch == epoch else { return .unproven }
         let first = await ResourceHandlers.readLiveTransportState(router: router).state
         // The tempo is the one read on its own (`observedTempo`), never the state's `tempo`, which
         // keeps a 120 default when its read fails: at 20 BPM a beat lasts 3 s, and a gap sized
@@ -571,8 +592,10 @@ struct TransportDispatcher: OperationTraceDispatching {
         // What counts is the time that actually passed: a cancelled sleep returns at once.
         let elapsed = now() - slept
         let beatResolves = beatNanoseconds.map { elapsed > .nanoseconds(Int64($0)) } ?? false
+        let version = await cache.currentVersion(for: .transport)
+        guard version.projectEpoch == epoch else { return .unproven }
         let second = await ResourceHandlers.readLiveTransportState(router: router).state
-        if let second { await cache.updateTransport(second) }
+        if let second, !(await cache.updateTransport(second, ifCurrent: version)) { return .unproven }
         extras["observed_before"] = first.map(transportStateSummary)
         extras["observed_after"] = second.map(transportStateSummary)
         extras["position_held"] = second?.positionReadback?.value
@@ -1419,12 +1442,13 @@ struct TransportDispatcher: OperationTraceDispatching {
         router: ChannelRouter,
         cache: StateCache
     ) async -> TransportState? {
+        let version = await cache.currentVersion(for: .transport)
         let readback = await router.route(operation: "transport.get_state")
         guard readback.isSuccess,
               let transport = decodeJSONValue(TransportState.self, from: readback.message) else {
             return nil
         }
-        await cache.updateTransport(transport)
+        guard await cache.updateTransport(transport, ifCurrent: version) else { return nil }
         return transport
     }
 
