@@ -1766,6 +1766,11 @@ extension AccessibilityChannel {
         // An input that did not read could be this bus's receiver, so unreadable evidence never stands for absence.
         if receivers.isEmpty, creatingAux, !inputs.values.contains(.unreadable) { return .receivers([]) }
         guard !receivers.isEmpty else {
+            // It read as the receiver when the call began. Unread now is not the same as no receiver.
+            if let retained = diagnostics["receivers_from_prior_read"] {
+                return .refused(.routingDependencyUnknown, "The strip that read Bus \(number) as its input does not read now",
+                    ["bus": number, "receivers_from_prior_read": retained, "strips_with_input_not_read": unread])
+            }
             return .refused(.busHasNoReceiver, "No other strip in the Mixer reads Bus \(number) as its "
                 + "input. Logic creates an aux when a strip is sent to an unused bus; ensure_aux_bus_verified makes a "
                 + "return that way, or pass allow_create_aux:true on set_send_output_verified",

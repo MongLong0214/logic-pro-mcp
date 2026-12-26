@@ -1042,7 +1042,7 @@ func outputAssignmentRechecksTheBusAtThePress(_ change: R2ReceiverChange) async 
 @Test func outputRequiresCurrentReceiverWhenInputGoesBlank() async throws {
     let fixture = R2Fixture(.init(auxInputWhilePopupOpen: ""))
     let body = try await runChannel(fixture, destination: .bus(1), byStripReference: true)
-    #expect(body["error"] as? String == "bus_has_no_receiver")
+    #expect(body["error"] as? String == "routing_dependency_unknown")
     #expect(body["strips_with_input_not_read"] as? [Int] == [1])
     #expect(fixture.presses == [fixture.id(fixture.outputButton)])
     #expect(fixture.cancelCount == 1)
