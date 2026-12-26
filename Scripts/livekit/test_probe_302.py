@@ -8,6 +8,99 @@ import probe_302 as probe
 
 
 class Probe302Tests(unittest.TestCase):
+    def test_import_observes_panel_while_waiting_without_resubmitting(self):
+        it = Mock()
+        it.submit.return_value = 17
+        it.receive.side_effect = [probe.queue.Empty(), {"result": {"isError": True}}]
+        it.front.return_value = "logic"
+        it.app.return_value = "app"
+        it.ax.children.return_value = ["sheet"]
+        values = {"app": {"AXWindows": ["main"]}, "sheet": {"AXRole": "AXSheet",
+                  "AXIdentifier": "open-panel", "AXTitle": "Import"}}
+        it.get.side_effect = lambda node, key: values.get(node, {}).get(key)
+        probe.observed_call(it, "tracks.record_sequence", {"bar": 1})
+        it.submit.assert_called_once()
+        self.assertEqual([a.args[0] for a in it.receive.call_args_list], [17, 17])
+        sheet = it.note.call_args.kwargs["window"]["windows"][0]["sheets"][0]
+        self.assertEqual((sheet["AXIdentifier"], sheet["AXTitle"]), ("open-panel", "Import"))
+        it.record_reply.assert_called_once()
+
+    def test_unanswered_read_identifies_request_and_exit(self):
+        it = Mock()
+        it.submit.return_value = 5
+        it.receive.side_effect = probe.queue.Empty()
+        it.server.poll.return_value = 1
+        with patch.object(probe.time, "monotonic", side_effect=[0, 1, 121, 121]):
+            with self.assertRaisesRegex(RuntimeError, "read_selected_region_events request 5.*server_exit=1"):
+                probe.observed_call(it, "midi.read_selected_region_events")
+        self.assertGreater(it.receive.call_args.kwargs["limit"], 90)
+        it.submit.assert_called_once()
+
+    def test_control_track_uses_region_parent_not_selected_track(self):
+        it = Mock()
+        it.read_tracks.return_value = ["A", "B", "Deluxe Classic", "Studio Grand"]
+        it.headers.return_value = ["A", "B", "Target", "Owner"]
+        it.regions.return_value = ["Lane302Test"]
+        it.get.side_effect = lambda node, attr: "Owner" if attr == "AXParent" else node
+        it.call.return_value = ({}, False)
+        it.settle.return_value = ["A", "B", "Deluxe Classic", "Lane302Owner"]
+        probe.distinguish_owner(it)
+        it.call.assert_called_once_with("tracks.rename", {"index": 3, "name": "Lane302Owner"})
+        it.save_rail.assert_called_once_with(force=True)
+
+    def test_mixer_is_ready_before_rename_and_restored_on_refusal(self):
+        from contextlib import contextmanager
+        it = Mock()
+        events = []
+
+        @contextmanager
+        def mixer():
+            events.append("open")
+            try:
+                yield
+            finally:
+                events.append("close")
+
+        def refuse(_):
+            events.append("rename")
+            raise RuntimeError("mixer_view_unread")
+
+        it.mixer_for_read = mixer
+        with patch.object(probe, "prepare_mixer", side_effect=lambda _: events.append("tracks")), \
+                patch.object(probe, "distinguish_owner", side_effect=refuse):
+            with self.assertRaisesRegex(RuntimeError, "mixer_view_unread"):
+                probe.record_take(it)
+        self.assertEqual(events, ["open", "tracks", "rename", "close"])
+        it.call.assert_not_called()
+
+    def test_refused_setup_keeps_diagnostic_and_reaches_control_without_retry(self):
+        it = Mock()
+        it.read_region_names.return_value = ["Lane302Test"]
+        results = dict.fromkeys(("second-owner", "authored-match", "manual-velocity-mismatch",
+                                 "wrong-owner", "wrong-sequence", "ordinary-read"))
+        with patch.object(probe, "window_reading"), \
+                patch.object(probe, "measure_take", side_effect=RuntimeError("mixer_view_unread")) as take, \
+                patch.object(probe, "open_events") as events, \
+                patch.object(probe, "select", return_value="Region starts at 3 bars and ends at 4 bars"), \
+                patch.object(probe, "live_events", side_effect=RuntimeError("control reached")) as read:
+            with self.assertRaisesRegex(RuntimeError, "control reached"):
+                probe.measure(it, Counter(), results)
+        take.assert_called_once()
+        events.assert_called_once_with(it, "Lane302Test")
+        read.assert_called_once_with(it, 1000)
+        self.assertIsNone(results["ordinary-read"])
+        for key in ("second-owner", "authored-match", "manual-velocity-mismatch", "wrong-owner", "wrong-sequence"):
+            self.assertFalse(results[key][0])
+            self.assertIn("mixer_view_unread", results[key][1])
+
+    def test_empty_selection_uses_project_zoom_minimum(self):
+        it = Mock()
+        it.get.side_effect = [.05, .05]
+        it.ax.set.return_value = 0
+        with patch.object(probe.time, "sleep"):
+            probe.fit_empty_selection(it)
+        it.ax.set.assert_called_once_with(it.arrange_control.return_value, "AXValue", .05)
+
     def test_existing_document_is_never_removed(self):
         with tempfile.TemporaryDirectory() as folder:
             existing = Path(folder) / "Observation.logicx"
@@ -35,6 +128,7 @@ class Probe302Tests(unittest.TestCase):
     def test_wrong_table_has_window_evidence_and_failure_location(self):
         it = Mock()
         it.window.return_value = "win"
+        it.headers.return_value = []
         it.regions.return_value = ["region"]
         it.ax.children.side_effect = lambda node: {"win": ["pane"], "pane": ["table"]}.get(node, [])
         it.L.matches.side_effect = lambda text, key: text == "Event"

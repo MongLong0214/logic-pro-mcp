@@ -185,6 +185,10 @@ extension AccessibilityChannel {
         // A redraw retires the native token. Only the independent content
         // proof used by liveStrip can then qualify a read, never another write.
         let sourceNames: [String?] = physical == nil ? [] : strips.map { AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }
+        // Only a physical reference can retain this additional readback witness.
+        // Selection cannot supply a missing track-to-strip binding for a write.
+        let selection = sourceNames.contains(nil)
+            ? selectedOutputSource(mixer: mixer, strips: strips, track: nil, runtime: runtime) : nil
         // The current output, read by R1's reader. Unreadable is not absent, and a label this
         // cannot classify cannot be compared with anything, so both refuse.
         guard let beforeLabel = AXLogicProElements.outputSlotDestination(in: strip, runtime: runtime.ax) else {
@@ -255,7 +259,8 @@ extension AccessibilityChannel {
 
         var originalReceivers: [AXUIElement] = []
         if case .bus(let number) = destination {
-            switch busCheck(into: number, from: index, strips: strips, runtime: runtime.ax) {
+            switch busCheck(into: number, from: index, strips: strips, runtime: runtime.ax, previous: originalReceivers,
+                        report: { mergeDependencies($0, into: &extras) }) {
             case .receivers(let receivers):
                 originalReceivers = receivers.map { strips[$0] }
                 extras["bus_receivers"] = receivers
@@ -264,12 +269,8 @@ extension AccessibilityChannel {
             }
         }
 
-        guard originalReceivers.isEmpty || allReceiverTypesVisible(mixer, runtime: runtime) else {
-            return refusal(.routingDependencyUnknown, "Bus routing needs visible hidden tracks, expanded stacks and the All Mixer with every type enabled.")
-        }
-        guard let formats = RouteFormats(strip, receivers: originalReceivers, runtime: runtime.ax) else {
-            return refusal(.routingDependencyUnknown, "The source and Bus receivers lack compatible channel formats.")
-        }
+        let formats = RouteFormats(strip, receivers: originalReceivers, runtime: runtime.ax)
+        formats.report(&extras)
 
         // A menu observed before this operation's opener is not owned by this
         // operation, and the cleanup below would close it too.
@@ -476,7 +477,8 @@ extension AccessibilityChannel {
                let currentSlot = AXLogicProElements.outputSlotButton(in: fresh.strips[index], runtime: runtime.ax),
                CFEqual(currentSlot, slotButton) {
                 if case .bus(let number) = destination {
-                    switch busCheck(into: number, from: index, strips: fresh.strips, runtime: runtime.ax) {
+                    switch busCheck(into: number, from: index, strips: fresh.strips, runtime: runtime.ax, previous: originalReceivers,
+                        report: { mergeDependencies($0, into: &extras) }) {
                     case .receivers(let receivers):
                         extras["bus_receivers_at_press"] = receivers
                         if !sameBusReceivers(originalReceivers, receivers.map({ fresh.strips[$0] })) {
@@ -507,16 +509,32 @@ extension AccessibilityChannel {
                 "The approved output's retained footprint changed; nothing was selected.", cleanup)
         }
 
+        // A physical output popup can offer destinations without echoing the
+        // current route. Only a fully read, unmarked menu permits relying on
+        // the bound slot and expected_current alone. A partial echo conflicts.
+        func currentRouteAgrees() -> Bool {
+            var unmarked = false
+            if let checked = currentRoutingMenuAssignment(in: root, runtime: runtime.ax,
+                inputBusOnly: false, observingUnmarkedMenu: { unmarked = true }) {
+                return checked == before
+            }
+            guard unmarked, physical != nil, expected == before, !noOutputChange else { return false }
+            if case .bus = before { return false }
+            if case .bus = destination { return false }
+            unverified("Output menu omitted the current route. The bound slot matched expected_current.", &extras)
+            return true
+        }
+
         do {
-            guard originalReceivers.isEmpty || allReceiverTypesVisible(mixer, runtime: runtime),
-                  formats.matches(strip, runtime: runtime.ax),
-                  case .item(let currentItem, let currentPath) = outputMenuChoice(for: destination, in: root, runtime: runtime.ax, requiring: .output),
-                  CFEqual(currentItem, item), currentPath == path,
-                  AXHelpers.getAttribute(currentItem, kAXEnabledAttribute, runtime: runtime.ax) as Bool? == true,
+            guard formats.matches(strip, runtime: runtime.ax, extras: &extras),
+                  case .item(let current, let currentPath) = outputMenuChoice(
+                    for: destination, in: root, runtime: runtime.ax, requiring: .output),
+                  CFEqual(current, item), currentPath == path,
+                  AXHelpers.getAttribute(current, kAXEnabledAttribute, runtime: runtime.ax) as Bool? == true,
                   AXLogicProElements.outputSlotDestination(in: strip, runtime: runtime.ax) == beforeLabel,
-                  currentOutputMenuAssignment(in: root, runtime: runtime.ax) == before,
-                  AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportPlayControl, runtime: runtime) == false,
-                  AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportRecordControl, runtime: runtime) == false else {
+                  currentRouteAgrees(),
+                  agrees(AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportPlayControl, runtime: runtime), false, "Play reread unavailable", &extras),
+                  agrees(AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportRecordControl, runtime: runtime), false, "Record reread unavailable", &extras) else {
                 let cleanup = await closeOutputPopup(runtime: runtime, timing: timing, waitForSelfClose: false,
                                                      cleaner: acquiredPopupCleaner(), permittingCleanup: popupSourceStillCurrent)
                 return refusal(.staleTargetReference,
@@ -595,8 +613,20 @@ extension AccessibilityChannel {
                         if position == index { source = physical }
                     case .refused(let check, _):
                         extras["original_strip_check"] = check
-                        if ["strip_not_in_mixer", "mixer_changed"].contains(check),
-                           outputChangeObserver == nil, outputAssociation == nil, !noOutputChange,
+                        if check == "strip_not_in_mixer", outputChangeObserver == nil, !noOutputChange,
+                           let selection, selection.owner.matches(physical),
+                           strips.indices.allSatisfy({ $0 == index || CFEqual(strips[$0], enumeration.strips[$0]) }),
+                           let renewed = selectedOutputSource(mixer: mixer, strips: enumeration.strips,
+                                                              track: selection.track, runtime: runtime),
+                           CFEqual(selection.header, renewed.header), selection.name.utf8.elementsEqual(renewed.name.utf8),
+                           CFEqual(physical.window, renewed.owner.window),
+                           physical.document.utf8.elementsEqual(renewed.owner.document.utf8),
+                           CFEqual(renewed.owner.strip, enumeration.strips[index]) {
+                            source = renewed.owner
+                            extras["source_renewal"] = "original_selected_header_and_mixer_child"
+                            extras["reference_reread_required"] = true
+                        } else if ["strip_not_in_mixer", "mixer_changed"].contains(check),
+                           outputChangeObserver == nil, !noOutputChange,
                            let name = sourceNames[index],
                            sourceNames.filter({ $0 == name }).count == 1,
                            enumeration.strips.map({ AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }) == sourceNames,
@@ -646,7 +676,7 @@ extension AccessibilityChannel {
                     }
                 }
             }
-            if after == destination { break }
+            if after == destination || Task.isCancelled || Date() >= deadline { break }
             if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
         } while Date() < deadline
         extras["output_readback_stage"] = after != nil ? "destination" : stage
@@ -678,7 +708,8 @@ extension AccessibilityChannel {
         if case .bus(let number) = destination {
             guard let populationAfter,
                   case .receivers(let now) = busCheck(into: number, from: changedRenewal?.index ?? index,
-                    strips: populationAfter, runtime: runtime.ax),
+                    strips: populationAfter, runtime: runtime.ax, previous: originalReceivers,
+                    report: { mergeDependencies($0, into: &extras) }),
                   sameBusReceivers(originalReceivers, now.map({ populationAfter[$0] })) else {
                 extras["hint"] = "The output changed but the original Bus receivers could not be verified."
                 return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
@@ -686,8 +717,7 @@ extension AccessibilityChannel {
         }
         let finalIndex = changedRenewal?.index ?? index
         guard let populationAfter, populationAfter.indices.contains(finalIndex),
-              originalReceivers.isEmpty || allReceiverTypesVisible(mixer, runtime: runtime),
-              formats.matches(populationAfter[finalIndex], runtime: runtime.ax) else {
+              formats.matches(populationAfter[finalIndex], runtime: runtime.ax, extras: &extras) else {
             extras["hint"] = "Receiver coverage or channel format changed after selection. Stop dependent writes."
             return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
         }
@@ -707,6 +737,27 @@ extension AccessibilityChannel {
                 before: before, after: destination, control: control).issue()
         }
         return .success(HonestContract.encodeStateA(extras: extras))
+    }
+
+    private static func selectedOutputSource(
+        mixer: AXUIElement, strips: [AXUIElement], track: Int?, runtime: AXLogicProElements.Runtime
+    ) -> (owner: AXMixerStripBinding.Binding, header: AXUIElement, track: Int, name: String)? {
+        guard case .found(let window) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
+              case .success(let document?) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
+              // A full window walk descends into the very Mixer peer that
+              // failed. Read the exact Arrange rail and require all its rows.
+              case .read(let headers)? = AXLogicProElements.shallowExactTrackHeadersRead(in: window, runtime: runtime),
+              case .observed(let child) = AXMixerStripBinding.selectedChildRead(of: mixer, census: strips, runtime: runtime.ax)
+        else { return nil }
+        let selected = headers.map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }
+        guard !selected.contains(nil), let row = selected.firstIndex(of: true), track == nil || track == row,
+              selected.lastIndex(of: true) == row,
+              case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: headers[row], runtime: runtime.ax),
+              !name.isEmpty, let label = AXPluginInstanceIdentity.stripName(child, runtime: runtime.ax),
+              label.utf8.elementsEqual(name.utf8) else { return nil }
+        let owner = AXMixerStripBinding.Binding(window: window, mixer: mixer, strip: child, document: document)
+        guard owner.currentIndex(runtime: runtime) != nil else { return nil }
+        return (owner, headers[row], row, name)
     }
 
     /// One post-press observation under the existing operation's gate/deadline.
@@ -1298,6 +1349,7 @@ extension AccessibilityChannel {
 
     private static func currentRoutingMenuAssignment(
         in root: AXUIElement, runtime: AXHelpers.Runtime, inputBusOnly: Bool,
+        observingUnmarkedMenu: (() -> Void)? = nil,
         observingAllocationCandidates: (([Int]) -> Void)? = nil,
         observingBusNumbers: (([Int]) -> Void)? = nil
     ) -> OutputAssignment? {
@@ -1314,12 +1366,14 @@ extension AccessibilityChannel {
         }
         return checkedRoutingMenuAssignment(in: root, runtime: runtime, isInput: false, neutral: .noOutput,
             destination: destination, isBus: { if case .bus = $0 { return true }; return false },
+            observingUnmarkedMenu: observingUnmarkedMenu,
             observingAllocationCandidates: observingAllocationCandidates, observingBusNumbers: observingBusNumbers)
     }
 
     private static func checkedRoutingMenuAssignment<Assignment: Equatable>(
         in root: AXUIElement, runtime: AXHelpers.Runtime, isInput: Bool, neutral: Assignment,
         destination: (String) -> Assignment?, isBus: (Assignment) -> Bool,
+        observingUnmarkedMenu: (() -> Void)? = nil,
         observingAllocationCandidates: (([Int]) -> Void)? = nil,
         observingBusNumbers: (([Int]) -> Void)? = nil
     ) -> Assignment? {
@@ -1336,6 +1390,7 @@ extension AccessibilityChannel {
         }
         guard let roots = titledMenuItems(of: root, runtime: runtime) else { return nil }
         var echo: [Assignment] = []
+        var hasRouteEntry = false
         for item in roots where !item.hasSubmenu {
             guard let assignment = destination(item.title) else {
                 if isInput || OutputAssignment.isBusMenuItemTitle(item.title, receiverArrow: receiverArrow) {
@@ -1343,13 +1398,15 @@ extension AccessibilityChannel {
                 }
                 continue
             }
+            if assignment != neutral { hasRouteEntry = true }
             guard let checked = mark(item.element), checked == "" || checked == "✓" else { return nil }
             if checked == "✓" { echo.append(assignment) }
         }
-        guard echo.count == 1, let current = echo.first else { return nil }
+        guard echo.count == 1 || (echo.isEmpty && !hasRouteEntry && observingUnmarkedMenu != nil) else { return nil }
         var checkedLeaves: [Assignment] = []
         var branches: [(String,AXUIElement)] = []
         if isInput {
+            guard let current = echo.first else { return nil }
             guard case .found = submenu(titled: AXLocalePolicy.outputPopupBusSubmenuTitle, among: roots, runtime: runtime) else { return nil }
             if current != neutral, !isBus(current) {
                 guard case .found = submenu(titled: AXLocalePolicy.unassignedInputSlotLabel, among: roots, runtime: runtime) else { return nil }
@@ -1368,7 +1425,9 @@ extension AccessibilityChannel {
         }
         var observedBusNumbers: [Int]?
         for (title,menu) in branches {
-            guard let leaves = leafItems(under: menu, path: [title], depth: 0, runtime: runtime) else { return nil }
+            guard let leaves = leafItems(under: menu, path: [title], depth: 0, runtime: runtime, readingMarks: true) else { return nil }
+            var busNumbers: [Int]?
+            var candidates: [Int] = []
             if observingBusNumbers != nil, !isInput,
                AXLocalePolicy.outputPopupBusSubmenuTitle.matches(title, mode: .exact) {
                 let numbers = leaves.compactMap {
@@ -1379,18 +1438,16 @@ extension AccessibilityChannel {
                 // withheld without erasing an independently checked assignment.
                 if !numbers.isEmpty, numbers.count == leaves.count, Set(numbers).count == numbers.count {
                     observedBusNumbers = numbers.sorted()
-                    if let observe = observingAllocationCandidates {
-                        observe(zip(leaves, numbers).compactMap { leaf, number in
-                            guard !leaf.title.contains(receiverArrow), mark(leaf.element) == "",
-                                  AXHelpers.getAttribute(leaf.element, kAXEnabledAttribute as String, runtime: runtime) as Bool? == true
-                            else { return nil }
-                            return number
-                        }.sorted())
-                    }
+                    busNumbers = numbers
                 }
             }
-            for item in leaves {
-                guard let checked = mark(item.element), checked == "" || checked == "✓" else { return nil }
+            for (index, item) in leaves.enumerated() {
+                guard let checked = item.checkedMark ?? mark(item.element), checked == "" || checked == "✓" else { return nil }
+                if observingAllocationCandidates != nil, let busNumbers, checked.isEmpty,
+                   !item.title.contains(receiverArrow),
+                   AXHelpers.getAttribute(item.element, kAXEnabledAttribute as String, runtime: runtime) as Bool? == true {
+                    candidates.append(busNumbers[index])
+                }
                 if checked == "✓" {
                     guard let assignment = destination(item.title) else { return nil }
                     // Bus numbers only have authority under Bus, never a panner/Output branch.
@@ -1403,6 +1460,14 @@ extension AccessibilityChannel {
                     checkedLeaves.append(assignment)
                 }
             }
+            if busNumbers != nil { observingAllocationCandidates?(candidates.sorted()) }
+        }
+        guard let current = echo.first else {
+            if checkedLeaves.isEmpty, menuKind(roots) == .output,
+               branches.contains(where: { AXLocalePolicy.outputPopupOutputSubmenuTitle.matches($0.0, mode: .exact) }) {
+                observingUnmarkedMenu?()
+            }
+            return nil
         }
         let agrees = current == neutral ? checkedLeaves.isEmpty : checkedLeaves.count == 1 && checkedLeaves.first == current
         guard agrees else { return nil }
@@ -1415,6 +1480,7 @@ extension AccessibilityChannel {
         let title: String
         let submenu: AXUIElement?
         var hasSubmenu: Bool { submenu != nil }
+        var checkedMark: String? = nil
     }
 
     private enum SubmenuLookup {
@@ -1458,17 +1524,17 @@ extension AccessibilityChannel {
         under menu: AXUIElement,
         path: [String],
         depth: Int,
-        runtime: AXHelpers.Runtime
-    ) -> [(element: AXUIElement, title: String, path: [String])]? {
-        guard depth <= 3, let items = titledMenuItems(of: menu, runtime: runtime) else { return nil }
-        var leaves: [(element: AXUIElement, title: String, path: [String])] = []
+        runtime: AXHelpers.Runtime, readingMarks: Bool = false
+    ) -> [(element: AXUIElement, title: String, path: [String], checkedMark: String?)]? {
+        guard depth <= 3, let items = titledMenuItems(of: menu, runtime: runtime, readingMarks: readingMarks) else { return nil }
+        var leaves: [(element: AXUIElement, title: String, path: [String], checkedMark: String?)] = []
         for item in items {
             guard let submenu = item.submenu else {
-                leaves.append((item.element, item.title, path + [item.title]))
+                leaves.append((item.element, item.title, path + [item.title], item.checkedMark))
                 continue
             }
             guard let below = leafItems(
-                under: submenu, path: path + [item.title], depth: depth + 1, runtime: runtime
+                under: submenu, path: path + [item.title], depth: depth + 1, runtime: runtime, readingMarks: readingMarks
             ) else { return nil }
             leaves += below
         }
@@ -1491,10 +1557,43 @@ extension AccessibilityChannel {
     /// walked: 284 `AXMenuItem` children, every role read; 277 titled; 6 separators whose title
     /// reads `""` with `AXEnabled` false; and exactly one item whose title answers -25212 — root
     /// item [0], whose single child is an `AXTextField` (holding one `AXButton`).
-    private static func titledMenuItems(of menu: AXUIElement, runtime: AXHelpers.Runtime) -> [TitledMenuItem]? {
+    private static func titledMenuItems(of menu: AXUIElement, runtime: AXHelpers.Runtime, readingMarks: Bool = false) -> [TitledMenuItem]? {
         guard let children = menuChildren(of: menu, runtime: runtime) else { return nil }
         var items: [TitledMenuItem] = []
+        var attributes = [kAXRoleAttribute as String, kAXTitleAttribute as String, kAXChildrenAttribute as String]
+        if readingMarks { attributes.append("AXMenuItemMarkChar") }
         for child in children {
+            // Logic exposes hundreds of Bus leaves. Read each leaf’s attributes
+            // in one IPC round trip, falling back for containers and search fields.
+            if runtime.attributeValuesResult != nil {
+                let fields = AXHelpers.getNonHelpAttributes(child, attributes, runtime: runtime)
+                if case .success(let role?) = fields[0], role as? String == kAXMenuItemRole as String,
+                   case .success(let raw?) = fields[1], let title = raw as? String {
+                    let leaf: Bool
+                    switch fields[2] {
+                    case .success(let children?): leaf = (children as? NSArray)?.count == 0
+                    case .failure(let error): leaf = error.isDefinitiveAbsence
+                    default: leaf = false
+                    }
+                    if leaf {
+                        if !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            var item = TitledMenuItem(element: child, title: title, submenu: nil)
+                            if readingMarks {
+                                switch fields[3] {
+                                case .success(nil): item.checkedMark = ""
+                                case .success(let value?):
+                                    guard let mark = value as? String else { return nil }
+                                    item.checkedMark = mark
+                                case .failure(let error) where error.raw == -25212: item.checkedMark = ""
+                                default: return nil
+                                }
+                            }
+                            items.append(item)
+                        }
+                        continue
+                    }
+                }
+            }
             guard case let .success(role) = menuString(child, kAXRoleAttribute as String, runtime: runtime) else {
                 return nil
             }
@@ -1566,7 +1665,7 @@ extension AccessibilityChannel {
         return classification == .bus ? bus : nil
     }
 
-    /// The two checks a bus destination needs, read from `strips`: the assignment closes no loop,
+    /// The two checks a bus destination needs, read from `strips`: no observed path closes a loop,
     /// and another strip already reads the bus. They are made before the popup opens and again right
     /// before the press. A refusal's hint says what was found; the caller says what was not done.
     enum BusCheck {
@@ -1582,13 +1681,22 @@ extension AccessibilityChannel {
         }
     }
 
+    static func mergeDependencies(_ facts: [String: Any], into extras: inout [String: Any]) {
+        extras.merge(facts) { old, new in
+            guard let a = old as? [String], let b = new as? [String] else { return new }
+            return a + b.filter { !a.contains($0) }
+        }
+    }
+
     static func busCheck(
         into number: Int,
         from index: Int,
         strips: [AXUIElement],
         runtime: AXHelpers.Runtime,
         creatingAux: Bool = false,
-        peerInputs: [Int: AXLogicProElements.InputSlotReading]? = nil
+        peerInputs: [Int: AXLogicProElements.InputSlotReading]? = nil,
+        previous: [AXUIElement] = [],
+        report: (([String: Any]) -> Void)? = nil
     ) -> BusCheck {
         // `peerInputs` is one snapshot the caller also keeps as its baseline, so the receiver decision and
         // the baseline cannot come from two reads.
@@ -1598,6 +1706,13 @@ extension AccessibilityChannel {
                 inputs[ordinal] = AXLogicProElements.inputSlotReading(in: other, runtime: runtime)
             }
         }
+        var diagnostics: [String: Any] = [:]
+        if report != nil {
+            // A visible Mixer snapshot does not establish project-wide absence.
+            // Avoid changing views or walking the entire Arrange hierarchy.
+            unverified("Visible Mixer only. Hidden, folded or filtered receivers may be absent.", &diagnostics)
+        }
+        defer { report?(diagnostics) }
         // The loop check comes first: a strip that is the only reader of its own input bus has
         // no other receiver, and would otherwise be refused as if no strip read that bus.
         switch busLoop(into: number, from: index, strips: strips, inputs: inputs, runtime: runtime) {
@@ -1612,14 +1727,27 @@ extension AccessibilityChannel {
             let unread = ordinal == index ? "This strip's input did not read"
                 : "This strip reads a bus as its input, and the strip at index \(ordinal), which the "
                     + "check had to follow from Bus \(number), did not say where its signal goes (\(part))"
-            return .refused(.routingDependencyUnknown, "\(unread). A loop cannot be ruled out",
-                ["dependency_strip": ordinal, "dependency_unread": part])
+            let facts: [String: Any] = ["dependency_strip": ordinal, "dependency_unread": part]
+            guard report != nil else { return .refused(.routingDependencyUnknown, unread, facts) }
+            diagnostics.merge(facts) { _, new in new }
+            unverified(unread, &diagnostics)
         }
         // A bus needs a receiver that already exists: Logic creates an aux for an unused bus, and
         // this operation has no creation authority (#967). An input that did not read is listed,
         // never counted as "not a receiver" — the refusal stands either way.
         let ordinals = inputs.keys.sorted()
-        let receivers = ordinals.filter { busNumber(feeding: inputs[$0]) == number }
+        var receivers = ordinals.filter { busNumber(feeding: inputs[$0]) == number }
+        let unread = ordinals.filter { inputs[$0] == .unreadable }
+        if !unread.isEmpty, report != nil {
+            diagnostics["strips_with_input_not_read"] = unread
+            unverified("Mixer inputs unread at indices \(unread)", &diagnostics)
+            // Preserve the earlier positive binding only on the same native strip.
+            // An unread peer never authorizes creating a new Aux.
+            let retained = unread.filter { i in previous.contains { CFEqual($0, strips[i]) } }
+            if !retained.isEmpty { diagnostics["receivers_from_prior_read"] = retained }
+            receivers += retained
+            receivers.sort()
+        }
         // `creatingAux` is the caller's explicit opt-in for the Aux strip Logic creates itself when a Send is
         // pointed at an unused bus (measured on Logic Pro 13.0: Bus 1 gave "Aux 1", one strip more).
         // An input that did not read could be this bus's receiver, so unreadable evidence never stands for absence.
@@ -1630,8 +1758,7 @@ extension AccessibilityChannel {
                 + "return that way, or pass allow_create_aux:true on set_send_output_verified",
                 ["bus": number, "strips_with_input_not_read": ordinals.filter { inputs[$0] == .unreadable }])
         }
-        let unread = ordinals.filter { inputs[$0] == .unreadable }
-        guard unread.isEmpty else {
+        guard unread.isEmpty || report != nil else {
             return .refused(.routingDependencyUnknown, "The Bus has a receiver but its full visible fanout did not read",
                 ["bus": number, "strips_with_input_not_read": unread])
         }
@@ -1652,7 +1779,7 @@ extension AccessibilityChannel {
     /// a strip with no input slot, or one fed by anything else, closes nothing. Otherwise every bus
     /// reached from `bus` is followed through the strips that read it, by each one's output and
     /// sends, and reaching the strip's own input bus is a loop. A strip that cannot be followed
-    /// stops the check: an input that did not read could be any bus's receiver, and an occupied
+    /// leaves it unverified while other readable paths are followed: an input that did not read could be any bus's receiver, and an occupied
     /// send goes to a destination R1's reader does not read. `inputs` holds every other strip.
     static func busLoop(
         into bus: Int,
@@ -1665,9 +1792,7 @@ extension AccessibilityChannel {
         if own == .unreadable { return .unknown(ordinal: index, part: "input") }
         guard let feed = busNumber(feeding: own) else { return .clear }
         let ordinals = inputs.keys.sorted()
-        if let unread = ordinals.first(where: { inputs[$0] == .unreadable }) {
-            return .unknown(ordinal: unread, part: "input")
-        }
+        var unknown = ordinals.first(where: { inputs[$0] == .unreadable }).map { BusLoop.unknown(ordinal: $0, part: "input") }
         var reached: Set<Int> = [bus]
         var queue = [bus]
         while !queue.isEmpty {
@@ -1677,20 +1802,22 @@ extension AccessibilityChannel {
                 let receiver = strips[ordinal]
                 guard let label = AXLogicProElements.outputSlotDestination(in: receiver, runtime: runtime),
                       let output = OutputAssignment.observed(slotLabel: label) else {
-                    return .unknown(ordinal: ordinal, part: "output")
-                }
-                guard let sends = AXLogicProElements.sendSlotObservations(in: receiver, runtime: runtime) else {
-                    return .unknown(ordinal: ordinal, part: "sends")
-                }
-                if sends.contains(where: { $0.state != .observedEmpty }) {
-                    return .unknown(ordinal: ordinal, part: "send")
+                    unknown = unknown ?? .unknown(ordinal: ordinal, part: "output")
+                    continue
                 }
                 if case .bus(let next) = output, reached.insert(next).inserted {
                     queue.append(next)
                 }
+                if unknown == nil {
+                    if let sends = AXLogicProElements.sendSlotObservations(in: receiver, runtime: runtime) {
+                        if sends.contains(where: { $0.state != .observedEmpty }) {
+                            unknown = .unknown(ordinal: ordinal, part: "send")
+                        }
+                    } else { unknown = .unknown(ordinal: ordinal, part: "sends") }
+                }
             }
         }
-        return .clear
+        return unknown ?? .clear
     }
 
     private static func popupMenus(in mixer: AXUIElement, runtime: AXHelpers.Runtime) -> [AXUIElement] {
@@ -1710,7 +1837,7 @@ extension AccessibilityChannel {
             let fresh = popupMenus(in: mixer, runtime: runtime).filter { menu in
                 !before.contains { CFEqual($0, menu) }
             }
-            if !fresh.isEmpty { return fresh }
+            if !fresh.isEmpty || Task.isCancelled || Date() >= deadline { return fresh }
             if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
         } while Date() < deadline
         return []
@@ -1734,6 +1861,7 @@ extension AccessibilityChannel {
                    LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0 {
                     break
                 }
+                if Task.isCancelled || Date() >= deadline { break }
                 if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
             } while Date() < deadline
         }

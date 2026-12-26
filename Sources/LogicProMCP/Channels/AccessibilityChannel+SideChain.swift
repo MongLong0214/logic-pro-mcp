@@ -46,9 +46,17 @@ extension AccessibilityChannel {
     /// plug-in's window. The pop-up's own text stays on the old source after a choice (LB-158), so the source is the
     /// entry the menu marks, read again from a menu opened anew. A window opened for this is closed again.
     static func sideChain(
-        params: [String: String], writing: Bool, runtime: AXLogicProElements.Runtime = .production, timing: MixerPopupTiming = .live
+        params: [String: String], writing: Bool, runtime: AXLogicProElements.Runtime = .production, timing: MixerPopupTiming = .live,
+        scanDeadline: ContinuousClock.Instant? = nil
     ) async -> ChannelResult {
         let ax = runtime.ax
+        func remaining(_ seconds: Double) -> Double {
+            guard let scanDeadline else { return seconds }
+            return min(seconds, max(0, (scanDeadline - ContinuousClock.now) / .seconds(1)))
+        }
+        func scanningAllowed() -> Bool {
+            scanDeadline == nil || (remaining(1) > 0 && OperationTraceContext.canPrepareMenu)
+        }
         var extras: [String: Any] = ["operation": writing ? "mixer.set_side_chain_verified" : "mixer.get_side_chain_verified", "write_attempted": false]
         func refuse(_ error: HonestContract.FailureError, _ hint: String, _ more: [String: Any] = [:]) -> ChannelResult {
             .error(HonestContract.encodeStateC(error: error, hint: hint, extras: extras.merging(more) { $1 }))
@@ -97,8 +105,7 @@ extension AccessibilityChannel {
                 return nil
             }
             func ownsExistingEditor() -> Bool {
-                guard allReceiverTypesVisible(mixer, runtime: runtime),
-                      let target = namedTrack(name), !target.ambiguousEditorTitle,
+                guard let target = namedTrack(name), !target.ambiguousEditorTitle,
                       CFEqual(target.strip, strip) else { return false }
                 return true
             }
@@ -120,13 +127,45 @@ extension AccessibilityChannel {
                 return refuse(.duplicatePluginEditorAlreadyOpen, "The existing editor cannot be attributed to this insert. Close it first.")
             }
             if window == nil {
-                let buttons = rankedPluginSlotOpenControls(in: slots[slotIndex].element, runtime: ax).filter { $0.rank == 0 }
-                guard buttons.count == 1, let button = buttons.first?.element else {
-                    return refuse(.windowOpenFailed, "The slot shows no single control that opens the plug-in's window.")
-                }
-                for _ in 0..<2 where window == nil {
-                    _ = AXHelpers.performAction(button, kAXPressAction as String, runtime: ax)
-                    window = await poll(1.5, every: timing.poll) { openWindow() }
+                // LB-190: Open can redraw after a swallowed press. Only its
+                // button may change. Never press a cached button on retry.
+                for attempt in 0..<2 where window == nil {
+                    if scanDeadline != nil, let execution = AuxBus.execution, let journal = execution.journal {
+                        if let claim = execution.claim, !(await journal.owns(claim)) {
+                            return refuse(.cancelled, "Aux scan lost its journal claim.")
+                        }
+                        if let repair = ApprovedSessionRepair.current,
+                           !(await ApprovedSessionRepair.parentAllowsChoice(journal, key: repair.plan.idempotencyKey)) {
+                            return refuse(.cancelled, "The approved repair stopped before opening the editor.")
+                        }
+                    }
+                    if attempt > 0 {
+                        guard let (index, held) = AXPluginTrackBinding.requestedStrip(
+                            track: track ?? -1, mixer: mixer, runtime: runtime),
+                              index == position, CFEqual(held, strip),
+                              case .success(let currentName?) = AXPluginInstanceIdentity.stripNameResult(held, runtime: ax),
+                              currentName.utf8.elementsEqual(name.utf8),
+                              let now = verifiedInsertSlots(in: held, runtime: ax), now.indices.contains(slotIndex),
+                              CFEqual(now[slotIndex].element, slots[slotIndex].element),
+                              now[slotIndex].name == observed else {
+                            return refuse(.staleSnapshot, "The strip or insert could not be confirmed. Open was not retried.")
+                        }
+                        switch editor() {
+                        case .unique(let late): window = late; continue
+                        case .none: break
+                        default: return refuse(.windowOpenFailed, "The editor could not be identified before retry.")
+                        }
+                    }
+                    let controls = rankedPluginSlotOpenControls(in: slots[slotIndex].element, runtime: ax)
+                        .filter { $0.rank == 0 }
+                    guard controls.count == 1, let target = controls.first?.element else {
+                        return refuse(.windowOpenFailed, "The slot shows no single control that opens the plug-in's window.")
+                    }
+                    guard scanningAllowed() else {
+                        return refuse(.cancelled, "Aux dependency scan stopped before opening the editor.")
+                    }
+                    _ = AXHelpers.performAction(target, kAXPressAction as String, runtime: ax)
+                    window = await poll(remaining(1.5), every: timing.poll) { openWindow() }
                 }
             }
             guard let window else { return refuse(.windowOpenFailed, "The plug-in's window did not open, or cannot be told from another one.") }
@@ -147,7 +186,7 @@ extension AccessibilityChannel {
                 }
                 return found.count == 1 ? found[0] : nil
             }
-            guard let selector = await poll(1, every: timing.poll, { popUp() }) else {
+            guard scanningAllowed(), let selector = await poll(remaining(1), every: timing.poll, { popUp() }) else {
                 return await done(refuse(.paramControlNotFound, "'\(observed)' shows no Side Chain pop-up in its window: this plug-in has none, or its header is hidden. Nothing was changed."))
             }
             func receiverCurrent() -> Bool {
@@ -163,7 +202,10 @@ extension AccessibilityChannel {
                 return CFEqual(now[slotIndex].element, slots[slotIndex].element)
             }
             func menu() async -> (popup: MixerPopup, entries: [SideChainSource.Entry], items: [AXUIElement])? {
-                guard receiverCurrent(), let popup = await MixerPopup.open(selector, in: [selector, window], timing: timing, runtime: ax) else { return nil }
+                guard receiverCurrent(), scanningAllowed() else { return nil }
+                var opening = timing
+                opening.popup = remaining(timing.popup)
+                guard let popup = await MixerPopup.open(selector, in: [selector, window], timing: opening, runtime: ax) else { return nil }
                 guard let read = sideChainEntries(in: popup.menu, runtime: ax) else {
                     _ = await popup.close(timing: timing, runtime: ax)
                     return nil
@@ -194,8 +236,7 @@ extension AccessibilityChannel {
                 _ = await first.popup.close(timing: timing, runtime: ax)
                 return await done(refuse(error, hint + " Nothing was changed.", ["offered": first.entries.filter(\.inSubmenu).map(\.title)]))
             }
-            guard let original = before.source, original.matches(in: first.entries).count == 1,
-                  SideChainSource.own.matches(in: first.entries).count == 1 else {
+            guard let original = before.source, original.matches(in: first.entries).count == 1 else {
                 return await leave(.readbackUnavailable, "The checked source is not uniquely reversible.")
             }
             if params["inverse_id"] != nil, expected == nil || before.source == wanted {
@@ -235,14 +276,17 @@ extension AccessibilityChannel {
                     checkedTitle: reversed ? selectedTitle : before.title, restoreTitle: reversed ? before.title : selectedTitle)
             }
             guard let inverseBinding = receipt(reversed: true) else {
-                return await leave(.readbackUnavailable, "The project or source track could not be bound.")
+                return await leave(.readbackUnavailable, "The project or side-chain source could not be bound.")
+            }
+            func bindingUnchanged() -> Bool {
+                receipt(reversed: true).map(inverseBinding.matches) == true
             }
             if let id = params["inverse_id"] {
                 guard let held = sideChainReceipts.take(id), let now = receipt(reversed: false), held.matches(now) else {
                     return await leave(.staleSnapshot, "The original project, insert or side-chain source changed.")
                 }
             }
-            guard receiverCurrent(), auxStopped(runtime), receipt(reversed: true).map(inverseBinding.matches) == true, first.popup.isOpen(runtime: ax),
+            guard receiverCurrent(), auxStopped(runtime), bindingUnchanged(), first.popup.isOpen(runtime: ax),
                   let live = sideChainEntries(in: first.popup.menu, runtime: ax),
                   live.map(\.0) == first.entries, CFEqual(live[chosen[0]].1, first.items[chosen[0]]),
                   AXHelpers.getAttribute(first.items[chosen[0]], kAXEnabledAttribute as String, runtime: ax) as Bool? == true,
@@ -275,7 +319,8 @@ extension AccessibilityChannel {
                 extras["hint"] = "The source was chosen, but the menu marks another one."
                 return await done(.success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras)))
             }
-            guard reversible, receipt(reversed: true).map(inverseBinding.matches) == true else { return await uncertain("The original source is no longer uniquely selectable.") }
+            guard bindingUnchanged() else { return await uncertain("The original binding changed.") }
+            guard reversible else { return await uncertain("The original source is no longer uniquely selectable.") }
             var inverse: [String: Any] = ["slot": slotIndex, "plugin_name": plugin,
                 "inverse_id": sideChainReceipts.issue(inverseBinding), "source": original.json, "expected_current": wanted.json]
             if let ref = params["target_ref"] { inverse["target_ref"] = ref }
@@ -295,30 +340,17 @@ extension AccessibilityChannel {
             guard let role = AXHelpers.getRole(item, runtime: runtime) else { return nil }
             guard role == kAXMenuItemRole as String else { continue }
             guard let inside = AXLogicProElements.childrenIfRead(item, runtime: runtime) else { return nil }
-            let roles = inside.compactMap { AXHelpers.getRole($0, runtime: runtime) }
-            guard roles.count == inside.count else { return nil }
-            let submenus = inside.indices.filter { roles[$0] == kAXMenuRole as String }
+            let submenus = inside.filter { AXHelpers.getRole($0, runtime: runtime) == kAXMenuRole as String }
             guard submenus.count <= 1 else { return nil }
-            if let index = submenus.first {
-                let submenu = inside[index]
+            if let submenu = submenus.first {
                 guard let more = sideChainEntries(in: submenu, runtime: runtime, below: true, depth: depth + 1) else { return nil }
                 found += more
                 continue
             }
-            guard let title = AXHelpers.getTitle(item, runtime: runtime) else { return nil }
+            let title = AXHelpers.getTitle(item, runtime: runtime) ?? ""
             guard !title.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
-            let mark: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
-                item, "AXMenuItemMarkChar", runtime: runtime)
-            let checked: Bool
-            switch mark {
-            case .success(nil): checked = false
-            case .success(let value?):
-                guard let text = value as? String, text.isEmpty || text == "✓" else { return nil }
-                checked = !text.isEmpty
-            case .failure(let error) where error.raw == -25212: checked = false
-            default: return nil
-            }
-            found.append((.init(title: title, inSubmenu: below, checked: checked), item))
+            let mark: String? = AXHelpers.getAttribute(item, "AXMenuItemMarkChar", runtime: runtime)
+            found.append((.init(title: title, inSubmenu: below, checked: mark?.isEmpty == false), item))
         }
         return found
     }

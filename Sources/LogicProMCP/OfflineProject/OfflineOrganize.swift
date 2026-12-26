@@ -264,12 +264,11 @@ enum OfflineOrganize {
     static func rows(_ data: LogicProjectData) throws -> [Row] {
         let objects = Dictionary(grouping: data.trackObjects(), by: \.objectID)
         let run = try data.arrangeRun()
-        return try zip(run, data.arrangeRows(run).dropLast()).map { index, row in
+        return zip(run, data.arrangeRows(run).dropLast()).map { index, row in
             let offset = data.records[index].payload + LogicProjectData.TrackAdd.rowUUIDAt
             let rowID = Array(data.bytes[offset..<(offset + 16)])
             guard let hits = objects[row.objectID], hits.count == 1, let object = hits.first else {
-                if row.label != nil { throw failure("ambiguous track object in the arrange list") }
-                return Row(name: row.name ?? "", channel: nil, color: nil, depth: row.depth, rowID: rowID)
+                return Row(name: "", channel: nil, color: nil, depth: row.depth, rowID: rowID)
             }
             return Row(name: row.name ?? "", channel: row.label, color: object.colour, depth: row.depth, uuid: object.uuid, rowID: rowID)
         }
@@ -343,16 +342,22 @@ enum OfflineOrganize {
 
         // A channel names a track only when one in-use channel and one row carry it.
         let bindings = Dictionary(grouping: original.routedChannels().filter(\.inUse), by: \.own)
+        let objects = Dictionary(grouping: original.trackObjects(), by: \.objectID)
         var addressable = Set<String>()
         for label in Set(arrange.compactMap(\.label)) where arrange.filter({ $0.label == label }).count == 1 {
             guard let object = try? original.trackObject(forChannel: label),
-                  bindings[object.uuid]?.count == 1,
+                  objects[object.objectID]?.count == 1, bindings[object.uuid]?.count == 1,
                   arrange.first(where: { $0.label == label })?.objectID == object.objectID else { continue }
             addressable.insert(label)
         }
 
         var tracks: [Track] = [], trackJSON: [Value] = [], leftAlone: [Value] = [], unclassified = 0
         for (index, row) in arrange.enumerated() {
+            if let hits = objects[row.objectID], hits.count > 1 {
+                leftAlone.append(.object(["row": .int(index + 1), "name": .null, "channel": .null,
+                    "reason": .string("track object unread: multiple Environment records for one arrange row")]))
+                continue
+            }
             let name = row.name ?? ""
             func leave(_ reason: String) {
                 leftAlone.append(.object(["row": .int(index + 1), "name": .string(name),
@@ -367,6 +372,9 @@ enum OfflineOrganize {
             let owner = channels.first { $0.label == label }?.owner
             let identity = type == .softwareInstrument ? owner.flatMap { identities[$0] } : nil
             let instrument = identity.flatMap(instrumentName)
+            let codes = identity.flatMap(component)
+            let unread: Value = type == .softwareInstrument && codes == nil
+                ? .string("no unique instrument slot with consistent component codes") : .null
             let mine = regions.filter { $0.trackObject == row.objectID }
             let evidence = Self.evidence(name: name, type: type, patch: owner.flatMap { patches[$0] },
                                          players: mine.compactMap { $0.kind == .audio ? nil : players[$0.slot] }, instrument: instrument)
@@ -383,7 +391,7 @@ enum OfflineOrganize {
             tracks.append(Track(channel: label, name: name, color: color, topLevel: row.depth == 0, classified: signal != "none", group: group))
             trackJSON.append(.object(["row": .int(index + 1), "channel": .string(label), "name": .string(name),
                                       "type": .string(type.rawValue), "group": .string(group.rawValue), "signal": .string(signal),
-                                      "instrument_component": identity.flatMap(component) ?? .null,
+                                      "instrument_component": codes ?? .null, "instrument_component_unread": unread,
                                       "evidence": .array(evidence.map(\.json)), "disagree": .bool(Set(evidence.map(\.group)).count > 1),
                                       "regions": .object(["audio": .int(mine.filter { $0.kind == .audio }.count),
                                                           "midi": .int(mine.filter { $0.kind != .audio && players[$0.slot] == nil }.count),

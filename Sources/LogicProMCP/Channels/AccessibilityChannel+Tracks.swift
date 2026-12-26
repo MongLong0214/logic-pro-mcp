@@ -2753,13 +2753,10 @@ extension AccessibilityChannel {
                 extras: ["requested": index]
             ))
         }
-        // v3.0.3+ — activate Logic so the frontmost-dependent AX selection can
-        // land, then go through the AX-native selection ladder (ADR-001: no
-        // coordinate fallback — fail closed if every AX step is rejected).
-        // Logic is activated only when a read says it is not frontmost, at the first such read of a
-        // bounded wait for two stable reads. A selection write needs Logic in front, so when that
-        // cannot be acquired nothing is written.
-        guard await acquireLogicFrontmost(processRuntime: processRuntime) else {
+        // Logic 13's Mixer selection setter addresses a retained strip. Do
+        // not activate Logic or fall back to a keyboard or rail selection.
+        let background = ControlSelection.backgroundTrackWrite(runtime)
+        if !background, !(await acquireLogicFrontmost(processRuntime: processRuntime)) {
             return .error(HonestContract.encodeStateC(
                 error: .logicNotFrontmost,
                 hint: "Logic could not be confirmed frontmost before selecting track \(index); nothing was "
@@ -2773,11 +2770,15 @@ extension AccessibilityChannel {
         // (`TrackRailSession`); the custody read in front of each write, every settle poll and the
         // verification below read the rail as discovery finds it now.
         func select() -> AXLogicProElements.TrackSelectionOutcome {
-            TrackRailSession.scoped {
-                AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime,
+            let outcome = TrackRailSession.scoped {
+                AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime, heldHeader: background ? target : nil,
                     permittingWrite: { !AXHelpers.controlLookupStopped }, willWrite: { writeAttempted = true },
-                    requireMixer: ControlSelection.selectionLoan != nil, onFocusDetour: { focusWasOnTarget = true })
+                    requireMixer: background || ControlSelection.selectionLoan != nil, onFocusDetour: { focusWasOnTarget = true })
             }
+            // The router may return another channel's reply. Preserve each AX
+            // decision without recording project, header or strip names.
+            Log.info("track_select_ax index=\(index) outcome=\(outcome) write_attempted=\(writeAttempted)", subsystem: "ax")
+            return outcome
         }
         var outcome = select()
         if !writeAttempted && AXHelpers.controlLookupStopped { return trackLookupInterrupted("track.select") }
@@ -2794,7 +2795,7 @@ extension AccessibilityChannel {
             mixerHidden = loan.hidden
             mixerShowError = loan.reason
         }
-        if ControlSelection.selectionLoan != nil, case .mixerRefused(let reason) = outcome {
+        if background || ControlSelection.selectionLoan != nil, case .mixerRefused(let reason) = outcome {
             return .error(HonestContract.encodeStateC(error: .selectionNotExclusive,
                 hint: "Could not show a readable Mixer and verify the target strip. The action was not sent.",
                 extras: ["requested": index, "mixer_refusal": reason, "write_attempted": writeAttempted]))
@@ -3050,7 +3051,8 @@ extension AccessibilityChannel {
         // rung it falls to has every gate it always had.
         let rungScope = AXLogicProElements.trackRungScope(runtime: runtime)
         let pressRemembered = TrackRungMemory.Rung.press(buttonName)
-        let pressIsInert = runtime.rungMemory.isInert(pressRemembered, in: rungScope)
+        let background = ControlSelection.backgroundTrackWrite(runtime)
+        let pressIsInert = !background && runtime.rungMemory.isInert(pressRemembered, in: rungScope)
             && (!ControlSelection.directedToggle || ControlSelection.keyTargets(index, runtime: runtime))
 
         let posts = KeyPostCounter()
@@ -3070,6 +3072,7 @@ extension AccessibilityChannel {
                 processRuntime: processRuntime,
                 environment: environment,
                 includePress: includePress,
+                backgroundOnly: background,
                 captureSelection: { originalSelection = $0 },
                 onSelectionWrite: {
                     selectionWritten = true
@@ -3252,6 +3255,14 @@ extension AccessibilityChannel {
                         "recording_started": true
                     ])) { _, new in new }
                 ))
+            }
+            if background {
+                baseExtras["write_attempted"] = true
+                baseExtras["safe_to_retry"] = false
+                baseExtras["action"] = "press"
+                baseExtras["observed"] = readValue().map { $0 as Any } ?? NSNull()
+                baseExtras["hint"] = "The directed press did not settle. No keyboard shortcut was sent."
+                return .error(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: baseExtras))
             }
             // Fail closed — NEVER a coordinate fallback.
             let source = keyRuntime.inputSource.currentInputSource()
@@ -3937,6 +3948,7 @@ extension AccessibilityChannel {
         processRuntime: ProcessUtils.Runtime,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         includePress: Bool = true,
+        backgroundOnly: Bool = false,
         captureSelection: ((ToggleSelection) -> Void)? = nil,
         onSelectionWrite: (() -> Void)? = nil,
         onKeyPosting: ((KeyCommandInputSource.Posting) -> Void)? = nil
@@ -3944,12 +3956,17 @@ extension AccessibilityChannel {
         let pressRung: TrackToggleRung = ("press", 250, { _ in
             if ControlSelection.headerOnly && !ControlSelection.headerWriteAllowed(index, runtime: runtime) {
                 return .refused(ToggleSelection(runtime: runtime) == nil
-                    ? unreadableSelectionRefusal() : selectionNotExclusiveRefusal(index: index))
+                    ? unreadableSelectionRefusal() : selectionNotExclusiveRefusal(index: index, check: "header_write_guard"))
             }
             let control = ControlSelection.directedButton(index, name: buttonName, runtime: runtime) ?? button
             _ = AXHelpers.performAction(control, kAXPressAction, runtime: runtime.ax)
             return .actuated
         })
+
+        // An inert header press must not trigger a global shortcut while
+        // another application receives typing. Try the mapped strip even
+        // when a foreground header press was remembered as inert.
+        if backgroundOnly || ControlSelection.backgroundTrackWrite(runtime) { return [pressRung] }
 
         func retryingKeyOutcome(
             keyCode: CGKeyCode,
@@ -3960,7 +3977,7 @@ extension AccessibilityChannel {
             // A directed press that did nothing is not permission to retarget the keyboard.
             if ControlSelection.headerOnly {
                 return .refused(ToggleSelection(runtime: runtime) == nil
-                    ? unreadableSelectionRefusal() : selectionNotExclusiveRefusal(index: index))
+                    ? unreadableSelectionRefusal() : selectionNotExclusiveRefusal(index: index, check: "header_only_key_fallback"))
             }
             if ControlSelection.directedToggle && !ControlSelection.keyTargets(index, runtime: runtime) {
                 return .exhausted
@@ -3977,7 +3994,7 @@ extension AccessibilityChannel {
             // Refuse before any temporary selection. The async caller can now
             // press Select or keep the Mixer open across selection and posting.
             if let origin = ControlSelection.toggleOrigin, origin.mixer == nil {
-                return .refused(selectionNotExclusiveRefusal(index: index))
+                return .refused(selectionNotExclusiveRefusal(index: index, check: "origin_without_mixer"))
             }
             if !ControlSelection.directedToggle, let refusal = confirmExclusiveSelectionRefusal(
                 index: index,
@@ -3996,13 +4013,13 @@ extension AccessibilityChannel {
             /// control the result is read from, the focus, and last whether Logic owns the keyboard.
             func gates() -> KeyAttempt? {
                 if readValue() == desired { return .alreadyDesired }
-                guard ControlSelection.pressedTrack == index || ControlSelection.mixerTargets(index, runtime: runtime) else {
-                    return .refused(selectionNotExclusiveRefusal(index: index))
+                guard ControlSelection.pressedTrack == index || ControlSelection.mixerTargets(index, runtime: runtime, beforeKey: true) else {
+                    return .refused(selectionNotExclusiveRefusal(index: index, check: "mixer_target_before_key"))
                 }
                 guard TrackRailSession.fresh({
                     selectionIsExclusive(index: index, runtime: runtime, owning: button)
                 }) else {
-                    return .refused(selectionNotExclusiveRefusal(index: index))
+                    return .refused(selectionNotExclusiveRefusal(index: index, check: "rail_and_control_before_key"))
                 }
                 if let refusal = syntheticKeyFocusRefusal(runtime: runtime) {
                     return .refused(refusal)
@@ -4183,10 +4200,17 @@ extension AccessibilityChannel {
         owning control: AXUIElement? = nil
     ) -> Bool {
         if let control {
-            guard let live = ToggleSelection(runtime: runtime), live.headers.indices.contains(index),
-                  AXLogicProElements.isElement(control, within: live.headers[index], runtime: runtime)
-            else { return false }
-            return live.selected == live.headers.indices.map { $0 == index }
+            guard let live = ToggleSelection(runtime: runtime), live.headers.indices.contains(index) else {
+                Log.info("Toggle key refused: unreadable rail or missing row \(index)", subsystem: "ax")
+                return false
+            }
+            guard AXLogicProElements.isElement(control, within: live.headers[index], runtime: runtime) else {
+                Log.info("Toggle key refused: control ownership unproven for row \(index)", subsystem: "ax")
+                return false
+            }
+            let exclusive = live.selected == live.headers.indices.map { $0 == index }
+            if !exclusive { Log.info("Toggle key refused: rail selection \(live.selected), expected row \(index)", subsystem: "ax") }
+            return exclusive
         }
         let headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
         guard index >= 0, index < headers.count else { return false }
@@ -4302,7 +4326,7 @@ extension AccessibilityChannel {
                                              validateSelection: second)
         }
         guard confirmed else {
-            return selectionNotExclusiveRefusal(index: index)
+            return selectionNotExclusiveRefusal(index: index, check: "exclusive_selection_confirmation")
         }
         guard processRuntime.logicIsFrontmost() else {
             return logicNotFrontmostRefusal(index: index)
@@ -4682,13 +4706,13 @@ extension AccessibilityChannel {
     }
 
     /// #5/#9 — fail closed when exclusive selection cannot be proven.
-    static func selectionNotExclusiveRefusal(index: Int) -> RungRefusal {
+    static func selectionNotExclusiveRefusal(index: Int, check: String) -> RungRefusal {
         RungRefusal(
             error: .selectionNotExclusive,
             hint: "track \(index) could not be exclusively selected before the key command "
                 + "(another track is selected, or the track list or Mixer could not be read). "
                 + "The key was not posted and the invocation terminated.",
-            extras: terminalNoHumanExtras(["selection_error": "selection_not_exclusive"])
+            extras: terminalNoHumanExtras(["selection_error": "selection_not_exclusive", "selection_check": check])
         )
     }
 

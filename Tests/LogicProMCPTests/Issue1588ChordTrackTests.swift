@@ -42,6 +42,9 @@ private final class ChordFake: @unchecked Sendable {
     /// Presses on the Chord Track menu item take, and are answered as failed.
     var menuAnswersFailed = false
     var notePressAnswered = true
+    var noteFault: String?
+    var rootButton: AXUIElement?
+    var dTitle = "D"
     var loseSecondHit = false
     var replaceEditor = false
     var wide = false
@@ -244,6 +247,7 @@ private final class ChordFake: @unchecked Sendable {
         b.setAttribute(pop, kAXPositionAttribute as String, wide ? axPoint(472, 224) : axPoint(at.x + size.width / 2 - 158 + (wrongAnchor ? 400 : 0), 225))
         b.setAttribute(pop, kAXSizeAttribute as String, axSize(316, 551))
         let rootBtn = b.element(id()), bassBtn = b.element(id()), types = b.element(id()), extGrid = b.element(id())
+        rootButton = rootBtn
         for (el, d) in [(rootBtn, "근음, \(notes[root])"), (bassBtn, "베이스 음, 없음")] {
             b.setAttribute(el, kAXRoleAttribute as String, kAXButtonRole as String)
             b.setAttribute(el, kAXDescriptionAttribute as String, d)
@@ -359,11 +363,22 @@ private final class ChordFake: @unchecked Sendable {
                 let isRoot = d.hasPrefix("근음")
                 let m = b.element(id())
                 b.setAttribute(m, kAXRoleAttribute as String, kAXMenuRole as String)
-                let titles = isRoot ? notes + ["코드 없음"] : ["없음"] + notes
+                var titles = isRoot ? notes + ["코드 없음"] : ["없음"] + notes
+                if isRoot {
+                    titles[3] = dTitle
+                    if noteFault == "reordered" { titles.swapAt(3, 4) }
+                } else if noteFault == "bass" {
+                    titles.swapAt(9, 10) // F♯ and G♭ after None
+                }
                 b.setChildren(m, titles.enumerated().map { idx, t in
                     let it = b.element(70_000 + (isRoot ? 0 : 100) + idx)
                     b.setAttribute(it, kAXRoleAttribute as String, kAXMenuItemRole as String)
-                    b.setAttribute(it, kAXTitleAttribute as String, t)
+                    if !isRoot || idx != 2 || noteFault != "neighbor" {
+                        b.setAttribute(it, kAXTitleAttribute as String, t)
+                    }
+                    if !isRoot || idx != 3 || noteFault != "unreadable" {
+                        b.setAttribute(it, kAXEnabledAttribute as String, !(isRoot && idx == 3 && noteFault == "disabled"))
+                    }
                     b.setAttribute(it, "isRoot", isRoot)
                     b.setAttribute(it, "index", idx)
                     return it
@@ -372,7 +387,12 @@ private final class ChordFake: @unchecked Sendable {
             }
             if let isRoot = b.attributeValue(el, "isRoot") as? Bool, let idx = b.attributeValue(el, "index") as? Int {
                 itemPresses += 1
-                if isRoot { root = idx } else { bass = idx == 0 ? nil : idx - 1 }
+                if isRoot {
+                    root = idx
+                    if let rootButton, noteFault != "stale" {
+                        b.setAttribute(rootButton, kAXDescriptionAttribute as String, "근음, \(idx == 3 ? dTitle : notes[idx])")
+                    }
+                } else { bass = idx == 0 ? nil : idx - 1 }
                 menu = nil; relayout(); return notePressAnswered
             }
         }
@@ -689,6 +709,36 @@ struct Issue1588ChordTrackTests {
         #expect(try #require(body["editor_closed"] as? Bool))
         #expect(!fake.shown)
         #expect(fake.keys == [53])
+    }
+
+    @Test(arguments: ["reordered", "disabled", "unreadable", "stale"])
+    func unverifiedRootStopsBeforeQuality(fault: String) async {
+        let fake = ChordFake()
+        fake.noteFault = fault
+        let body = decode(await write(fake, ["bar": "5", "root": "D", "quality": "minor"]).message)
+        #expect(body["state"] as? String == "B")
+        #expect(body["steps_confirmed"] as? [String] == [])
+        #expect(fake.itemPresses == (fault == "stale" ? 1 : 0))
+        #expect(fake.quality == "major")
+    }
+
+    @Test func reorderedBassPreservesSpelling() async {
+        let fake = ChordFake()
+        fake.noteFault = "bass"
+        let body = decode(await write(fake, ["bar": "5", "root": "D", "quality": "major", "bass": "F#"]).message)
+        #expect(body["state"] as? String == "B")
+        #expect(body["steps_confirmed"] as? [String] == ["root", "quality"])
+        #expect(fake.itemPresses == 1)
+    }
+
+    @Test(arguments: ["Re", "Ré"])
+    func localizedRootWithUnreadableNeighbor(title: String) async {
+        let fake = ChordFake()
+        fake.dTitle = title
+        fake.noteFault = "neighbor"
+        let body = decode(await write(fake, ["bar": "5", "root": "D", "quality": "minor"]).message)
+        #expect(body["state"] as? String == "A")
+        #expect(body["observed"] as? String == "d minor")
     }
 
     @Test("a minor seventh reads back with its extension")

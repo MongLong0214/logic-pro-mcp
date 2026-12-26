@@ -149,7 +149,17 @@ final class Logic13SelectFixture: @unchecked Sendable {
             }
             b.setChildren(modeGroup, radios)
             b.setChildren(filterGroup, checkboxes)
-            b.setChildren(toolbar, [modeGroup, filterGroup])
+            // Logic 13 also exposes two unnamed strip-width radios beside the view.
+            let width = b.element(1_600_080)
+            b.setRole(width, kAXRadioGroupRole as String)
+            let widths = [1, 0].map { value -> AXUIElement in
+                let button = b.element(1_600_081 + value)
+                b.setRole(button, kAXRadioButtonRole as String)
+                b.setAttribute(button, kAXValueAttribute, value)
+                return button
+            }
+            b.setChildren(width, widths)
+            b.setChildren(toolbar, [modeGroup, filterGroup, width])
             b.setChildren(owner, [toolbar, mixer])
             b.setAttribute(mixer, kAXParentAttribute as String, owner)
             windowChildren.append(owner)
@@ -312,6 +322,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
         if showMode { controls.append(b.element(1_600_007)) }
         if showFilters { controls.append(b.element(1_600_008)) }
         if menu { controls.append(more) }
+        controls.append(b.element(1_600_080))
         b.setChildren(b.element(1_600_006), controls)
     }
 
@@ -461,7 +472,7 @@ struct Issue1600TrackSelectLogic13Tests {
         if surface {
             let transport = MockMCUTransport()
             let seen = MutableBox(0), sleeps = MutableBox(0)
-            let channel = MCUChannel(transport: transport, cache: StateCache(),
+            let channel = await singleBankMCU(transport: transport, cache: StateCache(),
                 axReadback: .init(readSelectedTrack: {
                     let packets = await transport.sentBytes
                     while seen.value < packets.count {
@@ -589,6 +600,23 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(AccessibilityChannel.isNotSelectedAlone(f.rows[3], runtime: f.runtime))
     }
 
+    // R11: set_instrument requires State A from track.select even when the
+    // requested header is already selected. Borrow a hidden Mixer as in dispatch.
+    @Test(arguments: [false, true], [false, true])
+    func patchSelectionWithStripWidthPair(hidden: Bool, foldedFilters: Bool) async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Stereo Out", nil)], selected: 2)
+        if foldedFilters { f.foldMixerToolbar(showMode: true) }
+        if hidden { f.hideMixerWithRegionInFocus() }
+        let result = await ControlSelection.withSelectionLoan {
+            await AccessibilityChannel.defaultSelectTrack(
+                params: ["index": "2"], runtime: f.runtime, processRuntime: f.processRuntime)
+        }
+        #expect(channelResultIsVerified(result), "\(result.message)")
+        #expect(f.selectedRow == 2 && f.mixerSelectedStrip == 2)
+        #expect(f.events.filter { $0.hasPrefix("mixer_") } == (hidden ? ["mixer_shown", "mixer_hidden"] : []))
+        if hidden { #expect(!f.mixerIsShown) }
+    }
+
     @Test(arguments: [2, 3], ["select", "rename"])
     func inspectorFoldsOnlyFilters(selected: Int, command: String) async throws {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: selected)
@@ -608,7 +636,32 @@ struct Issue1600TrackSelectLogic13Tests {
         let body = try #require(decodedJSONObject(sharedToolText(answer)))
         #expect(body["state"] as? String == "A", "\(body)")
         #expect(f.events.filter { $0.hasPrefix("mixer_write:") } == (selected == 2 ? [] : ["mixer_write:2"]))
-        #expect((command == "rename") ? f.events.contains("rename:2") : !f.events.contains("rename:2"))
+        if command == "rename" { #expect(f.events.contains("rename:2")) } else { #expect(!f.events.contains("rename:2")) }
+    }
+
+    @Test(arguments: ["filters", "wide", "partial", "named"])
+    func stripWidthRadiosCannotBeMistakenForTheModeGroup(layout: String) {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 1)
+        f.foldMixerToolbar(showMode: layout != "partial", showFilters: layout == "wide")
+        let toolbar = f.b.element(1_600_006), widths = f.b.element(1_600_071)
+        f.b.setRole(widths, kAXRadioGroupRole as String)
+        let buttons = [1, 0].map { value -> AXUIElement in
+            let button = f.b.element(1_600_072 + value)
+            f.b.setRole(button, kAXRadioButtonRole as String)
+            f.b.setAttribute(button, kAXValueAttribute as String, value)
+            return button
+        }
+        if layout == "named" { f.b.setAttribute(buttons[0], kAXDescriptionAttribute as String, "Tracks") }
+        f.b.setChildren(widths, buttons)
+        f.b.setChildren(toolbar, f.b.makeAXRuntime().children(toolbar) + [widths])
+        if layout == "partial" || layout == "named" {
+            let result = AXLogicProElements.selectTrackOutcome(at: 3, runtime: f.runtime, requireMixer: true)
+            #expect(result == .mixerRefused("mixer_view_unread"))
+            #expect(f.events.isEmpty)
+        } else {
+            #expect(f.outcome(3) == .selected)
+            #expect(f.mixerSelectedStrip == 3)
+        }
     }
 
     @Test func partiallyFoldedMixerReportsTheLayoutEvenOnTheSelectedRow() {
@@ -624,6 +677,11 @@ struct Issue1600TrackSelectLogic13Tests {
         check(duplicate, "mixer_view_folded_and_names_not_unique", target: 0)
 
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        let partial = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        partial.foldMixerToolbar(showMode: true)
+        partial.b.setChildren(partial.b.element(1_600_007), [partial.b.element(1_600_010), partial.b.element(1_600_011)])
+        check(partial, "mixer_view_unread")
+
         f.foldMixerToolbar(showMode: true, menu: false)
         check(f, "mixer_type_filters_unread")
         f.foldMixerToolbar(showFilters: true, menu: false)

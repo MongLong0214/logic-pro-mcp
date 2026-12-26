@@ -54,6 +54,7 @@ extension OSCChannel {
         var written: [WrittenParameter]
         var response: String
         var succeeded: Bool
+        var raumMix = false
 
         // A partial undo may leave work for a later call. It may never reacquire
         // a row already restored or observed in somebody else's hands.
@@ -111,12 +112,12 @@ extension OSCChannel {
     }
 
     /// Every parameter once, in Logic's order. Nil when a page could not be proved.
-    func surfaceValues(_ plugin: FocusedPlugin) async -> [SurfaceValue]? {
+    private func readSurface(_ plugin: FocusedPlugin) async -> (values: [SurfaceValue], endProven: Bool)? {
         guard let walk = await walkAllPages(pluginName: plugin.surfaceName) else { return nil }
         // Blank slots can occur inside a page. Only measured layouts or a
         // positively observed clamped last page establish the end of a walk.
         let last = walk.map.pageCount
-        guard last > 0, OSCParameterTable.startState[plugin.target.identity] != nil || walk.map.isLast(last) else { return nil }
+        guard last > 0 else { return nil }
         var seen = Set<Int>()
         var values: [SurfaceValue] = []
         for page in walk.map.pages.keys.sorted() {
@@ -126,8 +127,16 @@ extension OSCChannel {
                 guard let name = walk.map.pages[page]?[slot] else { return nil }
                 let reading = walk.readings[location]
                 if !seen.insert(position).inserted {
-                    guard let first = values.first(where: { $0.position == position }),
-                          first.name == name, first.control == reading?.control, first.display == reading?.display else { return nil }
+                    guard let index = values.firstIndex(where: { $0.position == position }),
+                          values[index].name == name else { return nil }
+                    let first = values[index]
+                    if let control = first.control, let display = first.display, let reading {
+                        guard control == reading.control, display == reading.display else { return nil }
+                    } else {
+                        // Do not use an earlier observation as the missing overlap value.
+                        values[index] = .init(position: position, name: name, location: first.location,
+                                              control: nil, display: nil)
+                    }
                     continue
                 }
                 values.append(.init(position: position, name: name, location: location,
@@ -135,7 +144,8 @@ extension OSCChannel {
             }
         }
         guard await stillFocused(plugin) else { return nil }
-        return values
+        let known = OSCParameterTable.startState[plugin.target.identity] != nil
+        return (values, known || walk.map.isLast(last))
     }
 
     private func stillFocused(_ plugin: FocusedPlugin) async -> Bool {
@@ -149,20 +159,22 @@ extension OSCChannel {
         return true
     }
 
-    private static func complete(_ values: [SurfaceValue], for plugin: String) -> Bool {
-        guard values.allSatisfy({ $0.control != nil && $0.display != nil }) else { return false }
-        guard let layout = OSCParameterTable.startState[plugin] else { return !values.isEmpty }
-        return layout.count == values.count && zip(layout, values).allSatisfy { expected, actual in
-            expected.position == actual.position && expected.name == actual.name
+    // Slot identity requires the layout. Only requested controls need readable values.
+    private func surfaceValues(_ plugin: FocusedPlugin) async -> [SurfaceValue]? {
+        guard let (values, endProven) = await readSurface(plugin), endProven, !values.isEmpty else { return nil }
+        if let layout = OSCParameterTable.startState[plugin.target.identity] {
+            guard layout.count == values.count, zip(layout, values).allSatisfy({ expected, actual in
+                expected.position == actual.position && expected.name == actual.name
+            }) else { return nil }
         }
+        return values
     }
 
     // A walk starting on page one can reuse the write echo (focusMark predates it).
     // Force a blank and return before certifying either application or restoration.
     private func verifiedSurfaceAfterWrites(_ plugin: FocusedPlugin) async -> [SurfaceValue]? {
         guard await stillFocused(plugin), await refreshPage(), await stillFocused(plugin) else { return nil }
-        guard let values = await surfaceValues(plugin), Self.complete(values, for: plugin.target.identity) else { return nil }
-        return values
+        return await surfaceValues(plugin)
     }
 
     static func row(_ value: SurfaceValue, plugin: String) -> [String: Any] {
@@ -192,7 +204,7 @@ extension OSCChannel {
         case .refused(let result): return result
         case .focused(let focused): plugin = focused
         }
-        guard let values = await surfaceValues(plugin) else {
+        guard let (values, endProven) = await readSurface(plugin) else {
             return refuse(operation, "the plug-in's parameter pages could not be read in full")
         }
         guard !values.isEmpty else { return refuse(operation, "Logic shows no parameter of this plug-in on its surface") }
@@ -205,11 +217,13 @@ extension OSCChannel {
         var extras: [String: Any] = [
             "operation": operation, "verify_source": "osc_echo", "observation_scope": "all_surface_parameters",
             "target_identity": plugin.identity, "parameters": values.map { Self.row($0, plugin: plugin.target.identity) },
-            "complete": unread.isEmpty, "unread": unread, "atomic_snapshot": false, "write_attempted": false,
+            "complete": endProven && unread.isEmpty, "unread": unread, "atomic_snapshot": false, "write_attempted": false,
             "not_on_surface": OSCParameterTable.notOnSurface[plugin.target.identity] ?? [],
         ]
+        if !endProven { extras["unread_reason"] = "last parameter page not confirmed" }
+        else if !unread.isEmpty { extras["unread_reason"] = "missing OSC slot, control or display feedback" }
         if let earlier { extras["comparison"] = Self.compare(earlier, values, plugin: plugin.target.identity) }
-        return .success(unread.isEmpty ? HonestContract.encodeV2StateA(extras: extras)
+        return .success(endProven && unread.isEmpty ? HonestContract.encodeV2StateA(extras: extras)
             : HonestContract.encodeV2StateB(reason: .readbackUnavailable, extras: extras))
     }
 
@@ -597,13 +611,14 @@ extension OSCChannel {
                   object == PluginsDispatcher.issueAdvice(plugin: id, fingerprint: fingerprint, changes: requests, target: insert)
             else { return refuse(operation, "the insert or settings differ from the issued recommendation") }
         }
-        if params["plugin"] == "Raum" {
+        if params["plugin"] == "Raum", Self.usesRaumMix(requests) {
             guard requests.count == 1, let request = requests.first,
                   let change = Self.raumChange(request), !listStopped else {
                 return batchFailure(operation, .invalidParams, "Raum accepts one bound Mix row in percent",
                                     written: false, extras: [:])
             }
             var record = AppliedParameters(digest: digest, target: target, originalCircuit: nil, written: [], response: "{}", succeeded: false)
+            record.raumMix = true
             applied[key] = record
             let result = await raumWrite(params, ref: change.ref, value: change.value, expected: change.expected)
             guard result.isSuccess, let data = Self.raumReceipt(result, ref: change.ref, value: change.value) else {
@@ -617,6 +632,8 @@ extension OSCChannel {
                                         "status": record.written.isEmpty ? "unchanged" : "applied"]
             let message = HonestContract.encodeV2StateA(extras: [
                 "operation": operation, "idempotency_key": key, "plan_digest": digest, "entries": [entry],
+                "unread_peer_rows": data.unread,
+                "unread_peer_reason": data.unread.isEmpty ? NSNull() : "AXValue unavailable" as Any,
                 "provider": "controls_view_ax", "written_count": record.written.count,
                 "write_attempted": !record.written.isEmpty, "target_identity": data.identity,
                 "undo": record.written.isEmpty ? NSNull() : ["command": "undo_parameters_verified", "idempotency_key": key] as Any,
@@ -631,7 +648,7 @@ extension OSCChannel {
         case .refused(let result): return result
         case .focused(let focused): plugin = focused
         }
-        guard let before = await surfaceValues(plugin), Self.complete(before, for: plugin.target.identity) else {
+        guard let before = await surfaceValues(plugin) else {
             return refuse(operation, "the plug-in's parameter pages could not be read in full")
         }
         let identity = plugin.target.identity
@@ -739,6 +756,8 @@ extension OSCChannel {
         let requested = Set(checked.compactMap { $0.value?.position })
         if let after {
             let collateral = Self.alsoChanged(before, after, except: requested)
+            let unread = Self.unreadPeers(before, after, except: requested)
+            if !unread.isEmpty { base["unread_peers"] = unread }
             base["also_changed"] = collateral
             if !collateral.isEmpty, failure == nil { failure = "unrequested parameters changed during the list" }
         }
@@ -765,6 +784,10 @@ extension OSCChannel {
 
     // #306 uses this engine's target, digest, replay ledger and inverse records.
     // One qualified row means an uncertain action must stop without compensation.
+    static func usesRaumMix(_ requests: [[String: Any]]) -> Bool {
+        requests.contains(where: { ($0["param"] as? String)?.hasPrefix("mix@") == true })
+    }
+
     static func raumChange(_ row: [String: Any]) -> (ref: String, value: Int, expected: Int?)? {
         guard row.keys.allSatisfy({ ["param", "unit", "value", "expected_before"].contains($0) }),
               let ref = row["param"] as? String, ref.hasPrefix("mix@"), row["unit"] as? String == "%",
@@ -791,7 +814,7 @@ extension OSCChannel {
     }
 
     static func raumReceipt(_ result: ChannelResult, ref: String, value: Int)
-        -> (before: Int, item: WrittenParameter, identity: [String: Any])? {
+        -> (before: Int, item: WrittenParameter, identity: [String: Any], unread: [Int])? {
         guard result.isSuccess,
               let body = try? JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any],
               body["build_fingerprint"] as? String == RaumMix.build, body["unit"] as? String == "%",
@@ -802,7 +825,7 @@ extension OSCChannel {
         let item = WrittenParameter(param: ref, position: 8, name: "Mix",
                                     before: .init(control: Double(before)/100, display: "\(before).0 %"),
                                     after: .init(control: Double(value)/100, display: "\(value).0 %"))
-        return (before, item, identity)
+        return (before, item, identity, body["unread_peer_rows"] as? [Int] ?? [])
     }
 
     private static func raumFailure(_ operation: String, _ result: ChannelResult) -> ChannelResult {
@@ -814,12 +837,23 @@ extension OSCChannel {
             "detail": body?["what_was_observed"] as? String ?? "no verified Mix receipt"]))
     }
 
+    private static func unreadPeers(_ before: [SurfaceValue], _ after: [SurfaceValue], except requested: Set<Int>) -> [[String: Any]] {
+        before.compactMap { was in
+            guard !requested.contains(was.position),
+                  let now = after.first(where: { $0.position == was.position && $0.name == was.name }),
+                  was.control == nil || was.display == nil || now.control == nil || now.display == nil else { return nil }
+            return ["param": was.name, "position": was.position, "status": "unread",
+                    "detail": "OSC did not supply both control and display for the before/after comparison"]
+        }
+    }
+
     static func alsoChanged(_ before: [SurfaceValue], _ after: [SurfaceValue], except requested: Set<Int>) -> [[String: Any]] {
         var changes: [[String: Any]] = before.compactMap { was in
             guard !requested.contains(was.position) else { return nil }
             guard let now = after.first(where: { $0.position == was.position && $0.name == was.name }) else {
                 return ["param": was.name, "before": was.display ?? NSNull(), "after": NSNull()]
             }
+            guard was.control != nil, was.display != nil, now.control != nil, now.display != nil else { return nil }
             if now.display == was.display, now.control == was.control { return nil }
             return ["param": was.name, "position": was.position, "before": was.display ?? NSNull(), "after": now.display ?? NSNull(),
                     "control_before": was.control.map { $0 as Any } ?? NSNull(), "control_after": now.control.map { $0 as Any } ?? NSNull()]
@@ -830,8 +864,10 @@ extension OSCChannel {
         return changes
     }
 
+    private static let appliedTargetFields = ["project_epoch", "project_expected_path", "track", "expected_track_name", "insert", "plugin"]
+
     private static func appliedTarget(_ params: [String: String]) -> [String] {
-        [params["project_epoch"] ?? "", params["project_expected_path"] ?? "", params["track"] ?? "", params["expected_track_name"] ?? "", params["insert"] ?? "", params["plugin"] ?? ""]
+        appliedTargetFields.map { params[$0] ?? "" }
     }
 
     // MARK: - Put back
@@ -890,6 +926,7 @@ extension OSCChannel {
             let attempted = rows.compactMap { row -> Int? in
                 row["write_attempted"] as? Bool == true ? row["position"] as? Int : nil
             }
+            rows += Self.unreadPeers(baseline, last, except: Set(written.map(\.position)))
             let collateral = Self.alsoChanged(baseline, last, except: Set(attempted))
             if !collateral.isEmpty {
                 rows += collateral.map { $0.merging(["status": "also_changed"]) { _, value in value } }
@@ -916,10 +953,13 @@ extension OSCChannel {
             return batchFailure(operation, .invalidParams, "this server has applied no list under that idempotency_key; the record ends with the server",
                                 written: false, extras: [:])
         }
-        guard record.target == Self.appliedTarget(params) else {
-            return batchFailure(operation, .staleTargetReference, "that list was applied to another insert or project", written: false, extras: [:])
+        let target = Self.appliedTarget(params)
+        guard record.target == target else {
+            let differences = target.indices.filter { record.target[$0] != target[$0] }.map { Self.appliedTargetFields[$0] }
+            return batchFailure(operation, .staleTargetReference, "that list was applied to another insert or project",
+                                written: false, extras: ["target_mismatch_fields": differences])
         }
-        if params["plugin"] == "Raum" {
+        if record.raumMix {
             guard record.succeeded, !listStopped else {
                 return batchFailure(operation, .readbackUnavailable, "no verified Raum inverse", written: false, extras: [:])
             }
@@ -937,6 +977,8 @@ extension OSCChannel {
             applied[key] = record
             return .success(HonestContract.encodeV2StateA(extras: [
                 "operation": operation, "idempotency_key": key, "write_attempted": true,
+                "unread_peer_rows": receipt.unread,
+                "unread_peer_reason": receipt.unread.isEmpty ? NSNull() : "AXValue unavailable" as Any,
                 "target_identity": receipt.identity, "provider": "controls_view_ax",
                 "restoration": ["outcome": "fully_restored", "entries": [
                     ["param": item.param, "status": "restored", "observed": original] as [String: Any]] ] as [String: Any]]))

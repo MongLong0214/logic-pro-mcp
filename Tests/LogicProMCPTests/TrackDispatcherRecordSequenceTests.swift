@@ -172,6 +172,8 @@ func testRecordSequenceVerifiesPositionBeforeImport(_ mode: String) async throws
     let object = recordSequenceJSONObject(result)
     #expect(try #require(object["verified"] as? Bool))
     #expect(object["target_track_index"] as? Int == 1)
+    #expect(object["sequence_ref"] == nil)
+    #expect(object["sequence_ref_unavailable"] as? String == "pre_write_identity_or_inventory_unavailable")
     #expect(await channel.importCalls == 1)
     if mode == "already_at_target" {
         #expect(await channel.operations == ["transport.get_state", "midi.import_file"])

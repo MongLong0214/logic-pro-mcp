@@ -7,6 +7,11 @@ import Foundation
 /// live collector independently testable while the parameterized initializer
 /// below calls `EventListReadbackCollector` directly.
 struct EventListMIDINoteReadbackProvider: MIDINoteReadbackProvider {
+    /// The registry can finish assembly only after it rechecks the project epoch.
+    static func snapshot(from evidence: EventListReadbackEvidence) -> MIDIRegionNoteSnapshot {
+        assessReadback(evidence)
+    }
+
     typealias Collector = @Sendable (
         _ target: MIDIRegionReference,
         _ context: ReadbackContext
@@ -46,7 +51,7 @@ struct EventListMIDINoteReadbackProvider: MIDINoteReadbackProvider {
             // Do not canonicalize or otherwise collapse this list here. The
             // assessment preserves harvested row order and multiplicity, which
             // lets a later diff distinguish a duplicated write from one note.
-            return assessReadback(try await collector(target, context))
+            return Self.snapshot(from: try await collector(target, context))
         } catch let error as EventListReadbackCollectorError {
             throw EventListMIDINoteReadbackProviderError(collectorError: error)
         }

@@ -1541,6 +1541,7 @@ private final class TempoListFixture: @unchecked Sendable {
             }
         }
         builder.setRole(table, kAXTableRole as String)
+        builder.setTempoTestHeader(table, base: 90_010, titles: ["위치", "템포", "SMPTE 위치"])
         builder.setRole(countText, kAXStaticTextRole as String)
         if let competingCountWitness = self.unreadableCompetingCountWitness {
             builder.setRole(competingCountWitness, kAXStaticTextRole as String)

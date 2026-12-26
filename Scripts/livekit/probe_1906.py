@@ -7,11 +7,13 @@ import shutil
 import signal
 import struct
 import subprocess
+import traceback
 import threading
 import time
 from pathlib import Path
 
-from recipe_runner import FIXTURE, Live, TYPIST, read_table, smf, tone
+from probe_1516 import bring_typist, pump_events, typist_state
+from recipe_runner import FIXTURE, Live, RowTiming, TYPIST, read_table, smf, tone
 
 POINTS = """
 transport.play transport.stop transport.toggle_cycle transport.toggle_metronome
@@ -65,12 +67,16 @@ OFFLINE = {
     "file.marker_delete": [dict(field="marker_delete", marker="#1")],
     "file.region_name": [dict(field="region_name", region="#1", value="Back1906")],
     "file.region_tick": [dict(field="region_tick", region="#1", value=53760)],
-    "file.region_duplicate": [dict(field="region_duplicate", region="#1", tick=53760)],
+    "file.region_duplicate": [dict(field="region_duplicate", region="#1", value=53760)],
     "file.quantize": [dict(field="quantize", region="#1", value=1200)],
     "file.record_sequence": [dict(field="import_midi", region="#1")],
     "file.import_midi": [dict(field="import_midi", region="#1", tick=53760)],
     "file.track_delete": [dict(field="track_delete", channel="Inst 1")],
 }
+
+
+BATCHES = {"files": list(OFFLINE), "controls": POINTS[:15], "plugins": POINTS[15:30],
+           "tracks": POINTS[30:48], "edits": POINTS[48:]}
 
 
 def records(project, with_slot=False):
@@ -90,6 +96,20 @@ def records(project, with_slot=False):
 
 def word(p, offset):
     return struct.unpack_from("<I", p, offset)[0]
+
+
+def mixer_layout(project):
+    rows = list(records(project))
+    strips = []
+    for tag, owner, key, body in rows:
+        if tag != b"OCuA" or key != 65535 or len(body) < 201:
+            continue
+        count, base = struct.unpack_from("<HH", body, 26)
+        keys = [(k, len(p)) for t, o, k, p in rows if t == b"UCuA" and o == owner and k != 65535]
+        if count or keys:
+            strips.append(dict(owner=owner, label=body[60:92].split(b"\0")[0].decode(errors="replace").strip(),
+                               base=base, keys=keys, flags=list(struct.unpack_from(f"<{count}I", body, 132))))
+    return strips
 
 
 def sequences(project):
@@ -299,14 +319,23 @@ def mixer_matches(before, after, reply, indexed):
             and level(fresh(item["sends"][0], "level_display")) == sends[0])
 
 
+def error_frame(exc):
+    frames = traceback.extract_tb(exc.__traceback__)
+    if isinstance(exc, SystemExit) and len(frames) > 1 and frames[-1].name == "stop":
+        return next((f for f in reversed(frames[:-1]) if Path(f.filename).name == "probe_1906.py"), frames[-2])
+    return frames[-1]
+
+
 class Background(Live):
     def read_document_count(self):
         return int(self.osa("get count of documents"))
 
     def other(self):
+        if self.typist is not None and self.typist.poll() is not None:
+            self.typist = None
         if self.typist is None:
-            # Capture resignations in the foreground app's own event loop, including
-            # ones shorter than the polling interval in the caller.
+            self.typed = ""
+            # Keep the child observer for interruptions shorter than our samples.
             hook = """
 from Foundation import NSNotificationCenter
 def resigned(notification):
@@ -320,8 +349,56 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             program = TYPIST.replace("save(); AppHelper.runEventLoop()", hook + "save(); AppHelper.runEventLoop()")
             if program == TYPIST:
                 raise RuntimeError("cannot observe typing interruptions")
-            self.typist = subprocess.Popen(["/usr/bin/python3", "-c", program, str(self.out / "typed.txt"), str(self.losses)])
-        super().other()
+            self.typist = subprocess.Popen(["/usr/bin/python3", "-c", program, str(self.out / "typed.txt"),
+                                             str(self.losses)])
+        bring_typist(self, limit=3)
+
+    def stayed(self):
+        app = self.ax.f["AXUIElementCreateApplication"](self.typist.pid)
+        return (self.typist.poll() is None and self.front_pid() == self.typist.pid
+                and bool(self.get(app, "AXFrontmost")))
+
+    def front_pid(self):
+        # Read the Window Server directly, including during a blocking MCP call.
+        import Quartz
+        windows = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly |
+                                                    Quartz.kCGWindowListExcludeDesktopElements, 0)
+        return next((int(w["kCGWindowOwnerPID"]) for w in windows
+                     if w["kCGWindowLayer"] == 0 and w.get("kCGWindowAlpha", 1) > 0), None)
+
+    def failure(self, exc):
+        frame = error_frame(exc)
+        where = f"{Path(frame.filename).name}:{frame.lineno}"
+        seen = {}
+        try:
+            pump_events()
+            front = self.AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+            seen["pid"] = front.processIdentifier() if front else None
+            seen["bundle"] = front.bundleIdentifier() if front else None
+            seen["front"] = self.front()
+            seen["layer0"] = self.front_pid()
+            if self.typist:
+                seen["helper"] = self.typist.pid
+                seen["typist"] = typist_state(self)
+                app = self.ax.f["AXUIElementCreateApplication"](self.typist.pid)
+                seen["AXFrontmost"] = self.get(app, "AXFrontmost")
+                seen["workspace"] = self.AppKit.NSWorkspace.sharedWorkspace().frontmostApplication().processIdentifier()
+        except Exception as error:
+            seen["focus_unread"] = repr(error)
+        try:
+            if self.read_logic_running():
+                windows = self.get(self.app(), "AXWindows") or []
+                seen["windows"] = [(self.get(w, "AXTitle"), self.get(w, "AXSubrole")) for w in windows]
+                seen["messages"] = [self.get(e, "AXValue") for w in windows for e, _ in self.ax.walk(w, 3)
+                                    if self.get(e, "AXRole") == "AXStaticText"][:8]
+                if self.read_document_count():
+                    seen["logic"] = self.window_evidence()
+        except Exception as error:
+            seen["unread"] = repr(error)
+        self.note(point=getattr(self, "point", "setup"), error=repr(exc), where=where, observed=seen,
+                  traceback=traceback.format_exc())
+        window = (seen.get("windows"), seen.get("messages"), seen.get("logic", {}).get("selected"))
+        return f"{where} pid={seen.get('pid')} bundle={seen.get('bundle') or seen.get('front')} window={str(window)[:95]} {exc!r}"
 
     def close_own(self):
         if not self.read_document_count():
@@ -340,33 +417,41 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             raise ValueError(f"unreadable {key} {flags}")
         return [i for i, v in enumerate(flags) if v]
 
+    def toolbar_controls(self, role):
+        # Transport and view buttons occupy sibling groups on Logic 13.
+        return [(self.get(e, "AXIdentifier"), self.get(e, "AXDescription"), self.get(e, "AXValue"))
+                for bar in self.ax.children(self.window()) if self.get(bar, "AXRole") == "AXToolbar"
+                for e, _ in self.ax.walk(bar, 9) if self.get(e, "AXRole") == role]
+
     def button(self, name):
-        boxes = self.L.control_bar_boxes(self.ax, self.window())
-        match = self.L.target_box(boxes, "transport" + name + "Control")
-        if not match or match[1] not in (0, 1):
-            raise ValueError(f"unknown {name}")
-        return bool(match[1])
+        controls = self.toolbar_controls("AXCheckBox")
+        matches = [value for identifier, _, value in controls if identifier == f"controlBar/{name.lower()}Button"]
+        if len(matches) != 1 or matches[0] not in (0, 1):
+            self.note(point=self.point, toolbar=controls)
+            raise ValueError(f"unknown {name} {matches}")
+        return bool(matches[0])
 
     def read_recording(self):
         return self.button("Record")
 
     def slider(self, key):
-        bar, = [e for e, _ in self.ax.walk(self.window(), 6) if self.get(e, "AXRole") == "AXGroup"
-                and self.L.matches(self.get(e, "AXDescription"), "controlBarGroupLabel")]
-        if key in ("barSliderLabel", "beatSliderLabel"):
-            bar, = [e for e, _ in self.ax.walk(bar, 8) if self.get(e, "AXRole") == "AXGroup"
-                    and self.L.matches(self.get(e, "AXDescription"), "playheadPositionGroupLabel")]
-        value, = [self.get(e, "AXValue") for e, _ in self.ax.walk(bar, 10)
-                  if self.get(e, "AXRole") == "AXSlider" and self.L.matches(self.get(e, "AXDescription"), key)]
-        return float(value)
+        try:
+            if key in ("barSliderLabel", "beatSliderLabel"):
+                return self.position_part(key)
+            value, = [v for _, description, v in self.toolbar_controls("AXSlider") if self.L.matches(description, key)]
+            return float(value)
+        except (ValueError, TypeError):
+            self.note(point=self.point, toolbar=self.toolbar_controls("AXSlider"), requested_slider=key)
+            raise
 
     def read_bar(self):
         return self.slider("barSliderLabel")
 
     def type_while(self, work):
         # Sample throughout the call. A hand-back before the reply still fails.
-        if not self.stayed():
-            raise RuntimeError("typing window lost focus before the call")
+        state = typist_state(self)
+        if not state["ready"] or not self.stayed():
+            raise RuntimeError(f"typing window lost focus before the call {state}")
         losses = self.losses.stat().st_size
         stop, changes, errors = threading.Event(), [], []
         start = time.monotonic()
@@ -374,7 +459,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
         def sample():
             try:
                 while True:
-                    pid = self.AppKit.NSWorkspace.sharedWorkspace().frontmostApplication().processIdentifier()
+                    pid = self.front_pid()
                     if not changes or changes[-1][1] != pid:
                         changes.append((time.monotonic() - start, pid))
                     if stop.wait(.01):
@@ -427,7 +512,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             self.typed += "".join(sent)
             self.sent = len(sent)
             self.note(point=self.point, foreground=changes, typist=self.typist.pid, sent=self.sent, errors=errors)
-        self.focus_ok = (not errors and not thread.is_alive() and not keys.is_alive() and len(changes) == 1
+        self.focus_ok = (typist_state(self)["ready"] and not errors and not thread.is_alive() and not keys.is_alive() and len(changes) == 1
                          and changes[0][1] == self.typist.pid and self.sent > 0 and self.stayed())
         return result
 
@@ -538,7 +623,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             try:
                 self.measure(op, {}, lambda: self.button("Play"), lambda a, b, _: a != b and b == play)
             finally:
-                if not play and self.button("Play"):
+                if self.button("Play"):
                     self.call("transport.stop")
         elif op.startswith("transport.toggle_"):
             name = "Cycle" if op.endswith("cycle") else "Metronome"
@@ -686,29 +771,41 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
         table = read_table()
         recipes = {r["op"]: r for r in table["recipes"]}
         self.apart = False
+        self.prepared, self.share_next = None, False
         self.sent = 0
-        reset = False
+        reset, first = False, True
         for op in POINTS:
             if op not in results:
                 continue
             self.apart = False
             self.point, self.focus_ok = op, False
-            row = recipes.get(op)
-            self.proof_pending = None
-            if op == "midi.read_selected_region_events":
-                # The shared qualification row documents today's partial result. This
-                # probe asks for complete notes matching a separately exported SMF.
-                row = dict(row, expect={"reply_notes": True, "reply_says": {"state": "A", "verified": True,
-                           "selected_region_observation.track_index": 2}})
-                row.pop("answers", None)
-            if reset:
-                self.recover()
-                reset = False
-            self.bring(self.L.LOGIC_BUNDLE)
-            if self.osa("get path of front document") != str(self.copy):
-                raise RuntimeError("lost fixture identity")
-            original = self.overlays()
+            started = time.monotonic()
+            original = None
+            self.timing = RowTiming(time.monotonic(), op)
             try:
+                if reset:
+                    self.recover()
+                    reset = False
+                elif first:
+                    if not self.read_document_count():
+                        self.open_copy()
+                    if self.osa("get path of front document") != str(self.copy):
+                        raise RuntimeError("lost fixture before setup")
+                    self.call("navigate.capture_markers")
+                    self.learn()
+                first = False
+                row = recipes.get(op)
+                self.proof_pending = None
+                if op == "midi.read_selected_region_events":
+                    # The shared qualification row documents today's partial result. This
+                    # probe asks for complete notes matching a separately exported SMF.
+                    row = dict(row, expect={"reply_notes": True, "reply_says": {"state": "A", "verified": True,
+                               "selected_region_observation.track_index": 2}})
+                    row.pop("answers", None)
+                self.bring(self.L.LOGIC_BUNDLE)
+                if self.osa("get path of front document") != str(self.copy):
+                    raise RuntimeError("lost fixture identity")
+                original = self.overlays()
                 self.previous_tracks = self.read_tracks()
                 self.note(point=op, target=str(self.copy), tracks=self.previous_tracks)
                 if row:
@@ -728,16 +825,23 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                                    "project.get_tempo_map")
                 results[op] = ""
             except Exception as exc:
-                results[op] = repr(exc)
+                results[op] = self.failure(exc)
                 reset = True
             finally:
-                self.cleanup(original)
+                self.timing = None
+                if original is not None:
+                    try:
+                        self.cleanup(original)
+                    except Exception as exc:
+                        results[op] += " " + self.failure(exc)
+                        reset = True
+                self.note(point=op, elapsed=time.monotonic()-started)
         self.close_own()
 
     def rename_plan(self, name):
-        report, refused = self.call("project.inspect_session", dict(allow_ui_navigation=True))
+        report, refused = self.call("project.inspect_session", dict(scope="whole_project", domains=["tracks"], allow_ui_navigation=False))
         if refused:
-            raise ValueError("session inspection refused")
+            raise ValueError(f"session inspection refused {report}")
         track, = [t for t in report["tracks"]["rows"] if t["name"] == name]
         policy = dict(schema="logic_pro_mcp_repair_policy.v1", roles=[], outputs=[],
                       targets=[dict(handle="track", track_ref=track["track_ref"])])
@@ -752,26 +856,41 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
         original = self.copy
         tracks = self.read_tracks()
         self.close_own()
+        seed = None
         for point, edits in OFFLINE.items():
             if point not in results:
                 continue
             self.point = point
+            started = time.monotonic()
             target = self.out / (point + ".logicx")
             try:
                 if self.read_document_count():
                     raise RuntimeError("document open before file edit")
                 source = self.out / (point + "-source.logicx")
-                shutil.copytree(self.fixture, source)
-                if point.startswith("file.send_") and point != "file.send_add":
+                needs_send = point.startswith("file.send_") and point != "file.send_add"
+                if needs_send and seed is None:
                     seeded = self.out / (point + "-seed.logicx")
-                    _, failed = self.call("project.offline_edit", dict(source=str(source), destination=str(seeded),
+                    shutil.copytree(self.fixture, seeded)
+                    seed = self.out / (point + "-bus.logicx")
+                    _, failed = self.call("project.offline_edit", dict(source=str(seeded), destination=str(seed),
                                           confirmed=True, edits=OFFLINE["file.send_add"]))
-                    if failed or not saved(seeded, "file.send_add"):
+                    if failed or not saved(seed, "file.send_add"):
+                        seed = None
                         raise ValueError("cannot establish a saved Bus 1 send")
-                    source = seeded
+                shutil.copytree(seed if needs_send else self.fixture, source)
                 params = dict(source=str(source), destination=str(target), confirmed=True)
                 operation = "project.offline_edit"
-                if point == "file.session_repair":
+                if point == "file.third_send":
+                    # Keep the unedited save as a control. Compare property keys
+                    # before and after Logic first loads this version of R11.
+                    self.copy = self.out / "plain-save.logicx"
+                    shutil.copytree(source, self.copy)
+                    self.open_copy()
+                    self.save_owned()
+                    self.close_own()
+                    self.note(point=point, fixture_layout=mixer_layout(source), plain_save_layout=mixer_layout(self.copy))
+                    params["edits"] = edits
+                elif point == "file.session_repair":
                     self.copy = source
                     self.open_copy()
                     plan = self.rename_plan(self.read_tracks()[0])
@@ -811,6 +930,8 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     observed = check_read(target, point, reply, self.out)
                 else:
                     observed = saved(target, point)
+                if point in ("file.third_send", "file.send_add"):
+                    self.note(point=point, independent_layout=mixer_layout(target))
                 self.note(point=point, reopened=str(target), after=after, typed=typed, saved=observed)
                 if point == "file.summing":
                     matches = after in (["Drums"] + tracks, ["Drums"] + tracks[2:])
@@ -827,13 +948,17 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                 if not (self.focus_ok and typed and observed and matches):
                     raise ValueError(f"reopened {after}, saved={observed}, front={self.focus_ok}, typed={typed}")
                 results[point] = ""
+                if point == "file.send_add":
+                    seed = target
             except Exception as exc:
-                results[point] = repr(exc)
+                results[point] = self.failure(exc)
             finally:
-                self.close_own()
+                try:
+                    self.close_own()
+                except Exception as exc:
+                    results[point] += " " + self.failure(exc)
                 self.copy = original
-        if results.keys() & set(POINTS):
-            self.open_copy()
+                self.note(point=point, elapsed=time.monotonic()-started)
 
     def save_owned(self):
         if self.read_document_count() != 1 or self.osa("get path of front document") != str(self.copy):
@@ -859,6 +984,7 @@ def run(args, results):
     it = Background(args.binary, out, True, typing=True)
     it.fixture, it.copy = FIXTURE, out / "Recipes.logicx"
     opened = False
+    it.point = "setup"
     try:
         if it.read_logic_running() and it.read_document_count():
             raise RuntimeError("close existing documents first")
@@ -875,11 +1001,23 @@ def run(args, results):
         it.open_copy()
         it.start()
         if results.keys() & OFFLINE.keys():
-            it.offline(results)
+            it.point = "file fixture"
+            try:
+                it.offline(results)
+            except Exception as exc:
+                detail = it.failure(exc)
+                for point in results.keys() & OFFLINE.keys():
+                    if results[point] == "not run":
+                        results[point] = detail
         if results.keys() & set(POINTS):
-            it.call("navigate.capture_markers")
-            it.learn()
             it.run_points(results)
+    except (Exception, SystemExit, KeyboardInterrupt) as exc:
+        detail = it.failure(exc)
+        for point, status in results.items():
+            if status == "not run":
+                results[point] = f"not run ({it.point}) {detail}"
+        if not any(status.endswith(detail) for status in results.values()):
+            results["cleanup"] = detail
     finally:
         signal.alarm(max(1, min(50, int(deadline - time.monotonic()))))
         try:
@@ -914,9 +1052,11 @@ def main():
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", required=True, type=Path)
     points = list(OFFLINE) + POINTS
-    parser.add_argument("--only", nargs="+", choices=points)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--only", nargs="+", choices=points)
+    group.add_argument("--batch", choices=BATCHES, help="Run one independent part within the ten-minute limit")
     args = parser.parse_args()
-    results = dict.fromkeys(args.only or points, "not run")
+    results = dict.fromkeys(args.only or BATCHES.get(args.batch, points), "not run")
     def stop(*_):
         signal.alarm(45)
         raise SystemExit("time limit or interruption")
@@ -926,11 +1066,13 @@ def main():
     try:
         run(args, results)
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
+        frame = error_frame(exc)
+        detail = f"{Path(frame.filename).name}:{frame.lineno} {exc!r}"
         pending = [point for point, status in results.items() if status == "not run"]
         for point in pending:
-            results[point] = "not run " + repr(exc)
+            results[point] = "not run " + detail
         if not pending:
-            results["cleanup"] = repr(exc)
+            results["cleanup"] = detail
     finally:
         signal.alarm(0)
     for op, reason in results.items():

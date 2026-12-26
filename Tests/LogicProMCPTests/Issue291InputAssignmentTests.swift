@@ -20,6 +20,10 @@ struct Issue291InputAssignmentTests {
         var noEffect = false
         var conflictAfterWrite = false
         var failedWriterOpenAcknowledgement = false
+        var interruptClock: LateMenuClock?
+        var interruptOpen = 1
+        var lingeringWindow = false
+        var selectedRegion: AXUIElement?
         var inputOpens = 0
         var popupReads: [String] = []
         var writerFocusFault: String?
@@ -83,6 +87,7 @@ struct Issue291InputAssignmentTests {
         }
         func action(_ node: AXUIElement, _ action: String) -> Bool {
             if action == kAXCancelAction as String, let open, CFEqual(node, open) {
+                lingeringWindow = interruptClock != nil && inputOpens == 2
                 self.open = nil; f.b.setChildren(f.mixer, f.strips)
                 f.b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.window); return true
             }
@@ -93,6 +98,10 @@ struct Issue291InputAssignmentTests {
                     refreshInputMarks(); f.b.setChildren(f.mixer, f.strips + [open!])
                     if CFEqual(node, input) {
                         inputOpens += 1
+                        if let selectedRegion {
+                            f.b.setAttribute(selectedRegion, kAXSelectedAttribute as String, false)
+                        }
+                        if inputOpens == interruptOpen { interruptClock?.expire() }
                         if inputOpens == 2, let writerFocusFault {
                             let search = f.b.element(291_992)
                             f.b.setRole(search, kAXTextFieldRole as String); f.b.setChildren(search, [])
@@ -139,6 +148,8 @@ struct Issue291InputAssignmentTests {
                     switch lateFault {
                     case "changed_mark": currentBus = 1; refreshInputMarks()
                     case "disabled_leaf": f.b.setAttribute(one, kAXEnabledAttribute as String, false)
+                    case "unread_enabled": f.b.removeAttribute(one, kAXEnabledAttribute as String)
+                    case "missing_mark": f.b.setAttribute(last, "AXMenuItemMarkChar", "")
                     case "detached_leaf": f.b.setChildren(f.b.element(291_987), [last])
                     case "source_changed": f.b.setAttribute(input, kAXDescriptionAttribute as String, "Bus 1")
                     case "wrong_project": f.b.setAttribute(f.window, kAXDocumentAttribute as String, "file:///wrong.logicx")
@@ -147,7 +158,14 @@ struct Issue291InputAssignmentTests {
                     }
                     return [kAXPressAction as String]
                 },
-                setAttributeHandler: { _, _, _ in Issue.record("Parameter setter forbidden"); return false },
+                setAttributeHandler: { [self] node, key, value in
+                    if let selectedRegion, CFEqual(node, selectedRegion), key == kAXSelectedAttribute as String {
+                        f.b.setAttribute(node, key, value)
+                        return true
+                    }
+                    Issue.record("Parameter setter forbidden")
+                    return false
+                },
                 performActionHandler: { [self] in action($0, $1) },
                 performActionResultHandler: { [self] in action($0, $1) ? .success(()) : .failure(.init(raw: -25204)) })
             return .init(logicProPID: base.logicProPID, ax: ax,
@@ -155,7 +173,8 @@ struct Issue291InputAssignmentTests {
                 onScreenWindowList: { [self] in
                     var windows: [[String: Any]] = [[kCGWindowOwnerPID as String: f.pid,
                         kCGWindowNumber as String: 291_999, kCGWindowLayer as String: 0]]
-                    if open != nil { windows.append([kCGWindowOwnerPID as String: f.pid,
+                    defer { lingeringWindow = false }
+                    if open != nil || lingeringWindow { windows.append([kCGWindowOwnerPID as String: f.pid,
                         kCGWindowNumber as String: 291_998, kCGWindowLayer as String: LogicOnScreenWindows.popupMenuLevel]) }
                     return windows
                 }, postPopupMenuEscape: { Issue.record("Escape forbidden") },
@@ -180,6 +199,41 @@ struct Issue291InputAssignmentTests {
             }
         }
     }
+    @Test(arguments: [1, 2])
+    func interruptedInputReadClosesWithoutOpeningAnotherMenu(open: Int) async throws {
+        let fixture = try Fixture()
+        let clock = LateMenuClock()
+        fixture.interruptClock = clock
+        fixture.interruptOpen = open
+        let reply = await OperationTraceContext.$current.withValue(clock.context) {
+            await fixture.write(1)
+        }
+        let body = try #require(sharedJSONObject(reply.message))
+        #expect(body["error"] as? String == "operation_timeout")
+        #expect(fixture.popupReads == (open == 1 ? ["input"] : ["input", "output", "input"]))
+        if open == 2 { #expect(body["popup_menu_state"] as? String == "closed") }
+        #expect(fixture.leafPresses.isEmpty)
+        #expect(fixture.open == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func verifiedInputFinishesRegionRestoration(restored: Bool) throws {
+        var restorationCalls = 0
+        let reply = AccessibilityChannel.finishVerifiedInput(["after": 6]) {
+            restorationCalls += 1
+            return restored
+        }
+        let body = try #require(sharedJSONObject(reply.message))
+        #expect(body["state"] as? String == (restored ? "A" : "B"))
+        let reported = try #require(body["region_selection_restored"] as? Bool)
+        if restored {
+            #expect(reported)
+        } else {
+            #expect(!reported)
+        }
+        #expect(body["after"] as? Int == 6)
+    }
+
     @Test("Actual checked input changes and explicitly requested inverse", arguments: [1, 256])
     func writesOnlyTheExactOfferedInput(_ destination: Int) async throws {
         let f = try Fixture()
@@ -201,6 +255,15 @@ struct Issue291InputAssignmentTests {
         #expect(f.currentBus == before)
         #expect(f.open == nil)
     }
+    @Test func unreadInputFormatDoesNotBlockTheCheckedWrite() async throws {
+        let f = try Fixture()
+        f.f.b.removeAttribute(f.f.modes[0], kAXValueAttribute as String)
+        let body = try #require(sharedJSONObject(await f.write(1).message))
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(body["dependency_check"] as? String == "unverified")
+        #expect(f.leafPresses == [1])
+    }
+
     @Test func returnedInputInverseIsBoundAndSingleUse() async throws {
         let f = try Fixture()
         let body = try #require(sharedJSONObject(await f.write(1).message))
@@ -261,6 +324,50 @@ struct Issue291InputAssignmentTests {
         #expect(f.inputOpens == 0 && f.leafPresses.isEmpty)
     }
 
+    @Test func staleInputRestoresRegionClearedByCheckedRead() async throws {
+        let fixture = try Fixture()
+        let f = fixture.f, b = f.b
+        let content = b.element(291_996), region = b.element(291_997)
+        let children = AXHelpers.getChildren(f.window, runtime: f.logic.ax)
+        let rail = try #require(children.first)
+        b.setRole(rail, kAXGroupRole as String)
+        b.setAttribute(rail, kAXDescriptionAttribute as String, "Tracks header")
+        b.setAttribute(f.window, kAXPositionAttribute as String, axPoint(0, 0))
+        b.setAttribute(f.window, kAXSizeAttribute as String, axSize(1200, 400))
+        for (index, header) in f.headers.enumerated() {
+            b.setAttribute(header, kAXPositionAttribute as String, axPoint(0, CGFloat(100 + index * 60)))
+            b.setAttribute(header, kAXSizeAttribute as String, axSize(200, 40))
+        }
+        b.setChildren(f.window, children + [content])
+        b.setRole(content, kAXGroupRole as String)
+        b.setAttribute(content, kAXDescriptionAttribute as String, "Tracks contents")
+        b.setChildren(content, [region])
+        b.setRole(region, kAXLayoutItemRole as String)
+        b.setAttribute(region, kAXDescriptionAttribute as String, "Visible MIDI Region")
+        b.setAttribute(region, kAXHelpAttribute as String, "Region starts at 1 bars and ends at 2 bars, MIDI region.")
+        b.setAttribute(region, kAXPositionAttribute as String, axPoint(240, 108))
+        b.setAttribute(region, kAXSizeAttribute as String, axSize(320, 24))
+        b.setAttribute(region, kAXSelectedAttribute as String, true)
+        fixture.selectedRegion = region
+        let priorTracks = f.headers.map { AXValueExtractors.extractSelectedState($0, runtime: fixture.runtime.ax) }
+        let context = OperationTraceContext(menuRoute: "mixer.set_input_bus_verified")
+        let result = await OperationTraceContext.$current.withValue(context) {
+            await fixture.write(1, expected: 1)
+        }
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["error"] as? String == "stale_snapshot")
+        #expect(fixture.inputOpens == 1)
+        #expect(fixture.leafPresses.isEmpty)
+        let attempted = try #require(body["write_attempted"] as? Bool)
+        #expect(!attempted)
+        let finalTracks = f.headers.map { AXValueExtractors.extractSelectedState($0, runtime: fixture.runtime.ax) }
+        #expect(finalTracks == priorTracks)
+        let selected = try #require(AXValueExtractors.extractSelectedState(region, runtime: fixture.runtime.ax))
+        #expect(selected)
+        let restored = try #require(body["region_selection_restored"] as? Bool)
+        #expect(restored)
+    }
+
     @Test("Replacement and actual current input must agree before a write", arguments: [false, true])
     func refusesMissingReplacementOrStaleBefore(_ stale: Bool) async throws {
         let f = try Fixture()
@@ -286,7 +393,7 @@ struct Issue291InputAssignmentTests {
         #expect(f.open == nil)
         #expect(body["popup_menu_state"] as? String == "closed" || body["popup_menu_state"] as? String == "dismissed")
     }
-    @Test(arguments: ["changed_mark", "disabled_leaf"])
+    @Test(arguments: ["changed_mark", "disabled_leaf", "unread_enabled", "missing_mark"])
     func finalInputChoiceStillRequiresExpectedMarkAndEnabledLeaf(_ fault: String) async throws {
         let f = try Fixture()
         f.lateFault = fault

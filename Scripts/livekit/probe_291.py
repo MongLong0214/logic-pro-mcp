@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import time
+import traceback
 import uuid
 from pathlib import Path
 
@@ -25,6 +26,42 @@ POINTS = ("population32", "input-change", "input-restore", "receiver-graph",
           "send-add-inverse", "send-recreate", "send-change", "send-graph", "send-restore", "send-remove",
           "sidechain-change", "sidechain-restore", "cancel", "physical-output",
           "physical-restore", "unreadable-after", "cleanup")
+
+
+class RoutingLive(Live):
+    def record_reply(self, op, params, front, start, result):
+        reply, refused = super().record_reply(op, params, front, start, result)
+        if op == "mixer.ensure_aux_bus_verified" and reply.get("error") == "routing_dependency_unknown":
+            # The fixture closes its project as it unwinds. Read before returning to it.
+            try:
+                self.note(aux_route_ax=self.aux_route_ax(reply.get("strips", [])))
+            except TimeoutError:
+                raise
+            except Exception as error:
+                self.note(aux_route_read_error=location(error))
+        return reply, refused
+
+    def aux_route_ax(self, unread):
+        window = self.window()
+        area, = self.project_mixers(window)
+        names = {item.get("name") for item in unread}
+        rows = []
+        for index, (name, row) in enumerate(self.named_strips(area)):
+            if name not in names:
+                continue
+            children = self.ax.children(row)
+            controls = [{key: self.get(child, key) for key in
+                         ("AXRole", "AXDescription", "AXHelp", "AXValue", "AXValueDescription", "AXEnabled")}
+                        for child in children]
+            rows.append(dict(index=index, name=name, frame=self.ax.frame(row), controls=controls))
+        parent = self.get(area, "AXParent")
+        return dict(window=self.get(window, "AXTitle"), viewport=self.ax.frame(parent) if parent is not None else None,
+                    rows=rows)
+
+
+def location(error):
+    frame = traceback.extract_tb(error.__traceback__)[-1]
+    return f"{Path(frame.filename).name}:{frame.lineno} {error!r}"
 
 
 def require(condition, seen):
@@ -512,10 +549,10 @@ def main():
     signal.signal(signal.SIGALRM, timeout)
     signal.alarm(520)
     try:
-        from session_fixture import make
+        from session_fixture import make, report_window, unexpected
 
         args.out.mkdir(parents=True)
-        it = Live(args.binary, args.out, False)
+        it = RoutingLive(args.binary, args.out, False)
         require(it.L.logic_pid() and it.osa("get count of documents") == "0", "need empty running Logic")
         it.start()
         folder = args.out.resolve() / "fixture"
@@ -538,7 +575,7 @@ def main():
         locale = it.locale()
         it.note(locale=locale)
         require(locale in ("en-US", "ko-KR"), locale)
-        with it.mixer_for_read():
+        with it.mixer_for_read(), report_window(it):
             exercise(it, results, facts)
         it.close_own()
         flat = folder / "LostReadback291.logicx"
@@ -549,11 +586,11 @@ def main():
         subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(flat)], check=True, timeout=15)
         it.bring(it.L.LOGIC_BUNDLE)
         it.ready()
-        with it.mixer_for_read():
+        with it.mixer_for_read(), report_window(it):
             unreadable_after(it, facts)
         results["unreadable-after"] = None
     except Exception as error:
-        failure = repr(error)
+        failure = unexpected(it, error) if it else location(error)
     finally:
         signal.alarm(65)
         try:
@@ -575,7 +612,7 @@ def main():
             if opened:
                 results["cleanup"] = None
         except Exception as error:
-            results["cleanup"] = repr(error)
+            results["cleanup"] = location(error)
         signal.alarm(0)
     passed = 0
     for point in POINTS:

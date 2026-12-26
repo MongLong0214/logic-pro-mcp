@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """#2012. Run under LIVE.lock on an empty, running Logic host."""
 import argparse
+from contextlib import contextmanager
 import json
 import shutil
 import signal
@@ -12,7 +13,7 @@ from pathlib import Path
 
 from recipe_runner import FIXTURE
 from probe_menu_interruptions import LiveMenu, failure, logic, window_reading
-from probe_slot_kinds import modes, owned, require, select_mode, setup
+from probe_slot_kinds import modes, owned, require, select_mode, setup, stack_routes
 
 
 def verify(reply, names, pairs):
@@ -45,34 +46,41 @@ def routing(it, report, state):
     for field, op, start, end in [
             ("output", "set_output_verified", stereo, other),
             ("sends", "set_send_output_verified", bus[0][0], stereo)]:
-        for direction, old, new in [("write", start, end), ("restore", end, start)]:
-            def slot():
-                value = it.read_strip(1, field)
-                if field == "output":
-                    return value
-                (route, bypass), = value
-                require(bypass == bus[0][1], "send bypass changed")
-                return route
+        with point(it, op):
+            if field == "output":
+                it.match_bus_format(1, other)
+                require(state() == baseline, "format setup changed the routing view or selection")
+            for direction, old, new in [("write", start, end), ("restore", end, start)]:
+                def slot():
+                    value = it.read_strip(1, field)
+                    if field == "output":
+                        return value
+                    (route, bypass), = value
+                    require(bypass == bus[0][1], "send bypass changed")
+                    return route
 
-            ref = it.reference(1)
-            params = dict(target_ref=ref, expected_current=old, destination=new)
-            if field == "sends":
-                params.update(ordinal=it.send_ordinal(), replace_existing=True)
-            previous = slot()
-            require(previous == old and state() == baseline, f"{op} expected={old} AX={previous} or UI drift")
-            body, refused = it.call("mixer." + op, params)
-            time.sleep(.4)
-            observed = slot()
-            require(observed == new and not refused and body.get("after") == new
-                    and body.get("state") == "A" and body.get("verified") is True,
-                    f"{op} {direction} AX={observed} receipt={body}")
-            report(op+"."+direction, dict(before=previous, after=observed))
-            require(state() == baseline, "view, selection or scroll changed after " + op)
+                ref = it.reference(1)
+                params = dict(target_ref=ref, expected_current=old, destination=new)
+                if field == "sends":
+                    params.update(ordinal=it.send_ordinal(), replace_existing=True)
+                previous = slot()
+                require(previous == old and state() == baseline, f"{op} expected={old} AX={previous} or UI drift")
+                body, refused = it.call("mixer." + op, params)
+                time.sleep(.4)
+                observed = slot()
+                require(observed == new and not refused and body.get("after") == new
+                        and body.get("state") == "A" and body.get("verified") is True,
+                        f"{op} {direction} AX={observed} receipt={body}")
+                report(op+"."+direction, dict(before=previous, after=observed))
+                require(state() == baseline, "view, selection or scroll changed after " + op)
+    if hasattr(it, "errors"):
+        require(not any(op in it.errors for op in ("set_output_verified", "set_send_output_verified")),
+                "incomplete routing observations")
     report("All.routing_ui", "restored")
 
 
 def check_layout(view, names, filters):
-    require(len(names) == {"Tracks": 11, "All": 30}[view] and names.count("Probe return 3") == 2
+    require(len(names) == {"Tracks": 11, "All": 30}[view]
             and filters == [1]*8, f"{view} strips={len(names)} filters={filters} names={names}")
 
 
@@ -80,61 +88,139 @@ def layout(it, view):
     mixer, = it.project_mixers(owned(it))
     groups = [it.ax.children(e) for e, _ in it.ax.walk(it.get(mixer, "AXParent"), 6)
               if it.get(e, "AXRole") == "AXGroup"]
-    boxes, = [g for g in groups if len(g) == 8 and all(it.get(e, "AXRole") == "AXCheckBox" for e in g)]
+    matches = [g for g in groups if len(g) == 8 and all(it.get(e, "AXRole") == "AXCheckBox" for e in g)]
+    boxes = matches[0] if len(matches) == 1 else []
     names = it.read_strip_names()
-    check_layout(view, names, [it.get(e, "AXValue") for e in boxes])
-    return names
+    return names, [it.get(e, "AXValue") for e in boxes]
 
 
-def observe_pairs(it, names):
-    tracks = it.read_tracks()
+def sample_complete(status, landed, readings):
+    # A single AX traversal took 995 ms in All. Always collect the second
+    # observation before applying the budget for additional settlement.
+    return status or landed or (len(readings) >= 2 and readings[-1]["ms"] >= 850)
+
+
+def selection_reader(it, view, names, tracks):
+    window = owned(it)
+    area, = it.project_mixers(window)
+    held = it.headers()
+    rail = it.get(held[0], "AXParent")
+    require(len(held) == len(tracks), "track rail changed")
+
+    def header_selection():
+        require([h for h in it.ax.children(rail) if it.get(h, "AXRole") == "AXLayoutItem"] == held,
+                "header identities moved")
+        flags = [it.get(h, "AXSelected") for h in held]
+        require(all(value in (0, 1) for value in flags), f"unreadable selection {flags}")
+        return [i for i, value in enumerate(flags) if value]
 
     def choose(index):
-        area, = it.project_mixers(owned(it))
-        def children():
+        require(owned(it) == window, "lost project window")
+        owner = it.get(area, "AXWindow")
+        require(owner == window or (owner is None and list(it.project_mixers(window)) == [area]),
+                "lost original Mixer")
+
+        def rows():
             return [e for e in it.ax.children(area) if it.get(e, "AXRole") == "AXLayoutItem"]
-        rows = children()
-        require(len(rows) == len(names) and it.strip(rows[index])["name"] == names[index],
+
+        items = rows()
+        require(len(items) == len(names) and it.strip(items[index])["name"] == names[index],
                 "strip census changed")
-        require(it.ax.set(area, "AXSelectedChildren", [rows[index]]) == 0, f"Mixer selection {index}")
-        time.sleep(.25)
-        rows = children()
-        require(list(it.get(area, "AXSelectedChildren") or []) == [rows[index]]
-                and it.read_tracks() == tracks, f"unverified Mixer selection {index}")
-        return it.read_tracks_selected()
+        start = time.monotonic()
+        status = it.ax.set(area, "AXSelectedChildren", [items[index]])
+        readings = []
+        while True:
+            time.sleep(.08)
+            items = rows()
+            selected = it.get(area, "AXSelectedChildren")
+            indices = None if selected is None else [items.index(e) if e in items else -1 for e in selected]
+            headers = header_selection()
+            readings.append(dict(ms=round((time.monotonic()-start)*1000), strips=indices, headers=headers))
+            landed = (status == 0 and indices == [index] and len(readings) > 1
+                      and readings[-2]["strips"] == indices and readings[-2]["headers"] == headers)
+            if sample_complete(status, landed, readings):
+                break
+        current = [next((it.get(e, "AXDescription") for e in it.ax.children(h)
+                         if it.get(e, "AXRole") == "AXTextField"), None) for h in held]
+        it.note(view=view, select=index, name=names[index], status=status, readings=readings,
+                headers=current, landed=landed)
+        require(current == tracks and len(items) == len(names), f"population moved selecting {index}")
+        if not landed:
+            print(view, "selection unavailable", index, names[index], status, readings, file=sys.stderr)
+            return None
+        return headers
+    return choose
 
-    return pair_walk(tracks, names, choose), choose
 
-
-def pair_walk(tracks, names, choose):
+def pair_walk(tracks, names, choose, require_duplicate=True, pairs=None):
     # Challenge from a different header. A trackless return can retain the
     # preceding track, even when that track and return have identical names.
     anchors = [names.index(tracks[i]) for i in (0, 1) if names.count(tracks[i]) == 1]
     require(len(anchors) == 2, "missing selection anchors")
-    pairs = {}
+    if pairs is None:
+        pairs = {}
+    unavailable = []
     for j in range(len(names)):
         selected = choose(j)
-        if len(selected) == 1:
+        if selected is None:
+            unavailable.append(j)
+        if selected is not None and len(selected) == 1:
             other = int(selected == [0])
             require(choose(anchors[other]) == [other], "anchor did not land")
             landed = choose(j)
-            if landed == [other]:
+            if landed is None:
+                unavailable.append(j)
+            if landed is None or landed == [other]:
                 continue
             require(landed == selected, f"unstable header for strip {j}: {selected}, {landed}")
             i, = landed
             require(i not in pairs, f"multiple strips select header {i}")
             pairs[i] = j
-    duplicate = tracks.index("Probe return 3")
-    require(0 in pairs and 1 in pairs and duplicate in pairs and len(names) > len(pairs),
+    unresolved = [j for j in unavailable if any(i not in pairs and name == names[j]
+                                                for i, name in enumerate(tracks))]
+    require(not unresolved, f"unverified candidate strips {unresolved}, observed pairs {pairs}")
+    duplicate = tracks.index("Probe return 3") if "Probe return 3" in tracks else None
+    require(0 in pairs and 1 in pairs and (duplicate in pairs or (not require_duplicate and duplicate is None))
+            and len(names) > len(pairs),
             f"incomplete Mixer observations {pairs}")
-    require(choose(pairs[duplicate]) == [duplicate], "duplicate header not selected")
+    anchor = duplicate if duplicate is not None else 0
+    require(choose(pairs[anchor]) == [anchor], "final header not selected")
     return pairs
+
+
+@contextmanager
+def point(it, name):
+    try:
+        yield
+    except TimeoutError:
+        raise
+    except Exception as exc:
+        if not hasattr(it, "errors"):
+            raise
+        reading = window_reading(it)
+        it.note(point=name, error=failure(exc), window=reading)
+        it.errors[name] = failure(exc)
+        print(name, failure(exc), json.dumps(reading, default=str), file=sys.stderr)
 
 
 def measure(it, view, report):
     select_mode(it, "mixerPresentation"+view)
-    names = layout(it, view)
-    pairs, choose = observe_pairs(it, names)
+    names, filters = layout(it, view)
+    with point(it, view+".layout"):
+        check_layout(view, names, filters)
+        report(view+".layout", dict(strips=len(names), filters=filters))
+    tracks = it.read_tracks()
+    choose = selection_reader(it, view, names, tracks)
+    pairs = {}
+    with point(it, view+".pairs"):
+        pair_walk(tracks, names, choose, require_duplicate="duplicate" not in it.errors, pairs=pairs)
+        report(view+".pairs", pairs)
+    if view+".pairs" in it.errors:
+        # Establish only the requested routing track from a distinct anchor.
+        with point(it, view+".anchor"):
+            first, second = (names.index(n) for n in tracks[:2] if names.count(n) == 1)
+            require(choose(first) == [0] and choose(second) == [1], "no routing anchor")
+            pairs[1] = second
 
     import objc
     from Foundation import NSBundle
@@ -186,44 +272,64 @@ def measure(it, view, report):
 
     with ThreadPoolExecutor(max_workers=1) as pool, (it.out / "viewport.jsonl").open("a") as log:
         for run in range(2):
-            owned(it)
-            controls = bars()
-            before = sample(controls, True)
-            mode = modes(it)[0]
-            lists = it.get(pane, "AXValue")
-            focus = it.get(it.app(), "AXFocusedUIElement")
-            if len(before["headers"]) != 1 or len(before["child"]) != 1 or -1 in before["child"]:
-                raise RuntimeError("singleton selection required")
-            start = time.monotonic()
+            with point(it, view+f".inspect{run+1}"):
+                owned(it)
+                controls = bars()
+                before = sample(controls, True)
+                mode = modes(it)[0]
+                lists = it.get(pane, "AXValue")
+                focus = it.get(it.app(), "AXFocusedUIElement")
+                if len(before["headers"]) != 1 or len(before["child"]) != 1 or -1 in before["child"]:
+                    raise RuntimeError("singleton selection required")
+                start = time.monotonic()
 
-            def emit(**fields):
-                print(json.dumps(dict(run=run, seconds=time.monotonic()-start, **fields)), file=log, flush=True)
+                def emit(**fields):
+                    print(json.dumps(dict(run=run, seconds=time.monotonic()-start, **fields)), file=log, flush=True)
 
-            emit(before=before, mode=mode, lists=lists)
-            call = pool.submit(it.call, "project.inspect_session", {"allow_ui_navigation": True})
-            try:
-                while not call.done():
-                    emit(sample=sample(controls))
-                    time.sleep(.025)
-            except TimeoutError:
-                it.server.terminate()
-                raise
-            reply, refused = call.result()
-            time.sleep(.3)
-            owned(it)
-            final_controls = bars()
-            after = sample(final_controls, True)
-            restored = (controls == final_controls and before == after and mode == modes(it)[0] and lists == it.get(pane, "AXValue")
-                        and focus == it.get(it.app(), "AXFocusedUIElement") and headers == it.headers())
-            emit(after=after, restored=restored, refused=refused, error=reply.get("error"))
-            require(layout(it, view) == names, "layout changed")
-            summary = verify(reply, names, pairs)
-            require(mode == "mixerPresentation"+view and restored and not refused,
-                    f"{view} restored={restored} error={reply.get('error')} {summary}")
-            emit(**summary)
-            report(view+f".inspect{run+1}", summary)
+                emit(before=before, mode=mode, lists=lists)
+                call = pool.submit(it.call, "project.inspect_session", {"allow_ui_navigation": True})
+                try:
+                    while not call.done():
+                        emit(sample=sample(controls))
+                        time.sleep(.025)
+                except TimeoutError:
+                    it.server.terminate()
+                    raise
+                except Exception:
+                    # Never overlap the next inspection with an unfinished call.
+                    call.result()
+                    raise
+                reply, refused = call.result()
+                time.sleep(.3)
+                owned(it)
+                final_controls = bars()
+                after = sample(final_controls, True)
+                restored = (controls == final_controls and before == after and mode == modes(it)[0] and lists == it.get(pane, "AXValue")
+                            and focus == it.get(it.app(), "AXFocusedUIElement") and headers == it.headers())
+                emit(after=after, restored=restored, refused=refused, error=reply.get("error"))
+                require(layout(it, view) == (names, filters), "layout changed")
+                summary = verify(reply, names, pairs)
+                require(mode == "mixerPresentation"+view and restored and not refused,
+                        f"{view} restored={restored} error={reply.get('error')} {summary}")
+                emit(**summary)
+                report(view+f".inspect{run+1}", summary)
     if view == "All":
-        require(choose(pairs[1]) == [1], "routing selection failed")
+        # Bus writes require every potential receiver exposed. Measure
+        # the folded census first, then establish a fresh routing baseline.
+        if "Probe track 3" not in tracks and "Probe track 4" not in tracks:
+            verify_folder(it, leave_open=True)
+        it.show_bus_receivers()
+        names, filters = layout(it, view)
+        check_layout(view, names, filters)
+        mixer, = it.project_mixers(owned(it))
+        headers = it.headers()
+        pane = it.pane("listEditors")
+        tracks = it.read_tracks()
+        require(tracks[:2] == [it.names["track0"], it.names["track1"]] and pane is not None,
+                f"routing rail changed: {tracks}")
+        choose = selection_reader(it, view, names, tracks)
+        first, second = (names.index(n) for n in tracks[:2] if names.count(n) == 1)
+        require(choose(first) == [0] and choose(second) == [1], "routing selection failed")
         def state():
             owned(it)
             return modes(it)[0], sample(bars(), True), it.get(pane, "AXValue")
@@ -231,25 +337,22 @@ def measure(it, view, report):
 
 
 def require_switch(before, tracks):
-    require(before["headers"] == tracks and before["strips"][:4] == tracks
+    require(before["headers"] == tracks and before["strips"][:len(tracks)] == tracks
             and tracks[2] and before["strips"].count(tracks[2]) == 1
             and [a["index"] for a in before["arrows"]] == [2]
-            and [b["index"] for b in before["switches"]] == [2] and before["switches"][0]["AXEnabled"] == 1,
-            "no unique enabled Mixer switch for folded folder")
+            and [b["index"] for b in before["switches"]] == [2],
+            "no unique Mixer switch for folded folder")
 
 
 def require_expansion(after, expected):
     require(after["status"] == 0 and after["headers"] == expected, f"folder expansion failed: {after}")
 
 
-def expand_stack(it):
-    it.set_pane("mixer", True)
+def verify_folder(it, prior_routes=None, *, leave_open=False):
     select_mode(it, "mixerPresentationTracks")
     tracks = it.read_tracks()
     members = ["Probe track 3", "Probe track 4"]
-    if len(tracks) == 6 and tracks[3:5] == members:
-        return
-    require(len(tracks) == 4 and tracks[:2] == ["Probe track 1", "Probe track 2"]
+    require(len(tracks) == (5 if prior_routes is not None else 6) and tracks[:2] == ["Probe track 1", "Probe track 2"]
             and not set(members).intersection(tracks), f"unexpected folded rail {tracks}")
     expected = tracks[:3] + members + tracks[3:]
 
@@ -275,16 +378,35 @@ def expand_stack(it):
 
     before, buttons = snapshot("before")
     require_switch(before, tracks)
+    # Like TrackStacks.toggleDisclosure, prove the press by the resulting rail.
     status = it.ax.perform(buttons[0][1], "AXPress")
     it.note(stack="press", status=status)
     end = time.monotonic() + 3
     while time.monotonic() < end and it.read_tracks() != expected:
         time.sleep(.1)
-    after, _ = snapshot("after", status=status)
+    after, switches = snapshot("after", status=status)
     require_expansion(after, expected)
+    # Two ordinary strips stay in All even with the folder folded. Return
+    # to the original six headers before measuring either presentation.
+    if prior_routes is not None:
+        now = stack_routes(it, "expanded")
+        require(len(now) == len(prior_routes)+1 and now[2]["name"] == tracks[2]
+                and not now[2]["sends"] and now[:2]+now[3:] == prior_routes,
+                f"residual folder changed routing: {prior_routes} -> {now}")
+        after, switches = snapshot("before_refold")
+    require_switch(after, expected)
+    if leave_open:
+        return
+    status = it.ax.perform(switches[0][1], "AXPress")
+    end = time.monotonic() + 3
+    while time.monotonic() < end and it.read_tracks() != tracks:
+        time.sleep(.1)
+    folded, _ = snapshot("folded", status=status)
+    require_expansion(folded, tracks)
+    require_switch(folded, tracks)
 
 
-def live(args, report):
+def live(args, report, errors):
     args.out.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix="all-view-", dir=args.out)).resolve()
 
@@ -295,6 +417,7 @@ def live(args, report):
             return super().send(method, params, limit)
 
     it = AllView(args.binary, out, False)
+    it.errors = errors
     it.pid = it.L.logic_pid()
     it.copy = out / FIXTURE.name
     it.pinned_document = str(it.copy)
@@ -307,26 +430,48 @@ def live(args, report):
         it.open_fixture()
         it.ax.perform(owned(it), "AXRaise")
         time.sleep(.3)
+        it.set_pane("inspector", False)
         it.set_pane("mixer", True)
         select_mode(it, "mixerPresentationTracks")
-        # R11 has audio and instrument tracks already. The slot census
-        # normally adds two more, which would change the 11/30 reproduction.
+        # Use the original slot census fixture, including both added tracks.
         require(len(it.read_tracks()) == 4, "expected the four-track R11 fixture")
-        setup(it, add_tracks=())
-        expand_stack(it)
+        stack = setup(it)
+        with point(it, "folder"):
+            if getattr(it, "stack_mismatch", None):
+                raise RuntimeError("stack creation returned created_stack_mismatch, residual folder verified independently")
+            require(stack, "stack creation refused, see records.jsonl")
+            it.set_pane("mixer", True)
+            verify_folder(it)
+            report("folder", it.read_tracks())
         tracks = it.read_tracks()
-        require({"Probe track 3", "Probe track 4"} <= set(tracks)
-                and tracks[:2] == ["Probe track 1", "Probe track 2"]
+        require(tracks[:2] == ["Probe track 1", "Probe track 2"]
                 and {"Probe return 1", "Probe return 2", "Probe return 3"} <= set(it.read_strip_names()),
                 f"fixture incomplete: {tracks}")
-        # Make one non-target strip ambiguous against a trackless return.
-        _, refused = it.call("tracks.rename", {"index": tracks.index("Probe track 4"), "name": "Probe return 3"})
-        require(not refused and it.read_strip_names().count("Probe return 3") == 2, "duplicate label not observed")
-        tracks = it.read_tracks()
         it.names.update(track0=tracks[0], track1=tracks[1])
         report("fixture", tracks)
+        with point(it, "duplicate"):
+            # Use an ordinary header outside the folder. Its members can be
+            # visible while their Mixer selection still belongs to the stack.
+            index = tracks.index("Probe track 6")
+            require(index < len(tracks) and tracks.count(tracks[index]) == 1, "ambiguous duplicate target")
+            def selection(stage):
+                mixer, = it.project_mixers(owned(it))
+                rows = [e for e in it.ax.children(mixer) if it.get(e, "AXRole") == "AXLayoutItem"]
+                selected = it.get(mixer, "AXSelectedChildren")
+                it.note(rename=stage, target=index, headers=it.read_tracks_selected(),
+                        strips=None if selected is None else [rows.index(e) if e in rows else -1 for e in selected])
+
+            from probe_slot_kinds import select_fixture_track
+            select_fixture_track(it, index)
+            selection("before")
+            receipt, refused = it.call("tracks.rename", {"index": index, "name": "Probe return 3"})
+            selection("after")
+            require(not refused and it.read_tracks() == tracks[:index] + ["Probe return 3"] + tracks[index+1:]
+                    and it.read_strip_names().count("Probe return 3") == 2, f"duplicate label not observed: {receipt}")
+            report("duplicate", index)
         for view in ("Tracks", "All"):
-            measure(it, view, report)
+            with point(it, view):
+                measure(it, view, report)
     except Exception as exc:
         reading = window_reading(it)
         print(failure(exc), json.dumps(reading, ensure_ascii=False, default=str), file=sys.stderr)
@@ -345,11 +490,16 @@ def live(args, report):
 
 
 def check(report):
+    slow = dict(ms=995, strips=[5], headers=[5])
+    assert not sample_complete(0, False, [slow])
+    assert sample_complete(0, True, [slow, slow])
+    assert sample_complete(0, False, [slow, dict(slow, headers=[4])])
     folded = ["Probe track 1", "Probe track 2", "Sub 1", "Logic Pro Virtual Out 1"]
     expanded = folded[:3] + ["Probe track 3", "Probe track 4"] + folded[3:]
     before = dict(headers=folded, strips=folded + ["Aux"], arrows=[dict(index=2)],
                   switches=[dict(index=2, AXEnabled=1)])
     require_switch(before, folded)
+    require_switch(dict(before, switches=[dict(index=2, AXEnabled=False)]), folded)
     require_expansion(dict(headers=expanded, status=0), expanded)
     for invalid in (lambda: require_switch(dict(before, switches=before["switches"] * 2), folded),
                     lambda: require_switch(dict(before, strips=folded[::-1]), folded),
@@ -373,6 +523,17 @@ def check(report):
 
     duplicate = "Probe return 3"
     assert pair_walk(["A", "B", duplicate], ["B", duplicate, "A", duplicate], choose) == {0: 2, 1: 0, 2: 3}
+    check_layout("Tracks", ["ordinary"] * 11, [1]*8)
+    assert pair_walk(["A", "B", duplicate], ["B", duplicate, "A", duplicate, "Virtual Out"],
+                     lambda j: None if j == 4 else choose(j)) == {0: 2, 1: 0, 2: 3}
+    partial = {}
+    try:
+        pair_walk(["A", "B", duplicate, "Virtual Out"], ["B", duplicate, "A", duplicate, "Virtual Out"],
+                  lambda j: None if j == 4 else choose(j), pairs=partial)
+    except RuntimeError:
+        assert partial == {0: 2, 1: 0, 2: 3}
+    else:
+        raise AssertionError("accepted unavailable candidate")
     rows = [dict(strip_index=i, name=n, mixer_strip_ref=str(i)) for i, n in enumerate(["Aux", "Aux", "Audio"])]
     binding = dict(track_index=1, mixer_strip_ref="2")
     reply = dict(strips=dict(rows=rows), associations=dict(rows=[binding]))
@@ -397,6 +558,9 @@ def check(report):
         sends = [[dict(kind="bus", number=3), False]]
         output = dict(kind="stereo_output")
         count = 0
+
+        def match_bus_format(self, index, bus):
+            assert index == 1 and bus == dict(kind="bus", number=1)
 
         def reference(self, index):
             self.count += 1
@@ -460,12 +624,14 @@ def main():
     if not args.check and not (args.binary and args.out):
         parser.error("need --binary and --out")
     points = (["folder", "reordered", "refusals"] if args.check else
-              ["fixture", "Tracks.inspect1", "Tracks.inspect2", "All.inspect1", "All.inspect2"])
+              ["fixture", "folder", "duplicate", "Tracks.layout", "Tracks.pairs", "Tracks.inspect1", "Tracks.inspect2",
+               "All.layout", "All.pairs", "All.inspect1", "All.inspect2"])
     points += ["set_output_verified.write", "set_output_verified.restore",
                "set_send_output_verified.write", "set_send_output_verified.restore", "All.routing_ui"]
     if not args.check:
         points.append("cleanup")
     passed = set()
+    errors = {}
 
     def report(point, detail):
         passed.add(point)
@@ -478,13 +644,18 @@ def main():
         else:
             signal.signal(signal.SIGALRM, timeout)
             signal.alarm(560)
-            live(args, report)
+            live(args, report, errors)
     except Exception as exc:
-        missing = [point for point in points if point not in passed]
-        for point in missing:
-            print("FAIL", point, failure(exc) if point == missing[0] else "blocked by " + missing[0])
+        errors["fatal"] = failure(exc)
     finally:
         signal.alarm(0)
+    for name in points:
+        if name not in passed:
+            group = name.partition(".")[0]
+            reason = errors.get(name) or errors.get(group) or errors.get("fatal")
+            if not reason and group.startswith("set_"):
+                reason = errors.get("All")
+            print("FAIL", name, reason or "precondition failed")
     print(f"RESULT {len(passed)}/{total}")
     return int(len(passed) != total)
 

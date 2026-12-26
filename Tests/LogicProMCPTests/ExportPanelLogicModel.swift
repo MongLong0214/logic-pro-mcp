@@ -28,6 +28,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
     /// The folder sheet opens without the keyboard focus.
     var focusStaysAway = false
     var pathOnDeactivation: String?
+    var deactivatesBeforePath = false
     private var foregroundReads = 0
     var backgroundDuringSheet = false
     var changeEditorOnBlur = false, replaceSheetOnBlur = false
@@ -231,7 +232,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case kAXFocusedAttribute as String where id == ID.path: return true
         case kAXFrontmostAttribute as String where pathOnDeactivation != nil && sheet != nil:
             foregroundReads += 1
-            if foregroundReads == 1 { return true }
+            if foregroundReads == 1 && !deactivatesBeforePath { return true }
             sheet = pathOnDeactivation
             return false
         case kAXFrontmostAttribute as String where backgroundDuringSheet && sheet != nil: return false

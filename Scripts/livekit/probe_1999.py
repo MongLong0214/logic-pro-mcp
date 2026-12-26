@@ -116,10 +116,11 @@ static const struct { const void *hook, *original; } hooks[] = {
 
 
 def poller_root(symbol):
-    # An async hop loses the StatePoller frame. These are the four AX
-    # entry points it calls during these trials (StatePoller.swift:1019,
+    # An async hop loses the StatePoller frame. These are the five AX
+    # entry points it calls during these trials (StatePoller.swift:983, 1019,
     # 1118, 1130, 1255). Keep synchronous readTrackStates(from:) in the search.
     return ("logicpromcp11statepollerc" in symbol.lower()
+            or symbol.startswith("_$s11LogicProMCP20AccessibilityChannelC21defaultGetProjectInfo7runtime")
             or symbol.startswith("_$s11LogicProMCP20AccessibilityChannelC15readTrackStates12stoppingWhen")
             or symbol.startswith("_$s11LogicProMCP20AccessibilityChannelC15readMixerStates12stoppingWhen")
             or symbol.startswith("_$s11LogicProMCP20AccessibilityChannelC17defaultGetMarkers7runtime")
@@ -245,7 +246,7 @@ def added_audio(it, before, after):
 def measure(it, check):
     exact = (it.environment["locale"] == "en-US" and it.environment["version"] == "13.0.1"
              and it.environment["build"] == "7801.111.1")
-    check("reporter_environment", exact, f"diagnostic only {it.environment}")
+    print("NOTE reporter_environment", "reporter match" if exact else "diagnostic only", it.environment, flush=True)
     skip_tables(it)
     pid = it.L.logic_pid()
 
@@ -337,4 +338,4 @@ def measure(it, check):
 
 if __name__ == "__main__":
     labels = ("closed_get_regions", "closed_create_audio", "open_get_regions", "open_create_audio", "timeout")
-    run(measure, "reporter_environment", *(point for label in labels for point in (label, label + "_search_end")), live=Timed)
+    run(measure, *(point for label in labels for point in (label, label + "_search_end")), live=Timed)

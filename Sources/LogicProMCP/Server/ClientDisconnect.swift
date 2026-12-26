@@ -258,7 +258,14 @@ final class DisconnectShutdown: @unchecked Sendable {
     /// The drain limit for a cause. Stdout is usable when stdin ended, so owed replies get time;
     /// when stdout is gone no reply can be written and only the mutation drain applies.
     func drainLimit(for reason: String) -> TimeInterval {
-        reason.hasPrefix("stdin_") ? replyDrainSeconds : drainSeconds
+        guard reason.hasPrefix("stdin_") else { return drainSeconds }
+        // EOF still has a reply pipe. Checked routing may need a second
+        // association walk and popup read after the destination was pressed.
+        if replyDrainSeconds == Self.replyDrainSeconds, pendingReplies() > 0,
+           let operation = inFlightMutation(),
+           ["logic_mixer.set_input_bus_verified", "logic_mixer.ensure_aux_bus_verified",
+            "logic_mixer.remove_aux_bus_verified"].contains(operation) { return 30 }
+        return replyDrainSeconds
     }
 
     private static func nanoseconds(_ seconds: TimeInterval) -> UInt64 { UInt64(seconds * 1_000_000_000) }

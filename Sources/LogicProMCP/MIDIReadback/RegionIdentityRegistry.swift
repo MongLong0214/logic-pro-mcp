@@ -37,6 +37,8 @@ struct SelectedMIDIRegion {
     private var populationProven: Bool
     private var savedOrderProven = false
     private var liveOrigin: Int64?
+    private var startsOnBar: Bool?
+    private var requiresExactOrigin = false
 
     /// Keep both selections and the collector in one synchronous lifetime. No client of
     /// this type can construct a target, supply a region path or reuse a previous selection.
@@ -64,13 +66,22 @@ struct SelectedMIDIRegion {
               case .success(let document?) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
               let url = URL(string: document), url.isFileURL,
               url.standardizedFileURL.path.utf8.elementsEqual(project.path.utf8),
-              let content = uniqueContent(window: window, runtime: runtime.ax),
-              case .success(let inventory) = AccessibilityChannel.enumerateRegionItems(
+              let content = uniqueContent(window: window, runtime: runtime.ax)
+        else {
+            Log.info("MIDI recording baseline unavailable: window, project path or Arrange content", subsystem: "midi")
+            return nil
+        }
+        guard case .success(let inventory) = AccessibilityChannel.enumerateRegionItems(
                 in: window, content: content, requiringCompleteTraversal: true, keepingOutOfView: true,
                 eventRows: EventListReadbackCollector.censusRows(in: window, runtime: runtime.ax),
-                insideTables: true, runtime: runtime),
-              inventory.readsWholeTree, inventory.layoutItemCount == inventory.regions.count
-        else { return nil }
+                insideTables: true, runtime: runtime) else {
+            Log.info("MIDI recording baseline unavailable: region traversal", subsystem: "midi")
+            return nil
+        }
+        guard inventory.readsWholeTree, inventory.layoutItemCount == inventory.regions.count else {
+            Log.info("MIDI recording baseline incomplete: whole=\(inventory.readsWholeTree) items=\(inventory.layoutItemCount) regions=\(inventory.regions.count)", subsystem: "midi")
+            return nil
+        }
         return RecordingBaseline(project: project, window: window, entries: inventory.regions.map { ($0.item, $0.info) })
     }
 
@@ -104,16 +115,36 @@ struct SelectedMIDIRegion {
     }
     private static let references = References()
 
+    static func recordingAddition(before: [AXUIElement], after: [AXUIElement]) -> Int? {
+        var prior = AXHelpers.ElementIdentitySet()
+        var current = AXHelpers.ElementIdentitySet()
+        for item in before { prior.insert(item) }
+        for item in after { current.insert(item) }
+        let additions = after.indices.filter { !prior.contains(after[$0]) }
+        guard prior.count == before.count, current.count == after.count,
+              after.count == before.count + 1, additions.count == 1 else {
+            Log.info("MIDI recording delta refused: before=\(before.count) distinctBefore=\(prior.count) after=\(after.count) distinctAfter=\(current.count) added=\(additions.count)", subsystem: "midi")
+            return nil
+        }
+        return additions.first
+    }
+
     static func bindRecording(_ intent: RecordedMIDIIntent, cache: StateCache, region: RegionInfo) -> String? {
         let before = intent.before
-        guard let after = recordingBaseline(before.project), CFEqual(before.window, after.window),
-              after.entries.count == before.entries.count + 1,
-              before.entries.allSatisfy({ old in after.entries.contains(where: { CFEqual(old.0, $0.0) }) }),
-              let (item, info) = after.entries.first(where: { entry in
-                  !before.entries.contains(where: { CFEqual($0.0, entry.0) })
-              }), AccessibilityChannel.observedRegionKind(info) == "midi", info.name.utf8.elementsEqual(region.name.utf8),
-              info.trackIndex == region.trackIndex, info.startBar == region.startBar, info.endBar == region.endBar
+        guard let after = recordingBaseline(before.project) else { return nil }
+        guard CFEqual(before.window, after.window) else {
+            Log.info("MIDI recording window replaced", subsystem: "midi")
+            return nil
+        }
+        guard let index = recordingAddition(before: before.entries.map { $0.0 }, after: after.entries.map { $0.0 })
         else { return nil }
+        let (item, info) = after.entries[index]
+        guard AccessibilityChannel.observedRegionKind(info) == "midi", info.name.utf8.elementsEqual(region.name.utf8),
+              info.trackIndex == region.trackIndex, info.startBar == region.startBar, info.endBar == region.endBar
+        else {
+            Log.info("MIDI recording result differs: track=\(info.trackIndex) bars=\(info.startBar)-\(info.endBar) sameName=\(info.name.utf8.elementsEqual(region.name.utf8))", subsystem: "midi")
+            return nil
+        }
         references.save(intent.id, .init(cache: cache, project: before.project, reference: nil,
                                          target: nil, recording: (intent, item, info)))
         return intent.id
@@ -126,6 +157,11 @@ struct SelectedMIDIRegion {
             self.intent = intent
             self.reference = reference
         }
+    }
+
+    static func projectChanged(_ before: StateCache.ProjectIdentity?, _ after: StateCache.ProjectIdentity?) -> Bool {
+        guard let before, let after else { return false }
+        return before.epoch != after.epoch || !before.path.utf8.elementsEqual(after.path.utf8)
     }
 
     static func readCurrent(cache: StateCache, reference: String? = nil, sequence: String? = nil,
@@ -145,14 +181,22 @@ struct SelectedMIDIRegion {
         }
         let attempt = try acquire(runtime: runtime, project: before, previous: previous)
         let after = await cache.currentProjectIdentity()
-        guard before == after, reference == nil || attempt.binding != nil else {
+        guard !projectChanged(before, after),
+              reference == nil || (before != nil && after != nil && attempt.binding != nil) else {
             throw Reader.ReadAttemptFailure(refusal: reference == nil ? .selectionChanged : .staleReference,
                 rowSelectionWriteAttempted: attempt.read.rowSelectionWriteAttempted,
                 rowSelectionRestored: attempt.read.rowSelectionRestored)
         }
         var result = attempt.read
         result.binding = attempt.binding
-        guard let after, let target = attempt.target, let binding = attempt.binding else { return result }
+        guard before != nil, let after else {
+            result.canonicalUnavailable = "project_identity_unread"
+            return result
+        }
+        guard let target = attempt.target, let binding = attempt.binding else {
+            result.canonicalUnavailable = "region_owner_unproven"
+            return result
+        }
         guard target.liveOrigin != nil, let url = URL(string: target.document), url.isFileURL,
               url.standardizedFileURL.path.utf8.elementsEqual(after.path.utf8) else {
             if reference != nil {
@@ -160,6 +204,7 @@ struct SelectedMIDIRegion {
                     rowSelectionWriteAttempted: result.rowSelectionWriteAttempted,
                     rowSelectionRestored: result.rowSelectionRestored)
             }
+            result.canonicalUnavailable = target.liveOrigin == nil ? "whole_bar_origin_unproven" : "project_path_unconfirmed"
             return result
         }
         if reference == nil {
@@ -171,13 +216,22 @@ struct SelectedMIDIRegion {
         guard let saved = attempt.saved, let assemble = attempt.assemble,
               let origin = binding.identity.startTick else { return result }
         let evidence = assemble(after.epoch)
-        let snapshot = assessReadback(evidence)
-        guard snapshot.complete, case let .live(witness) = evidence.timing else { return result }
+        let snapshot = EventListMIDINoteReadbackProvider.snapshot(from: evidence)
+        guard snapshot.complete, case let .live(witness) = evidence.timing else {
+            result.canonicalUnavailable = snapshot.partialReason ?? "timing_unproven"
+            Log.info("MIDI assessment incomplete: \(snapshot.partialReason ?? "timing")", subsystem: "midi")
+            return result
+        }
         let qualified = QualifiedProviderRegistry().permitsEventList(version: saved.version, build: saved.build,
                                                                      locale: saved.locale)
         let read = Reader.CanonicalRead(snapshot: snapshot, origin: origin, divisions: witness.timing.divisions,
                                         version: saved.version, build: saved.build, locale: saved.locale)
-        if qualified { result.canonical = read } else { result.candidate = read }
+        if qualified {
+            result.canonical = read
+        } else {
+            result.candidate = read
+            result.canonicalUnavailable = "event_list_provider_unqualified"
+        }
         if sequence != nil {
             result.comparison = verifyRegion(observed: snapshot, expected: expected)
         }
@@ -202,13 +256,14 @@ struct SelectedMIDIRegion {
                     throw error
                 }
                 if let prior = previous?.target {
-                    guard let target, prior.sameTarget(as: target) else { throw Reader.Refusal.staleReference }
+                    guard let target, prior.liveOrigin == target.liveOrigin, prior.sameTarget(as: target) else { throw Reader.Refusal.staleReference }
                 }
                 if let original {
                     if let target, !original.sameTarget(as: target) { throw Reader.Refusal.selectionChanged }
                     renewed = target
                 } else {
                     original = target
+                    original?.requiresExactOrigin = previous != nil
                 }
                 return selection
             },
@@ -219,26 +274,40 @@ struct SelectedMIDIRegion {
                 return attempt
             }
         )
-        guard let target = original, renewed != nil, target.populationProven,
+        guard var target = original, let renewed, target.populationProven,
               result.rawRegionPath.utf8.elementsEqual(target.region.name.utf8)
         else { return (result, nil, nil, nil, nil) }
+        // A missing bar witness cannot invalidate the legacy raw AX observation.
+        // Neither a retained reference nor canonical timing may use a one-sided witness.
+        if renewed.liveOrigin == nil { target.liveOrigin = nil }
         let proof = RegistryResolvedIdentityProof(
             boundRegion: previous?.reference ?? MIDIRegionReference(
                 targetRef: TargetReference(rawValue: "rgn_" + UUID().uuidString), regionIndex: target.ordinal
             ),
             identity: ResolvedRegionIdentity(name: target.region.name, ordinal: target.ordinal, startTick: nil)
         )
-        guard let saved, let renewed, renewed.savedObservation(project, runtime: runtime) == saved,
-              let table, let harvest = table.selectedHarvest, let filters = table.selectedFilters,
-              SavedEventTiming.eventCountMatches(table.rawItemCountText, total: table.rows.count, locale: saved.locale),
-              let placement = saved.placement(named: target.region.name, track: target.region.trackIndex),
-              let liveOrigin = renewed.liveOrigin, liveOrigin == target.liveOrigin,
+        func partial(_ stage: String) -> (Reader.PartialRead, RegistryResolvedIdentityProof?,
+                ((UInt64) -> EventListReadbackEvidence)?, SavedObservation?, Self?) {
+            if project != nil { Log.info("MIDI read evidence missing: \(stage)", subsystem: "midi") }
+            var raw = result
+            if project != nil { raw.canonicalUnavailable = stage }
+            return (raw, proof, nil, nil, target)
+        }
+        guard let saved else { return partial(target.savedOrderProven ? "clean_save_unread" : "saved_track_order_unproven") }
+        guard renewed.savedObservation(project, runtime: runtime) == saved else { return partial("clean_save_not_reconfirmed") }
+        guard let table, let harvest = table.selectedHarvest, let filters = table.selectedFilters else { return partial("harvest_or_filters_unread") }
+        guard SavedEventTiming.eventCountMatches(table.rawItemCountText, total: table.rows.count, locale: saved.locale)
+        else { return partial("event_count_unconfirmed") }
+        guard let placement = saved.placement(named: target.region.name, track: target.region.trackIndex)
+        else { return partial("saved_placement_unproven") }
+        guard let liveOrigin = renewed.liveOrigin, liveOrigin == target.liveOrigin,
               liveOrigin == placement.origin,
               placement.length > 0, placement.length % (4 * LogicProjectData.Regions.ppq) == 0,
-              target.region.endBar - target.region.startBar == placement.length / (4 * LogicProjectData.Regions.ppq),
-              let timing = SavedEventTiming.resolve(table.rows, notes: placement.notes,
+              target.region.endBar - target.region.startBar == placement.length / (4 * LogicProjectData.Regions.ppq)
+        else { return partial("arrange_bounds_unconfirmed") }
+        guard let timing = SavedEventTiming.resolve(table.rows, notes: placement.notes,
                                                     origin: placement.origin, locale: saved.locale)
-        else { return (result, proof, nil, nil, target) }
+        else { return partial("timing_or_note_occurrences_unconfirmed") }
 
         let bound = RegistryResolvedIdentityProof(boundRegion: proof.boundRegion, identity: .init(
             name: target.region.name, ordinal: target.ordinal, startTick: placement.origin))
@@ -261,14 +330,26 @@ struct SelectedMIDIRegion {
     // sample of its members. The selection is the exact set of elements, and the closing lane read
     // must name the same elements the opening inventory read. A positive
     // selection has an AX item. Proving absence requires broader coverage.
-    private static func observe(runtime: AXLogicProElements.Runtime) throws -> (Reader.SelectionObservation, Self?) {
+    private static func observe(runtime: AXLogicProElements.Runtime, renewing: Bool = false) throws
+        -> (Reader.SelectionObservation, Self?) {
         let ax = runtime.ax
         guard case .found(let window) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
               let content = uniqueContent(window: window, runtime: ax)
         else { throw Reader.Refusal.selectionUnreadable }
-        let eventRows = EventListReadbackCollector.censusRows(in: window, runtime: ax)
+        let started = ContinuousClock.now
+        defer {
+            let elapsed = started.duration(to: .now)
+            if elapsed > .seconds(2) {
+                Log.info("MIDI region census took \(elapsed)", subsystem: "midi")
+            }
+        }
+        // The opening and closing inventory include the full Event cell census.
+        // During paging renew the physical Arrange target with the verified rail
+        // reader. The collector separately renews the Event table and row order.
+        let eventRows = renewing ? nil : EventListReadbackCollector.censusRows(in: window, runtime: ax)
         guard case .success(let inventory) = AccessibilityChannel.enumerateRegionItems(
-                in: window, content: content, requiringCompleteTraversal: true, keepingOutOfView: true, eventRows: eventRows, insideTables: true, runtime: runtime
+                in: window, content: content, requiringCompleteTraversal: true, keepingOutOfView: true,
+                eventRows: eventRows, insideTables: !renewing, runtime: runtime
               ),
               let selected = AccessibilityChannel.selectedRegionEntries(from: inventory, runtime: ax)
         else { throw Reader.Refusal.selectionUnreadable }
@@ -285,7 +366,7 @@ struct SelectedMIDIRegion {
         }
         guard selection.scopeComplete else { throw Reader.Refusal.selectionScopeIncomplete }
         guard case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(
-                in: window, runtime: runtime, eventRows: eventRows, insideTables: true),
+                in: window, runtime: runtime),
               case .success(let lanes) = AXHelpers.childrenResult(content, runtime: ax)
         else { throw Reader.Refusal.selectionUnreadable }
         var sampled = [SampledList(content, kAXChildrenAttribute, lanes)]
@@ -314,7 +395,7 @@ struct SelectedMIDIRegion {
         } else { savedOrder = false }
         var timelineScrollable = false
         let completeWorkspace = workspaceCoverage(content: content, headers: headers, window: window, runtime: runtime,
-            eventRows: eventRows, savedOrder: savedOrder, hasSelection: !selected.isEmpty,
+            savedOrder: savedOrder, hasSelection: !selected.isEmpty,
             timelineScrollable: &timelineScrollable, sampled: &sampled)
         func scopeFailure() -> Reader.Refusal {
             if savedOrder && timelineScrollable { return .selectionGap(.timeline) }
@@ -352,6 +433,7 @@ struct SelectedMIDIRegion {
         guard sampled.reversed().allSatisfy({ $0.unchanged(ax) }) else { throw Reader.Refusal.selectionUnreadable }
         guard headers.count == inventory.trackHeaderCount, rail.count == headers.count, aligned else {
             if selected.isEmpty { throw Reader.Refusal.selectionScopeIncomplete }
+            Log.info("MIDI rail alignment refused: headers=\(headers.count) labels=\(rail.count) lanes=\(lanes.count)", subsystem: "midi")
             throw Reader.Refusal.regionBindingUnavailable
         }
         let populationProven = allTracksAccountedFor && completeWorkspace
@@ -360,7 +442,12 @@ struct SelectedMIDIRegion {
             return (selection, nil)
         }
         guard selected.count == 1 else { return (selection, nil) }
-        guard var target = binding?.target else { throw Reader.Refusal.regionBindingUnavailable }
+        guard var target = binding?.target else {
+            let index = selected[0].identity.trackIndex
+            let matches = rail.indices.contains(index) ? rail.filter({ $0 == rail[index] }).count : 0
+            Log.info("MIDI region binding refused: track=\(index) matchingHeaders=\(matches) regions=\(inventory.regions.count)", subsystem: "midi")
+            throw Reader.Refusal.regionBindingUnavailable
+        }
         // A name-only Event List path cannot distinguish two lanes with
         // equally named regions. Allow an unbound read of existing rows,
         // never a minted owner or row materialization on that evidence.
@@ -499,7 +586,7 @@ struct SelectedMIDIRegion {
     // still omit a region sharing the displayed path on another horizontal page.
     private static func workspaceCoverage(
         content: AXUIElement, headers: [AXUIElement], window: AXUIElement, runtime: AXLogicProElements.Runtime,
-        eventRows: EventListReadbackCollector.CensusRows?, savedOrder: Bool, hasSelection: Bool,
+        savedOrder: Bool, hasSelection: Bool,
         timelineScrollable: inout Bool, sampled: inout [SampledList]
     ) -> Bool {
         let ax = runtime.ax
@@ -510,7 +597,7 @@ struct SelectedMIDIRegion {
             guard let enabled: NSNumber = AXHelpers.getAttribute(bar, kAXEnabledAttribute, runtime: ax) else { return false }
             return CFGetTypeID(enabled) == CFBooleanGetTypeID() && !enabled.boolValue
         }
-        guard let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime, eventRows: eventRows, insideTables: true),
+        guard let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime),
               case .success(let rows) = AXHelpers.childrenResult(rail, runtime: ax),
               rows.count == headers.count, zip(rows, headers).allSatisfy({ CFEqual($0, $1) }),
               let left = parent(rail), let right = parent(content), !CFEqual(left, right),
@@ -567,6 +654,10 @@ struct SelectedMIDIRegion {
         headers: [AXUIElement], rail: [String], lanes: [AXUIElement],
         window: AXUIElement, content: AXUIElement, runtime: AXLogicProElements.Runtime
     ) -> (target: Self, children: [AXUIElement])? {
+        func unavailable(line: Int = #line) -> (target: Self, children: [AXUIElement])? {
+            Log.info("MIDI region owner refused at line \(line)", subsystem: "midi")
+            return nil
+        }
         let ax = runtime.ax
         guard case .success(let document?) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
               let url = URL(string: document), url.isFileURL,
@@ -580,7 +671,7 @@ struct SelectedMIDIRegion {
               !region.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               region.kind == "midi", region.startBar > 0, region.endBar >= region.startBar,
               inventory.regions.allSatisfy({ !$0.info.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
-        else { return nil }
+        else { return unavailable() }
         let candidates = inventory.regions.filter { $0.info.trackIndex == region.trackIndex && $0.info.name == region.name }
         guard candidates.count == 1, let entry = candidates.first, CFEqual(entry.item, item),
               AccessibilityChannel.observedRegionKind(entry.info) == "midi",
@@ -600,12 +691,13 @@ struct SelectedMIDIRegion {
               let title = AXHelpers.getDescription(area, runtime: ax), !title.isEmpty,
               case .success(let children) = AXHelpers.childrenResult(area, runtime: ax),
               let ordinal = children.firstIndex(where: { CFEqual($0, entry.item) })
-        else { return nil }
+        else { return unavailable() }
 
-        guard rail.filter({ $0 == title }).count == 1, rail[region.trackIndex] == title else { return nil }
+        guard rail.filter({ $0 == title }).count == 1, rail[region.trackIndex] == title else { return unavailable() }
         // The population proof is attached by `observe` after its closing lane read.
         var target = Self(window: window, document: document, header: headers[region.trackIndex],
                           area: area, item: entry.item, region: region, ordinal: ordinal, populationProven: false)
+        target.startsOnBar = AccessibilityChannel.regionStartsOnBar(help: entry.info.rawHelp)
         target.liveOrigin = barOrigin(help: entry.info.rawHelp, start: region.startBar, end: region.endBar)
         return (target, children)
     }
@@ -622,16 +714,22 @@ struct SelectedMIDIRegion {
 
     func matches(window current: AXUIElement, path: String, runtime: AXLogicProElements.Runtime) -> Bool {
         guard CFEqual(window, current), path.utf8.elementsEqual(region.name.utf8),
-              let observation = try? Self.observe(runtime: runtime), let target = observation.1 else { return false }
-        return sameTarget(as: target)
+              let observation = try? Self.observe(runtime: runtime, renewing: true), let target = observation.1 else { return false }
+        return (!requiresExactOrigin || liveOrigin == target.liveOrigin) && sameTarget(as: target)
     }
 
     var permitsMaterialization: Bool { populationProven }
 
+    static func barAlignmentChanged(_ before: Bool?, _ after: Bool?) -> Bool {
+        guard let before, let after else { return false }
+        return before != after
+    }
+
     private func sameTarget(as other: Self) -> Bool {
         CFEqual(window, other.window) && document.utf8.elementsEqual(other.document.utf8)
             && CFEqual(header, other.header) && CFEqual(area, other.area) && CFEqual(item, other.item)
-            && liveOrigin == other.liveOrigin && region == other.region && ordinal == other.ordinal && populationProven == other.populationProven
+            && !Self.barAlignmentChanged(startsOnBar, other.startsOnBar)
+            && region == other.region && ordinal == other.ordinal && populationProven == other.populationProven
     }
 }
 
@@ -676,28 +774,32 @@ extension SelectedMIDIRegion {
         let build: String
 
         func placement(named name: String, track: Int) -> (origin: Int64, length: Int, notes: [LogicProjectData.Note])? {
+            func unavailable(line: Int = #line) -> (origin: Int64, length: Int, notes: [LogicProjectData.Note])? {
+                Log.info("MIDI saved placement refused at line \(line)", subsystem: "midi")
+                return nil
+            }
             guard let data = try? LogicProjectData(bytes: Array(bytes)),
                   let names = SavedTrackRail.names(in: data), names.indices.contains(track),
-                  let run = try? data.arrangeRun() else { return nil }
+                  let run = try? data.arrangeRun() else { return unavailable() }
             // timeSignatures() has a display fallback. Require a real signature event.
             let meters = data.sequences().prefix(6).flatMap { data.events(of: $0.events) }.filter { $0.type == 0x30 }
             guard meters.count == 1, let meter = meters.first, meter.tick <= LogicProjectData.Regions.barOne,
                   data.bytes[meter.head + 12] == 4, data.bytes[meter.head + 11] == 2,
-                  data.timeSignatures() == [.init(tick: meter.tick, numerator: 4, denominator: 4)] else { return nil }
+                  data.timeSignatures() == [.init(tick: meter.tick, numerator: 4, denominator: 4)] else { return unavailable() }
             // regions() deliberately omits empty MIDI sequences. Identify the song
             // through its enclosing Arrange run, never through an empty name match.
-            guard let first = run.first, let last = run.last else { return nil }
+            guard let first = run.first, let last = run.last else { return unavailable() }
             let containers = data.sequences().filter {
                 $0.header.start < data.records[first].start && $0.events.start > data.records[last].start
             }
-            guard containers.count == 1, let container = containers.first else { return nil }
+            guard containers.count == 1, let container = containers.first else { return unavailable() }
             let placements = data.events(of: container.events).filter { $0.type == LogicProjectData.Regions.midiEntry }
-            guard placements.allSatisfy({ $0.lines.count >= 4 }) else { return nil }
+            guard placements.allSatisfy({ $0.lines.count >= 4 }) else { return unavailable() }
             let named = placements.filter { event in
                 let slot = LogicProjectData.u32(data.bytes, event.head + LogicProjectData.Regions.slotAt)
                 return data.sequence(slot: slot).flatMap { data.sequenceName($0.header) } == name
             }
-            guard named.count == 1, let event = named.first else { return nil }
+            guard named.count == 1, let event = named.first else { return unavailable() }
             let slot = LogicProjectData.u32(data.bytes, event.head + LogicProjectData.Regions.slotAt)
             guard let seq = data.sequence(slot: slot),
                   data.sequences().filter({ LogicProjectData.u16(data.bytes, $0.header.start + LogicProjectData.Markers.slotAt) == slot }).count == 1,
@@ -705,11 +807,11 @@ extension SelectedMIDIRegion {
                   LogicProjectData.u16(data.bytes, event.head + 16) == data.arrangeRows(run)[track].objectID,
                   data.bytes[event.head + 13] & LogicProjectData.Regions.loopBit == 0,
                   data.nameEnd(seq.header) + 228 <= seq.header.end,
-                  LogicProjectData.u32(data.bytes, data.nameEnd(seq.header) + 4) == 0 else { return nil }
+                  LogicProjectData.u32(data.bytes, data.nameEnd(seq.header) + 4) == 0 else { return unavailable() }
             let origin = LogicProjectData.u32(data.bytes, event.head + 4) - LogicProjectData.Regions.entryBarOne
             let length = LogicProjectData.u32(data.bytes, data.nameEnd(seq.header) + 60)
             guard origin >= 0, length > 0,
-                  LogicProjectData.u32(data.bytes, data.nameEnd(seq.header) + 224) == origin else { return nil }
+                  LogicProjectData.u32(data.bytes, data.nameEnd(seq.header) + 224) == origin else { return unavailable() }
             if seq.events.payloadSize == 16, LogicProjectData.u16(data.bytes, seq.events.payload) == 0xF1 {
                 return (Int64(origin), length, [])
             }
@@ -720,10 +822,10 @@ extension SelectedMIDIRegion {
                   entry.start >= LogicProjectData.Regions.barOne, let sequence = entry.sequence,
                   entry.entryHead == event.head, entry.slot == slot,
                   let content = data.midiContent(sequence), !content.events.isEmpty,
-                  content.events.allSatisfy({ $0.type & 0xF0 == 0x90 }) else { return nil }
+                  content.events.allSatisfy({ $0.type & 0xF0 == 0x90 }) else { return unavailable() }
             let regions = data.midiRegions().filter { $0.slot == entry.slot }
             guard regions.count == 1, let saved = regions.first, saved.name.utf8.elementsEqual(name.utf8),
-                  saved.notes.count == content.events.count else { return nil }
+                  saved.notes.count == content.events.count else { return unavailable() }
             return (Int64(origin), length, saved.notes)
         }
     }

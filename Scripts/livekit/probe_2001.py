@@ -160,9 +160,12 @@ def safe_cancel(it, logic, baseline, panel, sheet, field, allowed):
             found = [c for c, _ in it.ax.walk(sheet, 4) if it.get(c, "AXRole") == "AXButton"
                      and it.get(c, "AXIdentifier") == "CloseButton"]
             close = found[0] if len(found) == 1 else None
+        path = it.get(field, "AXValue")
         if (it.get(sheet, "AXIdentifier") != "GoToWindow" or editor(it, sheet) != field
-                or it.get(field, "AXValue") not in allowed):
+                or path not in allowed):
             return refuse("sheet, field or destination changed")
+    if sheet is not None and close is None and allowed == [""]:
+        return refuse("sheet Close missing after clearing path")
     if close is None and button is None:
         return refuse("no owned Cancel or Close button")
     if list(it.get(logic, "AXWindows") or []) != list(windows):
@@ -182,6 +185,13 @@ def safe_cancel(it, logic, baseline, panel, sheet, field, allowed):
                 return refuse("unreadable panel after Close")
             if sheet not in children:
                 return safe_cancel(it, logic, baseline, panel, None, None, [])
+        # GoToWindow can consume the first Close by clearing the probe's
+        # typed edit. Retry only that transition, after a fresh census.
+        current = editor(it, sheet)
+        value = it.get(current, "AXValue") if current is not None else None
+        it.note(sheet_after_close=dict(same_field=current == field, before=path, after=value))
+        if path and current == field and value == "":
+            return safe_cancel(it, logic, baseline, panel, sheet, field, [""])
         return refuse("owned sheet still attached after Close")
     return it.ax.perform(button, "AXPress") == 0
 
@@ -189,6 +199,14 @@ def safe_cancel(it, logic, baseline, panel, sheet, field, allowed):
 def editor(it, sheet):
     fields = [e for e, _ in it.ax.walk(sheet, 4) if it.get(e, "AXIdentifier") == "PathTextField"]
     return fields[0] if len(fields) == 1 else None
+
+
+def panel_gone(panels):
+    for _ in range(30):
+        if not panels():
+            return True
+        time.sleep(.1)
+    return False
 
 
 def bounce(it, check):
@@ -323,8 +341,7 @@ def attempt(it, check, conflict):
                 allowed.append("")
             if field is None or not safe_cancel(it, logic, baseline, owned, sheet, field, allowed):
                 raise RuntimeError("no safe Cancel after complete window census")
-            time.sleep(.5)
-            if panels():
+            if not panel_gone(panels):
                 raise RuntimeError("panel still open after probe cleanup")
 
 

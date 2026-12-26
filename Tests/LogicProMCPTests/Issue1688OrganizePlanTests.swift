@@ -516,6 +516,22 @@ struct Issue1688OrganizePlanTests {
         #expect(!executable)
     }
 
+    @Test func retentionFailureDistinguishesProjectAndSize() async {
+        let cache = StateCache()
+        let path = "/tmp/Organize.logicx"
+        await cache.updateProject(ProjectInfo(name: "Organize", filePath: path))
+        let epoch = await cache.auditSnapshot().projectEpoch
+        let oversized = String(repeating: "x", count: StateCache.sessionCaptureByteLimit + 1)
+        let size = await cache.storeSessionReport(id: "s", json: oversized, capturedEpoch: epoch, capturedPath: path)
+        #expect(size == .reportTooLarge)
+        let other = await cache.storeSessionReport(id: "s", json: "{}", capturedEpoch: epoch, capturedPath: "/tmp/Other.logicx")
+        #expect(other == .pathChanged)
+        await cache.advanceProjectEpoch()
+        let stale = await cache.storeSessionReport(id: "s", json: "{}", capturedEpoch: epoch, capturedPath: path)
+        #expect(stale == .epochChanged)
+        #expect(await cache.retainedSessionReport(id: "s") == nil)
+    }
+
     @Test func cancelledJournalAccountsForEntirePlan() throws {
         let rename = SagaStep(operationID: .tracksRename, targetRef: nil, params: ["name": .string("Lead")],
                               expectedInverse: .init(operationID: .tracksRename, valueParameter: "name"))

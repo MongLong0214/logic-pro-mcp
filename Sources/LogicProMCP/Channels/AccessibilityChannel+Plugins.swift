@@ -64,6 +64,14 @@ extension AccessibilityChannel {
         )
     }
 
+    // The insert itself can occupy Logic through the ordinary two-second
+    // grace. Reserve bounded time for the chain census before admitting the
+    // leaf. The choice still uses the original admission deadline.
+    static func admitPluginInsertChoice() -> Bool {
+        OperationTraceContext.current?.reserveMenuCleanup?()
+        return OperationTraceContext.admitMenuChoice()
+    }
+
     static func defaultInsertPlugin(
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
@@ -371,7 +379,7 @@ extension AccessibilityChannel {
         var acquired: AXUIElement?
         let selection: MenuSelectionOutcome
         if let selectPlugin {
-            selection = maySelect() && OperationTraceContext.admitMenuChoice()
+            selection = maySelect() && admitPluginInsertChoice()
                 ? await selectPlugin(spec, app, configuration, runtime.ax) : .noPathWalked([])
         } else {
             selection = await selectLivePluginFromOpenMenu(
@@ -960,7 +968,7 @@ extension AccessibilityChannel {
               let leaf = menuItem(named: wanted, in: menu, runtime: runtime) else {
             return .leafMissing(wanted: preferred, offered: offered)
         }
-        guard beforeSelection(), pluginOperationIsCurrent(), OperationTraceContext.admitMenuChoice() else {
+        guard beforeSelection(), pluginOperationIsCurrent(), admitPluginInsertChoice() else {
             return .pressRefused(leaf: wanted)
         }
         // AX can answer an error to a press Logic carried out. The strip says what happened.

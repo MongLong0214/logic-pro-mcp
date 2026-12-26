@@ -38,6 +38,13 @@ extension ResourceHandlers {
             guard await cache.updateTransport(liveState, ifCurrent: version) else { return staleResource(uri) }
         }
 
+        // A missed AX read has no observation to conflict with a newer same-project poll.
+        let expectedRevision: UInt64
+        if liveRefresh.state == nil {
+            expectedRevision = await cache.sectionRevision(.transport)
+        } else {
+            expectedRevision = version.sectionRevision &+ 1
+        }
         let snapshot = await cache.auditSnapshot()
         let state = snapshot.transport
         let hasDocument = snapshot.hasDocument
@@ -72,7 +79,7 @@ extension ResourceHandlers {
         }
         let current = await cache.currentVersion(for: .transport)
         guard current.projectEpoch == version.projectEpoch,
-              current.sectionRevision == version.sectionRevision &+ (liveRefresh.state == nil ? 0 : 1)
+              current.sectionRevision == expectedRevision
         else { return staleResource(uri) }
         // #1565: where this read spent its time (`ReadTimeline`), when it ran under one.
         if let timeline = ReadTimeline.current {
@@ -319,11 +326,13 @@ extension ResourceHandlers {
         let complete = false
         var extras: [String: Any] = [
             "source": source,
-            "acquisition": liveTracks.isEmpty ? source : "cache",
             "readable": observedLive,
             "complete": complete,
             "verified_empty": observedLive && complete && tracksOut.isEmpty,
         ]
+        if source != "default" || FeatureFlags.adr006VersionedCache {
+            extras["acquisition"] = liveTracks.isEmpty ? source : "cache"
+        }
         if observedLive {
             extras["observed_at_unix"] = cacheFetchedAt.timeIntervalSince1970
             if !collapsedStacks.isEmpty {

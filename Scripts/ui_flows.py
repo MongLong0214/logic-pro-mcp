@@ -476,7 +476,7 @@ MixerName mixer.get_channel_strip editor
 MixerPopup mixer.set_send_output_verified,mixer.set_input_bus_verified,mixer.set_send_mode_verified control menu found[0] item current.mixer
 ModalReconcile system.dialog_respond menu
 OutputAssignment mixer.set_output_verified slotButton item
-PatchBrowser track.set_instrument item browser.field filter row
+PatchBrowser track.set_instrument e bar root chips[0] category controls[0] instruments item browser.field filter row
 PluginRemove plugin.remove button acquired item
 Plugins plugin.insert targetSlot.element acquired leaf edit entry
 Project project.new fileItem newItem chooseButton
@@ -489,7 +489,7 @@ RegionRender edit.bounce_in_place child button target menu
 RegionSelectionRestore edit.select_all $0 item
 Regions region.select_last item element
 SelectionAssociation track.select actionBoundary.child selected root view leaf before.control rail mixer control originalFocus
-SideChain mixer.set_side_chain_verified button close first.items[chosen[0]] saved had fields[0] editor
+SideChain mixer.set_side_chain_verified target button close first.items[chosen[0]] saved had fields[0] editor
 SliderSteps mixer.set_volume,mixer.set_pan,mixer.set_send_level_verified slider
 TrackCommands track.create_audio,track.create_instrument,track.duplicate,track.delete window item
 VerifiedPlugins plugin.set_param_verified,plugin.insert_verified,plugin.set_bypass_verified item initial.control pair.strip.strip binding.mixer focus menu element original slot.element rootMenu pane.window window main leaf cancel close
@@ -657,8 +657,8 @@ def patch_flow(row):
     field, table = re.findall(r'let (?:field|table) = .*?== k(AX\w+)Role', source)
     (role,) = re.findall(r'getRole\(current\[position\], .*?== k(AX\w+)Role', source)
     ordered = re.search(r'guard browser.replaces == true.*?setAttribute\(browser.field, k(AX\w+)Attribute as String, patch'
-                        r'.*?performAction\(browser.field, k(AX\w+)Action.*?browser.name\(of: rows\[position\]\) == patch'
-                        r'.*?guard searching\(\), hits.count <= 1 else.*?guard let position = hits.first else'
+                        r'.*?performAction\(browser.field, k(AX\w+)Action.*?hits = browser.exactMatches\(patch, rows: rows'
+                        r'.*?hitCount = hits.count.*?guard searching\(\), hitCount <= 1 else.*?if let position = hits.first'
                         r'.*?guard current.count == rows.count, name == patch,.*?last.names == before.names.*?last.refusal'
                         r'.*?getAttribute\(row, kAXSelectedAttribute.*?setAttribute\(row, k(AX\w+)Attribute as String, kCFBooleanTrue',
                         source, re.S)

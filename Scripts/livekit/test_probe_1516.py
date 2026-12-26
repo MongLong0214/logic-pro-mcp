@@ -15,6 +15,8 @@ class ObserverTests(TestCase):
         self.tree = {"window": ["bar"], "bar": ["play", "group"], "group": ["click"]}
         self.fields = {
             "app": {"AXWindows": ["window"]},
+            "setup": {"AXRole": "AXWindow", "AXTitle": "Key Commands"},
+            "tag": {"AXRole": "AXHelpTag"},
             "window": {"AXRole": "AXWindow", "AXTitle": "Split - Tracks"},
             "bar": {"AXRole": "AXGroup", "AXDescription": "Control Bar"},
             "play": {"AXRole": "AXCheckBox", "AXDescription": "Play", "AXValue": 0},
@@ -28,6 +30,189 @@ class ObserverTests(TestCase):
         ax.value = self.it.get
         ax.walk = lambda node, depth, level=0: L.AX.walk(ax, node, depth, level)
         ax.f = {"AXUIElementCopyAttributeValue": lambda node, key, _: (0, self.it.get(node, key))}
+
+    @patch.object(probe.time, "sleep")
+    def test_tracks_page_fits_saved_mixer_layout_and_refuses_remaining_overflow(self, _sleep):
+        it = self.it
+        self.tree.update(window=["hide", "vertical", "horizontal"], scroll=["h", "v"])
+        self.fields.update({
+            "app": dict(AXFocusedWindow="window"),
+            "hide": dict(AXRole="AXCheckBox", AXDescription="Show/Hide Hidden Tracks", AXValue=1),
+            "vertical": dict(AXRole="AXSlider", AXDescription="Vertical Zoom", AXValue=0),
+            "horizontal": dict(AXRole="AXSlider", AXDescription="Horizontal Zoom", AXValue=0),
+            "area": dict(AXParent="scroll"),
+            "h": dict(AXRole="AXScrollBar", AXOrientation="AXHorizontalOrientation", AXEnabled=False, AXValue=0),
+            "v": dict(AXRole="AXScrollBar", AXOrientation="AXVerticalOrientation", AXEnabled=True, AXValue=22/69),
+        })
+        it.inside.return_value = "area"
+        it.pane.return_value = None
+        frames = dict(scroll=(562, 198, 1358, 104), area=(562, 176, 1341, 156))
+        it.ax.frame.side_effect = frames.get
+        it.headers.return_value = []
+        it.read_mixer_visible.return_value = True
+        def fit():
+            it.read_mixer_visible.return_value = False
+            frames.update(scroll=(562, 198, 1358, 500), area=(562, 198, 1341, 156))
+            self.fields["v"].update(AXEnabled=False, AXValue=0)
+        it.fit_rail.side_effect = fit
+        probe.show_all(it)
+        it.fit_rail.assert_called_once()
+        self.fields["v"].update(AXEnabled=True, AXValue=22/69)
+        it.fit_rail.side_effect = None
+        with self.assertRaisesRegex(RuntimeError, "incomplete Tracks page.*AXVerticalOrientation"):
+            probe.show_all(it)
+        self.fields["v"].update(AXEnabled=False, AXValue=0)
+        frames["area"] = (562, 176, 1341, 156)
+        with self.assertRaisesRegex(RuntimeError, "incomplete Tracks page.*176"):
+            probe.show_all(it)
+
+    @patch.object(probe, "focus")
+    def test_fixture_selects_exact_extent_after_layout(self, _focus):
+        it = self.it
+        it.headers.return_value = ["header"]
+        it.regions.return_value = ["first", "duplicate"]
+        it.ax.frame.return_value = (0, 240, 325, 14)
+        for key, start in [("first", 1), ("duplicate", 3)]:
+            self.fields[key] = dict(AXDescription="MIDI 리전", AXSelected=key == "duplicate",
+                                    AXHelp=f"Region starts at {start} bars and ends at {start+2} bars , MIDI region.")
+        def toggle(node, attr, value):
+            self.fields[node][attr] = not self.fields[node][attr]
+            return 0
+        it.ax.set.side_effect = toggle
+        rows = probe.regions(it)
+        probe.select_exact(it, rows, [0])
+        self.assertEqual([c.args[0] for c in it.ax.set.call_args_list], ["duplicate", "first"])
+        it.ax.set.reset_mock()
+        probe.select_exact(it, rows, [0])
+        it.ax.set.assert_not_called()
+        self.fields["duplicate"]["AXSelected"] = None
+        with self.assertRaisesRegex(RuntimeError, "unreadable selection"):
+            probe.select_exact(it, rows, [0])
+        it.ax.set.assert_not_called()
+        self.fields["duplicate"]["AXSelected"] = False
+        self.fields["first"]["AXDescription"] = "different"
+        with self.assertRaisesRegex(RuntimeError, "region identity changed.*different"):
+            probe.select_exact(it, rows, [0])
+        it.ax.set.assert_not_called()
+
+    @patch.object(probe.time, "sleep")
+    def test_setup_census_ignores_tags_and_waits_for_close(self, sleep):
+        self.fields["app"]["AXWindows"] = ["window", "tag"]
+        initial = probe.windows(self.it)
+        self.assertEqual(initial, ["window"])
+        self.assertEqual(len(probe.window_state(self.it)["windows"]), 1)
+        self.fields["app"]["AXWindows"] = ["window", "setup"]
+        def settle(_):
+            self.fields["app"]["AXWindows"] = ["tag", "window"]
+        sleep.side_effect = settle
+        probe.wait_for_windows(self.it, initial, probe.describe_windows(self.it, initial))
+        sleep.assert_called_once()
+        self.fields["app"]["AXWindows"] = ["setup"]
+        with self.assertRaisesRegex(RuntimeError, "before.*Split - Tracks.*after.*Key Commands"):
+            probe.wait_for_windows(self.it, initial, probe.describe_windows(self.it, initial), limit=0)
+
+    @patch.object(probe, "failure", return_value="missed flip")
+    @patch.object(probe, "packets", side_effect=[[], ["BF627F", "BF627F", "BF6200", "BF627F", "BF6200", "BF237F"]])
+    @patch.object(probe.time, "sleep")
+    def test_missed_flip_still_scores_split(self, *_):
+        pool = Mock()
+        def sample():
+            self.fields["app"]["AXWindows"] = ["window", "setup"]
+            return False
+        def finish():
+            self.fields["app"]["AXWindows"] = ["window"]
+            return True
+        steps = iter([sample, finish])
+        pool.submit.return_value.done.side_effect = lambda: next(steps)()
+        pool.submit.return_value.result.return_value = (
+            dict(bound_operations=["transport.toggle_metronome"], source_unverified_operations=["edit.split"]), False)
+        passed, errors = set(), {}
+        probe.setup(self.it, pool, "apply", results=(passed, errors))
+        self.assertEqual(passed, {"apply_split"})
+        self.assertEqual(errors, {"apply_metronome": "missed flip"})
+        pool.submit.assert_called_once()
+
+    @patch.object(probe, "failure", return_value="observation failed")
+    @patch.object(probe, "split_once", return_value=["pieces"])
+    @patch.object(probe, "select_exact")
+    @patch.object(probe, "wrong_focus", side_effect=[RuntimeError("pane"), None])
+    @patch.object(probe, "open_copy")
+    @patch.object(probe, "prepare", return_value=["a", "b"])
+    @patch.object(probe, "regions", return_value=["a", "b"])
+    @patch.object(probe, "background")
+    @patch.object(probe, "click", side_effect=[0, 1, 0])
+    @patch.object(probe, "setup")
+    def test_independent_points_continue_after_failed_observations(self, setup, *_):
+        it = self.it
+        it.out = probe.Path("/tmp/probe")
+        it.copy = it.out / "Other.logicx"
+        it.read_logic_version.return_value = "13.0"
+        it.locale.return_value = "en-US"
+        it.read_document_count.return_value = 1
+        it.osa.return_value = str(it.copy)
+        self.fields["app"]["AXFocusedWindow"] = "window"
+        def run(it, pool, mode, consent=True, results=None):
+            if not consent:
+                return
+            if mode == "apply":
+                raise RuntimeError("window census")
+            results[0].update({"check_metronome", "check_split"})
+        setup.side_effect = run
+        passed, errors = set(), {}
+        probe.exercise(it, None, passed, errors)
+        self.assertEqual(set(errors), {"apply_metronome", "apply_split", "piano_roll"})
+        self.assertEqual(passed, set(probe.POINTS) - set(errors) - {"cleanup"})
+        self.assertEqual(setup.call_count, 3)
+
+    @patch.object(probe, "packets", return_value=[])
+    def test_observer_failure_waits_for_inflight_request(self, _packets):
+        pool = Mock()
+        def lose_windows():
+            self.fields["app"]["AXWindows"] = None
+            return False
+        pool.submit.return_value.done.side_effect = lose_windows
+        pool.submit.return_value.result.return_value = ({}, False)
+        with self.assertRaisesRegex(RuntimeError, "census unreadable"):
+            probe.setup(self.it, pool, "apply", False)
+        pool.submit.return_value.result.assert_called_once()
+
+    @patch.object(probe.time, "sleep")
+    def test_fixture_beats_display_and_restore(self, _sleep):
+        it = self.it
+        self.fields["app"]["AXFocusedWindow"] = "window"
+        self.tree["bar"].extend(["mode", "position"])
+        self.fields.update(mode=dict(AXRole="AXPopUpButton", AXDescription="Display Mode", AXValue="Beats & Project"),
+                           position=dict(AXRole="AXGroup", AXDescription="Playhead Position"),
+                           menu=dict(AXRole="AXMenu", AXParent="mode"),
+                           beats=dict(AXRole="AXMenuItem", AXTitle="Beats", AXEnabled=True),
+                           old=dict(AXRole="AXMenuItem", AXTitle="Beats & Project", AXEnabled=True))
+        for name in ["bar", "beat", "division", "tick"]:
+            self.fields["s"+name] = dict(AXRole="AXSlider", AXDescription=name, AXValue=1)
+        self.tree["position"] = ["sbar", "sbeat"]
+        self.tree["menu"] = ["old", "beats"]
+        def perform(node, action):
+            if action == "AXShowMenu":
+                self.tree["mode"] = ["menu"]
+            elif action == "AXPress":
+                self.tree["mode"] = []
+                self.fields["mode"]["AXValue"] = self.fields[node]["AXTitle"]
+                self.tree["position"] = ["sbar", "sbeat"] + (["sdivision", "stick"] if node == "beats" else [])
+            return 0
+        it.ax.perform.side_effect = perform
+        probe.ensure_beats(it)
+        self.assertEqual(self.fields["mode"]["AXValue"], "Beats")
+        probe.restore_display(it)
+        self.assertEqual(self.fields["mode"]["AXValue"], "Beats & Project")
+
+    def test_text_entry_needs_actual_focused_editor(self):
+        self.fields["app"]["AXFocusedUIElement"] = "editor"
+        self.fields["editor"] = dict(AXRole="AXTextField", AXFocused=True, AXWindow="window")
+        self.assertFalse(probe.text_entry(self.it, "editor"))
+        self.fields["editor"]["AXSelectedTextRange"] = "range"
+        self.assertTrue(probe.text_entry(self.it, "editor"))
+        self.fields["other"] = dict(AXRole="AXGroup")
+        self.fields["app"]["AXFocusedUIElement"] = "other"
+        self.assertFalse(probe.text_entry(self.it, "editor"))
 
     def test_nested_button_when_first_group_only_has_play(self):
         self.assertEqual(probe.click(self.it), 1)
@@ -109,9 +294,9 @@ class ObserverTests(TestCase):
             return (0, "verse", f"Region starts at {start} bars and ends at {end} bars, MIDI region.")
         before = [row(1, 2), row(2, 3), row(3, 5)]
         after = before[:2] + [row(3, 4), row(4, 5)]
-        self.it.read_regions_selected.return_value = 1
         self.it.regions.return_value = ["first", "second", "target"]
-        self.fields["target"] = dict(AXSelected=1)
+        self.fields["first"] = self.fields["second"] = dict(AXSelected=False)
+        self.fields["target"] = dict(AXSelected=True)
         regions.side_effect = [before, before, after, before, before, after[1:]]
         self.assertEqual(probe.split_once(self.it, None, before, before[-1], 0, move=True), after)
         background.assert_called_once_with(self.it, None, "edit.split", {}, ["BF237F", "BF2300"])
@@ -128,7 +313,8 @@ class ObserverTests(TestCase):
             self.assertEqual(seen, [None, "/tmp/Split.logicx"])
             self.assertEqual(probe.os.environ[key], "/tmp/Inherited.logicx")
 
-    def test_typist_wait_pumps_events_and_checks_the_owned_field(self):
+    @patch.object(probe, "launch_services_front", return_value='"pid"=42')
+    def test_typist_wait_pumps_events_and_checks_the_owned_field(self, owner):
         it = self.it
         it.typist.pid = 42
         it.typist.poll.return_value = None
@@ -144,6 +330,9 @@ class ObserverTests(TestCase):
         with patch.object(probe, "pump_events", side_effect=pump) as events:
             probe.bring_typist(it)
             events.assert_called_once()
+        owner.return_value = '"pid"=41'
+        self.assertFalse(probe.typist_state(it)["ready"])
+        owner.return_value = '"pid"=42'
         self.fields["field"]["AXWindow"] = "elsewhere"
         self.assertFalse(probe.typist_state(it)["ready"])
         front.processIdentifier.return_value = 41
@@ -163,10 +352,12 @@ class ObserverTests(TestCase):
             with self.assertRaisesRegex(RuntimeError, "42.*41.*Split - Tracks"):
                 probe.bring_typist(it, limit=0)
 
-    def test_diagnostic_includes_origin_and_window(self):
+    @patch.object(probe, "tracks_page", return_value={"viewport": [562, 198, 1358, 104]})
+    def test_diagnostic_includes_origin_and_window(self, _page):
         self.it.front.return_value = "com.apple.logic10"
         try:
             raise ValueError("sample")
         except ValueError as error:
             detail = probe.failure(self.it, error)
         self.assertRegex(detail, r"test_probe_1516.py:\d+ .*sample.*Split - Tracks")
+        self.assertIn('"viewport": [562, 198, 1358, 104]', detail)

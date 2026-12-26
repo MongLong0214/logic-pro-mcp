@@ -19,6 +19,12 @@ import Testing
     private let saved = LogicProjectData.Note(tick: 38_640, pitch: 60, velocity: 100,
                                                channel: 1, length: 480, at: 0)
 
+    @Test func noteStatusMustMatchTheObservedLocale() {
+        for (locale, status) in [("en-US", "노트"), ("ko-KR", "Note"), ("it-IT", "Note"), ("en-US", "Notes")] {
+            #expect(SavedEventTiming.resolve([row(status: status)], notes: [saved], origin: 8640, locale: locale) == nil)
+        }
+    }
+
     @Test func nonzeroOriginAndDuplicateOccurrences() throws {
         let rows = Array(repeating: row(status: "노트"), count: 1_000)
         let notes = Array(repeating: saved, count: 1_000)
@@ -90,6 +96,22 @@ import Testing
         #expect(found.notes.map(\.pitch) == [60])
         #expect(saved.placement(named: "Solo", track: 3) == nil)
         #expect(saved.placement(named: "Other", track: 2) == nil)
+    }
+
+    @Test func onlyTwoObservedDifferentProjectsProveAChange() {
+        let identity = StateCache.ProjectIdentity(epoch: 1, path: "/Song.logicx")
+        #expect(!SelectedMIDIRegion.projectChanged(nil, identity))
+        #expect(!SelectedMIDIRegion.projectChanged(identity, nil))
+        #expect(!SelectedMIDIRegion.projectChanged(identity, identity))
+        #expect(SelectedMIDIRegion.projectChanged(identity, .init(epoch: 2, path: identity.path)))
+        #expect(SelectedMIDIRegion.projectChanged(identity, .init(epoch: 1, path: "/Other.logicx")))
+    }
+
+    @Test func unreadBarAlignmentIsNotAnObservedMove() {
+        #expect(!SelectedMIDIRegion.barAlignmentChanged(nil, true))
+        #expect(!SelectedMIDIRegion.barAlignmentChanged(false, nil))
+        #expect(!SelectedMIDIRegion.barAlignmentChanged(true, true))
+        #expect(SelectedMIDIRegion.barAlignmentChanged(true, false))
     }
 
     @Test func liveBoundsAndUnqualifiedBuild() throws {

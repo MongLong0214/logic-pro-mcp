@@ -21,7 +21,7 @@ struct ExportPanel: @unchecked Sendable {
     /// How to tell the windows this run opened from the user's: one rule per press that opens a window.
     private final class Opened {
         var rules: [(AXUIElement) -> Bool] = []
-        var folder: (panel: AXUIElement, sheet: AXUIElement, field: AXUIElement, path: String, verifiedInFront: Bool)?
+        var folder: (panel: AXUIElement, sheet: AXUIElement, field: AXUIElement, path: String, verifiedBeforeReset: Bool)?
     }
     private let opened = Opened()
 
@@ -197,6 +197,13 @@ struct ExportPanel: @unchecked Sendable {
         let name = title(panel)
         // Save panels accept the same AX edit as save_as. The stem folder
         // chooser has no filename field. Never follow an uncertain edit with a key.
+        func logicInFront() -> Bool {
+            guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return false }
+            return AXHelpers.getAttribute(app, kAXFrontmostAttribute as String, runtime: runtime.ax) == true
+        }
+        // Focus can move away as soon as the sheet appears, before
+        // AppKit echoes the path. Record foreground ownership before opening.
+        let beganInFront = logicInFront()
         let requested: Bool
         if let filename = element(Identifier.name, in: panel) {
             requested = AXHelpers.setAttribute(filename, kAXSelectedTextAttribute, "/" as CFString, runtime: runtime.ax)
@@ -223,11 +230,7 @@ struct ExportPanel: @unchecked Sendable {
         }
         // AppKit can clear the original editor on deactivation. Stop waiting
         // immediately so cleanup can still verify the exact path we wrote.
-        func logicInFront() -> Bool {
-            guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return false }
-            return AXHelpers.getAttribute(app, kAXFrontmostAttribute as String, runtime: runtime.ax) == true
-        }
-        opened.folder?.verifiedInFront = logicInFront() && text(field) == wanted &&
+        opened.folder?.verifiedBeforeReset = beganInFront &&
             AXHelpers.getAttribute(field, kAXFocusedAttribute as String, runtime: runtime.ax) == true
         try requireAlone(panel)
         var lostFront = false
@@ -373,7 +376,7 @@ struct ExportPanel: @unchecked Sendable {
                         // Logic 13 clears its focused GoToWindow editor on deactivation.
                         // Only the observed foreground-to-background transition qualifies.
                         func resetOnBlur() -> Bool {
-                            guard value.isEmpty, folder.verifiedInFront, identifier(sheet) == "GoToWindow",
+                            guard value.isEmpty, folder.verifiedBeforeReset, identifier(sheet) == "GoToWindow",
                                   let app = AXLogicProElements.appRoot(runtime: runtime),
                                   AXHelpers.getAttribute(editor, kAXFocusedAttribute as String, runtime: runtime.ax) == true,
                                   AXHelpers.getAttribute(app, kAXFrontmostAttribute as String, runtime: runtime.ax) == false

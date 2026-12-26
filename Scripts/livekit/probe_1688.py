@@ -93,6 +93,30 @@ def compare_full(plan, refs, before, saved):
     return True
 
 
+def inspect(it, before):
+    request = dict(scope="whole_project", allow_ui_navigation=True, domains=["tracks", "strips", "associations"])
+    for attempt in range(2):
+        stopped(it)
+        require(it.read_document_count() == 1 and Path(it.osa("get path of front document")).resolve() == it.copy
+                and it.read_tracks() == before, "document or rail changed before inspection")
+        report, refused = it.call("project.inspect_session", request)
+        if not refused:
+            return report
+        reason = report.get("retention_failure")
+        detail = {k: report.get(k) for k in ("error", "hint", "retention_failure", "report_bytes",
+                                              "retention_limit_bytes", "ui_effects")}
+        print("INSPECTION", attempt + 1, detail, flush=True)
+        checkpoint(it, "inspection refused", window=True)
+        if (attempt or reason not in ("epochChanged", "pathChanged")
+                or report.get("error") != "stale_snapshot" or report.get("write_attempted") is not False
+                or report.get("ui_effects", {}).get("restoration") != "restored"):
+            raise RuntimeError(f"inspection refused {detail}")
+        # The server can still hold the previous closed copy. Never reuse a
+        # rejected snapshot or replay an apply request to recover from this.
+        stopped(it)
+        it.call("system.refresh_cache")
+
+
 def check_live(it, source, size, results, cancel):
     label = ("cancel-" if cancel else "apply-") + str(size)
     with project(it, source, label):
@@ -100,17 +124,17 @@ def check_live(it, source, size, results, cancel):
         before = it.read_tracks()
         require(len(rows) == size and before == [r["name"] for r in rows], "incomplete initial AX rail")
         initial, start = it.number, time.monotonic()
-        report, refused = it.call("project.inspect_session", {
-            "scope": "whole_project", "allow_ui_navigation": True, "domains": ["tracks", "strips", "associations"]})
-        require(not refused, f"inspection refused {report.get('hint')}")
+        report = inspect(it, before)
         args = {"snapshot_id": report["snapshot_id"]}
         refs = {r["track_ref"]: r["track_index"] for r in report["tracks"]["rows"] if r.get("track_ref")}
         require(len(refs) == len(set(refs.values())) and all(0 <= i < size for i in refs.values()),
                 "ambiguous inspected row indices")
         if not cancel:
             full, refused = it.call("project.organize_plan", args)
-            require(not refused and it.read_tracks() == before, "live preview refused or changed rail")
-            results["live-full"] = "no verified open-session result"
+            require(it.read_tracks() == before, "live preview changed rail")
+            results["live-full"] = full.get("hint", "preview refused") if refused else "no verified open-session result"
+            if refused:
+                full = None
         plan, refused = it.call("project.organize_plan", dict(args, steps=["name"]))
         require(not refused and plan.get("executable") is True, f"name plan blocked {plan.get('hint', plan.get('blocked_reasons'))}")
         steps = plan["steps"]
@@ -142,7 +166,8 @@ def check_live(it, source, size, results, cancel):
         it.save_rail(force=True)
         actual = saved_rows(data(it.copy))
         it.note(live_saved=actual)
-        results["live-full"] = compare_full(full, refs, rows, actual)
+        if full is not None:
+            results["live-full"] = compare_full(full, refs, rows, actual)
         require(actual == [dict(r, name=n) for r, n in zip(rows, after)],
                 "Logic save differs in names, order, identity, hierarchy or colours")
         results["live-names"] = True

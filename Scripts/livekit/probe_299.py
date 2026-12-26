@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run under LIVE.lock, no open documents, debug binary."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -124,6 +125,19 @@ def failure(exc, it):
     return f"{where} {detail} windows=" + " ".join(shown.splitlines())
 
 
+@contextmanager
+def independent(it, *points):
+    """Keep a failed assertion local. Dependent writes still need their own preconditions."""
+    try:
+        yield
+    except TimeoutError:
+        raise
+    except Exception as exc:
+        detail = failure(exc, it)
+        for point in points:
+            it.failures.setdefault(point, detail)
+
+
 def run(points, measure, fixture=FIXTURE, timeout=520):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
@@ -135,6 +149,7 @@ def run(points, measure, fixture=FIXTURE, timeout=520):
         points = [p for p in points if p not in circuits or p == args.circuit]
     out = args.out.resolve()
     passed = set()
+    failures = {}
     reason = "not reached"
     it = None
     cleanup_error = None
@@ -152,6 +167,7 @@ def run(points, measure, fixture=FIXTURE, timeout=520):
     try:
         out.mkdir(parents=True)
         it = Live(args.binary, out, False)
+        it.failures = failures
         it.circuit = getattr(args, "circuit", None)
         it.copy = out / "Probe.logicx"
         it.pinned_document = str(it.copy)
@@ -210,7 +226,7 @@ def run(points, measure, fixture=FIXTURE, timeout=520):
     for point in [*points, "cleanup"]:
         if point == "cleanup" and cleanup_error:
             reason = cleanup_error
-        print(f"PASS {point}" if point in passed else f"FAIL {point} {reason}")
+        print(f"PASS {point}" if point in passed else f"FAIL {point} {failures.get(point, reason)}")
     print(f"RESULT {len(passed)}/{len(points)+1}")
     return int(len(passed) != len(points)+1)
 
@@ -334,35 +350,39 @@ def measure(it, check):
     ref = insert_ref(it, 1)
     before = snapshot(it, ref, 20)
     check("surface", "CirctTyp" in before and not {"Input Gain", "Output Gain"}.intersection(before), before)
-    recall = dict(ratio="Ratio", attack="Attack", release="Release", makeup="Make Up", circuit_type="CirctTyp")
-    for key, name in recall.items():
-        reading = call(it, "plugins.get_param_verified", target_ref=ref, param=key)
-        require(reading.get("observed_display") == before[name][1] and reading.get("write_attempted") is False, reading)
-    check("recall", snapshot(it, ref, 20) == before, "scalar reads changed the Compressor")
-    bad = dict(target_ref=ref, confirmed=True, idempotency_key="bad", changes=[dict(param="input_gain", value=3, unit="dB")])
-    refusal, error = it.call("plugins.apply_parameters_verified", bad)
-    check("unsupported", (error or refusal.get("state") == "C")
-          and any(row.get("status") == "unknown_parameter" for row in refusal.get("entries", []))
-          and snapshot(it, ref, 20) == before, refusal)
-    path = tone(it.out / "uneven.wav", (440, 20000), steps=(1, .1))
-    advice = call(it, "audio.recommend_compressor", path=path)
-    fingerprint = "sha256:" + hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    require(advice["analysis"]["artifactFingerprint"] == fingerprint, "recording fingerprint mismatch")
-    names = dict(threshold="Thrs", ratio="Ratio", attack="Attack", release="Release",
-                 makeup="Make Up", auto_release="Auto Rel", auto_gain="AutoGain")
-    wanted = {names[r["param"]]: r["value"] for r in advice["changes"] if r["reason"]}
-    require(len(wanted) == 7, wanted)
-    params = dict(changes=advice["changes"], recommendation=advice["recommendation"])
-    refusal, error = it.call("plugins.apply_parameters_verified", dict(target_ref=ref, idempotency_key="advice", **params))
-    check("confirmation", "confirmation_required" in json.dumps(refusal)
-          and snapshot(it, ref, 20) == before, refusal)
-    params["recommendation"] = refusal["recommendation"]
-    apply(it, ref, "advice", **params)
-    after = snapshot(it, ref, 20)
-    check("advice", after != before and holds(before, after, wanted), after)
-    check("no-op", unchanged(it, lambda: apply(it, ref, "again", **params)) and snapshot(it, ref, 20) == after, after)
-    undo(it, ref, "advice")
-    check("undo", snapshot(it, ref, 20) == before, "advice not restored")
+    with independent(it, "recall"):
+        recall = dict(ratio="Ratio", attack="Attack", release="Release", makeup="Make Up", circuit_type="CirctTyp")
+        for key, name in recall.items():
+            reading = call(it, "plugins.get_param_verified", target_ref=ref, param=key)
+            require(reading.get("observed_display") == before[name][1] and reading.get("write_attempted") is False, reading)
+        check("recall", snapshot(it, ref, 20) == before, "scalar reads changed the Compressor")
+    with independent(it, "unsupported"):
+        bad = dict(target_ref=ref, confirmed=True, idempotency_key="bad", changes=[dict(param="input_gain", value=3, unit="dB")])
+        refusal, error = it.call("plugins.apply_parameters_verified", bad)
+        check("unsupported", (error or refusal.get("state") == "C")
+              and any(row.get("status") == "unknown_parameter" for row in refusal.get("entries", []))
+              and snapshot(it, ref, 20) == before, refusal)
+    with independent(it, "confirmation", "advice", "no-op", "undo"):
+        path = tone(it.out / "uneven.wav", (440, 20000), steps=(1, .1))
+        advice = call(it, "audio.recommend_compressor", path=path)
+        fingerprint = "sha256:" + hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        require(advice["analysis"]["artifactFingerprint"] == fingerprint, "recording fingerprint mismatch")
+        names = dict(threshold="Thrs", ratio="Ratio", attack="Attack", release="Release",
+                     makeup="Make Up", auto_release="Auto Rel", auto_gain="AutoGain")
+        wanted = {names[r["param"]]: r["value"] for r in advice["changes"] if r["reason"]}
+        require(len(wanted) == 7, wanted)
+        params = dict(changes=advice["changes"], recommendation=advice["recommendation"])
+        refusal, error = it.call("plugins.apply_parameters_verified", dict(target_ref=ref, idempotency_key="advice", **params))
+        check("confirmation", "confirmation_required" in json.dumps(refusal)
+              and snapshot(it, ref, 20) == before, refusal)
+        params["recommendation"] = refusal["recommendation"]
+        apply(it, ref, "advice", **params)
+        after = snapshot(it, ref, 20)
+        check("advice", after != before and holds(before, after, wanted), after)
+        with independent(it, "no-op"):
+            check("no-op", unchanged(it, lambda: apply(it, ref, "again", **params)) and snapshot(it, ref, 20) == after, after)
+        undo(it, ref, "advice")
+        check("undo", snapshot(it, ref, 20) == before, "advice not restored")
     # LB-157, including discrete choices and the first *measured* Q step.
     settings = {
         "Thrs": (-50, -25, 0), "Ratio": (1, 5.6, 30), "Attack": (0, 50, 200),
@@ -374,22 +394,26 @@ def measure(it, check):
         "Q": (.56, 1.6, 5), "Gain": (-24, 0, 24),
     }
     for circuit in ([it.circuit] if it.circuit else circuits):
-        previous = before
-        for step in range(3):
-            key = f"{circuit}-{step}"
-            targets = {"CirctTyp": circuit, **{name: values[step] for name, values in settings.items()}}
-            changes = [dict(param=name, value=value) for name, value in targets.items()]
-            mark = len(trace(it))
-            apply(it, ref, key, changes=changes)
-            check_peer_echoes(trace(it)[mark:])
-            current = snapshot(it, ref, 20)
-            require(holds(previous, current, targets), (key, current))
-            if step == 1:
-                require(unchanged(it, lambda: apply(it, ref, key + "-held", changes=changes)), "repeat wrote again")
-            previous = current
-        saved = [dict(param=name, control=control, display=text) for name, (control, text) in before.items()]
-        apply(it, ref, circuit + "-restore", changes=saved)
-        check(circuit, snapshot(it, ref, 20) == before, "circuit or controls not restored")
+        with independent(it, circuit):
+            previous = snapshot(it, ref, 20) if it.failures else before
+            for step in range(3):
+                key = f"{circuit}-{step}"
+                targets = {"CirctTyp": circuit, **{name: values[step] for name, values in settings.items()}}
+                changes = [dict(param=name, value=value) for name, value in targets.items()]
+                mark = len(trace(it))
+                apply(it, ref, key, changes=changes)
+                check_peer_echoes(trace(it)[mark:])
+                current = snapshot(it, ref, 20)
+                require(holds(previous, current, targets), (key, current))
+                if step == 1:
+                    require(unchanged(it, lambda: apply(it, ref, key + "-held", changes=changes)), "repeat wrote again")
+                previous = current
+        if circuit in it.failures:
+            continue
+        with independent(it, circuit):
+            saved = [dict(param=name, control=control, display=text) for name, (control, text) in before.items()]
+            apply(it, ref, circuit + "-restore", changes=saved)
+            check(circuit, snapshot(it, ref, 20) == before, "circuit or controls not restored")
     insert(2)
     duplicate = insert_ref(it, 1)
     refused = []

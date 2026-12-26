@@ -100,12 +100,18 @@ struct Issue291AssignedSendMenuTests {
     }
 
     @Test(arguments: ["filter", "receiver", "source"])
-    func busSendRefusesMissingCoverageOrIncompatibleFormats(_ fault: String) async throws {
+    func busSendReportsMissingCoverageAndRefusesIncompatibleFormats(_ fault: String) async throws {
         let p = try prepare(), probe = SendWriterProbe(p, withBus: true)
         describeStrips(p.f)
         if fault == "filter" { p.f.b.setAttribute(p.f.b.element(8291022), kAXValueAttribute as String, 0) }
         else { p.f.b.setAttribute(p.f.b.element(fault == "receiver" ? 8291101 : 8291100), kAXValueAttribute as String, "Mono") }
         let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1").message))
+        if fault == "filter" {
+            #expect(body["state"] as? String == "A")
+            #expect(body["dependency_check"] as? String == "unverified")
+            #expect(probe.pressed == ["Bus 1 → Aux 1"])
+            return
+        }
         #expect(body["state"] as? String == "C")
         #expect(probe.pressed.isEmpty)
     }
@@ -593,7 +599,7 @@ struct Issue291AssignedSendMenuTests {
         let spec = try #require(OperationRegistry.spec(tool:"logic_mixer",command:command))
         #expect(spec.mutability == .mutating)
         #expect(spec.indexBinding == .refRequired)
-        #expect(spec.allowedParams == Set(["target_ref","project_ref","ordinal","destination","expected_current","replace_existing","allow_create_aux"]))
+        #expect(spec.allowedParams == Set(["target_ref","project_ref","ordinal","destination","expected_current","replace_existing","allow_create_aux","inverse_id"]))
         let handler = try #require(OperationHandlerRegistry.handler(tool:"logic_mixer",command:command))
         let p = try prepare(), probe = SendWriterProbe(p)
         let cache = StateCache(), registry = TargetRegistry(), router = ChannelRouter()
@@ -643,9 +649,22 @@ struct Issue291AssignedSendMenuTests {
         let forward = try #require(sharedJSONObject(sharedToolText(await call(params))))
         #expect(forward["state"] as? String == "A", "\(forward)")
         #expect(probe.pressed == ["Output 3-4"])
-        var inverse = params
-        inverse["destination"] = params["expected_current"]
-        inverse["expected_current"] = params["destination"]
+        // #291: “Prove same-target after-state and a bounded owned inverse.”
+        let receipt = try #require(forward["inverse"] as? [String: Any])
+        #expect(receipt["command"] as? String == command)
+        let returned = try #require(receipt["params"] as? [String: Any])
+        var inverse = try JSONDecoder().decode([String: Value].self, from: JSONSerialization.data(withJSONObject: returned))
+        let token = try #require(inverse["inverse_id"]?.stringValue)
+        #expect(!token.isEmpty)
+        inverse["target_ref"] = .string(reference)
+        #expect(inverse["destination"] == params["expected_current"])
+        #expect(inverse["expected_current"] == params["destination"])
+        #expect(inverse["ordinal"] == params["ordinal"])
+        var unissued = inverse
+        unissued["inverse_id"] = .string("unissued")
+        let refused = try #require(sharedJSONObject(sharedToolText(await call(unissued))))
+        #expect(refused["error"] as? String == "stale_snapshot")
+        #expect(probe.pressed == ["Output 3-4"])
         let restored = try #require(sharedJSONObject(sharedToolText(await call(inverse))))
         #expect(restored["state"] as? String == "A", "\(restored)")
         #expect(probe.pressed == ["Output 3-4","Stereo Output"])
@@ -800,6 +819,14 @@ struct Issue291AssignedSendMenuTests {
             f.b.setChildren(f.b.element(291_982), [probe.bus, duplicate])
         }
         let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1").message))
+        if ["dependency", "late_dependency", "late_unreadable_input"].contains(fault) {
+            if fault.hasPrefix("late_") { #expect(probe.busLookupFaultReached) }
+            #expect(body["state"] as? String == "A", "\(body)")
+            #expect(body["dependency_check"] as? String == "unverified")
+            #expect(body["dependency_unread"] as? String == (fault == "late_unreadable_input" ? "input" : "output"))
+            #expect(probe.pressed == ["Bus 1 → Aux 1"])
+            return
+        }
         #expect(body["state"] as? String == "C", "Actual Bus guard response: \(body)")
         let attempted = try #require(body["write_attempted"] as? Bool)
         #expect(!attempted)
@@ -809,7 +836,6 @@ struct Issue291AssignedSendMenuTests {
         switch fault {
         case "no_receiver", "late_receiver": expectedError = "bus_has_no_receiver"
         case "loop", "late_loop": expectedError = "routing_cycle"
-        case "dependency", "late_dependency", "late_unreadable_input": expectedError = "routing_dependency_unknown"
         default: expectedError = "stale_target_reference"
         }
         #expect(body["error"] as? String == expectedError)

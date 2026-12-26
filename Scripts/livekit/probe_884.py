@@ -8,7 +8,7 @@ import wave
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from probe_1723 import DATA, edit, failure, mixer_strips, only, opened, run, saved, snapshot
+from probe_1723 import DATA, edit, failure, mixer_strips, only, opened, run, saved, seek, snapshot
 from recipe_runner import census_menus, label_matches
 
 # QualFixtureR11's MIDI region belongs to Inst 2 (ivnE 232). One beat is 960 ticks.
@@ -52,6 +52,17 @@ def read_pair(it, path):
     if (row["channel"] != "Inst 2" or not row["target_ref"] or lane["unit"] != "dB"
             or lane["point_count"] != 2 or points != [(START, 0, 90, 0), (END, 0, 0, "-inf")]):
         raise ValueError(row)
+
+
+def fade_reading(reference, faded):
+    def bounds(values):
+        return [round(min(values), 5), round(max(values), 5)]
+    ratios = [b/a for a, b in zip(reference, faded)] if min(reference) >= 32 else []
+    return dict(reference_rms=bounds(reference),
+                first_audible_seconds=next((i/40 for i, rms in enumerate(faded) if rms >= 32), None),
+                early_ratio=bounds(ratios[:600]) if ratios else None,
+                tail_ratio=bounds(ratios[600:]) if ratios else None,
+                flat_tail_pairs=sum(a == b for a, b in zip(ratios[600:], ratios[601:])) if ratios else None)
 
 
 def envelope(reference, faded):
@@ -114,13 +125,34 @@ def select_cycle(it):
     if it.get(item, "AXEnabled") != 1 or it.ax.perform(item, "AXPress") != 0:
         raise RuntimeError(f"cannot set locators with {command}")
     time.sleep(.5)
-    boxes = it.L.control_bar_boxes(it.ax, it.window()) or []
-    it.note(locator_command=command, transport=[[desc, val] for desc, val, _ in boxes])
-    if [val for desc, val, _ in boxes if label_matches(desc, it.labels["transportCycleControl"])] != [1]:
-        raise RuntimeError(f"cycle not confirmed {[(d, v) for d, v, _ in boxes]}")
+    it.note(locator_command=command)
+    confirm_cycle(it)
 
 
-def render(it, path, name):
+def confirm_cycle(it):
+    # The view switches and transport live in sibling toolbar groups.
+    # Avoid Customize's popover, which repeats the same labels.
+    boxes = [[it.get(box, "AXIdentifier"), it.get(box, "AXDescription") or it.get(box, "AXTitle"), it.get(box, "AXValue")]
+             for bar in it.ax.children(it.window()) if it.get(bar, "AXRole") == "AXToolbar"
+             for group in it.ax.children(bar) if it.get(group, "AXRole") == "AXGroup"
+             for box in it.ax.children(group) if it.get(box, "AXRole") == "AXCheckBox"]
+    it.note(transport=boxes)
+    cycle = only([row for row in boxes if row[0] == "controlBar/cycleButton"], "Cycle", boxes)
+    if cycle[2] != 1 or not label_matches(cycle[1] or "", it.labels["transportCycleControl"]):
+        raise RuntimeError(f"cycle not confirmed {boxes}")
+
+
+def trace_faders(it, stopped, faders):
+    # 120 bpm, 4/4: inspect the start, first point, midpoint and last
+    # half-second, then return to the start without changing the lane.
+    stopped()
+    for bar, beat in [(1, 1), (8, 3), (9, 4), (10, 4), (1, 1)]:
+        seek(it, bar, beat)
+        stopped()
+        faders(f"seek {bar}.{beat}")
+
+
+def render(it, path, name, *, rewind=False):
     directory = it.copy.parent
     with opened(it, path):
         def stopped():
@@ -131,14 +163,27 @@ def render(it, path, name):
                 it.note(modes=modes)
                 if "read" not in modes or any(m not in ("read", "off") for m in modes):
                     raise RuntimeError(f"uncertain automation modes {modes}")
+        def faders(stage):
+            with it.mixer_for_read():
+                position = [it.position_part(key) for key in ("barSliderLabel", "beatSliderLabel")]
+                it.note(bounce_stage=stage, project=name, bar_beat=position,
+                        windows=snapshot(it, it.get(it.app(), "AXWindows") or []), sliders=[
+                    [it.get(s, "AXDescription"), [[it.get(e, k) for k in ("AXDescription", "AXValue", "AXValueDescription")]
+                     for e in it.ax.children(s) if it.get(e, "AXRole") == "AXSlider"]]
+                    for s in mixer_strips(it, it.window())])
         stopped()
+        faders("opened")
+        if rewind:
+            trace_faders(it, stopped, faders)
         select_cycle(it)
+        faders("cycle")
         stopped()
         reply, refused = it.call("project.bounce", dict(path=str(path), output_dir=str(directory), filename=name,
                                  file_type="wav", bit_depth=16, sample_rate=44100, range="cycle", timeout_seconds=75))
         if refused:
             raise RuntimeError(f"bounce refused {reply.get('error')}")
         stopped()
+        faders("bounced")
         with wave.open(str(directory / (name + ".wav")), "rb") as stream:
             if stream.getsampwidth() != 2 or stream.getframerate() != 44100 or stream.getnframes() != 882000:
                 raise ValueError(stream.getparams())
@@ -238,9 +283,10 @@ def measure(it, passed):
     first, rest = it.copy.parent / "first.mid", it.copy.parent / "rest.mid"
     pulse_file(first, 1)
     pulse_file(rest, 9)
-    # A sustained test tone on the MIDI channel lets us inspect the time between attacks.
+    # Append the test tone after R11's EQ, compressor and ChromaVerb.
+    # Inserting it at slot 2 sends the reference through those effects.
     source, _ = monitored_edit(it, it.copy, "Pulses", [
-                       dict(field="plugin_insert", channel="Inst 2", slot=2, value="Test Oscillator"),
+                       dict(field="plugin_insert", channel="Inst 2", value="Test Oscillator"),
                        dict(field="import_midi", region="#1", value=str(first)),
                        dict(field="import_midi", region="#1", value=str(rest), tick=42240)])
     check_source(source)
@@ -281,11 +327,22 @@ def measure(it, passed):
     check_source(pair)
     reference, faded = render(it, source, "Reference"), render(it, pair, "Fade")
     passed.append("stopped-read-mode")
-    if min(reference) < 32 or max(reference) > 1.2 * min(reference) or any(not .94 <= b/a <= 1.06 for a, b in zip(reference[:600], faded[:600])):
-        raise ValueError("silent control or changed early level")
-    passed.append("first-15s")
-    if not envelope(reference, faded):
-        raise ValueError(f"last five seconds RMS ratios {[round(b/a, 3) for a,b in zip(reference[600:], faded[600:])]}")
+    reading = fade_reading(reference, faded)
+    it.note(fade=reading)
+    sustained = min(reference) >= 32 and max(reference) <= 1.2 * min(reference)
+    if sustained and all(.94 <= b/a <= 1.06 for a, b in zip(reference[:600], faded[:600])):
+        passed.append("first-15s")
+    if not sustained or not envelope(reference, faded):
+        # Compare the same two saved points after seeking. Never substitute
+        # this diagnostic bounce for the unprimed acceptance measurement.
+        try:
+            rewound = render(it, pair, "Rewind", rewind=True)
+            comparison = fade_reading(reference, rewound)
+            it.note(rewound=comparison)
+        except Exception as exc:
+            raise RuntimeError(f"original {reading}, rewind failed {failure(exc)}") from exc
+        cause = "fade mismatch" if sustained else "reference outside sustained level range"
+        raise ValueError(f"{cause}, original {reading}, after rewind {comparison}")
     passed.append("continuous-fade")
 
 

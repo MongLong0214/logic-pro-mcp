@@ -335,7 +335,9 @@ extension MCUBankPublicPathTests {
             let surface = PluginSurface862(fault)
             let cache = StateCache()
             let channel = MCUChannel(transport: surface, cache: cache, axReadback: .init(
-                readSelectedTrack: { await surface.selection }, selectTrack: { await surface.select($0) }
+                readSelectedTrack: { await surface.selection }, selectTrack: {
+                    await surface.select($0) ? .success(HonestContract.encodeStateA()) : .notSent("AX refused")
+                }
             ), pluginTarget: { _, _, _ in
                 .init(name: "PianoA", otherNames: fault == .offscreen ? ["PianoA Two"] : [],
                       selected: { await surface.selected() }, read: { await surface.reading() },

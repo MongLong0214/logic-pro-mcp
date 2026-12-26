@@ -2302,7 +2302,20 @@ extension AccessibilityChannel {
             for index in headers.indices where index != originalIndex {
                 let name = tracks[index].name
                 guard !name.isEmpty, tracks.filter({ $0.name == name }).count == 1 else { continue }
-                let matches = rows.filter { $0.name == name }
+                var matches = rows.filter { $0.name == name }
+                // A return can share the name of an instrument with no input
+                // slot. Only propose that sole physical non-bus candidate.
+                // The reciprocal selection and inverse still decide the pair.
+                if matches.count > 1 {
+                    let withoutInput = matches.filter { $0.inputObservation?.state == .noSlot }
+                    let buses = matches.filter { row in
+                        guard let input = row.inputObservation, input.state == .observedSource,
+                              let label = input.source else { return false }
+                        return InputAssignment.classifiedMenuTitle(label)?.busOutputAssignment != nil
+                    }
+                    guard withoutInput.count == 1, buses.count == matches.count - 1 else { continue }
+                    matches = withoutInput
+                }
                 guard matches.count == 1, let strip = matches.first?.physicalBinding?.strip,
                       originalSelectedChild.map({ CFEqual($0, strip) }) != true else { continue }
                 result[index] = strip
@@ -2541,9 +2554,13 @@ extension AccessibilityChannel {
                     return false
                 }
             }
-            guard let precedingChild = expectedSelectedChild,
-                  AXHelpers.isAttributeSettable(mixer, kAXSelectedChildrenAttribute as String,
-                    runtime: logic.ax) == true else { return false }
+            func refused(_ reason: String) -> Bool {
+                Log.info("association_mixer_preflight requested=\(index) reason=\(reason)", subsystem: "ax")
+                return false
+            }
+            guard let precedingChild = expectedSelectedChild else { return refused("no_selected_child") }
+            guard AXHelpers.isAttributeSettable(mixer, kAXSelectedChildrenAttribute as String,
+                    runtime: logic.ax) == true else { return refused("selection_not_settable") }
             var candidates: [AXUIElement] = []
             func appendUnique(_ candidate: AXUIElement) {
                 guard !CFEqual(candidate, precedingChild),
@@ -2553,13 +2570,13 @@ extension AccessibilityChannel {
             }
             if let earlierStackStrip {
                 appendUnique(earlierStackStrip)
-                guard !candidates.isEmpty else { return false }
+                guard !candidates.isEmpty else { return refused("stack_candidate_missing") }
             }
             if let known = mixerSelectionByHeader[index] { appendUnique(known) }
             if !allView || index != originalIndex { requestedCandidates.forEach(appendUnique) }
             // All may interleave arbitrary trackless strips. Never substitute
             // an unrelated child if the physical candidate has gone away.
-            if allView && candidates.isEmpty { return false }
+            if allView && candidates.isEmpty { return refused("all_view_candidate_missing") }
             // A strip this request already observed as another held header's
             // selected child is the least likely relationship for this header.
             // Order only: there is still one write, and only the verified
@@ -2568,18 +2585,19 @@ extension AccessibilityChannel {
             let unclaimed = strips.filter { strip in !claimed.contains(where: { CFEqual($0, strip) }) }
             unclaimed.forEach(appendUnique)
             strips.forEach(appendUnique)
-            guard let heldCandidate = candidates.first else { return false }
+            guard let heldCandidate = candidates.first else { return refused("no_candidate") }
             var candidate: AXUIElement { renewed(heldCandidate) }
             // Preserve both existing callback bookends, but run the former
             // action-boundary callback before the final native custody proof.
             guard !stop(), await referenceIsCurrent(),
-                  !stop(), await referenceIsCurrent(),
-                  let decidingViewport = await selectionEntryViewport(
-                    referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop),
-                  Self.sameViewport(decidingViewport, expectedViewport),
-                  permitsRead(), owned(), selectedChildCustodyMatches(),
-                  mixerViewportIsExpected(),
-                  (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return false }
+                  !stop(), await referenceIsCurrent() else { return refused("reference_or_stop") }
+            guard let decidingViewport = await selectionEntryViewport(
+                referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop) else { return refused("viewport_unread") }
+            guard Self.sameViewport(decidingViewport, expectedViewport) else { return refused("viewport_changed") }
+            guard permitsRead(), owned() else { return refused("ownership") }
+            guard selectedChildCustodyMatches() else { return refused("selected_child") }
+            guard mixerViewportIsExpected() else { return refused("mixer_viewport") }
+            guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return refused("lease") }
             // Every callback runs before the final current native custody and
             // viewport bookends above. The pure acquisition lease is last, so
             // no stale capability or callback observation can cross this write.

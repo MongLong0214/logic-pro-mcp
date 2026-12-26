@@ -223,7 +223,7 @@ extension AccessibilityChannel {
         guard proof.permits(runtime: runtime) else {
             return uncertain("The removal proof lost its current native empty binding before publication.")
         }
-        guard formats?.matches(source.pair.strip.strip, runtime: runtime.ax) == true else {
+        guard formats?.matches(source.pair.strip.strip, runtime: runtime.ax, extras: &extras) != false else {
             return uncertain("The renewed Send source format could not be verified. Stop dependent writes.")
         }
         sendRemovalObserver?(proof)
@@ -325,7 +325,7 @@ extension AccessibilityChannel {
         extras["source_renewal"] = source.pair.source; extras["reference_reread_required"] = true
         extras["source_index_after"] = source.index; extras["verify_source"] = "ax_send_menu_checkmark"
         extras["snapshot_atomic"] = false
-        guard formats?.matches(source.pair.strip.strip, runtime: runtime.ax) == true else {
+        guard formats?.matches(source.pair.strip.strip, runtime: runtime.ax, extras: &extras) != false else {
             return uncertain("The renewed Send source format could not be verified. Stop dependent writes.")
         }
         if let observer = sendCreationObserver {
@@ -402,7 +402,7 @@ extension AccessibilityChannel {
         extras["source_renewal"] = source.pair.source; extras["reference_reread_required"] = true
         extras["source_index_after"] = source.index; extras["verify_source"] = "ax_send_menu_checkmark"
         extras["snapshot_atomic"] = false
-        guard formats?.matches(source.pair.strip.strip, runtime: runtime.ax) == true else {
+        guard formats?.matches(source.pair.strip.strip, runtime: runtime.ax, extras: &extras) != false else {
             return uncertain("The renewed Send source format could not be verified. Stop dependent writes.")
         }
         return .init(result: .success(HonestContract.encodeStateA(extras: extras)), assignment: after.assignment,

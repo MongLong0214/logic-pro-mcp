@@ -56,7 +56,7 @@ extension LogicProjectData {
                 let onBus = Set(chans.filter { $0.inUse && $0.destination == shared.own }.map(\.owner))
                 let fed = chans.filter { $0.inUse && $0.label.hasPrefix("Aux ") && $0.input == shared.own }
                 if onBus == Set(feeders.map(\.owner)), fed.count == 1 {
-                    return try makeMainTrack(ofAux: fed[0], bus: shared.label, members: ordered, rows: rows)
+                    return try makeMainTrack(ofAux: fed[0], name: name, bus: shared.label, members: ordered, rows: rows)
                 }
             }
         }
@@ -90,10 +90,16 @@ extension LogicProjectData {
         let channels = routedChannels()
         let hits = channels.filter { $0.label == label }
         guard hits.count == 1, let bus = hits.first, bus.own.starts(with: SummingStack.placeholder) else { return }
-        guard fileFormat == 2514, let number = Int(label.dropFirst(4)), (1...256).contains(number),
+        guard let number = Int(label.dropFirst(4)), (1...256).contains(number),
               bus.own == SummingStack.placeholder + [5, 0, UInt8(number - 1), 0, 0, 0, 0],
+              channels.filter({ $0.own == bus.own }).count == 1 else {
+            throw Failure.outOfRange("the bus placeholder does not uniquely identify this bus")
+        }
+        // An existing bound return needs no allocation proof. The original
+        // route writer still checks the bus and the receiving Aux.
+        if channels.contains(where: { $0.inUse && $0.label.hasPrefix("Aux ") && $0.input == bus.own }) { return }
+        guard fileFormat == 2514,
               channels.allSatisfy({ $0.isClass7 && $0.destination != bus.own && $0.input != bus.own }),
-              channels.filter({ $0.own == bus.own }).count == 1,
               !sendsByOwner().values.joined().contains(where: { $0.bus == number }),
               records.filter(isChannelCountRecord).count == 1,
               deviceInputs() != nil else {
@@ -322,7 +328,7 @@ extension LogicProjectData {
 
     /// `stack_reuse`: the aux only the members feed becomes the main track; no channel, route or
     /// sequence changes. Measured with the aux's own track, if any, at the top level and holding nothing.
-    private mutating func makeMainTrack(ofAux aux: RoutedChannel, bus: String, members: [Int], rows: [ArrangeRow]) throws {
+    private mutating func makeMainTrack(ofAux aux: RoutedChannel, name: String, bus: String, members: [Int], rows: [ArrangeRow]) throws {
         let hdr = Self.recordHeader, header = try trackObject(forChannel: aux.label).objectID
         let table = records[try indexTable()]
         guard Self.tableEntries(Array(bytes[table.payload..<table.end])).contains(where: { $0.id == header }) else {
@@ -354,6 +360,7 @@ extension LogicProjectData {
         next.renumberTrackRuns()
         try next.syncSongRowCount()
         try next.syncRegionTracks()
+        try next.renameTrack(aux.label, to: name)
         try next.selectTrack(header, flagged: true)
         self = next
     }

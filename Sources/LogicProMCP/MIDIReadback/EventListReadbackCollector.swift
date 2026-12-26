@@ -63,6 +63,7 @@ enum EventListReadbackCollector {
         var isCurrent: () -> Bool
         var permitsMaterialization = true
         var permitsUnavailableFlags = false
+        var observedVirtualData = false
         var writeAttempted = false
         var lastConfirmed: AXUIElement?
         var lostAuthority = false
@@ -1020,8 +1021,10 @@ enum EventListReadbackCollector {
         guard tabs == 1, panes.count == 1, let pane = panes.first else {
             throw EventListReadbackCollectorError.eventTableNotFound
         }
+        // Event rows are data, never pane controls. Descending into each cell
+        // here repeated a full table scan on every selection renewal.
         let tables = AXHelpers.findAllDescendants(
-            of: pane, role: kAXTableRole as String, maxDepth: 12, runtime: runtime
+            of: pane, role: kAXTableRole as String, maxDepth: 12, outsideContentTables: true, runtime: runtime
         )
         guard !tables.isEmpty else { throw EventListReadbackCollectorError.eventTableNotFound }
         let matching: [AXUIElement]
@@ -1208,6 +1211,7 @@ enum EventListReadbackCollector {
             of: pane,
             role: kAXCheckBoxRole as String,
             maxDepth: 16,
+            outsideContentTables: true,
             runtime: runtime
         )
         // Resolve all roles from one title sample per control. Re-reading a
@@ -1246,6 +1250,7 @@ enum EventListReadbackCollector {
             of: pane,
             role: kAXStaticTextRole as String,
             maxDepth: 16,
+            outsideContentTables: true,
             runtime: runtime
         ).filter { text in
             guard case .success(let help) = AXLogicProElements.slotDecidingString(text, kAXHelpAttribute, runtime: runtime)
@@ -1315,6 +1320,13 @@ enum EventListReadbackCollector {
         var observedKeys: Set<RowKey> = []
         var selections = 0
         var lastRequested: Int?
+        let started = ContinuousClock.now
+        defer {
+            let elapsed = started.duration(to: .now)
+            if elapsed > .seconds(2) {
+                Log.info("Event List pass read \(observedKeys.count)/\(rows.count) rows, \(selections) selections in \(elapsed)", subsystem: "midi")
+            }
+        }
         var coverageAtSelection = -1
         var retriedRead = false
 
@@ -1393,7 +1405,19 @@ enum EventListReadbackCollector {
         // Only the measured offscreen data-cell failure can signal
         // virtualization. Resolve the visible subset once, on demand.
         lazy var visible = visibleRows(of: table, in: rows, runtime: runtime)
+        // Only switch to viewport reads after a native offscreen data cell
+        // failed and the requested row actually entered the visible set.
+        // Both passes still have to cover every AXRows key, including duplicates.
+        let page: AXHelpers.ElementIdentitySet?
+        if telemetry.observedVirtualData, let requested = telemetry.lastConfirmed,
+           let shown = visible?.members, shown.contains(requested) {
+            page = shown
+        } else {
+            page = nil
+        }
+        var sawVirtualData = false
         let observations = try rows.indices.compactMap { index -> VirtualWindowRow? in
+            if let page, !page.contains(rows[index]) { return nil }
             let row: RawEventRow
             do {
                 row = try readRow(
@@ -1405,7 +1429,9 @@ enum EventListReadbackCollector {
                         telemetry.permitsMaterialization = false
                     }
                 ) {
-                    visible?.members.contains(rows[index]) == false
+                    guard visible?.members.contains(rows[index]) == false else { return false }
+                    sawVirtualData = true
+                    return true
                 }
             } catch let EventListReadbackCollectorError.rowCellCountMismatch(_, expected, actual) where actual < expected {
                 return nil
@@ -1417,6 +1443,7 @@ enum EventListReadbackCollector {
             guard isPopulated(row, headers: headers) else { return nil }
             return VirtualWindowRow(key: RowKey(index: index), row: row)
         }
+        if sawVirtualData { telemetry.observedVirtualData = true }
         return VirtualWindowObservation(totalRows: rows.count, rows: observations)
     }
 

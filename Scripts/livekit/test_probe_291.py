@@ -7,6 +7,19 @@ import probe_291 as probe
 
 
 class Probe291Tests(unittest.TestCase):
+    def test_aux_failure_observes_raw_controls_even_for_duplicate_names(self):
+        window = dict(AXTitle="Returns.logicx")
+        area = dict(AXParent="viewport")
+        rows = [("Room", "outside"), ("Other", "inside"), ("Room", "near")]
+        it = SimpleNamespace(window=lambda: window, project_mixers=lambda _: [area],
+                             named_strips=lambda _: rows, get=lambda node, key: node.get(key),
+                             ax=SimpleNamespace(frame=lambda row: row,
+                                 children=lambda row: [dict(AXRole="AXButton", AXDescription="output")]))
+        seen = probe.RoutingLive.aux_route_ax(it, [dict(name="Room", strip_index=1)])
+        self.assertEqual([r["index"] for r in seen["rows"]], [0, 2])
+        self.assertEqual(seen["rows"][0]["controls"][0]["AXDescription"], "output")
+        self.assertIsNone(seen["rows"][0]["controls"][0]["AXHelp"])
+
     def test_saved_and_visible_are_independent(self):
         names = [f"row {i}" for i in range(32)]
         names[6] = names[5]

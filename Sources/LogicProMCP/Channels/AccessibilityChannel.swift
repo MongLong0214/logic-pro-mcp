@@ -2191,8 +2191,16 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     nonisolated func protectSurfaceChain(_ field: ControlSelection.Field, operation: String, params: [String: String],
                                          write: @escaping @Sendable () async -> ChannelResult) async -> ChannelResult {
         await admitted { actor in
-            await ControlSelection.protect(field, params: params, runtime: actor.runtime.logicRuntime, surface: true,
-                                           operation: operation, isolation: actor, write: write)
+            // Fixed-strip writes never press Select. Keep the original AX group
+            // isolation without requiring a second, unrelated view to be visible.
+            guard field == .volume || field == .pan || field == .sendLevel else {
+                return await ControlSelection.protect(field, params: params, runtime: actor.runtime.logicRuntime,
+                    surface: true, operation: operation, isolation: actor, write: write)
+            }
+            return await ControlSelection.protect(field, params: params, runtime: actor.runtime.logicRuntime,
+                                                  surface: false, operation: operation, isolation: actor) {
+                await ControlSelection.$covered.withValue(field) { await write() }
+            }
         }
     }
 
@@ -2378,16 +2386,35 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         }
         if ControlSelection.covered == .automation && operation == "track.set_automation" { return await write() }
         if ["track.set_arm", "track.set_mute", "track.set_solo"].contains(operation) {
+            if ControlSelection.backgroundTrackWrite(runtime.logicRuntime) {
+                if textEditorFocusedRefusal(runtime: runtime.logicRuntime) != nil { return await write() }
+                let result = await trackMixerWrite(operation: operation, runtime: runtime.logicRuntime,
+                    controlLoan: true) { await write() }
+                guard HonestContract.stateCErrorCode(result.message) == "element_not_found",
+                      decodedJSONObject(result.message)?["write_attempted"] as? Bool == false else { return result }
+                let header = await write()
+                return header.with(message: HonestContract.addExtras(
+                    ["mixer_unread": "Mixer could not be shown with readable strips"], into: header.message))
+            }
             // Most toggles need no Mixer. Borrow it only when the track could not be selected alone,
             // a refusal that always comes before the key.
             let first = await write()
             guard !ControlSelection.directedToggle, !first.isSuccess,
-                  decodedJSONObject(first.message)?["selection_error"] as? String == "selection_not_exclusive",
-                  textEditorFocusedRefusal(runtime: runtime.logicRuntime) == nil,
-                  ControlSelection.toggleOrigin?.sameRows(checkSelection: true) != false,
-                  case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime.logicRuntime),
-                  case .notFound = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime.logicRuntime)
+                  decodedJSONObject(first.message)?["selection_error"] as? String == "selection_not_exclusive"
             else { return first }
+            func stopped(_ reason: String) -> ChannelResult {
+                Log.info("Toggle selection fallback stopped at \(reason)", subsystem: "ax")
+                return first
+            }
+            guard textEditorFocusedRefusal(runtime: runtime.logicRuntime) == nil else { return stopped("editor focus") }
+            guard ControlSelection.toggleOrigin?.sameRows(checkSelection: true) != false else { return stopped("original rows or selection") }
+            guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime.logicRuntime)
+            else { return stopped("arrange window") }
+            switch AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime.logicRuntime) {
+            case .found: return stopped("Mixer present")
+            case .childrenUnread: return stopped("Mixer children unread")
+            case .notFound: break
+            }
             if let router = ControlSelection.toggleRouter, let index = params["index"].flatMap(Int.init),
                let prior = ControlSelection.toggleOrigin?.rail ?? ToggleSelection(runtime: runtime.logicRuntime),
                prior.headers.indices.contains(index),
@@ -2398,8 +2425,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 if original != index { ControlSelection.regions?.capture(runtime.logicRuntime) }
                 let selected = await select(index)
                 let temporary = prior.headers.indices.map { $0 == index }
-                guard channelResultIsVerified(selected), prior.current(runtime: runtime.logicRuntime) == temporary
-                else { return first }
+                guard channelResultIsVerified(selected) else { return stopped("track.select verification") }
+                guard prior.current(runtime: runtime.logicRuntime) == temporary else { return stopped("selection after track.select") }
                 let result = await ControlSelection.$pressedTrack.withValue(index) { await write() }
                 guard original != index else { return result }
                 var restored = false
@@ -2415,11 +2442,11 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 // an Undo group even when the rail was already a singleton.
                 guard runtime.observesWriteEffects else { return await write() }
                 guard let field = ControlSelection.fields[operation],
-                      ControlSelection.Mixer.read(runtime.logicRuntime) != nil else { return first }
+                      ControlSelection.Mixer.read(runtime.logicRuntime) != nil else { return stopped("borrowed Mixer read") }
                 return await ControlSelection.protect(field, params: params, runtime: runtime.logicRuntime,
                                                       operation: operation, write: write)
             }
-            return HonestContract.stateCErrorCode(second.message) == "element_not_found" ? first : second
+            return HonestContract.stateCErrorCode(second.message) == "element_not_found" ? stopped("Mixer element lookup") : second
         }
         if operation == "track.stack" && params["action"] != "create" {
             return await write()

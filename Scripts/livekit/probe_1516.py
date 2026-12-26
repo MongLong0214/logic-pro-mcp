@@ -35,15 +35,38 @@ def packets(it):
     return [s for s in (it.out / "midi.txt").read_text().splitlines() if not s.startswith("MCU:")]
 
 
+def windows(it):
+    seen = it.get(it.app(), "AXWindows")
+    if seen is None:
+        return None
+    return [w for w in seen if it.get(w, "AXRole") != "AXHelpTag"]
+
+
+def describe_windows(it, seen):
+    if seen is None:
+        return None
+    focused = it.get(it.app(), "AXFocusedWindow")
+    return [dict(role=it.get(w, "AXRole"), title=it.get(w, "AXTitle"), document=it.get(w, "AXDocument"),
+                 modal=it.get(w, "AXModal"), focused=w == focused) for w in seen]
+
+
+def wait_for_windows(it, initial, before, limit=2):
+    deadline = time.monotonic() + limit
+    while True:
+        current = windows(it)
+        if current and len(current) == len(initial) and all(current.count(w) == initial.count(w) for w in initial):
+            return
+        after = describe_windows(it, current)
+        it.note(windows_before=before, windows_after=after)
+        remaining = deadline - time.monotonic()
+        require(remaining > 0, ("setup window census changed or unreadable", dict(before=before, after=after)))
+        time.sleep(min(.1, remaining))
+
+
 def window_state(it):
-    app = it.app()
-    windows = it.get(app, "AXWindows")
-    focus = it.get(app, "AXFocusedUIElement")
+    focus = it.get(it.app(), "AXFocusedUIElement")
     return dict(front=it.front(), focus=it.get(focus, "AXRole") if focus is not None else None,
-                windows=None if windows is None else [
-        dict(title=it.get(w, "AXTitle"), document=it.get(w, "AXDocument"),
-             modal=it.get(w, "AXModal"), focused=w == it.get(app, "AXFocusedWindow"))
-        for w in windows])
+                windows=describe_windows(it, windows(it)))
 
 
 def control_reading(it):
@@ -103,6 +126,10 @@ def failure(it, error):
         state = window_state(it)
     except Exception as diagnostic:
         state = {"window_read_error": repr(diagnostic)}
+    try:
+        state["tracks"] = tracks_page(it)
+    except Exception as diagnostic:
+        state["tracks_read_error"] = repr(diagnostic)
     it.note(exception=traceback.format_exc(), **state)
     return f"{frame.filename}:{frame.lineno} {error!r} {json.dumps(state, default=str, ensure_ascii=False)}"
 
@@ -139,15 +166,26 @@ def observe_row(it, window, cc):
     return len(matches) == 1 and any(re.fullmatch(rf"CC {cc} \(127\)(?: \(\+\d+\))?", v) for v in matches[0])
 
 
-def setup(it, pool, mode, consent=True):
-    app = it.app()
-    def windows():
-        seen = it.get(app, "AXWindows")
-        require(seen is not None, "Logic window census unreadable")
-        return list(seen)
+def score(it, results, point, action):
+    if results is None:
+        return action()
+    passed, errors = results
+    try:
+        value = action()
+    except TimeoutError:
+        raise
+    except Exception as error:
+        errors[point] = failure(it, error)
+        return None
+    passed.add(point)
+    return value
 
-    initial, start = windows(), len(packets(it))
+
+def setup(it, pool, mode, consent=True, results=None):
+    initial, start = windows(it), len(packets(it))
     require(initial, "cannot observe initial Logic windows")
+    baseline = describe_windows(it, initial)
+    it.note(mode=mode, windows_before=baseline)
     before = click(it) if consent else None
     changes = [before]
     if consent and mode == "apply":
@@ -159,45 +197,53 @@ def setup(it, pool, mode, consent=True):
         params["consent"] = "true"
     call = pool.submit(it.call, "system.setup_midi_key_commands", params)
     opened, observed = False, set()
-    while not call.done():
-        if consent and mode == "apply":
-            bit = it.get(button, "AXValue")
-            if bit in (0, 1) and bit != changes[-1]:
-                changes.append(int(bit))
-        for window in windows():
-            if window not in initial:
-                opened = True
-                if mode == "check":
-                    for cc in COMMANDS.keys() - observed:
-                        if observe_row(it, window, cc):
-                            observed.add(cc)
-        time.sleep(.01)
-    reply, refused = call.result()
+    try:
+        while not call.done():
+            if consent and mode == "apply":
+                bit = it.get(button, "AXValue")
+                if bit in (0, 1) and bit != changes[-1]:
+                    changes.append(int(bit))
+            current = windows(it)
+            require(current is not None, "Logic window census unreadable during setup")
+            for window in current:
+                if window not in initial:
+                    opened = True
+                    if mode == "check":
+                        for cc in COMMANDS.keys() - observed:
+                            if observe_row(it, window, cc):
+                                observed.add(cc)
+            time.sleep(.01)
+    finally:
+        reply, refused = call.result()
     time.sleep(.2)
     sent = packets(it)[start:]
     it.note(mode=mode, opened=opened, observed=sorted(observed), sent=sent, metronome_bits=changes)
-    final = windows()
-    require(final and len(final) == len(initial) and all(w in initial for w in final),
-            "setup window census changed or unreadable")
-    if consent:
-        after = click(it)
-        if changes[-1] != after:
-            changes.append(after)
-        require(after == before, ("metronome not restored", before, after))
+    wait_for_windows(it, initial, baseline)
     if not consent:
         require(refused and reply.get("error") == "consent_required" and reply.get("write_attempted") is False
                 and not opened and not sent, (opened, sent, reply))
-    elif mode == "apply":
-        expected = ["BF627F", "BF627F", "BF6200", "BF627F", "BF6200", "BF237F"]
-        require(opened and not refused and sent == expected and changes == [before, 1-before, before]
-                and reply.get("bound_operations") == ["transport.toggle_metronome"]
-                and reply.get("source_unverified_operations") == ["edit.split"],
-                (opened, sent, changes, reply))
-    else:
-        require(observed == set(COMMANDS) and not refused and not sent
-                and reply.get("catalog_count") == 6
-                and {"transport.toggle_metronome", "edit.split"} <= set(reply.get("source_unverified_operations", [])),
-                (observed, sent, reply))
+        return
+
+    def assess(cc, operation):
+        if cc == 98:
+            after = click(it)
+            if changes[-1] != after:
+                changes.append(after)
+            require(after == before, ("metronome not restored", before, after))
+        if mode == "apply":
+            expected = ["BF627F", "BF627F", "BF6200", "BF627F", "BF6200", "BF237F"]
+            require(opened and not refused and sent == expected, (opened, sent, reply))
+            if cc == 98:
+                require(changes == [before, 1-before, before] and reply.get("bound_operations") == [operation],
+                        (changes, reply))
+            else:
+                require(reply.get("source_unverified_operations") == [operation], reply)
+        else:
+            require(cc in observed and not refused and not sent and reply.get("catalog_count") == 6
+                    and operation in reply.get("source_unverified_operations", []), (observed, sent, reply))
+
+    score(it, results, mode + "_metronome", lambda: assess(98, "transport.toggle_metronome"))
+    score(it, results, mode + "_split", lambda: assess(35, "edit.split"))
 
 
 def pump_events():
@@ -223,9 +269,12 @@ def typist_state(it):
     owned = window is not None and field is not None and it.get(field, "AXWindow") == window
     front = it.AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
     actual = front.processIdentifier() if front is not None else None
-    return dict(expected_pid=pid, front_pid=actual, bundle=front.bundleIdentifier() if front is not None else None,
+    raw = launch_services_front()
+    match = re.search(r"=\s*(\d+)", raw)
+    owner = int(match[1]) if match else None
+    return dict(expected_pid=pid, front_pid=actual, launch_pid=owner, launch_services=raw, bundle=front.bundleIdentifier() if front is not None else None,
                 exit_status=status, title=title, focus=role, field_in_window=owned,
-                ready=status is None and actual == pid and title == "Recipe typing" and role == "AXTextArea" and owned)
+                ready=status is None and actual == owner == pid and title == "Recipe typing" and role == "AXTextArea" and owned)
 
 
 def bring_typist(it, limit=15):
@@ -253,7 +302,7 @@ def bring_typist(it, limit=15):
                 state["diagnostic_error"] = repr(error)
             it.note(typist_timeout=state)
             raise RuntimeError(f"Typing window not ready {state}")
-        if state["front_pid"] != it.typist.pid:
+        if state["front_pid"] != it.typist.pid or state["launch_pid"] != it.typist.pid:
             app = it.AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(it.typist.pid)
             if app is not None:
                 activation = bool(app.activateWithOptions_(2))
@@ -282,15 +331,20 @@ def background(it, pool, op, params, expected, internal=None):
     try:
         loop = NSRunLoop.currentRunLoop()
         start = len(packets(it))
+        if op == "edit.split":
+            it.note(split_position=position_fields(it), **window_state(it))
+            check_focus()
         typing = typist_state(it)
         require(typing["ready"], ("lost typing focus before dispatch", typing))
         call = pool.submit(it.type_while, lambda: it.call(op, params))
         stayed = True
-        while not call.done():
-            loop.runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(.01))
-            stayed &= it.stayed()
-            check_focus()
-        reply, refused = call.result()
+        try:
+            while not call.done():
+                loop.runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(.01))
+                stayed &= it.stayed()
+                check_focus()
+        finally:
+            reply, refused = call.result()
         loop.runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(.2))
         sent = packets(it)[start:]
         check_focus()
@@ -299,7 +353,12 @@ def background(it, pool, op, params, expected, internal=None):
         it.note(op=op, typist=typing, activations=activations, stayed=stayed, sent=sent, typed=it.sent, arrived=arrived)
         require(typing["ready"] and stayed and it.stayed() and all(pid == it.typist.pid for pid in activations)
                 and it.sent and arrived, ("focus or typing", typing, activations, it.sent, arrived))
-        require(sent == expected, (op, "MIDI", sent))
+        if op == "edit.split" and expected and refused:
+            try:
+                it.note(refused_position=position_fields(it), transport_diagnostic=it.resource("logic://transport/state"))
+            except Exception as error:
+                it.note(transport_diagnostic_error=repr(error))
+        require(sent == expected, (op, "MIDI", sent, reply))
         if expected:
             require(not refused and reply.get("verified") is True, (op, reply.get("state"), reply.get("hint")))
         else:
@@ -308,11 +367,11 @@ def background(it, pool, op, params, expected, internal=None):
         center.removeObserver_(watch)
 
 
-def regions(it):
+def regions(it, items=None):
     rows = []
     headers = [it.ax.frame(header) for header in it.headers()]
     require(headers and all(headers), "missing track bounds")
-    for region in it.regions():
+    for region in (it.regions() if items is None else items):
         name, help_text = (it.get(region, k) for k in ("AXDescription", "AXHelp"))
         frame = it.ax.frame(region)
         require(name and help_text and frame, "unreadable region")
@@ -320,6 +379,44 @@ def regions(it):
         track, = [i for i, (_, y, _, h) in enumerate(headers) if y <= mid < y+h]
         rows.append((track, name, " ".join(help_text.split())))
     return rows
+
+
+def selection(it, stage, expected=None):
+    items = it.regions()
+    rows = regions(it, items)
+    flags, details = [], []
+    for item, row in zip(items, rows):
+        status, value = it.ax.f["AXUIElementCopyAttributeValue"](item, "AXSelected", None)
+        flags.append(bool(value) if status == 0 and value in (0, 1) else None)
+        details.append(dict(row=row, frame=it.ax.frame(item), status=status,
+                            selected=repr(value), type=type(value).__name__))
+    it.note(selection_stage=stage, expected=expected, observed=details)
+    if expected is not None:
+        require(rows == expected, ("region identity changed", stage, expected, details))
+        require(None not in flags, ("unreadable selection", stage, details))
+    return rows, items, flags
+
+
+def select_exact(it, rows, indices):
+    # AXSelected is a toggle. Clear unwanted selections before adding any,
+    # and never repeat a write when its effect is unknown.
+    wanted = [i in indices for i in range(len(rows))]
+    focus(it)
+    _, items, flags = selection(it, "before selection", rows)
+    for i in sorted(range(len(rows)), key=wanted.__getitem__):
+        if flags[i] == wanted[i]:
+            continue
+        status = it.ax.set(items[i], "AXSelected", True)
+        it.note(selection_toggle=i, status=status, wanted=wanted)
+        for _ in range(5):
+            time.sleep(.1)
+            _, items, flags = selection(it, "after toggle", rows)
+            if flags[i] == wanted[i]:
+                break
+        require(flags[i] == wanted[i], ("selection toggle failed", i, status, wanted, flags))
+    focus(it)
+    _, _, flags = selection(it, "after focus", rows)
+    require(flags == wanted, ("selection mismatch", wanted, flags, rows))
 
 
 def extent(row):
@@ -346,7 +443,30 @@ def focus(it):
     require(it.get(it.app(), "AXFocusedUIElement") == group, "Tracks group did not keep focus")
 
 
+def tracks_page(it):
+    area = it.inside(8, "AXGroup", "trackContentExplicit")
+    require(area is not None, "Tracks content missing")
+    scroll = it.get(area, "AXParent")
+    require(scroll is not None, "Tracks viewport missing")
+    axes = [(it.get(e, "AXOrientation"), it.get(e, "AXEnabled"), it.get(e, "AXValue"))
+            for e in it.ax.children(scroll) if it.get(e, "AXRole") == "AXScrollBar"]
+    panes = {}
+    for name in ("mixer", "editors", "smartControls"):
+        button = it.pane(name)
+        panes[name] = it.get(button, "AXValue") if button is not None else None
+    zoom = [(it.get(e, "AXDescription"), it.get(e, "AXValue")) for e, _ in it.ax.walk(it.window(), 5)
+            if it.get(e, "AXRole") == "AXSlider" and it.get(e, "AXDescription") in ("Horizontal Zoom", "Vertical Zoom")]
+    return dict(axes=axes, viewport=it.ax.frame(scroll), content=it.ax.frame(area),
+                mixer_visible=it.read_mixer_visible(), panes=panes, zoom=zoom,
+                headers=[it.ax.frame(h) for h in it.headers()])
+
+
 def show_all(it):
+    require(it.get(it.app(), "AXFocusedWindow") == it.window(), "fixture lost focus before fitting Tracks")
+    it.note(before_fit=tracks_page(it))
+    # Zoom alone left only 104 points of vertical space in the December run.
+    it.fit_rail()
+
     def hide_box():
         boxes = [e for e, _ in it.ax.walk(it.window(), 8) if it.get(e, "AXRole") == "AXCheckBox"
                  and (it.get(e, "AXDescription") or "").split("   ")[0] == "Show/Hide Hidden Tracks"]
@@ -354,32 +474,50 @@ def show_all(it):
         return it.get(boxes[0], "AXValue") if boxes else None
 
     if hide_box() != 1:
-        menu = it.get(it.app(), "AXMenuBar")
-        track, = [e for e in it.ax.children(menu) if it.get(e, "AXTitle") == "Track"]
-        toggle, = [e for sub in it.ax.children(track) for e in it.ax.children(sub)
-                   if it.get(e, "AXTitle") == "Toggle Hide View"]
-        require(it.get(toggle, "AXEnabled") == 1 and it.ax.perform(toggle, "AXPress") == 0,
-                "Toggle Hide View unavailable")
+        track_menu(it, "Toggle Hide View")
         time.sleep(.5)
     require(hide_box() == 1, "cannot confirm Show/Hide Hidden Tracks")
-    for name in ("Vertical Zoom", "Horizontal Zoom"):
-        slider, = [e for e, _ in it.ax.walk(it.window(), 5)
-                   if it.get(e, "AXRole") == "AXSlider" and it.get(e, "AXDescription") == name]
-        it.ax.set(slider, "AXValue", 0.0)
+    slider, = [e for e, _ in it.ax.walk(it.window(), 5)
+               if it.get(e, "AXRole") == "AXSlider" and it.get(e, "AXDescription") == "Horizontal Zoom"]
+    it.ax.set(slider, "AXValue", 0.0)
     time.sleep(.5)
-    area = it.inside(8, "AXGroup", "trackContentExplicit")
-    scroll = it.get(area, "AXParent")
-    axes = [(it.get(e, "AXOrientation"), it.get(e, "AXEnabled"), it.get(e, "AXValue"))
-            for e in it.ax.children(scroll) if it.get(e, "AXRole") == "AXScrollBar"]
-    it.note(axes=axes, viewport=it.ax.frame(scroll), content=it.ax.frame(area))
-    require(len(axes) == 2 and all(enabled == 0 and value in (0, 1) for _, enabled, value in axes),
-            ("incomplete Tracks page", axes))
+    page = tracks_page(it)
+    it.note(after_fit=page)
+    axes = page["axes"]
+    require(page["viewport"] and page["content"], ("missing Tracks geometry", page))
+    x, y, w, h = page["viewport"]
+    left, top, width, height = page["content"]
+    require(len(axes) == 2 and {a[0] for a in axes} == {"AXHorizontalOrientation", "AXVerticalOrientation"}
+            and all(enabled == 0 and value in (0, 1) for _, enabled, value in axes)
+            and width > 0 and height > 0 and x <= left and y <= top
+            and left + width <= x + w and top + height <= y + h,
+            ("incomplete Tracks page", page))
 
 
 def verify_internal_focus(it, project_window, internal):
     current = it.get(it.app(), "AXFocusedUIElement")
     require(internal is not None and current == internal and it.get(it.app(), "AXFocusedWindow") == project_window,
             ("internal focus changed", window_state(it)))
+
+
+def text_entry(it, field):
+    current = it.get(it.app(), "AXFocusedUIElement")
+    readings = {}
+    for key in ("AXRole", "AXFocused", "AXSelectedTextRange", "AXSelectedText", "AXNumberOfCharacters"):
+        status, value = it.ax.f["AXUIElementCopyAttributeValue"](field, key, None)
+        readings[key] = (status, value)
+    it.note(text_field=readings, current_is_field=current == field,
+            current_role=it.get(current, "AXRole") if current is not None else None)
+    return (current == field and readings["AXRole"] == (0, "AXTextField")
+            and readings["AXFocused"] == (0, True)
+            and readings["AXSelectedTextRange"][0] == 0 and readings["AXSelectedTextRange"][1] is not None)
+
+
+def track_menu(it, title):
+    menu = it.get(it.app(), "AXMenuBar")
+    track, = [e for e in it.ax.children(menu) if it.get(e, "AXTitle") == "Track"]
+    item, = [e for sub in it.ax.children(track) for e in it.ax.children(sub) if it.get(e, "AXTitle") == title]
+    require(it.get(item, "AXEnabled") == 1 and it.ax.perform(item, "AXPress") == 0, (title, "unavailable"))
 
 
 def wrong_focus(it, pool, before, point):
@@ -398,22 +536,109 @@ def wrong_focus(it, pool, before, point):
         internal = it.get(it.app(), "AXFocusedUIElement")
         require(any(e == internal for e, _ in it.ax.walk(pane, 10)), "Piano Roll lacks focus")
     else:
-        header = it.headers()[before[0][0]]
-        internal, = [e for e in it.ax.children(header) if it.get(e, "AXRole") == "AXTextField"]
-        it.ax.set(internal, "AXFocused", True)
+        require(it.read_tracks_selected() == [before[0][0]], "target track not exclusively selected")
+        track_menu(it, "Rename Track")
         time.sleep(.3)
-        require(it.get(internal, "AXFocused") == 1 and it.get(internal, "AXSelectedTextRange") is not None,
-                "track name is not in text entry")
+        internal = it.get(it.app(), "AXFocusedUIElement")
+        require(internal is not None and text_entry(it, internal), "track name is not in text entry")
     verify_internal_focus(it, it.window(), internal)
     it.note(case=point, **window_state(it))
-    require(it.read_regions_selected() == 1 and it.get(it.regions()[0], "AXSelected") == 1
-            and regions(it) == before, (point, "selection changed"))
+    _, _, flags = selection(it, point, before)
+    require(flags == [True, False], (point, "selection changed", flags))
     background(it, pool, "edit.split", {}, [], internal)
     require(regions(it) == before, (point, "arrangement changed"))
     it.bring(it.L.LOGIC_BUNDLE)
     if point == "piano_roll":
         it.steps([{"call": "navigate.toggle_view", "params": {"view": "piano_roll"}}], {})
     focus(it)
+
+
+def display_popup(it):
+    popup, = [e for e, _ in it.ax.walk(it.window(), 5) if it.get(e, "AXRole") == "AXPopUpButton"
+              and it.get(e, "AXDescription") == "Display Mode"]
+    return popup
+
+
+def position_fields(it):
+    groups = [e for e, _ in it.ax.walk(it.window(), 6) if it.get(e, "AXRole") == "AXGroup"
+              and it.get(e, "AXDescription") == "Playhead Position"]
+    return [(it.get(e, "AXDescription"), it.get(e, "AXValue"), it.get(e, "AXValueDescription"))
+            for group in groups for e, _ in it.ax.walk(group, 5) if it.get(e, "AXRole") == "AXSlider"]
+
+
+def display_menu(it, popup):
+    menus = [e for e in it.ax.children(popup) if it.get(e, "AXRole") == "AXMenu"]
+    if not menus:
+        # Logic 13 can omit the menu from AXChildren. Follow ControlBarDisplayMode.unlistedMenu.
+        import objc
+        from Foundation import NSBundle
+        api = {}
+        objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), api,
+                                 [("AXUIElementCopyElementAtPosition", b"i@ffo^@")])
+        x, y, _, h = it.ax.frame(popup)
+        status, hit = api["AXUIElementCopyElementAtPosition"](it.app(), x+20, y+h+20, None)
+        for _ in range(4):
+            if status or hit is None:
+                break
+            if it.get(hit, "AXRole") == "AXMenu":
+                menus.append(hit)
+                break
+            hit = it.get(hit, "AXParent")
+    require(len(menus) == 1 and it.get(menus[0], "AXParent") == popup, "Display Mode menu not owned")
+    return menus[0]
+
+
+def set_display(it, title):
+    require(it.get(it.app(), "AXFocusedWindow") == it.window(), "fixture not focused for display change")
+    popup = display_popup(it)
+    if it.get(popup, "AXValue") == title:
+        return
+    it.ax.perform(popup, "AXShowMenu")
+    time.sleep(.35)
+    try:
+        menu = display_menu(it, popup)
+    except Exception:
+        it.ax.perform(popup, "AXCancel")
+        raise
+    items = [e for e, _ in it.ax.walk(menu, 2) if it.get(e, "AXRole") == "AXMenuItem"]
+    names = [it.get(e, "AXTitle") for e in items]
+    it.note(display_choices=names, requested=title)
+    if names.count(title) != 1 or it.get(items[names.index(title)], "AXEnabled") != 1:
+        it.ax.perform(menu, "AXCancel")
+        raise RuntimeError(("display mode unavailable", title, names))
+    it.ax.perform(items[names.index(title)], "AXPress")
+    for _ in range(20):
+        time.sleep(.1)
+        if it.get(display_popup(it), "AXValue") == title:
+            return
+    it.ax.perform(menu, "AXCancel")
+    raise RuntimeError(("display mode did not settle", title, it.get(display_popup(it), "AXValue")))
+
+
+def ensure_beats(it):
+    original = it.get(display_popup(it), "AXValue")
+    require(original, "unreadable original display mode")
+    it.note(original_display=original, position_fields=position_fields(it))
+    if original != "Beats":
+        it.original_display = (it.copy, original)
+        set_display(it, "Beats")
+    for _ in range(20):
+        fields = position_fields(it)
+        if [str(name).lower() for name, _, _ in fields] == ["bar", "beat", "division", "tick"]:
+            it.note(beats_fields=fields)
+            return
+        time.sleep(.1)
+    raise RuntimeError(("incomplete playhead display", fields))
+
+
+def restore_display(it):
+    saved = vars(it).get("original_display")
+    if saved:
+        path, title = saved
+        require(path == it.copy, "display belongs to another fixture")
+        it.bring(it.L.LOGIC_BUNDLE)
+        set_display(it, title)
+        it.original_display = None
 
 
 def prepare(it):
@@ -423,15 +648,20 @@ def prepare(it):
     it.steps(states["region"], states)
     require(len(regions(it)) == 1, "need one original fixture region")
     it.steps([{"call": "edit.duplicate"}, {"regions": "all"}, {"call": "edit.join"}], states)
-    target, = regions(it)
+    joined, _, _ = selection(it, "joined")
+    target, = joined
     start, end = extent(target)
     require(start + 1 < end, (start, end))
-    it.steps([{"call": "edit.duplicate"}, {"regions": "first"},
-              {"call": "transport.goto_position", "params": {"position": f"{start+1}.1.1.1"}}], states)
+    it.steps([{"call": "edit.duplicate"}], states)
+    selection(it, "duplicated")
+    ensure_beats(it)
+    it.steps([{"call": "transport.goto_position", "params": {"position": f"{start+1}.1.1.1"}}], states)
+    selection(it, "positioned")
     show_all(it)
-    focus(it)
-    before = regions(it)
-    require(len(before) == 2 and before[0] == target and it.read_regions_selected() == 1, before)
+    before, _, flags = selection(it, "fitted")
+    require(len(before) == 2 and before[0] == target and before.count(target) == 1,
+            ("fixture target mismatch", target, before, flags))
+    select_exact(it, before, [0])
     return before
 
 
@@ -456,61 +686,84 @@ def start_server(it, project=None):
             os.environ[SPLIT_PROJECT] = previous
 
 
-def exercise(it, pool, passed):
+def exercise(it, pool, passed, errors):
     it.note(version=it.read_logic_version(), locale=it.locale(), project=str(it.copy))
     require(it.read_logic_version().startswith("13.") and it.locale() == "en-US", "need English Logic 13")
-    setup(it, pool, "apply", False)
-    passed.add("consent")
+    results = passed, errors
+    score(it, results, "consent", lambda: setup(it, pool, "apply", False))
     for mode in ("apply", "check"):
-        setup(it, pool, mode)
-        passed.update((f"{mode}_metronome", f"{mode}_split"))
-    original = click(it)
-    for point, wanted in [("toggle", 1-original), ("restore", original)]:
+        try:
+            setup(it, pool, mode, results=results)
+        except TimeoutError:
+            raise
+        except Exception as error:
+            # A shared observation failed. Never repeat Learn to recover evidence.
+            detail = failure(it, error)
+            for name in ("metronome", "split"):
+                errors[f"{mode}_{name}"] = detail
+
+    original = None
+
+    def toggle():
+        nonlocal original
+        original = click(it)
         background(it, pool, "transport.toggle_metronome", {}, ["BF627F", "BF6200"])
         observed = click(it)
-        require(observed == wanted, (point, observed, wanted))
-        passed.add(point)
+        require(observed == 1-original, ("toggle", observed, 1-original))
+
+    def restore():
+        require(original is not None, "missing initial metronome reading")
+        if "toggle" not in passed:
+            require(click(it) == 1-original, "no confirmed flip to restore")
+        background(it, pool, "transport.toggle_metronome", {}, ["BF627F", "BF6200"])
+        observed = click(it)
+        require(observed == original, ("restore", observed, original))
+
+    score(it, results, "toggle", toggle)
+    score(it, results, "restore", restore)
     project = it.out / "Split.logicx"
-    before = prepare(it)
-    require(it.copy != project and it.get(it.app(), "AXFocusedWindow") == it.window(),
-            "wrong-project fixture not focused")
-    background(it, pool, "edit.split", {}, [])
-    require(before == regions(it), "wrong project changed arrangement")
-    passed.add("wrong_project")
+
+    def wrong_project():
+        other = prepare(it)
+        require(it.copy != project and it.get(it.app(), "AXFocusedWindow") == it.window(),
+                "wrong-project fixture not focused")
+        background(it, pool, "edit.split", {}, [])
+        require(other == regions(it), "wrong project changed arrangement")
+
+    score(it, results, "wrong_project", wrong_project)
     it.bring(it.L.LOGIC_BUNDLE)
     require(it.read_document_count() == 1 and it.osa("get path of every document") == str(it.copy),
             "cannot prove ownership of first fixture")
+    restore_display(it)
     it.close_own()
     open_copy(it, project)
     before = prepare(it)
     for point in ("piano_roll", "text_entry"):
-        wrong_focus(it, pool, before, point)
-        passed.add(point)
-    it.bring(it.L.LOGIC_BUNDLE)
-    it.steps([{"regions": "all"}], {})
-    focus(it)
-    require(it.read_regions_selected() == 2, "could not select both")
-    background(it, pool, "edit.split", {}, [])
-    require(before == regions(it), "ambiguous selection changed arrangement")
-    passed.add("ambiguous_selection")
-    arrangement = before
-    for point, target in zip(("split", "repeat_split"), before):
-        arrangement = split_once(it, pool, arrangement, target, original, move=point == "repeat_split")
-        passed.add(point)
+        score(it, results, point, lambda point=point: wrong_focus(it, pool, before, point))
+
+    def ambiguous():
+        it.bring(it.L.LOGIC_BUNDLE)
+        select_exact(it, before, [0, 1])
+        background(it, pool, "edit.split", {}, [])
+        require(before == regions(it), "ambiguous selection changed arrangement")
+
+    score(it, results, "ambiguous_selection", ambiguous)
+    if original is None or "restore" not in passed:
+        original = click(it)
+    after = score(it, results, "split", lambda: split_once(it, pool, before, before[0], original, move=False))
+    if after is None:
+        errors["repeat_split"] = "first split unverified, cannot prove repeated execution"
+    else:
+        score(it, results, "repeat_split", lambda: split_once(it, pool, after, before[1], original, move=True))
 
 
 def split_once(it, pool, before, target, original, *, move):
     it.bring(it.L.LOGIC_BUNDLE)
     start, end = extent(target)
     require(start + 1 < end and before.count(target) == 1, target)
-    it.steps([{"regions": "none"}], {})
     if move:
         it.steps([{"call": "transport.goto_position", "params": {"position": f"{start+1}.1.1.1"}}], {})
-    index = regions(it).index(target)
-    it.ax.set(it.regions()[index], "AXSelected", True)
-    focus(it)
-    require(it.read_regions_selected() == 1 and it.get(it.regions()[index], "AXSelected") == 1
-            and regions(it) == before and before[index] == target, ("wrong selection", target))
+    select_exact(it, before, [before.index(target)])
     background(it, pool, "edit.split", {}, ["BF237F", "BF2300"])
     after = regions(it)
     it.note(before=before, target=target, after=after)
@@ -534,7 +787,7 @@ def main():
     out.mkdir(parents=True)
     it = Live(args.binary, out, True, True)
     copies = (out / "Other.logicx", out / "Split.logicx")
-    passed, errors = set(), []
+    passed, errors = set(), {}
     def timeout(*_):
         raise TimeoutError("six-minute execution limit")
     signal.signal(signal.SIGALRM, timeout)
@@ -548,9 +801,9 @@ def main():
         open_copy(it, copies[0])
         start_server(it, copies[1])
         with ThreadPoolExecutor(max_workers=1) as pool:
-            exercise(it, pool, passed)
+            exercise(it, pool, passed, errors)
     except Exception as error:
-        errors.append(failure(it, error))
+        errors["fixture"] = failure(it, error)
     finally:
         signal.alarm(0)
         for process in (it.server, it.typist, it.listener):
@@ -565,6 +818,10 @@ def main():
                     process.kill()
                     process.wait()
         try:
+            restore_display(it)
+        except Exception as error:
+            errors["cleanup"] = failure(it, error)
+        try:
             if it.copy is not None and it.copy.exists():
                 path = json.dumps(str(it.copy), ensure_ascii=False)
                 script = f'''tell application "Logic Pro"
@@ -578,19 +835,17 @@ def main():
             for path in copies:
                 if path.exists():
                     shutil.rmtree(path)
-            passed.add("cleanup")
+            if "cleanup" not in errors:
+                passed.add("cleanup")
         except Exception as error:
-            errors.append(failure(it, error))
+            errors["cleanup"] = failure(it, error)
         it.record.close()
-    detail = " ".join(" ".join(errors).split())
-    failed = next((point for point in POINTS if point not in passed), None)
     for point in POINTS:
         if point in passed:
             print("PASS", point)
-        elif point == failed or point == "cleanup":
-            print("FAIL", point, detail)
         else:
-            print("FAIL", point, "not run after", failed)
+            detail = errors.get(point, errors.get("fixture", "missing observation"))
+            print("FAIL", point, " ".join(detail.split()))
     print(f"RESULT {len(passed)}/{len(POINTS)}")
     return int(len(passed) != len(POINTS))
 

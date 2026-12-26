@@ -87,6 +87,33 @@ def fixture(folder):
     return score, raw, recover
 
 
+def check_import(setup, exported, titles):
+    """Predict Logic 13.0's first import of this fixture. Later reads use the full observed wire."""
+    pulse, *keys = setup.lines
+    # Fifteen five-unit CC11 segments. Each adds four unit steps at 480 PPQ offsets 30,60,90,105.
+    extra = tuple((tick+offset, 11, value+j) for tick, cc, value in pulse.cc
+                  if cc == 11 and 7680 <= tick < 11280
+                  for j, offset in enumerate((60, 120, 180, 210), 1))
+    lines = [replace(pulse, cc=tuple(sorted(pulse.cc+extra)))]
+    for line in keys:
+        # Both wheels return from ±4097 in 16 intervals, alternating 8 and 7 export ticks.
+        (start, value), end = line.bends
+        step = 256 if value < 0 else -256
+        steps = tuple((start+2*((15*i+1)//2), value+i*step) for i in range(16))
+        lines.append(replace(line, bends=steps+(end,)))
+    doc = mido.MidiFile(file=io.BytesIO(midi.smf(replace(setup, lines=tuple(lines)))))
+    # Require the measured tick-zero C major and 25 fps zero offset, never discard arbitrary FF59/FF54.
+    doc.tracks[0][1:1] = [mido.MetaMessage("key_signature", key="C"),
+                          mido.MetaMessage("smpte_offset", frame_rate=25)]
+    for lane in doc.tracks[1:]:
+        lane.insert(0, mido.MetaMessage("channel_prefix", channel=0))
+    buf = io.BytesIO()
+    doc.save(file=buf)
+    expected = buf.getvalue()
+    return trip.aligned_export(expected, dict(sha256=sha256(expected).hexdigest()), exported,
+                               titles=titles, exact=True)
+
+
 def populate(s, score, root):
     """Create the supplied test project once, with a flat setup tempo and the native section list."""
     from Scripts.score_rebuild import locales
@@ -118,19 +145,20 @@ def alignment(s, live, folder, score, recover, passed):
     from Scripts.score_rebuild import locales
     source, setup, headers = populate(s, score, s.root)
     sealed = package.fingerprint(source)
-    with package.revision(source, s.root, sealed) as copy:
+    s.created = False
+    with project.editing(s, source, sealed) as copy:
         project.reopen(s, copy)
         require(locales.read_headers(s) == headers, "headers_changed")
         before = project.export(s, "baseline")
         titles = {k: row[0] for k, row in zip(s.titles, headers)}
-        expected = midi.smf(setup)
-        trip.aligned_export(expected, dict(sha256=sha256(expected).hexdigest()), before, titles=titles)
+        check_import(setup, before, titles)
         markers = locales.positions(s)
         require(len(markers) == len(score.markers) and
                 all(any(n in cell for cell in row) for row, (_, n) in zip(markers, score.markers)), "missing_marker")
         base = project.observed(s, source, copy, before,
                                 {l.region: "noise" if l.role == "effects" else "tonal" for l in score.lines})
         aligned, plan = recover(before, base)
+        publish(folder/"Recovered.mid", aligned)
         timeline = plan["timeline"]
         require(timeline["tempi"] == [["0", 500000], ["8", 600000]] and
                 timeline["meters"] == [["0", 4, 4], ["8", 6, 8]] and
@@ -143,11 +171,15 @@ def alignment(s, live, folder, score, recover, passed):
         passed.add("coverage")
         output = copy.with_name("Aligned.logicx")
         clock = s.root/"Conductor.mid"
-        digest_clock = publish(clock, project.conductor(aligned, plan, before))
-        require(project.export(s, "pre-clock") == before and s.doc(s.project()) == copy, "changed_baseline")
-        s.import_clock_or_score(clock, digest_clock)
-        trip.aligned_export(aligned, plan, project.export(s, "clock-applied"), titles=titles)
+        publish(clock, project.conductor(aligned, plan, before))
+        prior = project.export(s, "pre-clock")
+        if prior != before:
+            raise ValueError("changed_baseline " + trip.wire_difference(before, prior))
+        require(s.doc(s.project()) == copy, "wrong_reopen")
+        project.apply_clock(s, aligned, plan, before, titles)
         s.save_as(output)
+        require(s.doc(s.project()) == output, "save_changed")
+        trip.aligned_export(aligned, plan, project.export(s, "clock-saved"), titles=titles)
         s.close()
         s.score = score
         s.activate()
@@ -181,10 +213,12 @@ def cleanup(s):
 
 
 def remove_recovered(tmp, passed):
-    import shutil
     require("originals-and-restoration" in passed and not any((tmp/"Preferences").glob("*")),
             "recovery_pending")
-    shutil.rmtree(tmp)
+    if (tmp/"Preferences").is_dir():
+        (tmp/"Preferences").rmdir()
+    if not any(tmp.iterdir()):
+        tmp.rmdir()
 
 
 def run(points=(), continuation=None):
@@ -192,7 +226,6 @@ def run(points=(), continuation=None):
     import contextlib
     import signal
     import subprocess
-    import tempfile
     from recipe_runner import Live
     sys.path[:0] = [str(Path(__file__).resolve().parents[1]/"song_rebuild"),
                     str(Path(__file__).resolve().parents[1])]
@@ -212,7 +245,7 @@ def run(points=(), continuation=None):
     try:
         out = args.out.resolve()
         out.mkdir(mode=0o700, parents=True, exist_ok=False)
-        tmp = Path(tempfile.mkdtemp(dir=out))
+        tmp = private_dir(out/"Stages")
         with (out/"probe.log").open("w") as log, \
                 contextlib.redirect_stdout(log):
             folder = private_dir(Path(tmp)/"Build"/"Fixture")
@@ -234,6 +267,9 @@ def run(points=(), continuation=None):
                     from Scripts.score_project.package import fingerprint
                     require(sealed == fingerprint(source) and (folder/"Supplied.mid").read_bytes() == raw and
                             digest(s.src) == s.meta["digest"], "original_changed")
+                except Exception as error:
+                    print("stage failed", type(error).__name__, str(error), flush=True)
+                    raise
                 finally:
                     signal.alarm(70)
                     try:
@@ -257,7 +293,7 @@ def run(points=(), continuation=None):
                     publish(out/name, (folder/name).read_bytes())
         remove_recovered(tmp, passed)
     except Exception as error:
-        reason = type(error).__name__ + " " + " ".join(str(error).split())[:160]
+        reason = type(error).__name__ + " " + " ".join(str(error).split())[:512]
         passed.discard("originals-and-restoration")
     finally:
         signal.alarm(0)

@@ -139,9 +139,13 @@ private final class R2Fixture: @unchecked Sendable {
     struct Options {
         var language = R2PopupLanguage.en
         var current = CurrentOutput.stereo
+        var changeSelectionAfterOutput = false
+        var offerBusFive = false
         var formatChange: String?
+        var loseAfterLookup: String?
         /// Strip 0's input. A bus here is what lets an output assignment close a loop.
         var sourceInput = "Input 1"
+        var thirdInput: String?
         var auxInput: String?
         var auxOutput: String?
         var auxSend = AuxSend.none
@@ -179,6 +183,7 @@ private final class R2Fixture: @unchecked Sendable {
     private var nextID = 291_20_000
     var menuClock: LateMenuClock?
     private var menuOpen = false
+    private(set) var lookupFaultInjected = false
     private var pressLog: [Int] = []
     private var cancels = 0
     private var resultLabel: [Int: String] = [:]
@@ -237,7 +242,7 @@ private final class R2Fixture: @unchecked Sendable {
         outputButton = audioOutput
         let (aux, _) = strip(name: "Aux 1", output: options.auxOutput ?? language.stereoOutput,
                              input: options.auxInput ?? language.bus(1), send: options.auxSend)
-        let (stereoOut, _) = strip(name: "Stereo Out", output: nil, input: nil)
+        let (stereoOut, _) = strip(name: "Stereo Out", output: nil, input: options.thirdInput)
         strips = [audio, aux, stereoOut]
         b.setChildren(mixer, strips)
         let rail = make(role: kAXGroupRole as String, description: "트랙 헤더")
@@ -265,6 +270,17 @@ private final class R2Fixture: @unchecked Sendable {
             pid: r2PID,
             appElement: app,
             attributeValueHandler: { [self] element, attribute -> AnyObject?? in
+                if let fault = options.loseAfterLookup, !lookupFaultInjected, CFEqual(element, busOne),
+                   attribute == kAXEnabledAttribute as String {
+                    lookupFaultInjected = true
+                    switch fault {
+                    case "title": b.removeAttribute(busOne, kAXTitleAttribute as String)
+                    case "enabled": b.removeAttribute(busOne, kAXEnabledAttribute as String)
+                    case "caption": b.removeAttribute(outputButton, kAXDescriptionAttribute as String)
+                    default: Issue.record("Unknown lookup fault")
+                    }
+                    return .some(NSNumber(value: true))
+                }
                 if isGone(element) || failingAttribute[id(element)] == attribute { return .some(nil) }
                 return .none
             },
@@ -355,7 +371,7 @@ private final class R2Fixture: @unchecked Sendable {
         invalidated.insert(id(old))
         for child in stripChildren[id(old)] ?? [] { invalidated.insert(id(child)) }
         strips[0] = strip(name: "Audio 1", output: output, input: options.sourceInput, inputHelp: options.sourceInputHelp).0
-        b.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [strips[0]])
+        b.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [strips[options.changeSelectionAfterOutput ? 1 : 0]])
         replacedStrips += 1
     }
 
@@ -431,6 +447,7 @@ private final class R2Fixture: @unchecked Sendable {
         var rootItems = [item(""), rootEcho!, item(""), item(language.noOutput, result: language.noOutput), item("")]
         rootItems.append(item(language.outputSubmenu, submenu: outputItems))
         var busItems = [busOne!]
+        if options.offerBusFive { busItems.append(item(language.bus(5), result: language.bus(5))) }
         if options.duplicateBusOne {
             let second = item(language.bus(1), result: language.bus(1))
             if options.failingRead == .secondBusOneTitle { failingAttribute[id(second)] = kAXTitleAttribute as String }
@@ -553,8 +570,82 @@ private func runChannel(
     return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
 }
 
-@Test(arguments: ["filtered", "hidden", "collapsed", "source", "receiver", "after", "checkmark"])
-func outputRequiresCurrentMenuCoverageAndFormat(_ fault: String) async throws {
+@Test func checkedMenuBatchesLeafAttributesAndStillDetectsConflicts() throws {
+    let f = R2Fixture()
+    f.b.controlBatchReadsEnabled = true
+    let lock = NSLock()
+    final class Counter: @unchecked Sendable { var calls = 0 }
+    let counter = Counter()
+    f.b.beforeBatchRead = { element, fields in
+        if CFEqual(element, f.busOne), fields.contains("AXMenuItemMarkChar"), fields.contains(kAXTitleAttribute as String) {
+            lock.withLock { counter.calls += 1 }
+        }
+    }
+    defer { f.b.beforeBatchRead = nil }
+    let ax = f.runtime.ax
+    #expect(AccessibilityChannel.currentOutputMenuAssignment(in: f.root, runtime: ax) == .stereoOutput)
+    #expect(lock.withLock { counter.calls } == 1)
+    f.b.setAttribute(f.busOne, "AXMenuItemMarkChar", "✓")
+    #expect(AccessibilityChannel.currentOutputMenuAssignment(in: f.root, runtime: ax) == nil)
+}
+
+@Test("R11 Tracks view routes to Bus 5 without changing presentation")
+func tracksViewBusFive() async throws {
+    let fixture = R2Fixture(.init(offerBusFive: true, auxInput: "Bus 5"))
+    fixture.b.setAttribute(fixture.b.element(8291012), kAXValueAttribute as String, 0)
+    fixture.b.setAttribute(fixture.b.element(8291011), kAXValueAttribute as String, 1)
+    let body = try await runChannel(fixture, destination: .bus(5), byStripReference: true)
+    #expect(body["state"] as? String == "A", "\(body)")
+    #expect(dictionary(body["after"]) == json(.bus(5)))
+    #expect(body["dependency_check"] as? String == "unverified")
+    let reasons = try #require(body["dependency_reasons"] as? [String])
+    #expect(!reasons.isEmpty)
+    #expect(fixture.presses.count == 2)
+}
+
+@Test(arguments: ["title", "enabled", "caption"])
+func outputRefusesUnreadTargetAfterInitialLookup(_ fault: String) async throws {
+    let fixture = R2Fixture(.init(loseAfterLookup: fault))
+    let result = try await runChannel(fixture, destination: .bus(1))
+    #expect(fixture.lookupFaultInjected)
+    #expect(result["state"] as? String == "C")
+    let attempted = try #require(result["write_attempted"] as? Bool)
+    #expect(!attempted)
+    #expect(fixture.presses == [fixture.id(fixture.outputButton)])
+}
+
+@Test(arguments: ["missing", "unknown", "source_unknown", "mono"])
+func busOutputReportsFormatEvidence(_ reading: String) async throws {
+    let fixture = R2Fixture(.init(offerBusFive: true, auxInput: "Bus 5"))
+    fixture.b.setAttribute(fixture.b.element(8291012), kAXValueAttribute as String, 0)
+    fixture.b.setAttribute(fixture.b.element(8291011), kAXValueAttribute as String, 1)
+    let source = reading == "source_unknown"
+    let mode = try #require(fixture.b.makeAXRuntime().children(fixture.strips[source ? 0 : 1]).last)
+    if reading == "missing" {
+        fixture.b.removeAttribute(mode, kAXValueAttribute as String)
+    } else {
+        fixture.b.setAttribute(mode, kAXValueAttribute as String, reading == "mono" ? "Mono" : "Unrecognized")
+    }
+    let result = try await runChannel(fixture, destination: .bus(5), byStripReference: true)
+    if reading == "mono" {
+        // Logic routes mono into stereo and the other way round (v3.23.0 did it in ten languages): said, not refused.
+        #expect(result["state"] as? String == "A")
+        #expect(result["source_format"] as? String == "stereo")
+        #expect(result["bus_receiver_formats"] as? [String] == ["mono"])
+        #expect(dictionary(result["after"]) == json(.bus(5)))
+        #expect(fixture.presses.count == 2)
+    } else {
+        #expect(result["state"] as? String == "A")
+        #expect(result["dependency_check"] as? String == "unverified")
+        let reasons = try #require(result["dependency_reasons"] as? [String])
+        #expect(reasons.contains(source ? "Source channel format unavailable" : "Bus receiver format unavailable"))
+        #expect(dictionary(result["after"]) == json(.bus(5)))
+        #expect(fixture.presses.count == 2)
+    }
+}
+
+@Test(arguments: ["filtered", "hidden", "collapsed", "source", "receiver", "after", "checkmark", "missing_mark"])
+func outputReportsCoverageAndRequiresConsistentMenuAndFormat(_ fault: String) async throws {
     let fixture = R2Fixture(.init(formatChange: ["source", "receiver", "after"].contains(fault) ? fault : nil))
     if fault == "filtered" { fixture.b.setAttribute(fixture.b.element(8291022), kAXValueAttribute as String, 0) }
     if fault == "hidden" { fixture.b.setAttribute(fixture.b.element(8291405), kAXValueAttribute as String, 0) }
@@ -566,12 +657,19 @@ func outputRequiresCurrentMenuCoverageAndFormat(_ fault: String) async throws {
         let header = try #require(fixture.b.makeAXRuntime().children(rail).first)
         fixture.b.setChildren(header, [arrow])
     }
+    if fault == "missing_mark" { fixture.b.removeAttribute(fixture.rootEcho, "AXMenuItemMarkChar") }
     if fault == "checkmark" {
         fixture.b.setAttribute(fixture.rootEcho, kAXTitleAttribute as String, "Bus 1 → Aux 1")
         fixture.b.setAttribute(fixture.submenuStereoOutput, "AXMenuItemMarkChar", "")
         fixture.b.setAttribute(fixture.busOne, "AXMenuItemMarkChar", "✓")
     }
     let result = try await runChannel(fixture, destination: .bus(1))
+    if ["filtered", "hidden", "collapsed"].contains(fault) {
+        #expect(result["state"] as? String == "A")
+        #expect(result["dependency_check"] as? String == "unverified")
+        #expect(fixture.presses == [fixture.id(fixture.outputButton), fixture.id(fixture.busOne)])
+        return
+    }
     #expect(result["state"] as? String == (fault == "after" ? "B" : "C"))
     let attempted = try #require(result["write_attempted"] as? Bool)
     #expect(fault == "after" ? attempted : !attempted)
@@ -1008,13 +1106,52 @@ private func outputAssignmentRefusesSourceDriftWhilePopupOpens(_ drift: R2Source
     #expect(fixture.stripsReplaced == 0)
 }
 
-@Test("One receiver cannot establish fanout when a peer input is unreadable")
-func outputAssignmentRefusesIncompleteFanout() async throws {
+@Test("An unread peer never authorizes a positional readback after a selection change")
+func unreadPeerRequiresOriginalSelectionAfterRedraw() async throws {
+    let fixture = R2Fixture(.init(changeSelectionAfterOutput: true, failingRead: .thirdStripChildren))
+    let body = try await runChannel(fixture, destination: .bus(1), byStripReference: true)
+    #expect(body["state"] as? String == "B")
+    #expect(body["inverse"] == nil)
+    #expect(fixture.presses == [fixture.id(fixture.outputButton), fixture.id(fixture.busOne)])
+}
+
+@Test("A selected child cannot replace a failed Arrange track binding")
+func unreadTrackBindingRefusesBeforeOpeningOutput() async throws {
+    let fixture = R2Fixture(.init(failingRead: .thirdStripChildren))
+    let body = try await runChannel(fixture, destination: .bus(1))
+    #expect(body["state"] as? String == "C")
+    #expect(body["error"] as? String == "element_not_found")
+    #expect(fixture.presses.isEmpty)
+}
+
+@Test("A proven track can route with an unread peer input")
+func unreadPeerInputAllowsTrackOutput() async throws {
+    let fixture = R2Fixture(.init(thirdInput: ""))
+    let body = try await runChannel(fixture, destination: .bus(1))
+    #expect(body["state"] as? String == "A", "\(body)")
+    #expect(body["strips_with_input_not_read"] as? [Int] == [2])
+    #expect(body["dependency_check"] as? String == "unverified")
+    #expect(fixture.presses == [fixture.id(fixture.outputButton), fixture.id(fixture.busOne)])
+}
+
+@Test("Selection corroborates a redrawn physical strip only after a bound write")
+func unreadPeerAllowsPhysicalOutputReadback() async throws {
     let fixture = R2Fixture(.init(failingRead: .thirdStripChildren))
     let body = try await runChannel(fixture, destination: .bus(1), byStripReference: true)
-    #expect(body["error"] as? String == "routing_dependency_unknown")
+    #expect(body["state"] as? String == "A", "\(body)")
+    #expect(body["source_renewal"] as? String == "original_selected_header_and_mixer_child")
+    #expect(body["dependency_check"] as? String == "unverified")
+    #expect(fixture.presses == [fixture.id(fixture.outputButton), fixture.id(fixture.busOne)])
+}
+
+@Test("One receiver cannot establish fanout when a peer input is unreadable")
+func outputAssignmentReportsIncompleteFanout() async throws {
+    let fixture = R2Fixture(.init(failingRead: .thirdStripChildren))
+    let body = try await runChannel(fixture, destination: .bus(1), byStripReference: true)
+    #expect(body["state"] as? String == "A")
+    #expect(body["dependency_check"] as? String == "unverified")
     #expect(body["strips_with_input_not_read"] as? [Int] == [2])
-    #expect(fixture.presses.isEmpty)
+    #expect(fixture.presses == [fixture.id(fixture.outputButton), fixture.id(fixture.busOne)])
 }
 
 @Test("a strip whose input did not read is listed beside bus_has_no_receiver, never counted")
@@ -1056,9 +1193,10 @@ func outputAssignmentRefusesAStripAtNoOutput() async throws {
 /// R2-02, the reviewer's topology: strip 0 receives Bus 1 and outputs Stereo Output, the aux
 /// receives Bus 2 and outputs Bus 1. Both buses have a receiver, and strip 0 to Bus 2 would close
 /// strip 0 → aux → strip 0.
-@Test("an assignment that closes a loop through a receiver refuses routing_cycle, nothing pressed")
-func outputAssignmentRefusesALoop() async throws {
+@Test("an assignment that closes a loop through a receiver refuses routing_cycle, nothing pressed", arguments: [false, true])
+func outputAssignmentRefusesALoop(unreadPeer: Bool) async throws {
     var options = R2Fixture.Options()
+    if unreadPeer { options.thirdInput = "" }
     options.sourceInput = R2PopupLanguage.en.bus(1)
     options.auxInput = R2PopupLanguage.en.bus(2)
     options.auxOutput = R2PopupLanguage.en.bus(1)
@@ -1106,9 +1244,9 @@ func outputAssignmentAllowsAChainThatDoesNotLoop() async throws {
 
 enum R2Dependency: String, CaseIterable, Sendable { case ownInput, otherInput, receiverOutput, occupiedSend }
 
-@Test("a strip the loop check must follow that does not say where its signal goes refuses, nothing pressed",
+@Test("Unread dependencies are reported while an unread source control still blocks the press",
       arguments: R2Dependency.allCases)
-func outputAssignmentRefusesAnUnfollowableDependency(_ dependency: R2Dependency) async throws {
+func outputAssignmentReportsAnUnfollowableDependency(_ dependency: R2Dependency) async throws {
     var options = R2Fixture.Options()
     options.sourceInput = R2PopupLanguage.en.bus(1)
     options.auxInput = R2PopupLanguage.en.bus(2)
@@ -1123,19 +1261,21 @@ func outputAssignmentRefusesAnUnfollowableDependency(_ dependency: R2Dependency)
     let fixture = R2Fixture(options)
     let envelope = try await runChannel(fixture, destination: .bus(2), byStripReference: true)
 
-    #expect(envelope["state"] as? String == "C")
     if dependency == .ownInput {
+        #expect(envelope["state"] as? String == "C")
+        #expect(fixture.presses.isEmpty)
         // The unread role could itself be another output control. Output uniqueness therefore
         // fails before the later dependency traversal can identify this as an input failure.
         #expect(envelope["error"] as? String == "readback_unavailable")
         #expect(envelope["dependency_strip"] == nil)
         #expect(envelope["dependency_unread"] == nil)
     } else {
-        #expect(envelope["error"] as? String == "routing_dependency_unknown")
+        #expect(envelope["state"] as? String == "A")
+        #expect(envelope["dependency_check"] as? String == "unverified")
+        #expect(fixture.presses.count == 2)
         #expect(envelope["dependency_strip"] as? Int == strip)
         #expect(envelope["dependency_unread"] as? String == part)
     }
-    #expect(fixture.presses.isEmpty)
 }
 
 enum R2Transport: String, CaseIterable, Sendable { case playing, recording, unreadable }
@@ -1342,8 +1482,8 @@ func outputAssignmentRefusesAnUntitledEntryWithASubmenu() async throws {
 /// input slot's help is wording the LabelSet does not know. Bus 2's receiver outputs Bus 1, so
 /// Bus 2 would close a loop. Reading that strip as "no input slot" would clear the loop check and
 /// press; its input is unknown instead, and the assignment is refused before anything is pressed.
-@Test("a source whose input slot help is unrecognised but names a bus refuses routing_dependency_unknown")
-func outputAssignmentRefusesAnUnrecognisedInputThatNamesABus() async throws {
+@Test("a source whose input slot help is unrecognised but names a bus is unverified")
+func outputAssignmentReportsAnUnrecognisedInputThatNamesABus() async throws {
     var options = R2Fixture.Options()
     options.sourceInput = R2PopupLanguage.en.bus(1)
     options.sourceInputHelp = "Source selector. Choose what this channel strip hears."
@@ -1352,11 +1492,11 @@ func outputAssignmentRefusesAnUnrecognisedInputThatNamesABus() async throws {
     let fixture = R2Fixture(options)
     let envelope = try await runChannel(fixture, destination: .bus(2))
 
-    #expect(envelope["state"] as? String == "C")
-    #expect(envelope["error"] as? String == "routing_dependency_unknown")
+    #expect(envelope["state"] as? String == "A")
+    #expect(envelope["dependency_check"] as? String == "unverified")
     #expect(envelope["dependency_strip"] as? Int == 0)
     #expect(envelope["dependency_unread"] as? String == "input")
-    #expect(fixture.presses.isEmpty)
+    #expect(fixture.presses.count == 2)
 }
 
 // MARK: - inputSlotReading establishes absence (#1062 review R2-02)

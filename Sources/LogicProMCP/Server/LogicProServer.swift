@@ -613,8 +613,7 @@ actor LogicProServer {
             selectTrack: { [axChannel] track in
                 // An MCU probe can need restoration while the Mixer is hidden.
                 // Use the AX channel directly, without routing back through MCU.
-                let result = await axChannel.execute(operation: "track.select", params: ["index": String(track)])
-                return channelResultIsVerified(result)
+                await axChannel.execute(operation: "track.select", params: ["index": String(track)])
             },
             // #1020: the same track-header button the Accessibility channel reads for its own
             // mute / solo / arm. `extractButtonState` answers nil for a failed read and for a mixed
@@ -651,6 +650,7 @@ actor LogicProServer {
         // for MMC; the MCU port is its control-surface input.
         self.mcuChannel = MCUChannel(
             transport: mcuTransport, cache: cache, axReadback: mcuAXReadback,
+            stripNames: { AXLogicProElements.trackNames() },
             mmcSend: { bytes in
                 do { try await midiEngine.sendSysEx(bytes); return true } catch { return false }
             }
@@ -1358,7 +1358,10 @@ actor LogicProServer {
         let probe = ProcessInfo.processInfo.environment
         let shortened = menu && probe["LOGIC_MCP_MENU_PROBE"] == "1"
             && probe["LOGIC_MCP_MENU_PROBE_DEADLINE"] == "\(tool).\(command)"
-        let deadline = deadlineOverride ?? (shortened ? min(8, normalDeadline) : normalDeadline)
+        // The input check can take 13 s before the first choice, so an
+        // eight-second debug deadline could never exercise its late case.
+        let probeSeconds: Double = operationID == .mixerSetInputBusVerified ? 18 : 8
+        let deadline = deadlineOverride ?? (shortened ? min(probeSeconds, normalDeadline) : normalDeadline)
         #else
         let deadline = deadlineOverride ?? normalDeadline
         #endif
@@ -1403,6 +1406,8 @@ actor LogicProServer {
         let organize = tool == "logic_project" && command == "offline_edit" && commandParams["organize_plan"] != nil
         let forwardsCallerCancellation = organize || operationID == .projectSetTempoEvent
             || seek || ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
+            // OSC stops between rows and shields the inverse of an interrupted apply.
+            || operationID == .pluginsApplyParametersVerified || operationID == .pluginsUndoParametersVerified
             || (tool == "logic_midi" && ["send_note", "send_chord"].contains(command))
         if ownedObservationRead && Task.isCancelled {
             return toolStateCResult(.cancelled,
@@ -1481,8 +1486,11 @@ actor LogicProServer {
                     automationStop: automationStop,
                     claimDeadlineEffect: deadlineEffectClaim,
                     allowRouteAfterDeadlineEffect: deadlineRoutePermission,
-                    menuChoiceRefusal: { race.choiceRefusal(before: $0 ?? operationDeadline, committing: $1) },
+                    menuChoiceRefusal: { deadline, committing in
+                        race.choiceRefusal(before: deadline ?? operationDeadline, committing: committing)
+                    },
                     menuRoute: menuRoute,
+                    reserveMenuCleanup: { race.reserveMenuCleanup(input: operationID == .mixerSetInputBusVerified) },
                     menuReadbackDeadline: menuReadbackDeadline,
                     admitPhysicalEffect: physicalEffectAdmission
                 )
@@ -1514,6 +1522,11 @@ actor LogicProServer {
                     if case .text(let text, _, _)? = result.content.first,
                        let answer = InputCutOff.answer(text, for: input.seen) {
                         result = toolTextResult(answer.text, isError: answer.isError)
+                    }
+                    if let reason = traceContext.dialogPreflightUnread {
+                        var metadata = result._meta ?? .init()
+                        metadata.fields["dialog_preflight_unread"] = .string(reason)
+                        result._meta = metadata
                     }
                     callerCancellation.clear()
                     // Invalidate before the gate opens, so no reader or successor sees an
@@ -1745,7 +1758,8 @@ actor LogicProServer {
 
         private let automation: Bool
         private let menu: Bool
-        private let menuReadbackEnd: ContinuousClock.Instant?
+        private var menuReadbackEnd: ContinuousClock.Instant?
+        private var cleanupReserved = false
         private var menuChoiceStarted = false
         private var menuExpired = false
         private let ownsGate: @Sendable () -> Bool
@@ -1781,6 +1795,18 @@ actor LogicProServer {
             return true
         }
 
+        // Moving the playhead and probing input routing borrow UI before the
+        // choice. Their inverses can outlast the ordinary menu readback window.
+        // Bound them once from admission. No forward action gets extra time.
+        func reserveMenuCleanup(input: Bool) {
+            lock.withLock {
+                guard menu, !resumed, !cleanupReserved, let admissionDeadline,
+                      now() < admissionDeadline else { return }
+                cleanupReserved = true
+                menuReadbackEnd = admissionDeadline.advanced(by: .seconds(input ? 20 : 8))
+            }
+        }
+
         func readbackDeadline(dismissing: Bool) -> ContinuousClock.Instant? {
             lock.withLock { (menuChoiceStarted || dismissing) ? menuReadbackEnd : nil }
         }
@@ -1792,7 +1818,7 @@ actor LogicProServer {
                 if effect.menuCancelled { return .cancelled }
                 // Nested traces may have copied the longer readback deadline.
                 let limit = min(deadline, admissionDeadline ?? deadline)
-                guard !resumed, now() < limit else {
+                guard !resumed, !menuExpired, now() < limit else {
                     if menu { menuExpired = true }
                     return .operationTimeout
                 }
@@ -1887,9 +1913,10 @@ actor LogicProServer {
             #if FAULT_TEST_SEAM
             if menu { OperationTraceContext.traceMenuProbe("deadline") }
             #endif
-            if let end = menuReadbackEnd, menuChoiceStarted {
+            if let end = menuReadbackEnd, menuChoiceStarted || cleanupReserved {
+                menuExpired = true
                 if instant < end, now() < end { return .readback(end) }
-                effect.menuReadbackTimedOut = true
+                effect.menuReadbackTimedOut = menuChoiceStarted
             }
             resumed = true
             return .reply(effect)

@@ -143,12 +143,17 @@ extension AccessibilityChannel {
             return try? AXLogicProElements.mixerPopulationAreaLookup(in: window, runtime: runtime).binding
         }
 
-        /// The buttons of a wide Mixer: what they say, and the elements.
-        private func buttons(_ binding: AXLogicProElements.MixerAreaBinding) -> (state: State, elements: [AXUIElement])? {
+        // LB-189: mode radios can remain visible after the filters fold into a menu.
+        private func buttons(_ binding: AXLogicProElements.MixerAreaBinding) -> (mode: String, complete: State?, elements: [AXUIElement])? {
             guard let read = try? AXLogicProElements.mixerPresentationRead(binding: binding, runtime: ax, checking: {}),
                   let mode = read.presentation.mode else { return nil }
             let types = read.presentation.typeFilters.compactMapValues { $0 }
-            return types.count == MixerView.types.count ? (State(mode: mode, types: types), read.elements) : nil
+            // MixerPresentation starts with eight nil values, even with no boxes.
+            if types.isEmpty && !read.elements.contains(where: {
+                AXHelpers.getRole($0, runtime: ax) == kAXCheckBoxRole as String
+            }) { return (mode, nil, read.elements) }
+            guard types.count == MixerView.types.count else { return nil }
+            return (mode, State(mode: mode, types: types), read.elements)
         }
 
         /// The menu button of a narrow Mixer: the only one in the toolbar itself, and it has no name.
@@ -166,8 +171,9 @@ extension AccessibilityChannel {
             return found.count == 1 ? (found[0], [found[0], bars[0], pane, binding.mixer]) : nil
         }
 
-        /// The open menu as a state, with its entries; nil unless it holds every mode and type exactly once.
-        private func read(_ menu: AXUIElement) -> (state: State, items: [String: AXUIElement])? {
+        /// Every type must occur once. Modes come from the radios or a complete
+        /// marked mode group. If both are present they must agree.
+        private func read(_ menu: AXUIElement, visibleMode: String?) -> (state: State, items: [String: AXUIElement])? {
             guard let children = AXLogicProElements.childrenIfRead(menu, runtime: ax) else { return nil }
             var items: [String: AXUIElement] = [:], on: Set<String> = []
             for item in children where !(AXHelpers.getTitle(item, runtime: ax) ?? "").isEmpty {
@@ -185,18 +191,42 @@ extension AccessibilityChannel {
                 case .failure: return nil
                 }
             }
-            let modes = MixerView.modes.map(\.key).filter(on.contains)
-            guard items.count == MixerView.modes.count + MixerView.types.count, modes.count == 1 else { return nil }
-            return (State(mode: modes[0], types: Dictionary(uniqueKeysWithValues: MixerView.types.map { ($0.key, on.contains($0.key)) })), items)
+            guard MixerView.types.allSatisfy({ items[$0.key] != nil }) else { return nil }
+            let mode: String
+            if items.count == MixerView.types.count, let visibleMode {
+                mode = visibleMode
+            } else {
+                let selected = MixerView.modes.map(\.key).filter(on.contains)
+                guard items.count == MixerView.modes.count + MixerView.types.count,
+                      selected.count == 1, visibleMode == nil || visibleMode == selected[0] else { return nil }
+                mode = selected[0]
+            }
+            return (State(mode: mode, types: Dictionary(uniqueKeysWithValues: MixerView.types.map { ($0.key, on.contains($0.key)) })), items)
         }
 
         func state() async -> State? {
             guard let binding = binding() else { return nil }
-            if let wide = buttons(binding) { return wide.state }
+            let visible = buttons(binding)
+            if let complete = visible?.complete { return complete }
             guard let folded = foldedButton(binding),
-                  let popup = await MixerPopup.open(folded.button, in: folded.hosts, timing: timing, runtime: ax) else { return nil }
-            let state = read(popup.menu)?.state
-            return await popup.close(timing: timing, runtime: ax) ? state : nil
+                  let popup = await MixerPopup.open(folded.button, in: folded.hosts, timing: timing, runtime: ax) else {
+                Log.info("Mixer view unavailable: mode=\(visible?.mode ?? "unread") filter menu unavailable", subsystem: "ax")
+                return nil
+            }
+            let state = read(popup.menu, visibleMode: visible?.mode)?.state
+            if state == nil {
+                let rows = AXHelpers.getChildren(popup.menu, runtime: ax).map { item in
+                    let title = AXHelpers.getTitle(item, runtime: ax)
+                    return (MixerView.modes + MixerView.types).first { $0.label.containsNormalized(title) }?.key ?? "other"
+                }
+                Log.info("Mixer view unavailable: mode=\(visible?.mode ?? "unread") menu=\(rows)", subsystem: "ax")
+            }
+            guard await popup.close(timing: timing, runtime: ax) else { return nil }
+            if let visible {
+                guard let current = self.binding(), CFEqual(current.mixer, binding.mixer),
+                      buttons(current)?.mode == visible.mode else { return nil }
+            }
+            return state
         }
 
         /// Presses one entry, a mode to choose it or a type to turn it over, and waits until it shows.
@@ -204,19 +234,27 @@ extension AccessibilityChannel {
             guard let binding = binding(), let label = (MixerView.modes + MixerView.types).first(where: { $0.key == key })?.label else { return nil }
             let isMode = MixerView.modes.contains { $0.key == key }
             func took(_ now: State, _ old: State) -> Bool { isMode ? now.mode == key : now.types[key] != old.types[key] }
-            if let wide = buttons(binding) {
+            let visible = buttons(binding)
+            if let wide = visible, isMode || wide.complete != nil {
                 let role = isMode ? kAXRadioButtonRole as String : kAXCheckBoxRole as String
                 let found = wide.elements.filter { AXHelpers.getRole($0, runtime: ax) == role
                     && label.containsNormalized(AXHelpers.getDescription($0, runtime: ax)) }
                 guard found.count == 1, restoring || OperationTraceContext.canPrepareMenu else { return nil }
                 _ = AXHelpers.performAction(found[0], kAXPressAction as String, runtime: ax)
+                if wide.complete == nil {
+                    guard await poll(timing.popup, every: timing.poll, {
+                        self.binding().flatMap { self.buttons($0) }?.mode == key ? true : nil
+                    }) == true, let now = await state(), now.mode == key else { return nil }
+                    return now
+                }
+                guard let old = wide.complete else { return nil }
                 return await poll(timing.popup, every: timing.poll) {
-                    self.binding().flatMap { self.buttons($0) }.flatMap { took($0.state, wide.state) ? $0.state : nil }
+                    self.binding().flatMap { self.buttons($0)?.complete }.flatMap { took($0, old) ? $0 : nil }
                 }
             }
             guard let folded = foldedButton(binding),
                   let popup = await MixerPopup.open(folded.button, in: folded.hosts, timing: timing, runtime: ax) else { return nil }
-            guard let (old, items) = read(popup.menu), let item = items[key],
+            guard let (old, items) = read(popup.menu, visibleMode: visible?.mode), let item = items[key],
                   restoring || OperationTraceContext.canPrepareMenu else {
                 _ = await popup.close(timing: timing, runtime: ax)
                 return nil

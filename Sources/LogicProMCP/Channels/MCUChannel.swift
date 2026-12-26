@@ -191,7 +191,7 @@ actor MCUChannel: Channel {
         /// candidate MCU strip and require `readSelectedTrack` to name the caller's exact track
         /// before sending the toggle. That makes an externally re-banked surface fail closed
         /// instead of trusting stale `currentBank` bookkeeping (#862).
-        let selectTrack: (@Sendable (Int) async -> Bool)?
+        let selectTrack: (@Sendable (Int) async -> ChannelResult)?
         /// Whether a track's Mute / Solo / Record button reads as on in its AX track header
         /// (#1020). The MCU strip buttons toggle, so `track.set_mute` / `set_solo` / `set_arm`
         /// compare against these before pressing. `nil` is "could not read" and is never taken
@@ -208,14 +208,13 @@ actor MCUChannel: Channel {
         let reconcileModal: (@Sendable (_ request: AccessibilityChannel.ModalWatchRequest) async -> AccessibilityChannel.ModalReconcileOutcome)?
         /// The track's name as its AX header shows it (#1906 WP1). Compared with the MCU LCD cell of
         /// the strip about to be written: a cell that cannot be this name means the strip is another
-        /// track, and nothing is sent. `nil` (no reader, or an unread name) leaves the Select probe
-        /// as the only identity proof.
+        /// track, and nothing is sent. The complete name census is required separately.
         let readTrackName: (@Sendable (Int) async -> String?)?
         let mixerReading: @Sendable (Int, Bool, Date) async -> Double?
         init(
             readAutomationMode: @escaping @Sendable (Int) async -> AutomationMode? = { _ in nil },
             readSelectedTrack: @escaping @Sendable () async -> Int? = { nil },
-            selectTrack: (@Sendable (Int) async -> Bool)? = nil,
+            selectTrack: (@Sendable (Int) async -> ChannelResult)? = nil,
             readMuted: @escaping @Sendable (Int) async -> Bool? = { _ in nil },
             readSoloed: @escaping @Sendable (Int) async -> Bool? = { _ in nil },
             readArmed: @escaping @Sendable (Int) async -> Bool? = { _ in nil },
@@ -239,6 +238,8 @@ actor MCUChannel: Channel {
     private let cache: StateCache
     private let feedbackParser: MCUFeedbackParser
     private let axReadback: AXReadback?
+    private static let selectionUnreadReason = "AX could not establish the previous track selection for restoration."
+    private let stripNames: @Sendable () -> [Int: String]?
     /// Whether an automation press is followed by reads of Logic's modal set (#1077).
     nonisolated var observesModalAfterAutomationPress: Bool { axReadback?.reconcileModal != nil }
     /// Every wait the bank-window path takes goes through here (#862). Production sleeps; a
@@ -302,12 +303,14 @@ actor MCUChannel: Channel {
         transport: any MCUTransportProtocol,
         cache: StateCache,
         axReadback: AXReadback? = nil,
+        stripNames: @escaping @Sendable () -> [Int: String]? = { nil },
         pluginTarget: @escaping @Sendable (Int, String, Int) -> PluginTarget? = PluginTarget.live,
         mmcSend: (@Sendable ([UInt8]) async -> Bool)? = nil,
         sleep: @escaping @Sendable (Duration) async -> Void = { duration in
             try? await Task.sleep(for: duration)
         }
     ) {
+        self.stripNames = stripNames
         self.pluginTarget = pluginTarget
         self.mmcSend = mmcSend
         self.transport = transport
@@ -343,7 +346,7 @@ actor MCUChannel: Channel {
         feedbackIngress = ingress
         feedbackTask = Task { [weak self] in
             for await event in ingress.stream {
-                await self?.receiveFeedback(event)
+                await self?.receiveFeedback(event, from: ingress)
             }
         }
 
@@ -586,13 +589,15 @@ actor MCUChannel: Channel {
     private let captureLCD = ProcessInfo.processInfo.environment["LOGIC_MCP_PROBE_862_LCD"] == "1"
     #endif
 
-    private func receiveFeedback(_ event: MIDIFeedback.Event) async {
+    private func receiveFeedback(_ event: MIDIFeedback.Event, from source: MCUFeedbackIngress? = nil) async {
+        if let source, source !== feedbackIngress { return }
         if case .sysEx(let bytes) = event {
             #if FAULT_TEST_SEAM
             if captureLCD, bytes.starts(with: MCUProtocol.sysExHeader + [0x12]) {
                 FileHandle.standardError.write(Data(("LCD862 " + Data(bytes).base64EncodedString() + "\n").utf8))
             }
             #endif
+            stripLCD.apply(bytes)
             redraw?.apply(bytes)
         }
         recordSurfaceReadback(event)
@@ -656,8 +661,12 @@ actor MCUChannel: Channel {
     @discardableResult
     private func pressButton(_ function: MCUProtocol.ButtonFunction, strip: Int = 0,
                              automationChange: Bool = false) async -> Bool {
+        if function.isStripRelative, !ChannelRouter.mcuUsePermitted || feedbackIngressSnapshot().overflowed {
+            return false
+        }
         guard OperationTraceContext.admitPhysicalEffect() else { return false }
         if automationChange, !OperationTraceContext.admitAutomation("automation_change") { return false }
+        if function == .bankLeft || function == .bankRight { stripLCD = PluginRedraw() }
         if function == .select {
             if let probe = ControlSelection.probe { probe.mark() }
             else if let runtime = ControlSelection.selectRuntime { ControlSelection.regions?.capture(runtime) }
@@ -771,6 +780,9 @@ actor MCUChannel: Channel {
             let runtime = ControlSelection.selectRuntime
             let group = before == nil ? runtime.flatMap { AccessibilityChannel.ToggleSelection(runtime: $0) } : nil
             let original = before.map { [$0] } ?? group.map { rail in rail.selected.indices.filter { rail.selected[$0] } } ?? []
+            // Prior membership concerns compensation, not the destination of Select.
+            let priorUnread = before == nil && group == nil
+            if priorUnread { extras["selection_before_unread"] = Self.selectionUnreadReason }
             let via = before != nil || original.count > 1
                 ? ControlSelection.focusDetour(original: original, target: track) : nil
             func stillOriginal(_ observed: Int?) -> Bool {
@@ -781,12 +793,12 @@ actor MCUChannel: Channel {
             var detour: Int?
             var mismatch: (strip: Int, observed: Int?)?
             let result = await self.bankedStripWrite(targetTrack: track, operation: operation) { strip in
-                // Undo leaves the LCD stale. Select is itself the non-destructive
-                // probe. Only the live rail can say where the press landed.
+                // Confirm the identified strip against the live selection after the press.
                 guard await self.pressButton(.select, strip: strip) else {
                     return Self.admissionRefusal(operation: operation, track: track)
                 }
                 var extras = receipt()
+                if priorUnread { extras["selection_before_unread"] = Self.selectionUnreadReason }
                 extras["write_attempted"] = true
                 var unchanged = via != nil
                 for attempt in 0..<Self.stripButtonReadbackPollBudget {
@@ -843,7 +855,11 @@ actor MCUChannel: Channel {
                         }
                         if let before {
                             extras["selection_before"] = before
-                            extras["selection_restored"] = observed == before
+                            extras["selection_restored"] = await self.restoreStripProbeSelection(
+                                originalTrack: before, operation: operation, bankWasBound: false)
+                        } else if let group, let runtime, let observed {
+                            extras["selection_restored"] = group.restore(
+                                afterSelecting: observed, runtime: runtime, processRuntime: .production)
                         }
                         extras["safe_to_retry"] = false
                         return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
@@ -856,11 +872,13 @@ actor MCUChannel: Channel {
             if let before {
                 restored = await self.restoreStripProbeSelection(
                     originalTrack: before, operation: operation, bankWasBound: false)
+            } else if let group, let runtime, let observedAfterWalk {
+                restored = group.restore(afterSelecting: observedAfterWalk, runtime: runtime, processRuntime: .production)
             }
             return await self.stripBindingRefusal(
                 operation: operation, track: track, strip: mismatch.strip,
                 selectionProbeAttempted: true, observedSelectedTrack: observedAfterWalk,
-                selectionBefore: before, selectionRestored: restored, pressedOperation: true,
+                selectionBefore: before, selectionRestored: restored, pressedOperation: true, priorUnread: priorUnread,
                 reason: "the MCU Select press on strip \(mismatch.strip) selected track "
                     + "\(observedAfterWalk.map { String($0) } ?? "unreadable") rather than \(track); the bank "
                     + "position is stale"
@@ -1081,6 +1099,8 @@ actor MCUChannel: Channel {
         }
     }
 
+    // Unlike the display cache, this cannot retain any cells across a connection or bank move.
+    private var stripLCD = PluginRedraw()
     private var redraw: PluginRedraw?
     private let pluginTarget: @Sendable (Int, String, Int) -> PluginTarget?
     static let pluginUnit = "mcu_raw_ax_value"
@@ -1165,7 +1185,7 @@ actor MCUChannel: Channel {
     }
 
     private func editEQ(track: Int, target: PluginTarget, value: Double,
-                        select: @Sendable (Int) async -> Bool) async -> ChannelResult {
+                        select: @Sendable (Int) async -> ChannelResult) async -> ChannelResult {
         // Always force a real selection transition, even on a repeat request.
         let anchor = track == 0 ? 1 : 0
         guard await target.front(), ChannelRouter.mcuUsePermitted, let before = await target.read(),
@@ -1179,7 +1199,7 @@ actor MCUChannel: Channel {
         }
         bankPositionUntrusted = true
         redraw = PluginRedraw()
-        guard ChannelRouter.mcuUsePermitted, await select(anchor), await pollSelectedTrack(anchor),
+        guard ChannelRouter.mcuUsePermitted, channelResultIsVerified(await select(anchor)), await pollSelectedTrack(anchor),
               await target.front(), ChannelRouter.mcuUsePermitted, await pressButton(.assignPan) else {
             return Self.pluginRefusal("Could not select the first bank and enter Pan view")
         }
@@ -1286,6 +1306,11 @@ actor MCUChannel: Channel {
                 hint: "No matching selected MCU strip with current motor feedback.",
                 extras: ["operation": op, "write_attempted": false]))
         }
+        guard !ControlSelection.headerOnly else {
+            return .notSent(HonestContract.encodeStateC(error: .surfaceNotApplicable,
+                hint: "Arrange selection unreadable. Only a directly verified header can be used.",
+                extras: ["operation": op, "write_attempted": false]))
+        }
         guard AXMixerStripBinding.current == nil, let reader = axReadback,
               let track = params["index"].flatMap(Int.init), (0...255).contains(track),
               !bankPositionUntrusted, !windowOffsetUnaligned, track / 8 == currentBank else { return declined() }
@@ -1343,7 +1368,10 @@ actor MCUChannel: Channel {
             }
             let mark = ContinuousClock.now
             since = Date()
-            guard await sendCommand(packet) else { break }
+            // The selected-strip route cannot bank without invalidating its motor and LED proof.
+            // A cache-only match or a matching name on another bank must decline before sending.
+            guard let names = stripNames(), stripMatches(track, names: names, counted: false),
+                  ChannelRouter.mcuUsePermitted, await sendCommand(packet) else { break }
             attempted = true
             fields["write_attempted"] = true
             var landed: Double?
@@ -1448,6 +1476,7 @@ actor MCUChannel: Channel {
             var observedSelectedTrack: Int?
             var bindingRefusal: (strip: Int, observed: Int?, reason: String)?
             let result = await bankedStripWrite(targetTrack: track, operation: operation) { strip in
+                let boundWindow = self.stripLCD.text(0..<56)
                 if self.axReadback?.selectTrack != nil {
                     originalSelectedTrack = await self.axReadback?.readSelectedTrack()
                     guard originalSelectedTrack != nil else {
@@ -1484,8 +1513,14 @@ actor MCUChannel: Channel {
                         )
                         return .success(HonestContract.encodeStateA(extras: ["write_attempted": false]))
                     }
+                    guard boundWindow == self.stripLCD.text(0..<56) else {
+                        bindingRefusal = (strip, originalSelectedTrack, "the LCD changed before Select")
+                        return .success(HonestContract.encodeStateA(extras: ["write_attempted": false]))
+                    }
+                    guard await self.pressButton(.select, strip: strip) else {
+                        return Self.admissionRefusal(operation: operation, track: track)
+                    }
                     selectionProbeAttempted = true
-                    await self.pressButton(.select, strip: strip)
                     for attempt in 0..<Self.stripButtonReadbackPollBudget {
                         observedSelectedTrack = await self.axReadback?.readSelectedTrack()
                         if observedSelectedTrack == track { break }
@@ -1515,6 +1550,10 @@ actor MCUChannel: Channel {
                 if let probe = ControlSelection.probe, !probe.landed(track) {
                     return .success(HonestContract.encodeStateB(reason: .readbackMismatch,
                         extras: ["track": track, "write_attempted": false, "selection_not_exclusive": true]))
+                }
+                guard boundWindow == self.stripLCD.text(0..<56) else {
+                    bindingRefusal = (strip, observedSelectedTrack, "the LCD changed before the toggle")
+                    return .success(HonestContract.encodeStateA(extras: ["write_attempted": false]))
                 }
                 guard await self.pressButton(function, strip: strip) else {
                     return Self.admissionRefusal(operation: operation, track: track)
@@ -1593,6 +1632,7 @@ actor MCUChannel: Channel {
         selectionBefore: Int? = nil,
         selectionRestored: Bool? = nil,
         pressedOperation: Bool = false,
+        priorUnread: Bool = false,
         reason: String
     ) async -> ChannelResult {
         var extras: [String: Any] = [
@@ -1604,11 +1644,12 @@ actor MCUChannel: Channel {
             "selection_probe_attempted": selectionProbeAttempted,
             "observed_selected_track": observedSelectedTrack.map { $0 as Any } ?? NSNull(),
         ]
+        if priorUnread { extras["selection_before_unread"] = Self.selectionUnreadReason }
         if let selectionBefore { extras["selection_before"] = selectionBefore }
         if let selectionRestored { extras["selection_restored"] = selectionRestored }
         for (key, value) in await mcuConnectionExtras() { extras[key] = value }
         let hint = pressedOperation
-            ? "\(operation) pressed Select: \(reason). Nothing more was sent."
+            ? "\(operation) pressed Select: \(reason). Selection restored: \(selectionRestored == true)."
             : "\(operation) sent no strip toggle: \(reason). Another channel may still set it."
         let message = HonestContract.encodeStateC(error: .bankWalkUnverified, hint: hint, extras: extras)
         return pressedOperation ? .error(message) : .notSent(message)
@@ -1630,9 +1671,7 @@ actor MCUChannel: Channel {
     /// Restore a probe's original selection without leaving `currentBank` stale. A successful
     /// strip write proved the candidate bank, and `bankedStripWrite` has already walked home, so
     /// the original track can be selected through the same witnessed walk and that walk can return
-    /// home again. If the write refused because the starting bank was already stale, only the
-    /// exact AX selector can restore the UI; that may re-bank Logic, so bookkeeping is marked
-    /// untrusted and later strip-relative operations refuse until an explicit left-edge reset.
+    /// home again. After a mismatch, allow recovery only through AX or a new left-edge proof.
     private func restoreStripProbeSelection(
         originalTrack: Int,
         operation: String,
@@ -1645,31 +1684,37 @@ actor MCUChannel: Channel {
             return true
         }
 
-        guard let selectTrack = axReadback?.selectTrack else {
+        bankPositionUntrusted = true
+        if await restoreViaAX(0) {
+            currentBank = Self.bankIndexRange.lowerBound
+            windowOffsetUnaligned = false
+            bankPositionUntrusted = false
+            if originalTrack == 0 { return true }
+            if await restoreSelectionWithMCU(track: originalTrack, operation: operation) { return true }
             bankPositionUntrusted = true
-            return false
         }
-        bankPositionUntrusted = true
-        // Six-character LCD rows can be identical across banks, so an unchanged bank-left redraw
-        // cannot prove the left edge from an unknown starting point. Exact AX selection of track 0
-        // is the only available anchor: Logic must show the first window to keep track 0 visible.
-        guard await selectTrack(0), await pollSelectedTrack(0) else {
-            _ = await selectTrack(originalTrack)
-            _ = await pollSelectedTrack(originalTrack)
-            return false
-        }
-        currentBank = Self.bankIndexRange.lowerBound
-        windowOffsetUnaligned = false
+
+        if originalTrack != 0, await restoreViaAX(originalTrack) { return true }
+        if await axReadback?.readSelectedTrack() == originalTrack { return true }
+        // AX can refuse both selections. A new end-stop observation is then mandatory,
+        // even if the same misleading cell is still visible.
+        guard await restoreSelectionWithMCU(track: originalTrack, operation: operation, recovering: true)
+        else { return false }
         bankPositionUntrusted = false
+        return true
+    }
 
-        if originalTrack == 0 { return true }
-        if await restoreSelectionWithMCU(track: originalTrack, operation: operation) { return true }
+    // Keep the first AX refusal for the duration of this bank lock, including any MCU recovery.
+    private var restorationRefusal: String?
 
-        // The banked restore did not establish the original selection. Preserve the user's exact
-        // selection through AX, but keep bank addressing untrusted because AX may re-bank again.
-        bankPositionUntrusted = true
-        guard await selectTrack(originalTrack) else { return false }
-        return await pollSelectedTrack(originalTrack)
+    private func restoreViaAX(_ track: Int) async -> Bool {
+        guard let select = axReadback?.selectTrack else { return false }
+        let result = await select(track)
+        guard channelResultIsVerified(result) else {
+            if restorationRefusal == nil { restorationRefusal = result.message }
+            return false
+        }
+        return await pollSelectedTrack(track)
     }
 
     /// The AX fallback already did the selection. Reuse that witnessed anchor,
@@ -1685,13 +1730,12 @@ actor MCUChannel: Channel {
         }
     }
 
-    private func restoreSelectionWithMCU(track: Int, operation: String) async -> Bool {
+    private func restoreSelectionWithMCU(track: Int, operation: String, recovering: Bool = false) async -> Bool {
         let restored = await bankedStripWrite(
             targetTrack: track,
-            operation: "\(operation).restore_selection"
+            operation: "\(operation).restore_selection", recovering: recovering
         ) { strip in
-            await self.pressButton(.select, strip: strip)
-            guard await self.pollSelectedTrack(track) else {
+            guard await self.pressButton(.select, strip: strip), await self.pollSelectedTrack(track) else {
                 return await self.stripBindingRefusal(
                     operation: operation,
                     track: track,
@@ -1757,7 +1801,9 @@ actor MCUChannel: Channel {
                 extras["observed_mode"] = await self.axReadback?.readAutomationMode(track)?.rawValue ?? NSNull()
                 return AutomationRefusal.result(stop, fields: extras)
             }
-            await self.pressButton(.select, strip: strip)
+            guard await self.pressButton(.select, strip: strip) else {
+                return Self.admissionRefusal(operation: operation, track: track)
+            }
             extras["selection_write_attempted"] = true
             var observedSelectedTrack: Int?
             if let axReadback = self.axReadback {
@@ -2283,12 +2329,14 @@ actor MCUChannel: Channel {
 
         isBanking = true
         defer {
+            restorationRefusal = nil
             isBanking = false
             if !bankingQueue.isEmpty {
                 bankingQueue.removeFirst().resume()
             }
         }
-        return await body()
+        let result = await body()
+        return result.reportingAXRefusal(restorationRefusal)
     }
 
     /// Test-only observation: how many callers are parked waiting for `withBankExclusion`. A test
@@ -2300,6 +2348,8 @@ actor MCUChannel: Channel {
     /// `shortStepMoved` says the stopping step did move the window, possibly by fewer than eight.
     private struct BankWalkLeg {
         var pressesSent = 0
+        var soughtNewOrigin = false
+        var restoredOrigin: Bool?
         var banksMoved = 0
         var shortStepMoved = false
         var stepWindows: [String] = []
@@ -2373,6 +2423,7 @@ actor MCUChannel: Channel {
     ) async -> BankWalkLeg {
         var leg = BankWalkLeg()
         for _ in 0..<steps {
+            if requireFullShift && !ChannelRouter.mcuUsePermitted { break }
             let stepBefore = await cache.mcuUpperRowSnapshot()
             let reading = await bankStep(button, from: stepBefore)
             leg.pressesSent += 1
@@ -2415,13 +2466,13 @@ actor MCUChannel: Channel {
 
     /// The fields every reply behind a bank walk carries: how far out it got and whether it got
     /// home. `banks_moved` counts the outward steps verified to move a full eight strips;
-    /// `bank_restored` is whether the walk back moved as many steps as the walk out moved the window.
+    /// A counted walk with a known starting row verifies restoration against that row.
     private func bankWalkExtras(requested: Int, out: BankWalkLeg, back: BankWalkLeg) -> [String: Any] {
         [
             "bank_presses_sent": out.pressesSent + back.pressesSent,
             "banks_moved": out.banksMoved,
             "banks_requested": requested,
-            "bank_restored": back.banksMoved == out.windowMoves,
+            "bank_restored": back.restoredOrigin ?? (!out.soughtNewOrigin && back.banksMoved == out.windowMoves),
             "bank_step_short_of_eight": out.shortStepMoved,
             "bank_steps_disambiguated": out.stepsDisambiguated,
             "bank_probe_unresolved": out.probeUnresolved,
@@ -2443,10 +2494,8 @@ actor MCUChannel: Channel {
     /// Logic's rate, the per-step quiescent redraw is a reading.
     ///
     /// While `windowOffsetUnaligned` is set and `currentBank` is not 0, nothing is sent and the
-    /// write refuses. When the bank is already `currentBank` the write runs as before, on the
-    /// bookkeeping alone: nothing is pressed, and nothing in the MCU protocol reads the bank offset
-    /// back (#862). Otherwise:
-    /// - an upper row never received refuses with nothing sent;
+    /// write refuses. Even a same-bank write needs a fresh LCD identity or a counted walk
+    /// from a witnessed left edge. The counter alone is never a strip binding.
     /// - a bank-right step that may have moved fewer than eight strips is probed
     ///   (`probeAmbiguousRightStep`) and the walk continues only when the probe proves it full;
     /// - a step that did not move, or moved but may have moved fewer than eight strips and was not
@@ -2461,7 +2510,19 @@ actor MCUChannel: Channel {
     ) async -> ChannelResult {
         if let refusal = Self.bankTargetOutOfRange(targetTrack) { return refusal }
         return await withBankExclusion {
-            await bankedStripWrite(targetTrack: targetTrack, operation: operation, stripWrite: stripWrite)
+            let original = await self.axReadback?.readSelectedTrack()
+            let result = await bankedStripWrite(targetTrack: targetTrack, operation: operation, stripWrite: stripWrite)
+            guard var receipt = decodedJSONObject(result.message),
+                  receipt["selection_write_attempted"] as? Bool == true else { return result }
+            guard let original else {
+                receipt["selection_before_unread"] = Self.selectionUnreadReason
+                return result.with(message: HonestContract.jsonString(receipt))
+            }
+            guard receipt["observed_selected_track"] as? Int != targetTrack else { return result }
+            receipt["selection_before"] = original
+            receipt["selection_restored"] = await self.restoreStripProbeSelection(
+                originalTrack: original, operation: operation, bankWasBound: false)
+            return result.with(message: HonestContract.jsonString(receipt))
         }
     }
 
@@ -2475,6 +2536,50 @@ actor MCUChannel: Channel {
         return nil
     }
 
+    private static func windowMatches(_ row: String, start: Int, names: [Int: String]) -> Bool {
+        guard pluginWindow(row), names[start] != nil else { return false }
+        for (i, cell) in bankWindowStrips(row).enumerated() {
+            guard let name = names[start + i] else { break } // output and master strips may follow
+            guard MCULCDIdentity.cellCanShow(cell, name: MCULCDIdentity.lcdProjection(name)) else { return false }
+        }
+        return true
+    }
+
+    /// A silent press is never an end stop. Require two complete, identical windows across
+    /// a left press, and reject an identical neighbouring bank masquerading as the first.
+    private func seekLeftEdge(names: [Int: String], leg: inout BankWalkLeg) async -> Bool {
+        for _ in 0...Self.bankIndexRange.count {
+            guard ChannelRouter.mcuUsePermitted else { return false }
+            let before = await cache.mcuUpperRowSnapshot()
+            let previous = stripLCD.text(0..<56)
+            let step = await bankStep(.bankLeft, from: before)
+            leg.pressesSent += 1
+            leg.stepWindows.append(step.window)
+            if step.moved { currentBank = max(0, currentBank - 1) }
+            if !step.redrew || !step.unchanged || previous != step.window { leg.soughtNewOrigin = true }
+            guard step.redrew, Self.pluginWindow(step.window), stripLCD.text(0..<56) == step.window else { return false }
+            guard step.unchanged, previous == step.window else { continue }
+            guard Self.windowMatches(step.window, start: 0, names: names),
+                  !stride(from: 8, to: names.count, by: 8).contains(where: {
+                      Self.windowMatches(step.window, start: $0, names: names)
+                  }) else { return false }
+            currentBank = 0
+            windowOffsetUnaligned = false
+            return true
+        }
+        return false
+    }
+
+    private func stripMatches(_ track: Int, names: [Int: String], counted: Bool) -> Bool {
+        guard !feedbackIngressSnapshot().overflowed, let row = stripLCD.text(0..<56),
+              Self.pluginWindow(row), let name = names[track] else { return false }
+        let strip = track % 8
+        if counted { return Self.windowMatches(row, start: track - strip, names: names) }
+        return Self.uniquePluginCell(row, strip: strip, name: name, others: names.compactMap {
+            $0.key == track ? nil : $0.value
+        })
+    }
+
     /// `withBanking`'s walk, write and walk home, for a caller that already holds
     /// `withBankExclusion` — `executeStripButtonSet` takes the lock itself so its state read and
     /// no-op decision sit under the same acquisition as its press (#1020). Acquiring nothing, it
@@ -2482,6 +2587,7 @@ actor MCUChannel: Channel {
     private func bankedStripWrite(
         targetTrack: Int,
         operation: String,
+        recovering: Bool = false,
         stripWrite: (Int) async -> ChannelResult
     ) async -> ChannelResult {
         if let refusal = Self.bankTargetOutOfRange(targetTrack) { return refusal }
@@ -2490,7 +2596,7 @@ actor MCUChannel: Channel {
 
         // Decided under the lock: read outside it, `currentBank` can be the bank a suspended
         // `executeBank` walk has already left.
-        if bankPositionUntrusted {
+        if bankPositionUntrusted && !recovering {
             return await bankWalkRefusal(
                 operation: operation, track: targetTrack, strip: strip,
                 requested: abs(targetBank - currentBank), out: BankWalkLeg(), back: BankWalkLeg(),
@@ -2498,7 +2604,7 @@ actor MCUChannel: Channel {
                     + "been verified as an AX anchor; nothing was sent"
             )
         }
-        if windowOffsetUnaligned, currentBank != Self.bankIndexRange.lowerBound {
+        if !recovering, windowOffsetUnaligned, currentBank != Self.bankIndexRange.lowerBound {
             return await bankWalkRefusal(
                 operation: operation, track: targetTrack, strip: strip,
                 requested: abs(targetBank - currentBank), out: BankWalkLeg(), back: BankWalkLeg(),
@@ -2508,8 +2614,43 @@ actor MCUChannel: Channel {
                     + "mixer.bank (the step that redraws unchanged) to clear this"
             )
         }
-        if targetBank == currentBank {
-            return await stripWrite(strip)
+        guard let names = stripNames(), let name = names[targetTrack], !name.isEmpty,
+              names.keys.allSatisfy({ (0..<names.count).contains($0) }) else {
+            return await bankWalkRefusal(operation: operation, track: targetTrack, strip: strip,
+                requested: abs(targetBank - currentBank), out: BankWalkLeg(), back: BankWalkLeg(),
+                reason: "the track names could not be read")
+        }
+        let projected = MCULCDIdentity.lcdProjection(name)
+        let duplicate = names.contains(where: {
+            $0.key != targetTrack && MCULCDIdentity.cellCanShow(String(projected.prefix(6)),
+                name: MCULCDIdentity.lcdProjection($0.value))
+        })
+        var anchor = BankWalkLeg()
+        let originMatches = stripLCD.text(0..<56).map {
+            Self.windowMatches($0, start: currentBank * 8, names: names)
+        } ?? false
+        let counted = recovering || duplicate || (targetBank == currentBank
+            ? !stripMatches(targetTrack, names: names, counted: false) : !originMatches)
+        if !counted, targetBank == currentBank { return await stripWrite(strip) }
+
+        // Seeking zero changes the base for counting, not the user's return destination.
+        let savedBank = currentBank
+        let savedRow = counted && originMatches && !recovering && !windowOffsetUnaligned
+            ? stripLCD.text(0..<56) : nil
+        func returnToOrigin(from position: Int, row: String) async -> BankWalkLeg {
+            let delta = savedBank - position
+            var back = await walkBank(delta > 0 ? .bankRight : .bankLeft,
+                                      steps: abs(delta), requireFullShift: false)
+            currentBank = position + (delta > 0 ? back.banksMoved : -back.banksMoved)
+            back.restoredOrigin = currentBank == savedBank && stripLCD.text(0..<56) == row
+            return back
+        }
+        if counted, !(await seekLeftEdge(names: names, leg: &anchor)) {
+            var back = BankWalkLeg()
+            if let savedRow { back = await returnToOrigin(from: currentBank, row: savedRow) }
+            return await bankWalkRefusal(operation: operation, track: targetTrack, strip: strip,
+                requested: targetBank, out: anchor, back: back,
+                reason: "no fresh, unambiguous left-edge LCD redraw")
         }
 
         let origin = currentBank
@@ -2518,19 +2659,23 @@ actor MCUChannel: Channel {
         let outward: MCUProtocol.ButtonFunction = sign > 0 ? .bankRight : .bankLeft
         let homeward: MCUProtocol.ButtonFunction = sign > 0 ? .bankLeft : .bankRight
 
-        guard await cache.mcuUpperRowSnapshot().sequence > 0 else {
-            return await bankWalkRefusal(
-                operation: operation, track: targetTrack, strip: strip, requested: requested,
-                out: BankWalkLeg(), back: BankWalkLeg(),
-                reason: "the MCU LCD upper row has never been received on this server, so no bank "
-                    + "step could be verified and no bank press was sent"
-            )
-        }
-
-        let out = await walkBank(outward, steps: requested, requireFullShift: true)
-        guard out.banksMoved == requested else {
+        func walkHome(_ out: BankWalkLeg) async -> BankWalkLeg {
+            if let savedRow {
+                let back = await returnToOrigin(from: origin + sign * out.windowMoves, row: savedRow)
+                if out.shortStepMoved, back.banksMoved == 0 { windowOffsetUnaligned = true }
+                return back
+            }
             let back = await walkBank(homeward, steps: out.windowMoves, requireFullShift: false)
             settleBankBookkeeping(origin: origin, sign: sign, out: out, back: back)
+            return back
+        }
+
+        var out = await walkBank(outward, steps: requested, requireFullShift: true)
+        out.soughtNewOrigin = anchor.soughtNewOrigin
+        out.pressesSent += anchor.pressesSent
+        out.stepWindows = anchor.stepWindows + out.stepWindows
+        guard out.banksMoved == requested else {
+            let back = await walkHome(out)
             let stopped = "bank step \(out.banksMoved + 1) of \(requested) toward track \(targetTrack)'s bank "
             let short = stopped + "redrew the MCU LCD upper row, but the new row may be the old one slid by "
                 + "fewer than eight strips: Logic stops the last bank at the last strip, so strip "
@@ -2552,10 +2697,14 @@ actor MCUChannel: Channel {
             )
         }
 
+        guard stripNames() == names, stripMatches(targetTrack, names: names, counted: counted) else {
+            let back = await walkHome(out)
+            return await bankWalkRefusal(operation: operation, track: targetTrack, strip: strip,
+                requested: requested, out: out, back: back, reason: "the final LCD does not identify the track")
+        }
         let result = await stripWrite(strip)
 
-        let back = await walkBank(homeward, steps: requested, requireFullShift: false)
-        settleBankBookkeeping(origin: origin, sign: sign, out: out, back: back)
+        let back = await walkHome(out)
         // `addExtras` is the merge the router already uses on success envelopes; it leaves a
         // refusal untouched, so a State C from the write is returned as the write gave it.
         guard case .success(let message) = result else { return result }
@@ -2584,7 +2733,11 @@ actor MCUChannel: Channel {
         extras["readback_source"] = Self.bankWindowVerifySource
         for (k, v) in await mcuConnectionExtras() { extras[k] = v }
         let home: String
-        if out.windowMoves == 0 {
+        if let restored = back.restoredOrigin {
+            home = restored ? "The starting LCD window was restored." : "The starting LCD window could not be confirmed."
+        } else if out.soughtNewOrigin {
+            home = "The starting bank could not be verified or restored."
+        } else if out.windowMoves == 0 {
             home = "No bank step moved, so there was nothing to walk back."
         } else if back.banksMoved == out.windowMoves {
             home = "The \(out.windowMoves) bank step(s) that moved were walked back."
@@ -2732,6 +2885,7 @@ extension MCUChannel {
         selectedStrips.removeAll()
         panAssigned = false
         flipped = nil
+        stripLCD = PluginRedraw()
         redraw = nil
         timeDisplay = MCUTimeDisplay()
         transportLEDs = MCUTransportLEDs()

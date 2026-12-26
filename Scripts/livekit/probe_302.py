@@ -7,6 +7,7 @@ import traceback
 from collections import Counter
 import json
 import re
+import queue
 from pathlib import Path
 import shutil
 import signal
@@ -81,6 +82,9 @@ def window_reading(it):
     win = it.window()
     reading = {"window": it.get(win, "AXTitle"), "tables": [], "event_controls": [], "regions": []}
     matches = []
+    reading["rail"] = [it.get(h, "AXDescription") for h in it.headers()]
+    reading["lanes"] = []
+    reading["scrollbars"] = []
     stack = [(win, 0, False)]
     while stack:
         node, depth, pane = stack.pop()
@@ -88,6 +92,12 @@ def window_reading(it):
         desc = it.get(node, "AXDescription")
         event = bool(desc and it.L.matches(desc, "eventListTab"))
         pane = pane or (role == "AXGroup" and event)
+        if role == "AXLayoutArea":
+            reading["lanes"].append([desc, [it.get(c, "AXDescription") for c in it.ax.children(node)
+                                             if it.get(c, "AXRole") == "AXLayoutItem"]])
+        if role == "AXScrollBar":
+            reading["scrollbars"].append([it.get(node, "AXOrientation"), it.get(node, "AXEnabled"),
+                                          it.get(node, "AXValue")])
         if role in ("AXTable", "AXOutline"):
             rows = it.get(node, "AXRows")
             visible = it.get(node, "AXVisibleRows")
@@ -118,7 +128,7 @@ def summary(reading):
     counts = [(t["rows"], t["visible"], t["depth"], t["event"]) for t in reading["tables"]]
     selected = [n for n, on, _ in reading["regions"] if on]
     headers = [t["headers"] for t in reading["tables"] if t["event"]]
-    return f"tables(total,visible,depth,event)={counts} selected={selected} headers={headers}"
+    return f"tables(total,visible,depth,event)={counts} selected={selected} headers={headers} rail={reading['rail']}"
 
 
 def event_table(it, count):
@@ -152,10 +162,11 @@ def compare_take(it, results, name, recording, other, before):
     ref = other.get("region_ref")
     seq = recording.get("sequence_ref")
     if not ref or not seq:
-        raise RuntimeError(f"region binding={bool(ref)} sequence binding={bool(seq)}")
+        raise RuntimeError(f"region binding={bool(ref)} sequence binding={bool(seq)} "
+                           f"{recording.get('sequence_ref_unavailable')} {other.get('canonical_notes_unavailable')}")
     params = {"region_ref": ref, "sequence_ref": seq}
     def check(key, live, velocity, verdict):
-        answer, refused = it.call("midi.read_region_events", params)
+        answer, refused = observed_call(it, "midi.read_region_events", params)
         expected = Counter([(0, 480, 83, velocity, 1), (960, 480, 86, 92, 1)])
         field = "sequence_comparison" if answer.get("canonical_notes_complete") else "qualification_comparison"
         results[key] = (not refused and answer.get("region_ref") == ref and raw_events(answer) == live
@@ -189,9 +200,14 @@ def compare_take(it, results, name, recording, other, before):
     check("manual-velocity-mismatch", edited, 92, "sequence_mismatch")
 
 
+def location(exc):
+    frames = traceback.extract_tb(exc.__traceback__)
+    frame = next((f for f in reversed(frames) if f.filename == __file__), frames[-1])
+    return f"{Path(frame.filename).name}:{frame.lineno} {type(exc).__name__} {exc}"
+
+
 def diagnostic(it, exc):
-    frame = traceback.extract_tb(exc.__traceback__)[-1]
-    detail = f"{Path(frame.filename).name}:{frame.lineno} {type(exc).__name__} {exc}"
+    detail = location(exc)
     try:
         return detail + " " + summary(window_reading(it)[1])
     except TimeoutError:
@@ -264,17 +280,153 @@ def raw_events(answer):
                    for r in answer.get("raw_rows", []))
 
 
-def measure(it, expected, results):
-    it.apart = False
-    it.fit_rail()
-    it.learn()
-    recording, failed = it.call("tracks.record_sequence", {"bar": 1, "tempo": 120, "target_track": 2, "target_expected_name": it.read_tracks()[2],
-                                       "notes": "83,0,250,91;86,500,250,92"})
-    if failed or recording.get("verified") is not True:
-        raise RuntimeError(f"record_sequence {recording.get('reason', recording.get('error'))}")
+def distinguish_owner(it):
+    # An import can leave a second Studio Grand header even after relocation.
+    # Give the control lane its own title before import on the disposable copy.
+    original = it.read_tracks()
+    control, = [r for r in it.regions() if it.get(r, "AXDescription") == "Lane302Test"]
+    lane = it.get(control, "AXParent")
+    title = it.get(lane, "AXDescription")
+    headers = [it.get(h, "AXDescription") for h in it.headers()]
+    if not title or headers.count(title) != 1 or len(headers) != len(original):
+        raise RuntimeError(f"cannot identify control lane {title} in {headers}")
+    index = headers.index(title)
+    if index == 2 or not original[index] or "Lane302Owner" in original:
+        raise RuntimeError(f"unexpected control lane {index} in {original}")
+    expected = original.copy()
+    expected[index] = "Lane302Owner"
+    reply, refused = it.call("tracks.rename", {"index": index, "name": expected[index]})
+    if refused or it.settle("tracks", lambda names: names == expected) != expected:
+        raise RuntimeError(f"control track rename failed {reply} rail={it.read_tracks()}")
+    it.save_rail(force=True)
+
+
+def fit_empty_selection(it):
+    # Zoom to Fit covers regions only. The project can still extend past them.
+    slider = it.arrange_control("AXSlider", "horizontalZoomSlider")
+    minimum = it.get(slider, "AXMinValue")
+    if minimum is None or it.ax.set(slider, "AXValue", minimum) != 0:
+        raise RuntimeError("cannot zoom out to the whole project")
+    time.sleep(.5)
+    if it.get(slider, "AXValue") != minimum:
+        raise RuntimeError(f"horizontal zoom did not settle at {minimum}")
+
+
+def mixer_snapshot(it, stage):
+    seen = it.window_evidence()
+    controls = []
+    for mixer in it.project_mixers(it.window()):
+        parent = it.get(mixer, "AXParent")
+        for sibling in it.ax.children(parent):
+            if it.get(sibling, "AXRole") != "AXGroup":
+                continue
+            for node, _ in it.ax.walk(sibling, 4):
+                role = it.get(node, "AXRole")
+                if role in ("AXRadioButton", "AXCheckBox", "AXMenuButton"):
+                    controls.append([role, it.get(node, "AXDescription"), it.get(node, "AXTitle"),
+                                     it.get(node, "AXValue")])
+    with (it.copy.parent / "window.jsonl").open("a") as log:
+        print(json.dumps(dict(stage=stage, evidence=seen, toolbar=controls), default=str, ensure_ascii=False), file=log)
+    return controls
+
+
+def prepare_mixer(it):
+    from probe_slot_kinds import select_mode
+    deadline = time.monotonic() + 6
+    while len(list(it.project_mixers(it.window()))) != 1:
+        if time.monotonic() >= deadline:
+            raise RuntimeError("expected one project Mixer")
+        time.sleep(.15)
+    mixer_snapshot(it, "opened")
+    select_mode(it, "mixerPresentationTracks")
+    mixer_snapshot(it, "tracks")
+
+
+def import_windows(it):
+    # Match the chooser observations used by currentImportChooser while it is polling.
+    app = it.app()
+    focused = it.get(app, "AXFocusedWindow")
+    def describe(node):
+        return {key: it.get(node, key) for key in ("AXRole", "AXSubrole", "AXIdentifier", "AXTitle",
+                                                   "AXDescription", "AXModal", "AXMain")}
+    windows = []
+    for window in it.get(app, "AXWindows") or []:
+        sheets = list(it.get(window, "AXSheets") or [])
+        sheets.extend(c for c in it.ax.children(window) if it.get(c, "AXRole") == "AXSheet" and c not in sheets)
+        windows.append(dict(describe(window), focused=window == focused, sheets=[describe(x) for x in sheets]))
+    return dict(front=it.front(), windows=windows)
+
+
+def observed_call(it, op, params=None):
+    tool, command = op.split(".")
+    front, start = it.front(), time.monotonic()
+    request = it.submit("tools/call", {"name": "logic_" + tool,
+                                      "arguments": {"command": command, "params": params or {}}})
+    recording = op == "tracks.record_sequence"
+    # Permit delivery of a 90-second operation's timeout and restoration evidence.
+    end = start + (90 if recording else 120)
+    it.note(submitted=op, request=request)
+    last = None
+    while True:
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            it.note(unanswered=op, request=request, server_exit=it.server.poll(), last_window=last)
+            raise RuntimeError(f"{op} request {request} no reply after {time.monotonic()-start:.1f}s "
+                               f"server_exit={it.server.poll()} last_window={last}")
+        try:
+            message = it.receive(request, limit=min(.5, remaining) if recording else remaining)
+            break
+        except queue.Empty:
+            if recording:
+                try:
+                    current = import_windows(it)
+                except TimeoutError:
+                    raise
+                except Exception as exc:
+                    current = {"unreadable": location(exc)}
+                if current != last:
+                    it.note(during=op, seconds=round(time.monotonic()-start, 2), window=current)
+                    last = current
+    if "error" in message:
+        it.note(call=op, rpc_error=message["error"])
+        raise RuntimeError(f"{op} {message['error']}")
+    return it.record_reply(op, params, front, start, message["result"])
+
+
+def record_take(it):
+    # fit_rail hides the Mixer. Both setup commands need the project strips
+    # for exclusive selection, so keep the pane open until relocation ends.
+    with it.mixer_for_read():
+        try:
+            prepare_mixer(it)
+            distinguish_owner(it)
+            recording, failed = observed_call(it, "tracks.record_sequence", {
+                "bar": 1, "tempo": 120, "target_track": 2, "target_expected_name": it.read_tracks()[2],
+                "notes": "83,0,250,91;86,500,250,92"})
+            if failed or recording.get("verified") is not True:
+                detail = recording.get("detail", "")
+                try:
+                    detail = json.loads(detail)
+                except (TypeError, ValueError):
+                    detail = {}
+                raise RuntimeError(f"record_sequence {recording.get('error')} {detail.get('error')} "
+                                   f"missing={recording.get('missing_element')} see records.jsonl")
+            return recording
+        except TimeoutError:
+            raise
+        except Exception as exc:
+            try:
+                toolbar = mixer_snapshot(it, "setup_failed")
+            except TimeoutError:
+                raise
+            except Exception as secondary:
+                toolbar = location(secondary)
+            raise RuntimeError(f"{location(exc)} toolbar={toolbar}") from exc
+
+
+def open_events(it, name):
     it.fit_notes()
-    second, = [n for n in it.read_region_names() if n != "Lane302Test"]
-    select(it, second)
+    select(it, name)
     button = it.pane("listEditors")
     if it.get(button, "AXValue") == 0:
         it.ax.perform(button, "AXPress")
@@ -288,9 +440,15 @@ def measure(it, expected, results):
     window_reading(it)
     it.save_rail(force=True)
     window_reading(it)
-    select(it, second)
+    select(it, name)
+
+
+def measure_take(it, results):
+    recording = record_take(it)
+    second, = [n for n in it.read_region_names() if n != "Lane302Test"]
+    open_events(it, second)
     second_live = live_events(it, 2)
-    other, refused = it.call("midi.read_selected_region_events")
+    other, refused = observed_call(it, "midi.read_selected_region_events")
     results["second-owner"] = (not refused and other.get("event_list_region_path") == second
                                and raw_events(other) == second_live, str(other.get("reason")))
     try:
@@ -302,15 +460,43 @@ def measure(it, expected, results):
         for key in ("authored-match", "manual-velocity-mismatch"):
             if results[key] is None:
                 results[key] = (False, problem)
+    return recording, other
+
+
+def measure(it, expected, results):
+    it.apart = False
+    it.fit_rail()
+    it.learn()
+    window_reading(it)
+    try:
+        recording, other = measure_take(it, results)
+        region_count = 2
+    except TimeoutError:
+        raise
+    except Exception as exc:
+        problem = diagnostic(it, exc)
+        for key in ("second-owner", "authored-match", "manual-velocity-mismatch", "wrong-owner", "wrong-sequence"):
+            if results[key] is None:
+                results[key] = (False, problem)
+        # Still exercise the original control independently on the pinned copy.
+        # Never retry an import or use a partial take as a second owner.
+        recording, other = {}, {}
+        it.fit_rail()
+        names = it.read_region_names()
+        if names.count("Lane302Test") != 1 or len(names) not in (1, 2):
+            raise RuntimeError(f"unexpected control population {names}")
+        region_count = len(names)
+        open_events(it, "Lane302Test")
     help_text = select(it, "Lane302Test")
     if not re.search(r"(?:Region starts at|리전은)\s*3\s*(?:bars?\s+and ends at|마디\s*에서 시작하여)", help_text):
         raise RuntimeError("live bar-three origin missing")
     live = live_events(it, 1000)
     if not any(key[0] == "3 1 1 1" for key in live):
         raise RuntimeError("first live onset disagrees with Arrange")
-    wrong, failed = it.call("midi.read_region_events", {"region_ref": other.get("region_ref")})
-    results["wrong-owner"] = (bool(other.get("region_ref")) and failed and wrong.get("reason") in
-                              ("wrong_region", "stale_region_ref"), str(wrong.get("reason")))
+    if results["wrong-owner"] is None:
+        wrong, failed = observed_call(it, "midi.read_region_events", {"region_ref": other.get("region_ref")})
+        results["wrong-owner"] = (bool(other.get("region_ref")) and failed and wrong.get("reason") in
+                                  ("wrong_region", "stale_region_ref"), str(wrong.get("reason")))
 
     locale = it.locale()
     table = view(it)[4]
@@ -318,20 +504,20 @@ def measure(it, expected, results):
     it.ax.set(table, "AXSelectedRows", [first])
     time.sleep(.5)
     before = view(it)
-    if before[2] != 1 or len(before[1]) != 2:
+    if before[2] != 1 or len(before[1]) != region_count:
         raise RuntimeError("fixture selection not unique")
     name = "Lane302Test"
-    answer, error = it.call("midi.read_selected_region_events")
+    answer, error = observed_call(it, "midi.read_selected_region_events")
     after = view(it)
-    detail = str(answer.get("reason", "no reason"))
+    detail = f"{answer.get('reason')} {answer.get('canonical_notes_unavailable', '')} {summary(window_reading(it)[1])}"
     consistent = not error and agrees(answer, expected, 7680)
     rows = answer.get("notes", [])
     if answer.get("region_ref") and recording.get("sequence_ref"):
-        foreign, failed = it.call("midi.read_region_events", {"region_ref": answer["region_ref"],
+        foreign, failed = observed_call(it, "midi.read_region_events", {"region_ref": answer["region_ref"],
                                                               "sequence_ref": recording["sequence_ref"]})
         results["wrong-sequence"] = (failed and foreign.get("reason") == "wrong_sequence_region",
                                      str(foreign.get("reason")))
-    else:
+    elif results["wrong-sequence"] is None:
         results["wrong-sequence"] = (False, "missing region or recording reference")
     results["selected-owner"] = (not error and answer.get("event_list_owner_proven") is True
                                  and answer.get("event_list_region_path") == name and raw_events(answer) == live, detail)
@@ -350,11 +536,14 @@ def measure(it, expected, results):
                                and answer.get("logic_version") == bundle.objectForInfoDictionaryKey_("CFBundleShortVersionString"),
                                f"{locale}, {detail}")
     it.steps([{"regions": "none"}], {})
+    fit_empty_selection(it)
+    _, empty_view = window_reading(it)
     if it.read_regions_selected() != 0:
         raise RuntimeError("selection did not clear")
-    refused, failed = it.call("midi.read_selected_region_events")
+    refused, failed = observed_call(it, "midi.read_selected_region_events")
     results["empty-selection"] = (failed and refused.get("reason") == "no_region_selected"
-                                  and it.read_regions_selected() == 0, str(refused.get("reason")))
+                                  and it.read_regions_selected() == 0,
+                                  f"{refused.get('reason')} {refused.get('selection_gap')} bars={empty_view['scrollbars']}")
 
 
 def document_count():
@@ -397,8 +586,7 @@ def main():
         it.call("navigate.capture_markers")
         measure(it, expected, results)
     except Exception as exc:
-        problem = diagnostic(it, exc) if opened and not isinstance(exc, TimeoutError) else (
-            f"probe_302.py:{traceback.extract_tb(exc.__traceback__)[-1].lineno} {type(exc).__name__} {exc}")
+        problem = diagnostic(it, exc) if opened and not isinstance(exc, TimeoutError) else location(exc)
     finally:
         signal.alarm(90)
         try:
@@ -421,7 +609,7 @@ def main():
                 shutil.rmtree(it.copy)
             results["cleanup"] = (True, "")
         except Exception as exc:
-            results["cleanup"] = (False, str(exc))
+            results["cleanup"] = (False, location(exc))
         it.record.close()
         signal.alarm(0)
     passed = 0

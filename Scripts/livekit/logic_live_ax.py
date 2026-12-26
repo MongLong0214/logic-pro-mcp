@@ -185,9 +185,27 @@ def logic_pid():
     return int(found.group(1)) if found else None
 
 
-def control_bar_boxes(ax, window):
+def control_bar_boxes(ax, window, *, transport=False):
     """[(description, value, element)] for the checkboxes of the group the canon names the control
     bar; None when no such group with checkboxes was found."""
+    if transport:
+        # The Browser group is also named Control Bar. Logic 13 places the
+        # transport under AXToolbar / AXGroup, sometimes mirrored in AXGroup.
+        controls = []
+        for bar, _ in ax.walk(window, 6):
+            if (ax.value(bar, "AXRole") not in ("AXGroup", "AXToolbar")
+                    or not matches(ax.value(bar, "AXDescription"), "controlBarGroupLabel")):
+                continue
+            children = ax.children(bar)
+            for group in [bar] + [c for c in children if ax.value(c, "AXRole") == "AXGroup"]:
+                boxes = [e for e in ax.children(group) if ax.value(e, "AXRole") == "AXCheckBox"]
+                if any(ax.value(e, "AXIdentifier") == "controlBar/playButton"
+                       or matches(ax.value(e, "AXDescription"), "transportPlayControl") for e in boxes):
+                    for e in boxes:
+                        if e not in controls:
+                            controls.append(e)
+        return [(ax.value(c, "AXDescription") or ax.value(c, "AXTitle") or "",
+                 ax.value(c, "AXValue"), c) for c in controls]
     for element, _ in ax.walk(window, 6):
         if ax.value(element, "AXRole") != "AXGroup" \
                 or not matches(ax.value(element, "AXDescription"), "controlBarGroupLabel"):

@@ -393,6 +393,57 @@ import Testing
     /// resolve went ambiguous. The labels are what separate them.
     private static let decoyHeaderTitles = ["L", "M", "Position", "Marker", "Color", "Note"]
 
+    @Test func measuredVirtualPagesReadEveryOccurrenceTwiceWithoutRescanningHiddenCells() throws {
+        let f = Self.fixture(rowCount: 4)
+        let b = f.builder
+        let rows = f.rows
+        let table = f.table
+        let cells = rows.map { AXHelpers.getChildren($0, runtime: b.makeAXRuntime())[2] }
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setAttribute(table, "AXVisibleRows", Array(rows.prefix(2)))
+        let probe = Probe()
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { element in
+            guard let i = cells.firstIndex(of: element) else { return nil }
+            if (i >= 2) == probe.armed {
+                probe.reads += 1
+                return nil
+            }
+            probe.violations += 1
+            return .failure(.init(raw: AXError.failure.rawValue))
+        }, setAttributeHandler: { element, key, value in
+            guard element == table, key == kAXSelectedRowsAttribute as String,
+                  let row = (value as? [AXUIElement])?.first, let index = rows.firstIndex(of: row) else { return false }
+            probe.armed = index >= 2
+            b.setAttribute(table, key, value)
+            b.setAttribute(table, "AXVisibleRows", Array(rows[(probe.armed ? 2..<4 : 0..<2)]))
+            return true
+        }, performActionHandler: nil)
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        let result = try attempt.result.get()
+        #expect(result.rows.count == 4)
+        #expect(result.verificationRows.count == 4)
+        #expect(probe.violations == 2)
+        #expect(probe.reads >= 8)
+        #expect(attempt.rowSelectionRestored)
+    }
+
+    @Test func paneMetadataDoesNotWalkEventDataForEveryField() throws {
+        let f = Self.fixture(rowCount: 2)
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setChildren(f.table, f.rows)
+        let probe = Probe()
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { element in
+            if CFEqual(element, f.table) { probe.reads += 1 }
+            return nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        let result = try attempt.result.get()
+        #expect(result.rows.count == 2)
+        #expect(result.verificationRows.count == 2)
+        #expect(probe.reads == 0)
+    }
+
     @Test func aSiblingListWithSixColumnsIsNotTheEventTable() throws {
         let fixture = Self.fixture(decoyHeaderTitles: Self.decoyHeaderTitles)
         let runtime = fixture.builder.makeLogicRuntime(appElement: fixture.app)
@@ -1463,6 +1514,28 @@ import Testing
             #expect(result.rawRows[0][AXColumnID(id: title)]?.groupSliderValues == nil)
         }
         #expect(!(try #require(body["canonical_notes_complete"] as? Bool)))
+    }
+
+    @Test func unreadProjectRetainsRawRowsAndObservationOnlyReference() async throws {
+        let fixture = try Self.arrangeFixture()
+        let runtime = fixture.builder.makeLogicRuntime(appElement: fixture.app)
+        let read = try await SelectedMIDIRegion.readCurrent(cache: StateCache(), runtime: runtime)
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(read)))
+        #expect(try #require(body["success"] as? Bool))
+        #expect((body["raw_rows"] as? [Any])?.count == 2)
+        #expect(body["region_ref_scope"] as? String == "observation_only")
+        #expect(body["canonical_notes_unavailable"] as? String == "project_identity_unread")
+        #expect(!read.canonicalNotesComplete)
+    }
+
+    @Test func recordingDeltaRequiresOneNewPhysicalItemAndEveryOriginal() {
+        let old: AXUIElement = AXUIElementCreateApplication(171001)
+        let added: AXUIElement = AXUIElementCreateApplication(171002)
+        let replacement: AXUIElement = AXUIElementCreateApplication(171003)
+        #expect(SelectedMIDIRegion.recordingAddition(before: [old], after: [added, old]) == 0)
+        #expect(SelectedMIDIRegion.recordingAddition(before: [old], after: [replacement, added]) == nil)
+        #expect(SelectedMIDIRegion.recordingAddition(before: [old], after: [old, old]) == nil)
+        #expect(SelectedMIDIRegion.recordingAddition(before: [old, old], after: [old, old, added]) == nil)
     }
 
     @Test func retainedRefRequiresSameCacheProjectBoundsAndPhysicalItem() async throws {

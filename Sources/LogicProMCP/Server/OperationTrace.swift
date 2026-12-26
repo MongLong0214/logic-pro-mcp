@@ -128,6 +128,12 @@ final class OperationTraceContext: @unchecked Sendable {
     @TaskLocal static var current: OperationTraceContext?
 
     private let lock = NSLock()
+    private var unreadDialogAttribute: String?
+    var dialogPreflightUnread: String? {
+        get { lock.withLock { unreadDialogAttribute } }
+        set { lock.withLock { unreadDialogAttribute = newValue } }
+    }
+
     private var registeredTraceID: TraceID?
 
     /// Parent saga trace, set when this box scopes a saga child dispatch.
@@ -148,10 +154,14 @@ final class OperationTraceContext: @unchecked Sendable {
     static let menuReadbackSeconds: Double = 2
     typealias MenuReadbackDeadline = @Sendable (Bool) -> ContinuousClock.Instant?
     @TaskLocal static var dismissingOwnedMenu = false
+    // A checked input preflight must finish closing its own menu even when
+    // admission expires during AXPress. Its opener still checks forwardDeadline.
+    @TaskLocal static var checkingInputBeforeWrite = false
     let menuRoute: String?
+    let reserveMenuCleanup: (@Sendable () -> Void)?
     private let menuReadbackDeadline: MenuReadbackDeadline?
     var deadline: ContinuousClock.Instant? {
-        menuReadbackDeadline?(Self.dismissingOwnedMenu) ?? forwardDeadline
+        menuReadbackDeadline?(Self.dismissingOwnedMenu || Self.checkingInputBeforeWrite) ?? forwardDeadline
     }
 
     /// One shared monotonic deadline, including time spent waiting for the poll cycle.
@@ -249,6 +259,7 @@ final class OperationTraceContext: @unchecked Sendable {
         requiresAcknowledgedDelivery: Bool = false,
         menuChoiceRefusal: ChoiceCheck? = nil,
         menuRoute: String? = nil,
+        reserveMenuCleanup: (@Sendable () -> Void)? = nil,
         menuReadbackDeadline: MenuReadbackDeadline? = nil,
         admitPhysicalEffect: (@Sendable () -> Bool)? = nil
     ) {
@@ -265,6 +276,7 @@ final class OperationTraceContext: @unchecked Sendable {
             ?? inherited?.allowRouteAfterDeadlineEffect
         self.menuChoiceRefusal = menuChoiceRefusal ?? inherited?.menuChoiceRefusal
         self.menuRoute = menuRoute ?? inherited?.menuRoute
+        self.reserveMenuCleanup = reserveMenuCleanup ?? inherited?.reserveMenuCleanup
         self.menuReadbackDeadline = menuReadbackDeadline ?? inherited?.menuReadbackDeadline
         self.physicalEffectAdmission = admitPhysicalEffect ?? inherited?.physicalEffectAdmission
         self.requiresAcknowledgedDelivery = requiresAcknowledgedDelivery || self.physicalEffectAdmission != nil

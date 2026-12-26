@@ -28,7 +28,7 @@ A refuse.report probe requires a non-error report with those exact JSON fields.
 An unknown-key probe only reaches the parser. Its best verdict is "parser only".
 """
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import argparse, hashlib, json, os, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time, traceback, wave
 from pathlib import Path
 from functools import wraps
@@ -1046,12 +1046,19 @@ class Live:
         pairs = [None] * len(headers)
         self.note(population_start=self.window_evidence())
 
-        def select(i):
+        def select(i, via_mixer=False):
             if (self.window() != window or self.headers() != headers
                     or list(self.project_mixers(window)) != [area]):
                 raise ValueError("held project, headers or Mixer changed")
             preceding, = self.get(area, "AXSelectedChildren") or []
-            if self.ax.set(rail, "AXSelectedChildren", [headers[i]]) != 0:
+            prior = self.read_tracks_selected()
+            if via_mixer:
+                # A name proposes a control only. The selected child AND the
+                # independently selected header must prove the physical pair.
+                candidate, = [e for name, e in strips if name == names[i]]
+                if self.ax.set(area, "AXSelectedChildren", [candidate]) != 0:
+                    raise ValueError("cannot select held Mixer strip")
+            elif self.ax.set(rail, "AXSelectedChildren", [headers[i]]) != 0:
                 raise ValueError("cannot select held header")
             # The header and its reciprocal Mixer child settle on different turns.
             for delay in (0.15, 0.1, 0.2, 0.3):
@@ -1062,7 +1069,7 @@ class Live:
                 now = [self.ax.frame(e) for _, e in current]
                 changed = [k for k, (old, new) in enumerate(zip(strips, current)) if old != new]
                 child_indices = [k for k, (_, e) in enumerate(current) if e in (children or [])]
-                sample = dict(requested=i, selected=active, mixer_selection=child_indices,
+                sample = dict(requested=i, via_mixer=via_mixer, selected=active, mixer_selection=child_indices,
                               changed=changed, names=[n for n, _ in current], frames=now)
                 self.note(population_selection=sample)
                 if self.headers() != headers or self.window() != window or list(self.project_mixers(window)) != [area]:
@@ -1075,7 +1082,11 @@ class Live:
                     retired.append((strips[index][1], index))
                     strips[index] = current[index]
                 if active == [i] and (index == original_index if i == selected else current[index][1] != preceding):
+                    if via_mixer and current[index][0] != names[i]:
+                        raise ValueError("selected strip changed during reciprocal check")
                     return index
+            if not via_mixer and active == prior and current[index][1] == preceding:
+                return select(i, via_mixer=True)
             raise ValueError(f"selection did not settle: {sample}")
 
         try:
@@ -1144,24 +1155,51 @@ class Live:
         state = self.resource("logic://transport/state")["data"]["state"]
         return str(state["position"]).split(".")[:2]
 
+    def current_position_dialog(self):
+        # Compact LCD omits division and tick. The disabled Current group
+        # in Go To Position carries all four segments, unlike the editable New.
+        if self.dialog_window() is not None:
+            raise ValueError("a dialog was already open")
+        self.by_menu(["navigateMenuBar", "goToMenuItem", 0])
+        dialog = self.dialog_window()
+        if dialog is None or not self.L.matches(self.get(dialog, "AXTitle"), "goToPositionDialogTitle"):
+            raise ValueError("cannot identify Go To Position")
+        try:
+            values = [self.get(e, "AXValue") for e, _ in self.ax.walk(dialog, 6)
+                      if self.get(e, "AXRole") == "AXGroup" and self.get(e, "AXEnabled") == 0]
+            position, = [v for v in values if isinstance(v, str) and re.fullmatch(r"\s*\d+(?:\s+\d+){3}\s*", v)]
+            return list(map(int, position.split()))
+        finally:
+            if self.dialog_window() != dialog:
+                raise RuntimeError("position dialog changed")
+            self.by_menu(["cancel"])
+
     def read_stopped_position(self):
         def sample():
-            position = [self.position_part(key + "SliderLabel") for key in ("bar", "beat", "subdivision", "tick")]
-            return position + [checkbox(self.get(self.pane("play"), "AXValue"))]
-        first = sample()
+            parts = [self.position_part(key + "SliderLabel", optional=key != "bar")
+                     for key in ("bar", "beat", "subdivision", "tick")]
+            return parts, checkbox(self.get(self.pane("play"), "AXValue"))
+        first, playing = sample()
+        if playing:
+            raise ValueError("transport still playing")
+        position = self.current_position_dialog() if None in first else first
         time.sleep(0.12)
-        if first[-1] or sample() != first:
+        if (sample() != (first, False)
+                or any(x is not None and x != y for x, y in zip(first, position))):
             raise ValueError("transport not settled and stopped")
-        return first
+        return position + [False]
 
     def read_bar(self):
         return self.position_part("barSliderLabel")
 
-    def position_part(self, label):
+    def position_part(self, label, optional=False):
         group, = [e for e, _ in self.ax.walk(self.window(), 8) if self.get(e, "AXRole") == "AXGroup"
                   and self.L.matches(self.get(e, "AXDescription"), "playheadPositionGroupLabel")]
-        slider, = [e for e, _ in self.ax.walk(group, 8) if self.get(e, "AXRole") == "AXSlider"
+        sliders = [e for e, _ in self.ax.walk(group, 8) if self.get(e, "AXRole") == "AXSlider"
                    and self.L.matches(self.get(e, "AXDescription"), label)]
+        if optional and not sliders:
+            return None
+        slider, = sliders
         value = self.get(slider, "AXValue")
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not float(value).is_integer():
             raise ValueError("unreadable bar slider")
@@ -1569,6 +1607,39 @@ RunLoop.main.run()
             data = struct.unpack(f"<{f.getnframes()}h", f.readframes(f.getnframes()))
         return sorted(max(map(abs, data[i:i + 11025])) for i in range(0, 88200, 11025))[::7]
 
+    def bind_bus_output(self, receiver_name):
+        area = self.mixer_area()
+        entries = list(self.named_strips(area))
+        receiver, = [e for name, e in entries if name == receiver_name]
+        if self.strip(receiver)["input"] != {"kind":"bus", "number":5}:
+            raise RuntimeError("new return is not receiving Bus 5")
+
+        def mode(element):
+            raw = [self.get(c, "AXValue") for c in self.ax.children(element)
+                   if self.get(c, "AXRole") == "AXButton"
+                   and self.L.matches(self.get(c, "AXDescription"), "mixerChannelModeControl")]
+            if len(raw) == 1 and isinstance(raw[0], str):
+                for key in ("pluginFormatMono", "pluginFormatStereo"):
+                    if self.L.matches(raw[0], key):
+                        return key
+            return None
+
+        destination = mode(receiver)
+        tracks = self.read_tracks()
+        modes = [(name, mode(e)) for name, e in entries if name in tracks]
+        self.note(bus_receiver=receiver_name, receiver_mode=destination, track_modes=modes)
+        for index, name in enumerate(tracks):
+            if (destination and self.names.get(f"track{index}") == name and tracks.count(name) == 1
+                    and [m for n, m in modes if n == name] == [destination]):
+                self.names["bus_source"] = index
+                # The output recipe and its interruption probe use the same binding.
+                self.names["output0"] = lambda: self.reference(index)
+                return
+        raise RuntimeError(f"no compatible source for {receiver_name} ({destination}): {modes}")
+
+    def read_bus_output(self):
+        return self.read_strip(self.names["bus_source"], "output")
+
     def read_aux_setup(self):
         _, strip, names = self.target_strip(0, self.mixer_area())
         source = None
@@ -1637,6 +1708,7 @@ RunLoop.main.run()
             after = self.settle("strip_names", lambda value: len(value) == len(names) + 1)
             if sends != expected or len(added(names, after)) != 1 or added(after, names):
                 raise RuntimeError("Bus 5 send and its new return did not settle")
+            self.bind_bus_output(added(names, after)[0])
         elif self.settle("strip0.input", lambda value: value == bus) != bus:
             raise RuntimeError("Bus 5 input did not settle")
 
@@ -1908,6 +1980,14 @@ RunLoop.main.run()
     def dialog_window(self):
         return next((e for e in self.overlays() if not isinstance(e, tuple) and self.get(e, "AXRole") != "AXMenu"), None)
 
+    def owned_go_to(self):
+        dialog = self.dialog_window()
+        attrs = {key: self.get(dialog, key) for key in ("AXRole", "AXSubrole", "AXTitle", "AXModal")} if dialog is not None else {}
+        self.note(go_to_window=attrs)
+        if attrs.get("AXRole") != "AXWindow" or not self.L.matches(attrs.get("AXTitle"), "goToPositionDialogTitle"):
+            raise RuntimeError(f"expected owned Go To Position window, saw {attrs}")
+        return dialog
+
     def dismiss(self, window):
         if window is None:
             raise RuntimeError("no dialog to cancel")
@@ -2033,11 +2113,30 @@ RunLoop.main.run()
         bass = sorted(path.name for path in paths if path.parts[0] == "Bass")
         if not bass:
             raise RuntimeError("missing Bass patches")
+        # Logic exposes panel categories, not the bundle's top-level folders.
+        groups = {"Keyboard": {"Acoustic Piano", "Clavinet", "Electric Piano", "Mellotron", "Organ"},
+                  "Drums & Percussion": {"Acoustic Drums", "Electronic Drums", "Percussion"},
+                  "Brass & Woodwind": {"Studio Horns"}, "Strings": {"Studio Strings"},
+                  "z_Legacy": {"World", "Orchestral"}}
+        panel = set()
+        for path in paths:
+            top, *tail = path.parts
+            if tail and tail[0] in groups.get(top, ()):
+                top, *tail = tail
+            elif top == "Strings":
+                top = "Orchestral"
+            elif top not in ("Bass", "Guitar", "Mallet", "Synthesizer"):
+                continue
+            if (top == "Electronic Drums" and tail[:2] == ["z01 Kit Pieces", "Template"]
+                    and tail[2:] in (["Empty Pad"], ["Empty Quick Sampler"])):
+                continue
+            panel.add((top, *[{"z01 Kit Pieces":"Kit Pieces", "z02 Multi-Channel Kits":"Multi-Channel Kits"}.get(n,n)
+                               for n in tail]))
         categories = {}
-        for path in sorted(paths):
-            leaves = categories.setdefault(path.parts[0], [])
-            if len(path.parts) > 1:
-                leaves.append(path.name)
+        for parts in panel:
+            leaves = categories.setdefault(parts[0], [])
+            if len(parts) > 1:
+                leaves.append(parts[-1])
         return dict(count=len(paths), categories={k: sorted(v) for k, v in categories.items()})
 
     def read_bass_patch(self):
@@ -2067,11 +2166,117 @@ RunLoop.main.run()
         facts = plistlib.loads((self.copy / "Alternatives/000/MetaData.plist").read_bytes())
         return {"track_count": len(self.read_tracks()), "tempo": float(facts["BeatsPerMinute"])}
 
+    def ui_strings(self):
+        locale = self.locale()
+        lang = locale.replace("-", "_") if locale.startswith("zh-") else locale.split("-")[0]
+        file = RESOURCES.parent / "Frameworks/Logic.framework/Resources" / (lang + ".lproj") / "Localizable.strings"
+        return json.loads(subprocess.check_output(["plutil", "-convert", "json", "-o", "-", str(file)]))
+
+    @contextmanager
+    def visible_type_label(self):
+        from probe_slot_kinds import components
+        strings = self.ui_strings()
+        initial = components(self)
+        self.note(mixer_components=initial)
+        titles = {strings[k] for k in ("Type and Number Label", "Channel Strip Type and Number")}
+        matches = titles.intersection(initial)
+        if len(matches) != 1:
+            raise RuntimeError(f"no unique type label among Mixer components: {initial}")
+        title, = matches
+        if initial[title]:
+            yield
+            return
+        shown = {**initial, title:True}
+        try:
+            components(self, title, initial)
+            if components(self) != shown:
+                raise RuntimeError("Mixer type label did not appear alone")
+            yield
+        finally:
+            current = components(self)
+            if current == shown:
+                components(self, title, shown)
+            if components(self) != initial:
+                raise RuntimeError("Mixer components not restored")
+
+    def customize_autopunch(self, show):
+        from probe_slot_kinds import owned
+        window = owned(self)
+        if self.overlays():
+            raise RuntimeError("unexpected overlay before control bar customization")
+        strings = self.ui_strings()
+        view, = [e for e in self.ax.children(self.get(self.app(), "AXMenuBar"))
+                 if self.L.matches(self.get(e, "AXTitle"), "viewMenuBar")]
+        item, = [e for menu in self.ax.children(view) for e in self.ax.children(menu)
+                 if self.get(e, "AXTitle") == strings["Customize Control Bar and Display…"]]
+        prior = self.get(self.app(), "AXWindows")
+        if not prior or window not in prior:
+            raise RuntimeError("cannot identify original control bar window")
+        def opened():
+            return [w for w in self.get(self.app(), "AXWindows") or [] if w not in prior] + list(self.get(window, "AXSheets") or [])
+        self.ax.perform(item, "AXPress")
+        dialogs = wait_for(opened, bool, 3)
+        if len(dialogs) != 1:
+            raise RuntimeError(f"expected one customization dialog, saw {[self.get(w,'AXTitle') for w in dialogs]}")
+        dialog, = dialogs
+        try:
+            controls = [(e, self.get(e,"AXRole"), self.get(e,"AXTitle") or self.get(e,"AXDescription"))
+                        for e, _ in self.ax.walk(dialog, 10) if self.get(e,"AXRole") in ("AXCheckBox","AXButton")]
+            self.note(control_bar_options=[(role,title) for _,role,title in controls])
+            box, = [e for e,role,title in controls if role == "AXCheckBox" and title == strings["Autopunch"]]
+            done, = [e for e,role,title in controls if role == "AXButton" and title in (strings["Done"],strings["OK"])]
+            if checkbox(self.get(box,"AXValue")) == show or opened() != [dialog]:
+                raise RuntimeError("unexpected Autopunch visibility before customization")
+            self.ax.perform(box, "AXPress")
+            if wait_for(lambda: self.get(box,"AXValue"), lambda v: v == show, 1) != show or opened() != [dialog]:
+                raise RuntimeError("Autopunch visibility did not change")
+            self.ax.perform(done, "AXPress")
+            if wait_for(opened, lambda v: not v, 3):
+                raise RuntimeError("control bar customization did not close")
+        finally:
+            if opened() == [dialog]:
+                self.dismiss(dialog)
+
+    def autopunch_boxes(self):
+        boxes = self.L.control_bar_boxes(self.ax, self.window(), transport=True)
+        labelled = []
+        for description, value, element in boxes or []:
+            title = self.get(element, "AXTitle") if not self.L.matches(description, "transportAutopunchControl") else None
+            label = title or description
+            if (not self.L.matches(label, "transportAutopunchControl")
+                    and self.get(element, "AXIdentifier") == "controlBar/autopunchButton"):
+                label = self.L.label("transportAutopunchControl")[1][0]
+            labelled.append((label, value, element))
+        return labelled
+
+    @contextmanager
+    def visible_autopunch(self):
+        def targets():
+            return [b for b in self.autopunch_boxes() if self.L.matches(b[0], "transportAutopunchControl")]
+        if targets():
+            yield
+            return
+        self.customize_autopunch(True)
+        try:
+            if not wait_for(targets, bool, 2):
+                raise RuntimeError("Autopunch still hidden after customization")
+            yield
+        finally:
+            self.customize_autopunch(False)
+            if wait_for(targets, lambda v: not v, 2):
+                raise RuntimeError("Autopunch visibility not restored")
+
     def read_autopunch(self):
-        boxes = self.L.control_bar_boxes(self.ax, self.window())
-        target = self.L.target_box(boxes or [], "transportAutopunchControl")
+        labelled = self.autopunch_boxes()
+        initial = getattr(self, "reveal_autopunch", False)
+        self.reveal_autopunch = False
+        if initial and labelled and not any(self.L.matches(d, "transportAutopunchControl") for d, _, _ in labelled):
+            self.note(transport_checkboxes=[d for d, _, _ in labelled])
+            self.adjustments.enter_context(self.visible_autopunch())
+            labelled = self.autopunch_boxes()
+        target = self.L.target_box(labelled, "transportAutopunchControl")
         if target is None or target[1] not in (0, 1):
-            raise RuntimeError("no unique readable Autopunch checkbox")
+            raise RuntimeError(f"no unique readable Autopunch checkbox: {[(d,v) for d,v,_ in labelled]}")
         return bool(target[1])
 
     # files and documents
@@ -2435,6 +2640,17 @@ RunLoop.main.run()
         organize = op == "project.organize_plan"
         capture, refused = self.call("project.inspect_session",
                                      {"allow_ui_navigation": True} if organize else {"domains": ["strips"]})
+        if (organize and not refused and "target_snapshot_stale" in capture["tracks"].get("reasons", [])
+                and original == self.whole()):
+            # A background poll can win the race. Only the second inspection
+            # can prove whether we have a complete, current target.
+            self.call("system.refresh_cache")
+            capture, refused = self.call("project.inspect_session", {"allow_ui_navigation": True})
+        if (organize and not refused and original == self.whole()
+                and capture["tracks"].get("rows") and capture["tracks"]["rows"][0].get("type") == "unknown"
+                and not any(r.get("observed_type_label") for r in capture["strips"]["rows"])):
+            self.adjustments.enter_context(self.visible_type_label())
+            capture, refused = self.call("project.inspect_session", {"allow_ui_navigation": True})
         if refused or capture["snapshot_retention"]["retained"] is not True or original != self.whole():
             raise RuntimeError("no preserved and retained session inspection")
         snapshot = capture["snapshot_id"]
@@ -2445,9 +2661,10 @@ RunLoop.main.run()
             rows = capture["tracks"]["rows"]
             names = self.read_tracks()
             if (capture["tracks"]["coverage"] != "complete" or not rows or "Recipe Voice" in names
+                    or "target_snapshot_stale" in capture["tracks"].get("reasons", [])
                     or [(r["track_index"], r["name"]) for r in rows] != list(enumerate(names))
                     or not rows[0]["track_ref"] or sum(r.get("track_ref") == rows[0]["track_ref"] for r in rows) != 1):
-                raise RuntimeError("organize target differs from track headers")
+                raise RuntimeError(f"unproved organize target: {capture['tracks'].get('reasons')}, headers={names}")
             self.names.update(organize_ref=rows[0]["track_ref"],
                               organize_expect=dict(snapshot=snapshot, ref=rows[0]["track_ref"]))
             return
@@ -2566,6 +2783,9 @@ RunLoop.main.run()
                 raise RuntimeError("unreadable initial vertical zoom")
             # whole() samples at this scale and compacts the rail on exit.
         start_view, what = self.whole(), r["read"]
+        self.reveal_autopunch = what == "autopunch"
+        if r["op"] == "mixer.set_output_verified":
+            self.adjustments.callback(self.names.update, output0=self.names["output0"])
         # Any packet row can be first after a restart. The virtual source is lazy.
         if what in ("midi_in", "timed_notes"):
             connected = "connected LogicProMCP-MIDI-Internal"
@@ -2663,6 +2883,9 @@ RunLoop.main.run()
         command_view = self.whole() if what in ("threshold", "side_chain") else None
         after = self.settle(what, lambda x: not unmet(expect, before, x, reply))
         wrong = unmet(expect, before, after, reply) + (["refused"] if refused else [])
+        if r["op"] == "project.organize_plan" and "organize" in wrong:
+            wrong.append(f"unmatched={reply.get('unmatched_overrides')}, steps={reply.get('steps')}, "
+                         f"exclusions={[(t.get('track_index'), t.get('excluded')) for t in reply.get('tracks', [])]}")
         if r["op"] == "edit.read_chords":
             if [x.get("description") for x in reply.get("chords", [])] != self.chord_members:
                 wrong.append("chord descriptions")
@@ -2752,9 +2975,7 @@ RunLoop.main.run()
         if "state" in negative:
             self.steps([{"use": negative["state"]}], states)
         if modal:
-            dialog = self.dialog_window()
-            if dialog is None:
-                raise RuntimeError("no owned Go To dialog")
+            dialog = self.owned_go_to()
         bindings = self.names
         # A successful getter did not retire its binding. Reuse only for
         # the immediately adjacent bad ordinal / invalid track probe.
@@ -2802,6 +3023,11 @@ RunLoop.main.run()
         current = self.whole()
         expected = effect_view(prior, current, negative.get("effect"), refusal)
         if current != expected or (snapshot_value(current, what) if from_snapshot else self.read(what)) != still:
+            if r["op"] == "mixer.set_input_bus_verified":
+                self.note(input_refusal_delta={key: [expected.get(key), current.get(key)]
+                                              for key in expected.keys() | current.keys()
+                                              if expected.get(key) != current.get(key)},
+                          input_before=still, input_after=self.read(what))
             return wrong, ["refusal changed state"], before, after
         self.timing.switch("undo")
         if expected != prior:
@@ -2812,9 +3038,7 @@ RunLoop.main.run()
             if self.dialog_window() is not None:
                 raise RuntimeError("another dialog is already open")
             self.steps([{"use": "go_to_dialog"}], states)
-            dialog = self.dialog_window()
-            if dialog is None:
-                raise RuntimeError("no owned Go To dialog")
+            dialog = self.owned_go_to()
             self.timing.switch("call")
             refusal, refused = self.call(r["op"], {})
             self.timing.switch("independent")
@@ -3051,6 +3275,7 @@ def run_rows(it, rows, states, results):
             continue
         wrong, lost, before, after = [], [], None, None
         original = None
+        it.adjustments = ExitStack()
         try:
             if retry_cleanup and baseline is not None:
                 it.cleanup(baseline)
@@ -3070,7 +3295,10 @@ def run_rows(it, rows, states, results):
             timing.switch("cleanup")
             if original is not None:
                 try:
-                    it.cleanup(original)
+                    try:
+                        it.cleanup(original)
+                    finally:
+                        it.adjustments.close()
                 except Exception as error:
                     retry_cleanup = True
                     source = traceback.extract_tb(error.__traceback__)[-1]

@@ -12,19 +12,20 @@ private func wp1Decode(_ s: String) -> [String: Any] {
 
 // MARK: - LCD identity parser
 
-@Test func wp1AfterUndoOldLCDNameDoesNotBlockVerifiedSelect() async throws {
-    let transport = MockMCUTransport()
+@Test func wp1AfterUndoOldLCDNameRequiresFreshBankEvidenceBeforeSelect() async throws {
+    let transport = LCDBankSurface(response: .windows(["Kick   Bass   Deluxe Snare  " + String(repeating: " ", count: 28)]))
     let channel = MCUChannel(transport: transport, cache: StateCache(),
-        axReadback: .init(readSelectedTrack: { await transport.sentBytes.isEmpty ? 3 : 2 },
+        axReadback: .init(readSelectedTrack: { await transport.buttonPresses.last?.track ?? 3 },
                           readTrackName: { _ in "Deluxe Classic" }),
-        sleep: { _ in Issue.record("a stale LCD must not wait for a bank redraw") })
-    let row = "003Rec 001Rec 002Rec 000Rec " + String(repeating: " ", count: 28)
-    await channel.handleFeedback(.sysEx(MCUProtocol.sysExHeader + [0x12, 0] + Array(row.utf8) + [0xF7]))
+        stripNames: { [0: "Kick", 1: "Bass", 2: "Deluxe Classic", 3: "Snare"] }, sleep: { _ in })
+    await transport.attach(channel: channel)
+    await transport.seedUpperRow("003Rec 001Rec 002Rec 000Rec " + String(repeating: " ", count: 28))
     let result = await channel.execute(operation: "track.select", params: ["index": "2"])
     #expect(channelResultIsVerified(result))
     #expect(wp1Decode(result.message)["observed"] as? Int == 2)
-    #expect(await transport.sentBytes == [MCUProtocol.encodeButton(.select, strip: 2, on: true),
-                                          MCUProtocol.encodeButton(.select, strip: 2, on: false)])
+    let left = [MCUProtocol.encodeButton(.bankLeft, on: true), MCUProtocol.encodeButton(.bankLeft, on: false)]
+    #expect(await transport.sentBytes == left + left + [MCUProtocol.encodeButton(.select, strip: 2, on: true),
+                                                       MCUProtocol.encodeButton(.select, strip: 2, on: false)])
 }
 
 @Test func wp1LCDExactNameMatches() {

@@ -1446,6 +1446,28 @@ struct RaumMixTests {
         return RaumMix.sample(result, window: f.window, runtime: f.runtime)
     }
 
+    @Test func missingPeerValuesAreReportedWithoutLosingTheMixBinding() throws {
+        let f = fixture()
+        let before = try #require(sample(f))
+        for id in [90102, 90122] {
+            f.builder.removeAttribute(f.builder.element(id), "AXValue")
+            f.builder.removeAttribute(f.builder.element(id), "AXValueDescription")
+        }
+        let partial = try #require(sample(f))
+        #expect(partial.parameter == before.parameter)
+        #expect(partial.unreadPeerRows == [0, 1])
+        let checked = RaumMix.apply(before, percent: 50, current: { true },
+                                    set: { _, _ in nil }, read: { partial })
+        #expect(checked == .verified(attempted: false))
+        f.builder.removeAttribute(f.builder.element(90243), "AXValue")
+        #expect(sample(f) == nil)
+    }
+
+    @Test func ordinaryParameterListsStayOnOSC() {
+        #expect(!OSCChannel.usesRaumMix([["param": "Mix", "value": 80]]))
+        #expect(OSCChannel.usesRaumMix([["param": "Mix"], ["param": "mix@bound"]]))
+    }
+
     @Test func batchCarriesVerifiedBeforeAndRejectsMissingReadback() throws {
         let ref = "mix@bound"
         let request: [String: Any] = ["param": ref, "unit": "%", "value": 80, "expected_before": 50]
@@ -1454,9 +1476,11 @@ struct RaumMixTests {
         #expect(OSCChannel.raumChange(request.merging(["value": 65]) { _, new in new }) == nil)
         let result = ChannelResult.success(HonestContract.encodeV2StateA(extras: [
             "param": ref, "before": 50, "observed": 80, "write_attempted": true,
+            "unread_peer_rows": [1],
             "target_identity": ["insert": 2], "unit": "%", "build_fingerprint": RaumMix.build,
         ]))
         let receipt = try #require(OSCChannel.raumReceipt(result, ref: ref, value: 80))
+        #expect(receipt.unread == [1])
         #expect(receipt.item.before.holds(0.5, "50.0 %"))
         #expect(receipt.item.after.holds(0.8, "80.0 %"))
         #expect(OSCChannel.raumReceipt(.error(result.message), ref: ref, value: 80) == nil)

@@ -135,6 +135,12 @@ extension AccessibilityChannel {
         }
         // With a menu open the way to another position would go into it, so the playhead then stays.
         func finish(_ result: ([String: Any]) -> ChannelResult) async -> ChannelResult {
+            await OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
+                await restorePlayhead()
+            }
+            return result(extras)
+        }
+        func restorePlayhead() async {
             let shown = home.split(separator: ".").map(String.init)
             let back = (shown + Array(repeating: "1", count: max(0, 4 - shown.count))).joined(separator: ".")
             if menuIsOpen {
@@ -148,9 +154,12 @@ extension AccessibilityChannel {
             if restored, let last = TransportPositionComponent.allCases.prefix(shown.count).last {
                 extras["playhead_restored_to"] = last.rawValue
             }
-            return result(extras)
         }
         // The Tracks area can answer a selection and keep the old one, so only a selection read back counts.
+        OperationTraceContext.current?.reserveMenuCleanup?()
+        guard OperationTraceContext.canPrepareMenu else {
+            return refused(OperationTraceContext.menuChoiceError, "Stopped before track selection.")
+        }
         let originalSelection = ToggleSelection(runtime: runtime)
         let selection = await selectTrack(track, runtime)
         let selectionAnswer = decodedJSONObject(selection.message)

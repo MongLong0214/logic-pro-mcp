@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Run per Desktop locale with Logic running and no documents.
 Uses the train-e-live FlexPitch fixture (120 BPM, v030-tone2 at bar 2).
-FLEX_305_FIXTURE may point to another copy. Use a new --out for each run.
+FLEX_305_FIXTURE may point to another copy. Use an empty --out for each run.
 """
 import argparse
+from contextlib import contextmanager
+import traceback
 import hashlib
 import json
 import math
@@ -206,7 +208,55 @@ def editor(it, project):
             f"editor modes={len(modes)}, selected items={len(selected)}")
 
 
-def run(it, work, fixture, passed):
+def failure(exc, it):
+    frames = traceback.extract_tb(exc.__traceback__)
+    where = " > ".join(f"{Path(f.filename).name}:{f.lineno}" for f in frames[-4:])
+    detail = f"{where} {type(exc).__name__}: {exc}"
+    try:
+        if it is None:
+            import logic_live_ax as live_ax
+            ax = live_ax.AX()
+            app = ax.f["AXUIElementCreateApplication"](live_ax.logic_pid())
+        else:
+            ax, app = it.ax, it.app()
+        get = ax.value
+        visible = get(app, "AXWindows")
+        if visible is None:
+            return detail + " AXWindows unread"
+        windows = []
+        for window in list(visible)[:6]:
+            row = {k: str(get(window, k)) for k in ("AXTitle", "AXDocument", "AXMain", "AXRole")}
+            row["controls"] = []
+            for i, (e, _) in enumerate(ax.walk(window, 16)):
+                if i > 1800 or len(row["controls"]) >= 12:
+                    break
+                role = get(e, "AXRole")
+                if role in ("AXSheet", "AXDialog", "AXProgressIndicator") or (
+                    role == "AXLayoutItem" and get(e, "AXSelected")) or (
+                    role in ("AXCheckBox", "AXPopUpButton") and
+                    (role == "AXPopUpButton" or "Flex" in str(get(e, "AXHelp")))):
+                    row["controls"].append([str(get(e, k))[:100] for k in
+                        ("AXRole", "AXDescription", "AXHelp", "AXValue", "AXSelected", "AXEnabled")])
+            windows.append(row)
+        if it is not None:
+            it.note(failure=detail, windows=windows)
+        return detail + " windows=" + json.dumps(windows, ensure_ascii=False)
+    except TimeoutError:
+        raise
+    except Exception as read_error:
+        return detail + f" window unread ({read_error!r})"
+
+
+def run(it, work, fixture, passed, errors):
+    @contextmanager
+    def attempt(point):
+        try:
+            yield
+        except TimeoutError:
+            raise
+        except Exception as exc:
+            errors.append(point + " " + failure(exc, it))
+
     def call(op, **params):
         reply, failed = it.call(op, params)
         require(not failed, f"{op} {str(reply)[:240]}")
@@ -234,15 +284,16 @@ def run(it, work, fixture, passed):
         it.ready(30)
         require(it.osa("get path of every document") == str(project), "open document mismatch")
         if name != "restored":
-            editor(it, project)
-            observed = saved(project)
-            region, = [r for r in call("project.offline_read", path=str(project))["project"]["regions"]
-                       if r.get("flex_analysis_status") == "editor_bound"]
-            row = region["flex_notes"][0]
-            require(row["saved_note_ref"] == observed["ref"] and row.get("note_ref")
-                    and saved(project) == observed, "live note binding mismatch")
-            refs[project] = row["note_ref"]
-            passed.add("editor_mode_selection")
+            with attempt("editor_mode_selection"):
+                editor(it, project)
+                observed = saved(project)
+                region, = [r for r in call("project.offline_read", path=str(project))["project"]["regions"]
+                           if r.get("flex_analysis_status") == "editor_bound"]
+                row = region["flex_notes"][0]
+                require(row["saved_note_ref"] == observed["ref"] and row.get("note_ref")
+                        and saved(project) == observed, "live note binding mismatch")
+                refs[project] = row["note_ref"]
+                passed.add("editor_mode_selection")
         arrange = it.window()
         it.ax.perform(arrange, "AXRaise")
         it.ax.set(arrange, "AXMain", True)
@@ -252,10 +303,11 @@ def run(it, work, fixture, passed):
              bit_depth="24", sample_rate=48000)
         call("project.close", path=str(project), saving="no", confirmed=True)
         require(it.osa("get count of documents") == "0", "project still open")
-        path = work / (name + ".wav")
-        clip, hz = frequency(path)
-        it.note(independent_bounce=name, clip_sha256=digest(clip.read_bytes()), hz=hz)
-        return clip, hz
+        with attempt(name + "_pcm"):
+            clip, hz = frequency(work / (name + ".wav"))
+            it.note(independent_bounce=name, clip_sha256=digest(clip.read_bytes()), hz=hz)
+            return clip, hz
+        return None, None
 
     def edit(source, destination, observation, delta):
         require(saved(source) == observation, "stale source")
@@ -272,58 +324,82 @@ def run(it, work, fixture, passed):
             "need self-contained .logicx without links")
     source, changed, restored = [work / (name+".logicx") for name in ("Source", "Changed", "Restored")]
     shutil.copytree(fixture, source)
-    original = inspect(source)
-    require(original["shift"] == 0 and inspect(source) == original, "unstable or already edited")
-    passed.add("saved_region_note")
-    first, base = render(source, "before")
-    # Damage the end anchor on a separate copy. A later ordinal must never
-    # authorize a scalar write on an incomplete saved sequence.
-    damaged = work / "Damaged.logicx"
-    shutil.copytree(source, damaged)
-    data_file, = (damaged / "Alternatives").glob("*/ProjectData")
-    malformed = bytearray(data_file.read_bytes())
+    original = saved(source)
+    with attempt("saved_region_note"):
+        require(inspect(source) == original, "unstable source")
+        require(original["shift"] == 0 and inspect(source) == original, "unstable or already edited")
+        passed.add("saved_region_note")
+    first = base = None
+    with attempt("before_bounce"):
+        first, base = render(source, "before")
+    with attempt("analysed_pitch"):
+        require(base is not None, "baseline PCM unread")
+        require(abs(69 + 12*math.log2(base/440) - original["pitch"]) < .15, f"baseline {base} Hz")
+        passed.add("analysed_pitch")
+    if source not in refs or it.osa("get count of documents") != "0":
+        return
     head = int(original["region"].split("_")[-1])
-    malformed[head+327] = 0
-    data_file.write_bytes(malformed)
     denied = work / "Denied.logicx"
-    refusal, refused = it.call("project.offline_edit", dict(source=str(damaged), destination=str(denied),
-                          confirmed=True, edits=[dict(field="flex_notes", region="#2", note_ref=refs[source], change=dict(pitch_by=2))]))
-    require(refused and "missing_flex_end" in str(refusal) and not denied.exists()
-            and data_file.read_bytes() == malformed, f"unexpected refusal or write {str(refusal)[:200]}")
-    passed.add("incomplete_refusal")
-    require(abs(69 + 12*math.log2(base/440) - original["pitch"]) < .15, f"baseline {base} Hz")
-    passed.add("analysed_pitch")
-    second, shift_render = edit(source, changed, original, 2)
-    passed.add("same_note_shift")
+    with attempt("incomplete_refusal"):
+        damaged = work / "Damaged.logicx"
+        shutil.copytree(source, damaged)
+        data_file, = (damaged / "Alternatives").glob("*/ProjectData")
+        malformed = bytearray(data_file.read_bytes())
+        malformed[head+327] = 0
+        data_file.write_bytes(malformed)
+        refusal, refused = it.call("project.offline_edit", dict(source=str(damaged), destination=str(denied),
+                              confirmed=True, edits=[dict(field="flex_notes", region="#2", note_ref=refs[source], change=dict(pitch_by=2))]))
+        require(refused and "missing_flex_end" in str(refusal) and not denied.exists()
+                and data_file.read_bytes() == malformed, f"unexpected refusal or write {str(refusal)[:200]}")
+        passed.add("incomplete_refusal")
+    second = None
+    with attempt("same_note_shift"):
+        second, shift_render = edit(source, changed, original, 2)
+        passed.add("same_note_shift")
     # Keep the same path, ordinal, timing and valid end marker. Replace only
     # the detected centre on the now disposable original copy.
-    data_file, = (source / "Alternatives").glob("*/ProjectData")
-    changed_analysis = bytearray(data_file.read_bytes())
-    struct.pack_into("<f", changed_analysis, head+120, original["pitch"] + 1)
-    data_file.write_bytes(changed_analysis)
-    fresh = inspect(source)
-    require(fresh["ref"] != original["ref"], "generation did not change")
-    for selector in [dict(note_ref=refs[source]), dict(note=1), dict(saved_note_ref=original["ref"])]:
-        refusal, refused = it.call("project.offline_edit", dict(source=str(source), destination=str(denied),
-                                  confirmed=True, edits=[dict(field="flex_notes", region="#2",
-                                                              change=dict(pitch_by=2), **selector)]))
-        require(refused and not denied.exists() and saved(source) == fresh, f"unsafe selector {selector}")
-        if "note_ref" in selector:
-            require("stale or ambiguous Flex reference" in str(refusal), f"unrelated refusal {refusal}")
-    passed.add("stale_refusal")
-    after, hz = render(changed, "after")
-    delta = 12*math.log2(hz/base)
-    require(abs(delta-2) < .1, f"rendered {delta:.3f} semitones")
-    check_render(shift_render, base, hz)
-    passed.add("rendered_shift")
-    result = call("audio.compare_spectra", before_path=str(first), after_path=str(after),
-                  output_root=str(work), comparison_mode="dominant_peak")
-    require(all(result[key]["artifactFingerprint"] == "sha256:" + digest(path.read_bytes())
-                for key, path in (("before", first), ("after", after))), "artifact binding mismatch")
-    check_f0(result, base, hz)
-    passed.add("f0_readback")
+    with attempt("stale_refusal"):
+        require(it.osa("get count of documents") == "0" and saved(source) == original,
+                "cannot replace an open or changed analysis")
+        data_file, = (source / "Alternatives").glob("*/ProjectData")
+        changed_analysis = bytearray(data_file.read_bytes())
+        struct.pack_into("<f", changed_analysis, head+120, original["pitch"] + 1)
+        data_file.write_bytes(changed_analysis)
+        fresh = saved(source)
+        require(fresh["ref"] != original["ref"], "generation did not change")
+        for selector in [dict(note_ref=refs[source]), dict(note=1), dict(saved_note_ref=original["ref"])]:
+            refusal, refused = it.call("project.offline_edit", dict(source=str(source), destination=str(denied),
+                                      confirmed=True, edits=[dict(field="flex_notes", region="#2",
+                                                                  change=dict(pitch_by=2), **selector)]))
+            require(refused and not denied.exists() and saved(source) == fresh, f"unsafe selector {selector}")
+            if "note_ref" in selector:
+                require("stale or ambiguous Flex reference" in str(refusal), f"unrelated refusal {refusal}")
+        require(inspect(source) == fresh, "replacement analysis did not read back")
+        passed.add("stale_refusal")
+    if second is None:
+        return
+    after = hz = None
+    with attempt("after_bounce"):
+        after, hz = render(changed, "after")
+    with attempt("rendered_shift"):
+        require(base and hz, "before or after PCM unread")
+        delta = 12*math.log2(hz/base)
+        require(abs(delta-2) < .1, f"rendered {delta:.3f} semitones")
+        check_render(shift_render, base, hz)
+        passed.add("rendered_shift")
+    with attempt("f0_readback"):
+        require(first and after, "before or after PCM unread")
+        result = call("audio.compare_spectra", before_path=str(first), after_path=str(after),
+                      output_root=str(work), comparison_mode="dominant_peak")
+        require(all(result[key]["artifactFingerprint"] == "sha256:" + digest(path.read_bytes())
+                    for key, path in (("before", first), ("after", after))), "artifact binding mismatch")
+        check_f0(result, base, hz)
+        passed.add("f0_readback")
+    if changed not in refs or it.osa("get count of documents") != "0":
+        return
     inverse, inverse_render = edit(changed, restored, second, -2)
     _, back = render(restored, "restored")
+    require(base and hz and back, "inverse PCM comparison unavailable")
     require(inverse["shift"] == 0 and abs(12*math.log2(back/base)) < .1, f"inverse {back} Hz")
     check_render(inverse_render, hz, back)
     passed.add("inverse")
@@ -348,13 +424,14 @@ def main():
         fixture = Path(os.environ.get("FLEX_305_FIXTURE", default)).resolve(strict=True)
         out = args.out.resolve()
         require(fixture not in out.parents and fixture != out, "output inside fixture")
-        out.mkdir(parents=True)
+        out.mkdir(parents=True, exist_ok=True)
+        require(not any(out.iterdir()), f"output directory is not empty: {out}")
         it = Live(args.binary, out, False)
         it.start()
         work = Path(tempfile.mkdtemp(dir=out))
-        run(it, work, fixture, passed)
+        run(it, work, fixture, passed, errors)
     except Exception as exc:
-        errors.append(repr(exc))
+        errors.append(failure(exc, it))
     finally:
         signal.alarm(65)
         try:
@@ -372,7 +449,7 @@ def main():
                 require(not work.exists(), f"residual {work}")
                 passed.add("cleanup")
         except Exception as exc:
-            errors.append(repr(exc))
+            errors.append(failure(exc, it))
         finally:
             if it:
                 if it.server and it.server.poll() is None:

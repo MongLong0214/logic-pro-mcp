@@ -514,7 +514,6 @@ struct SavedEventTiming: Sendable {
                         locale: String) -> Self? {
         let ppq = LogicProjectData.Regions.ppq
         guard origin >= 0,
-              ["en-US", "ko-KR"].contains(locale),
               let noteStatus = AXLocalePolicy.eventListNoteStatus(locale: locale),
               rows.allSatisfy({ row in
                   row.count == 8 && row[.init(id: AXLocalePolicy.eventListColumnStatus.canonical)]?.valueDescription

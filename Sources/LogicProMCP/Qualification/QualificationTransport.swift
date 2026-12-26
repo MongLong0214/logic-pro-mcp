@@ -7672,6 +7672,9 @@ final class QualificationSubprocessSession: @unchecked Sendable {
         let environment = QualificationTransport.qualificationEnvironment(
             base: request.environment
         )
+        // The stdout reader waits synchronously on this child. Give the producer
+        // the same scheduling priority as the reader during a loaded run.
+        process.qualityOfService = .userInitiated
         process.executableURL = request.executableURL.standardizedFileURL
         process.currentDirectoryURL = request.executableURL.deletingLastPathComponent()
         process.environment = environment
@@ -7845,12 +7848,14 @@ final class QualificationSubprocessSession: @unchecked Sendable {
                 while true {
                     let chunk = try readAvailable(outputDescriptor, stop: stop.descriptor)
                     guard !chunk.isEmpty else { break }
+                    // Every newline in this chunk completed a frame in the same read.
+                    let receivedAt = DispatchTime.now()
                     pending.append(chunk)
                     while let newline = pending.firstIndex(of: 0x0A) {
                         let line = Data(pending[..<newline])
                         pending.removeSubrange(...newline)
                         if !line.isEmpty {
-                            try frames.append(line)
+                            try frames.append(line, receivedAt: receivedAt)
                         }
                     }
                     if pending.count > QualificationFrameQueue.maximumFrameBytes {
@@ -7914,8 +7919,11 @@ final class QualificationFrameQueue: @unchecked Sendable {
     private var terminalError: Error?
     private var finished = false
 
-    func append(_ data: Data) throws {
-        let receivedAt = DispatchTime.now()
+    func append(_ data: Data, receivedAt: DispatchTime = .now()) throws {
+        // Publish receipt and the decoded ID under one lock. A waiter waking
+        // at the deadline must not see an empty queue during JSON decoding.
+        condition.lock()
+        defer { condition.unlock() }
         let object: [String: Any]
         do {
             guard let decoded = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -7923,25 +7931,23 @@ final class QualificationFrameQueue: @unchecked Sendable {
             }
             object = decoded
         } catch let error as QualificationTransportError {
-            fail(error)
+            failLocked(error)
             throw error
         } catch {
             let malformed = QualificationTransportError.malformedFrame("invalid JSON")
-            fail(malformed)
+            failLocked(malformed)
             throw malformed
         }
         guard object["jsonrpc"] as? String == "2.0" else {
             let malformed = QualificationTransportError.malformedFrame("missing jsonrpc 2.0")
-            fail(malformed)
+            failLocked(malformed)
             throw malformed
         }
         guard let number = object["id"] as? NSNumber else {
             return
         }
-        condition.lock()
         responses[number.intValue] = ReceivedFrame(data: data, receivedAt: receivedAt)
         condition.broadcast()
-        condition.unlock()
     }
 
     func response(id: Int, phase: String, deadline: DispatchTime) throws -> Data {
@@ -7952,6 +7958,9 @@ final class QualificationFrameQueue: @unchecked Sendable {
                 // A late frame can already be queued when a delayed waiter wakes.
                 // Conversely, an on-time frame remains on time despite that delay.
                 guard response.receivedAt < deadline else {
+                    if phase == "handshake" {
+                        Log.warn("Qualification handshake frame arrived after deadline", subsystem: "qualification")
+                    }
                     throw QualificationTransportError.requestTimeout(phase: phase)
                 }
                 return response.data
@@ -7964,6 +7973,10 @@ final class QualificationFrameQueue: @unchecked Sendable {
             }
             let now = DispatchTime.now()
             guard now < deadline else {
+                if phase == "handshake" {
+                    Log.warn("Qualification handshake expired without a matching frame, queued=\(responses.count)",
+                             subsystem: "qualification")
+                }
                 throw QualificationTransportError.requestTimeout(phase: phase)
             }
             let remaining = Double(deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000_000
@@ -7980,11 +7993,15 @@ final class QualificationFrameQueue: @unchecked Sendable {
 
     func fail(_ error: Error) {
         condition.lock()
+        defer { condition.unlock() }
+        failLocked(error)
+    }
+
+    private func failLocked(_ error: Error) {
         if terminalError == nil {
             terminalError = error
         }
         condition.broadcast()
-        condition.unlock()
     }
 }
 

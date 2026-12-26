@@ -10,6 +10,153 @@ import session_fixture as fixture
 
 
 class SessionFixtureTests(unittest.TestCase):
+    def test_error_records_the_window_before_the_borrowed_mixer_closes(self):
+        live = Mock()
+        live.ax.children.side_effect = lambda e: {"owner": ["area", "group", "bar"],
+            "group": ["menu"], "area": ["a", "b"], "a": ["field"]}.get(e, [])
+        roles = dict(group="AXGroup", menu="AXMenuButton", bar="AXScrollBar",
+                     a="AXLayoutItem", b="AXLayoutItem", field="AXTextField")
+        values = {("area", "AXParent"): "owner", ("area", "AXSelectedChildren"): ["a"],
+                  ("field", "AXValue"): "A", ("bar", "AXValue"): .5, ("window", "AXTitle"): "Returns"}
+        live.get.side_effect = lambda e, k: roles.get(e) if k == "AXRole" else values.get((e, k))
+        live.project_mixers.return_value = ["area"]
+        live.ax.frame.side_effect = lambda e: (120 if e == "b" else 0, 0, 100, 100)
+        live.headers.return_value = ["header"]
+        live.read_tracks.return_value = ["A"]
+        live.read_tracks_selected.return_value = [0]
+        with patch.object(fixture, "owned", return_value="window"), patch("builtins.print"), \
+                self.assertRaisesRegex(RuntimeError, "selection"):
+            with fixture.report_window(live):
+                raise RuntimeError("selection")
+        data = live.note.call_args.kwargs["selection_diagnostic"]
+        self.assertRegex(data["error"], r"test_session_fixture.py:\d+")
+        self.assertEqual((data["window"], data["headers"], data["strips"]), ("Returns", 1, 2))
+        self.assertEqual((data["unnamed"], data["outside"], data["scroll"]), ([1], [1], [.5]))
+        self.assertTrue(data["folded"])
+
+    def test_mixer_exposure_keeps_narrower_strips_and_records_raw_routes(self):
+        for first in (0, 1):
+            live = Mock()
+            state = [first]
+            tree = {"pane": ["toolbar", "area"], "toolbar": ["width"], "width": ["small", "large"],
+                    "area": ["a", "b"], "a": ["out"], "b": ["out"]}
+            roles = dict(toolbar="AXGroup", width="AXRadioGroup", small="AXRadioButton", large="AXRadioButton",
+                         a="AXLayoutItem", b="AXLayoutItem", out="AXButton")
+            def get(e, k):
+                if k == "AXRole":
+                    return roles.get(e)
+                if k == "AXValue" and e in ("small", "large"):
+                    return int(e == ("small", "large")[state[0]])
+                return {("area", "AXParent"): "pane", ("toolbar", "AXDescription"): "Mixer",
+                        ("out", "AXDescription"): "output" if state[0] else "Stereo Out"}.get((e, k))
+            live.get.side_effect = get
+            live.project_mixers.return_value = ["area"]
+            live.pane.return_value = None
+            live.ax.children.side_effect = lambda e: tree.get(e, [])
+            live.ax.perform.side_effect = lambda e, action: state.__setitem__(0, ("small", "large").index(e))
+            live.ax.frame.side_effect = lambda e: (0, 0, 40 + 30*state[0] if e in ("a","b") else 75, 100)
+            live.front.return_value = "com.apple.logic10"
+            with patch.object(fixture, "owned"), patch.object(fixture, "select_mode"), patch("time.sleep"), patch("builtins.print"):
+                fixture.prepare_mixer(live)
+            self.assertEqual(state[0], 0)
+            self.assertIn("Stereo Out", str(live.note.call_args))
+            self.assertIn("output", str(live.note.call_args_list))
+
+    def test_clipped_bank_scrolls_only_the_owned_horizontal_bar(self):
+        for owner in ("pane", "other"):
+            live = Mock()
+            live.project_mixers.return_value = ["area"]
+            live.ax.frame.side_effect = lambda e: {"area": (0, 0, 100, 100), "last": (120, 0, 20, 80),
+                                                   "bar": (0, 85, 100, 15)}[e]
+            attrs = {("area", "AXParent"): "pane", ("bar", "AXParent"): owner,
+                     ("bar", "AXRole"): "AXScrollBar", ("bar", "AXWindow"): "window",
+                     ("bar", "AXOrientation"): "AXHorizontalOrientation", ("bar", "AXValue"): .5}
+            live.get.side_effect = lambda e, k: attrs.get((e,k))
+            live.front.return_value = "com.apple.logic10"
+            live.ax.set.return_value = 0
+            with patch.object(fixture, "owned", return_value="window"), patch.object(fixture, "_route_sample"), \
+                    patch.object(fixture, "_strips", return_value=["last"]), patch("time.sleep"):
+                fixture._expose_tail(live, lambda x, y: "bar")
+            if owner == "pane":
+                live.ax.set.assert_called_once_with("bar", "AXValue", 1.0)
+            else:
+                live.ax.set.assert_not_called()
+
+    def test_clipped_bank_without_bar_uses_only_unique_mixer_scroll_to_outputs(self):
+        for duplicate in (False, True):
+            live = Mock()
+            live.project_mixers.return_value = ["area"]
+            live.front.return_value = "com.apple.logic10"
+            tree = {"pane": ["area", "group"], "group": ["view"], "area": ["last"],
+                    "root": ["scroll"], "scroll": ["sub"], "sub": ["outputs"] * (1 + duplicate)}
+            roles = dict(group="AXGroup", last="AXLayoutItem", view="AXMenuButton", root="AXMenu",
+                         scroll="AXMenuItem", sub="AXMenu", outputs="AXMenuItem")
+            titles = dict(view="viewMenuBar", scroll="mixerScrollToMenuItem", outputs="mixerScrollToOutputsMenuItem")
+            def get(e, k):
+                return {"AXRole": roles.get(e), "AXTitle": titles.get(e), "AXWindow": "window",
+                        "AXParent": "pane", "AXEnabled": True}.get(k)
+            def perform(e, action):
+                tree["view"] = ["root"] if e == "view" else []
+            live.get.side_effect = get
+            live.L.matches.side_effect = lambda text, key: text == key
+            live.ax.children.side_effect = lambda e: tree.get(e, [])
+            live.ax.perform.side_effect = perform
+            live.ax.frame.side_effect = lambda e: (0, 0, 1903, 719) if e == "area" else (2428, 0, 73, 719)
+            with patch.object(fixture, "owned", return_value="window"), patch.object(fixture, "_route_sample"), \
+                    patch("time.sleep"), patch("builtins.print"):
+                fixture._expose_tail(live, lambda x, y: None)
+            expected = ("root", "AXCancel") if duplicate else ("outputs", "AXPress")
+            self.assertEqual([c.args for c in live.ax.perform.call_args_list], [("view", "AXPress"), expected])
+
+    def test_filter_menu_observation_cancels_without_choosing(self):
+        live = Mock()
+        children = {"owner": ["toolbar", "area"], "toolbar": ["button"],
+                    "popup": ["audio", "aux"]}
+        roles = dict(toolbar="AXGroup", button="AXMenuButton", popup="AXMenu")
+        def perform(element, action):
+            children["button"] = ["popup"] if action == "AXPress" else []
+        live.ax.perform.side_effect = perform
+        live.ax.children.side_effect = lambda e: children.get(e, [])
+        live.get.side_effect = lambda e, k: roles.get(e) if k == "AXRole" else e if k == "AXTitle" and e in ("audio","aux") else None
+        live.ax.f = {"AXUIElementCopyAttributeValue": lambda e, k, out: (0, "✓") if e == "audio" else (-25212, None)}
+        with patch.object(fixture, "owned"), patch("time.sleep"):
+            rows = fixture._filter_menu(live, "button", ["button", "toolbar", "owner", "area"])
+        self.assertEqual(rows, [("audio", 0, "✓"), ("aux", -25212, None)])
+        self.assertEqual([c.args for c in live.ax.perform.call_args_list], [("button", "AXPress"), ("popup", "AXCancel")])
+
+    def test_flat_selection_recovers_wrong_bank_only_after_tracks_read(self):
+        live = Mock()
+        names = [f"Session {i:03}" for i in range(29)]
+        live.read_tracks.return_value = names
+        live.front.return_value = "com.apple.logic10"
+        live.read_tracks_selected.side_effect = [[1], [24], [3]]
+        live.call.return_value = (dict(error="bank_walk_unverified"), True)
+        live.ax.set.return_value = 0
+        live.get.side_effect = lambda e, k: ["strip3"] if k == "AXSelectedChildren" else None
+        with tempfile.TemporaryDirectory() as tmp, patch.object(fixture, "owned"), \
+                patch.object(fixture, "diagnose"), patch.object(fixture, "select_mode") as mode, \
+                patch.object(fixture, "_target", return_value=("area", "strip3")), patch("time.sleep"):
+            live.out = Path(tmp)
+            (live.out / "server.stderr").touch()
+            self.assertEqual(fixture.select_track(live, names[3], flat=True), 3)
+            self.assertEqual([c.args[1] for c in mode.call_args_list],
+                             ["mixerPresentationTracks", "mixerPresentationAll"])
+            live.call.assert_called_once_with("tracks.select", dict(index=3))
+            live.ax.set.assert_called_once_with("area", "AXSelectedChildren", ["strip3"])
+
+    def test_selection_requires_exclusive_header_even_if_mixer_agrees(self):
+        live = Mock()
+        live.read_tracks.return_value = ["A", "B"]
+        live.front.return_value = "com.apple.logic10"
+        live.read_tracks_selected.return_value = [0, 1]
+        live.get.side_effect = lambda e, k: ["strip"] if k == "AXSelectedChildren" else None
+        live.ax.set.return_value = 0
+        with patch.object(fixture, "owned"), patch.object(fixture, "diagnose"), \
+                patch.object(fixture, "_target", return_value=("area", "strip")), patch("time.sleep"), \
+                self.assertRaisesRegex(RuntimeError, "could not isolate"):
+            fixture.select_track(live, "B")
+        live.call.assert_not_called()
+
     def test_setup_commands_are_unique_in_both_recorded_track_menus(self):
         for locale, title in (("en-US", "Track"), ("ko-KR", "트랙")):
             track, = [item for item in runner.census_menus(locale).kids if item.title == title]
@@ -93,7 +240,8 @@ class SessionFixtureTests(unittest.TestCase):
 
         with patch.object(probe, "inspect", return_value=({"snapshot_id": "s"}, {})), \
                 patch.object(probe, "call", return_value=dict(executable=True, plan_id="p", digest="d")), \
-                patch.object(probe, "replay"), patch.object(probe, "observe", side_effect=[before, after, changed]), \
+                patch.object(probe, "select_track", return_value=0), patch.object(probe, "replay"), \
+                patch.object(probe, "observe", side_effect=[before, after, changed]), \
                 self.assertRaisesRegex(AssertionError, "route_replay"):
             probe.wrong_route(live, check, dict(wrong_route=goal))
 
@@ -156,3 +304,7 @@ class SessionFixtureTests(unittest.TestCase):
             probe.repair(live, check, {})
         self.assertEqual(plan.call_args.args[2]["policy"]["presentation"]["sort"]["expected_order"], ["trk_s"])
         self.assertEqual(live.call.call_args.args[0], "project.apply_session_repair")
+
+
+if __name__ == "__main__":
+    unittest.main()

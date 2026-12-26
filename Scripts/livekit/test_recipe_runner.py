@@ -12,6 +12,161 @@ DUMPS = R.REPO / "docs/observations/evidence/2026-09-27-send-slot-strip-dumps-ko
 
 
 class FastRunTests(unittest.TestCase):
+    def test_bus_output_uses_matching_physical_format_through_inverse(self):
+        it = R.Live.__new__(R.Live)
+        it.ax, it.L, it.note = Mock(), L, Mock()
+        it.mixer_area = Mock(return_value="area")
+        it.read_tracks = Mock(return_value=["A", "B", "Keys"])
+        it.names = {"track0":"A","track1":"B","track2":"Keys"}
+        it.named_strips = Mock(return_value=[("A","a"),("B","b"),("Keys","k"),("Aux","r")])
+        modes = dict(a="Mono", b=None, k="Stereo", r="Stereo")
+        it.ax.children = lambda e: [e]
+        it.get = lambda e,k: {"AXRole":"AXButton","AXDescription":"channel mode","AXValue":modes[e]}[k]
+        it.strip = lambda e: dict(name="Aux", input=dict(kind="bus",number=5))
+        it.reference, it.read_strip = Mock(return_value="fresh"), Mock(return_value={"kind":"stereo_output"})
+        it.bind_bus_output("Aux")
+        row, = R.select_rows(R.read_table()["recipes"], "mixer.set_output_verified", False)
+        for request in [row, row["undo"][0], row["refuse"]]:
+            self.assertEqual(R.fill(request["params"],it.names)["target_ref"], "fresh")
+            self.assertEqual(it.reference.call_args.args[0], 2)
+        self.assertEqual(it.read(row["read"]), {"kind":"stereo_output"})
+        it.read_strip.assert_called_once_with(2,"output")
+        modes["r"] = None
+        with self.assertRaises(RuntimeError):
+            it.bind_bus_output("Aux")
+
+    def test_autopunch_toolbar_after_browser_group(self):
+        ax = Mock()
+        ax.walk.return_value = [("browser",1),("toolbar",1)]
+        ax.children = lambda e: ["Browser"] if e=="browser" else ["Play","Autopunch"]
+        def attr(e,k):
+            return {"AXRole":{"browser":"AXGroup","toolbar":"AXToolbar"}.get(e,"AXCheckBox"),
+                    "AXDescription":"Control Bar" if e in ("browser","toolbar") else e,
+                    "AXValue":1}.get(k)
+        ax.value = attr
+        it = R.Live.__new__(R.Live)
+        it.ax, it.L, it.get, it.window = ax,L,attr,Mock()
+        self.assertTrue(it.read_autopunch())
+
+    def test_autopunch_identifier_is_independent_of_button_label(self):
+        it = R.Live.__new__(R.Live)
+        it.ax, it.L, it.window = Mock(), L, Mock()
+        it.get = lambda e,k: "controlBar/autopunchButton" if k=="AXIdentifier" else None
+        with patch.object(L,"control_bar_boxes",return_value=[("Mode",1,"box")]):
+            self.assertTrue(it.read_autopunch())
+        with patch.object(L,"control_bar_boxes",return_value=[("Mode",None,"box")]):
+            with self.assertRaises(RuntimeError):
+                it.read_autopunch()
+
+    def test_hidden_autopunch_is_temporarily_revealed(self):
+        it = R.Live.__new__(R.Live)
+        it.L = L
+        it.autopunch_boxes = Mock(side_effect=[[], [("Autopunch",1,"visible")], []])
+        it.customize_autopunch, it.note = Mock(), Mock()
+        with self.assertRaisesRegex(ValueError, "interrupted"):
+            with it.visible_autopunch():
+                raise ValueError("interrupted")
+        self.assertEqual([c.args for c in it.customize_autopunch.call_args_list], [(True,), (False,)])
+
+    def test_organize_type_label_restores_exact_components(self):
+        import probe_slot_kinds
+        it = R.Live.__new__(R.Live)
+        it.ui_strings = Mock(return_value={"Type and Number Label":"Label","Channel Strip Type and Number":"Number"})
+        it.note = Mock()
+        base = {"Label":False, "Other":True}
+        shown = dict(base, Label=True)
+        with patch.object(probe_slot_kinds,"components",side_effect=[base,base,shown,shown,shown,base]) as change:
+            with it.visible_type_label():
+                pass
+            self.assertEqual(change.call_args_list[1].args, (it,"Label",base))
+            self.assertEqual(change.call_args_list[4].args, (it,"Label",shown))
+
+    def test_organize_renews_stale_snapshot_before_binding(self):
+        it = R.Live.__new__(R.Live)
+        it.names, it.whole, it.read_tracks = {}, Mock(return_value={}), Mock(return_value=["A"])
+        stale = dict(snapshot_retention=dict(retained=True), snapshot_id="old",
+                     tracks=dict(coverage="unstable", reasons=["target_snapshot_stale"], rows=[]))
+        fresh = dict(stale, snapshot_id="new", tracks=dict(coverage="complete",
+                      rows=[dict(name="A", track_index=0, track_ref="fresh")]))
+        it.call = Mock(side_effect=[(stale,False), (dict(refreshed=True),False), (fresh,False)])
+        it.prepare_plan("project.organize_plan")
+        self.assertEqual(it.names["organize_ref"], "fresh")
+        self.assertEqual(it.names["snapshot"], "new")
+        self.assertEqual(it.call.call_args_list[1].args[0], "system.refresh_cache")
+
+        it.call = Mock(side_effect=[(stale,False), (dict(refreshed=False),False), (fresh,False)])
+        it.prepare_plan("project.organize_plan")
+        self.assertEqual(it.call.call_count, 3)
+        it.call = Mock(side_effect=[(stale,False), (dict(refreshed=True),False), (stale,False)])
+        with self.assertRaisesRegex(RuntimeError, "target_snapshot_stale"):
+            it.prepare_plan("project.organize_plan")
+
+    def test_position_requires_stable_ticks_and_supports_compact_lcd(self):
+        it = R.Live.__new__(R.Live)
+        it.pane, it.get = Mock(), Mock(return_value=0)
+        it.current_position_dialog = Mock(return_value=[4,1,1,17])
+        with patch.object(R.time, "sleep"):
+            it.position_part = Mock(side_effect=[4,1,1,17,4,1,1,18])
+            with self.assertRaises(ValueError):
+                it.read_stopped_position()
+            it.position_part = Mock(side_effect=[4,None,None,None]*2)
+            self.assertEqual(it.read_stopped_position(), [4,1,1,17,False])
+            it.current_position_dialog.assert_called_once()
+
+    def test_modal_negative_records_window_before_attempting_write(self):
+        it = R.Live.__new__(R.Live)
+        it.L, it.note, it.dialog_window = L, Mock(), Mock(return_value="window")
+        attrs = dict(AXRole="AXWindow", AXSubrole="AXFloatingWindow", AXTitle="Go To Position", AXModal=True)
+        it.get = lambda e,k: attrs[k]
+        self.assertEqual(it.owned_go_to(), "window")
+        it.note.assert_called_once_with(go_to_window=attrs)
+        attrs["AXTitle"] = "Unrelated"
+        with self.assertRaises(RuntimeError):
+            it.owned_go_to()
+
+    def test_position_uses_disabled_current_not_editable_new_value(self):
+        it = R.Live.__new__(R.Live)
+        it.ax, it.L, it.by_menu = Mock(), L, Mock()
+        it.dialog_window = Mock(side_effect=[None,"dialog","dialog"])
+        it.ax.walk.return_value = [("current",1),("new",1),("clock",1)]
+        values = {"current":"\t4\t1\t2\t17", "new":"\t4\t1\t1\t1", "clock":"01:00:02:00.00"}
+        it.get = lambda e,k: {"AXTitle":"Go To Position","AXRole":"AXGroup",
+                              "AXEnabled":int(e=="new"),"AXValue":values.get(e)}.get(k)
+        self.assertEqual(it.current_position_dialog(), [4,1,2,17])
+        it.by_menu.assert_called_with(["cancel"])
+
+    def test_autopunch_title_is_not_hidden_by_description(self):
+        it = R.Live.__new__(R.Live)
+        it.L, it.ax, it.window = L, Mock(), Mock()
+        it.get = lambda e,k: "Auto Punch" if k=="AXTitle" else None
+        with patch.object(L,"control_bar_boxes",return_value=[("mode",0,"box")]):
+            self.assertIs(it.read_autopunch(), False)
+
+    def test_mixer_selection_requires_reciprocal_header(self):
+        it = R.Live.__new__(R.Live)
+        it.ax, it.note = Mock(), Mock()
+        it.ax.set.return_value = 0
+        it.whole = Mock(return_value=dict(tracks=[dict(name="A"),dict(name="B")], mixer=True, tracks_selected=[1]))
+        it.restore_selection, it.window_evidence = Mock(), Mock()
+        it.read_tracks, it.headers = Mock(return_value=["A","B"]), Mock(return_value=["ha","hb"])
+        it.window, it.project_mixers = Mock(return_value="window"), Mock(return_value=["area"])
+        it.named_strips = Mock(return_value=[("A","a"),("B","b")])
+        it.L, it.ax.walk.return_value = Mock(), [("rail",1)]
+        active = [1]
+        it.get = lambda e,k: [["a","b"][active[0]]] if k=="AXSelectedChildren" else None
+        def select(e,k,children):
+            if e=="area":
+                active[0] = ["a","b"].index(children[0])
+            return 0
+        it.ax.set.side_effect = select
+        it.read_tracks_selected = lambda: active.copy()
+        with patch.object(R.time,"sleep"):
+            self.assertEqual(it.read_population()["pairs"], [0,1])
+            self.assertEqual(active, [1])
+            it.read_tracks_selected = lambda: [1]
+            with self.assertRaises(ValueError):
+                it.read_population()
+
     def test_selection_can_renew_only_the_selected_strip_with_same_frame_and_name(self):
         old = [("A","a"), ("B","b")]
         new = [("A","a2"), ("B","b")]
@@ -564,6 +719,8 @@ class Recipes(unittest.TestCase):
                 it.read = Mock(side_effect=[pos(5), pos(5), pos(5), pos(final)])
                 it.settle = Mock(side_effect=[pos(after), pos(5)])
                 it.by_menu, it.dialog_window = Mock(), Mock(side_effect=[None, 1, 1])
+                it.L, it.get = L, Mock(side_effect=lambda e,k: {"AXRole":"AXWindow", "AXSubrole":"AXFloatingWindow",
+                                                             "AXTitle":"Go To Position", "AXModal":True}[k])
                 it.recipe_call = Mock(return_value=({}, False))
                 it.call = Mock(side_effect=[(dict(write_attempted=False, unknown_params=["recipe_unknown"]), parser),
                                             (dict(write_attempted=False, error="unsupported_state", operation=op,
@@ -655,6 +812,8 @@ class Recipes(unittest.TestCase):
             it.read, it.settle = Mock(side_effect=[False, after, False, False]), Mock(side_effect=[after, False])
             it.by_menu = Mock()
             it.dialog_window = Mock(side_effect=[None, 1, dialog])
+            it.L, it.get = L, Mock(side_effect=lambda e,k: {"AXRole":"AXWindow", "AXSubrole":"AXFloatingWindow",
+                                                         "AXTitle":"Go To Position", "AXModal":True}[k])
             it.recipe_call = Mock(return_value=(dict(state="A", previous=False, observed=True, action="axpress"), False))
             it.call = Mock(return_value=(dict(error="unsupported_state", write_attempted=False,
                                                refusal_names_an_actual_dialog=refusal,
@@ -674,13 +833,13 @@ class Recipes(unittest.TestCase):
             for root in (first, second):
                 (root / "Bass/Punchy Bottom.patch").mkdir(parents=True)
             (second / "Bass/Other.patch").mkdir()
-            (second / "Keyboard/Keys.patch").mkdir(parents=True)
+            (second / "Keyboard/Acoustic Piano/Keys.patch").mkdir(parents=True)
             with patch.object(R, "PATCH_ROOTS", (first, second)):
                 seen = it.read_patch_inventory()
-                self.assertEqual(seen, dict(count=3, categories={"Bass":["Other", "Punchy Bottom"], "Keyboard":["Keys"]}))
+                self.assertEqual(seen, dict(count=3, categories={"Bass":["Other", "Punchy Bottom"], "Acoustic Piano":["Keys"]}))
                 expect = rows["tracks.scan_library"]["expect"]
                 root = dict(candidatePatchCount=3, skippedDirectoryCount=0,
-                            presetsByCategory={"Bass": ["Punchy Bottom", "Other"], "Keyboard":["Keys"]})
+                            presetsByCategory={"Bass": ["Punchy Bottom", "Other"], "Acoustic Piano":["Keys"]})
                 for change in ({}, dict(candidatePatchCount=4), dict(presetsByCategory={"Bass":["Punchy Bottom","Other"]}), dict(skippedDirectoryCount=1),
                                dict(presetsByCategory={"Bass": ["Other", "Fake"]})):
                     reply = dict(source="disk", root={**root, **change})
@@ -1382,6 +1541,27 @@ class ReviewTests(unittest.TestCase):
         g.close_pinned(it, Path("/a.logicx"))
         self.assertIn('whose path is "/a.logicx"', str(it.osa.call_args_list[-2]))
 
+    def test_menu_reads_group_members_and_checks_confirmed_bass(self):
+        import probe_menu_interruptions as menu
+        it = menu.LiveMenu.__new__(menu.LiveMenu)
+        it.ax, it.chord_lane, it.note = Mock(), Mock(return_value="lane"), Mock()
+        it.labels = menu.LABELS
+        it.ax.f = {"AXUIElementCopyAttributeValue": lambda *_: (0, ["group"])}
+        attrs = dict(AXRole="AXGroup", AXDescription="chord group c major, d major/f sharp",
+                     AXHelp="c major 3 bars, d major/f sharp 3 bars 3 beats")
+        it.get = lambda e,k: attrs[k]
+        rows = it.read_chords()
+        self.assertEqual(rows, [[3, 1, "c major"], [3, 3, "d major/f sharp"]])
+        reply = dict(cancel_received="after_change", created_at_bar=3, created_at_beat=3,
+                     steps_confirmed=["root", "quality", "bass"], observed_at_bar=["d major/f sharp"])
+        for name in ("d major", "d major/f", "d minor/f sharp", "c major/f sharp"):
+            self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows[:1]+[[3,3,name]],
+                                         dict(reply, observed_at_bar=[name])))
+        self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows[1:], reply))
+        self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows+rows[1:], reply))
+        partial = dict(reply, steps_confirmed=["root"], observed_at_bar=["d major"])
+        self.assertTrue(menu.agrees("edit.write_chord", rows[:1], rows[:1]+[[3,3,"d major"]], partial))
+
     def test_chord_members_and_menu(self):
         import probe_menu_interruptions as menu
         rows = [[3, 1, "c major"], [3, 3, "d major/f sharp"]]
@@ -1436,6 +1616,43 @@ class ReviewTests(unittest.TestCase):
             self.assertFalse(safe_samples([clear, bad, clear]))
         self.assertFalse(safe_samples([]))
 
+    def test_fade_reference_appends_oscillator_after_preset_effects(self):
+        import probe_884 as p
+        with tempfile.TemporaryDirectory() as folder:
+            it = Mock(copy=Path(folder) / "Source.logicx")
+            it.read_logic_version.return_value = "13.0"
+            with patch.object(p, "saved", return_value={p.TRACK: {}}), \
+                    patch.object(p, "monitored_edit", side_effect=RuntimeError("captured setup")) as edit:
+                with self.assertRaisesRegex(RuntimeError, "captured setup"):
+                    p.measure(it, [])
+                tone, first, rest = edit.call_args.args[3]
+                self.assertEqual(tone, dict(field="plugin_insert", channel="Inst 2", value="Test Oscillator"))
+                self.assertEqual([first["field"], rest["field"]], ["import_midi", "import_midi"])
+
+    def test_fade_diagnostic_seeks_with_transport_stopped(self):
+        import probe_884 as p
+        it, stopped, faders = Mock(), Mock(), Mock()
+        with patch.object(p, "seek") as seek:
+            p.trace_faders(it, stopped, faders)
+            self.assertEqual([c.args[1:] for c in seek.call_args_list],
+                             [(1, 1), (8, 3), (9, 4), (10, 4), (1, 1)])
+            self.assertEqual(faders.call_count, 5)
+            stopped.side_effect = RuntimeError("playing")
+            with self.assertRaisesRegex(RuntimeError, "playing"):
+                p.trace_faders(it, stopped, faders)
+            self.assertEqual(seek.call_count, 5)
+
+    def test_two_point_cycle_reports_silent_lead_and_held_tail(self):
+        from probe_884 import fade_reading
+        reference = [7000] * 800
+        faded = [0] * 600 + reference[600:]
+        result = fade_reading(reference, faded)
+        self.assertEqual(result["early_ratio"], [0, 0])
+        self.assertEqual(result["tail_ratio"], [1, 1])
+        self.assertEqual(result["first_audible_seconds"], 15)
+        self.assertEqual(result["flat_tail_pairs"], 199)
+        self.assertIsNone(fade_reading([0] * 800, faded)["early_ratio"])
+
     def test_quarter_second_plateaus(self):
         from probe_884 import envelope
         ref = [1000]*800
@@ -1474,14 +1691,27 @@ class AutomationProbeTests(unittest.TestCase):
         it.labels = json.loads(R.LEDGER.read_text())["labels"]
         it.regions.return_value = ["first", "rest"]
         it.settle.return_value = 2
-        it.ax.children.side_effect = lambda e: {"bar": ["Navigate"], "Navigate": ["menu"],
-                                               "menu": ["Set Locators by Selection and Enable Cycle"]}[e]
+        it.window.return_value = "window"
+        children = {"bar": ["Navigate"], "Navigate": ["menu"],
+                    "menu": ["Set Locators by Selection and Enable Cycle"],
+                    "window": ["toolbar"], "toolbar": ["views", "transport", "customize"],
+                    "views": ["Mixer"], "transport": ["Cycle"], "customize": ["Cycle"]}
+        roles = {"toolbar": "AXToolbar", "views": "AXGroup", "transport": "AXGroup", "customize": "AXPopover"}
+        it.ax.children.side_effect = lambda e: children.get(e, [])
         it.get.side_effect = lambda e,k: {"AXTitle": e, "AXMenuBar": "bar", "AXSelected": True,
-                                         "AXEnabled": True}.get(k)
+                                         "AXEnabled": True, "AXRole": roles.get(e, "AXCheckBox"),
+                                         "AXIdentifier": "controlBar/" + str(e).lower() + "Button",
+                                         "AXDescription": e, "AXValue": 1}.get(k)
         it.ax.perform.return_value = 0
-        it.L.control_bar_boxes.return_value = [("Cycle", 1, "button")]
+        it.L.control_bar_boxes.return_value = [("Mixer", 1, "button")]
         p.select_cycle(it)
         it.ax.perform.assert_called_once_with("Set Locators by Selection and Enable Cycle", "AXPress")
+        children["transport"] = []
+        with self.assertRaises(RuntimeError):
+            p.confirm_cycle(it)
+        children["transport"] = ["Cycle", "Cycle"]
+        with self.assertRaises(RuntimeError):
+            p.confirm_cycle(it)
         it.regions.return_value = ["first"]
         with self.assertRaises(RuntimeError):
             p.select_cycle(it)
@@ -1502,14 +1732,34 @@ class AutomationProbeTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             g.select_gain_track(it, 1, "Audio 1")
 
-    def test_disabled_gain_waits_for_a_fresh_enabled_button(self):
+    def test_gain_retries_only_a_swallowed_open(self):
         import probe_1723 as g
-        it = Mock()
-        it.get.side_effect = lambda e, k: (e == "ready") if k == "AXEnabled" else "AXButton"
-        with patch.object(g, "gain_button", side_effect=["disabled", "ready"]), patch.object(g.time, "sleep"):
-            self.assertEqual(g.ready_gain(it, "Audio 1", 0), "ready")
-        with patch.object(g, "gain_button", return_value="disabled"), self.assertRaisesRegex(RuntimeError, "disabled"):
-            g.ready_gain(it, "Audio 1", 0, limit=0)
+        for opens_on in (1, 2, 3):
+            it = Mock(labels=json.loads(R.LEDGER.read_text())["labels"])
+            it.get.side_effect = lambda e,k: {"AXEnabled": False, "AXRole": "AXButton", "AXDescription": "open",
+                                             "AXFrontmost": True, "AXTitle": e}.get(k)
+            it.read_tracks_selected.return_value = [0]
+            it.ax.perform.return_value = 0
+            def current(_):
+                return ["Tracks", "Audio 1"] if it.ax.perform.call_count >= opens_on else ["Tracks"]
+            with patch.object(g, "windows", side_effect=current), patch.object(g, "retry_gain", return_value=True), \
+                    patch.object(g.time, "monotonic", side_effect=range(100)), patch.object(g, "gain_button", return_value="button"):
+                if opens_on == 3:
+                    with self.assertRaisesRegex(RuntimeError, "Gain editor"):
+                        g.press_gain(it, "Audio 1", 0)
+                else:
+                    self.assertEqual(g.press_gain(it, "Audio 1", 0), ("Audio 1", "Audio 1"))
+            self.assertEqual(it.ax.perform.call_count, min(2, opens_on))
+            it.ax.perform.assert_called_with("button", "AXPress")
+
+    def test_gain_will_not_press_a_list_button(self):
+        import probe_1723 as g
+        it = Mock(labels=json.loads(R.LEDGER.read_text())["labels"])
+        it.get.side_effect = lambda e,k: {"AXRole": "AXButton", "AXDescription": "list", "AXEnabled": False}.get(k)
+        it.read_tracks_selected.return_value = [0]
+        with patch.object(g, "windows", return_value=["Tracks"]), patch.object(g, "gain_button", return_value="button"):
+            with self.assertRaisesRegex(RuntimeError, "opener changed"):
+                g.press_gain(it, "Audio 1", 0)
         it.ax.perform.assert_not_called()
 
     def test_gain_retry_requires_unchanged_sole_project_and_no_sheet(self):

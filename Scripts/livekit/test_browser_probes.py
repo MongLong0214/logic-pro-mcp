@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import measure_2000 as measurement
 from recipe_runner import LEDGER
 import probe_1999 as timing
 import probe_2000 as patches
@@ -38,15 +39,17 @@ class BrowserProbes(unittest.TestCase):
                 with patch.object(timing, "skip_tables"), patch.object(timing, "pane"), \
                      patch.object(timing, "browser", return_value=(1, 2, 3)), patch.object(timing, "added_audio", return_value=True), \
                      patch.object(timing.time, "sleep"), patch.object(timing, "uptime_ns", return_value=0), \
-                     patch.object(timing.subprocess, "check_output", return_value="1"):
+                     patch.object(timing.subprocess, "check_output", return_value="1"), patch("builtins.print") as output:
                     with (self.assertRaises(RuntimeError) if suffix else nullcontext()):
                         timing.measure(it, lambda name, ok, detail: results.update({name: ok}))
-                self.assertFalse(results["reporter_environment"])
+                self.assertNotIn("reporter_environment", results)
+                output.assert_any_call("NOTE reporter_environment", "diagnostic only", it.environment, flush=True)
                 self.assertEqual(results["timeout_search_end"], not suffix)
 
     def test_async_poller_roots_are_distinct_from_command_searches(self):
         for symbol in ("15readTrackStates12stoppingWhen", "15readMixerStates12stoppingWhen",
-                       "17defaultGetMarkers7runtime", "24defaultGetTransportState7runtime"):
+                       "17defaultGetMarkers7runtime", "24defaultGetTransportState7runtime",
+                       "21defaultGetProjectInfo7runtime"):
             self.assertTrue(timing.poller_root("_$s11LogicProMCP20AccessibilityChannelC" + symbol))
         for symbol in ("15readTrackStates4from", "17defaultGetRegions7runtime", "trackHeader"):
             self.assertFalse(timing.poller_root("_$s11LogicProMCP20AccessibilityChannelC" + symbol))
@@ -130,8 +133,8 @@ class BrowserProbes(unittest.TestCase):
                 it.ax.perform.assert_not_called()
                 self.assertEqual(names, ["Deluxe Classic", "Studio Grand"])
 
-    def test_browser_proof_does_not_need_a_server_selection_flag(self):
-        for failure in ("smart", "chip", "wrong_strip", "hidden", None):
+    def test_retained_patch_refuses_without_changing_the_fixture(self):
+        for failure in ("smart", "chip", "wrong_strip", "hidden", "unexpected_load", None):
             with self.subTest(failure=failure):
                 it = Mock()
                 names = ["Deluxe Classic", "Studio Grand"]
@@ -172,12 +175,15 @@ class BrowserProbes(unittest.TestCase):
                     elif op == "tracks.select":
                         state.update(selected=[args["index"]], strip=args["index"])
                     elif op == "tracks.set_instrument":
-                        state["settings"][args["index"]] = args["path"].split("/")[-1]
+                        if args["index"] == 0 or failure == "unexpected_load":
+                            state["settings"][args["index"]] = args["path"].split("/")[-1]
                         state["rows"] = [] if failure == "hidden" else ["Vintage Upright"]
                         if args["index"] == 1 and failure == "chip":
                             state["filters"].pop()
                         if args["index"] == 1 and failure == "wrong_strip":
                             state["settings"][0] = "Wrong"
+                        if args["index"] == 1:
+                            return dict(state="C", row_already_selected=True, write_attempted=False, safe_to_retry=False), True
                     return {"state": "A"}, False
 
                 it.call.side_effect = call
@@ -189,13 +195,104 @@ class BrowserProbes(unittest.TestCase):
                          state, settings=state["settings"].copy(), filters=state["filters"].copy())):
                     patches.patches(it, lambda name, ok, detail: results.update({name: ok}))
                 self.assertEqual(results["toggle_library_only"], failure != "smart")
+                if failure != "smart":
+                    self.assertTrue(results["unfiltered_pairs"])
+                    loads = [c.args[1]["path"].split("/")[-1] for c in it.call.call_args_list
+                             if c.args[0] == "tracks.set_instrument"]
+                    self.assertEqual(loads[:6], ["Vintage Upright", "Studio Grand"] * 3)
                 if failure == "hidden":
                     self.assertTrue(results["load_only_A"])
                     self.assertFalse(results["retained_on_B"])
-                    self.assertNotIn("load_only_B", results)
+                    self.assertNotIn("retained_refused_without_load", results)
                 elif failure != "smart":
                     self.assertTrue(results["retained_on_B"])
-                    self.assertEqual(results["load_only_B"], failure is None)
+                    self.assertEqual(results["retained_refused_without_load"], failure is None)
+
+    def test_retained_samples_exclude_transient_loads_on_any_strip(self):
+        before = dict(settings=["A", "Old"])
+        reply = dict(state="C", row_already_selected=True, write_attempted=False, safe_to_retry=False)
+        for sample, ok in ((["A", "Old"], True), (["A", "Other"], False), (["Wrong", "Old"], False)):
+            self.assertEqual(patches.retained_refusal(before, before, [sample], reply), ok)
+
+    def test_load_phases_report_elapsed_seconds_including_transport(self):
+        log = "[ax] patch_browser ms=250 target_verified (src)\nnoise\n[ax] patch_browser ms=875 found index=3 (src)"
+        self.assertEqual(patches.phases(log, 1.125),
+                         [("target_verified", .25), ("found", .625), ("reply", .25)])
+
+    def test_neighbour_trial_stops_on_an_unaccounted_load(self):
+        it = Mock()
+        it.get.return_value = ["row", "other"]
+        start = dict(settings=["one", "two", "Vintage Upright", "Studio Grand"],
+                     names=["one", "two", "Probe A", "Probe B"], selected=[3], strip=3)
+        middle = dict(start, settings=["one", "two", "Wrong", "Neighbour"])
+        with patch.object(measurement, "select", return_value=0) as select, \
+             patch.object(measurement, "row_name", return_value="Neighbour"), \
+             patch.object(measurement, "snapshot", return_value=middle), \
+             patch.object(measurement.time, "sleep"), \
+             patch.object(measurement.time, "monotonic", side_effect=range(20)):
+            measurement.trial(it, start, dict(table="table", row="row"), "c_neighbour")
+            select.assert_called_once_with(it, 1, "Neighbour")
+
+    def test_retained_refusal_requires_no_write_and_no_retry(self):
+        before = dict(settings=["A", "Old"])
+        reply = dict(state="C", row_already_selected=True, write_attempted=False, safe_to_retry=False)
+        for key in reply:
+            partial = reply.copy()
+            del partial[key]
+            self.assertFalse(patches.retained_refusal(before, before, [], partial))
+        self.assertFalse(patches.retained_refusal(before, before, [], dict(reply, write_attempted=True)))
+
+    def test_failed_pair_reads_the_restored_table_independently(self):
+        it = Mock()
+        it.ax.children.side_effect = lambda row: [row]
+        def read(row, key):
+            if key == "AXRows":
+                return list(range(5833))
+            if key == "AXRole":
+                return "AXStaticText"
+            return "Studio Grand" if row == 9 else None if row == 17 else "Other"
+        it.get.side_effect = read
+        with patch.object(patches, "browser", return_value=("panel", "field", "table")):
+            evidence = patches.restored_rows(it, "Studio Grand")
+        self.assertEqual(evidence, dict(total=5833, checked=100, matches=[9], unreadable=[17]))
+
+    def test_cancel_waits_for_panel_to_leave_the_window_list(self):
+        with patch.object(bounce.time, "sleep"):
+            self.assertTrue(bounce.panel_gone(Mock(side_effect=[["panel"], ["panel"], []])))
+            self.assertFalse(bounce.panel_gone(Mock(return_value=["panel"])))
+
+    def test_sheet_close_can_clear_the_probe_edit_before_dismissing(self):
+        for case in ("clear", "edit", "adjacent", "stuck"):
+            with self.subTest(case=case):
+                it = Mock()
+                attrs = {"app": {"AXWindows": ["panel"]},
+                         "panel": {"AXRole": "AXWindow", "AXIdentifier": "save-panel",
+                                   "AXCancelButton": "cancel", "AXChildren": ["sheet"]},
+                         "sheet": {"AXRole": "AXSheet", "AXIdentifier": "GoToWindow", "AXCancelButton": "close"},
+                         "field": {"AXValue": "/probe/", "AXIdentifier": "PathTextField"},
+                         "other": {"AXRole": "AXWindow", "AXModal": True, "AXChildren": []}}
+                it.get.side_effect = lambda e, key: attrs[e].get(key)
+                it.ax.walk.return_value = [("field", 1)]
+                it.ax.f = {"AXUIElementCopyAttributeValue": lambda *a: (-25205, None)}
+                pressed = []
+
+                def press(button, action):
+                    self.assertEqual(action, "AXPress")
+                    pressed.append(button)
+                    if len(pressed) == 1:
+                        attrs["field"]["AXValue"] = "/foreign/" if case == "edit" else ""
+                        if case == "adjacent":
+                            attrs["app"]["AXWindows"].append("other")
+                    elif case == "clear":
+                        attrs["panel"]["AXChildren"] = []
+                    return 0
+
+                it.ax.perform.side_effect = press
+                with patch.object(bounce.time, "sleep"):
+                    ok = bounce.safe_cancel(it, "app", [], "panel", "sheet", "field", ["/probe/"])
+                self.assertEqual(ok, case == "clear")
+                self.assertEqual(pressed, {"clear": ["close", "close", "cancel"],
+                                           "stuck": ["close", "close"]}.get(case, ["close"]))
 
     def test_adjacent_dialog_or_missing_role_forbids_panel_cancel(self):
         for extra in ("bounce", "unknown", "split", "delayed", None):

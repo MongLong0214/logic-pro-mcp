@@ -969,7 +969,7 @@ extension Issue965HeldSelectionAssociationTests {
     }
 
     @Test("All view probes only unique candidates and fences physical references across both reads",
-          arguments: ["restored", "duplicate", "wrong_header", "scroll_refused", "moved", "no_hint", "one_hint"])
+          arguments: ["restored", "duplicate", "duplicate_return", "wrong_header", "scroll_refused", "moved", "no_hint", "one_hint"])
     func allViewThirtyStrips(profile: String) async throws {
         let f = try Fixture(withViewport: true, fourTracks: true, extraMixerStrips: 26)
         defer { f.removeBundle() }
@@ -1003,6 +1003,13 @@ extension Issue965HeldSelectionAssociationTests {
                 var row = ChannelStripState(trackIndex: i)
                 row.name = order.firstIndex(of: i).map { tracks[$0].name } ?? "Bus \(i)"
                 if profile == "duplicate" && i == 2 { row.name = tracks[2].name }
+                if profile == "duplicate_return" {
+                    if i == 2 {
+                        row.name = tracks[2].name
+                        row.inputObservation = .init(state: .observedSource, source: "Bus 3")
+                    }
+                    if i == 13 { row.inputObservation = .init(state: .noSlot, source: nil) }
+                }
                 if profile == "no_hint" || (profile == "one_hint" && i != 1) { row.name = "Duplicate" }
                 row.physicalBinding = .init(window: f.window, mixer: f.mixer, strip: f.strips[i], document: held.document)
                 return row
@@ -1693,6 +1700,30 @@ extension Issue965HeldSelectionAssociationTests {
                 let hint = try #require(body["hint"] as? String)
                 #expect(hint.hasPrefix("Fresh occupied control"))
             }
+        }
+    }
+
+    @Test
+    func inputWriterRenewsUnselectedSourceWithoutWalkingUnrelatedPeers() async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { gate.stillOwns(claim) })
+        try await OperationTraceContext.$current.withValue(context) {
+            let initial = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            let pairs = await initial.observe(referenceIsCurrent: { true }, stoppingWhen: { false }, allHeldHeaders: true)
+            let source = try #require(pairs.first { CFEqual($0.track.header, f.headers[3]) })
+            let selectionCount = f.selections.count
+            let renewal = await AccessibilityChannel.renewInputWriterSource(source, original: source.strip,
+                runtime: f.logic(), sourceDisposition: .readObservation)
+            let actual = try #require(renewal.source)
+            #expect(actual.originalTrack.matches(source.track) && actual.pair.track.matches(source.track))
+            #expect(Array(f.selections.dropFirst(selectionCount)).first == 3,
+                "The input consumer must request the exact retained header priority, not merely expose an unused helper")
+            #expect(!f.selections.dropFirst(selectionCount).contains(2))
+            #expect(renewal.effects.restoration == "restored")
         }
     }
 

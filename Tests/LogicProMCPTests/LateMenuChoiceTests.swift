@@ -84,14 +84,15 @@ final class LateMenuClock: @unchecked Sendable {
         let reply = await caller.value
         let body = try #require(sharedJSONObject(sharedToolText(reply)))
         #expect(body["open_menus"] as? [String] == ["borrowed"])
-        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
-        #expect(after ? bodyWriteAttempted : !bodyWriteAttempted)
+        let writeAttempted = try #require(body["write_attempted"] as? Bool)
         #expect(body["observed"] as? String == (after ? "picked" : "original"))
         if after {
+            #expect(writeAttempted)
             #expect(body["state"] as? String == "A")
             #expect(body["steps_confirmed"] as? [String] == ["picked"])
             #expect(body["cancel_received"] as? String == "after_change")
         } else {
+            #expect(!writeAttempted)
             #expect(body["state"] as? String == "C")
             #expect(body["error"] as? String == "cancelled")
         }
@@ -120,12 +121,13 @@ final class LateMenuClock: @unchecked Sendable {
         #expect(fixture.cleanups == 1)
         #expect(fixture.leafPresses == (after ? 1 : 0))
         #expect(fixture.currentValue == (after ? "1/16 Note" : "Off"))
-        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
-        #expect(after ? bodyWriteAttempted : !bodyWriteAttempted)
+        let writeAttempted = try #require(body["write_attempted"] as? Bool)
         if after {
+            #expect(writeAttempted)
             #expect(body["state"] as? String == "A")
             #expect(body["after"] as? String == fixture.currentValue)
         } else {
+            #expect(!writeAttempted)
             #expect(body["state"] as? String == "C")
             #expect(body["error"] as? String == "cancelled")
         }
@@ -180,11 +182,11 @@ final class LateMenuClock: @unchecked Sendable {
         let body = try #require(sharedJSONObject(sharedToolText(reply)))
         #expect(body["state"] as? String == "B")
         #expect(body["error"] as? String == "operation_timeout")
-        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
-        #expect(bodyWriteAttempted)
+        let writeAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect(writeAttempted)
         #expect(body["last_write_boundary"] as? String == "menu_choice")
-        let bodySafeToRetry = try #require(body["safe_to_retry"] as? Bool)
-        #expect(!bodySafeToRetry)
+        let safeToRetry = try #require(body["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
         #expect(body["gate_reclaim_after_sec"] == nil)
         let recovery = try #require(body["recovery_hint"] as? String)
         #expect(recovery.contains("Read back before retrying"))
@@ -193,6 +195,78 @@ final class LateMenuClock: @unchecked Sendable {
             #expect(body["mutation_gate"] as? String == "held_until_worker_finishes")
             #expect(gate.isHeldByEntitledHolder(now: Date().addingTimeInterval(3600)))
         }
+    }
+
+    @Test(arguments: [false, true])
+    func regionDeadlineWaitsForOwnedRestoration(chosen: Bool) async throws {
+        let (timer, scheduled) = AsyncStream<MutableBox<DispatchWorkItem>>.makeStream()
+        let clock = LateMenuClock()
+        let deadline = LogicProServer.DeadlineClock(now: clock.clock.now, schedule: { _, item in
+            scheduled.yield(MutableBox(item))
+        })
+        let admission = clock.clock.now() + .seconds(10)
+        let reply = await LogicProServer.runWithDeadline(tool: "logic_edit", command: "create_region",
+            deadlineOverride: 10, mutationGate: LogicMutationGate(), deadlineClock: deadline) {
+            OperationTraceContext.current?.reserveMenuCleanup?()
+            if chosen { #expect(OperationTraceContext.admitMenuChoice()) }
+            clock.advance(to: admission + .seconds(3))
+            for await item in timer { item.value.perform(); break }
+            #expect(!OperationTraceContext.admitMenuChoice())
+            if chosen {
+                return toolTextResult(HonestContract.encodeStateB(reason: .readbackMismatch,
+                    extras: ["name": "Deluxe Classic", "name_applied": false, "playhead_restored": true]))
+            }
+            return toolStateCResult(.operationTimeout, extras: ["playhead_restored": true])
+        }
+        let body = try #require(sharedJSONObject(sharedToolText(reply)))
+        let playheadRestored = try #require(body["playhead_restored"] as? Bool)
+        #expect(playheadRestored)
+        #expect(body["state"] as? String == (chosen ? "B" : "C"))
+        if chosen { #expect(body["name"] as? String == "Deluxe Classic") }
+    }
+
+    @Test func checkedInputKeepsItsReadbackPastEightSeconds() async throws {
+        let (timer, scheduled) = AsyncStream<MutableBox<DispatchWorkItem>>.makeStream()
+        let clock = LateMenuClock()
+        let deadline = LogicProServer.DeadlineClock(now: clock.clock.now, schedule: { _, item in
+            scheduled.yield(MutableBox(item))
+        })
+        let admission = clock.clock.now() + .seconds(10)
+        let reply = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_input_bus_verified",
+            deadlineOverride: 10, mutationGate: LogicMutationGate(), deadlineClock: deadline) {
+            OperationTraceContext.current?.reserveMenuCleanup?()
+            #expect(OperationTraceContext.admitMenuChoice())
+            clock.advance(to: admission + .seconds(12))
+            for await item in timer { item.value.perform(); break }
+            let nested = OperationTraceContext(deadline: OperationTraceContext.current?.deadline)
+            OperationTraceContext.$current.withValue(nested) {
+                #expect(!OperationTraceContext.admitMenuChoice())
+            }
+            return toolTextResult(HonestContract.encodeStateA(extras: ["after": 6]))
+        }
+        let body = try #require(sharedJSONObject(sharedToolText(reply)))
+        #expect(body["after"] as? Int == 6)
+    }
+
+    @Test func pluginInsertKeepsChainReadbackAfterDeadline() async throws {
+        let (timer, scheduled) = AsyncStream<MutableBox<DispatchWorkItem>>.makeStream()
+        let clock = LateMenuClock()
+        let deadline = LogicProServer.DeadlineClock(now: clock.clock.now, schedule: { _, item in
+            scheduled.yield(MutableBox(item))
+        })
+        let admission = clock.clock.now() + .seconds(10)
+        let reply = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "insert_plugin",
+            deadlineOverride: 10, mutationGate: LogicMutationGate(), deadlineClock: deadline) {
+            #expect(AccessibilityChannel.admitPluginInsertChoice())
+            clock.advance(to: admission + .seconds(3))
+            for await item in timer { item.value.perform(); break }
+            #expect(!AccessibilityChannel.admitPluginInsertChoice())
+            return toolTextResult(HonestContract.encodeStateB(reason: .readbackMismatch,
+                extras: ["slots_before": ["Channel EQ"], "slots_after": ["Compressor", "Channel EQ"]]))
+        }
+        let body = try #require(sharedJSONObject(sharedToolText(reply)))
+        #expect(body["slots_before"] as? [String] == ["Channel EQ"])
+        #expect(body["slots_after"] as? [String] == ["Compressor", "Channel EQ"])
     }
 
     @Test func deadlineAfterChoiceLeavesReadbackToWorker() async throws {
@@ -216,10 +290,10 @@ final class LateMenuClock: @unchecked Sendable {
         }
         let body = try #require(sharedJSONObject(sharedToolText(reply)))
         #expect(body["state"] as? String == "B")
-        let bodyRegionMayExist = try #require(body["region_may_exist"] as? Bool)
-        #expect(bodyRegionMayExist)
-        let bodyNameApplied = try #require(body["name_applied"] as? Bool)
-        #expect(!bodyNameApplied)
+        let regionMayExist = try #require(body["region_may_exist"] as? Bool)
+        #expect(regionMayExist)
+        let nameApplied = try #require(body["name_applied"] as? Bool)
+        #expect(!nameApplied)
     }
 
     // Same operation, same channel ID. Only the concrete AX implementation
@@ -263,19 +337,21 @@ final class LateMenuClock: @unchecked Sendable {
         let reply = await response.value
         release.finish()
         var choices = done.makeAsyncIterator()
-        let allowed = await choices.next()
-        let choiceAllowed = try #require(allowed)
-        #expect(!choiceAllowed)
+        let choice = await choices.next()
+        let allowed = try #require(choice)
+        #expect(!allowed)
         let body = try #require(sharedJSONObject(sharedToolText(reply)))
         #expect(body["error"] as? String == "operation_timeout")
         #expect(body["state"] as? String == (guarded ? "C" : "B"))
-        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
-        #expect(guarded ? !bodyWriteAttempted : bodyWriteAttempted)
-        let bodyEffectUnknown = try #require(body["effect_unknown"] as? Bool)
-        #expect(guarded ? !bodyEffectUnknown : bodyEffectUnknown)
+        let writeAttempted = try #require(body["write_attempted"] as? Bool)
+        let effectUnknown = try #require(body["effect_unknown"] as? Bool)
         if guarded {
+            #expect(!writeAttempted)
+            #expect(!effectUnknown)
             #expect(body["last_write_boundary"] == nil)
         } else {
+            #expect(writeAttempted)
+            #expect(effectUnknown)
             #expect(body["last_write_boundary"] as? String == "routed_write")
         }
     }
@@ -293,12 +369,12 @@ final class LateMenuClock: @unchecked Sendable {
         }
         let body = try #require(sharedJSONObject(sharedToolText(reply)))
         #expect(body["state"] as? String == "B")
-        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
-        #expect(bodyWriteAttempted)
-        let bodyEffectUnknown = try #require(body["effect_unknown"] as? Bool)
-        #expect(bodyEffectUnknown)
-        let bodySafeToRetry = try #require(body["safe_to_retry"] as? Bool)
-        #expect(!bodySafeToRetry)
+        let writeAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect(writeAttempted)
+        let effectUnknown = try #require(body["effect_unknown"] as? Bool)
+        #expect(effectUnknown)
+        let safeToRetry = try #require(body["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
         #expect(body["last_write_boundary"] as? String == "routed_write")
     }
 
@@ -352,8 +428,8 @@ final class LateMenuClock: @unchecked Sendable {
         release.finish()
         let result = await task.value
         let body = sharedJSONObject(sharedToolText(result))
-        let bodyWriteAttempted = try #require(body?["write_attempted"] as? Bool)
-        #expect(!bodyWriteAttempted)
+        let writeAttempted = try #require(body?["write_attempted"] as? Bool)
+        #expect(!writeAttempted)
         #expect(body?["error"] as? String == (cancel ? "cancelled" : "operation_timeout"))
     }
 
@@ -397,5 +473,25 @@ final class LateMenuClock: @unchecked Sendable {
         }
         #expect(ax.children(app).isEmpty)
         #expect(b.allActionCalls.map { $0.elementID } == [b.elementID(expired ? menu : entries[0])])
+    }
+
+    @Test(arguments: [false, true])
+    func sendGateReclaimAndChoiceCannotBothWin(choiceFirst: Bool) async {
+        let gate = LogicMutationGate(staleHolderTTL: 1)
+        _ = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_send_output_verified",
+                                                 mutationGate: gate) {
+            #expect(OperationTraceContext.canPrepareMenu)
+            if choiceFirst { #expect(OperationTraceContext.admitMenuChoice()) }
+            let successor = gate.tryAcquire(operation: "successor", now: Date().addingTimeInterval(60))
+            if choiceFirst {
+                #expect(successor == nil)
+            } else {
+                #expect(successor != nil)
+                #expect(!OperationTraceContext.admitMenuChoice())
+                #expect(OperationTraceContext.menuChoiceError == .staleSnapshot)
+            }
+            return toolTextResult("done")
+        }
+        #expect(gate.currentOperation() == (choiceFirst ? nil : "successor"))
     }
 }

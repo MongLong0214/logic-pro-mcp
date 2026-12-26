@@ -473,9 +473,9 @@ extension OfflinePlugins {
         }
         return triples.compactMap { t in
             let q = recs[t.start].payload
-            guard q.count >= qesmNameAt else { return nil }
-            let n = u16(q, qesmNameAt - 2), at = qesmNameAt + n + (n & 1) + LogicProjectData.AutomationFormat.objectAfterName
-            guard at + 4 <= q.count, !named(q, rootName) else { return nil }
+            guard q.count >= qesmNameAt, !named(q, rootName),
+                  let at = LogicProjectData.sequenceObjectOffset(size: q.count, nameLength: u16(q, qesmNameAt - 2),
+                                                                indexEntry: false) else { return nil }
             let folder = folders.contains(t.slot) || named(q, folderName)
             guard folder || !referenced.contains(t.slot) else { return nil }
             return (t.end, u32(q, at), folder)
