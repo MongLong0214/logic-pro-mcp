@@ -32,7 +32,9 @@ import Testing
         var complete = true
         var failMixerOnce = false
         var onRoutes: ((FakeLogic) -> Void)?
-        func completePopulation(_ rows: [TrackStackRow]) -> Bool { complete }
+        func populationFailure(_ rows: [TrackStackRow]) -> TrackStackEngine.Failure? {
+            complete ? nil : .hiddenTracksUnreadable
+        }
         var selected: Set<ObjectIdentifier> = []
         var sheet: TrackStackKind?? = nil   // .some(nil) open, nothing chosen
         var stackCounter = 0
@@ -244,8 +246,8 @@ import Testing
         let removal = TrackStackEngine.flatten(logic, index: 0)
         for result in [creation, removal] {
             let body = Self.json(result)
-            let bodyPreservationVerified = try #require(body["preservation_verified"] as? Bool)
-            #expect(!bodyPreservationVerified)
+            let preserved = try #require(body["preservation_verified"] as? Bool)
+            #expect(!preserved)
             #expect(body["unverified_relationships"] as? [String] == ["sidechains", "automation"])
         }
     }
@@ -269,6 +271,70 @@ import Testing
         let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]))
         #expect(body["reason"] as? String == "selection_not_exact")
         #expect(logic.selected == original && logic.log.isEmpty)
+    }
+
+    // The 13.0 rail snapshots redact the names. The adjacent legend's
+    // controls are from the en-US/ko-KR navigation-free censuses (2026-09-05).
+    @Test(arguments: ["en", "ko"], ["absent", "shown", "hidden", "unknown", "failed", "missingGlobal"])
+    func stackLegend(locale: String, state: String) throws {
+        let url = Issue290SnapshotRedactionTests.fixtureURL("logic-13.0-desktop-\(locale)-track-headers.json")
+        let capture = try JSONDecoder().decode(AXSnapshot.Document.self, from: Data(contentsOf: url))
+        let names = capture.root.children.indices.map { "Track \($0)" }
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 0, withMixer: false)
+        let b = f.b
+        let ko = locale == "ko"
+        b.setRole(f.rail, capture.root.role)
+        b.setAttribute(f.rail, kAXDescriptionAttribute, ko ? "트랙 헤더" : "Track Headers")
+        for (header, node) in zip(f.rows, capture.root.children) { b.setRole(header, node.role) }
+        func element(_ id: Int, _ role: String, _ description: String = "") -> AXUIElement {
+            let e = b.element(id)
+            b.setRole(e, role)
+            b.setAttribute(e, kAXDescriptionAttribute, description)
+            b.setAttribute(e, kAXWindowAttribute, f.window)
+            return e
+        }
+        let split = element(701, "AXSplitGroup"), headerSplit = element(702, "AXSplitGroup")
+        let scroll = element(703, "AXScrollArea"), legendSplit = element(704, "AXSplitGroup")
+        let group = element(705, "AXGroup", ko ? "트랙 범례" : "Tracks legend")
+        b.setChildren(f.window, [split])
+        b.setChildren(split, [legendSplit, headerSplit])
+        b.setChildren(headerSplit, [scroll])
+        b.setChildren(scroll, [f.rail])
+        b.setChildren(legendSplit, [group])
+        var controls = [element(706, "AXButton", ko ? "트랙 추가   ⌥⌘N" : "Add Tracks   ⌥⌘N"),
+                        element(707, "AXButton", ko ? "설정을 복제한 새로운 트랙   ⌘D" : "New Track with Duplicate Settings   ⌘D")]
+        if state != "missingGlobal" {
+            controls.append(element(708, "AXCheckBox", ko ? "글로벌 트랙 보기/가리기   G" : "Show/Hide Global Tracks   G"))
+        }
+        if state == "unknown" { controls.append(element(709, "AXCheckBox", "Other   H")) }
+        if state == "shown" || state == "hidden" {
+            let hide = element(710, "AXCheckBox", ko ? "가려진 트랙 보기/가리기   H" : "Show/Hide Hidden Tracks   H")
+            b.setAttribute(hide, kAXValueAttribute, state == "shown" ? 1 : 0)
+            controls.append(hide)
+        }
+        b.setChildren(group, controls)
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueResultHandler: { item, attribute in
+            if state == "failed", attribute == kAXDescriptionAttribute as String,
+               CFEqual(item, b.element(708)) { return .failure(.malformedAttribute) }
+            return nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let surface = AXTrackStackSurface(runtime: runtime)
+        let rows = try #require(surface.rows())
+        #expect(rows.count == 4)
+        if state == "shown" || state == "absent" {
+            #expect(surface.completePopulation(rows))
+        } else {
+            #expect(!surface.completePopulation(rows))
+            let body = Self.json(TrackStackEngine.create(surface, kind: .folder, indices: [2, 3]))
+            #expect(body["reason"] as? String == (state == "hidden" ? "hidden_tracks_out_of_sight" : "hidden_tracks_unreadable"))
+        }
+        let legacy = AXLogicProElements.hiddenTrackViewRead(headers: f.rows, in: f.window, runtime: runtime)
+        if state == "hidden" || state == "shown" {
+            let view = try #require(legacy)
+            if state == "shown" { #expect(view.shown) } else { #expect(!view.shown) }
+        } else {
+            #expect(legacy == nil)
+        }
     }
 
     @Test func refuseIncompleteRail() {
@@ -308,7 +374,7 @@ import Testing
         let id = try #require(UUID(uuidString: result["folder_receipt"] as? String ?? ""))
         #expect(!TrackStackEngine.flatten(logic, index: 0, compensating: UUID()).isSuccess)
         let restored = TrackStackEngine.flatten(logic, index: 0, compensating: id)
-        #expect(contiguous ? restored.isSuccess : !restored.isSuccess)
+        if contiguous { #expect(restored.isSuccess) } else { #expect(!restored.isSuccess) }
         if contiguous { #expect(logic.visible.map(\.name) == ["A", "B", "C"]) }
     }
 
@@ -319,7 +385,7 @@ import Testing
         _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
         if unreadable { logic.unreadMute = "B" }
         let result = TrackStackEngine.flatten(logic, index: 0)
-        #expect(result.isSuccess == !unreadable)
+        if unreadable { #expect(!result.isSuccess) } else { #expect(result.isSuccess) }
         if unreadable { #expect(!logic.log.contains("flattened Sub 2")) }
     }
 
@@ -409,8 +475,8 @@ import Testing
         let original = logic.visible
         for order in [[0, 2, 1, 3], [0, 1, 2, 3]] {
             let create = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 2]))
-            let createRereadRequired = try #require(create["reread_required"] as? Bool)
-            #expect(createRereadRequired)
+            let reread = try #require(create["reread_required"] as? Bool)
+            #expect(reread)
             let flatten = Self.json(TrackStackEngine.flatten(logic, index: 0))
             #expect(flatten["state"] as? String == "A")
             #expect(flatten["before"] != nil && flatten["after"] != nil)
