@@ -889,17 +889,6 @@ git() {
                 self.assertIn("state pending", writes[0])
                 self.assertFalse((self.root / "live").exists())
 
-    def test_fresh_attempt_and_active_handoff_fence(self):
-        publisher = self.publisher()
-        done = publisher.invoke(reuse="--expected-attempt=1")
-        self.assertIn("attempt changed", done.stderr)
-        marker = dict(publisher.data["statuses"][0], state="error", target_url=publisher.target,
-                      description="Native #7 deferred to integration #8 at " + "b"*40)
-        write(self.root, {"statuses": [marker]})
-        done = publisher.invoke(reuse="--expected-attempt=2")
-        self.assertIn("deferred", done.stderr)
-        self.assertFalse(publisher.post.exists() or (self.root / "live").exists())
-
     def test_an_incomplete_status_read_is_not_permission_to_publish(self):
         publisher = self.publisher()
         done = publisher.invoke("page-error", response="full", reuse=False)

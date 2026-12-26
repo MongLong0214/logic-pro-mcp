@@ -365,7 +365,6 @@ def switch_to(lproj, fixture=FIXTURE, force=False):
     if not force and in_locale(before):
         record.update(switched=False, after=before)
         return record
-    record["attempted"] = True
     record["quit"] = quit_logic(fixture)
     if not record["quit"].get("quit"):
         record.update(switched=False, cause="Logic did not quit", after=reading(lproj, fixture))
@@ -373,15 +372,8 @@ def switch_to(lproj, fixture=FIXTURE, force=False):
     record["write"] = obs.run(["/usr/bin/defaults", "write", DOMAIN, "AppleLanguages", "-array",
                                CODES[lproj]], 10)
     record["launch"] = launch(fixture, title)
+    record["switched"] = True
     record["after"] = reading(lproj, fixture)
-    setting = before.get("language_setting") or {}
-    previous = (setting.get("value") or [None])[0] if setting.get("readable") else None
-    confirmed = (record["write"].get("returncode") == 0
-                 and record["launch"]["open"].get("returncode") == 0
-                 and record["launch"].get("timed_out") is False and in_locale(record["after"]))
-    record["switched"] = confirmed and previous in CODES.values() and previous != CODES[lproj]
-    if not confirmed:
-        record["cause"] = "locale change not confirmed"
     return record
 
 

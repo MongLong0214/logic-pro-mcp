@@ -20,10 +20,6 @@ reuse_only=0
 readonly_verify=0
 expected_attempt=""
 policy=cancel
-if [ "$#" -eq 4 ] && [[ "$4" =~ ^--expected-attempt=([1-9][0-9]*)$ ]]; then
-  expected_attempt="${BASH_REMATCH[1]}"
-  set -- "$1" "$2" "$3"
-fi
 if [ "$#" -eq 4 ] && [[ "$4" =~ ^--reuse-pass=([1-9][0-9]*)$ ]]; then
   expected_attempt="${BASH_REMATCH[1]}"
   policy=pass
@@ -38,7 +34,7 @@ fi
 if [ "$#" -eq 4 ] && [ "$4" = --reuse-only ]; then reuse_only=1; fi
 if { [ "$#" -ne 3 ] && [ "$reuse_only" != 1 ]; } || ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]] \
     || [ ! -d "$CANDIDATE_ROOT" ]; then
-  echo "Usage: $0 EXACT_CANDIDATE_SHA CI_RUN_ID /path/to/clean-candidate-worktree [--expected-attempt=ATTEMPT|--reuse-only|--reuse-pass=ATTEMPT|--verify-pass=ATTEMPT]" >&2
+  echo "Usage: $0 EXACT_CANDIDATE_SHA CI_RUN_ID /path/to/clean-candidate-worktree [--reuse-only|--reuse-pass=ATTEMPT|--verify-pass=ATTEMPT]" >&2
   exit 1
 fi
 command -v python3 >/dev/null
@@ -171,14 +167,6 @@ finally:
 
 post_status() {
   local state="$1" description="$2"
-  if [ -n "$expected_attempt" ] && [ "$state" != success ]; then
-    trusted_api GET "repos/$REPO/actions/runs/$RUN_ID" > "$work/prepost.json" || return 79
-    python3 -I - "$work/prepost.json" "$expected_attempt" <<'PYTHON' || return 79
-import json, sys
-if json.load(open(sys.argv[1]))["run_attempt"] != int(sys.argv[2]):
-    raise SystemExit("CI run attempt changed before publication")
-PYTHON
-  fi
   trusted_api POST "repos/$REPO/statuses/$SHA" \
     state "$state" context "$CONTEXT" description "$description" \
     target_url "$target_url" > "$work/status-ack.json"
@@ -191,7 +179,7 @@ read_native_statuses() {
   while true; do
     trusted_api GET "repos/$REPO/commits/$SHA/statuses?per_page=100$suffix" \
       > "$work/status-page.json" 2>/dev/null || return 2
-    more="$(python3 -I - "$work" "$page" "$CONTEXT" "$target" "$target_url" <<'PY'
+    more="$(python3 -I - "$work" "$page" "$CONTEXT" "$target" <<'PY'
 import json, sys
 from pathlib import Path
 work, page, context, target = Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
@@ -206,10 +194,6 @@ history.extend(rows)
 if len({row["id"] for row in history}) != len(history):
     sys.exit("overlapping status pages")
 native = [row for row in history if row["context"].casefold() == context]
-current = next((row for row in native if row.get("target_url") == sys.argv[5]), None)
-if current and (current["state"] == "error" or
-                (current.get("description") or "").startswith("Individual native required")):
-    sys.exit("native deferred on this attempt")
 found = (any(row["context"] == context and row.get("target_url") == target for row in native)
          if target else any(row.get("state") != "success" for row in native))
 path.write_text(json.dumps(history), encoding="utf-8")

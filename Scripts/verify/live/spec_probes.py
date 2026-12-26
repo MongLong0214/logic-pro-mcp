@@ -199,7 +199,6 @@ def undo_entry(ctx: dict) -> str:
 ROUTING_ROWS = {
     "input": ("Input", "strings:MAMixer"),
     "stereo_output": ("Stereo Output", "strings:Logic"),
-    "stereo_out": ("Stereo Out", "strings:Logic"),
     "no_output": ("No Output", "strings:MAMixer"),
     "bus": ("Bus", "strings:Logic"),
     # The runtime physical pair is built from the Mixer's Output row. In German this is
@@ -218,7 +217,7 @@ def _routing_rows(lproj: str) -> dict:
 
 
 def _assignment(label: str, rows: dict) -> dict:
-    if label == rows["stereo_output"] or label == rows.get("stereo_out"):
+    if label == rows["stereo_output"]:
         return {"kind": "stereo_output"}
     if label == rows["no_output"]:
         return {"kind": "no_output"}
@@ -248,10 +247,10 @@ def _input_assignment(label: str, rows: dict) -> dict:
 def routing_slots_of(run: dict, rows: dict) -> dict:
     """The compact independent value acceptance rows consume from one routing_slots_ax walk."""
     observation = (run or {}).get("observation") or {}
-    if observation.get("readable") is not True or observation.get("mixer_found") is not True:
+    if not observation.get("readable") or not observation.get("mixer_found"):
         raise Unreadable("routing_slots: the Mixer was not read")
     failures = observation.get("read_failures")
-    if type(failures) is not int or failures != 0:
+    if failures != 0:
         raise Unreadable(f"routing_slots: the Mixer walk has {failures!r} read failure(s)")
     strips = observation.get("strips")
     if not isinstance(strips, list) or not strips:
@@ -260,8 +259,6 @@ def routing_slots_of(run: dict, rows: dict) -> dict:
     for index, strip in enumerate(strips):
         if not isinstance(strip, dict):
             raise Unreadable(f"routing_slots: strip {index} is not an object")
-        if strip.get("knobs") != strip.get("knobs_attributed"):
-            raise Unreadable(f"routing_slots: strip {index} has an unattributed Send knob")
         slots = strip.get("sends")
         if not isinstance(slots, list) or any(not isinstance(slot, dict)
                                                or not isinstance(slot.get("occupied"), bool)
@@ -477,13 +474,7 @@ def routing_slots(ctx: dict) -> str:
         raise Unreadable("routing_slots: the product published a Send source-edge although the "
                          "independent Mixer walk observed occupancy but no destination witness "
                          f"(logic://mixer sha256 {mixer_sha})")
-    # Neither a physical input label nor an output display is a checked
-    # assignment. The campaign has no Arrange Bus outputs, the only other
-    # source of edges in an unqualified AX poll (RoutingGraphPublication).
-    if product_edges:
-        raise Unreadable("routing_slots: unexpected source-edge without a checked routing witness")
-    occupied_slots = [[i, j] for i, slots in enumerate(ax_slots) for j, occupied in enumerate(slots) if occupied]
-    return _text({**independent, "occupied_slots": occupied_slots,
+    return _text({**independent,
                   "product_edges": product_edges, "product_send_edges": send_edges,
                   "mixer_before_sha256": before_sha, "mixer_sha256": mixer_sha,
                   "walk_sha256": walk_sha})

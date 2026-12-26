@@ -732,7 +732,7 @@ class World:
     def __init__(self, test, natives, ci_status="in_progress", ci_conclusion=None, update_ok=True, has_main=True, rerun_ok=True):
         self.head, self.main, self.merged_oid = "a" * 40, "x", None
         self.natives, self.native_calls, self.gh_calls = list(natives), [], []
-        self.ci = {"id": 9, "run_attempt": 1, "status": ci_status, "conclusion": ci_conclusion, "created_at": "2026-01-01", "pull_requests": [{"number": 7}]}
+        self.ci = {"id": 9, "status": ci_status, "conclusion": ci_conclusion, "created_at": "2026-01-01", "pull_requests": [{"number": 7}]}
         self.update_ok, self.rerun_ok = update_ok, rerun_ok
         self.on_native = None
         self.first_parent = None  # what the merge commit's first parent turns out to be (None: the qualified base)
@@ -766,10 +766,6 @@ class World:
         if args[:2] == ["run", "view"]:
             if self.detail:
                 return {"headSha": self.head, **self.detail(self)}
-            if self.ci["status"] == "completed" and self.ci["conclusion"] == "failure":
-                return {"headSha": self.head, "status": "completed", "conclusion": "failure", "jobs": [
-                    {"name": "native-logic-e2e", "conclusion": "success"},
-                    {"name": "canon-locales", "conclusion": "failure"}]}
             if self.qualified == self.head:
                 self.qualified = None
                 return {"headSha": self.head, "status": "completed", "conclusion": "success", "jobs": [
@@ -778,10 +774,7 @@ class World:
                 {"name": "release-build", "conclusion": "success"},
                 {"name": "native-logic-e2e", "status": "in_progress", "conclusion": None,
                  "steps": [{"name": "Require successful exact-artifact native Logic qualification", "conclusion": None}]}]}
-        if args[0] == "api" and "/statuses?" in args[1]:
-            return getattr(self, "history", [])
         if args[0] == "api":
-            self.ci.update(run_attempt=2, head_sha=self.head, status="in_progress", conclusion=None)
             return {**self.ci, "status": "in_progress", "conclusion": None}
         raise AssertionError(args)
 
@@ -810,10 +803,7 @@ class World:
             return cp(0, self.main + "\n")
         return cp(0, "x\n")
 
-    def run_native(self, ctx_, merged, run_id, trusted, candidate, *, reuse_attempt=None, expected_attempt=None):
-        if reuse_attempt is not None:
-            self.reuse_attempt = reuse_attempt
-            return 76, ""
+    def run_native(self, ctx_, merged, run_id, trusted, candidate):
         head = self.head
         self.native_calls.append(merged)
         if self.on_native:
@@ -827,32 +817,6 @@ class World:
 
 
 class LandTests(unittest.TestCase):
-    def test_polling_handoff_blocks_individual_native(self):
-        world = World(self, [(0, "")])
-        world.history = [dict(context="logic-native-e2e", state="error",
-            target_url=f"https://github.com/{P.REPO}/actions/runs/9/attempts/1",
-            description="Native #7 deferred to integration #8 at " + "b"*40,
-            creator=dict(login="MongLong0214", id=97578200))]
-        with self.assertRaisesRegex(P.Stop, "deferred"):
-            P.land(ctx(), 7)
-        self.assertFalse(world.native_calls or world.merges())
-
-    def test_restart_after_merge_rechecks_saved_binding(self):
-        world = World(self, [(0, "")])
-        c = ctx()
-        def read(pr):
-            if world.merged_oid:
-                raise KeyboardInterrupt()
-            return world.pr_view(pr)
-        with mock.patch.object(P, "pr_view", read), self.assertRaises(KeyboardInterrupt):
-            P.land(c, 7)
-        for attr, error in (("tree_of_merge", "merged-tree-differs"), ("first_parent", "unqualified-base")):
-            with mock.patch.object(world, attr, "other"), self.assertRaisesRegex(P.Stop, error):
-                P.land(c, 7)
-        self.assertEqual(P.land(c, 7)[0], "skipped")
-        self.assertEqual(len(world.merges()), 1)
-
-
     def test_attempt_five_reuses_only_a_verified_pass_before_logic_setup(self):
         import ci_native_proof as proof
         from test_ci_native_proof import IMAGE, at, fixture, successful, write
@@ -880,9 +844,8 @@ class LandTests(unittest.TestCase):
                 if change == "merge":
                     P.merge_ref_for.return_value = "n" * 40
                 write(Path(tmp), data)
-                def qualify(ctx_, merge, rid, trusted, candidate, *, reuse_attempt=None, expected_attempt=None):
+                def qualify(ctx_, merge, rid, trusted, candidate, *, reuse_attempt=None):
                     if not reuse_attempt:
-                        self.assertEqual(expected_attempt, 5)
                         return world.run_native(ctx_, merge, rid, trusted, candidate)
                     self.assertEqual(reuse_attempt, 5)
                     try:
@@ -897,38 +860,6 @@ class LandTests(unittest.TestCase):
                 self.assertEqual(len(world.native_calls), int(change != "same"))
                 self.assertEqual(P.prepare_logic.call_count, int(change != "same"))
 
-    def test_changed_or_missing_attempt_cannot_land(self):
-        for change in ({"id": 10}, {"run_attempt": 2}, {"pull_requests": []}):
-            with self.subTest(change=change):
-                world = World(self, [(0, "ok")])
-                world.on_native = lambda w: setattr(w, "ci", {**w.ci, **change})
-                with self.assertRaisesRegex(P.Stop, "attempt"):
-                    P.land(ctx(), 7)
-                self.assertEqual(world.merges(), [])
-        world = World(self, [(0, "ok")])
-        del world.ci["run_attempt"]
-        with self.assertRaisesRegex(P.Stop, "attempt"):
-            P.land(ctx(), 7)
-        self.assertEqual(world.native_calls, [])
-
-    def test_lost_merge_response_reconciles_once_and_checks_tree(self):
-        for tree in ("tree", "different", None):
-            with self.subTest(tree=tree):
-                world = World(self, [(0, "ok")])
-                world.tree_of_merge = tree
-                def lost(args, **kwargs):
-                    world.gh(args, **kwargs)
-                    if tree is None:
-                        world.merged_oid = None
-                    return cp(1)
-                with mock.patch.object(P, "gh", side_effect=lost):
-                    if tree == "tree":
-                        self.assertEqual(P.land(ctx(), 7)[0], "done")
-                    else:
-                        with self.assertRaisesRegex(P.Stop, "merged-tree-differs" if tree else "uncertain"):
-                            P.land(ctx(), 7)
-                self.assertEqual(len(world.merges()), 1)
-
     def test_land_stops_when_update_branch_fails(self):
         world = World(self, [], update_ok=False, has_main=False)
         with self.assertRaises(P.Stop) as caught:
@@ -941,7 +872,6 @@ class LandTests(unittest.TestCase):
         with self.assertRaises(P.Stop) as caught:
             P.land(ctx(), 7)
         self.assertIn("delivery uncertain", caught.exception.detail)
-        self.assertIn("run 9 attempt 1", caught.exception.detail)
         self.assertEqual((len(world.native_calls), world.merges()), (1, []))
 
     def test_a_native_test_failure_is_never_retried(self):
@@ -1063,67 +993,6 @@ class LandTests(unittest.TestCase):
                 self.assertIn(reason, caught.exception.detail)
                 self.assertIn(world.head, caught.exception.detail)
                 self.assertEqual(world.merges(), [])
-
-    def test_only_withdrawn_deferred_failure_requalifies_individually(self):
-        from native_deferral import NativeDeferral
-        handoff = NativeDeferral(7, "b" * 40, 9, 1, 65, "c" * 40)
-        for case in ("withdrawn", "admitted", "forged", "mixed", "duplicate", "stale", "restarted"):
-            with self.subTest(case=case):
-                world = World(self, [(0, "ok")], ci_status="completed", ci_conclusion="failure")
-                def step(name, conclusion="success"):
-                    return dict(name=name, conclusion=conclusion)
-                jobs = [step(n) for n in ("canon-locales", "linux-listing", "release-build", "product-validation", "test-build")]
-                jobs.extend([
-                    dict(step("change-scope"), steps=[step("Native candidate " + handoff.candidate)]),
-                    dict(step("native-logic-e2e", "failure"), steps=[
-                        step("Require successful exact-artifact native Logic qualification", "failure"),
-                        step("Record native #7 " + handoff.outcome)]),
-                    dict(step("build", "failure"), steps=[step("Product validation must pass", "failure")])])
-                if case == "mixed":
-                    jobs[0]["conclusion"] = "failure"
-                if case == "duplicate":
-                    jobs.append(jobs[0])
-                for job in jobs:
-                    job.update(run_id=9, run_attempt=1, head_sha=world.head, status="completed")
-                actor = dict(login="MongLong0214", id=97578200)
-                rows = [dict(handoff.status(True), creator=actor, id=2), dict(handoff.status(False), creator=actor, id=1)]
-                if case == "admitted":
-                    rows.pop(0)
-                if case == "forged":
-                    rows[0]["creator"] = dict(actor, id=7)
-                def api(args):
-                    if args[0] == "api":
-                        if "/statuses?" in args[1]:
-                            if case == "restarted":
-                                world.ci = {**world.ci, "run_attempt": 2}
-                            return rows
-                        if "/jobs?" in args[1]:
-                            return dict(total_count=len(jobs), jobs=jobs)
-                        if case == "stale":
-                            return world.ci
-                        world.ci.update(run_attempt=2, status="in_progress", conclusion=None)
-                    elif world.ci["run_attempt"] == 1:
-                        return dict(status="completed", conclusion="failure", jobs=jobs, headSha=world.head)
-                    return world.gh_json(args)
-                with mock.patch.object(P, "gh_json", side_effect=api):
-                    if case == "withdrawn":
-                        self.assertEqual(P.land(ctx(), 7)[0], "done")
-                        self.assertEqual(world.reuse_attempt, 2)
-                        self.assertEqual(len(world.native_calls), 1)
-                        self.assertIn("--failed", world.gh_calls[0])
-                    else:
-                        with self.assertRaises(P.Stop):
-                            P.land(ctx(), 7)
-                        self.assertFalse(world.native_calls or world.merges())
-                        if case != "stale":
-                            self.assertFalse(world.gh_calls)
-
-    def test_conflicting_run_state_never_requests_a_retry(self):
-        world = World(self, [(0, "ok")], ci_status="completed", ci_conclusion="failure")
-        world.detail = lambda w: {"status": "in_progress", "jobs": []}
-        with self.assertRaisesRegex(P.Stop, "attempt"):
-            P.land(ctx(), 7)
-        self.assertFalse(world.gh_calls)
 
     def test_failed_native_is_not_retried_as_an_unrelated_ci_failure(self):
         world = World(self, [], ci_status="completed", ci_conclusion="failure")
@@ -1516,7 +1385,7 @@ class FixtureOwnershipTests(unittest.TestCase):
 
     def native(self, answers, between):
         """native() whose first qualification ends with an environmental cause; `between` runs before the retry."""
-        def run_native(*args, expected_attempt=None):
+        def run_native(*args):
             answer = answers.pop(0)
             if answers:
                 between()

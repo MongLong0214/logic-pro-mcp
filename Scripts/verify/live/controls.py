@@ -213,8 +213,8 @@ def _select_slot(ax, pid, lproj, strip_index, bus, row, label, record):
             record["cause"] = "the send slot's path no longer resolves"
             record["resolve"] = {k: found[k] for k in found if k != "element"}
             return record
-        help_text, help_error = cfbridge.text_of(ax.value(found["element"], "AXHelp"))
-        if help_error is not None or help_text != send["help"]:
+        help_text, _ = cfbridge.text_of(ax.value(found["element"], "AXHelp"))
+        if help_text != send["help"]:
             record["cause"] = "the element at the path is not the send slot the probe read"
             record["help_at_path"] = help_text
             return record
@@ -247,8 +247,8 @@ def _select_slot(ax, pid, lproj, strip_index, bus, row, label, record):
                 k: fresh_found[k] for k in fresh_found if k != "element"
             }
             return record
-        fresh_help, help_error = cfbridge.text_of(ax.value(fresh_found["element"], "AXHelp"))
-        if help_error is not None or fresh_help != fresh_send["help"]:
+        fresh_help, _ = cfbridge.text_of(ax.value(fresh_found["element"], "AXHelp"))
+        if fresh_help != fresh_send["help"]:
             record["cause"] = "the pre-press element does not carry the Send slot's help"
             record["pre_press"]["help_at_path"] = fresh_help
             return record

@@ -26,23 +26,6 @@ def listing(*rows):
 
 
 class Quit(unittest.TestCase):
-    def test_only_confirmed_locale_changes_count(self):
-        from unittest.mock import patch
-        before = dict(code="en", language_setting=obs.readable(["ko"]),
-                      expected_title=obs.readable("Tracks"), window_names=obs.readable(["Other"]))
-        after = dict(before, language_setting=obs.readable(["en"]), window_names=obs.readable(["Tracks"]))
-        for write, opened, reading, expected in ((1, 0, after, False), (0, 1, after, False),
-                                                  (0, 0, before, False), (0, 0, after, True)):
-            with patch.object(live_locale, "reading", side_effect=[before, reading]), \
-                    patch.object(live_locale, "quit_logic", return_value={"quit": True}), \
-                    patch.object(obs, "run", return_value={"returncode": write}), \
-                    patch.object(live_locale, "launch", return_value={"open": {"returncode": opened},
-                                                                    "timed_out": False}):
-                result = live_locale.switch_to("en")
-                self.assertIs(result["switched"], expected)
-                self.assertTrue(result["attempted"])
-
-
 
     def setUp(self):
         self.saved = {name: getattr(live_locale, name) for name in

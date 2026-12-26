@@ -676,10 +676,6 @@ def _finish(entry: dict, record_dir, rest: dict) -> int:
     print(f"wrote {entry['out']} ({E.sha256_of_bytes(data)})")
     result = engine.judge(parsed, expected_spec=entry["spec"], attestation=att)
     code = verify.report(result, f"run: {entry['out']}")
-    requested = len(entry["locales"]) * len(entry["spec"]["rows"])
-    decisive = sum(row["verdict"] in ("PASS", "FAIL")
-                   for rows in result["verdicts"].values() for row in rows.values())
-    print(f"run: {entry['out']}: {decisive}/{requested} requested row verdicts were PASS or FAIL")
     if record_dir is not None and result["exit"] != engine.EXIT_REFUSED:
         recorded = verify.record_attested(data, att, record_dir)
         if code == engine.EXIT_CLEAN and recorded != engine.EXIT_CLEAN:
@@ -741,11 +737,8 @@ def _drive(life: Lifecycle, entries: list, record_dir) -> int:
         try:
             baselines, stopped = {}, {}
             wanted = sorted({x for entry in entries for x in entry["locales"]})
-            switches = attempts = 0
             for lproj in order(wanted, life.current_locale()):
                 switched = life.switch(lproj)
-                attempts += int(switched.get("attempted", switched.get("switched")) is True)
-                switches += int(switched.get("switched") is True)
                 print(f"run: {lproj}: {_switch_text(switched)}")
                 reset_first = not switched.get("switched")
                 for entry in entries:
@@ -756,11 +749,8 @@ def _drive(life: Lifecycle, entries: list, record_dir) -> int:
                     reset_first = False
         finally:
             rested = _rest(life)
-            attempts += int(rested.get("attempted") is True)
-            switches += int(rested.get("switched") is True and rested.get("in_locale") is True)
             print(f"run: rest in {RESTING}: "
                   f"{'confirmed' if rested.get('in_locale') is True else 'NOT confirmed'}")
-    print(f"batch: locale visits={len(wanted)} switches={switches} builds={len(builds)} attempts={attempts}")
     return worst([_finish(entry, record_dir, rested) for entry in entries])
 
 

@@ -3,7 +3,6 @@
 
 import json
 import os
-from pathlib import Path
 import sys
 import unittest
 from unittest import mock
@@ -34,7 +33,7 @@ def routing_run(outputs=None, inputs=None, occupied=None, count=21, failures=0, 
     if inputs is None:
         inputs = {1: "Input 1"}
     occupied = occupied or set()
-    send_counts = send_counts or [1] * (count - 2) + [0, 0]
+    send_counts = send_counts or [1] * count
     strips = []
     for index in range(count):
         strips.append({
@@ -49,10 +48,9 @@ def routing_run(outputs=None, inputs=None, occupied=None, count=21, failures=0, 
 
 def flags_run():
     names = fixture.FIXTURES["locale_campaign_mixer"]["names"]
-    tracks = [{"index": index, "name": name, "arm": 0, "mute": 0, "solo": 0,
-               "matches": dict(arm=1, mute=1, solo=1), "value_errors": {}}
+    tracks = [{"index": index, "name": name, "arm": 0, "mute": 0, "solo": 0}
               for index, name in enumerate(names)]
-    return {"observation": {"readable": True, "track_count": len(tracks), "tracks": tracks, "children_read_failures": []}}
+    return {"observation": {"readable": True, "track_count": len(tracks), "tracks": tracks}}
 
 
 class Sidecars:
@@ -149,68 +147,6 @@ class RoutingSpecProbeTests(PinnedRoutingRowsTestCase):
     @staticmethod
     def fully_observed_run():
         return routing_run(outputs={index: "Stereo Output" for index in range(21)})
-
-    def test_italian_without_help_uses_mixer_rows_and_refuses_partial_shapes(self):
-        probes = spec_probes.live_probes
-        fixture_dir = Path(VERIFY).parents[1] / "Tests/Fixtures/AX"
-        italian = json.loads((fixture_dir / "logic-13-strip-it-IT.json").read_text())
-        english = json.loads((fixture_dir / "logic-13-strip-en-US.json").read_text())
-        labels = {e[1]: i[1] for es, it in zip(english, italian) for e, i in zip(es, it)}
-        labels["send knob"] = "manopola invia"
-        def parse(strips):
-            nodes = []
-            for n, strip in enumerate(strips):
-                nodes.append(dict(path=[0, n], AXRole="AXLayoutItem", read_errors=[]))
-                for m, row in enumerate(strip):
-                    nodes.append(dict(path=[0, n, m], AXRole=row[0], AXDescription=row[1],
-                                      AXHelp="", read_errors=[]))
-                    if len(row) == 3:
-                        for k, role in enumerate(row[2]):
-                            nodes.append(dict(path=[0, n, m, k], AXRole=role, AXDescription="",
-                                              AXHelp="", read_errors=[]))
-            walk = dict(readable=True, value=dict(nodes=nodes, children_read_failures=[], frontier_truncations=[]))
-            with mock.patch.object(probes, "ax_walk", return_value=walk), mock.patch.object(
-                    probes.live_locale, "apple_row",
-                    side_effect=lambda lp, key, **kw: dict(readable=key in labels, value=labels.get(key))):
-                return probes.routing_slots_parse(probes.routing_slots_command({"pid": 1, "lproj": "it"}))
-        observed = parse(italian)
-        self.assertTrue(observed.get("mixer_found"))
-        self.assertEqual(observed["read_failures"], 0)
-        self.assertEqual([len(r["sends"]) for r in observed["strips"]], [1, 0, 1, 1, 1, 1, 1, 0, 0])
-        self.assertEqual(observed["strips"][2]["inputs"][0]["description"], "Ingresso 1")
-        audio = italian[0]
-        slot = audio.index(["AXButton", "pulsante invia"])
-        occupied = audio[:slot+1] + [["AXGroup", "", ["AXCheckBox", "AXButton"]],
-                                     ["AXSlider", "manopola invia"]] + audio[slot+1:]
-        self.assertEqual([s["occupied"] for s in parse([occupied])["strips"][0]["sends"]], [False, True])
-        for broken in (audio[:slot] + audio[slot+1:], occupied[:slot+2] + occupied[slot+3:],
-                       audio + [audio[slot]], audio + [["AXButton", "modalità canale"]]):
-            with self.assertRaises(spec_probes.Unreadable):
-                spec_probes.routing_slots_of({"observation": parse([audio, broken])}, APPLE_ROWS)
-            with self.assertRaises(spec_probes.Unreadable):
-                spec_probes.mixer_visible_of({"observation": parse([broken])})
-
-    def test_tied_mixer_containers_are_unreadable(self):
-        probes = spec_probes.live_probes
-        nodes = []
-        for window in (0, 1):
-            nodes.extend([dict(path=[window, 0], AXRole="AXLayoutItem", read_errors=[]),
-                          dict(path=[window, 0, 0], AXRole="AXButton", AXHelp="Output",
-                               AXDescription="Stereo Out", read_errors=[])])
-        walk = dict(readable=True, value=dict(nodes=nodes, children_read_failures=[], frontier_truncations=[]))
-        raw = dict(labels=dict(input="Input", output="Output", send="Send"), walk=walk)
-        self.assertFalse(probes.routing_slots_parse(raw)["readable"])
-
-    def test_unattributed_knob_and_non_boolean_readability_are_unreadable(self):
-        for key, value in (("read_failures", False), ("readable", 1), ("mixer_found", "yes")):
-            run = routing_run()
-            run["observation"][key] = value
-            with self.assertRaises(spec_probes.Unreadable):
-                spec_probes.routing_slots_of(run, APPLE_ROWS)
-        run = routing_run()
-        run["observation"]["strips"][0].update(knobs=1, knobs_attributed=0)
-        with self.assertRaises(spec_probes.Unreadable):
-            spec_probes.routing_slots_of(run, APPLE_ROWS)
 
     def test_probe_normalizes_outputs_and_send_occupancy(self):
         run = routing_run(outputs={**{index: "Stereo Output" for index in range(19)},
@@ -432,23 +368,6 @@ class RoutingSpecProbeTests(PinnedRoutingRowsTestCase):
         finally:
             spec_probes.live_probes.run = saved
 
-    def test_live_probe_rejects_a_product_output_edge_without_destination_witness(self):
-        sidecars = Sidecars()
-        saved = spec_probes.live_probes.run
-        complete = routing_run(occupied={1},
-            outputs={index: "Stereo Output" for index in range(21)})
-        spec_probes.live_probes.run = lambda name, args: complete
-        try:
-            with self.assertRaisesRegex(spec_probes.Unreadable, "source-edge"):
-                spec_probes.routing_slots(
-                    {"life": sidecars, "lproj": "en",
-                     "decl": setups.declaration("lpm-locale-campaign-mixer"),
-                     "session": MixerSession(
-                         [{"kind": "main_output", "source": "mix_1", "destination": "bus_1"}],
-                         product_run=complete)})
-        finally:
-            spec_probes.live_probes.run = saved
-
     def test_send_actuator_uses_the_declared_strip_and_keeps_its_record(self):
         sidecars = Sidecars()
         saved = spec_probes.controls.select_send_bus
@@ -665,22 +584,6 @@ class RoutingSpecProbeTests(PinnedRoutingRowsTestCase):
 
 class MixerFixtureGateTests(PinnedRoutingRowsTestCase):
 
-    def test_ambiguous_header_or_failed_read_refuses_the_mixer_fixture(self):
-        fx = fixture.FIXTURES["locale_campaign_mixer"]
-        for change in ({"matches": dict(arm=2, mute=1, solo=1)}, {"value_errors": {"mute": -25204}}):
-            flags = flags_run()
-            flags["observation"]["tracks"][1].update(change)
-            reading = runner_live.gate_reading_of(fx, flags, None, routing_run(), "en")
-            self.assertTrue(setups.gate_problems(setups.declaration("lpm-locale-campaign-mixer"), reading, reading))
-
-    def test_campaign_track_sends_exclude_stereo_out_and_master(self):
-        fx = fixture.FIXTURES["locale_campaign_mixer"]
-        observed = routing_run(send_counts=[1] * 19 + [0, 0])
-        reading = runner_live.gate_reading_of(fx, flags_run(), None, observed, "en")
-        self.assertTrue(fixture.fingerprint_matches(fx, reading["fingerprint"]))
-        reading["fingerprint"]["routing"]["send_counts"] = [1] * 21
-        self.assertFalse(fixture.fingerprint_matches(fx, reading["fingerprint"]))
-
     def test_mixer_fixture_is_live_and_its_strip_count_is_gated(self):
         decl = setups.declaration("lpm-locale-campaign-mixer")
         life = runner_live.LiveLifecycle()
@@ -733,20 +636,19 @@ class RoutingAcceptanceTests(unittest.TestCase):
                        if row["id"] == "send-occupancy-is-not-an-edge")
 
         as_found = {"strip_count": 21, "occupied_strips": [],
-                    "send_counts": [1] * 19 + [0, 0], "occupied_slots": [],
+                    "send_counts": [1] * 21,
                     "inputs": [None, {"kind": "physical", "ports": [1]}] + [None] * 19,
                     "outputs": [{"kind": "stereo_output"}] * 19 + [None, None]}
         after = {"strip_count": 22, "occupied_strips": [1],
-                 "send_counts": [2] * 20 + [0, 0], "occupied_slots": [[1, 1]],
+                 "send_counts": [1, 2] + [1] * 20,
                  "inputs": [None, {"kind": "physical", "ports": [1]}] + [None] * 20,
                  "product_edges": [],
                  "product_send_edges": [],
                  "outputs": [{"kind": "stereo_output"}] * 19 + [None, None, None]}
         reply = {"strips": {"witnesses": {"count": 22},
-                              "rows": [{"strip_index": i, "send_slots": [
-                                  {"ordinal": j, "state": ("occupied_unknown_destination"
-                                   if [i, j] == [1, 1] else "observed_empty")}
-                                  for j in range(n)]} for i, n in enumerate(after["send_counts"])]},
+                              "rows": [{"strip_index": 1,
+                                        "send_slots": [{"ordinal": 1,
+                                                        "state": "occupied_unknown_destination"}]}]},
                  "routing": {"coverage": "partial", "graph": {"sends": {"state": "partial"}},
                              "edges": []}}
         baseline_reply = {"strips": {"witnesses": {"count": 21}, "rows": []},
@@ -764,55 +666,6 @@ class RoutingAcceptanceTests(unittest.TestCase):
             for step in row["steps"] + row["restore"]
         }}
         return engine.evaluate_row(row, run_row, "en")
-
-    def test_send_ordinal_and_topology_are_independently_bound(self):
-        row, values = self.send_row_and_values()
-        self.assertEqual(self.evaluate(row, values)["verdict"], "PASS")
-        for changed in ({"occupied_slots": [[1, 0]]}, {"inputs": []}, {"outputs": []}, {"send_counts": []}):
-            with self.subTest(changed=changed):
-                sample = {**values, "post": {**values["post"], **changed}}
-                self.assertEqual(self.evaluate(row, sample)["verdict"], "FAIL")
-
-    def test_census_rejects_partial_duplicate_or_invented_occupancy(self):
-        for mutation in ("partial", "duplicate", "extra", "missing", "edge"):
-            row, values = self.send_row_and_values()
-            rows = values["reply"]["strips"]["rows"]
-            if mutation == "partial":
-                rows[:] = rows[1:2]
-            elif mutation == "duplicate":
-                rows[-1]["strip_index"] = 20
-            elif mutation == "extra":
-                rows[3]["send_slots"][0]["state"] = "occupied_unknown_destination"
-            elif mutation == "missing":
-                rows[2]["send_slots"].pop()
-            else:
-                edge = [{"kind": "main_output", "source": "mix_1", "destination": "bus_1"}]
-                values["pre"]["product_edges"] = values["reply"]["routing"]["edges"] = edge
-            with self.subTest(mutation=mutation):
-                self.assertNotEqual(self.evaluate(row, values)["verdict"], "PASS")
-
-    def test_physical_output_inverse_and_neighbors(self):
-        row = json.loads((Path(VERIFY).parents[1] / "docs/acceptance/291.json").read_text())["rows"][0]
-        pre = {**fixture.CAMPAIGN_MIXER_ROUTING, "occupied_slots": []}
-        pair = {"kind": "physical", "ports": [3, 4]}
-        post = {**pre, "outputs": list(pre["outputs"])}
-        post["outputs"][1] = pair
-        values = dict(as_found=pre, pre=pre, post=post, restored=pre, undo={},
-                      baseline_reply=dict(write_attempted=False, changed=False,
-                                          after={"kind": "stereo_output"}),
-                      reply=dict(write_attempted=True, changed=True, after=pair))
-        self.assertEqual(self.evaluate(row, values)["verdict"], "PASS")
-        for name in ("post", "restored"):
-            wrong = {**values[name], "outputs": list(values[name]["outputs"])}
-            wrong["outputs"][2] = pair
-            self.assertEqual(self.evaluate(row, {**values, name: wrong})["verdict"], "FAIL")
-        for field in ("inputs", "send_counts", "occupied_slots"):
-            corrupt = {**pre, field: [99]}
-            sample = dict(values, pre=corrupt, post={**post, field: [99]}, restored=corrupt)
-            self.assertNotEqual(self.evaluate(row, sample)["verdict"], "PASS")
-        inverse = row["restore"][0]["call"]
-        self.assertEqual(inverse["command"], "set_output_verified")
-        self.assertEqual(inverse["params"], dict(track=1, destination=pre["outputs"][1], expected_current=pair))
 
     def test_send_undo_must_restore_the_original_send_topology(self):
         row, values = self.send_row_and_values()

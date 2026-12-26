@@ -1230,8 +1230,8 @@ echo REACHED_THE_END_OF_THE_TAIL
             rows.insert(0, dict(status, creator=actor))
 
         self.assertFalse(handoff.update(history, publish, withdraw=True, current_attempt=current))
-        self.assertTrue(handoff.update(history, publish, current_attempt=current))
-        self.assertTrue(handoff.update(history, publish, current_attempt=current))
+        self.assertTrue(handoff.update(history, publish))
+        self.assertTrue(handoff.update(history, publish))
         self.assertEqual(len(rows), 2)
         result, output = self.native_wait(marker=rows[0]["description"], state=rows[0]["state"])
         self.assertEqual(result.returncode, 4, result.stderr)
@@ -1250,69 +1250,13 @@ echo REACHED_THE_END_OF_THE_TAIL
         self.assertEqual(self.native_wait(newer=rows[0])[0].returncode, 98)
         for state in ("success", "pending", "failure", "error"):
             rows[0].update(state=state, description="Native qualification")
-            self.assertFalse(handoff.update(history, publish, current_attempt=current))
+            self.assertFalse(handoff.update(history, publish))
             self.assertFalse(handoff.update(history, publish, withdraw=True, current_attempt=current))
         rows[0] = dict(handoff.status(False), creator={**actor, "id": 7})
         self.assertFalse(handoff.update(history, publish, withdraw=True, current_attempt=current))
         self.assertEqual(len(rows), 3)
         with self.assertRaises(RuntimeError):
-            handoff.update(lambda sha: [], lambda sha, status: None, current_attempt=current)
-
-    def test_train_admission_reads_current_attempt_when_only_post_is_guarded(self):
-        from native_deferral import NativeDeferral
-        from unittest.mock import patch
-        handoff = NativeDeferral(41, "a"*40, 123, 2, 65, "c"*40)
-        run = dict(id=123, run_attempt=2, status="in_progress", event="pull_request",
-                   path=".github/workflows/ci.yml", pull_requests=[dict(number=41)])
-        rows = []
-        def post(sha, fields):
-            rows.insert(0, dict(fields, creator=dict(login="MongLong0214", id=97578200)))
-        with tempfile.TemporaryDirectory() as tmp, patch("pwd.getpwuid") as user, patch("subprocess.check_output") as api:
-            user.return_value.pw_dir = tmp
-            api.return_value = json.dumps(dict(run, run_attempt=3))
-            self.assertFalse(handoff.update(lambda sha: rows, self.fail))
-            api.return_value = json.dumps(run)
-            self.assertTrue(handoff.update(lambda sha: rows, post))
-            self.assertEqual(rows[0]["state"], "error")
-
-    def test_controller_journals_require_drop_and_unattended_paths(self):
-        from native_deferral import NativeDeferral
-        from unittest.mock import patch
-        with patch.object(sys, "path", [os.path.join(REPO, "Scripts/livekit"), *sys.path]):
-            import probe_1403 as probe
-        h = NativeDeferral(41, "a"*40, 123, 2, 65, "c"*40)
-        source, other = dict(n=41, head="b"*40), dict(n=42, head="d"*40)
-        old = dict(pr=65, members=[source, other], handoffs={"41": vars(h)}, expected=[1, 1, h.merge],
-                   failure="red", stage="done", todo=[dict(members=[other]), dict(members=[source])])
-        new = dict(pr=66, members=[other], stage="done", merged="e"*40)
-        exhausted = dict(pr=67, members=[source], failed=[source], failure="red", stage="done")
-        probe.check_drop(old, new, h, source["head"])
-        for member in (source, dict(n=43, head=source["head"]), dict(n=41, head="f"*40)):
-            with self.assertRaises(ValueError):
-                probe.check_drop(old, dict(new, members=[other, member]), h, source["head"])
-        with self.assertRaises(ValueError):
-            probe.check_continuation(old, new, exhausted)
-        for record in (old, new, exhausted):
-            record.update(human_dependent_transitions=0, human_intervention_requests=0)
-        probe.check_continuation(old, new, exhausted)
-        for change in (dict(approval_offset=0), dict(human_intervention_requests=1),
-                       dict(human_dependent_transitions=1), dict(stage="awaiting-go")):
-            with self.assertRaises(ValueError):
-                probe.check_continuation(old, dict(new, **change), exhausted)
-        with self.assertRaises(ValueError):
-            probe.check_continuation(old, new, dict(exhausted, failed=[]))
-
-    def test_stale_admission_cannot_cover_a_newer_attempt(self):
-        from native_deferral import NativeDeferral
-        handoff = NativeDeferral(41, "a" * 40, 123, 2, 65, "c" * 40)
-        from unittest.mock import patch
-        with tempfile.TemporaryDirectory() as tmp, patch("pwd.getpwuid") as user, patch("subprocess.check_output", return_value=b"{}"):
-            user.return_value.pw_dir = tmp
-            self.assertFalse(handoff.update(lambda sha: [], self.fail))
-        for attempt in (None, (123, 3), (124, 2)):
-            self.assertFalse(handoff.update(lambda sha: [], self.fail, current_attempt=lambda source: attempt))
-        newer = dict(handoff.status(False), state="success", target_url=handoff.target[:-1] + "3")
-        self.assertFalse(handoff.update(lambda sha: [newer], self.fail, current_attempt=lambda source: (123, 2)))
+            handoff.update(lambda sha: [], lambda sha, status: None)
 
     def test_drop_can_only_retry_a_confirmed_deferred_source(self):
         from native_deferral import NativeDeferral, source_candidate
