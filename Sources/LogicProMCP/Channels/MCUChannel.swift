@@ -238,6 +238,7 @@ actor MCUChannel: Channel {
     private let cache: StateCache
     private let feedbackParser: MCUFeedbackParser
     private let axReadback: AXReadback?
+    private static let selectionUnreadReason = "AX could not establish the previous track selection for restoration."
     private let stripNames: @Sendable () -> [Int: String]?
     /// Whether an automation press is followed by reads of Logic's modal set (#1077).
     nonisolated var observesModalAfterAutomationPress: Bool { axReadback?.reconcileModal != nil }
@@ -779,11 +780,9 @@ actor MCUChannel: Channel {
             let runtime = ControlSelection.selectRuntime
             let group = before == nil ? runtime.flatMap { AccessibilityChannel.ToggleSelection(runtime: $0) } : nil
             let original = before.map { [$0] } ?? group.map { rail in rail.selected.indices.filter { rail.selected[$0] } } ?? []
-            guard !original.isEmpty else {
-                return .notSent(HonestContract.encodeStateC(error: .trackStateUnreadable,
-                    hint: "Cannot retain the selection before MCU Select.",
-                    extras: ["operation": operation, "channel": "MCU", "write_attempted": false]))
-            }
+            // Prior membership concerns compensation, not the destination of Select.
+            let priorUnread = before == nil && group == nil
+            if priorUnread { extras["selection_before_unread"] = Self.selectionUnreadReason }
             let via = before != nil || original.count > 1
                 ? ControlSelection.focusDetour(original: original, target: track) : nil
             func stillOriginal(_ observed: Int?) -> Bool {
@@ -799,6 +798,7 @@ actor MCUChannel: Channel {
                     return Self.admissionRefusal(operation: operation, track: track)
                 }
                 var extras = receipt()
+                if priorUnread { extras["selection_before_unread"] = Self.selectionUnreadReason }
                 extras["write_attempted"] = true
                 var unchanged = via != nil
                 for attempt in 0..<Self.stripButtonReadbackPollBudget {
@@ -878,7 +878,7 @@ actor MCUChannel: Channel {
             return await self.stripBindingRefusal(
                 operation: operation, track: track, strip: mismatch.strip,
                 selectionProbeAttempted: true, observedSelectedTrack: observedAfterWalk,
-                selectionBefore: before, selectionRestored: restored, pressedOperation: true,
+                selectionBefore: before, selectionRestored: restored, pressedOperation: true, priorUnread: priorUnread,
                 reason: "the MCU Select press on strip \(mismatch.strip) selected track "
                     + "\(observedAfterWalk.map { String($0) } ?? "unreadable") rather than \(track); the bank "
                     + "position is stale"
@@ -1368,7 +1368,10 @@ actor MCUChannel: Channel {
             }
             let mark = ContinuousClock.now
             since = Date()
-            guard await sendCommand(packet) else { break }
+            // The selected-strip route cannot bank without invalidating its motor and LED proof.
+            // A cache-only match or a matching name on another bank must decline before sending.
+            guard let names = stripNames(), stripMatches(track, names: names, counted: false),
+                  ChannelRouter.mcuUsePermitted, await sendCommand(packet) else { break }
             attempted = true
             fields["write_attempted"] = true
             var landed: Double?
@@ -1629,6 +1632,7 @@ actor MCUChannel: Channel {
         selectionBefore: Int? = nil,
         selectionRestored: Bool? = nil,
         pressedOperation: Bool = false,
+        priorUnread: Bool = false,
         reason: String
     ) async -> ChannelResult {
         var extras: [String: Any] = [
@@ -1640,6 +1644,7 @@ actor MCUChannel: Channel {
             "selection_probe_attempted": selectionProbeAttempted,
             "observed_selected_track": observedSelectedTrack.map { $0 as Any } ?? NSNull(),
         ]
+        if priorUnread { extras["selection_before_unread"] = Self.selectionUnreadReason }
         if let selectionBefore { extras["selection_before"] = selectionBefore }
         if let selectionRestored { extras["selection_restored"] = selectionRestored }
         for (key, value) in await mcuConnectionExtras() { extras[key] = value }
@@ -2506,9 +2511,13 @@ actor MCUChannel: Channel {
         return await withBankExclusion {
             let original = await self.axReadback?.readSelectedTrack()
             let result = await bankedStripWrite(targetTrack: targetTrack, operation: operation, stripWrite: stripWrite)
-            guard let original, var receipt = decodedJSONObject(result.message),
-                  receipt["selection_write_attempted"] as? Bool == true,
-                  receipt["observed_selected_track"] as? Int != targetTrack else { return result }
+            guard var receipt = decodedJSONObject(result.message),
+                  receipt["selection_write_attempted"] as? Bool == true else { return result }
+            guard let original else {
+                receipt["selection_before_unread"] = Self.selectionUnreadReason
+                return result.with(message: HonestContract.jsonString(receipt))
+            }
+            guard receipt["observed_selected_track"] as? Int != targetTrack else { return result }
             receipt["selection_before"] = original
             receipt["selection_restored"] = await self.restoreStripProbeSelection(
                 originalTrack: original, operation: operation, bankWasBound: false)

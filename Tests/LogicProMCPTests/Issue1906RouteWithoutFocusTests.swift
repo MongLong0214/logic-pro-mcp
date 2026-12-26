@@ -256,9 +256,17 @@ func issue1906MCUMixerProof(scenario: String) async {
         let moved = await !port.packets.isEmpty
         return pan ? (moved ? 0 : -1.0 / 64) : (moved ? -6 : -6.2)
     }, readTrackName: { _ in "Keys" })
-    let channel = MCUChannel(transport: port, cache: cache, axReadback: ax, sleep: { _ in })
+    let names = (0..<9).map { $0 == 0 || (scenario == "duplicate" && $0 == 8) ? "Keys" : "Row\($0)" }
+    let channel = MCUChannel(transport: port, cache: cache, axReadback: ax,
+        stripNames: { Dictionary(uniqueKeysWithValues: names.enumerated().map { ($0.offset, $0.element) }) },
+        sleep: { _ in })
     if scenario != "lostEcho" { await port.attach(channel) }
-    await cache.updateMCUDisplayRow(upper: true, text: scenario == "wrongLCD" ? "Drums" : "Keys", offset: 0)
+    let row = LCDBankSurface.stripsRow([scenario == "wrongLCD" ? "Drums" : "Keys"], from: 0)
+    if scenario == "oldConnection" {
+        await cache.updateMCUDisplayRow(upper: true, text: row, offset: 0)
+    } else {
+        await channel.handleFeedback(.sysEx(LCDBankSurface.lcdFrame(row, offset: 0)))
+    }
     await channel.handleFeedback(.noteOn(channel: 0, note: 0x18, velocity: 127))
     await channel.handleFeedback(.noteOn(channel: 0, note: 0x2A, velocity: 127))
     await channel.handleFeedback(.noteOff(channel: 0, note: 0x32, velocity: 0))
