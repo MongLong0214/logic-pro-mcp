@@ -572,14 +572,10 @@ extension AccessibilityChannel {
             before: observed, after: actual, checkedAfter: after, runtime: runtime, creation: ownedCreation) else {
             return uncertain(.readbackUnavailable, "The input changed but native effect custody could not be retained; stop dependent writes.")
         }
-<<<<<<< HEAD
         if let old = observed.busOutputAssignment {
             extras["inverse"] = RoutingInverse(command: "set_input_bus_verified", owner: finalOwner,
                 before: old, after: .bus(actual), control: finalControl).issue()
         }
-        return .success(HonestContract.encodeStateA(extras: extras))
-=======
         return finishVerifiedInput(extras, restoring: restoreInputSelection)
->>>>>>> b454ee7e868ffa433933a13f3c8036ca2812b5f0
     }
 }

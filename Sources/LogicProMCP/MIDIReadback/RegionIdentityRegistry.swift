@@ -216,17 +216,12 @@ struct SelectedMIDIRegion {
         guard let saved = attempt.saved, let assemble = attempt.assemble,
               let origin = binding.identity.startTick else { return result }
         let evidence = assemble(after.epoch)
-<<<<<<< HEAD
         let snapshot = EventListMIDINoteReadbackProvider.snapshot(from: evidence)
-        guard snapshot.complete, case let .live(witness) = evidence.timing else { return result }
-=======
-        let snapshot = assessReadback(evidence)
         guard snapshot.complete, case let .live(witness) = evidence.timing else {
             result.canonicalUnavailable = snapshot.partialReason ?? "timing_unproven"
             Log.info("MIDI assessment incomplete: \(snapshot.partialReason ?? "timing")", subsystem: "midi")
             return result
         }
->>>>>>> 7687ed4ac6796316fe79da3429af152ca3925a43
         let qualified = QualifiedProviderRegistry().permitsEventList(version: saved.version, build: saved.build,
                                                                      locale: saved.locale)
         let read = Reader.CanonicalRead(snapshot: snapshot, origin: origin, divisions: witness.timing.divisions,

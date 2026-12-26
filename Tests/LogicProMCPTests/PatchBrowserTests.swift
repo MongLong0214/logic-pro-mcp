@@ -349,9 +349,6 @@ struct PatchBrowserTests {
         #expect(logic.confirmations == 1 && !logic.filtered)
     }
 
-<<<<<<< HEAD
-    @Test(arguments: ["ordinary", "retained", "recover", "stranded", "duplicate", "descending"])
-=======
     @Test func unavailableSortFallsBackToExactSearchOnTheSameTrack() async throws {
         let logic = Logic()
         logic.shown = true
@@ -379,7 +376,6 @@ struct PatchBrowserTests {
     }
 
     @Test(arguments: ["ordinary", "retained", "recover", "stranded", "duplicate", "descending", "windowMenu", "duplicateMenu", "changedTrack"])
->>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
     func sortedBrowserUsesRangesAndAccountsForEveryLoad(_ mode: String) async throws {
         let logic = Logic()
         logic.shown = true
@@ -440,10 +436,6 @@ struct PatchBrowserTests {
         #expect(logic.rowReads == 0)
         #expect(answer["lookup_method"] as? String == "sorted_name")
         #expect(logic.fieldText == "pending")
-<<<<<<< HEAD
-        let browserRestored = try #require(answer["browser_restored"] as? Bool)
-        #expect(browserRestored)
-=======
         if mode == "duplicateMenu" {
             #expect(answer["state"] as? String == "C")
             #expect(logic.sortWrites.isEmpty && logic.selections == 0)
@@ -451,7 +443,6 @@ struct PatchBrowserTests {
         }
         let restored = try #require(answer["browser_restored"] as? Bool)
         #expect(restored)
->>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
         #expect(logic.sortWrites == (mode == "descending" ? [] : ["Name", "Relevance"]))
         switch mode {
         case "duplicate", "changedTrack":
@@ -460,17 +451,8 @@ struct PatchBrowserTests {
         case "recover", "stranded":
             #expect(logic.selections == 3)
             #expect(answer["state"] as? String == "B")
-<<<<<<< HEAD
-            let originalPatchRestored = try #require(answer["original_patch_restored"] as? Bool)
-            if mode == "recover" {
-                #expect(originalPatchRestored)
-            } else {
-                #expect(!originalPatchRestored)
-            }
-=======
             let recovered = try #require(answer["original_patch_restored"] as? Bool)
             if mode == "recover" { #expect(recovered) } else { #expect(!recovered) }
->>>>>>> 5b7c0dea28450a174ba8975f77ba789d54f2d01d
             #expect(logic.strip[0] == (mode == "recover" ? "Studio Grand" : "Warm Pad"))
             if mode == "stranded" { #expect(answer["remaining_patch"] as? String == "Warm Pad") }
         default:

@@ -1405,13 +1405,9 @@ extension AccessibilityChannel {
         }
         var observedBusNumbers: [Int]?
         for (title,menu) in branches {
-<<<<<<< HEAD
-            guard let leaves = leafItems(under: menu, path: [title], depth: 0, runtime: runtime) else { return nil }
+            guard let leaves = leafItems(under: menu, path: [title], depth: 0, runtime: runtime, readingMarks: true) else { return nil }
             var busNumbers: [Int]?
             var candidates: [Int] = []
-=======
-            guard let leaves = leafItems(under: menu, path: [title], depth: 0, runtime: runtime, readingMarks: true) else { return nil }
->>>>>>> 9dac2516452a47ee215503219509cd9fadbe0c50
             if observingBusNumbers != nil, !isInput,
                AXLocalePolicy.outputPopupBusSubmenuTitle.matches(title, mode: .exact) {
                 let numbers = leaves.compactMap {
@@ -1425,18 +1421,13 @@ extension AccessibilityChannel {
                     busNumbers = numbers
                 }
             }
-<<<<<<< HEAD
             for (index, item) in leaves.enumerated() {
-                guard let checked = mark(item.element), checked == "" || checked == "✓" else { return nil }
+                guard let checked = item.checkedMark ?? mark(item.element), checked == "" || checked == "✓" else { return nil }
                 if observingAllocationCandidates != nil, let busNumbers, checked.isEmpty,
                    !item.title.contains(receiverArrow),
                    AXHelpers.getAttribute(item.element, kAXEnabledAttribute as String, runtime: runtime) as Bool? == true {
                     candidates.append(busNumbers[index])
                 }
-=======
-            for item in leaves {
-                guard let checked = item.checkedMark ?? mark(item.element), checked == "" || checked == "✓" else { return nil }
->>>>>>> 9dac2516452a47ee215503219509cd9fadbe0c50
                 if checked == "✓" {
                     guard let assignment = destination(item.title) else { return nil }
                     // Bus numbers only have authority under Bus, never a panner/Output branch.
@@ -1563,7 +1554,9 @@ extension AccessibilityChannel {
                             if readingMarks {
                                 switch fields[3] {
                                 case .success(nil): item.checkedMark = ""
-                                case .success(let value?): item.checkedMark = value as? String
+                                case .success(let value?):
+                                    guard let mark = value as? String else { return nil }
+                                    item.checkedMark = mark
                                 case .failure(let error) where error.raw == -25212: item.checkedMark = ""
                                 default: return nil
                                 }

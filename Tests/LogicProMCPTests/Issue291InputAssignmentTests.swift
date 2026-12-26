@@ -213,10 +213,15 @@ struct Issue291InputAssignmentTests {
             return selected
         }
         let body = try #require(sharedJSONObject(reply.message))
-        #expect(selected == restored)
         #expect(body["state"] as? String == (restored ? "A" : "B"))
         let reported = try #require(body["region_selection_restored"] as? Bool)
-        #expect(reported == restored)
+        if restored {
+            #expect(selected)
+            #expect(reported)
+        } else {
+            #expect(!selected)
+            #expect(!reported)
+        }
         #expect(body["after"] as? Int == 6)
     }
 

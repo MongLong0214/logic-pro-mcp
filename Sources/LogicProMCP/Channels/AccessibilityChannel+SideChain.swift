@@ -119,14 +119,6 @@ extension AccessibilityChannel {
                 return refuse(.duplicatePluginEditorAlreadyOpen, "The existing editor cannot be attributed to this insert. Close it first.")
             }
             if window == nil {
-<<<<<<< HEAD
-                let buttons = rankedPluginSlotOpenControls(in: slots[slotIndex].element, runtime: ax).filter { $0.rank == 0 }
-                guard buttons.count == 1, let button = buttons.first?.element else {
-                    return refuse(.windowOpenFailed, "The slot shows no single control that opens the plug-in's window.")
-                }
-                for _ in 0..<2 where window == nil {
-                    _ = AXHelpers.performAction(button, kAXPressAction as String, runtime: ax)
-=======
                 // LB-190: Open can redraw after a swallowed press. Only its
                 // button may change. Never press a cached button on retry.
                 for attempt in 0..<2 where window == nil {
@@ -153,7 +145,6 @@ extension AccessibilityChannel {
                         return refuse(.windowOpenFailed, "The slot shows no single control that opens the plug-in's window.")
                     }
                     _ = AXHelpers.performAction(target, kAXPressAction as String, runtime: ax)
->>>>>>> 679c9451cab7caaae2c84a6fa7adfc0268d50cf8
                     window = await poll(1.5, every: timing.poll) { openWindow() }
                 }
             }
@@ -326,30 +317,17 @@ extension AccessibilityChannel {
             guard let role = AXHelpers.getRole(item, runtime: runtime) else { return nil }
             guard role == kAXMenuItemRole as String else { continue }
             guard let inside = AXLogicProElements.childrenIfRead(item, runtime: runtime) else { return nil }
-            let roles = inside.compactMap { AXHelpers.getRole($0, runtime: runtime) }
-            guard roles.count == inside.count else { return nil }
-            let submenus = inside.indices.filter { roles[$0] == kAXMenuRole as String }
+            let submenus = inside.filter { AXHelpers.getRole($0, runtime: runtime) == kAXMenuRole as String }
             guard submenus.count <= 1 else { return nil }
-            if let index = submenus.first {
-                let submenu = inside[index]
+            if let submenu = submenus.first {
                 guard let more = sideChainEntries(in: submenu, runtime: runtime, below: true, depth: depth + 1) else { return nil }
                 found += more
                 continue
             }
-            guard let title = AXHelpers.getTitle(item, runtime: runtime) else { return nil }
+            let title = AXHelpers.getTitle(item, runtime: runtime) ?? ""
             guard !title.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
-            let mark: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
-                item, "AXMenuItemMarkChar", runtime: runtime)
-            let checked: Bool
-            switch mark {
-            case .success(nil): checked = false
-            case .success(let value?):
-                guard let text = value as? String, text.isEmpty || text == "✓" else { return nil }
-                checked = !text.isEmpty
-            case .failure(let error) where error.raw == -25212: checked = false
-            case .failure: return nil
-            }
-            found.append((.init(title: title, inSubmenu: below, checked: checked), item))
+            let mark: String? = AXHelpers.getAttribute(item, "AXMenuItemMarkChar", runtime: runtime)
+            found.append((.init(title: title, inSubmenu: below, checked: mark?.isEmpty == false), item))
         }
         return found
     }

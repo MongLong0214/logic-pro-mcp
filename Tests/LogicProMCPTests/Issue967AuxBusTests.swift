@@ -1002,12 +1002,8 @@ struct Issue967AuxBusTests {
         #expect(await ApprovedSessionRepair.parentAllowsChoice(journal, key: "parent"))
         _ = await journal.cancel(idempotencyKey: "parent")
         #expect(await journal.owns(child))
-<<<<<<< HEAD
-        #expect(!(await ApprovedSessionRepair.parentAllowsChoice(journal, key: "parent")))
-=======
         let allowed = await ApprovedSessionRepair.parentAllowsChoice(journal, key: "parent")
         #expect(!allowed)
->>>>>>> 679c9451cab7caaae2c84a6fa7adfc0268d50cf8
     }
 
     @Test func allocationProtectsScalarsInsertsAndOrderedParallelKnobs() throws {
@@ -1046,13 +1042,8 @@ struct Issue967AuxBusTests {
         let result = try await request(f, journal, approved)
         #expect(result["state"] as? String == "B")
         #expect(result["outcome"] as? String == "configuration_partial")
-<<<<<<< HEAD
-        let resultSafeToRetry = try #require(result["safe_to_retry"] as? Bool)
-        #expect(!resultSafeToRetry)
-=======
         let safeToRetry = try #require(result["safe_to_retry"] as? Bool)
         #expect(!safeToRetry)
->>>>>>> 679c9451cab7caaae2c84a6fa7adfc0268d50cf8
         #expect(result["initial_aux"] != nil && result["receipt"] == nil)
         let replay = try await request(f, journal, approved)
         #expect(replay["outcome"] as? String == "configuration_partial")
@@ -1082,17 +1073,12 @@ struct Issue967AuxBusTests {
         let id = try #require(made["receipt"] as? String)
         let result = try await request(f, journal, ["receipt": .string(id), "confirmed": .bool(true)],
             removing: true, compensatingRepair: compensating)
-<<<<<<< HEAD
-        let repairCompensation = result["repair_compensation"] as? Bool ?? false
-        #expect(compensating ? repairCompensation : !repairCompensation)
-=======
         if compensating {
             let marked = try #require(result["repair_compensation"] as? Bool)
             #expect(marked)
         } else {
             #expect(result["repair_compensation"] == nil)
         }
->>>>>>> 679c9451cab7caaae2c84a6fa7adfc0268d50cf8
         #expect(result["state"] as? String == "B")
         let connectionRemoved = try #require(result["connection_removed"] as? Bool)
         #expect(connectionRemoved)
@@ -1366,12 +1352,8 @@ struct Issue967AuxBusTests {
         }
         let status = try #require(sharedJSONObject(stored.body))
         #expect(status["aux_lifecycle"] != nil)
-<<<<<<< HEAD
-        #expect((removal == "repair") ? (status["aux_compensation"] != nil) : !(status["aux_compensation"] != nil))
-=======
         if removal == "repair" { #expect(status["aux_compensation"] != nil) }
         else { #expect(status["aux_compensation"] == nil) }
->>>>>>> 679c9451cab7caaae2c84a6fa7adfc0268d50cf8
         let cache = StateCache()
         let dependencies = HandlerDependencies(router: ChannelRouter(), cache: cache, targetRegistry: TargetRegistry(),
             poller: StatePoller(axChannel: AccessibilityChannel(), cache: cache, runtime: .init(hasVisibleWindow: { false })),
@@ -1379,15 +1361,6 @@ struct Issue967AuxBusTests {
         let request = try #require(ApprovedSessionRepair.ApplyRequest.parse(["plan_id": .string("plan_test"),
             "digest": .string(digest), "confirmed": .bool(true), "idempotency_key": .string("repair")]))
         let replay = await ApprovedSessionRepair.apply(request: request, dependencies: dependencies)
-<<<<<<< HEAD
-        let replayIsError = try #require(replay.isError)
-        #expect(replayIsError)
-        guard case .text(let text, _, _) = replay.content.first else { Issue.record("Missing receipt"); return }
-        let body = try #require(sharedJSONObject(text))
-        #expect(body["state"] as? String == "C")
-        let bodyDuplicate = try #require(body["duplicate"] as? Bool)
-        #expect(bodyDuplicate)
-=======
         let isReplayError = try #require(replay.isError)
         #expect(isReplayError)
         guard case .text(let text, _, _) = replay.content.first else { Issue.record("Missing receipt"); return }
@@ -1395,7 +1368,6 @@ struct Issue967AuxBusTests {
         #expect(body["state"] as? String == "C")
         let isDuplicate = try #require(body["duplicate"] as? Bool)
         #expect(isDuplicate)
->>>>>>> 679c9451cab7caaae2c84a6fa7adfc0268d50cf8
         let evidence = try #require(body["aux_lifecycle"] as? [String: Any])
         if removal == "none" {
             #expect(evidence["outcome"] as? String == "configuration_partial")
@@ -1405,17 +1377,10 @@ struct Issue967AuxBusTests {
         }
         if removal == "repair" {
             let inverse = try #require(body["aux_compensation"] as? [String: Any])
-<<<<<<< HEAD
-            let inverseConnectionRemoved = try #require(inverse["connection_removed"] as? Bool)
-            #expect(inverseConnectionRemoved)
-            let inverseAuxRemoved = try #require(inverse["aux_removed"] as? Bool)
-            #expect(!inverseAuxRemoved)
-=======
             let unlinked = try #require(inverse["connection_removed"] as? Bool)
             #expect(unlinked)
             let deletedAux = try #require(inverse["aux_removed"] as? Bool)
             #expect(!deletedAux)
->>>>>>> 679c9451cab7caaae2c84a6fa7adfc0268d50cf8
         } else {
             #expect(body["aux_compensation"] == nil)
         }
@@ -1866,7 +1831,6 @@ struct Issue291SideChainTests {
         #expect(f.sideChain == "내부")
     }
 
-<<<<<<< HEAD
     @Test func physicalTargetDoesNotBorrowAnIdenticallyNamedEditor() async throws {
         let f = FakeMixer()
         f.strips[1].name = f.strips[0].name
@@ -1950,7 +1914,10 @@ struct Issue291SideChainTests {
             try await run(f, ["source": "bus:7"])
         }
         #expect(result["state"] as? String == "C")
-=======
+        #expect(f.sideChain == "내부")
+        #expect(!f.editorIsOpen)
+    }
+
     @Test(arguments: [false, true])
     func sideChainReacquiresOpenAfterAConsumedPressAndReadsPastSeparators(writing: Bool) async throws {
         let f = FakeMixer()
@@ -1970,12 +1937,10 @@ struct Issue291SideChainTests {
         let result = try await run(f, ["source": "input:1", "expected_current": "none"])
         #expect(result["state"] as? String == "C")
         #expect(f.insertPresses == 1)
->>>>>>> 679c9451cab7caaae2c84a6fa7adfc0268d50cf8
         #expect(f.sideChain == "내부")
         #expect(!f.editorIsOpen)
     }
 
-<<<<<<< HEAD
     @Test func ambiguousOriginalCannotAuthorizeChangeOrNoOp() async throws {
         let f = FakeMixer()
         f.sideChain = "Drums (Audio 1)"
@@ -2000,8 +1965,6 @@ struct Issue291SideChainTests {
         #expect(f.sideChain == "Input 1  (입력 1)")
     }
 
-=======
->>>>>>> 679c9451cab7caaae2c84a6fa7adfc0268d50cf8
     @Test func aHiddenMixerIsShownForItAndHiddenAgain() async throws {
         let f = FakeMixer()
         f.hidden = true
