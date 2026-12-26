@@ -117,6 +117,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case projectApplySessionRepair = "project.apply_session_repair"
     case projectCleanupApply = "project.cleanup_apply"
     case projectOfflineRead = "project.offline_read"
+    case projectSetTempoEvent = "project.set_tempo_event"
     case projectOfflineEdit = "project.offline_edit"
     case midiSendNote = "midi.send_note"
     case midiSendChord = "midi.send_chord"
@@ -387,6 +388,7 @@ enum OperationRegistry {
             "project.get_regions", "project.export_plan", "project.export_run",
             "project.export_resume", "project.audit", "project.cleanup_plan",
             "project.inspect_session", "project.plan_session_repair", "project.apply_session_repair", "project.cleanup_apply",
+            "project.set_tempo_event",
             "project.organize_plan", "project.offline_read", "project.offline_edit",
         ],
         ToolID.logicMidi.rawValue: [
@@ -450,6 +452,7 @@ enum OperationRegistry {
             "new", "open", "save", "save_as", "close", "bounce", "is_running", "launch",
             "quit", "get_regions", "export_plan", "export_run", "export_resume", "audit",
             "cleanup_plan", "inspect_session", "plan_session_repair", "apply_session_repair", "cleanup_apply",
+            "set_tempo_event",
             "organize_plan", "offline_read", "offline_edit",
         ],
         ToolID.logicMidi.rawValue: [
@@ -1034,6 +1037,8 @@ enum OperationRegistry {
             DeadlineClass.medium,
             ["confirmed", "name", "names", "new_name", "stepId", "step_id"]
         ),
+        (.projectSetTempoEvent, "set_tempo_event", Mutability.`mutating`, ConfirmationPolicy.l1,
+            VerificationPolicy.readbackRequired, DeadlineClass.long, ["bpm", "confirmed", "events", "generation", "path", "position"]),
         // #1906 phase 3: read and edit a closed project's file; an edit is proven by two Logic
         // open/save round trips before it reports success.
         (.projectOfflineRead, "offline_read", Mutability.readOnly, ConfirmationPolicy.none, VerificationPolicy.none, DeadlineClass.short, ["midi_destination", "midi_region", "path"]),

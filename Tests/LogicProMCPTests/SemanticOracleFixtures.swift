@@ -1477,6 +1477,18 @@ enum SemanticOracleFixtures {
                 """,
             readback: "{}"
         ),
+        .projectSetTempoEvent: SemanticOracleFixture(
+            response: """
+                {"success":true,"verified":true,"state":"A","write_attempted":true,"initial":120,"requested":119,"observed":119,
+                "position":"5 1 1 1 ","inverse":{"path":"/tmp/T.logicx","generation":"g1","confirmed":true,"position":"5 1 1 1 ","bpm":120,"events":[
+                {"position":"1 1 1 1 ","tempo":120,"smpte":"01:00:00:00.00"},{"position":"5 1 1 1 ","tempo":119,"smpte":"01:00:08:00.00"}]}}
+                """,
+            readback: """
+                {"path":"/tmp/T.logicx","generation":"g1","position":"5 1 1 1 ","initial":120,"observed":119,
+                "after":[{"position":"1 1 1 1 ","tempo":120,"smpte":"01:00:00:00.00"},{"position":"5 1 1 1 ","tempo":119,"smpte":"01:00:08:00.00"}],
+                "expected":[{"position":"1 1 1 1 ","tempo":120,"smpte":"01:00:00:00.00"},{"position":"5 1 1 1 ","tempo":119,"smpte":"01:00:08:00.00"}]}
+                """
+        ),
         .projectOfflineEdit: SemanticOracleFixture(
             response: """
                 {"success":true,"verified":true,"state":"A","write_attempted":true,"path":"/tmp/E.logicx",\
