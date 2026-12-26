@@ -969,11 +969,18 @@ extension Issue965HeldSelectionAssociationTests {
     }
 
     @Test("All view probes only unique candidates and fences physical references across both reads",
-          arguments: ["restored", "duplicate", "duplicate_return", "wrong_header", "scroll_refused", "moved", "no_hint", "one_hint"])
+          arguments: ["restored", "duplicate", "duplicate_return", "wrong_header", "scroll_refused", "moved", "no_hint", "one_hint", "expanded_parent"])
     func allViewThirtyStrips(profile: String) async throws {
         let f = try Fixture(withViewport: true, fourTracks: true, extraMixerStrips: 26)
         defer { f.removeBundle() }
         let order = [0, 1, 13, 6]
+        if profile == "expanded_parent" {
+            let arrow = f.builder.element(1_965_880)
+            f.builder.setRole(arrow, kAXDisclosureTriangleRole as String)
+            f.builder.setAttribute(arrow, kAXValueAttribute as String, NSNumber(value: 1))
+            f.builder.setChildren(arrow, [])
+            f.builder.setChildren(f.headers[2], [arrow])
+        }
         configureTracksViewMixerOrder(f) { strip in
             if profile == "wrong_header", strip == 13 { return 3 }
             return order.firstIndex(of: strip)
@@ -984,7 +991,12 @@ extension Issue965HeldSelectionAssociationTests {
             if profile == "scroll_refused" {
                 f.builder.setAttributeSettable(f.scroll, kAXValueAttribute as String, false)
             }
-            return land?(candidate) ?? false
+            let landed = land?(candidate) ?? false
+            if profile == "expanded_parent", CFEqual(candidate, f.strips[6]) {
+                // Logic retained the preceding audio header alongside the member.
+                f.builder.setAttribute(f.headers[1], kAXSelectedAttribute as String, true)
+            }
+            return landed
         }
         let gate = LogicMutationGate()
         let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
@@ -995,8 +1007,12 @@ extension Issue965HeldSelectionAssociationTests {
                 logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
             let tracks = f.headers.indices.map { i -> TrackState in
                 var row = TrackState(id: i, name: "Track \(i)", type: .audio, isSelected: i == 0, isStackHeader: false)
+                if profile == "expanded_parent", i == 2 {
+                    row.isStackHeader = true
+                    row.stackCollapsed = false
+                }
                 row.physicalBinding = .init(window: f.window, header: f.headers[i], document: held.document,
-                    runtime: f.logic(), observedStackHeader: false, observedHeaders: f.headers)
+                    runtime: f.logic(), observedStackHeader: row.isStackHeader == true, observedHeaders: f.headers)
                 return row
             }
             let strips = f.strips.indices.map { i -> ChannelStripState in
@@ -1024,7 +1040,11 @@ extension Issue965HeldSelectionAssociationTests {
             #expect(selectedHeaders(f) == [true, false, false, false])
             #expect(mixerSelectedChildIndex(f) == 0)
             #expect(focusedStripIndex(f) == 0)
-            if profile == "no_hint" || profile == "one_hint" {
+            if profile == "expanded_parent" {
+                #expect(written == [1, 13, 0])
+                #expect(pairs.count == 3)
+                #expect(held.effects.restoration == "restored")
+            } else if profile == "no_hint" || profile == "one_hint" {
                 #expect(written == (profile == "no_hint" ? [] : [1, 0]))
                 #expect(pairs.count == (profile == "no_hint" ? 0 : 2))
             } else if profile == "scroll_refused" || profile == "wrong_header" {
