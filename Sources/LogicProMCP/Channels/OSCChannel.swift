@@ -798,7 +798,7 @@ actor OSCChannel: Channel {
         case .measured(let entry):
             guard let wanted else { return refuse(operation, "the value could not be placed") }
             return await writeMeasured(operation, entry, wanted, location, name: await latestText("/3/parname\(location.slot)") ?? entry.surfaceName,
-                                       plugin: .init(selected: selected, surfaceName: surfaceName, target: target.plugin, track: target.track, insert: target.insert),
+                                       plugin: .init(selected: selected, surfaceName: surfaceName, target: target.plugin, track: target.track, insert: target.insert, projectPath: params["project_expected_path"]),
                                        requested: params["value"] ?? "", identity: identity)
         case .display(let spec):
             return await drive(operation: operation, control: control, display: display,
@@ -1142,6 +1142,9 @@ actor OSCChannel: Channel {
     /// and each slot's value as Logic sent it for its page. Nil when a page could not be proved.
     func walkAllPages(pluginName: String) async
         -> (map: PluginParamIndexMap, readings: [PluginParamIndexMap.Location: ArrivedValue])? {
+        let initialPage = await latestNumber("/3/page#")
+        let initialPlugin = await latestText("/3/pluginname")
+        let undoStart = undo.count
         var mark = focusMark
         for _ in 0..<Self.parameterPageLimit {
             guard let current = await latestNumber("/3/page#"), current > 1 else { break }
@@ -1170,6 +1173,13 @@ actor OSCChannel: Channel {
             undo.append((3, "/3/page-", "/3/page#"))
             mark = moved
             index += 1
+        }
+        // Logic can ignore a page press after the editor closes. If the walk
+        // itself returned to the starting page, no inverse is left to send.
+        if let initialPage, let initialPlugin, undo.count > undoStart,
+           await isFresh("/3/page#", since: mark), await latestNumber("/3/page#") == initialPage,
+           await latestText("/3/pluginname") == initialPlugin {
+            undo.removeSubrange(undoStart...)
         }
         maps[PluginParamIndexMap.normalized(map.pluginName)] = map
         return (map, readings)
@@ -1492,7 +1502,11 @@ actor OSCChannel: Channel {
             }
             let away = current < headers.count ? 1 : -1
             guard await step(away) != nil, let back = await step(-away) else { return nil }
-            return await landed(since: back) ? (name, wantedNumber) : nil
+            guard await landed(since: back) else { return nil }
+            // Both steps have already been reversed. Keep the origin and AX
+            // selection checks, without stepping away and back a second time.
+            undo.removeLast(2)
+            return (name, wantedNumber)
         }
         for _ in 0..<headers.count {
             guard let stepMark = await step(wantedNumber > current ? 1 : -1) else { return nil }

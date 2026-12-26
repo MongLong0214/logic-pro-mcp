@@ -52,11 +52,17 @@ struct AudioDispatcher: OperationTraceDispatching {
         case "compare_spectra":
             return spectrumComparisonResult(params: params, runtime: runtime)
 
-        case "recommend_eq":
-            return eqRecommendationResult(command: command, params: params)
-
-        case "recommend_compressor":
-            return compressorRecommendationResult(command: command, params: params, runtime: runtime)
+        case "recommend_eq", "recommend_compressor":
+            let eq = command == "recommend_eq"
+            let result = eq ? eqRecommendationResult(command: command, params: params)
+                : compressorRecommendationResult(command: command, params: params, runtime: runtime)
+            guard result.isError != true, case .text(let text, _, _) = result.content.first,
+                  let object = JSONInspector.parse(Data(text.utf8)) as? [String: Any],
+                  let fingerprint = (object["analysis"] as? [String: Any])?["artifactFingerprint"] as? String,
+                  let rows = object["changes"],
+                  let receipt = PluginsDispatcher.issueAdvice(plugin: eq ? OSCParameterTable.channelEQ : OSCParameterTable.compressor,
+                                                               fingerprint: fingerprint, changes: rows) else { return result }
+            return toolTextResult(OSCChannel.merging(["recommendation": receipt], into: text))
 
         default:
             return Self.unhandledCommandResult(command, label: "audio")
