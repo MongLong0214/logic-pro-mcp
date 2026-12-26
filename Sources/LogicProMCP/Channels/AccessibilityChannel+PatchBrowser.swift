@@ -51,11 +51,67 @@ struct PatchBrowser {
         Self.elements(below: panel, runtime: runtime).filter { AXHelpers.getRole($0, runtime: runtime) == kAXButtonRole as String }
     }
 
+    // Logic also sorts by relevance. Only bisect a named column that
+    // explicitly advertises its ordering. A miss falls back to exact reads.
+    var ascendingNames: Bool? {
+        let columns: [AXUIElement] = AXHelpers.getAttribute(table, kAXColumnsAttribute, runtime: runtime) ?? []
+        for column in columns {
+            guard let direction: String = AXHelpers.getAttribute(column, kAXSortDirectionAttribute, runtime: runtime),
+                  direction == kAXAscendingSortDirectionValue as String || direction == kAXDescendingSortDirectionValue as String
+            else { continue }
+            let header: AXUIElement? = AXHelpers.getAttribute(column, kAXHeaderAttribute, runtime: runtime)
+            let title = AXHelpers.getTitle(column, runtime: runtime) ?? header.flatMap { AXHelpers.getTitle($0, runtime: runtime) }
+            guard title == "Name" || title == "이름" else { return nil }
+            return direction == kAXAscendingSortDirectionValue as String
+        }
+        return nil
+    }
+
+    func exactMatches(_ patch: String, rows: [AXUIElement], ascending: Bool?, scanned: inout Int,
+                      permitted: () -> Bool) -> [Int] {
+        func read(_ i: Int) -> String? {
+            guard permitted() else { return nil }
+            scanned += 1
+            return name(of: rows[i])
+        }
+        if let ascending {
+            var low = 0, high = rows.count
+            while low < high && permitted() {
+                let i = low + (high - low) / 2
+                guard let value = read(i) else { break }
+                if value == patch {
+                    var matches = [i]
+                    for step in [-1, 1] {
+                        var neighbour = i + step
+                        while rows.indices.contains(neighbour), read(neighbour) == patch {
+                            matches.append(neighbour)
+                            neighbour += step
+                        }
+                    }
+                    return matches
+                }
+                let order = value.localizedStandardCompare(patch)
+                if order == .orderedSame { break }
+                if (order == .orderedAscending) == ascending { low = i + 1 } else { high = i }
+            }
+        }
+        var matches: [Int] = []
+        for i in rows.indices {
+            if !permitted() || (i == 100 && !matches.isEmpty) { break }
+            if read(i) == patch { matches.append(i) }
+        }
+        return matches
+    }
+
     /// The text Logic shows as the row's name: the static text of one of its cells.
     func name(of row: AXUIElement) -> String? {
         for cell in AXHelpers.getChildren(row, runtime: runtime) {
-            for child in AXHelpers.getChildren(cell, runtime: runtime) where AXHelpers.getRole(child, runtime: runtime) == kAXStaticTextRole as String {
-                if let text: String = AXHelpers.getAttribute(child, kAXValueAttribute as String, runtime: runtime), !text.isEmpty { return text }
+            for child in AXHelpers.getChildren(cell, runtime: runtime) {
+                let values = AXHelpers.getNonHelpAttributes(child, [kAXRoleAttribute, kAXValueAttribute] as [String],
+                                                            runtime: runtime)
+                guard case .success(let role) = values[0], role as? String == kAXStaticTextRole as String,
+                      case .success(let value) = values[1], let text = value as? String, !text.isEmpty else { continue }
+                return text
             }
         }
         return nil
@@ -165,7 +221,8 @@ extension AccessibilityChannel {
             guard opened, PatchBrowser(in: window, runtime: runtime.ax) != nil else { return true }
             return await toggle(open: false)
         }
-        guard let browser = opening, !browser.rows.isEmpty else {
+        let originalCount = opening?.rows.count ?? 0
+        guard let browser = opening, originalCount > 0 else {
             let closed = await close()
             return refuse(.libraryPanelUnavailable, "Logic's Browser did not show its list", ["browser_restored": closed])
         }
@@ -182,7 +239,7 @@ extension AccessibilityChannel {
         }
         let foreignFilter = browser.isFiltered
 
-        mark("confirm_filter")
+        mark("confirm_filter rows=\(originalCount)")
         // Search, exact row, last look at the track, one write.
         _ = AXHelpers.setAttribute(browser.field, kAXValueAttribute as String, patch as CFString, runtime: runtime.ax)
         _ = AXHelpers.performAction(browser.field, kAXConfirmAction as String, runtime: runtime.ax)
@@ -198,7 +255,8 @@ extension AccessibilityChannel {
         }
         // A filter chip can appear before Logic replaces the previous results.
         // Both attempts share one budget. Never confirm the chip or select twice.
-        let limit = ContinuousClock.now + .seconds(2)
+        let settleUntil = ContinuousClock.now + .milliseconds(1500)
+        let limit = settleUntil + .seconds(1)
         func searching() -> Bool {
             !Task.isCancelled && !AXHelpers.requestDeadlineReached && ContinuousClock.now < limit
         }
@@ -206,62 +264,105 @@ extension AccessibilityChannel {
         var shownBefore: Bool?
         var candidate: AXUIElement?
         var hitCount = 0
-        var completeMiss = false
+        var scanned = 0, lastCount = 0
+        var originalList = false
+        var scanLimited = false
+        func expectedFilter() -> Bool {
+            if originalList {
+                return browser.filterButtons(patch).isEmpty && !browser.isFiltered && browser.searchText == ""
+            }
+            return browser.filterButtons(patch).count == 1
+        }
         for attempt in 1...2 {
             var rows: [AXUIElement] = []
             var previous = 0
             var hits: [Int] = []
-            var scanned = 0
-            let ready = await waitForEffect(2) {
-                guard searching() else { return true }
-                guard browser.filterButtons(patch).count == 1 else { previous = 0; return false }
-                rows = browser.rows
-                defer { previous = rows.count }
-                // An active chip can briefly leave a short list with no
-                // exact match. Wait for the hit before spending the retry.
-                guard !rows.isEmpty, rows.count == previous else { return false }
-                for position in rows.indices {
-                    if position == 100 && !hits.isEmpty { break }
-                    guard searching() else { return true }
-                    if browser.name(of: rows[position]) == patch { hits.append(position) }
-                    scanned += 1
+            let scanStart = scanned
+            while searching() {
+                if expectedFilter() {
+                    rows = browser.rows
+                    lastCount = rows.count
+                    if previous != rows.count { mark("count=\(rows.count) previous=\(previous)") }
+                    let stable = !rows.isEmpty && rows.count == previous
+                    let applied = originalList ? rows.count == originalCount :
+                        (rows.count != originalCount || ContinuousClock.now >= settleUntil)
+                    if stable && applied {
+                        let ascending = browser.ascendingNames
+                        let scanBegan = ProcessInfo.processInfo.systemUptime
+                        // Reserve the retry for the original list if the ranked
+                        // results are slow. A partial scan cannot authorize a write.
+                        let canRestore = attempt == 1 && !foreignFilter && typed.isEmpty && rows.count < originalCount
+                        let scanEnd = canRestore ? min(limit, ContinuousClock.now + .milliseconds(800)) : limit
+                        hits = browser.exactMatches(patch, rows: rows, ascending: ascending, scanned: &scanned,
+                                                    permitted: { searching() && ContinuousClock.now < scanEnd })
+                        let ms = Int((ProcessInfo.processInfo.systemUptime - scanBegan) * 1000)
+                        mark("scan_ms=\(ms) rows=\(rows.count) ascending=\(String(describing: ascending))")
+                        scanLimited = ContinuousClock.now >= scanEnd
+                        if scanLimited {
+                            hits = []
+                            break
+                        }
+                        if !hits.isEmpty || rows.count > 100 || ContinuousClock.now >= settleUntil { break }
+                    }
+                    previous = rows.count
+                } else {
+                    previous = 0
                 }
-                completeMiss = hits.isEmpty
-                return !hits.isEmpty || rows.count > 100
+                try? await Task.sleep(for: .milliseconds(100))
             }
             hitCount = hits.count
-            mark("attempt=\(attempt) rows=\(rows.count) scanned=\(scanned) hits=\(hitCount) first=\(hits.first ?? -1)")
-            guard ready, searching(), hitCount <= 1 else { break }
-            guard let position = hits.first else { continue }
-            func currentRow() -> AXUIElement? {
-                guard searching(), browser.filterButtons(patch).count == 1, browser.replaces == true else { return nil }
-                let current = browser.rows
-                let name = current.indices.contains(position) ? browser.name(of: current[position]) : nil
-                mark("rows=\(current.count) index=\(position) name=\(name ?? "<missing>")")
-                guard current.count == rows.count, name == patch,
-                      AXHelpers.getRole(current[position], runtime: runtime.ax) == kAXRowRole as String else { return nil }
-                return current[position]
+            mark("attempt=\(attempt) rows=\(lastCount) scanned=\(scanned - scanStart) hits=\(hitCount) first=\(hits.first ?? -1)")
+            guard searching(), hitCount <= 1 else { break }
+            var narrowed = rows.count < originalCount
+            if let position = hits.first {
+                func currentRow() -> AXUIElement? {
+                    guard searching(), expectedFilter(), browser.replaces == true else { return nil }
+                    let current = browser.rows
+                    narrowed = !current.isEmpty && current.count < originalCount
+                    let name = current.indices.contains(position) ? browser.name(of: current[position]) : nil
+                    mark("rows=\(current.count) index=\(position) name=\(name ?? "<missing>")")
+                    guard current.count == rows.count, name == patch,
+                          AXHelpers.getRole(current[position], runtime: runtime.ax) == kAXRowRole as String else { return nil }
+                    return current[position]
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+                if currentRow() != nil {
+                    guard let last = TrackRows(in: window, runtime: runtime), last.names == before.names,
+                          last.refusal(for: track, at: index) == nil else {
+                        let restored = await restore()
+                        return refuse(.targetIdentityMismatch, "the tracks or the selection changed while the Browser was read", ["browser_restored": restored])
+                    }
+                    shownBefore = stripButtons(old)?.contains(patch)
+                    mark("strip_read")
+                    if let fresh = currentRow(), searching() {
+                        candidate = fresh
+                        break
+                    }
+                }
             }
-            try? await Task.sleep(for: .milliseconds(50))
-            guard currentRow() != nil else { continue }
-            guard let last = TrackRows(in: window, runtime: runtime), last.names == before.names,
-                  last.refusal(for: track, at: index) == nil else {
-                let restored = await restore()
-                return refuse(.targetIdentityMismatch, "the tracks or the selection changed while the Browser was read", ["browser_restored": restored])
-            }
-            shownBefore = stripButtons(old)?.contains(patch)
-            mark("strip_read")
-            if let fresh = currentRow(), searching() {
-                candidate = fresh
-                break
+            // The chip can arrive before its results. An exact hit in
+            // the original list can disappear from Logic's ranked subset.
+            // Remove only our chip and search the original list afresh.
+            if attempt == 1, narrowed, !foreignFilter, typed.isEmpty,
+               browser.searchText == "", searching() {
+                let chips = browser.filterButtons(patch)
+                guard chips.count == 1,
+                      AXHelpers.performAction(chips[0], kAXPressAction as String, runtime: runtime.ax)
+                else { break }
+                originalList = true
+                mark("retry_original rows=\(originalCount)")
             }
         }
         guard let row = candidate else {
             let interrupted = Task.isCancelled || AXHelpers.requestDeadlineReached
-            let expired = ContinuousClock.now >= limit
-            mark("search_end interrupted=\(interrupted) limit=\(expired) complete_miss=\(completeMiss)")
+            let expired = scanLimited || ContinuousClock.now >= limit
+            mark("search_end interrupted=\(interrupted) limit=\(expired) rows=\(lastCount) scanned=\(scanned)")
             let restored = await restore()
-            if interrupted || (expired && !completeMiss) {
+            if expired && !interrupted {
+                return refuse(.searchLimitReached, "Browser search reached its time limit",
+                              ["rows": lastCount, "scanned": scanned, "browser_restored": restored])
+            }
+            if interrupted {
                 return refuse(.readbackUnavailable, "Patch search was interrupted", ["browser_restored": restored])
             }
             if hitCount == 1 {
