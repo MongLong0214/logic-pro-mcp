@@ -46,9 +46,17 @@ extension AccessibilityChannel {
     /// plug-in's window. The pop-up's own text stays on the old source after a choice (LB-158), so the source is the
     /// entry the menu marks, read again from a menu opened anew. A window opened for this is closed again.
     static func sideChain(
-        params: [String: String], writing: Bool, runtime: AXLogicProElements.Runtime = .production, timing: MixerPopupTiming = .live
+        params: [String: String], writing: Bool, runtime: AXLogicProElements.Runtime = .production, timing: MixerPopupTiming = .live,
+        scanDeadline: ContinuousClock.Instant? = nil
     ) async -> ChannelResult {
         let ax = runtime.ax
+        func remaining(_ seconds: Double) -> Double {
+            guard let scanDeadline else { return seconds }
+            return min(seconds, max(0, (scanDeadline - ContinuousClock.now) / .seconds(1)))
+        }
+        func scanningAllowed() -> Bool {
+            scanDeadline == nil || (remaining(1) > 0 && OperationTraceContext.canPrepareMenu)
+        }
         var extras: [String: Any] = ["operation": writing ? "mixer.set_side_chain_verified" : "mixer.get_side_chain_verified", "write_attempted": false]
         func refuse(_ error: HonestContract.FailureError, _ hint: String, _ more: [String: Any] = [:]) -> ChannelResult {
             .error(HonestContract.encodeStateC(error: error, hint: hint, extras: extras.merging(more) { $1 }))
@@ -122,6 +130,15 @@ extension AccessibilityChannel {
                 // LB-190: Open can redraw after a swallowed press. Only its
                 // button may change. Never press a cached button on retry.
                 for attempt in 0..<2 where window == nil {
+                    if scanDeadline != nil, let execution = AuxBus.execution, let journal = execution.journal {
+                        if let claim = execution.claim, !(await journal.owns(claim)) {
+                            return refuse(.cancelled, "Aux scan lost its journal claim.")
+                        }
+                        if let repair = ApprovedSessionRepair.current,
+                           !(await ApprovedSessionRepair.parentAllowsChoice(journal, key: repair.plan.idempotencyKey)) {
+                            return refuse(.cancelled, "The approved repair stopped before opening the editor.")
+                        }
+                    }
                     if attempt > 0 {
                         guard let (index, held) = AXPluginTrackBinding.requestedStrip(
                             track: track ?? -1, mixer: mixer, runtime: runtime),
@@ -144,8 +161,11 @@ extension AccessibilityChannel {
                     guard controls.count == 1, let target = controls.first?.element else {
                         return refuse(.windowOpenFailed, "The slot shows no single control that opens the plug-in's window.")
                     }
+                    guard scanningAllowed() else {
+                        return refuse(.cancelled, "Aux dependency scan stopped before opening the editor.")
+                    }
                     _ = AXHelpers.performAction(target, kAXPressAction as String, runtime: ax)
-                    window = await poll(1.5, every: timing.poll) { openWindow() }
+                    window = await poll(remaining(1.5), every: timing.poll) { openWindow() }
                 }
             }
             guard let window else { return refuse(.windowOpenFailed, "The plug-in's window did not open, or cannot be told from another one.") }
@@ -166,7 +186,7 @@ extension AccessibilityChannel {
                 }
                 return found.count == 1 ? found[0] : nil
             }
-            guard let selector = await poll(1, every: timing.poll, { popUp() }) else {
+            guard scanningAllowed(), let selector = await poll(remaining(1), every: timing.poll, { popUp() }) else {
                 return await done(refuse(.paramControlNotFound, "'\(observed)' shows no Side Chain pop-up in its window: this plug-in has none, or its header is hidden. Nothing was changed."))
             }
             func receiverCurrent() -> Bool {
@@ -182,7 +202,10 @@ extension AccessibilityChannel {
                 return CFEqual(now[slotIndex].element, slots[slotIndex].element)
             }
             func menu() async -> (popup: MixerPopup, entries: [SideChainSource.Entry], items: [AXUIElement])? {
-                guard receiverCurrent(), let popup = await MixerPopup.open(selector, in: [selector, window], timing: timing, runtime: ax) else { return nil }
+                guard receiverCurrent(), scanningAllowed() else { return nil }
+                var opening = timing
+                opening.popup = remaining(timing.popup)
+                guard let popup = await MixerPopup.open(selector, in: [selector, window], timing: opening, runtime: ax) else { return nil }
                 guard let read = sideChainEntries(in: popup.menu, runtime: ax) else {
                     _ = await popup.close(timing: timing, runtime: ax)
                     return nil
