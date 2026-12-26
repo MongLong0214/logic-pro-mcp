@@ -3179,9 +3179,14 @@ struct QualificationTransport: Sendable {
         field: String,
         phase: String
     ) throws -> (value: RestorableValue, raw: String, trackRef: String) {
-        _ = try? invoke(
+        // A refresh can outlive the resource request budget. Wait for its own
+        // reply before reading the value that may later be written back.
+        let refresh = try invoke(
             session, id: id, tool: "logic_system", command: "refresh_cache",
-            params: [:], phase: "\(phase).refresh")
+            params: [:], phase: "\(phase).refresh", timeout: try Self.readProbeRefreshTimeout())
+        guard !refresh.isError else {
+            throw QualificationTransportError.protocolViolation("\(phase).refresh: refresh_cache refused")
+        }
         let data = try resourceReadback(session, id: id + 1, uri: "logic://tracks", phase: phase)
         let raw = String(decoding: data, as: UTF8.self)
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],

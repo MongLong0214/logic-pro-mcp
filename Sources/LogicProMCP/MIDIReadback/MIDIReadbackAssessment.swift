@@ -10,10 +10,6 @@ import Foundation
 // initializer is fileprivate to THIS file, and `assessReadback` is its ONLY mint
 // site. No other production file can construct completeness; Codable can never
 // rehydrate it (see `CompletenessVerdict`'s decoder in MIDINoteReadback.swift).
-// Because the live-only proofs (timing, header identity, harvest exhaustion,
-// observed region, count semantics) have no production-constructible "proven"
-// case, a release build cannot satisfy the predicate at all, so it emits no
-// complete snapshot, so no false-complete readback can ship.
 
 /// Closed set of reasons a readback is not complete — one per predicate, so each
 /// fail-closed branch is individually testable.
@@ -415,7 +411,7 @@ private func exactIntInRange(_ raw: Double, _ range: ClosedRange<Int>) -> Int? {
     return range.contains(value) ? value : nil
 }
 
-private extension EventTimeConversion {
+extension EventTimeConversion {
     func ticks(_ cell: RawCell, position: Bool) -> Int64? {
         switch self {
         case let .fixedMeter(beats, divisions, ticks):
@@ -432,6 +428,7 @@ private extension EventTimeConversion {
                 total = sum
             }
             return total
+        case .emptyRegion: return nil
         case .tickContributions:
             return syntheticTicks(cell)
         }
@@ -483,5 +480,88 @@ private extension ColumnBinding {
     var headerRoles: [ColumnRole: AXColumnID]? {
         if case let .headerIdentity(proof) = self { return proof.roles }
         return nil
+    }
+}
+
+/// A saved placement supplies the origin, never the returned events. Validate
+/// the display grid against every occurrence, including identical overlaps.
+/// Restrict this conversion to a single, explicit 4/4 meter.
+struct SavedEventTiming: Sendable {
+    static let roles: [ColumnRole: AXColumnID] = [
+        .position: .init(id: AXLocalePolicy.eventListColumnPosition.canonical),
+        .length: .init(id: AXLocalePolicy.eventListColumnLengthInfo.canonical),
+        .pitch: .init(id: AXLocalePolicy.eventListColumnNumber.canonical),
+        .velocity: .init(id: AXLocalePolicy.eventListColumnValue.canonical),
+        .channel: .init(id: AXLocalePolicy.eventListColumnChannel.canonical)
+    ]
+    let divisions: Int64?
+    let calibration: CalibrationTriple?
+    var conversion: EventTimeConversion {
+        guard let divisions else { return .emptyRegion }
+        return .fixedMeter(beats: 4, divisions: divisions, ticks: Int64(LogicProjectData.Regions.ppq) / divisions)
+    }
+
+    static func eventCountMatches(_ text: String, total: Int, locale: String) -> Bool {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = value.prefix { ($0.isASCII && $0.isNumber) || $0 == "," }
+        guard !digits.isEmpty, parseCount(value) == total else { return false }
+        let unit = value.dropFirst(digits.count)
+        switch locale {
+        case "en-US": return unit == (total == 1 ? " Event" : " Events")
+        case "ko-KR": return unit == "개의 이벤트"
+        default: return false
+        }
+    }
+
+    static func resolve(_ rows: [RawEventRow], notes: [LogicProjectData.Note], origin: Int64,
+                        locale: String) -> Self? {
+        let ppq = LogicProjectData.Regions.ppq
+        guard origin >= 0,
+              ["en-US", "ko-KR"].contains(locale),
+              rows.allSatisfy({ row in
+                  row.count == 8 && row[.init(id: AXLocalePolicy.eventListColumnStatus.canonical)]?.valueDescription
+                      == (locale == "ko-KR" ? "노트" : "Note")
+              }) else { return nil }
+        if rows.isEmpty {
+            return notes.isEmpty ? Self(divisions: nil, calibration: nil) : nil
+        }
+        let saved = notes.compactMap { note -> MIDINoteEvent? in
+            guard note.tick >= LogicProjectData.Regions.barOne, note.length >= 0,
+                  note.velocity == 0 || note.length > 0,
+                  (0...127).contains(note.pitch), (0...127).contains(note.velocity),
+                  (1...16).contains(note.channel) else { return nil }
+            return .init(pitch: UInt8(note.pitch), startTicks: Int64(note.tick - LogicProjectData.Regions.barOne),
+                         durationTicks: Int64(note.length), velocity: UInt8(note.velocity), channel: UInt8(note.channel))
+        }
+        guard saved.count == notes.count else { return nil }
+        let ordered = comparisonNotes(saved, ppq: ppq)
+        guard ordered.count == rows.count else { return nil }
+        let lengthBars = Set(rows.compactMap { $0[.init(id: AXLocalePolicy.eventListColumnLengthInfo.canonical)]?.displayedGroup?.first })
+        var calibration: CalibrationTriple?
+        for row in rows {
+            guard let bar = row[.init(id: AXLocalePolicy.eventListColumnPosition.canonical)]?.displayedGroup?.first,
+                  let pitch = row[.init(id: AXLocalePolicy.eventListColumnNumber.canonical)]?.sliderValue,
+                  let velocity = row[.init(id: AXLocalePolicy.eventListColumnValue.canonical)]?.valueDescription.flatMap(Double.init),
+                  pitch > 16, pitch != velocity, Int64(exactly: pitch) != bar,
+                  Int64(exactly: velocity) != bar, !lengthBars.contains(bar) else { continue }
+            calibration = .init(pitch: pitch, velocity: velocity, startTickValue: bar)
+            break
+        }
+        guard let calibration else { return nil }
+        var match: Self?
+        for divisor in 1...ppq where ppq.isMultiple(of: divisor) {
+            guard !Task.isCancelled else { return nil }
+            let candidate = Self(divisions: Int64(divisor), calibration: calibration)
+            var parsed = [MIDINoteEvent]()
+            for row in rows {
+                guard let note = parseNote(row: row, roles: roles, regionStartTick: origin,
+                                           conversion: candidate.conversion) else { break }
+                parsed.append(note)
+            }
+            guard parsed.count == rows.count, comparisonNotes(parsed, ppq: ppq) == ordered else { continue }
+            guard match == nil else { return nil }
+            match = candidate
+        }
+        return match
     }
 }

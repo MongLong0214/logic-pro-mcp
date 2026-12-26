@@ -15,6 +15,14 @@ struct QualifiedProviderRegistry: Sendable {
         candidates.first { $0.qualified }?.provenance
     }
 
+    // Registry-wide eligibility alone cannot qualify another Logic build.
+    // No Desktop version/build/locale has a completed live receipt yet.
+    private static let eventListReceipts: Set<[String]> = []
+
+    func permitsEventList(version: String, build: String, locale: String) -> Bool {
+        publicProvider() == .eventListAX && Self.eventListReceipts.contains([version, build, locale])
+    }
+
     func candidateProvenances() -> [MIDIReadbackProvenance] {
         candidates.map(\.provenance)
     }

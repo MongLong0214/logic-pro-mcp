@@ -1,8 +1,8 @@
+import CryptoKit
 import Foundation
 
 /// Brackets the release-reachable, observation-only Event List probe with two complete reads of
-/// the exact selected-region set. This deliberately returns raw rows only: timing, PPQ and full
-/// virtualized traversal are not yet proved, so it cannot mint canonical notes or completeness.
+/// the exact selected-region set. Only the provider can upgrade the raw observation.
 enum SelectedRegionEventListReader {
     struct RegionIdentity: Equatable, Sendable {
         let name: String
@@ -30,16 +30,37 @@ enum SelectedRegionEventListReader {
         case identityTimingAndTraversalUnproven = "identity_timing_and_traversal_unproven"
     }
 
+    struct CanonicalRead: Equatable, Sendable {
+        let snapshot: MIDIRegionNoteSnapshot
+        let origin: Int64
+        let divisions: Int64?
+        let version: String
+        let build: String
+        let locale: String
+    }
+
     struct PartialRead: Equatable, Sendable {
+        var canonical: CanonicalRead?
+        var candidate: CanonicalRead?
+        var reusable = false
+        var comparison: RegionMatchVerdict?
         /// A raw observation is distinct from a resolved region with known canonical timing.
-        fileprivate var binding: RegistryResolvedIdentityProof?
+        var binding: RegistryResolvedIdentityProof?
         let selectedRegionObservation: RegionIdentity
         let rawRows: [RawEventRow]
         let liveHeaderTitles: [String]
         let rawItemCountText: String
         let rawRegionPath: String
         let observedRowsContentStable: Bool
-        let canonicalNotesComplete: Bool
+        var canonicalNotesComplete: Bool {
+            guard let canonical, let binding, observedRowsContentStable, rowSelectionRestored,
+                  canonical.snapshot.complete, canonical.snapshot.regionReference == binding.boundRegion,
+                  canonical.snapshot.notes.count == rawRows.count,
+                  binding.identity.name.utf8.elementsEqual(rawRegionPath.utf8),
+                  selectedRegionObservation.name.utf8.elementsEqual(rawRegionPath.utf8),
+                  binding.identity.startTick == canonical.origin else { return false }
+            return true
+        }
         let partialReason: PartialReason
         let writeAttempted: Bool
         let rowSelectionWriteAttempted: Bool
@@ -53,7 +74,7 @@ enum SelectedRegionEventListReader {
             rawItemCountText: String,
             rawRegionPath: String,
             observedRowsContentStable: Bool,
-            canonicalNotesComplete: Bool,
+            canonicalNotesComplete _: Bool,
             partialReason: PartialReason,
             writeAttempted: Bool,
             rowSelectionWriteAttempted: Bool? = nil,
@@ -66,7 +87,6 @@ enum SelectedRegionEventListReader {
             self.rawItemCountText = rawItemCountText
             self.rawRegionPath = rawRegionPath
             self.observedRowsContentStable = observedRowsContentStable
-            self.canonicalNotesComplete = canonicalNotesComplete
             self.partialReason = partialReason
             self.writeAttempted = writeAttempted
             self.rowSelectionWriteAttempted = rowSelectionWriteAttempted ?? writeAttempted
@@ -83,6 +103,7 @@ enum SelectedRegionEventListReader {
     }
 
     enum Refusal: Error, Equatable, Sendable {
+        case staleReference
         case selectionUnreadable
         case selectionScopeIncomplete
         case selectionGap(SavedTrackRail.Gap)
@@ -303,7 +324,45 @@ enum SelectedRegionEventListReader {
             response["reason"] = "timing_and_traversal_unproven"
             response["event_list_owner_proven"] = true
             response["region_ref"] = binding.boundRegion.targetRef.rawValue
-            response["region_ref_scope"] = "observation_only"
+            response["region_ref_scope"] = result.reusable ? "session_project" : "observation_only"
+        }
+        // The qualification probe compares a fingerprint against its own fixture.
+        // Unqualified observations never publish canonical notes or a verified result.
+        if let candidate = result.candidate {
+            let lines = candidate.snapshot.notes.map { note in
+                "\(note.startTicks),\(note.durationTicks),\(note.pitch),\(note.velocity),\(note.channel)"
+            }.sorted().joined(separator: ";")
+            let data = Data("\(candidate.snapshot.ppq)|\(candidate.origin)|\(lines)".utf8)
+            response["qualification_sha256"] = Data(SHA256.hash(data: data)).base64EncodedString()
+            response["logic_version"] = candidate.version
+            response["logic_build"] = candidate.build
+            response["logic_ui_locale"] = candidate.locale
+        }
+        if let comparison = result.comparison {
+            guard result.canonicalNotesComplete || result.candidate != nil else {
+                response["sequence_comparison"] = "incomplete_cannot_verify"
+                return HonestContract.jsonString(response)
+            }
+            let field = result.candidate == nil ? "sequence_comparison" : "qualification_comparison"
+            switch comparison {
+            case .match: response[field] = "match"
+            case .mismatch: response[field] = "sequence_mismatch"
+            case .incompleteCannotVerify: response[field] = "incomplete_cannot_verify"
+            }
+        }
+        if let canonical = result.canonical, result.canonicalNotesComplete {
+            response["reason"] = "complete_note_observation"
+            response["ppq"] = canonical.snapshot.ppq
+            response["origin_ticks_from_bar_one"] = canonical.origin
+            response["meter"] = "4/4"
+            if let divisions = canonical.divisions { response["divisions_per_beat"] = divisions }
+            response["logic_version"] = canonical.version
+            response["logic_build"] = canonical.build
+            response["logic_ui_locale"] = canonical.locale
+            response["notes"] = canonical.snapshot.notes.map { note -> [String: Any] in
+                ["pitch": note.pitch, "velocity": note.velocity, "channel": note.channel,
+                 "start_ticks": note.startTicks, "duration_ticks": note.durationTicks]
+            }
         }
         return HonestContract.jsonString(response)
     }
@@ -313,6 +372,10 @@ enum SelectedRegionEventListReader {
         let reportedError: Error = attemptFailure?.refusal ?? error
         let reason: String
         switch reportedError {
+        case let failure as SelectedMIDIRegion.ReferenceFailure:
+            reason = failure.rawValue
+        case Refusal.staleReference:
+            reason = "stale_region_ref"
         case Refusal.selectionUnreadable:
             reason = "selection_unreadable"
         case Refusal.selectionScopeIncomplete, Refusal.selectionGap, Refusal.selectionEvidence:
@@ -361,6 +424,10 @@ enum SelectedRegionEventListReader {
             "visible_rows_after_read": (attemptFailure?.visibleRowsAfterRead ?? .unknown).rawValue,
         ]
         switch reportedError {
+        case SelectedMIDIRegion.ReferenceFailure.stale, Refusal.staleReference:
+            response["next_step"] = "Select the intended region and obtain a new region_ref."
+        case SelectedMIDIRegion.ReferenceFailure.sequence:
+            response["next_step"] = "Use the sequence_ref issued for this region by record_sequence."
         case Refusal.selectionEvidence(let evidence): response["next_step"] = evidence.rawValue
         case Refusal.selectionGap(.timeline):
             response["selection_gap"] = "no_selected_item_on_scrollable_timeline"

@@ -34,6 +34,25 @@ private func e0TestFixture(
 }
 
 @Suite struct MIDIIndependentVerificationTests {
+    @Test func committedImportMatchesThenDetectsManualVelocityEdit() throws {
+        let expected = try RegionIdentityRegistrySeam.recording([
+            .init(pitch: 83, offsetTicks: 0, durationTicks: 240, velocity: 91, channel: 0)
+        ], region: e0RegionA)
+        let original = e0Note(83, dur: 480, vel: 91)
+        let changed = e0Note(83, dur: 480, vel: 92)
+        #expect(verifyRegion(observed: e0Observed(ppq: 960, notes: [original]), expected: expected) == .match)
+        #expect(verifyRegion(observed: e0Observed(ppq: 960, notes: [changed]), expected: expected)
+                == .mismatch(added: [changed], removed: [original]))
+        for other in [e0Observed(region: e0RegionB, ppq: 960, notes: [original]),
+                      MIDIRegionNoteSnapshot.makeCompleteForTesting(regionReference: e0RegionA, projectEpoch: 2,
+                                                                     ppq: 960, notes: [original])] {
+            guard case .incompleteCannotVerify = verifyRegion(observed: other, expected: expected) else {
+                Issue.record("Foreign region or project epoch accepted")
+                return
+            }
+        }
+    }
+
     // AC-4 (S1): an expected that is a note-identical COPY of the observed must NOT be
     // granted a positive match — R1 grants no positive verification.
     @Test func oToECopyDoesNotMatch() {
@@ -43,13 +62,10 @@ private func e0TestFixture(
         ) else { Issue.record("O→E copy must not be granted a positive match"); return }
     }
 
-    // AC-2 (S2): RegionMatchVerdict has NO positive-match case. An exhaustive switch
-    // over exactly {.mismatch, .incompleteCannotVerify} with no default proves no third
-    // (positive) case exists.
-    @Test func noExactMatchCaseExists() {
+    @Test func unprovenInputCanNeverGrantMatchOrMismatch() {
         let result = verifyRegion(observed: e0Observed(notes: [e0Note(60)]), expected: .unproven)
         switch result {
-        case .mismatch: break
+        case .match, .mismatch: Issue.record("No comparison without independent evidence")
         case .incompleteCannotVerify: break
         }
     }
