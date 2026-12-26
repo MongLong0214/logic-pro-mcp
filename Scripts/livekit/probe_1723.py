@@ -261,7 +261,16 @@ def ready_gain(it, name, track, limit=50):
         time.sleep(1)
 
 
-def open_gain(it, track):
+def select_gain_track(it, track, name):
+    if it.read_tracks_selected() != [track]:
+        it.call("tracks.select", {"index": track})
+    selected = it.settle("tracks_selected", lambda rows: rows == [track])
+    headers = list(map(norm, it.read_tracks()))
+    if selected != [track] or headers.count(name) != 1 or headers[track] != name:
+        raise RuntimeError(f"Gain selection {selected}, headers {headers}, expected {track} {name}")
+
+
+def open_gain(it, track, bar):
     if not it.read_mixer_visible():
         it.call("navigate.toggle_view", dict(view="mixer", visible=True))
         if not it.settle("mixer_visible", bool):
@@ -271,6 +280,21 @@ def open_gain(it, track):
     name = norm(tracks[track])
     if not name or sum(norm(t) == name for t in tracks) != 1:
         raise RuntimeError(f"uncertain header {track}: {tracks}")
+    def readiness(stage):
+        header = it.headers()[track]
+        it.note(stage=stage, selected=it.read_tracks_selected(),
+                header=[[it.get(e, k) for k in ("AXRole", "AXDescription", "AXEnabled", "AXValue")]
+                        for e in it.ax.children(header)],
+                mixer=it.get(it.pane("mixer"), "AXValue"),
+                strips_enabled=[[it.get(s, "AXDescription"), it.get(s, "AXEnabled")]
+                                for s in mixer_strips(it, it.window())])
+
+    readiness("before selection")
+    select_gain_track(it, track, name)
+    readiness("after selection")
+    # Visit the saved lane before opening Controls, as in the working calibration capture.
+    seek(it, bar)
+    readiness("after seek")
     before = windows(it)
     for attempt in (1, 2):
         button = ready_gain(it, name, track)
@@ -284,7 +308,8 @@ def open_gain(it, track):
         it.note(attempt=attempt, opener=attributes, frame=it.ax.frame(button),
                 frontmost=it.get(it.app(), "AXFrontmost"), before=snapshot(it, windows(it)))
         it.window()
-        if windows(it) != before or attributes["AXEnabled"] != 1 or attributes["AXRole"] != "AXButton":
+        if (it.read_tracks_selected() != [track] or windows(it) != before
+                or attributes["AXEnabled"] != 1 or attributes["AXRole"] != "AXButton"):
             raise RuntimeError(f"Gain opener changed or disabled {attributes}")
         status = it.ax.perform(button, "AXPress")
         it.note(open_gain=status, focused=it.get(button, "AXFocused"))
@@ -310,7 +335,7 @@ def open_gain(it, track):
 
 
 def gain_values(it, track, bars):
-    name, editor = open_gain(it, track)
+    name, editor = open_gain(it, track, bars[0])
 
     def elements(role):
         return [e for e, _ in it.ax.walk(editor, 14) if it.get(e, "AXRole") == role]
