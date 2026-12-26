@@ -15,6 +15,7 @@ What is here was written for live_1039_plain_letters_under_2set_korean.py and me
 This module drives nothing by itself; a harness that imports it holds LIVE.lock.
 """
 
+from functools import lru_cache
 import json
 import os
 import re
@@ -31,10 +32,16 @@ SETTLE = 1.2
 READY_WAIT = 40.0
 
 
+@lru_cache(maxsize=1)
+def _labels(path):
+    # The canon is a fixed input for a harness process, unlike live AX values.
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)["labels"]
+
+
 def label(key):
     """(mode, names) for one canon key."""
-    with open(LABELS, encoding="utf-8") as handle:
-        row = json.load(handle)["labels"][key]
+    row = _labels(LABELS)[key]
     return row.get("match") or "exact", [row["canonical"], *row["variants"]]
 
 

@@ -1,0 +1,76 @@
+"""Run one bounded batch on recipe_runner.Live's disposable fixture. Repeat per locale."""
+import argparse
+import contextlib
+import json
+from pathlib import Path
+import tempfile
+import traceback
+
+import recipe_runner as runner
+
+
+def run(args, operations):
+    outcomes = {}
+    try:
+        args.out.mkdir(parents=True, exist_ok=False)
+        with tempfile.TemporaryDirectory(dir=args.out) as tmp, (args.out / "run.log").open("w") as log:
+            opts = argparse.Namespace(binary=args.binary, out=tmp, only=",".join(operations),
+                                      release=False, typing=False, behind=False, limit=460)
+            with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
+                runner.live(opts)
+            for name in ("records.jsonl", "results.json", "server.stderr"):
+                path = Path(tmp) / name
+                if path.exists():
+                    path.rename(args.out / name)
+        report = runner.read_result(args.out / "results.json")
+        if (report["complete"] is not True or report["locale"] not in runner.LOCALES
+                or report["sha256"] != runner.sha256(args.binary) or "error" in report
+                or report["selected"] != operations):
+            raise ValueError(report.get("error", "incomplete or mismatched run"))
+        with (args.out / "records.jsonl").open() as stream:
+            records = [row for row in map(json.loads, stream) if "row" in row]
+        if [row["row"] for row in records] != operations:
+            raise ValueError("missing or repeated row observations")
+        for row in records:
+            op = row["row"]
+            if (report["results"][op] == row["verdict"] == "pass" and row["wrong"] == row["lost"] == []
+                    and row["before"] is not None and row["after"] is not None):
+                outcomes[op] = None
+            else:
+                outcomes[op] = " ".join(str((row["wrong"], row["lost"], row["before"], row["after"])).split())
+    except (Exception, SystemExit) as error:
+        source = traceback.extract_tb(error.__traceback__)[-1]
+        outcomes = dict.fromkeys(operations, f"{Path(source.filename).name}:{source.lineno} " +
+                                 (" ".join(str(error).split()) or "incomplete"))
+    for point, error in outcomes.items():
+        print(f"FAIL {point} {error}" if error else f"PASS {point}")
+    passed = sum(value is None for value in outcomes.values())
+    print(f"RESULT {passed}/{len(operations)}")
+    return int(passed != len(operations))
+
+
+def batches():
+    return [
+        ["project.inspect_session", "mixer.get_output_verified", "mixer.set_output_verified",
+         "mixer.get_input_bus_verified", "mixer.set_send_output_verified", "mixer.get_send_destination_verified"],
+        ["mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified",
+         "mixer.set_send_mode_verified", "mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified"],
+        ["mixer.set_input_bus_verified", "mixer.get_side_chain_verified", "mixer.set_side_chain_verified"],
+        ["tracks.scan_library", "tracks.resolve_path", "tracks.set_instrument", "tracks.scan_plugin_presets"],
+        ["transport.toggle_autopunch", "transport.rewind", "transport.fast_forward"],
+        ["project.organize_plan", "project.plan_session_repair", "project.apply_session_repair"],
+        ["midi.step_input"],
+        ["tracks.create_audio", "tracks.create_instrument", "tracks.create_drummer", "tracks.create_external_midi"],
+        ["transport.record", "transport.rewind_continuous", "transport.fast_forward_continuous"],
+        ["plugins.plan_parameter_changes"],
+        ["project.cleanup_apply"],
+    ]
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--binary", required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--batch", type=int, choices=range(1, 12), default=1)
+    args = parser.parse_args()
+    raise SystemExit(run(args, batches()[args.batch - 1]))
