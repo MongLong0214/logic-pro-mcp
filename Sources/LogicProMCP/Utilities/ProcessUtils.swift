@@ -591,6 +591,24 @@ enum ProcessUtils {
         pid > 0 && (kill(pid, 0) == 0 || errno == EPERM)
     }
 
+    /// The application registry can be stale in a server without a run loop. Count
+    /// processes, including two copies of one edition, by their live executable bundles.
+    static func runningLogicBundleIDs(
+        from processes: String = inProcessProcessList(),
+        matches: (pid_t, String) -> Bool = { pid($0, runsBundle: $1) }
+    ) -> [String]? {
+        // Even an idle Mac has processes. A failed enumeration cannot prove Logic is closed.
+        guard !processes.isEmpty else { return nil }
+        let known = LogicProTarget.knownBundleIDs
+        return processes.split(whereSeparator: \.isNewline).compactMap { line in
+            let fields = line.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+            guard fields.count == 2, let id = pid_t(fields[0]), id > 0,
+                  let name = fields[1].split(separator: "/").last,
+                  LogicProTarget.isLogicProcessName(String(name)) else { return nil }
+            return known.first(where: { matches(id, $0) })
+        }
+    }
+
     /// `pid executable-path` lines for every process this user can read, like `ps -axo pid=,comm=`.
     static func inProcessProcessList() -> String {
         let capacity = proc_listallpids(nil, 0)

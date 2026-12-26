@@ -36,6 +36,68 @@ struct Issue1984OfflineEditionTests {
               launch: { scripts.open($0, $1) })
     }
 
+    @Test func kernelInventoryCountsLiveExecutablesByBundle() {
+        let desktop = Self.desktop, studio = Self.studio
+        let bundles: [Int32: String] = [31: desktop, 32: studio, 33: desktop, 34: "org.other"]
+        func inventory(_ lines: String) -> [String]? {
+            ProcessUtils.runningLogicBundleIDs(from: lines) { bundles[$0] == $1 }
+        }
+        let one = "31 /Applications/Logic Pro.app/Contents/MacOS/Logic Pro"
+        let two = "32 /Applications/Logic Pro Creator Studio.app/Contents/MacOS/Logic Pro Creator Studio"
+        let renamed = "33 /Volumes/Music/Alternate.app/Contents/MacOS/Logic Pro"
+        #expect(inventory(one) == [desktop])
+        #expect(inventory(one + "\n" + two) == [desktop, studio])
+        #expect(inventory(renamed) == [desktop])
+        #expect(inventory(one + "\n" + renamed) == [desktop, desktop])
+        #expect(inventory("34 /tmp/Foreign.app/Contents/MacOS/Logic Pro") == [])
+        #expect(inventory("35 /Applications/Quit.app/Contents/MacOS/Logic Pro") == [])
+        #expect(inventory("36 /usr/bin/other") == [])
+        #expect(inventory("") == nil)
+    }
+
+    @Test func unavailableTableCannotProveDocumentsClosedOrAuthorizeSave() async {
+        let scripts = Scripts()
+        let live = OfflineProjectEditor.Session.live(router: ChannelRouter(), running: { nil },
+            script: { scripts.answer($0) })
+        #expect(await live.openDocuments() == nil)
+        let saved = await live.save("/x/Song.logicx")
+        #expect(!saved)
+        #expect(scripts.all.isEmpty)
+    }
+
+    @Test func offlineSaveUsesKernelWhenApplicationRegistryIsEmpty() async throws {
+        typealias Base = Issue1906OfflineEditorTests
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let source = try Base.makeProject(in: dir)
+        let copy = dir.appendingPathComponent("Edited.logicx")
+        let logic = Base.FakeLogic()
+        let live = OfflineProjectEditor.Session.live(router: ChannelRouter(), running: {
+            ProcessUtils.runningLogicBundleIDs(from: "31 /Applications/Renamed.app/Contents/MacOS/Logic Pro") {
+                $0 == 31 && $1 == Self.desktop
+            }
+        }, target: { Self.studio }, script: { source in
+            guard source.contains(Self.desktop) else { return nil }
+            return source.contains("save targetDoc") ? "saved" : logic.front ?? ""
+        })
+        logic.front = source.path
+        #expect(await live.openDocuments() == [source.path])
+        logic.front = nil
+        var session = logic.session()
+        let resave = session.save
+        session.openDocuments = live.openDocuments
+        session.frontDocument = live.frontDocument
+        session.save = { path in
+            guard await live.save(path) else { return false }
+            return await resave(path)
+        }
+        let request = OfflineProjectEditor.Request(source: source.path, destination: copy.path, owned: false,
+            operations: [.pan(channel: "Inst 1", value: -20)])
+        let result = await OfflineProjectEditor.run(request, session: session)
+        #expect(result.success, "\(result.json)")
+        #expect(logic.log == ["open", "save", "close", "open", "save", "close"])
+    }
+
     @Test func saveReportsTheFailingAppleEventWithoutRetrying() async throws {
         let scripts = Scripts()
         let live = session(running: [Self.desktop], installed: Self.desktop, scripts)
