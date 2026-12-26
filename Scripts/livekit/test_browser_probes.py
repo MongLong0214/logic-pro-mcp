@@ -38,15 +38,17 @@ class BrowserProbes(unittest.TestCase):
                 with patch.object(timing, "skip_tables"), patch.object(timing, "pane"), \
                      patch.object(timing, "browser", return_value=(1, 2, 3)), patch.object(timing, "added_audio", return_value=True), \
                      patch.object(timing.time, "sleep"), patch.object(timing, "uptime_ns", return_value=0), \
-                     patch.object(timing.subprocess, "check_output", return_value="1"):
+                     patch.object(timing.subprocess, "check_output", return_value="1"), patch("builtins.print") as output:
                     with (self.assertRaises(RuntimeError) if suffix else nullcontext()):
                         timing.measure(it, lambda name, ok, detail: results.update({name: ok}))
-                self.assertFalse(results["reporter_environment"])
+                self.assertNotIn("reporter_environment", results)
+                output.assert_any_call("NOTE reporter_environment", "diagnostic only", it.environment, flush=True)
                 self.assertEqual(results["timeout_search_end"], not suffix)
 
     def test_async_poller_roots_are_distinct_from_command_searches(self):
         for symbol in ("15readTrackStates12stoppingWhen", "15readMixerStates12stoppingWhen",
-                       "17defaultGetMarkers7runtime", "24defaultGetTransportState7runtime"):
+                       "17defaultGetMarkers7runtime", "24defaultGetTransportState7runtime",
+                       "21defaultGetProjectInfo7runtime"):
             self.assertTrue(timing.poller_root("_$s11LogicProMCP20AccessibilityChannelC" + symbol))
         for symbol in ("15readTrackStates4from", "17defaultGetRegions7runtime", "trackHeader"):
             self.assertFalse(timing.poller_root("_$s11LogicProMCP20AccessibilityChannelC" + symbol))
@@ -196,6 +198,39 @@ class BrowserProbes(unittest.TestCase):
                 elif failure != "smart":
                     self.assertTrue(results["retained_on_B"])
                     self.assertEqual(results["load_only_B"], failure is None)
+
+    def test_sheet_close_can_clear_the_probe_edit_before_dismissing(self):
+        for case in ("clear", "edit", "adjacent", "stuck"):
+            with self.subTest(case=case):
+                it = Mock()
+                attrs = {"app": {"AXWindows": ["panel"]},
+                         "panel": {"AXRole": "AXWindow", "AXIdentifier": "save-panel",
+                                   "AXCancelButton": "cancel", "AXChildren": ["sheet"]},
+                         "sheet": {"AXRole": "AXSheet", "AXIdentifier": "GoToWindow", "AXCancelButton": "close"},
+                         "field": {"AXValue": "/probe/", "AXIdentifier": "PathTextField"},
+                         "other": {"AXRole": "AXWindow", "AXModal": True, "AXChildren": []}}
+                it.get.side_effect = lambda e, key: attrs[e].get(key)
+                it.ax.walk.return_value = [("field", 1)]
+                it.ax.f = {"AXUIElementCopyAttributeValue": lambda *a: (-25205, None)}
+                pressed = []
+
+                def press(button, action):
+                    self.assertEqual(action, "AXPress")
+                    pressed.append(button)
+                    if len(pressed) == 1:
+                        attrs["field"]["AXValue"] = "/foreign/" if case == "edit" else ""
+                        if case == "adjacent":
+                            attrs["app"]["AXWindows"].append("other")
+                    elif case == "clear":
+                        attrs["panel"]["AXChildren"] = []
+                    return 0
+
+                it.ax.perform.side_effect = press
+                with patch.object(bounce.time, "sleep"):
+                    ok = bounce.safe_cancel(it, "app", [], "panel", "sheet", "field", ["/probe/"])
+                self.assertEqual(ok, case == "clear")
+                self.assertEqual(pressed, {"clear": ["close", "close", "cancel"],
+                                           "stuck": ["close", "close"]}.get(case, ["close"]))
 
     def test_adjacent_dialog_or_missing_role_forbids_panel_cancel(self):
         for extra in ("bounce", "unknown", "split", "delayed", None):

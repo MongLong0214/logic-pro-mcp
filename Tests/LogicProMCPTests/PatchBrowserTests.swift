@@ -17,6 +17,8 @@ struct PatchBrowserTests {
         var tracks = ["Drums", "Bass"], selected = 1
         var onStripRead: ((Logic) -> Void)?
         var rowReads = 0, confirmations = 0
+        var priorChip = false
+        var transientCounts: [Int] = []
         var onSearch: ((Logic) -> Void)?
         var loads = true, userNamed = false, menuWasOpened = false, strip = ["Studio Grand", "EQ"]
 
@@ -42,7 +44,13 @@ struct PatchBrowserTests {
             b.setAttribute(toggle, kAXValueAttribute, NSNumber(value: replaces ? 1 : 0))
             if menuWasOpened { b.setAttribute(menuItem, kAXTitleAttribute, (shown ? AXLocalePolicy.hideBrowserMenuItem : AXLocalePolicy.showBrowserMenuItem).canonical) }
             b.setChildren(window, shown ? [rail, panel] : [rail])
-            b.setChildren(panel, [toggle, field] + (filter == nil ? [] : [chip]) + [table])
+            let userChip = b.element(13), clear = b.element(14)
+            b.setAttribute(userChip, kAXRoleAttribute, kAXButtonRole)
+            b.setAttribute(userChip, kAXDescriptionAttribute, "Vintage")
+            b.setAttribute(clear, kAXRoleAttribute, kAXButtonRole)
+            b.setAttribute(clear, kAXIdentifierAttribute, PatchBrowser.clearFiltersIdentifier)
+            let prior = priorChip ? [userChip, clear] : []
+            b.setChildren(panel, [toggle, field] + prior + (filter == nil ? [] : [chip]) + [table])
             if let filter { b.setAttribute(chip, kAXDescriptionAttribute, filter) }
             b.setAttribute(table, kAXRowsAttribute, patches.enumerated().map { i, name in
                 let row = b.element(200 + i * 3), cell = b.element(201 + i * 3), text = b.element(202 + i * 3)
@@ -64,7 +72,13 @@ struct PatchBrowserTests {
         var fieldText: String? { AXHelpers.getAttribute(field, kAXValueAttribute, runtime: runtime.ax) }
         var runtime: AXLogicProElements.Runtime {
             b.makeLogicRuntime(appElement: app, attributeValueHandler: { [self] element, key in
-                if CFEqual(element, table), key == kAXRowsAttribute as String { rowReads += 1 }
+                if CFEqual(element, table), key == kAXRowsAttribute as String {
+                    rowReads += 1
+                    if confirmations > 0, !transientCounts.isEmpty {
+                        let count = transientCounts.removeFirst()
+                        return (0..<count).map { b.element(200 + 3 * $0) } as NSArray
+                    }
+                }
                 return nil
             }, setAttributeHandler: { [self] element, attribute, value in
                 if attribute == kAXSelectedAttribute as String, let i = patches.indices.first(where: { CFEqual(element, b.element(200 + $0 * 3)) }) {
@@ -77,6 +91,7 @@ struct PatchBrowserTests {
                 if CFEqual(element, menuItem) { menuPresses += 1; shown.toggle(); draw(filter: nil) }
                 if CFEqual(element, field), action == "AXConfirm" { confirmations += 1; rowReads = 0; let text = fieldText; b.setAttribute(field, kAXValueAttribute, ""); draw(filter: text); onSearch?(self) }
                 if CFEqual(element, chip) { draw(filter: nil) }
+                if CFEqual(element, b.element(13)) { priorChip = false; draw(filter: nil) }
                 return true
             })
         }
@@ -252,6 +267,44 @@ struct PatchBrowserTests {
         let second = await inBrowser.load()
         #expect(second["error"] as? String == "ambiguous_target_name" && second["patches_with_this_name"] as? Int == 2)
         #expect(inBrowser.selections == 0 && !inBrowser.shown)
+    }
+
+    @Test(arguments: ["unfiltered", "chip and text", "just removed"])
+    func loadThroughTransientBrowserResults(_ state: String) async throws {
+        let logic = Logic()
+        logic.shown = true
+        logic.userNamed = true
+        logic.patches = ["Other", "Vintage Upright"]
+        if state != "chip and text" {
+            logic.patches += (0..<1_000).map { "Other \($0)" }
+        }
+        logic.priorChip = state != "unfiltered"
+        logic.draw(filter: nil)
+        if state == "just removed" {
+            #expect(AXHelpers.performAction(logic.b.element(13), kAXPressAction as String, runtime: logic.runtime.ax))
+        }
+        let typed = state == "chip and text" ? "warm pad" : ""
+        logic.b.setAttribute(logic.field, kAXValueAttribute, typed)
+        // A short intermediate list can persist across several polls.
+        logic.transientCounts = state == "unfiltered" ? [] : [0, 1, 1, 1, 1, 0]
+        let path = "Acoustic Piano/Vintage Upright"
+        let result = await logic.load(path, disk: [path])
+        #expect(result["state"] as? String == "A")
+        #expect(logic.confirmations == 1 && logic.selections == 1)
+        #expect(result["verify_source"] as? String == "channel_strip_setting")
+        #expect(logic.strip.first == "Vintage Upright" && logic.tracks == ["Drums", "Bass"])
+        let browser = try #require(PatchBrowser(in: logic.window, runtime: logic.runtime.ax))
+        #expect(browser.filterButtons("Vintage").count == (state == "chip and text" ? 1 : 0))
+        #expect(browser.searchText == typed && !logic.filtered)
+    }
+
+    @Test func stableFilteredTableMayHaveMoreThanAThousandRows() async {
+        let logic = Logic()
+        logic.patches += (0..<999).map { "Other \($0)" }
+        let result = await logic.load()
+        #expect(result["state"] as? String == "A")
+        #expect(logic.selections == 1 && logic.strip.first == "Sub Bass")
+        #expect(logic.confirmations == 1 && !logic.filtered && !logic.shown)
     }
 
     @Test(arguments: [1, 2])
