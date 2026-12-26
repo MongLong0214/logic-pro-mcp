@@ -697,11 +697,12 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 }
             }
             // #1688: dry run only. Plans over a retained inspect_session capture; writes nothing.
-            guard Set(params.keys).isSubset(of: ["snapshot_id", "overrides"]),
+            guard Set(params.keys).isSubset(of: ["snapshot_id", "overrides", "steps"]),
+                  params["steps"] == nil || params["steps"] == .array([.string("name")]),
                   case .string(let snapshot)? = params["snapshot_id"], !snapshot.isEmpty,
                   let overrides = SessionOrganizePlanner.parseOverrides(params["overrides"]) else {
                 return toolStateCResult(.invalidParams,
-                    hint: "organize_plan requires snapshot_id from inspect_session; overrides is an array of unique {target_ref: trk_..., group?, name?} with at least one of group or name",
+                    hint: "organize_plan requires snapshot_id from inspect_session and accepts unique overrides with target_ref plus group, name or color. For a canonical naming plan request only the name step and omit color.",
                     extras: ["write_attempted": false])
             }
             guard let inspection = await cache.retainedInspection(id: snapshot),
@@ -787,6 +788,15 @@ struct ProjectDispatcher: OperationTraceDispatching {
             let plan = SessionOrganizePlanner.plan(
                 snapshotID: snapshot, projectRef: projectRef, inputs: inputs, overrides: overrides,
                 coverage: tracks.coverage, coverageReasons: reasons)
+            if params["steps"] != nil {
+                guard overrides.allSatisfy({ $0.color == nil }),
+                      let intent = SessionOrganizePlanner.namingIntent(plan) else {
+                    return toolStateCResult(.invalidParams, hint: "A name-only plan needs bound targets and 1–16 valid name changes.",
+                                            extras: ["write_attempted": false])
+                }
+                return await handle(command: "plan_session_repair", params: intent, router: router,
+                                    cache: cache, targetRegistry: targetRegistry)
+            }
             guard let data = try? JSONSerialization.data(withJSONObject: plan, options: [.sortedKeys]),
                   let json = String(data: data, encoding: .utf8) else {
                 return toolStateCResult(.invalidParams, hint: "organize_plan serialization failed",

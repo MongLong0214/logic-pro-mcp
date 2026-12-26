@@ -1116,7 +1116,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 }
             }
             let saga = SagaPlan(steps: sagaSteps,
-                idempotencyKey: key, canonicalPlanID: id, canonicalDigest: digest)
+                idempotencyKey: key, canonicalPlanID: id, canonicalDigest: digest,
+                canonicalStepIDs: steps.compactMap { $0.objectValue?["id"]?.stringValue })
             return .init(plan: saga, projectRef: issued, document: captured.document, nameGoals: goals,
                 renameCapture: renameCapture, selectionOrigin: captured.selectionOrigin,
                 cacheProjectEpoch: source.capture.projectEpoch, outputTask: captured.output, sendTask: captured.send, inputTask: captured.input,

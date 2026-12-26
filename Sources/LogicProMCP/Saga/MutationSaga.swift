@@ -34,6 +34,7 @@ struct SagaPlan: Codable, Equatable, Sendable {
     let idempotencyKey: String
     var canonicalPlanID: String? = nil
     var canonicalDigest: String? = nil
+    var canonicalStepIDs: [String]? = nil
 }
 
 enum StepResultState: String, Codable, Equatable, Sendable {
