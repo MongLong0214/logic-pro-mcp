@@ -713,7 +713,19 @@ struct SelectedMIDIRegion {
               AccessibilityChannel.observedRegionKind(entry.info) == "midi" else { return unavailable() }
         guard let area: AXUIElement = AXHelpers.getAttribute(entry.item, kAXParentAttribute, runtime: ax),
               AXHelpers.getRole(area, runtime: ax) == kAXLayoutAreaRole as String else { return unavailable() }
-        guard let parent: AXUIElement = AXHelpers.getAttribute(area, kAXParentAttribute, runtime: ax), CFEqual(parent, content) else { return unavailable() }
+        let laneParent: Result<AXUIElement?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+            area, kAXParentAttribute, runtime: ax)
+        let issue: String?
+        switch laneParent {
+        case .failure(let error): issue = error.diagnosticLabel
+        case .success(nil): issue = "absent"
+        case .success(let parent?): issue = CFEqual(parent, content) ? nil : "different"
+        }
+        if let issue {
+            let indices = lanes.indices.filter { CFEqual(lanes[$0], area) }
+            Log.info("MIDI lane parent=\(issue) forwardIndices=\(indices) expected=\(region.trackIndex)", subsystem: "midi")
+            return unavailable()
+        }
         guard AXLocalePolicy.trackContentExplicit.containsNormalized(AXHelpers.getDescription(content, runtime: ax) ?? ""),
               let owner: AXUIElement = AXHelpers.getAttribute(content, kAXWindowAttribute, runtime: ax),
               CFEqual(owner, window) else { return unavailable() }

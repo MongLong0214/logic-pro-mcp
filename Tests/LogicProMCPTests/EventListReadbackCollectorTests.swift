@@ -1658,6 +1658,24 @@ import Testing
         }
     }
 
+    @Test(arguments: ["absent", "foreign", "timeout"])
+    func laneInContentWithoutReciprocalParentCannotAuthorizePaging(_ fault: String) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let lane = b.element(5003)
+        let foreign = b.element(5087)
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueResultHandler: { node, key in
+            guard CFEqual(node, lane), key == kAXParentAttribute as String else { return nil }
+            if fault == "timeout" { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
+            if fault == "foreign" { return .success(foreign) }
+            return .success(nil)
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        #expect(throws: SelectedRegionEventListReader.Refusal.regionBindingUnavailable) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(b.setCalls.isEmpty)
+    }
+
     @Test(arguments: [false, true])
     func productionReaderRejectsForeignOrAmbiguousOwnerBeforeSelectionWrite(hollow: Bool) throws {
         for fault in ["header", "aggregate", "path", "duplicate", "notMIDI"] {

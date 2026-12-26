@@ -125,6 +125,46 @@ class Probe302Tests(unittest.TestCase):
         answer["notes"] = []
         self.assertFalse(probe.agrees(answer, notes, 7680))
 
+    def test_control_focus_requires_unique_forward_membership_and_header(self):
+        it = Mock()
+        it.headers.return_value = ["header"]
+        it.read_tracks.return_value = ["Lane302Owner"]
+        it.window.return_value = "win"
+        it.read_tracks_selected.return_value = [0]
+        fields = {"header": {"AXParent": "rail", "AXRole": "AXLayoutItem"},
+                  "rail": {"AXWindow": "win", "AXDescription": "Track Headers"}}
+        it.get.side_effect = lambda node, key: fields[node].get(key)
+        it.L.matches.return_value = True
+        it.ax.children.return_value = ["header"]
+        it.ax.set.return_value = 0
+        links = dict(forward_indices=[0], item_indices=[0], parent_link="unread",
+                     header_selected=False, root_window=True)
+        for change in [dict(parent_link="different"), dict(root_window=False), dict(header_selected=None),
+                       dict(forward_indices=[0, 0]), dict(item_indices=[1]), dict(parent_link="same")]:
+            self.assertFalse(probe.focus_control_header(it, "win", {**links, **change}))
+        it.ax.set.assert_not_called()
+        with patch.object(probe.time, "sleep"):
+            self.assertTrue(probe.focus_control_header(it, "win", links))
+        it.ax.set.assert_called_once_with("rail", "AXSelectedChildren", ["header"])
+
+    def test_missing_lane_parent_is_distinct_from_foreign_parent(self):
+        it = Mock()
+        it.content_area.return_value = "root"
+        it.headers.return_value = ["header"]
+        fields = {"item": {"AXParent": "lane"}, "lane": {"AXChildren": ["item"]},
+                  "root": {"AXWindow": "win", "AXChildren": ["lane"]},
+                  "header": {"AXSelected": False}, "other": {"AXWindow": "win"}}
+        it.get.side_effect = lambda node, key: fields[node].get(key)
+        native = Mock(side_effect=[(-25212, None), (0, "other"), (0, "root")])
+        it.ax.f = {"AXUIElementCopyAttributeValue": native}
+        for expected, code in [("unread", -25212), ("different", 0), ("same", 0)]:
+            seen = probe.lane_links(it, "win", "item")
+            self.assertEqual(seen["parent_status"], code)
+            self.assertEqual(seen["parent_link"], expected)
+            self.assertEqual(seen["forward_indices"], [0])
+            self.assertEqual(seen["item_indices"], [0])
+            self.assertFalse(seen["header_selected"])
+
     def test_selected_flag_does_not_hide_a_different_lane_selection(self):
         it = Mock()
         fields = {"region": {"AXParent": "lane", "AXSelected": True},
