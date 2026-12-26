@@ -253,6 +253,7 @@ struct QualificationMutationRestoreRecord: Codable, Equatable, Sendable {
                   let observed = Self.track(after, index: 0),
                   let oldRef = old["track_ref"] as? String, !oldRef.isEmpty,
                   let observedRef = observed["track_ref"] as? String, oldRef == observedRef,
+                  field != "pan" || (old["panObserved"] as? Bool == true && observed["panObserved"] as? Bool == true),
                   let oldValue = QualificationTransport.RestorableValue(old[field]),
                   let observedValue = QualificationTransport.RestorableValue(observed[field]) else { return nil }
             return oldValue == observedValue
@@ -1869,7 +1870,7 @@ struct QualificationTransport: Sendable {
                 -> (receipt: QualificationPluginReadRefreshReceipt?, isError: Bool) = {
                 let refreshID = nextID
                 nextID += 1
-                return try pluginReadBoundaryRefresh(
+                return try tracksBoundaryRefresh(
                     session,
                     id: refreshID,
                     timeout: try Self.readProbeRefreshTimeout()
@@ -2175,6 +2176,8 @@ struct QualificationTransport: Sendable {
                                 mutationRestoreRecords.append(cycle.record)
                                 phaseBRecord = cycle.record
                                 nextID = cycle.nextID
+                            } catch let failure as QualificationTransportError where failure.requiresDriveAbort {
+                                throw failure
                             } catch {
                                 // A recipe that ran and REFUSED is not the same fact as no recipe,
                                 // and the old `try?` made them identical — both arrived as the
@@ -2185,7 +2188,7 @@ struct QualificationTransport: Sendable {
                                 // silent skip into a diagnosis.
                                 phaseBRefusal = Self.observedFailureReason(
                                     from: error, during: "phase_b recipe")
-                                nextID += 12
+                                nextID += 54
                             }
                         }
                         if spec.id == .systemGetTrace || spec.id == .systemListRecentTraces {
@@ -2866,10 +2869,11 @@ struct QualificationTransport: Sendable {
         )
     }
 
-    private func pluginReadBoundaryRefresh(
+    private func tracksBoundaryRefresh(
         _ session: QualificationSubprocessSession,
         id: Int,
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        phase: String = "plugin_read_probe_refresh"
     ) throws -> (receipt: QualificationPluginReadRefreshReceipt?, isError: Bool) {
         let result: ToolCallResult = try session.request(
             id: id,
@@ -2878,7 +2882,7 @@ struct QualificationTransport: Sendable {
                 "name": "logic_system",
                 "arguments": ["command": "refresh_cache", "params": [:]],
             ],
-            phase: "plugin_read_probe_refresh",
+            phase: phase,
             timeout: timeout
         )
         return (result.pluginReadRefreshReceipt, result.isError == true)
@@ -3014,6 +3018,35 @@ struct QualificationTransport: Sendable {
         return (try result.text(phase: phase), result.isError == true)
     }
 
+    static func freshTrackObservation(
+        _ object: [String: Any], receipt: QualificationPluginReadRefreshReceipt?,
+        started: Double, now: Double
+    ) -> Bool {
+        guard receipt?.provesFreshTracks == true, object["ax_occluded"] as? Bool == false,
+              object["acquisition"] as? String == "cache",
+              object["source"] as? String == "ax_live", object["readable"] as? Bool == true,
+              let observed = object["observed_at_unix"] as? Double else { return false }
+        return observed > started && observed <= now && now - observed <= ResourceHandlers.liveSourceMaxAgeSec
+    }
+
+    private func refreshedTracks(
+        _ session: QualificationSubprocessSession, id: Int, phase: String
+    ) throws -> Data {
+        let started = Date().timeIntervalSince1970
+        let refresh = try tracksBoundaryRefresh(
+            session, id: id, timeout: Self.readProbeRefreshTimeout(), phase: "\(phase).refresh")
+        guard !refresh.isError, refresh.receipt?.provesFreshTracks == true else {
+            throw QualificationTransportError.protocolViolation("\(phase): no poller-applied tracks refresh")
+        }
+        let data = try resourceReadback(session, id: id + 1, uri: "logic://tracks", phase: phase)
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              Self.freshTrackObservation(object, receipt: refresh.receipt, started: started,
+                                         now: Date().timeIntervalSince1970) else {
+            throw QualificationTransportError.protocolViolation("\(phase): tracks observation predates refresh or is unavailable")
+        }
+        return data
+    }
+
     /// Read one track's mute state from the independent `logic://tracks` resource.
     ///
     /// The recipe below needs the SAME reading three times — before, after the write, and after the
@@ -3037,7 +3070,8 @@ struct QualificationTransport: Sendable {
         trackIndex: Int,
         field: String,
         phase: String,
-        awaiting: Bool? = nil
+        awaiting: Bool? = nil,
+        heldRef: String? = nil
     ) throws -> (value: Bool, raw: String, spent: Int) {
         // REFRESH FIRST. `logic://tracks` is served from a poller-backed cache, and without this
         // the read after the write returns the pre-write value — measured 2026-09-14: mute moved
@@ -3050,17 +3084,13 @@ struct QualificationTransport: Sendable {
         var last: (Bool, String)?
         for attempt in 0..<6 {
             if attempt > 0 { Thread.sleep(forTimeInterval: 0.8) }
-            _ = try? invoke(
-                session, id: id + spent, tool: "logic_system", command: "refresh_cache",
-                params: [:], phase: "\(phase).refresh")
-            spent += 1
-            let data = try resourceReadback(
-                session, id: id + spent, uri: "logic://tracks", phase: phase)
-            spent += 1
+            let data = try refreshedTracks(session, id: id + spent, phase: phase)
+            spent += 2
             let raw = String(decoding: data, as: UTF8.self)
             guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let rows = object["data"] as? [[String: Any]],
                   trackIndex < rows.count,
+                  heldRef == nil || rows[trackIndex]["track_ref"] as? String == heldRef,
                   let value = rows[trackIndex][field] as? Bool else {
                 throw QualificationTransportError.protocolViolation(
                     "\(phase): logic://tracks did not report \(field) for track \(trackIndex)"
@@ -3120,11 +3150,8 @@ struct QualificationTransport: Sendable {
         _ session: QualificationSubprocessSession,
         id: Int,
         phase: String
-    ) throws -> (index: Int, spent: Int) {
-        _ = try? invoke(
-            session, id: id, tool: "logic_system", command: "refresh_cache",
-            params: [:], phase: "\(phase).refresh")
-        let data = try resourceReadback(session, id: id + 1, uri: "logic://tracks", phase: phase)
+    ) throws -> (index: Int, spent: Int, ref: String?) {
+        let data = try refreshedTracks(session, id: id, phase: phase)
         guard let count = QualificationStartingState.selectedTrackCount(tracksResource: data) else {
             throw QualificationTransportError.protocolViolation(
                 "\(phase): logic://tracks did not report the selection, so there is no selected "
@@ -3135,7 +3162,9 @@ struct QualificationTransport: Sendable {
                 "\(phase): \(count) tracks are selected and exactly one is required; the write "
                     + "recipe acts on the selected track and will not guess which")
         }
-        return (index, 2)
+        let body = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let rows = body?["data"] as? [[String: Any]]
+        return (index, 2, rows?[index]["track_ref"] as? String)
     }
 
     /// #373 Phase B: the mutating operations whose recipe restores a VALUE rather than flipping a
@@ -3160,6 +3189,15 @@ struct QualificationTransport: Sendable {
         }
         var description: String { "\(parameter)" }
 
+        /// Match the fader's canonical text or the existing pan oracle's half-step allowance.
+        func matchesTarget(_ target: RestorableValue) -> Bool {
+            switch (self, target) {
+            case let (.number(value), .number(requested)): abs(value - requested) <= 0.008
+            case let (.level(value), .level(requested)): value == requested
+            default: false
+            }
+        }
+
         /// Somewhere else, well clear of either end and on one of Logic's steps.
         var elsewhere: RestorableValue {
             switch self {
@@ -3179,19 +3217,12 @@ struct QualificationTransport: Sendable {
         field: String,
         phase: String
     ) throws -> (value: RestorableValue, raw: String, trackRef: String) {
-        // A refresh can outlive the resource request budget. Wait for its own
-        // reply before reading the value that may later be written back.
-        let refresh = try invoke(
-            session, id: id, tool: "logic_system", command: "refresh_cache",
-            params: [:], phase: "\(phase).refresh", timeout: try Self.readProbeRefreshTimeout())
-        guard !refresh.isError else {
-            throw QualificationTransportError.protocolViolation("\(phase).refresh: refresh_cache refused")
-        }
-        let data = try resourceReadback(session, id: id + 1, uri: "logic://tracks", phase: phase)
+        let data = try refreshedTracks(session, id: id, phase: phase)
         let raw = String(decoding: data, as: UTF8.self)
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rows = object["data"] as? [[String: Any]],
               trackIndex < rows.count,
+              field != "pan" || Self.exactJSONBoolean(rows[trackIndex]["panObserved"], equals: true),
               let value = RestorableValue(rows[trackIndex][field]) else {
             throw QualificationTransportError.protocolViolation(
                 "\(phase): logic://tracks did not report \(field) for track \(trackIndex)"
@@ -3339,8 +3370,8 @@ struct QualificationTransport: Sendable {
                 throw failing("phase_b.readback: row \(trackIndex) changed identity mid-cycle — "
                     + "pre \(pre.trackRef), now \(after.trackRef)")
             }
-            guard after.value != pre.value else {
-                throw failing("phase_b.readback: \(readbackField) did not move from \(pre.value)")
+            guard after.value != pre.value, after.value.matchesTarget(target) else {
+                throw failing("phase_b.readback: \(readbackField) moved from \(pre.value) to \(after.value), expected \(target)")
             }
             let restore = try invoke(
                 session, id: step(), tool: spec.tool.rawValue, command: spec.command,
@@ -6090,7 +6121,6 @@ struct QualificationTransport: Sendable {
         var nextID = id
         // Each observation spends TWO ids — a refresh and the resource read — so the step counter
         // advances by two for reads and one for writes.
-        func readStep() -> Int { defer { nextID += 2 }; return nextID }
         func step() -> Int { defer { nextID += 1 }; return nextID }
 
         // THE TARGET IS THE SELECTED TRACK, read back from Logic. A write on Logic 13 acts only on
@@ -6104,65 +6134,94 @@ struct QualificationTransport: Sendable {
         let trackIndex = target.index
 
         // A POLLED read spends more than two ids, so each one advances `nextID` by what it
-        // actually spent. Keeping `readStep()`'s fixed two here would hand a later step an id this
+        // actually spent. A fixed two here would hand a later step an id this
         // read had already used, and the transport matches responses by id.
         let pre = try observedTrackFlag(
             session, id: nextID, trackIndex: trackIndex, field: readbackField,
             phase: "phase_b.pre_state")
         nextID += pre.spent
-        let mutation = try invoke(
-            session, id: step(), tool: spec.tool.rawValue, command: spec.command,
-            params: ["index": trackIndex, "enabled": !pre.value], phase: "phase_b.mutation",
-            timeout: spec.deadline.seconds + 5)
-        guard !Self.mutationSaysItFailed(mutation.text) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text)
+        guard let object = try JSONSerialization.jsonObject(with: Data(pre.raw.utf8)) as? [String: Any],
+              let rows = object["data"] as? [[String: Any]],
+              QualificationStartingState.selectedTrackIndex(tracksResource: Data(pre.raw.utf8)) == trackIndex,
+              let ref = rows[trackIndex]["track_ref"] as? String, !ref.isEmpty, ref == target.ref else {
+            throw QualificationTransportError.protocolViolation("phase_b: no held selected track")
         }
-        let after = try observedTrackFlag(
-            session, id: nextID, trackIndex: trackIndex, field: readbackField,
-            phase: "phase_b.readback", awaiting: !pre.value)
-        nextID += after.spent
-        guard after.value == !pre.value else {
-            // CARRY THE OPERATION'S OWN ANSWER. Without it this refusal says only that a field did
-            // not move and discards the one thing that says WHY — measured 2026-09-14, when
-            // `tracks.arm` failed here inside the sweep while the identical call moved the flag in
-            // a standalone drive, and the envelope that would have separated the two was gone.
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.readback: \(readbackField) did not move — observed \(after.value), "
-                    + "expected \(!pre.value); the operation answered: "
-                    + mutation.text)
+        var mayHaveWritten = true
+        do {
+            let mutation = try invoke(
+                session, id: step(), tool: spec.tool.rawValue, command: spec.command,
+                params: ["target_ref": ref, "enabled": !pre.value], phase: "phase_b.mutation",
+                timeout: spec.deadline.seconds + 5)
+            guard !Self.mutationSaysItFailed(mutation.text) else {
+                if let body = try? JSONSerialization.jsonObject(with: Data(mutation.text.utf8)) as? [String: Any],
+                   Self.exactJSONBoolean(body["write_attempted"], equals: false) { mayHaveWritten = false }
+                throw QualificationTransportError.protocolViolation(
+                    "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
+                        + mutation.text)
+            }
+            let after = try observedTrackFlag(
+                session, id: nextID, trackIndex: trackIndex, field: readbackField,
+                phase: "phase_b.readback", awaiting: !pre.value, heldRef: ref)
+            nextID += after.spent
+            guard after.value == !pre.value else {
+                // CARRY THE OPERATION'S OWN ANSWER. Without it this refusal says only that a field did
+                // not move and discards the one thing that says WHY — measured 2026-09-14, when
+                // `tracks.arm` failed here inside the sweep while the identical call moved the flag in
+                // a standalone drive, and the envelope that would have separated the two was gone.
+                throw QualificationTransportError.protocolViolation(
+                    "phase_b.readback: \(readbackField) did not move — observed \(after.value), "
+                        + "expected \(!pre.value); the operation answered: "
+                        + mutation.text)
+            }
+            let restore = try invoke(
+                session, id: step(), tool: spec.tool.rawValue, command: spec.command,
+                params: ["target_ref": ref, "enabled": pre.value], phase: "phase_b.restore",
+                timeout: spec.deadline.seconds + 5)
+            guard !Self.mutationSaysItFailed(restore.text) else {
+                throw QualificationTransportError.protocolViolation(
+                    "phase_b.restore: \(spec.id.rawValue) refused the restore: "
+                        + restore.text)
+            }
+            let restored = try observedTrackFlag(
+                session, id: nextID, trackIndex: trackIndex, field: readbackField,
+                phase: "phase_b.restore_readback", awaiting: pre.value, heldRef: ref)
+            nextID += restored.spent
+            guard restored.value == pre.value else {
+                throw QualificationTransportError.protocolViolation(
+                    "phase_b.restore_readback: \(readbackField) not restored — observed "
+                        + "\(restored.value), expected \(pre.value); the restore answered: "
+                        + restore.text)
+            }
+            return (
+                QualificationMutationRestoreRecord(
+                    operationID: spec.id.rawValue,
+                    preState: pre.raw,
+                    mutation: mutation.text,
+                    readback: after.raw,
+                    restore: restore.text,
+                    restoreReadback: restored.raw
+                ),
+                nextID
+            )
+        } catch {
+            guard mayHaveWritten else { throw error }
+            // A failed observation may have consumed the entire poll budget. Keep compensation IDs distinct.
+            do {
+                let restore = try invoke(
+                    session, id: id + 40, tool: spec.tool.rawValue, command: spec.command,
+                    params: ["target_ref": ref, "enabled": pre.value], phase: "phase_b.compensate",
+                    timeout: spec.deadline.seconds + 5)
+                let restored = try observedTrackFlag(
+                    session, id: id + 41, trackIndex: trackIndex, field: readbackField,
+                    phase: "phase_b.compensate_readback", awaiting: pre.value, heldRef: ref)
+                guard restored.value == pre.value, !Self.mutationSaysItFailed(restore.text) else {
+                    throw QualificationTransportError.recoveryUnconfirmed(spec.id.rawValue + ": toggle restore unconfirmed")
+                }
+            } catch {
+                throw QualificationTransportError.recoveryUnconfirmed(spec.id.rawValue + ": toggle restore unconfirmed")
+            }
+            throw error
         }
-        let restore = try invoke(
-            session, id: step(), tool: spec.tool.rawValue, command: spec.command,
-            params: ["index": trackIndex, "enabled": pre.value], phase: "phase_b.restore",
-            timeout: spec.deadline.seconds + 5)
-        guard !Self.mutationSaysItFailed(restore.text) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.restore: \(spec.id.rawValue) refused the restore: "
-                    + restore.text)
-        }
-        let restored = try observedTrackFlag(
-            session, id: nextID, trackIndex: trackIndex, field: readbackField,
-            phase: "phase_b.restore_readback", awaiting: pre.value)
-        nextID += restored.spent
-        guard restored.value == pre.value else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.restore_readback: \(readbackField) not restored — observed "
-                    + "\(restored.value), expected \(pre.value); the restore answered: "
-                    + restore.text)
-        }
-        return (
-            QualificationMutationRestoreRecord(
-                operationID: spec.id.rawValue,
-                preState: pre.raw,
-                mutation: mutation.text,
-                readback: after.raw,
-                restore: restore.text,
-                restoreReadback: restored.raw
-            ),
-            nextID
-        )
     }
 
     /// Inputs shared by the non-mutating operation probes.

@@ -406,6 +406,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SUMMARY_SHA: ${{ needs.resolve-candidate.outputs.summary-sha256 }}
+          NATIVE_SUMMARY: ${{ vars[format('LPM_QUALIFIED_{0}', needs.resolve-candidate.outputs.summary-sha256)] }}
           MANIFEST_SHA: ${{ needs.resolve-candidate.outputs.manifest-sha256 }}
           SOURCE_SHA: ${{ needs.resolve-candidate.outputs.source-sha }}
           TAG: ${{ needs.resolve-candidate.outputs.version }}
@@ -414,7 +415,7 @@ jobs:
           chmod 0755 candidate/LogicProMCP
           python3 Scripts/release-verify-candidate.py package \
             --directory candidate --version "$TAG" --source-sha "$SOURCE_SHA" \
-            --expected-manifest-sha "$MANIFEST_SHA"
+            --expected-manifest-sha "$MANIFEST_SHA" --accepted-summary-sha "$SUMMARY_SHA" --summary-out QUALIFICATION-SUMMARY.json
           mkdir expected existing
           assets=(LogicProMCP LogicProMCP-macOS-universal.tar.gz LogicProMCP-macOS-arm64.tar.gz LogicProMCP.mcpb RELEASE-METADATA.json SHA256SUMS.txt)
           for asset in "${assets[@]}"; do cp "candidate/$asset" "expected/$asset"; done
@@ -434,7 +435,7 @@ jobs:
             fi
             create_args=(--repo "$GITHUB_REPOSITORY" --verify-tag --notes-file release-notes.md --generate-notes)
             if [[ "$TAG" == *-* ]]; then create_args+=(--prerelease); fi
-            gh release create "$TAG" "${create_args[@]}"
+            gh release create "$TAG" "${create_args[@]}" QUALIFICATION-SUMMARY.json
           fi
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets > release-assets.json
           asset_count="$(python3 -c 'import json; print(len(json.load(open("release-assets.json"))["assets"]))')"
@@ -449,6 +450,9 @@ jobs:
               rm "$1/QUALIFICATION-SUMMARY.json"
             fi
           }
+          if [ ! -e existing/QUALIFICATION-SUMMARY.json ]; then
+            gh release upload "$TAG" QUALIFICATION-SUMMARY.json --repo "$GITHUB_REPOSITORY"
+          fi
           check_summary existing
           if ! python3 Scripts/release-verify-candidate.py assets \
               --expected-directory expected --actual-directory existing --allow-missing-actual; then
@@ -462,6 +466,7 @@ jobs:
           done
           mkdir published
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir published
+          test -f published/QUALIFICATION-SUMMARY.json
           check_summary published
           python3 Scripts/release-verify-candidate.py assets \
             --expected-directory expected --actual-directory published
@@ -488,9 +493,13 @@ jobs:
           run-id: ${{ needs.resolve-candidate.outputs.run-id }}
       - name: Public assets match the validated candidate
         env:
+          SUMMARY_SHA: ${{ needs.resolve-candidate.outputs.summary-sha256 }}
           TAG: ${{ needs.resolve-candidate.outputs.version }}
         run: |
           set -euo pipefail
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o QUALIFICATION-SUMMARY.json \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/QUALIFICATION-SUMMARY.json"
+          echo "$SUMMARY_SHA  QUALIFICATION-SUMMARY.json" | sha256sum --check -
           mkdir verified published
           assets=(LogicProMCP LogicProMCP-macOS-universal.tar.gz LogicProMCP-macOS-arm64.tar.gz LogicProMCP.mcpb RELEASE-METADATA.json SHA256SUMS.txt)
           for asset in "${assets[@]}"; do

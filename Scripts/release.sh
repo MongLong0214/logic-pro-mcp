@@ -155,6 +155,10 @@ python3 Scripts/release-verify-candidate.py package \
 MANIFEST_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_sha256"])' "$EVIDENCE_DIR/package-before.json")"
 CANDIDATE_SHA="$(shasum -a 256 "$CANDIDATE_DIR/LogicProMCP" | awk '{print $1}')"
 
+export LPM_RELEASE_VERSION="$VERSION" LPM_SOURCE_COMMIT="$QUALIFIED"
+export LPM_NATIVE_AXES="$REPO_ROOT/.build/qualification-summary/$QUALIFIED/$CANDIDATE_SHA"
+LPM_CLAIMED_OPERATIONS="$(python3 Scripts/qualification_summary.py claims --version "$VERSION")"
+export LPM_CLAIMED_OPERATIONS
 LPM_NATIVE_RESULTS="$EVIDENCE_DIR/native" bash Scripts/release-qualify.sh "$CANDIDATE_DIR/LogicProMCP"
 git diff --exit-code Package.resolved
 test "$CANDIDATE_SHA" = "$(shasum -a 256 "$CANDIDATE_DIR/LogicProMCP" | awk '{print $1}')"
@@ -162,7 +166,7 @@ python3 Scripts/release-verify-candidate.py package \
   --directory "$CANDIDATE_DIR" --version "$VERSION" --source-sha "$QUALIFIED" \
   --expected-manifest-sha "$MANIFEST_SHA" > "$EVIDENCE_DIR/package-after.json"
 # The qualification summary of this native run (#816). It must belong to the binary just qualified;
-# the publish-verify stage of release_pipeline.py attaches it to the release and checks it again.
+# the publish job uploads it and the train checks it again.
 python3 Scripts/qualification_summary.py build --binary "$CANDIDATE_DIR/LogicProMCP" --commit "$QUALIFIED" \
   --results "$EVIDENCE_DIR/native" --out "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json"
 SUMMARY_SHA="$(python3 Scripts/qualification_summary.py check --summary "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json" \
@@ -203,6 +207,12 @@ if [ -n "$hold_reason" ]; then
   echo "HELD: $hold_reason" >&2
   exit 3
 fi
+
+# The publish job must receive the accepted bytes independently of the annotated tag.
+# Repository Actions variables are outside the tag push and the job's contents permission.
+ACCEPTED_SUMMARY="$(python3 Scripts/qualification_summary.py pack --summary "$EVIDENCE_DIR/QUALIFICATION-SUMMARY.json" \
+  --sha256 "$SUMMARY_SHA")"
+gh variable set "LPM_QUALIFIED_$SUMMARY_SHA" --repo "$REPO" --body "$ACCEPTED_SUMMARY"
 
 if [ "$LOCAL_TAG_PRESENT" = 0 ]; then
   git tag --no-sign -a "$VERSION" "$QUALIFIED" \
