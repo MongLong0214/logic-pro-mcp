@@ -145,7 +145,8 @@ def alignment(s, live, folder, score, recover, passed):
     from Scripts.score_rebuild import locales
     source, setup, headers = populate(s, score, s.root)
     sealed = package.fingerprint(source)
-    with package.revision(source, s.root, sealed) as copy:
+    s.created = False
+    with project.editing(s, source, sealed) as copy:
         project.reopen(s, copy)
         require(locales.read_headers(s) == headers, "headers_changed")
         before = project.export(s, "baseline")
@@ -170,14 +171,15 @@ def alignment(s, live, folder, score, recover, passed):
         passed.add("coverage")
         output = copy.with_name("Aligned.logicx")
         clock = s.root/"Conductor.mid"
-        digest_clock = publish(clock, project.conductor(aligned, plan, before))
+        publish(clock, project.conductor(aligned, plan, before))
         prior = project.export(s, "pre-clock")
         if prior != before:
             raise ValueError("changed_baseline " + trip.wire_difference(before, prior))
         require(s.doc(s.project()) == copy, "wrong_reopen")
-        s.import_clock_or_score(clock, digest_clock)
-        trip.aligned_export(aligned, plan, project.export(s, "clock-applied"), titles=titles)
+        project.apply_clock(s, aligned, plan, before, titles)
         s.save_as(output)
+        require(s.doc(s.project()) == output, "save_changed")
+        trip.aligned_export(aligned, plan, project.export(s, "clock-saved"), titles=titles)
         s.close()
         s.score = score
         s.activate()
