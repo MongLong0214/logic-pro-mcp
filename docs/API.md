@@ -489,6 +489,8 @@ Omit `marker` and both range endpoints to shift every point in place. A single `
 
 After both saves verify a trim-only batch, pass the returned `inverse_edits` as `edits` with the verified output path as `source` and a fresh `destination`. These `automation_set` edits restore the original raw points including `tick_fraction` in 1/65536 ticks.
 
+Verified batches containing only `automation_change`, `automation_delete` and `automation_trim` also return `inverse_edits` in reverse operation order. Each inverse restores the lane as it was immediately before that operation. Its track reference is valid only for the verified output snapshot.
+
 Limitations
 
 - Automation of a region (Region mode) is read, not edited.

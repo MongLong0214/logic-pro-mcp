@@ -46,6 +46,7 @@ private final class ChordFake: @unchecked Sendable {
     var replaceEditor = false
     var wide = false
     var wrongField = false
+    var slashField: String?
     var wrongAnchor = false
     var foreignPopoverWindow = false
     var unreadableAfterEscape = false
@@ -268,7 +269,7 @@ private final class ChordFake: @unchecked Sendable {
         var controls = [rootBtn, types, extGrid, bassBtn]
         let field = b.element(id())
         b.setRole(field, "AXTextField")
-        b.setAttribute(field, kAXValueAttribute, wrongField ? "c minor" : (name == "c major" ? "C" : name))
+        b.setAttribute(field, kAXValueAttribute, wrongField ? "c minor" : (slashField ?? (name == "c major" ? "C" : name)))
         controls.append(field)
         if editorHasLeafTextField { unreadableCell = field }
         b.setChildren(content, controls)
@@ -297,7 +298,14 @@ private final class ChordFake: @unchecked Sendable {
             AXValueGetValue(pos as! AXValue, .cgPoint, &pt)
             guard CGRect(x: pt.x, y: pt.y, width: 40, height: 24).contains(p) else { continue }
             groupUps.append(p)
-            if groupUps.count == 2 { groupUps = []; root = 0; quality = "major"; exts = []; bass = nil; openEditor(for: g) }
+            if groupUps.count == 2 {
+                groupUps = []
+                root = slashField == nil ? 0 : 3
+                quality = "major"
+                exts = []
+                bass = slashField == nil ? nil : 8
+                openEditor(for: g)
+            }
         }
         if CGRect(x: 540, y: 200, width: 20, height: 20).contains(p), createWorks, shown {
             // Logic inserts at the playhead; the tests that stop short of it keep the measured bar 5.
@@ -589,11 +597,36 @@ struct Issue1588ChordTrackTests {
         #expect(try await names(fake) == expected)
     }
 
+    @Test(arguments: ["D/F♯", "D/G♭", "C/F♯", "D", "D/F♯/A", "Dm/F♯"])
+    func slashEditorMustMatchBothNotes(_ field: String) async throws {
+        let fake = ChordFake()
+        fake.oneGroup = true
+        fake.slashField = field
+        fake.groups = [fake.group(bar: 5, name: "c major"), fake.group(bar: 5, beat: 3, name: "d major/f sharp")]
+        let result = await write(fake, ["bar": "5", "beat": "3", "root": "E", "quality": "minor", "replace_existing": "true"])
+        let match = field == "D/F♯"
+        #expect(decode(result.message)["state"] as? String == (match ? "A" : "B"))
+        #expect(try await names(fake) == ["5.1 c major", match ? "5.3 e minor" : "5.3 d major/f sharp"])
+        if !match { #expect(fake.itemPresses == 0) }
+    }
+
     @Test func theHelpOfAGroupGivesEachChordItsPlace() {
         let help = "코드 그룹은 5 마디 에서 시작하여 7 마디 , c minor 7 9 5 마디 , c minor 5 마디 3 비트 , c minor 6 마디 2 비트 에서 끝납니다. 코드. "
         #expect(AccessibilityChannel.chordStarts(of: ["c minor 7 9", "c minor", "c minor"], inHelp: help)
             == [.init(bar: 5, beat: 1), .init(bar: 5, beat: 3), .init(bar: 6, beat: 2)])
         #expect(AccessibilityChannel.chordStarts(of: ["d major"], inHelp: help) == [nil])
+    }
+
+    @Test(arguments: ["5 mystery", "5 beats 6 bars", "5 bars 3 beats 2 mystery"])
+    func unprovedPositionPreventsReplacement(_ help: String) async throws {
+        let fake = ChordFake()
+        let group = fake.group(bar: 5, name: "c major")
+        fake.groups = [group]
+        fake.b.setAttribute(group, kAXHelpAttribute as String, help)
+        let request = ["bar": "5", "root": "D", "quality": "major", "replace_existing": "true"]
+        let result = await write(fake, request)
+        #expect(decode(result.message)["error"] as? String == "readback_unavailable")
+        #expect(fake.clicks.isEmpty && fake.moves.isEmpty)
     }
 
     @Test func aBeatThatHasAChordIsRefusedWithoutAWrite() async throws {
@@ -726,6 +759,9 @@ struct Issue1588ChordTrackTests {
         #expect(fake.keys.isEmpty)
         #expect(fake.popover == nil)
         #expect(fake.clicks.count == (replace ? 2 : 1))
+        let reading = try #require(decode(result.message)["editor_observation"] as? [String: Any])
+        #expect(reading["popover"] != nil)
+        #expect(reading["lane"] != nil)
     }
 
     @Test func matchingAnchorInAnotherWindowIsNotTheEditor() async throws {
@@ -942,6 +978,14 @@ struct Issue1588ChordTrackTests {
         let result = await write(fake, ["bar": "3", "root": "D", "quality": "major"])
         let body = decode(result.message)
         #expect(body["state"] as? String == (wrongField ? "B" : "A"))
+        if wrongField {
+            let reading = try #require(body["editor_observation"] as? [String: Any])
+            #expect(reading["stage"] as? String == "field")
+            #expect(reading["field"] as? String == "c minor")
+            #expect(reading["expected"] as? String == "c major")
+        } else {
+            #expect(body["editor_observation"] == nil)
+        }
         #expect(fake.itemPresses == (wrongField ? 0 : 2))
         #expect(fake.popover == nil)
         #expect(try #require(body["editor_closed"] as? Bool))

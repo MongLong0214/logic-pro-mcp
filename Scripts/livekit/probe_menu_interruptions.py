@@ -26,7 +26,6 @@ from recipe_runner import FIXTURE, LEDGER, added, fill, label_matches, read_tabl
 
 TABLE = read_table()
 LABELS = json.loads(LEDGER.read_text())["labels"]
-CHORD = LABELS["chordTrackChordGroupFormat"]
 OPS = """edit.create_region edit.quantize edit.write_chord navigate.delete_marker
 navigate.toggle_view mixer.set_output_verified mixer.set_input_bus_verified
 mixer.set_send_output_verified mixer.set_send_mode_verified mixer.ensure_aux_bus_verified
@@ -126,6 +125,7 @@ def agrees(op, old, new, body, deadline=False):
     if op == "edit.write_chord":
         (chord, bar, beat), = added(old, new)
         name, = body["observed_at_bar"]
+<<<<<<< HEAD
         steps = body["steps_confirmed"]
         params = ROWS[op]["params"]
         return (not added(new, old) and bar == body["created_at_bar"] == params["bar"]
@@ -136,6 +136,12 @@ def agrees(op, old, new, body, deadline=False):
                 and (not steps or name.split()[0] == params["root"])
                 and (len(steps) < 2 or name == params["root"] + " " + params["quality"])
                 and (body.get("state") != "A" or len(steps) == 3))
+=======
+        return (not added(new, old) and body["created_at_bar"] == ROWS[op]["params"]["bar"]
+                and chord == [body["created_at_bar"], ROWS[op]["params"].get("beat", 1), name]
+                and chord == ROWS[op]["expect"]["equals"][-1]
+                and body.get("steps_confirmed", []) in ([], ["root"], ["root", "quality"], ["root", "quality", "bass"]))
+>>>>>>> 2ab776ee3518a5728736c49b5778512fb35db682
     if op == "navigate.delete_marker":
         return (added(new, old) == [body["target_name"]] and not added(old, new)
                 and body["marker_count_after"] == len(new) and body["marker_count_before"] == len(old))
@@ -598,7 +604,11 @@ SAMPLES = {
     "edit.create_region": ([], ["untitled"], dict(name="untitled", name_applied=False,
                                                   observed_track=2, observed_start_bar=7)),
     "edit.quantize": (dict(grid="off"), dict(grid="quarter"), dict(before="off", after="quarter")),
+<<<<<<< HEAD
     "edit.write_chord": ([], [(CHORD["canonical"].replace("%@", "C major"), 3, 1)], dict(created_at_bar=3, created_at_beat=1, steps_confirmed=["root"], observed_at_bar=["C major"])),
+=======
+    "edit.write_chord": ([[3, 1, "c major"]], [[3, 1, "c major"], [3, 3, "d major/f sharp"]], dict(created_at_bar=3, observed_at_bar=["d major/f sharp"])),
+>>>>>>> 2ab776ee3518a5728736c49b5778512fb35db682
     "navigate.delete_marker": (["old", "new"], ["old"], dict(marker_count_before=2, marker_count_after=1, target_name="new")),
     "navigate.toggle_view": (False, True, dict(visible=True)),
     "mixer.set_output_verified": (STEREO, BUS, dict(after=BUS)),
