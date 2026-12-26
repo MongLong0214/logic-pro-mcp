@@ -245,6 +245,7 @@ struct OperationCatalogTests {
         .midiImportFile: ["path"],
         .midiExportTrackMIDI: ["allow_temporary_track_rename", "path"],
         .midiReadTrackNotes: ["allow_temporary_track_rename"],
+        .midiReadRegionEvents: ["region_ref", "sequence_ref"],
         .midiCreateVirtualPort: ["name"],
         .midiStepInput: ["duration", "note"],
         .midiMMCLocate: ["bar", "time"],

@@ -558,9 +558,9 @@ import Testing
         #expect(counter.selectedIndices == [1, 0])
     }
 
-    @Test(arguments: [96, 1_000])
-    func publicPartialObserverHarvestsVirtualizedWindowsAcrossTwoIndependentPasses(total: Int) throws {
-        let fixture = Self.fixture(rowCount: total, hollowRows: Set(32..<total))
+    @Test(arguments: [96, 1_000], [32, 15])
+    func publicPartialObserverHarvestsVirtualizedWindowsAcrossTwoIndependentPasses(total: Int, width: Int) throws {
+        let fixture = Self.fixture(rowCount: total, hollowRows: Set(width..<total))
         let counter = SelectionCounter()
         let builder = fixture.builder
         let table = fixture.table
@@ -570,7 +570,7 @@ import Testing
 
         // Adjacent occurrences straddle page boundaries, including rows 31 and 32.
         let positions = rows.indices.map { "1 1 1 \(($0 + 1) / 2 + 1)" }
-        for rowIndex in 0..<32 {
+        for rowIndex in 0..<width {
             builder.setAttribute(fields[rowIndex].position, kAXDescriptionAttribute as String, positions[rowIndex])
             builder.setAttribute(fields[rowIndex].number, kAXValueAttribute as String, 60 + ((rowIndex + 1) / 2 % 12))
             builder.setAttribute(fields[rowIndex].value, kAXValueDescriptionAttribute as String, "100")
@@ -589,8 +589,8 @@ import Testing
                     if let selectedRow = selected?.first,
                        let index = rows.firstIndex(where: { $0 == selectedRow }) {
                         counter.selectedIndices.append(index)
-                        let start = (index / 32) * 32
-                        let visible = start..<min(start + 32, rows.count)
+                        let start = (index / width) * width
+                        let visible = start..<min(start + width, rows.count)
                         for rowIndex in rows.indices {
                             if visible.contains(rowIndex) {
                                 builder.setAttribute(fields[rowIndex].position, kAXDescriptionAttribute as String, positions[rowIndex])
@@ -630,7 +630,7 @@ import Testing
         #expect(observation.rows[31] == observation.rows[32])
         // The second pass starts on the last page and wraps to the beginning.
         // The final selection restores the original row, even for a short last page.
-        let pages = Array(stride(from: 0, to: total, by: 32))
+        let pages = Array(stride(from: 0, to: total, by: width))
         let expected = Array(pages.dropFirst()) + Array(pages.dropLast()) + [0]
         #expect(counter.writes == expected.count)
         #expect(counter.selectedIndices == expected)
@@ -1463,6 +1463,46 @@ import Testing
             #expect(result.rawRows[0][AXColumnID(id: title)]?.groupSliderValues == nil)
         }
         #expect(!(try #require(body["canonical_notes_complete"] as? Bool)))
+    }
+
+    @Test func retainedRefRequiresSameCacheProjectBoundsAndPhysicalItem() async throws {
+        let fixture = try Self.arrangeFixture()
+        let builder = fixture.builder
+        let runtime = builder.makeLogicRuntime(appElement: fixture.app)
+        let project = ProjectInfo(name: "Fixture", filePath: "/Fixture.logicx")
+        let cache = StateCache()
+        await cache.updateProject(project)
+        let read = try await SelectedMIDIRegion.readCurrent(cache: cache, runtime: runtime)
+        #expect(read.reusable)
+        let token = try #require(read.binding?.boundRegion.targetRef.rawValue)
+        let exact = try await SelectedMIDIRegion.readCurrent(cache: cache, reference: token, runtime: runtime)
+        #expect(exact.binding == read.binding)
+        #expect(!exact.canonicalNotesComplete)
+        func expectStale(_ source: StateCache) async throws {
+            do {
+                _ = try await SelectedMIDIRegion.readCurrent(cache: source, reference: token, runtime: runtime)
+                Issue.record("Reused a stale region")
+            } catch {
+                let json = SelectedRegionEventListReader.refusalJSON(error)
+                #expect(sharedJSONObject(json)?["reason"] as? String == "stale_region_ref")
+            }
+        }
+        let other = StateCache()
+        await other.updateProject(project)
+        try await expectStale(other)
+        builder.setAttribute(builder.element(5004), kAXHelpAttribute as String,
+                             "Region starts at 2 bars and ends at 3 bars, MIDI region.")
+        try await expectStale(cache)
+        let replacement = builder.element(5100)
+        builder.setNamedContainer(replacement, role: kAXLayoutItemRole, description: "Region 1",
+                                  x: 10, y: 100, width: 80, height: 40)
+        builder.setAttribute(replacement, kAXHelpAttribute as String, "Region starts at 1 bars and ends at 2 bars, MIDI region.")
+        builder.setAttribute(replacement, kAXSelectedAttribute as String, true)
+        builder.setChildren(builder.element(5003), [replacement])
+        builder.setAttribute(builder.element(5003), kAXSelectedChildrenAttribute as String, [replacement])
+        try await expectStale(cache)
+        await cache.updateProject(ProjectInfo(name: "Other", filePath: "/Other.logicx"))
+        try await expectStale(cache)
     }
 
     @Test func productionReaderIssuesOnlyObservationScopedReferences() throws {

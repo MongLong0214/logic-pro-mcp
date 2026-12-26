@@ -1,17 +1,7 @@
 import Foundation
 
-// Evidence schema for the Event-List MIDI note readback candidate, behind the
-// default-off `FeatureFlags.adr010MidiReadback` flag. This file defines the INPUT
-// the pure assessment function (`assessReadback`) consumes. Nothing here observes
-// Logic; a later live path populates this evidence from Accessibility.
-//
-// Invariant: the assessment re-computes every completeness gate from raw
-// observations or sealed proofs — no caller-asserted conclusion is trusted. The
-// proofs that require live observation ship with NO production-constructible
-// "proven" case: their proven variant exists only under the debug-only
-// `FAULT_TEST_SEAM` compilation condition, so a release build cannot
-// satisfy the completeness predicate at all (no complete snapshot is produced in
-// a release build).
+// Only the selected-region boundary can issue a live witness. Synthetic cases
+// remain confined to the fault seam. A bare probe carries no proof.
 
 // MARK: - Raw observed rows
 
@@ -76,16 +66,15 @@ enum ColumnRole: Hashable, Sendable {
     case position, channel, pitch, velocity, length
 }
 
-/// Column binding by stable identity. Arity-only matching is intentionally not
-/// representable here. The proven variant carries the live AX column ids and is
-/// debug-seam-only, so a release build cannot bind columns.
 enum HeaderIdentityProof: Sendable {
     case unproven
+    case live(SelectedEventWitness)
     #if FAULT_TEST_SEAM
     case proven([ColumnRole: AXColumnID])
     #endif
 
     var roles: [ColumnRole: AXColumnID]? {
+        if case .live = self { return SavedEventTiming.roles }
         #if FAULT_TEST_SEAM
         if case let .proven(map) = self { return map }
         #endif
@@ -121,15 +110,15 @@ struct ResolvedRegionIdentity: Equatable, Sendable {
     let startTick: Int64?
 }
 
-/// What Logic ACTUALLY reported for the selected region. Proven variant is
-/// debug-seam-only → region-match is unsatisfiable in a release build.
 enum ObservedRegionIdentityProof: Sendable {
     case unproven
+    case live(SelectedEventWitness)
     #if FAULT_TEST_SEAM
     case proven(ResolvedRegionIdentity)
     #endif
 
     var identity: ResolvedRegionIdentity? {
+        if case let .live(witness) = self { return witness.observed }
         #if FAULT_TEST_SEAM
         if case let .proven(value) = self { return value }
         #endif
@@ -183,16 +172,15 @@ struct FilterEvidence: Sendable {
     let checkboxes: [Checkbox]
 }
 
-/// What the Event-List "N Events" count actually counts. Proven variant
-/// is debug-seam-only, so the count can never be treated
-/// as an all-events-in-region oracle in a release build.
 enum CountSemanticsProof: Sendable {
     case unproven
+    case live(SelectedEventWitness)
     #if FAULT_TEST_SEAM
     case provenAllEventsInRegion
     #endif
 
     var isAllEventsInRegion: Bool {
+        if case .live = self { return true }
         #if FAULT_TEST_SEAM
         if case .provenAllEventsInRegion = self { return true }
         #endif
@@ -205,15 +193,15 @@ struct ItemCountEvidence: Sendable {
     let semanticsProof: CountSemanticsProof
 }
 
-/// Proof that the whole Event-List table was scrolled/materialized. Live-only →
-/// debug-seam-only proven variant.
 enum HarvestExhaustionProof: Sendable {
     case unproven
+    case live(SelectedEventWitness)
     #if FAULT_TEST_SEAM
     case proven
     #endif
 
     var isProven: Bool {
+        if case .live = self { return true }
         #if FAULT_TEST_SEAM
         if case .proven = self { return true }
         #endif
@@ -231,20 +219,21 @@ struct RowHarvest: Sendable {
     let exhaustion: HarvestExhaustionProof
 }
 
-/// BBT→tick conversion inputs. Region-relative frame; PPQ is
-/// tempo-independent. The proven variant is added only after the conversion is
-/// validated against independent ground truth → debug-seam-only for now.
 enum TimingEvidence: Sendable {
     case unproven
+    case live(SelectedEventWitness)
     #if FAULT_TEST_SEAM
     case proven
     case fixedMeter(ppq: Int, beats: Int64, denominator: Int64, divisions: Int64)
     #endif
 
     func conversion(for ppq: Int) -> EventTimeConversion? {
+        if case let .live(witness) = self {
+            return ppq == LogicProjectData.Regions.ppq ? witness.timing.conversion : nil
+        }
         #if FAULT_TEST_SEAM
         switch self {
-        case .unproven: return nil
+        case .unproven, .live: return nil
         case .proven: return .tickContributions
         case let .fixedMeter(sourcePPQ, beats, denominator, divisions):
             guard sourcePPQ == ppq, ppq > 0, beats > 0, divisions > 0,
@@ -261,9 +250,8 @@ enum TimingEvidence: Sendable {
     }
 }
 
-/// Fixed meter throughout the observation, bar one at project tick zero.
-/// Only synthetic evidence can select a conversion until live calibration exists.
 enum EventTimeConversion {
+    case emptyRegion
     case tickContributions
     case fixedMeter(beats: Int64, divisions: Int64, ticks: Int64)
 }

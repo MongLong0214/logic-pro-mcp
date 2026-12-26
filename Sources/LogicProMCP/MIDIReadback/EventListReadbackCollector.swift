@@ -3,9 +3,8 @@ import Foundation
 
 /// Release-side Accessibility collector for the live Event List.
 ///
-/// This collector deliberately gathers observations only. The proofs needed by
-/// `assessReadback` remain unproven in a release build, so collecting a live
-/// table cannot make the default-off readback path complete or public.
+/// A table alone cannot prove timing, ownership or exhaustion. The selected
+/// reader additionally brackets it with the Arrange and saved project evidence.
 enum EventListReadbackCollector {
     /// What `readRow` sees on the live Event List, with no identity and no assessment (#616).
     ///
@@ -37,6 +36,8 @@ enum EventListReadbackCollector {
         let firstRowCellChildren: [String: Int]
         let rawItemCountText: String
         let rawRegionPath: String
+        var selectedHarvest: RowHarvest?
+        var selectedFilters: FilterEvidence?
     }
 
     enum VisibleRowsAfterRead: String, Sendable {
@@ -292,7 +293,8 @@ enum EventListReadbackCollector {
                 verificationRows: harvest.orderedRowKeys.compactMap { harvest.passB[$0] },
                 firstRowCellChildren: firstRowCellChildren,
                 rawItemCountText: baseline.count,
-                rawRegionPath: baseline.path
+                rawRegionPath: baseline.path,
+                selectedHarvest: harvest, selectedFilters: baseline.filterEvidence
             )
         }
 
@@ -354,7 +356,8 @@ enum EventListReadbackCollector {
         let count: String
         let titles: [String]
         let headers: HeaderBinding
-        let filters: [Bool]
+        let filterEvidence: FilterEvidence
+        var filters: [Bool] { filterEvidence.checkboxes.map(\.checked) }
         let rows: [AXUIElement]
     }
 
@@ -377,7 +380,7 @@ enum EventListReadbackCollector {
             throw EventListReadbackCollectorError.rowsUnavailable
         }
         return HarvestContext(path: path, count: count, titles: titles, headers: headers,
-                              filters: filters.checkboxes.map(\.checked), rows: rows)
+                              filterEvidence: filters, rows: rows)
     }
 
     /// What a SINGLE read can see, row by row, without failing on the first row it cannot read.
@@ -828,7 +831,9 @@ enum EventListReadbackCollector {
         AXLocalePolicy.eventListColumnTrack, AXLocalePolicy.eventListColumnLength,
     ]
     private static let regionLevelHeaderTitles = regionLevelHeaderColumns.map(\.canonical)
-    private static let maximumMaterializationPasses = 64
+    static func matchesNoteHeaders(_ titles: [String]) -> Bool {
+        Set(titles).count == expectedHeaderColumns.count && titlesMatch(titles, expectedHeaderColumns)
+    }
 
     private struct HeaderBinding {
         let liveTitles: [String]
@@ -1310,6 +1315,7 @@ enum EventListReadbackCollector {
         var observedKeys: Set<RowKey> = []
         var selections = 0
         var lastRequested: Int?
+        var coverageAtSelection = -1
         var retriedRead = false
 
         while true {
@@ -1343,7 +1349,9 @@ enum EventListReadbackCollector {
                 retriedRead = true
                 continue
             }
-            guard selections < maximumMaterializationPasses else {
+            // No further selection until the preceding write increased coverage.
+            // Every successful step consumes at least one of the initial AXRows.
+            guard observedKeys.count > coverageAtSelection, selections < rows.count else {
                 throw EventListReadbackCollectorError.harvestIncomplete(
                     populated: observedKeys.count,
                     total: rows.count,
@@ -1365,6 +1373,7 @@ enum EventListReadbackCollector {
             guard telemetry.ownsSelection(in: table, runtime: runtime, confirming: rows[nextIndex]) else {
                 throw EventListReadbackCollectorError.contextChanged
             }
+            coverageAtSelection = observedKeys.count
             lastRequested = nextIndex
             retriedRead = false
             selections += 1

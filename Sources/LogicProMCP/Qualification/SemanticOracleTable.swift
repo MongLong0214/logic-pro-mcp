@@ -565,6 +565,7 @@ enum SemanticOracleTable {
         mixerGetInputBusVerified,
         midiListPorts,
         midiReadSelectedRegionEvents,
+        midiReadRegionEvents,
         tracksListLibrary,
         tracksScanLibrary,
         tracksResolvePath,
@@ -682,6 +683,7 @@ enum SemanticOracleTable {
         // withholds ownership, timing and traversal credit. Flat constraints cannot express
         // the cell union or the relationship between start_bar and end_bar.
         .midiReadSelectedRegionEvents,
+        .midiReadRegionEvents,
         .tracksListLibrary,
         .tracksResolvePath,
         // Entered deliberately, not to get past the guard that stopped this change. A flat
@@ -1891,6 +1893,17 @@ enum SemanticOracleTable {
 
     // Both scoped and unbound raw reads are partial. A reference issued by this same
     // observation does not supply independent semantic credit.
+    static let midiReadRegionEvents = OperationOracle(
+        custom: .midiReadRegionEvents,
+        reason: "Exact observations also require a retained reference and the selected Event List cell and owner invariants.",
+        independentReadbackDeferral: midiReadSelectedRegionEvents.independentReadbackDeferral
+    ) { response, readback in
+        guard let object = JSONInspector.parse(response) as? [String: Any],
+              object["region_ref_scope"] as? String == "session_project" else { return false }
+        return midiReadSelectedRegionEvents.custom?(response, readback) == true
+    }
+
+
     static let midiReadSelectedRegionEvents = OperationOracle(
         custom: .midiReadSelectedRegionEvents,
         reason: "The State-B response contains nested region identity and per-cell union shapes, plus an end_bar >= start_bar relationship that flat constraints cannot express. This validates the partial observation protocol only.",
@@ -1926,6 +1939,7 @@ enum SemanticOracleTable {
               nonEmptyString(object["event_list_item_count_text"]) != nil,
               nonEmptyString(object["event_list_region_path"]) != nil,
               exactBoolean(object["observed_rows_content_stable"], true),
+              exactBoolean(object["canonical_notes_complete"], true) ||
               exactBoolean(object["canonical_notes_complete"], false),
               let attempted = object["write_attempted"] as? Bool,
               exactBoolean(object["write_attempted"], attempted),
@@ -1943,10 +1957,59 @@ enum SemanticOracleTable {
               headers.allSatisfy({ nonEmptyString($0) != nil })
         else { return false }
 
+        // Shape and internal consistency only. A reply is never its own independent verification.
+        let complete = exactBoolean(object["canonical_notes_complete"], true)
+        if complete {
+            guard exactBoolean(object["event_list_owner_proven"], true),
+                  object["reason"] as? String == "complete_note_observation",
+                  EventListReadbackCollector.matchesNoteHeaders(headers),
+                  let locale = object["logic_ui_locale"] as? String,
+                  nonEmptyString(object["logic_build"]) != nil, nonEmptyString(object["logic_version"]) != nil,
+                  object["meter"] as? String == "4/4", exactNonnegativeInt(object["ppq"]) == 960,
+                  let origin = exactNonnegativeInt(object["origin_ticks_from_bar_one"]),
+                  let count = object["event_list_item_count_text"] as? String,
+                  SavedEventTiming.eventCountMatches(count, total: rows.count, locale: locale),
+                  let notes = object["notes"] as? [[String: Any]],
+                  notes.count == rows.count, headers.count == 8 else { return false }
+            let grid: EventTimeConversion
+            if rows.isEmpty {
+                guard object["divisions_per_beat"] == nil else { return false }
+                grid = .emptyRegion
+            } else {
+                guard let divisions = exactNonnegativeInt(object["divisions_per_beat"]),
+                      divisions > 0, 960.isMultiple(of: divisions) else { return false }
+                grid = .fixedMeter(beats: 4, divisions: Int64(divisions), ticks: Int64(960 / divisions))
+            }
+            func ticks(_ cell: [String: Any]?, position: Bool) -> Int? {
+                guard let parts = cell?["group_slider_values"] as? [Any], parts.count == 4 else { return nil }
+                let fields = parts.compactMap { exactNonnegativeInt($0).map { Int64($0) } }
+                let raw = RawCell(valueDescription: nil, displayedGroup: fields)
+                return grid.ticks(raw, position: position).flatMap { Int(exactly: $0) }
+            }
+            for (raw, note) in zip(rows, notes) {
+                guard let row = raw as? [String: [String: Any]], row.count == 8,
+                      row["Status"]?["value_description"] as? String == (locale == "ko-KR" ? "노트" : "Note"),
+                      let pitch = exactNonnegativeInt(note["pitch"]), pitch <= 127,
+                      pitch == exactNonnegativeInt(row["Num"]?["slider_value"]),
+                      let channel = exactNonnegativeInt(note["channel"]), (1...16).contains(channel),
+                      channel == exactNonnegativeInt(row["Ch"]?["slider_value"]),
+                      let velocity = exactNonnegativeInt(note["velocity"]), (1...127).contains(velocity),
+                      let text = row["Val"]?["value_description"] as? String, Int(text) == velocity,
+                      let start = ticks(row["Position"], position: true), start >= origin,
+                      start - origin == exactNonnegativeInt(note["start_ticks"]),
+                      let duration = ticks(row["Length/Info"], position: false), duration > 0,
+                      duration <= Int.max - start, duration == exactNonnegativeInt(note["duration_ticks"])
+                else { return false }
+            }
+        } else if object["notes"] != nil || object["reason"] as? String == "complete_note_observation" {
+            return false
+        }
+
         if exactBoolean(object["event_list_owner_proven"], true) {
             guard object["scope"] as? String == "selected_region_event_list_observation",
+                  complete ||
                   object["reason"] as? String == "timing_and_traversal_unproven",
-                  object["region_ref_scope"] as? String == "observation_only",
+                  let scope = object["region_ref_scope"] as? String, ["observation_only", "session_project"].contains(scope),
                   let reference = object["region_ref"] as? String, reference.hasPrefix("rgn_"),
                   UUID(uuidString: String(reference.dropFirst(4))) != nil,
                   region["kind"] as? String == "midi",
