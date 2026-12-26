@@ -1352,6 +1352,16 @@ class ChordReadingTests(unittest.TestCase):
             R.chord_rows(labels, desc, help_text.replace("3 비트", "3 비트 2 디비전"))
         self.assertEqual(R.chord_rows(labels, "Chord group c major", "3 bars to 4 bars"), [[3, 1, "c major"]])
 
+    def test_undo_extension_is_part_of_next_chord(self):
+        labels = json.loads(R.LEDGER.read_text())["labels"]
+        name = "e minor sharp 9/g sharp"
+        desc = "chord group c major, " + name
+        help_text = f"Chord group starts at 3 bars and ends at 4 bars , c major 3 bars , {name} 3 bars 3 beats . Chord."
+        self.assertEqual(R.chord_rows(labels, desc, help_text), [[3, 1, "c major"], [3, 3, name]])
+        for bad in (help_text.replace("3 bars ,", "3 bars 2 divisions ,"), help_text.replace("9/", "7/")):
+            with self.assertRaises(ValueError):
+                R.chord_rows(labels, desc, bad)
+
     def test_read_requires_same_positions_and_names(self):
         rows = [[3, 3, "d major/f sharp"]]
         chord = dict(start_bar=3, start_beat=3, start_position="3.3", name=rows[0][2])
@@ -1435,6 +1445,18 @@ class ReviewTests(unittest.TestCase):
 
 
 class AutomationProbeTests(unittest.TestCase):
+    def test_only_a_confirmed_close_can_interrupt_a_strip_scan(self):
+        from probe_884 import closing_scan
+        modes = ("read", "read", None, None, None, None)
+        sample = (0, 0, modes, False)
+        self.assertTrue(closing_scan(sample, 4, True, [], "0"))
+        for args in [(3, True, [], "0"), (4, False, [], "0"), (4, True, None, "0"),
+                     (4, True, ["open"], "0"), (4, True, [], "1"), (4, True, [], "")]:
+            self.assertFalse(closing_scan(sample, *args))
+        for bad in [(1, 0, modes, False), (0, 1, modes, False), (0, 0, modes, True),
+                    (0, 0, ("read", "write", *modes[2:]), False)]:
+            self.assertFalse(closing_scan(bad, 4, True, [], "0"))
+
     def test_automation_monitor_uses_group_context_and_rejects_partial_reads(self):
         from probe_884 import strip_mode
         labels = json.loads(R.LEDGER.read_text())["labels"]
@@ -1464,6 +1486,21 @@ class AutomationProbeTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             p.select_cycle(it)
         it.ax.perform.assert_called_once()
+
+    def test_gain_selection_requires_the_requested_header(self):
+        import probe_1723 as g
+        it = Mock()
+        it.read_tracks_selected.return_value = [2]
+        it.read_tracks.return_value = ["Audio 1", "Audio 2"]
+        it.settle.return_value = [1]
+        g.select_gain_track(it, 1, "Audio 2")
+        it.call.assert_called_once_with("tracks.select", {"index": 1})
+        it.settle.return_value = [0]
+        with self.assertRaises(RuntimeError):
+            g.select_gain_track(it, 1, "Audio 2")
+        it.settle.return_value = [1]
+        with self.assertRaises(RuntimeError):
+            g.select_gain_track(it, 1, "Audio 1")
 
     def test_disabled_gain_waits_for_a_fresh_enabled_button(self):
         import probe_1723 as g

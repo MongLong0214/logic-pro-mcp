@@ -587,6 +587,82 @@ struct QualificationLiveGateVerdictTests {
         ).filter { $0.contains("promised") }
     }
 
+    @Test func nativeCycleBindsActualRecordTargetAndRestore() throws {
+        let valid = Self.toggleRecord(.tracksMute, field: "isMuted")
+        let digest = try QualificationRunner.recordDigest(valid)
+        func check(_ records: [QualificationMutationRestoreRecord], _ hash: String) throws {
+            try QualificationLiveGateVerdict.NativeEvidence.checkCycles(
+                records, claimed: ["tracks.mute"], cycles: ["tracks.mute": hash])
+        }
+        try check([valid], digest)
+        #expect(throws: (any Error).self) { try check([], digest) }
+        #expect(throws: (any Error).self) { try check([valid, valid], digest) }
+        #expect(throws: (any Error).self) { try check([valid], String(repeating: "8", count: 64)) }
+        for invalid in [Self.toggleRecord(.tracksMute, field: "isMuted", readbackRef: "other"),
+                        Self.toggleRecord(.tracksMute, field: "isMuted", restored: true)] {
+            let hash = try QualificationRunner.recordDigest(invalid)
+            #expect(throws: (any Error).self) { try check([invalid], hash) }
+        }
+    }
+
+    @Test func additionalClaimsRequireTheirOwnUniqueNativeResult() throws {
+        let list = try QualificationNotQualifiedListFile.load()
+        let results = Self.promiseRun()
+        func failures(_ names: [String], _ run: [QualificationOperationResult]) -> [String] {
+            QualificationLiveGateVerdict.violations(
+                results: run, requested: OperationRegistry.specs, fixture: nil, list: list, claimed: names
+            ).filter { $0.contains("claimed") }
+        }
+        #expect(failures(["tracks.mute"], results).isEmpty)
+        #expect(!failures(["mixer.set_pan"], results).isEmpty)
+        #expect(!failures(["unknown"], results).isEmpty)
+        #expect(!failures(["tracks.mute", "tracks.mute"], results).isEmpty)
+        #expect(!failures(["tracks.mute"], results + [Self.probeOnly(.tracksMute)]).isEmpty)
+    }
+
+    @Test func volumeCannotCoverMissingOrRefusedPan() throws {
+        func cycle(_ id: OperationID, field: String, state: String = "A") -> QualificationOperationResult {
+            func row(_ value: String) -> String {
+                #"{"source":"ax_live","data":[{"track_ref":"held","panObserved":true,"\#(field)":\#(value)}]}"#
+            }
+            let record = QualificationMutationRestoreRecord(
+                operationID: id.rawValue, preState: row("0.4"),
+                mutation: #"{"state":"\#(state)","success":true}"#, readback: row("0.5"),
+                restore: #"{"state":"A","success":true}"#, restoreReadback: row("0.4"))
+            return Self.probeOnly(id, record: record)
+        }
+        let volume = cycle(.mixerSetVolume, field: "level_db")
+        let pan = cycle(.mixerSetPan, field: "pan")
+        func issues(_ results: [QualificationOperationResult]) -> [String] {
+            QualificationLiveGateVerdict.violations(
+                results: results, requested: [Self.spec(.mixerSetVolume), Self.spec(.mixerSetPan)],
+                fixture: nil, list: Self.list([]), claimed: [volume.operationID, pan.operationID])
+        }
+        #expect(issues([volume, pan]).isEmpty)
+        let unverified = cycle(.mixerSetPan, field: "pan", state: "B")
+        for run in [[volume], [volume, Self.probeOnly(.mixerSetPan)], [volume, unverified]] {
+            let claimed = issues(run).filter { $0.contains("claimed") }
+            #expect(claimed.count == 1)
+            let claim = try #require(claimed.first)
+            #expect(claim.hasPrefix("mixer.set_pan:"))
+        }
+    }
+
+    @Test func youngPreWriteTracksCannotConfirmAToggle() {
+        let receipt = QualificationPluginReadRefreshReceipt(
+            source: "ax_fallback_poller", refreshed: true, changedSections: ["tracks"])
+        func fresh(_ time: Double, _ proof: QualificationPluginReadRefreshReceipt?) -> Bool {
+            QualificationTransport.freshTrackObservation(
+                ["acquisition": "cache", "source": "ax_live", "readable": true,
+                 "ax_occluded": false, "observed_at_unix": time],
+                receipt: proof, started: 10, now: 11)
+        }
+        #expect(fresh(10.5, receipt))
+        #expect(!fresh(9.9, receipt))
+        #expect(!fresh(12, receipt))
+        #expect(!fresh(10.5, nil))
+    }
+
     @Test func theCommittedPromisesAreSoundAndNotListedAsGaps() throws {
         let committed = try QualificationNotQualifiedListFile.load()
         #expect(Set(committed.promised.map(\.operation)) == ["tracks.mute", "tracks.solo"])

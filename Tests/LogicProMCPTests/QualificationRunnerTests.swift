@@ -610,8 +610,27 @@ struct QualificationRunnerTests {
         #expect(try scalarValue(in: fixture) == 0.4)
     }
 
+    @Test(arguments: [OperationID.tracksMute, .tracksSolo])
+    func refreshFailureCompensatesHeldToggle(operation: OperationID) throws {
+        let fixture = try SlowHandshakeFixture(valueCycle: operation, valueFault: "toggle_refresh")
+        defer { fixture.remove() }
+        let spec = try #require(OperationRegistry.specs.first { $0.id == operation })
+        let result = try QualificationTransport(uiObserver: unchangedUIForTests, handshakeTimeout: 2,
+            requestTimeout: 0.2, shutdownGrace: 2).drive(.init(
+                executableURL: fixture.executableURL, environment: ["HANDSHAKE_DELAY": "0"],
+                expectedOperationCount: 0, operations: [spec]))
+        let writes = try String(contentsOf: fixture.directory.appendingPathComponent("toggle-writes"), encoding: .utf8)
+        #expect(writes == "true\nfalse\n")
+        #expect(result.operationResults[operation.rawValue]?.mutationRestore == nil)
+        #expect(result.wireFrames.contains { $0.operationID == "phase_b.compensate_readback" })
+    }
+
+    @Test func unreadablePanCannotCertifyACycle() throws {
+        try mixerScalarCyclesCompensateEveryIndeterminateWrite(operation: .mixerSetPan, fault: "missing_pan_after")
+    }
+
     @Test(arguments: [OperationID.mixerSetPan, .mixerSetVolume],
-          ["wrong_target_after", "malformed_after"])
+          ["wrong_target_after", "malformed_after", "young_pre_write_after", "wrong_value_after"])
     func mixerScalarCyclesCompensateEveryIndeterminateWrite(
         operation: OperationID, fault: String
     ) throws {
@@ -2096,7 +2115,7 @@ struct QualificationRunnerTests {
         func reading(_ value: Double) throws -> String {
             String(decoding: try JSONSerialization.data(withJSONObject: [
                 "source": "ax_live", "cache_age_sec": 0,
-                "data": [["track_ref": "held-track", field: value]],
+                "data": [["track_ref": "held-track", "panObserved": true, field: value] as [String: Any]],
             ] as [String: Any], options: [.sortedKeys]), as: UTF8.self)
         }
         let original = try reading(0.4)
@@ -3955,6 +3974,24 @@ struct QualificationRunnerTests {
         }
     }
 
+    @Test func nativeReleaseRefusesTwoUnrelatedAtlasTrees() throws {
+        let pairs = try Self.atlasProducerVersionPairs("13.0")
+        func validate(_ observed: [AtlasQualification.Pair]) throws {
+            let evidence = QualificationLiveGateVerdict.NativeEvidence(
+                comparison: .init(schema: "qualification-atlas-comparison/v1",
+                                  binarySHA256: String(repeating: "a", count: 64), axis: .defaultAxis,
+                                  pairs: observed, dropped: []), records: [], waivers: [])
+            try evidence.validate(version: "v3.24.0-rc.1", logic: "13.0", verdicts: [:], claimed: [], cycles: [:])
+        }
+        try validate(pairs)
+        let wrong = zip(pairs, pairs.reversed()).map { pair, other in
+            AtlasQualification.Pair(scope: pair.scope, baseline: pair.baseline,
+                current: AXSnapshot.Document(logicVersion: "13.0", locale: "en-US", scope: pair.scope,
+                                             capturedFrom: "ax", root: other.current.root))
+        }
+        #expect(throws: (any Error).self) { try validate(wrong) }
+    }
+
     private static func assertAtlasProducerVersionResult(
         _ result: QualificationCommandResult, fixture: Fixture, version: String
     ) throws {
@@ -5352,12 +5389,36 @@ struct QualificationRunnerTests {
         #expect(summary.mutatingOperationExclusionLine.contains("zero-write refusal probes"))
     }
 
+    /// Use the same two repository scopes as the locale campaign unless the host supplies baselines.
+    private static func releaseAtlas(locale: QualificationLocale, environment: [String: String]) throws
+        -> (pairs: [AtlasQualification.Pair], dropped: [String]) {
+        if environment["LOGIC_MCP_ATLAS_BASELINES"] != nil { return AtlasCapture.pairsForThisRun() }
+        let target = try #require(AtlasCapture.productionRunningTarget())
+        let window = try #require(AXLogicProElements.mainWindow(runtime: .init(
+            logicProPID: { target.pid }, ax: .production)))
+        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Fixtures/AX")
+        let language = locale == .koKR ? "ko" : "en"
+        let manager = FileManager.default
+        let directory = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: directory) }
+        for name in ["logic-13.0-desktop-\(language)-track-headers.json",
+                     "logic-12.x-desktop-\(language)-control-bar.json"] {
+            try manager.copyItem(at: fixtures.appendingPathComponent(name), to: directory.appendingPathComponent(name))
+        }
+        return AtlasCapture.pairs(baselinesIn: directory, window: window)
+    }
+
     @Test(.enabled(
         if: ProcessInfo.processInfo.environment["LOGIC_PRO_MCP_RUN_LIVE_QA"] == "1"
             && FileManager.default.isExecutableFile(atPath: Self.releaseExecutableURL.path),
         "Requires LOGIC_PRO_MCP_RUN_LIVE_QA=1 and a release build; use Scripts/release-qualify.sh."
     ))
     func realReleaseBinaryExecutesEveryOperationWithIndependentReadback() throws {
+        let initialPID = ProcessUtils.logicProPID()
+        let initialHost = initialPID.flatMap { ProcessUtils.logicHostObservation(pid: $0) }
+        let started = Date().timeIntervalSince1970
         // Every operation is bracketed by a read-only observation of Logic's UI
         // (layer-101 menu, modal, leftover window, focus). A violation fails the operation and
         // names it. The invariants are never optional in the live gate.
@@ -5403,11 +5464,13 @@ struct QualificationRunnerTests {
         // The assertions above stay; this adds what they tolerated (a recipe that refused, a
         // readback that was never compared, protocolSmoke, a precondition disposition).
         let notQualifiedList = try QualificationNotQualifiedListFile.load()
+        let claimed = ProcessInfo.processInfo.environment["LPM_CLAIMED_OPERATIONS"]?.components(separatedBy: ",") ?? []
         let gateViolations = QualificationLiveGateVerdict.violations(
             results: operationResults,
             requested: OperationRegistry.specs,
             fixture: nil,
-            list: notQualifiedList
+            list: notQualifiedList,
+            claimed: claimed
         )
         let verdicts = QualificationLiveGateVerdict.verdicts(
             results: operationResults, requested: OperationRegistry.specs, fixture: nil)
@@ -5541,7 +5604,7 @@ struct QualificationRunnerTests {
         )
         #expect(phaseBPasses.allSatisfy { $0.restore?.verified == true })
         print("phase-b passes: \(phaseBPasses.map(\.operationID).sorted().joined(separator: ", "))")
-        // Export only the gate's dispositions. The caller also requires a clean process exit
+        // Bind the dispositions to the exact claims checked above. The caller requires a clean exit
         // and a passing xUnit result before it can consume these observations.
         if let path = ProcessInfo.processInfo.environment["LPM_GATE_RESULTS"] {
             var rows: [String: String] = [:]
@@ -5551,7 +5614,51 @@ struct QualificationRunnerTests {
                 case .notQualified(let reason): rows[evaluation.operationID] = reason.rawValue
                 }
             }
-            try JSONEncoder().encode(rows).write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)
+            let promises = Set(notQualifiedList.promised.map(\.operation)).union(claimed).sorted()
+            let env = ProcessInfo.processInfo.environment
+            let version = try #require(env["LPM_RELEASE_VERSION"])
+            let commit = try #require(env["LPM_SOURCE_COMMIT"])
+            let locale = try #require(QualificationLocale(rawValue: result.observedLocale))
+            let pid = try #require(initialPID)
+            let host = try #require(initialHost)
+            let build = try #require(host.logicBuild)
+            let digest = SupportBundleBuilder.sha256(try Data(contentsOf: Self.releaseExecutableURL))
+            let axis = QualificationAxis(variant: .desktop, locale: locale, profile: .core, cache: .cold, fixture: .empty)
+            let atlas = try Self.releaseAtlas(locale: locale, environment: env)
+            guard result.observedVariant == axis.variant.rawValue, result.identifiesLiveLogic,
+                  result.logicProVersion == host.logicVersion, ProcessUtils.logicProPID() == pid,
+                  ProcessUtils.logicHostObservation(pid: pid) == host else {
+                throw QualificationTransportError.protocolViolation("Logic identity unavailable or changed")
+            }
+            let waivers = try QualificationRunner.loadWaivers(
+                from: env["LPM_QUALIFICATION_WAIVERS"].map { URL(fileURLWithPath: $0) }, beforeRead: { _ in })
+            let evidence = QualificationLiveGateVerdict.NativeEvidence(
+                comparison: .init(schema: "qualification-atlas-comparison/v1", binarySHA256: digest,
+                                  axis: axis, pairs: atlas.pairs, dropped: atlas.dropped),
+                records: result.mutationRestoreRecords, waivers: waivers)
+            var cycles: [String: String] = [:]
+            for op in promises {
+                if let restore = result.operationResults[op]?.restore { cycles[op] = restore.recordSHA256 }
+            }
+            try evidence.validate(version: version, logic: result.logicProVersion,
+                                  verdicts: rows, claimed: promises, cycles: cycles)
+            let root = try #require(env["LPM_NATIVE_AXES"])
+            let peer = try QualificationLiveGateVerdict.NativeEvidence.replayPeer(
+                root: URL(fileURLWithPath: root), locale: locale, version: version,
+                logic: result.logicProVersion, binary: digest, claimed: promises)
+            let raw = try QualificationRunner.encoded(evidence)
+            let directory = URL(fileURLWithPath: path).deletingLastPathComponent()
+            try raw.write(to: directory.appendingPathComponent("evidence.json"), options: .withoutOverwriting)
+            let data = try JSONSerialization.data(withJSONObject: [
+                "claimed": promises, "verdicts": rows, "cycles": cycles, "peer": peer,
+                "source_commit": commit, "release_version": version, "binary_sha256": digest,
+                "logic_version": result.logicProVersion + " (" + build + ")", "locale": locale.rawValue,
+                "started": started, "completed": Date().timeIntervalSince1970,
+                "evidence_sha256": SupportBundleBuilder.sha256(raw),
+                "waivers_sha256": SupportBundleBuilder.sha256(try QualificationRunner.encoded(waivers)),
+                "atlas_sha256": SupportBundleBuilder.sha256(try QualificationRunner.encoded(evidence.comparison))
+            ] as [String: Any])
+            try data.write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)
         }
     }
 
@@ -7361,8 +7468,10 @@ struct QualificationRunnerTests {
                 count_in_attempts=0
                 value_cycle=none
                 value_fault=none
+                observed=0
                 value_reads=0
                 value_writes=0
+                toggle=false
                 support_bundle_fault=none
                 scalar_value=0.4
                 printf '%s\n' "$scalar_value" > scalar-value
@@ -7392,22 +7501,44 @@ struct QualificationRunnerTests {
                         fi ;;
                     esac
                     case "$request" in
+                      *'"command":"refresh_cache"'*)
+                        if [ "$value_fault" = toggle_refresh ] && [ "$toggle" = true ]; then
+                            printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"unavailable"}],"isError":true}}\n' "$id"
+                            continue
+                        fi
+                        observed=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%.6f", time')
+                        printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"refreshed"}],"structuredContent":{"source":"ax_fallback_poller","refreshed":true,"changed_sections":["tracks"]}}}\n' "$id" ;;
                       *'"uri":"logic://tracks"'*)
+                        if [ "$value_fault" = toggle_refresh ]; then
+                            printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://tracks","text":"{\\"acquisition\\":\\"cache\\",\\"observed_at_unix\\":%s,\\"source\\":\\"ax_live\\",\\"cache_age_sec\\":0,\\"readable\\":true,\\"ax_occluded\\":false,\\"data\\":[{\\"name\\":\\"Before\\",\\"isSelected\\":true,\\"track_ref\\":\\"held-track\\",\\"isMuted\\":%s,\\"isSoloed\\":%s}]}"}]}}\n' "$id" "$observed" "$toggle" "$toggle"
+                            continue
+                        fi
                         if [ "$value_cycle" != none ]; then
                             value_reads=$((value_reads + 1))
+                            if [ "$value_reads" = 1 ]; then before_write=$observed; fi
+                            pan_observed=true
                             if [ "$value_reads" = 2 ]; then
                                 case "$value_fault" in
                                   malformed_after|malformed_after_compensation_noop)
                                     touch value-fault-consumed
                                     printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://tracks","text":"not-json"}]}}\n' "$id"
                                     continue ;;
+                                  missing_pan_after)
+                                    touch value-fault-consumed
+                                    pan_observed=false ;;
+                                  wrong_value_after)
+                                    touch value-fault-consumed
+                                    scalar_value=0.8 ;;
+                                  young_pre_write_after)
+                                    touch value-fault-consumed
+                                    observed=$before_write ;;
                                   wrong_target_after)
                                     touch value-fault-consumed
-                                    printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://tracks","text":"{\\"source\\":\\"ax_live\\",\\"cache_age_sec\\":0,\\"readable\\":true,\\"ax_occluded\\":false,\\"data\\":[{\\"name\\":\\"Before\\",\\"track_ref\\":\\"foreign-track\\",\\"level_db\\":\\"%s\\",\\"pan\\":%s}]}"}]}}\n' "$id" "$scalar_value" "$scalar_value"
+                                    printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://tracks","text":"{\\"acquisition\\":\\"cache\\",\\"observed_at_unix\\":%s,\\"source\\":\\"ax_live\\",\\"cache_age_sec\\":0,\\"readable\\":true,\\"ax_occluded\\":false,\\"data\\":[{\\"name\\":\\"Before\\",\\"track_ref\\":\\"foreign-track\\",\\"level_db\\":\\"%s\\",\\"pan\\":%s}]}"}]}}\n' "$id" "$observed" "$scalar_value" "$scalar_value"
                                     continue ;;
                                 esac
                             fi
-                            printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://tracks","text":"{\\"source\\":\\"ax_live\\",\\"cache_age_sec\\":0,\\"readable\\":true,\\"ax_occluded\\":false,\\"data\\":[{\\"name\\":\\"Before\\",\\"track_ref\\":\\"held-track\\",\\"level_db\\":\\"%s\\",\\"pan\\":%s}]}"}]}}\n' "$id" "$scalar_value" "$scalar_value"
+                            printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://tracks","text":"{\\"acquisition\\":\\"cache\\",\\"observed_at_unix\\":%s,\\"source\\":\\"ax_live\\",\\"cache_age_sec\\":0,\\"readable\\":true,\\"ax_occluded\\":false,\\"data\\":[{\\"name\\":\\"Before\\",\\"track_ref\\":\\"held-track\\",\\"level_db\\":\\"%s\\",\\"pan\\":%s,\\"panObserved\\":%s}]}"}]}}\n' "$id" "$observed" "$scalar_value" "$scalar_value" "$pan_observed"
                             continue
                         fi
                         if [ "$fault_pending" = true ]; then
@@ -7430,7 +7561,7 @@ struct QualificationRunnerTests {
                             first_ref=$track_ref; first_name=$track_name
                             second_ref=$peer_ref; second_name=$peer_name
                         fi
-                        printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://tracks","text":"{\\"source\\":\\"ax_live\\",\\"cache_age_sec\\":0,\\"readable\\":true,\\"ax_occluded\\":false,\\"data\\":[{\\"name\\":\\"%s\\",\\"track_ref\\":\\"%s\\",\\"isSelected\\":%s},{\\"name\\":\\"%s\\",\\"track_ref\\":\\"%s\\",\\"isSelected\\":%s}]}"}]}}\n' "$id" "$first_name" "$first_ref" "$([ "$first_ref" = "$peer_ref" ] && echo $peer_selected || echo $track_selected)" "$second_name" "$second_ref" "$([ "$second_ref" = "$peer_ref" ] && echo $peer_selected || echo $track_selected)" ;;
+                        printf '{"jsonrpc":"2.0","id":%s,"result":{"contents":[{"uri":"logic://tracks","text":"{\\"acquisition\\":\\"cache\\",\\"observed_at_unix\\":%s,\\"source\\":\\"ax_live\\",\\"cache_age_sec\\":0,\\"readable\\":true,\\"ax_occluded\\":false,\\"data\\":[{\\"name\\":\\"%s\\",\\"track_ref\\":\\"%s\\",\\"isSelected\\":%s},{\\"name\\":\\"%s\\",\\"track_ref\\":\\"%s\\",\\"isSelected\\":%s}]}"}]}}\n' "$id" "$observed" "$first_name" "$first_ref" "$([ "$first_ref" = "$peer_ref" ] && echo $peer_selected || echo $track_selected)" "$second_name" "$second_ref" "$([ "$second_ref" = "$peer_ref" ] && echo $peer_selected || echo $track_selected)" ;;
                       *'"uri":"logic://transport/state"'*)
                         transport_reads=$((transport_reads + 1))
                         # The transport's state changes BETWEEN two consecutive reads: from read N on
@@ -7572,6 +7703,14 @@ struct QualificationRunnerTests {
                         printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"%s"}]}}\n' "$id" "$escaped" ;;
                       *'"command":"list_library"'*)
                         printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"categories\\":[\\"Bass\\"],\\"presetsByCategory\\":{}}"}]}}\n' "$id" ;;
+                      *'"command":"mute"'*'"target_ref":"held-track"'*|*'"command":"solo"'*'"target_ref":"held-track"'*)
+                        case "$request" in
+                          *'"enabled":true'*) toggle=true ;;
+                          *'"enabled":false'*) toggle=false ;;
+                          *) exit 2 ;;
+                        esac
+                        printf '%s\n' "$toggle" >> toggle-writes
+                        printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\\"state\\":\\"A\\",\\"success\\":true}"}]}}\n' "$id" ;;
                       *'"command":"set_volume"'*|*'"command":"set_pan"'*)
                         value_writes=$((value_writes + 1))
                         if ! printf '%s' "$request" | grep -q '"target_ref":"held-track"'; then
@@ -7585,6 +7724,9 @@ struct QualificationRunnerTests {
                             continue
                         fi
                         requested_value=0.5
+                        if [ "$value_cycle" = mixer.set_volume ] && [ "$value_fault" != malformed_after_compensation_noop ]; then
+                            requested_value=-12.0
+                        fi
                         if [ "$value_writes" -gt 1 ]; then requested_value=0.4; fi
                         if [ "$value_fault" = malformed_after_compensation_noop ] && [ "$value_writes" = 2 ]; then
                             :

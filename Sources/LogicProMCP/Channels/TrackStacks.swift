@@ -108,7 +108,7 @@ protocol TrackStackSurface {
     /// Visible track headers in order, or nil when the rail did not read whole.
     func rows() -> [TrackStackRow]?
     func routes(for rail: [TrackStackRow]) -> [AuxBus.Strip]?
-    func completePopulation(_ rows: [TrackStackRow]) -> Bool
+    func populationFailure(_ rows: [TrackStackRow]) -> TrackStackEngine.Failure?
     var folders: TrackFolderReceipts { get }
     /// Press the Mixer's `Track Stack` switch of the stack whose main track is visible row `row`.
     /// Pass the original rail only to undo an owned toggle, even after cancellation.
@@ -124,6 +124,10 @@ protocol TrackStackSurface {
     func pressFlattenStack() -> Bool
     /// Poll until `check` holds or the bound passes.
     func wait(_ seconds: Double, until check: () -> Bool) -> Bool
+}
+
+extension TrackStackSurface {
+    func completePopulation(_ rows: [TrackStackRow]) -> Bool { populationFailure(rows) == nil }
 }
 
 /// A stack's main track and its direct members, in track order.
@@ -220,7 +224,7 @@ final class TrackFolderReceipts: @unchecked Sendable {
 
 enum TrackStackEngine {
     enum Failure: Error, Equatable {
-        case railUnreadable
+        case railUnreadable, hiddenTracksOutOfSight, hiddenTracksUnreadable
         case disclosureUnavailable(row: Int)
         case disclosureNotRestored(row: Int)
         case disclosureNoEffect(row: Int)
@@ -252,7 +256,7 @@ enum TrackStackEngine {
     static func readStructure(_ surface: TrackStackSurface, routing: Bool = false) -> Result<TrackStackStructure, Failure> {
         guard var rows = surface.rows() else { return .failure(.railUnreadable) }
         if routing {
-            guard surface.completePopulation(rows) else { return .failure(.railUnreadable) }
+            if let failure = surface.populationFailure(rows) { return .failure(failure) }
             attachRoutes(surface, to: &rows)
         }
         var entries: [TrackStackStructure.Entry] = []
@@ -273,7 +277,7 @@ enum TrackStackEngine {
     }
 
     private static func attachRoutes(_ surface: TrackStackSurface, to rail: inout [TrackStackRow]) {
-        guard surface.completePopulation(rail), let routes = surface.routes(for: rail), routes.count == rail.count else { return }
+        guard let routes = surface.routes(for: rail), routes.count == rail.count else { return }
         for i in rail.indices where routes[i].complete && routes[i].name?.utf8.elementsEqual(rail[i].name.utf8) == true {
             rail[i].route = routes[i]
         }
@@ -310,9 +314,12 @@ enum TrackStackEngine {
                     // No second press: report what the rail reads now (#1687 STACK-3).
                     throw unchangedOr(surface, rail: rail, row: i, .disclosureNoEffect(row: i))
                 }
-                if row.route != nil { attachRoutes(surface, to: &open) }
                 let count = open.count - rail.count
                 do {
+                    if row.route != nil {
+                        if let failure = surface.populationFailure(open) { throw failure }
+                        attachRoutes(surface, to: &open)
+                    }
                     try walk(surface, rail: open, range: (i + 1)..<(i + 1 + count), visible: false,
                              parent: position, depth: depth + 1, entries: &entries, stacks: &stacks)
                 } catch {
@@ -403,6 +410,10 @@ enum TrackStackEngine {
     static func failureResult(_ failure: Failure, action: String, written: Bool, surface: TrackStackSurface) -> ChannelResult {
         let (reason, hint): (String, String)
         switch failure {
+        case .hiddenTracksOutOfSight:
+            (reason, hint) = ("hidden_tracks_out_of_sight", "Show hidden tracks before changing stack membership.")
+        case .hiddenTracksUnreadable:
+            (reason, hint) = ("hidden_tracks_unreadable", "The Tracks legend could not establish whether hidden tracks are shown.")
         case .railUnreadable:
             (reason, hint) = ("track_rail_unreadable", "The track headers did not read whole; nothing about stacks is claimed.")
         case .disclosureUnavailable(let row):
@@ -928,11 +939,15 @@ struct AXTrackStackSurface: TrackStackSurface {
     private static let createdFolders = TrackFolderReceipts()
     var folders: TrackFolderReceipts { Self.createdFolders }
 
-    func completePopulation(_ rows: [TrackStackRow]) -> Bool {
+    func populationFailure(_ rows: [TrackStackRow]) -> TrackStackEngine.Failure? {
         let headers = rows.compactMap { $0.binding?.header }
         guard headers.count == rows.count, let owner = window(), let first = rows.first?.binding,
-              CFEqual(first.window, owner), first.document?.isEmpty == false else { return false }
-        return AXLogicProElements.hiddenTrackViewRead(headers: headers, in: owner, runtime: runtime)?.shown == true
+              CFEqual(first.window, owner), first.document?.isEmpty == false else { return .hiddenTracksUnreadable }
+        switch AXLogicProElements.hiddenTrackVisibility(headers: headers, in: owner, runtime: runtime) {
+        case .absent: return nil
+        case .button(let view): return view.shown ? nil : .hiddenTracksOutOfSight
+        case .unknown: return .hiddenTracksUnreadable
+        }
     }
 
     func routes(for rail: [TrackStackRow]) -> [AuxBus.Strip]? {

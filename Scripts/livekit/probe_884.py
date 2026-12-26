@@ -86,7 +86,8 @@ def automation_modes(it, window):
         rows.append((name, strip_mode(it.labels, groups), groups))
     it.note(automation_strips=rows)
     # R11 has four tracks, Stereo Out and Master.
-    return tuple(mode for _, mode, _ in rows) if len(rows) == 6 else ()
+    modes = tuple(mode for _, mode, _ in rows) if len(rows) == 6 else ()
+    return modes, sum(not groups for _, _, groups in rows)
 
 
 def select_cycle(it):
@@ -126,7 +127,7 @@ def render(it, path, name):
             if any(it.get(it.pane(k), "AXValue") != 0 for k in ("play", "record")) or it.overlays():
                 raise RuntimeError("transport active or modal UI")
             with it.mixer_for_read():
-                modes = automation_modes(it, it.window())
+                modes, _ = automation_modes(it, it.window())
                 it.note(modes=modes)
                 if "read" not in modes or any(m not in ("read", "off") for m in modes):
                     raise RuntimeError(f"uncertain automation modes {modes}")
@@ -155,9 +156,20 @@ def safe_samples(samples):
                                  for play, record, modes, dialog in samples)
 
 
+def closing_scan(sample, empty, witnessed, after, count):
+    # A close can invalidate the trailing AX children during enumeration.
+    # Only discard a truncated scan, never credit it as a complete sample.
+    play, record, modes, dialog = sample
+    return (witnessed and after == [] and count == "0" and play == record == 0 and not dialog
+            and len(modes) == 6 and 0 < empty <= len(modes)
+            and modes[-empty:] == (None,) * empty
+            and all(mode in ("read", "off") for mode in modes[:-empty]))
+
+
 def monitored_edit(it, source, name, edits):
     # Keep AX on the main thread while Live waits for the two Logic saves.
     samples, failures = [], []
+    witnessed = None
     app = it.app()
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(edit, it, source, name, edits)
@@ -165,6 +177,8 @@ def monitored_edit(it, source, name, edits):
             windows = it.get(app, "AXWindows")
             if windows is None:
                 raise RuntimeError("unreadable Logic windows during edit")
+            if witnessed is not None and witnessed not in windows:
+                witnessed = None
             seen = snapshot(it, windows)
             dialog = any(modal or role in ("AXDialog", "AXSystemDialog") or it.get(w, "AXSheets")
                          for w, (_, role, _, modal) in zip(windows, seen))
@@ -184,14 +198,22 @@ def monitored_edit(it, source, name, edits):
                             if len(transport) == 2:
                                 break
                     play, record = transport.get("controlBar/playButton"), transport.get("controlBar/recordButton")
-                    modes = automation_modes(it, window)
-                    sample = (play, record, modes, dialog)
-                    samples.append(sample)
-                    after = snapshot(it, it.get(app, "AXWindows") or [])
-                    it.note(edit=name, sample=sample, windows=seen, after=after,
-                            when=started, elapsed=time.monotonic()-started)
-                    if not safe_samples([sample]):
-                        failures.append((seen, sample, after))
+                    modes, empty = automation_modes(it, window)
+                    remaining = it.get(app, "AXWindows")
+                    after = snapshot(it, remaining) if remaining is not None else None
+                    dialog_after = any(modal or role in ("AXDialog", "AXSystemDialog") or it.get(w, "AXSheets")
+                                       for w, (_, role, _, modal) in zip(remaining or [], after or []))
+                    sample = (play, record, modes, dialog or dialog_after)
+                    count = it.osa("get count of documents") if empty and after == [] else None
+                    closed = closing_scan(sample, empty, witnessed == window, after, count)
+                    it.note(edit=name, sample=sample, windows=seen, after=after, interrupted_by_close=closed,
+                            documents=count, when=started, elapsed=time.monotonic()-started)
+                    if not closed:
+                        samples.append(sample)
+                        if not safe_samples([sample]) or after is None:
+                            failures.append((seen, sample, after))
+                        elif window in remaining:
+                            witnessed = window
                 except (RuntimeError, StopIteration) as error:
                     count = it.osa("get count of documents")
                     it.note(edit=name, windows=seen, unavailable=failure(error), remaining=count)
@@ -200,7 +222,7 @@ def monitored_edit(it, source, name, edits):
                         failures.append((seen, failure(error)))
             time.sleep(.025)
         result = pending.result()
-    if not safe_samples(samples):
+    if failures or not safe_samples(samples):
         raise RuntimeError(f"{name} unsafe or unreadable mutation samples {failures[:2] or 'no samples'}")
     return result
 

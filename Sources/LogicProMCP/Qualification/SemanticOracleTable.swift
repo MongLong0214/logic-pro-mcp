@@ -1992,6 +1992,7 @@ enum SemanticOracleTable {
                   object["reason"] as? String == "complete_note_observation",
                   EventListReadbackCollector.matchesNoteHeaders(headers),
                   let locale = object["logic_ui_locale"] as? String,
+                  let noteStatus = AXLocalePolicy.eventListNoteStatus(locale: locale),
                   nonEmptyString(object["logic_build"]) != nil, nonEmptyString(object["logic_version"]) != nil,
                   object["meter"] as? String == "4/4", exactNonnegativeInt(object["ppq"]) == 960,
                   let origin = exactNonnegativeInt(object["origin_ticks_from_bar_one"]),
@@ -2016,16 +2017,16 @@ enum SemanticOracleTable {
             }
             for (raw, note) in zip(rows, notes) {
                 guard let row = raw as? [String: [String: Any]], row.count == 8,
-                      row["Status"]?["value_description"] as? String == (locale == "ko-KR" ? "노트" : "Note"),
+                      row[AXLocalePolicy.eventListColumnStatus.canonical]?["value_description"] as? String == noteStatus,
                       let pitch = exactNonnegativeInt(note["pitch"]), pitch <= 127,
-                      pitch == exactNonnegativeInt(row["Num"]?["slider_value"]),
+                      pitch == exactNonnegativeInt(row[AXLocalePolicy.eventListColumnNumber.canonical]?["slider_value"]),
                       let channel = exactNonnegativeInt(note["channel"]), (1...16).contains(channel),
-                      channel == exactNonnegativeInt(row["Ch"]?["slider_value"]),
+                      channel == exactNonnegativeInt(row[AXLocalePolicy.eventListColumnChannel.canonical]?["slider_value"]),
                       let velocity = exactNonnegativeInt(note["velocity"]), (1...127).contains(velocity),
-                      let text = row["Val"]?["value_description"] as? String, Int(text) == velocity,
-                      let start = ticks(row["Position"], position: true), start >= origin,
+                      let text = row[AXLocalePolicy.eventListColumnValue.canonical]?["value_description"] as? String, Int(text) == velocity,
+                      let start = ticks(row[AXLocalePolicy.eventListColumnPosition.canonical], position: true), start >= origin,
                       start - origin == exactNonnegativeInt(note["start_ticks"]),
-                      let duration = ticks(row["Length/Info"], position: false), duration > 0,
+                      let duration = ticks(row[AXLocalePolicy.eventListColumnLengthInfo.canonical], position: false), duration > 0,
                       duration <= Int.max - start, duration == exactNonnegativeInt(note["duration_ticks"])
                 else { return false }
             }

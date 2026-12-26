@@ -8,6 +8,57 @@ import Foundation
 /// no stable non-localized AX handle, and keep State A gated by independent
 /// readback on write paths.
 enum AXLocalePolicy {
+    // Logic 13.0, docs/observations/2026-12-12-*-arrange-track_headers-census.json.
+    // Only the measured global switch identifies the legend when Hide is absent (LB-99).
+    static let globalTrackSwitches: Set<String> = [
+        "Show/Hide Global Tracks", "글로벌 트랙 보기/가리기", "グローバルトラックを表示/非表示",
+        "Globale Spuren ein-/ausblenden", "Mostrar/ocultar pistas globales",
+        "Afficher/Masquer les pistes globales", "Mostra/nascondi tracce globali",
+        "Mostrar/Ocultar Pistas Globais", "隐藏/显示全局轨道", "顯示/隱藏通用音軌",
+    ]
+
+    /// The Korean filter and row use the same noun. English rows are singular.
+    static func eventListNoteStatus(locale: String) -> String? {
+        switch locale {
+        case "en-US": return "Note"
+        case "ko-KR": return AXLocaleValues.eventListFilterNotes[locale]
+        default: return nil
+        }
+    }
+
+    /// Logic.framework Localizable.stringsdict, %ld Event(s)#Dict/Events.
+    /// The count reader already consumed the digits, including any grouping commas.
+    static func eventCountSuffix(locale: String, total: Int) -> String? {
+        switch locale {
+        case "en-US": return total == 1 ? " Event" : " Events"
+        case "ko-KR":
+            // %ld개의 이벤트 shares the Korean counter in %@개의 비트.
+            guard let beats = AXLocaleValues.positionBeats[locale], beats.hasPrefix("%@"),
+                  let separator = beats.firstIndex(of: " "),
+                  let event = AXLocaleValues.eventListTab[locale] else { return nil }
+            return String(beats[...separator].dropFirst(2)) + event
+        default: return nil
+        }
+    }
+
+    /// Flex evidence is limited to the two observed whole-bar help formats.
+    static func matchesFlexRegionHelp(_ help: String, start: Int, finish: Int) -> Bool {
+        let text = help.replacingOccurrences(of: " ", with: "")
+        for (locale, kind) in [("ko-KR", "오디오 리전"), ("en-US", "Audio region")] {
+            guard let sentence = AXLocaleValues.regionBarsSentence[locale],
+                  let bars = AXLocaleValues.positionBars[locale] else { continue }
+            let first = bars.replacingOccurrences(of: "%@", with: String(start))
+            let last = bars.replacingOccurrences(of: "%@", with: String(finish))
+            let prefix = String(format: sentence, first, last) + "," + kind
+            if text.hasPrefix(prefix.replacingOccurrences(of: " ", with: "")) { return true }
+        }
+        return false
+    }
+
+    static func matchesFlexToggleHelp(_ help: String) -> Bool {
+        help.hasPrefix("Flex 보기/가리기") || help.hasPrefix("Show/Hide Flex")
+    }
+
     /// Control-Shift-E as recorded by Logic's Learn under the two-set Korean input source.
     /// This is a diagnostic example, independent of the language of Logic's menus.
     static let koreanTwoSetControlShiftE = "⌃⇧ㄷ"

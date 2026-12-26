@@ -117,14 +117,12 @@ enum FlexPitchLive {
                         }
                     }
                 }
-                let text = help.replacingOccurrences(of: " ", with: "")
-                guard text.hasPrefix("리전은\(start)마디에서시작하여\(finish)마디에서끝납니다.,오디오리전") ||
-                        text.hasPrefix("Regionstartsat\(start)barsandendsat\(finish)bars,Audioregion") else { return false }
+                guard AXLocalePolicy.matchesFlexRegionHelp(help, start: start, finish: finish) else { return false }
             }
             let modes = edit.filter { AXHelpers.getRole($0) == "AXPopUpButton" && (AXHelpers.getAttribute($0, "AXValue") as String?) == "Flex Pitch" }
             let shows = edit.filter { e in
                 guard AXHelpers.getRole(e) == "AXCheckBox", let help = AXHelpers.getHelp(e) else { return false }
-                return help.hasPrefix("Flex 보기/가리기") || help.hasPrefix("Show/Hide Flex")
+                return AXLocalePolicy.matchesFlexToggleHelp(help)
             }
             guard let clean: Bool = AXHelpers.getAttribute(close, "AXEdited"), !clean else { return false }
             return modes.count == 1 && shows.count == 1 && flag(modes[0], "AXEnabled") &&

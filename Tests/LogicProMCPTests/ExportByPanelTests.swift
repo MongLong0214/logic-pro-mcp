@@ -79,6 +79,18 @@ struct ExportByPanelTests {
         #expect(!model.panelIsOpen())
     }
 
+    @Test(arguments: ["", "/user/edit/"])
+    func backgroundResetRequiresTheVerifiedFocusedEditor(_ value: String) throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.pathOnDeactivation = value
+        let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
+        #expect(outcome.stage == "folder_key_withheld")
+        #expect(model.keys.isEmpty && model.presses == 0)
+        #expect(model.sheetCancels == (value.isEmpty ? 1 : 0))
+        #expect(model.panelIsOpen() == !value.isEmpty)
+    }
+
     @Test(arguments: ["", "/another/folder/"])
     func editedFolderIsLeftOpen(_ path: String) throws {
         let place = try Place(), model = place.logic()

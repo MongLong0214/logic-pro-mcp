@@ -245,6 +245,7 @@ enum AXValueExtractors {
         }
         let stack = extractTrackStackState(from: header, runtime: runtime, observingChildren: observingStackChildren)
 
+        let pan = trackHeaderPanIfReadable(from: header, runtime: runtime, observingExposure: observingExposure)
         return TrackState(
             id: index,
             name: extractedName.name,
@@ -256,7 +257,7 @@ enum AXValueExtractors {
             isSelected: selected ?? false,
             selectionReadback: selected,
             levelDB: trackHeaderLevelDB(from: header, runtime: runtime, observingExposure: observingExposure),
-            pan: extractTrackHeaderPan(from: header, runtime: runtime, observingExposure: observingExposure),
+            pan: pan ?? 0, panObserved: pan != nil,
             automationMode: extractTrackAutomationMode(from: header, runtime: runtime, observingExposure: observingExposure),
             color: extractTrackColor(from: header, runtime: runtime),
             liveIdentityBacked: extractedName.liveIdentityBacked,
@@ -346,18 +347,6 @@ enum AXValueExtractors {
     ) -> String? {
         AXLogicProElements.findVolumeFader(in: header, runtime: runtime, observingExposure: observingExposure)
             .flatMap { levelDB(of: $0, runtime: runtime) }
-    }
-
-    /// Real track-header pan as the public -1.0...1.0 contract (WS3 AC2). Uses
-    /// the same `panValue` mapping as the write path.
-    /// Returns `0.0` (center — the pre-fix fabricated default) when the pan
-    /// slider, its range, or its value is unreadable.
-    private static func extractTrackHeaderPan(
-        from header: AXUIElement,
-        runtime: AXHelpers.Runtime,
-        observingExposure: AXTrackBinding.Exposure?
-    ) -> Double {
-        trackHeaderPanIfReadable(from: header, runtime: runtime, observingExposure: observingExposure) ?? 0.0
     }
 
     /// The header pan, or nil when the slider, its range or its value does not read (#1687).

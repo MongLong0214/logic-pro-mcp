@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Use an unstripped local debug binary. Trace only its own AX reads, never Logic's."""
+from bisect import bisect_right
 import ctypes
 from pathlib import Path
 import subprocess
@@ -55,7 +56,7 @@ __attribute__((constructor)) static void setup(void) {
     logfile = fopen(getenv("PROBE_LOG"), "a");
     slow = getenv("PROBE_SLOW");
 }
-static char kind(void) {
+static char kind(uint64_t id) {
     void *frames[64];
     int count = backtrace(frames, 64);
     if (atomic_load(&serial) % 256 == 0) {
@@ -78,12 +79,19 @@ static char kind(void) {
             }
         }
     }
+    if (result == 'O' && access(slow,F_OK)==0) {
+        char line[1200];
+        int len = snprintf(line, sizeof line, "AX other %llu", id);
+        for (int i=1; i<count; i++)
+            len += snprintf(line+len, sizeof line-len, " %lx", (uintptr_t)frames[i]-slide-1);
+        fprintf(stderr, "%s\n", line);
+    }
     return result;
 }
 #define NOW clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
 #define READ(call) do { \
     if (!logfile) return call; \
-    char k=kind(); uint64_t id=++serial; \
+    uint64_t id=++serial; char k=kind(id); \
     fprintf(logfile,"+ %llu %c %llu\n", id, k, NOW); fflush(logfile); \
     AXError status=call; \
     fprintf(logfile,"- %llu %c %llu\n", id, k, NOW); fflush(logfile); \
@@ -118,6 +126,18 @@ def poller_root(symbol):
             or symbol.startswith("_$s11LogicProMCP20AccessibilityChannelC24defaultGetTransportState7runtime"))
 
 
+def other_stacks(lines, ids, symbols):
+    addresses = sorted(symbols)
+    stacks = {}
+    for line in lines:
+        if line.startswith("AX other "):
+            _, _, seq, *pcs = line.split()
+            if seq in ids:
+                slots = (bisect_right(addresses, int(pc, 16)) - 1 for pc in pcs)
+                stacks[seq] = [symbols[addresses[i]] for i in slots if 0 <= i < len(addresses)-1]
+    return stacks
+
+
 class Timed(Live):
     def start(self):
         self.log = self.out / "ax.tsv"
@@ -136,6 +156,7 @@ class Timed(Live):
             fields = line.split(maxsplit=2)
             if len(fields) == 3 and fields[1] in ("t", "T"):
                 entries[int(fields[0], 16)] = fields[2]
+        self.symbols = entries
         with ranges.open("w") as file:
             addresses = sorted(entries)
             for lo, hi in zip(addresses, addresses[1:]):
@@ -241,8 +262,6 @@ def measure(it, check):
             cpu.append(subprocess.check_output(["ps", "-p", str(pid), "-o", "%cpu="],
                                                timeout=3, text=True).strip())
             time.sleep(.5)
-        if slow:
-            it.slow.unlink()
         after = it.read_tracks()
         calls, pending = requests(it.log.read_text().splitlines(), start)
         # A snapshot can split an entry/completion pair. Follow the exact
@@ -262,7 +281,17 @@ def measure(it, check):
                         late_searches=sum(a > end for a, b in searches),
                         cleanup_after=sum(k == "C" and a > end for k, a, b in calls),
                         poller_after=sum(k == "P" and a > end for k, a, b in calls),
-                        other_after=sum(k == "O" and a > end for k, a, b in calls))
+                        other_after=sum(k == "O" and b > end for k, a, b in calls))
+        if slow:
+            it.slow.unlink()
+            unknown = {seq for line in it.log.read_text().splitlines()
+                       for event, seq, kind, ns in [line.split()]
+                       if event == "-" and kind == "O" and int(ns) > end}
+            unknown.update(seq for seq, (kind, _) in pending.items() if kind == "O")
+            if unknown:
+                stacks = other_stacks((it.out / "server.stderr").read_text().splitlines(), unknown, it.symbols)
+                it.note(unknown_ids=sorted(unknown), stacks=stacks)
+                print("UNKNOWN AX", {seq: [s[:90] for s in stack[-5:]] for seq, stack in stacks.items()}, flush=True)
         it.note(**evidence)
         print("TIMING", label, "reply_s", elapsed, "last_search_ns", last,
               "minus_reply_ms", evidence["last_search_minus_reply_ms"],

@@ -92,7 +92,7 @@ def run(measure, *points, live=Live):
     except Exception as exc:
         frame = traceback.extract_tb(exc.__traceback__)[-1]
         error = f"{frame.filename}:{frame.lineno} {exc!r}".replace("\n", " ")
-        if all(results.get(name) == "" for name in points):
+        if all(name in results for name in points):
             check("cleanup", False, error)
     finally:
         signal.alarm(0)
@@ -170,11 +170,19 @@ def safe_cancel(it, logic, baseline, panel, sheet, field, allowed):
     if close is not None:
         if it.ax.perform(close, "AXPress"):
             return refuse("sheet Close failed")
-        time.sleep(.5)
-        remaining = it.get(logic, "AXWindows")
-        if not remaining:
-            return refuse("unreadable windows after Close")
-        return panel not in remaining or safe_cancel(it, logic, baseline, panel, None, None, [])
+        for _ in range(30):
+            time.sleep(.1)
+            remaining = it.get(logic, "AXWindows")
+            if not remaining:
+                return refuse("unreadable windows after Close")
+            if panel not in remaining:
+                return True
+            children = it.get(panel, "AXChildren")
+            if children is None:
+                return refuse("unreadable panel after Close")
+            if sheet not in children:
+                return safe_cancel(it, logic, baseline, panel, None, None, [])
+        return refuse("owned sheet still attached after Close")
     return it.ax.perform(button, "AXPress") == 0
 
 

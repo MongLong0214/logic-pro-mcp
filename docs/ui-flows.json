@@ -1,9 +1,7 @@
 {
   "schema": 2,
   "logic": {
-    "app": "Logic Pro",
-    "version": "13.0",
-    "build": "7801"
+    "measured_host": "Logic Pro 13.0 (7801)"
   },
   "selectors": {
     "trackHeaderPanControl": ["mixer.set_pan"],
@@ -842,7 +840,7 @@
       "sortTracksByUsedMenuItem": {"labels": ["사용 여부"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "stepEditorWindowTitle": {"labels": ["스텝 편집기"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "stepInputKeyboardWindowTitle": {"labels": ["스텝 입력 키보드"], "roles": ["AXWindow"], "reads": [], "match": "contains", "coverage": "derived"},
-      "stereoOutputLabel": {"labels": ["스테레오 출력", "Stereo Out"], "roles": ["AXButton"], "reads": ["description", "title"], "match": "exact", "coverage": "measured"},
+      "stereoOutputLabel": {"labels": ["스테레오 출력", "Stereo Out"], "roles": ["AXButton"], "reads": ["description", "title"], "match": "exact_strict", "coverage": "measured"},
       "subdivisionSliderLabel": {"labels": ["디비전"], "roles": ["AXMenuItem"], "reads": ["description"], "match": "contains", "coverage": "derived"},
       "summingStackRadio": {"labels": ["서밍 스택"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "systemOverloadAlertText": {"labels": ["시스템 과부하\n오디오 엔진이 필요한 모든 데이터를 제시간에 처리할 수 없습니다.", "시스템 과부하\n오디오 엔진이 필요한 모든 데이터를 제시간에 처리할 수 없습니다.\n\nLogic Pro > 설정 > 오디오 > 기기에서 I/O 버퍼 크기를 늘리거나 멀티 스레드 옵션을 변경할 수 있습니다.", "시스템 과부하\n오디오 엔진이 필요한 모든 데이터를 제시간에 처리할 수 없습니다.\n\nLogic Pro > 설정 > 오디오 > 기기에서 I/O 버퍼 크기를 늘리거나 멀티 스레드 옵션을 변경할 수 있으며, 필요 없는 경우 ReWire 동작을 끔으로 설정할 수 있습니다."], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
@@ -1197,7 +1195,7 @@
       "sortTracksByUsedMenuItem": {"labels": ["Used, Unused"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "stepEditorWindowTitle": {"labels": ["Step Editor"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "stepInputKeyboardWindowTitle": {"labels": ["Step Input Keyboard"], "roles": ["AXWindow"], "reads": [], "match": "contains", "coverage": "derived"},
-      "stereoOutputLabel": {"labels": ["Stereo Out"], "roles": ["AXButton"], "reads": ["description", "title"], "match": "exact", "coverage": "derived"},
+      "stereoOutputLabel": {"labels": ["Stereo Out"], "roles": ["AXButton"], "reads": ["description", "title"], "match": "exact_strict", "coverage": "derived"},
       "subdivisionSliderLabel": {"labels": ["division"], "roles": ["AXMenuItem"], "reads": ["description"], "match": "contains", "coverage": "measured"},
       "summingStackRadio": {"labels": ["Summing stack", "Summing Stack"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "systemOverloadAlertText": {"labels": ["System Overload\nThe audio engine was unable to process all required data in time."], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},

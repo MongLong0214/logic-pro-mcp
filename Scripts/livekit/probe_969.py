@@ -5,15 +5,52 @@ Measure the folder splice on a disposable R11 copy. Check the
 return trip before requesting one summing stack on the disposable copy.
 """
 import argparse
+import json
 import re
 import shutil
 import signal
 import subprocess
-import time
 from pathlib import Path
 
 from probe_slot_kinds import area, owned, require, select_mode
 from recipe_runner import FIXTURE, Live
+
+
+def observe_legend(it, passed):
+    def sample(stage):
+        groups = []
+        for node, _ in it.ax.walk(owned(it), 12):
+            if it.get(node, "AXRole") != "AXGroup":
+                continue
+            children = it.ax.children(node)
+            if any(it.get(c, "AXRole") == "AXCheckBox" and
+                   (it.get(c, "AXDescription") or "").split("   ")[0] in
+                   ("Show/Hide Global Tracks", "글로벌 트랙 보기/가리기") for c in children):
+                groups.append(children)
+        controls, = groups
+        facts = [dict(role=it.get(c, "AXRole"), description=it.get(c, "AXDescription"),
+                      value=it.get(c, "AXValue")) for c in controls]
+        it.note(legend=stage, controls=facts)
+        print("LEGEND", stage, json.dumps(facts, ensure_ascii=False, default=str), flush=True)
+        return [c["value"] for c in facts if c["role"] == "AXCheckBox"
+                and it.L.matches((c["description"] or "").split("   ")[0], "trackHiddenViewControl")]
+
+    require(sample("initial") == [], "fixture already has hidden tracks")
+    before = it.read_tracks()
+    selected, = it.read_tracks_selected()
+    require(len(before) == 4 and it.get(it.pane("play"), "AXValue") == 0, "expected stopped R11")
+    track, = [c for c in it.ax.children(it.get(it.app(), "AXMenuBar"))
+              if it.L.matches(it.get(c, "AXTitle"), "trackMenuBar")]
+    hide, = [c for menu in it.ax.children(track) for c in it.ax.children(menu)
+             if it.get(c, "AXTitle") in ("Hide/Show Selected Tracks", "선택한 트랙 가리기/보기")]
+    owned(it)
+    require(it.get(hide, "AXEnabled") and it.read_tracks_selected() == [selected], "selection changed")
+    it.ax.perform(hide, "AXPress")
+    expected = before[:selected] + before[selected+1:]
+    observed = it.settle("tracks", lambda names: names == expected)
+    require(sample("after-hide-selected") == [0] and observed == expected,
+            f"unexpected hidden-track state {observed}")
+    passed.add("hidden-track-legend")
 
 
 def measure(it, passed):
@@ -52,11 +89,6 @@ def measure(it, passed):
         return it.get(clip, "AXDescription"), start, end-start, help_text
 
     select_mode(it, "mixerPresentationTracks")
-    hidden = it.arrange_control("AXCheckBox", "trackHiddenViewControl")
-    if it.get(hidden, "AXValue") == 0:
-        it.ax.perform(hidden, "AXPress")
-        time.sleep(.5)
-    require(it.get(hidden, "AXValue") == 1, "hidden tracks are not exposed")
     original = it.read_tracks()
     require(len(original) == 4 and all(original) and len(set(original)) == 4,
             f"expected the four R11 tracks: {original}")
@@ -132,6 +164,15 @@ def run(args, passed):
         it.ready()
         owned(it)
         it.note(locale=it.locale())
+        observe_legend(it, passed)
+        # Discard the hide experiment. Exercise stack creation with no Hide button.
+        owned(it)
+        it.close_own()
+        it.held = None
+        subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(it.copy)], check=True, timeout=30)
+        it.bring(it.L.LOGIC_BUNDLE)
+        it.ready()
+        owned(it)
         it.start()
         with it.mixer_for_read():
             measure(it, passed)
@@ -160,7 +201,7 @@ def main():
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
-    points = ("L3-exact-folder-members", "L2-anchor-move", "L4-owned-inverse", "folder-round-trip",
+    points = ("hidden-track-legend", "L3-exact-folder-members", "L2-anchor-move", "L4-owned-inverse", "folder-round-trip",
               "observed-routes-and-regions", "L3-one-summing-return", "cleanup")
     passed = set()
 

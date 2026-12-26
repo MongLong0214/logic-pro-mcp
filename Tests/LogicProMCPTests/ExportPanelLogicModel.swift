@@ -27,6 +27,8 @@ final class ExportPanelLogicModel: @unchecked Sendable {
     var folderSheetOpens = true
     /// The folder sheet opens without the keyboard focus.
     var focusStaysAway = false
+    var pathOnDeactivation: String?
+    private var foregroundReads = 0
     var backgroundDuringSheet = false
     var changeEditorOnBlur = false, replaceSheetOnBlur = false
     var editedPath: String?
@@ -219,13 +221,19 @@ final class ExportPanelLogicModel: @unchecked Sendable {
             return e(sheet != nil && !focusStaysAway ? ID.path : ID.name)
         case kAXDocumentAttribute as String where projects.indices.contains(project):
             return URL(fileURLWithPath: projects[project], isDirectory: true).absoluteString
-        case kAXCancelButtonAttribute as String where id == ID.sheet && changeEditorOnBlur: return e(ID.cancelSheet)
+        case kAXCancelButtonAttribute as String where id == ID.sheet && (changeEditorOnBlur || pathOnDeactivation != nil): return e(ID.cancelSheet)
         case kAXCloseButtonAttribute as String where projects.indices.contains(project): return e(ID.close + project)
         case kAXEditedAttribute as String: return unsaved
         case kAXEnabledAttribute as String where id == ID.openItem: return open == .none
         case kAXEnabledAttribute as String where id == ID.bounceItem || id == ID.stemItem: return open == .none && !itemsStale
         case kAXEnabledAttribute as String where id == ID.confirm: return clock >= confirmOnAt
         case kAXSelectedAttribute as String where id == ID.file: return menuIsOpen
+        case kAXFocusedAttribute as String where id == ID.path: return true
+        case kAXFrontmostAttribute as String where pathOnDeactivation != nil && sheet != nil:
+            foregroundReads += 1
+            if foregroundReads == 1 { return true }
+            sheet = pathOnDeactivation
+            return false
         case kAXFrontmostAttribute as String where backgroundDuringSheet && sheet != nil: return false
         case kAXEnabledAttribute as String, kAXFrontmostAttribute as String: return true
         case kAXSubroleAttribute as String: 

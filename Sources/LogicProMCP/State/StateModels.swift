@@ -110,6 +110,7 @@ struct TrackState: Sendable, Codable, Identifiable {
     /// What Logic writes on the fader, without `dB`: `-6.0`, `0.7`, `-∞`. Nil when it was not read.
     var levelDB: String? = nil
     var pan: Double = 0.0      // -1.0 (L) to 1.0 (R)
+    var panObserved: Bool? = nil
     var automationMode: AutomationMode = .off
     /// Never populated. Logic exposes no colour observable to read it from: measured 2026-09-09
     /// over 1406 elements to depth 16, including the palette opened via View > Colors, there is no
@@ -147,7 +148,7 @@ struct TrackState: Sendable, Codable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, name, type, isMuted, isSoloed, isArmed, isInputMonitoring, isSelected
         case levelDB = "level_db"
-        case pan, automationMode, color, placeholder
+        case pan, panObserved, automationMode, color, placeholder
         case isStackHeader = "is_stack_header"
         case stackCollapsed = "stack_collapsed"
     }
@@ -167,6 +168,7 @@ extension TrackState {
         isSelected = try container.decode(Bool.self, forKey: .isSelected)
         levelDB = try container.decodeIfPresent(String.self, forKey: .levelDB)
         pan = try container.decode(Double.self, forKey: .pan)
+        panObserved = try container.decodeIfPresent(Bool.self, forKey: .panObserved)
         automationMode = try container.decode(AutomationMode.self, forKey: .automationMode)
         color = try container.decodeIfPresent(String.self, forKey: .color)
         isStackHeader = try container.decodeIfPresent(Bool.self, forKey: .isStackHeader)

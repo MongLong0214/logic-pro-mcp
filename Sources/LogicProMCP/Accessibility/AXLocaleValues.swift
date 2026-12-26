@@ -11,6 +11,52 @@
 // row is pinned to in that locale.
 enum AXLocaleValues {
 
+    /// SavedEventTiming and its oracle require the status in the observed Event List language.
+    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Notes#value
+    static let eventListFilterNotes: [String: String] = [
+        "en-US": "Notes",
+        "ko-KR": "노트",
+        "ja-JP": "ノート",
+        "de-DE": "Noten",
+        "es-ES": "Notas",
+        "fr-FR": "Notes",
+        "it-IT": "Note",
+        "pt-BR": "Notas",
+        "zh-CN": "音符",
+        "zh-TW": "音符",
+        "de": "Noten",
+        "en": "Notes",
+        "es": "Notas",
+        "fr": "Notes",
+        "it": "Note",
+        "ja": "ノート",
+        "ko": "노트",
+        "pt": "Notas",
+    ]
+
+    /// Korean event count noun. English tab title: "Event"
+    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrTabBtnLabel%7C%7C%7CEvent#value
+    static let eventListTab: [String: String] = [
+        "en-US": "event",
+        "ko-KR": "이벤트",
+        "ja-JP": "イベント",
+        "de-DE": "event",
+        "es-ES": "Evento",
+        "fr-FR": "Évènement",
+        "it-IT": "Evento",
+        "pt-BR": "Evento",
+        "zh-CN": "事件",
+        "zh-TW": "事件",
+        "de": "event",
+        "en": "event",
+        "es": "Evento",
+        "fr": "Évènement",
+        "it": "Evento",
+        "ja": "イベント",
+        "ko": "이벤트",
+        "pt": "Evento",
+    ]
+
     /// MIDIKeyCommandBindingCatalog.searchQuery selects the exact Key Commands filter text.
     /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrToolbTooltip%7C%7C%7CBounce%20Regions%2FCells%20in%20Place#value
     static let midiCommandBounceInPlace: [String: String] = [
@@ -103,6 +149,52 @@ enum AXLocaleValues {
         "pt": "Definir Início da Região/Evento/Marquee na Posição do Cursor de Reprodução",
     ]
 
+    /// Flex region help expands both positions with the observed bar unit.
+    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FMAAccessibility.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%20bars#value
+    static let positionBars: [String: String] = [
+        "en-US": "%@ bars",
+        "ko-KR": "%@마디",
+        "ja-JP": "%@小節",
+        "de-DE": "%@ Takte",
+        "es-ES": "%@ compases",
+        "fr-FR": "%@ mesures",
+        "it-IT": "%@ misure",
+        "pt-BR": "%@ compassos",
+        "zh-CN": "%@ 小节",
+        "zh-TW": "%@ 小節",
+        "de": "%@ Takte",
+        "en": "%@ bars",
+        "es": "%@ compases",
+        "fr": "%@ mesures",
+        "it": "%@ misure",
+        "ja": "%@小節",
+        "ko": "%@마디",
+        "pt": "%@ compassos",
+    ]
+
+    /// The Korean Event List count takes the same counter as a beat count.
+    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FMAAccessibility.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%20beats#value
+    static let positionBeats: [String: String] = [
+        "en-US": "%@ beats",
+        "ko-KR": "%@개의 비트",
+        "ja-JP": "%@拍",
+        "de-DE": "%@ beats",
+        "es-ES": "%@ tiempos",
+        "fr-FR": "%@ temps",
+        "it-IT": "%@ battiti",
+        "pt-BR": "%@ batidas",
+        "zh-CN": "%@ 个节拍",
+        "zh-TW": "%@ 拍",
+        "de": "%@ beats",
+        "en": "%@ beats",
+        "es": "%@ tiempos",
+        "fr": "%@ temps",
+        "it": "%@ battiti",
+        "ja": "%@拍",
+        "ko": "%@개의 비트",
+        "pt": "%@ batidas",
+    ]
+
     /// ArmKeyCommandSetup.searchQuery types this into the Key Commands filter, and the filter is a
     /// live search -- the wrong language collapses the list to nothing and the setup then reports
     /// `could not find the command` having never had a chance.
@@ -126,6 +218,29 @@ enum AXLocaleValues {
         "ja": "トラックの録音可能を切り替え",
         "ko": "트랙 녹음 활성화 토글",
         "pt": "Ativar/Desativar Gravação das Pistas",
+    ]
+
+    /// Flex region help must use the same language for the sentence and both bar positions.
+    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Region%20starts%20at%20%25%40%20and%20ends%20at%20%25%40#value
+    static let regionBarsSentence: [String: String] = [
+        "en-US": "Region starts at %@ and ends at %@",
+        "ko-KR": "리전은 %@에서 시작하여 %@에서 끝납니다.",
+        "ja-JP": "リージョンの開始位置は%@、終了位置は%@です",
+        "de-DE": "Region beginnt bei %@ und endet bei %@",
+        "es-ES": "El pasaje comienza en %@ y termina en %@",
+        "fr-FR": "La région commence à %@ et se termine à %@",
+        "it-IT": "Inizio regione: %@; fine regione: %@",
+        "pt-BR": "A região começa em %@ e termina em %@",
+        "zh-CN": "片段开始于 %@，结束于 %@",
+        "zh-TW": "區段起始於 %@，並結束於 %@",
+        "de": "Region beginnt bei %@ und endet bei %@",
+        "en": "Region starts at %@ and ends at %@",
+        "es": "El pasaje comienza en %@ y termina en %@",
+        "fr": "La région commence à %@ et se termine à %@",
+        "it": "Inizio regione: %@; fine regione: %@",
+        "ja": "リージョンの開始位置は%@、終了位置は%@です",
+        "ko": "리전은 %@에서 시작하여 %@에서 끝납니다.",
+        "pt": "A região começa em %@ e termina em %@",
     ]
 
     /// Exact dialog rows measured in the Key Commands outline.
