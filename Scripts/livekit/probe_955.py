@@ -28,13 +28,16 @@ def cancel_partial(it, ref, changes, before, after):
             it.server.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled",
                                               "params": {"requestId": request, "reason": "probe"}}) + "\n")
             it.server.stdin.flush()
+            it.note(cancel_sent=request, monotonic_ns=time.monotonic_ns(), trigger=events[first:])
             reply = it.receive(request)
-            it.note(cancelled=reply)
+            sent = [line for line in trace(it)[mark:] if re.search(r" T /3/par\d+ ", line)]
+            it.note(cancelled=reply, writes_at_reply=sent)
             text = (reply.get("result", {}).get("content") or [{}])[0].get("text", "{}")
             result = json.loads(text)
             cancelled = (reply.get("error", {}).get("code") == -32800
                          or (result.get("state") == "C" and "cancel" in result.get("hint", "").lower()))
-            require(cancelled, ("missing cancellation result", reply))
+            require(cancelled, ("missing cancellation result", request, result.get("state"),
+                                result.get("hint"), "writes", len(sent), sent[:2]))
             # A reply can precede shielded cleanup. Wait for the inverse, then verify by a fresh page walk.
             while time.monotonic() < end:
                 writes = [line for line in trace(it)[mark:] if re.search(r" T /3/par\d+ ", line)]

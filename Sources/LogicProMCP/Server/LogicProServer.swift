@@ -1406,6 +1406,8 @@ actor LogicProServer {
         let organize = tool == "logic_project" && command == "offline_edit" && commandParams["organize_plan"] != nil
         let forwardsCallerCancellation = organize || operationID == .projectSetTempoEvent
             || seek || ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
+            // OSC stops between rows and shields the inverse of an interrupted apply.
+            || operationID == .pluginsApplyParametersVerified || operationID == .pluginsUndoParametersVerified
             || (tool == "logic_midi" && ["send_note", "send_chord"].contains(command))
         if ownedObservationRead && Task.isCancelled {
             return toolStateCResult(.cancelled,
