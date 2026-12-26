@@ -1115,7 +1115,7 @@ extension AXLogicProElements {
         // the Browser. Check every visible group and require unique names if either folds.
         let folded = modeGroups.isEmpty || filterGroups.isEmpty
         if modeGroups.isEmpty {
-            guard hasMenu, !hasWidthGroup else { return "mixer_view_unread" }
+            guard hasMenu else { return "mixer_view_unread" }
         } else {
             guard modeGroups.count == 1, let modes = modeGroups.first else { return "mixer_view_unread" }
             let selected = modes.map(flag)
