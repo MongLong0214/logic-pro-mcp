@@ -102,6 +102,27 @@ def probe_ready(stderr):
     return re.search(rb"(?m)^menu-probe [0-9]+ ready\r?$", stderr) is not None
 
 
+def patch_prefix(count, read):
+    # LB-192. The first and last AXRows can be empty end caps. Compare
+    # the same physical prefix (200 rows, including the first cap).
+    names = []
+    for i in range(min(200, count)):
+        name = read(i)
+        if name:
+            names.append(name)
+        elif i not in (0, count - 1):
+            raise RuntimeError(f"unreadable Browser row {i}/{count}")
+    if not names:
+        raise RuntimeError("no readable Browser patches")
+    return names
+
+
+def chord_request():
+    # Successive chords within a bar share one AXLayoutItem. Use a fresh
+    # bar at its first beat so AXHelp identifies the new chord.
+    return dict(ROWS["edit.write_chord"]["params"], beat=1)
+
+
 def chord_position(help_text):
     # English Logic puts the start before the end. Ignore digits in the name.
     bar = re.search(r"([0-9]+)\s+bars?\b", help_text or "", re.I)
@@ -128,14 +149,14 @@ def agrees(op, old, new, body, deadline=False):
         (chord, bar, beat), = added(old, new)
         name, = body["observed_at_bar"]
         steps = body["steps_confirmed"]
-        params = ROWS[op]["params"]
+        params = chord_request()
         return (not added(new, old) and bar == body["created_at_bar"] == params["bar"]
                 and beat == body["created_at_beat"] == params.get("beat", 1)
-                and bool(name) and any(chord == fmt.replace("%@", name)
+                and bool(name) and any(chord.casefold() == fmt.replace("%@", name).casefold()
                                        for fmt in [CHORD["canonical"], *CHORD["variants"]])
                 and steps in ([], ["root"], ["root", "quality"], ["root", "quality", "bass"])
-                and (not steps or name.split()[0] == params["root"])
-                and (len(steps) < 2 or name == params["root"] + " " + params["quality"])
+                and (not steps or name.split()[0].casefold() == params["root"].casefold())
+                and (len(steps) < 2 or name.casefold() == (params["root"] + " " + params["quality"]).casefold())
                 and (body.get("state") != "A" or len(steps) == 3))
     if op == "navigate.delete_marker":
         return (added(new, old) == [body["target_name"]] and not added(old, new)
@@ -155,14 +176,17 @@ def agrees(op, old, new, body, deadline=False):
     if op == "mixer.set_send_output_verified":
         return len(new) == 1 and body["after"] == new[0][0]
     if op in ("mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified"):
-        names, sends = new
+        names, sends, source = new
         if op == "mixer.ensure_aux_bus_verified":
             aux = body["created_aux"]
             return (added(old[0], names) == [aux["name"]] and not added(names, old[0])
                     and len(sends) == 1 and sends[0][0] == {"kind": "bus", "number": aux["bus"]}
                     and body["checked_bus"] == aux["bus"]
+                    and source == (sends[0][0] if aux["name"] == AUX_NAME else None)
                     and (aux["name"] == AUX_NAME or "name" in body.get("not_done", [])))
         return (body["connection_removed"] is True and len(old[1]) == 1 and not sends and AUX_NAME in old[0]
+                and old[2] == old[1][0][0] == {"kind": "bus", "number": body["bus"]}
+                and source == (None if body["aux_removed"] else old[2])
                 and body["aux_removed"] is (AUX_NAME not in names)
                 and names == [n for n in old[0] if not body["aux_removed"] or n != AUX_NAME])
     if op in ("mixer.insert_plugin", "mixer.remove_plugin"):
@@ -307,6 +331,12 @@ def run_case(op, side, attempt):
         if stale_reference_setup(result) and len(missed) < RETRIES:
             missed.append(dict(events=[], reason=result["error"], setup_track_reasons=result["setup_track_reasons"]))
             continue
+        # Replaying an unchanged, refused precondition cannot place an
+        # interruption. Preserve its actual receipt instead of waiting twice.
+        refusal = result.get("reply") or {}
+        if not result.get("fired") and refusal.get("state") == "C" and refusal.get("write_attempted") is False:
+            result["reason"] = f"refused before interruption: {refusal}"
+            return dict(op=op, case=side, status=status, retries=missed, **result)
         if status != "not placed" or len(missed) == RETRIES:
             return dict(op=op, case=side, status=status, retries=missed, **result)
         missed.append(dict(events=result["events"], reason=result["reason"], popup_samples=result.get("popup_samples")))
@@ -432,15 +462,48 @@ class LiveMenu(Probe):
             for _ in range(8):
                 rows = self.get(table, "AXRows") or []
                 if rows and len(rows) == previous:
-                    names = [next(self.get(e, "AXValue") for e, _ in self.ax.walk(row, 2)
-                                  if self.get(e, "AXRole") == "AXStaticText" and self.get(e, "AXValue"))
-                             for row in rows[:200]]
-                    return names
+                    def read(i):
+                        cells = list(self.ax.walk(rows[i], 2))
+                        name = next((self.get(e, "AXValue") for e, _ in cells
+                                     if self.get(e, "AXRole") == "AXStaticText" and self.get(e, "AXValue")), None)
+                        if not name:
+                            self.note(browser_row=i, count=len(rows), cells=[
+                                [level, self.get(e, "AXRole"), self.get(e, "AXDescription"),
+                                 self.get(e, "AXValue")] for e, level in cells])
+                        return name
+                    return patch_prefix(len(rows), read)
                 previous = len(rows)
                 time.sleep(.7)
             raise RuntimeError("patch table did not settle")
         finally:
             self.set_pane("library", False)
+
+    def match_bus_format(self, index, bus):
+        def mode(strip):
+            button, = [e for e in self.ax.children(strip) if self.get(e, "AXRole") == "AXButton"
+                       and self.L.matches(self.get(e, "AXDescription") or "", "mixerChannelModeControl")]
+            value = self.get(button, "AXValue")
+            kind, = [k for k in ("pluginFormatMono", "pluginFormatStereo") if self.L.matches(value or "", k)]
+            return button, kind
+
+        def read():
+            area = self.mixer_area()
+            strip, _, _ = self.target_strip(index, area)
+            receiver, = [e for _, e in self.named_strips(area) if self.strip(e)["input"] == bus]
+            button, source = mode(strip)
+            target = mode(receiver)[1]
+            self.note(source_index=index, source_mode=source, bus=bus, receiver_mode=target)
+            return button, source, target
+
+        if bus.get("kind") != "bus" or not self.owns_copy():
+            raise RuntimeError("need owned Bus setup")
+        button, initial, target = read()
+        if initial != target:
+            self.ax.perform(button, "AXPress")
+            time.sleep(.5)
+            _, current, receiver = read()
+            if current != target or receiver != target:
+                raise RuntimeError(f"Bus format mismatch: {current}, {receiver}")
 
     def show_bus_receivers(self):
         from probe_slot_kinds import owned, require, select_mode
@@ -631,6 +694,8 @@ class LiveMenu(Probe):
         if op == "project.new":
             return {}
         row = ROWS[op]
+        if op == "edit.write_chord":
+            return chord_request()
         if not prepared and op == "edit.quantize":
             self.set_pane("inspector", True)
             self.vertical_zoom(0.0)
@@ -638,10 +703,26 @@ class LiveMenu(Probe):
             self.set_pane("mixer", True)
         if op == "tracks.list_library":
             self.set_pane("library", False)
-        if not prepared and "state" in row:
+        if not prepared and op == "edit.create_region" and self.record_probe:
+            from probe_slot_kinds import mixer_evidence, select_fixture_track
+            self.set_pane("inspector", False)
+            self.set_pane("mixer", True)
+            select_fixture_track(self, row["params"]["track"])
+            self.note(region_mixer=mixer_evidence(self))
+        if not prepared and op == "edit.quantize" and self.record_probe:
+            # R11 already contains a MIDI region. Importing a second one
+            # requires a separate relocation and target-selection operation.
+            region, = self.regions()
+            if self.get(region, "AXSelected") == 0:
+                self.ax.set(region, "AXSelected", True)
+            if self.read_regions_selected() != 1 or "midi" not in (self.get(region, "AXHelp") or "").casefold():
+                raise RuntimeError(f"need one selected MIDI region: {self.read_regions()}")
+        elif not prepared and "state" in row:
             self.steps([{"use": row["state"]}], TABLE["states"])
         if not prepared and op == "mixer.set_output_verified":
             self.show_bus_receivers()
+            if self.record_probe:
+                self.match_bus_format(0, row["params"]["destination"])
         if op == "plugins.get_inventory":
             self.set_pane("mixer", False)
         if op == "navigate.delete_marker":
@@ -690,6 +771,32 @@ class LiveMenu(Probe):
 def reusable(op, side, result):
     return (judge(op, side, result) == "passed"
             and result["before"] == result["after"] and result["ui_before"] == result["ui_after"])
+
+
+class ProjectAX:
+    """Keep the new project's Browser from expanding thousands of offscreen rows."""
+    def __init__(self, ax):
+        self.ax = ax
+
+    def __getattr__(self, key):
+        return getattr(self.ax, key)
+
+    def walk(self, element, depth_left, depth=0):
+        yield element, depth
+        if depth_left:
+            children = None
+            if self.ax.value(element, "AXRole") == "AXTable":
+                children = self.ax.value(element, "AXVisibleChildren")
+                if children is None:
+                    rows = self.ax.value(element, "AXVisibleRows")
+                    if rows is not None:
+                        # Retain table-level menus, scrollbars and other controls.
+                        children = [*rows, *(c for c in self.ax.children(element)
+                                             if self.ax.value(c, "AXRole") != "AXRow")]
+            if children is None:
+                children = self.ax.children(element)
+            for child in children:
+                yield from self.walk(child, depth_left - 1, depth + 1)
 
 
 class MenuRun(LiveMenu):
@@ -795,12 +902,16 @@ class MenuRun(LiveMenu):
         if timer:
             os.environ["LOGIC_MCP_MENU_PROBE_DEADLINE"] = timer
         self.note(op=op, side=side, reuse=self.prepared == op)
+        original_ax = self.ax
+        if op == "project.new":
+            self.ax = ProjectAX(original_ax)
         try:
             result = measure(self, op, side)
             if result["error"] and "before" not in result:
                 report = self.last.get("project.inspect_session", {})
                 result["setup_track_reasons"] = (report.get("tracks") or {}).get("reasons")
         finally:
+            self.ax = original_ax
             os.environ.pop("LOGIC_MCP_MENU_PROBE_DEADLINE", None)
         try:
             if result["error"] or (self.server and self.server.stdin.closed):
@@ -940,12 +1051,27 @@ def measure(host, op, side):
         sent = time.monotonic()
         result.update(exchange(host, op, params, side))
         received = time.monotonic()
+        if host.record_probe and (result["reply"].get("selection_detail") == "mixer_view_unread"):
+            from probe_slot_kinds import mixer_evidence
+            host.note(selection_refusal=result["reply"], mixer=mixer_evidence(host))
+
+        def stage(name, **facts):
+            if host.record_probe and op == "project.new":
+                host.note(project_stage=name, elapsed=round(time.monotonic()-began, 3), **facts)
+
         if op == "project.new" and isinstance(result["reply"], dict):
+            stage("received", response=result)
+            if host.record_probe:
+                stage("window", window=window_reading(host))
             host.remember_created_document(result["reply"], result["reply"].get("state") == "C")
+            stage("ownership", path=getattr(host, "created_document", None))
         # Check for leaks before any independent reader borrows or closes a pane.
         host.wait_closed()
+        stage("closed")
         result["ui_after"] = host.ui()
+        stage("ui", ui=result["ui_after"])
         result["after"] = host.observe(op)
+        stage("documents", documents=result["after"])
         result["seconds_by_phase"] = dict(prepare=prepared-began, baseline=sent-prepared,
                                           request=received-sent, readback=time.monotonic()-received)
     except BudgetExpired:
@@ -971,7 +1097,7 @@ SAMPLES = {
     "edit.create_region": ([], ["untitled"], dict(name="untitled", name_applied=False,
                                                   observed_track=2, observed_start_bar=7)),
     "edit.quantize": (dict(grid="off"), dict(grid="quarter"), dict(before="off", after="quarter")),
-    "edit.write_chord": ([], [(CHORD["canonical"].replace("%@", "C major"), 3, 1)], dict(created_at_bar=3, created_at_beat=1, steps_confirmed=["root"], observed_at_bar=["C major"])),
+    "edit.write_chord": ([], [(CHORD["canonical"].replace("%@", "d major"), 3, 1)], dict(created_at_bar=3, created_at_beat=1, steps_confirmed=["root"], observed_at_bar=["d major"])),
     "navigate.delete_marker": (["old", "new"], ["old"], dict(marker_count_before=2, marker_count_after=1, target_name="new")),
     "navigate.toggle_view": (False, True, dict(visible=True)),
     "mixer.set_output_verified": (STEREO, BUS, dict(after=BUS)),
@@ -979,10 +1105,10 @@ SAMPLES = {
     "mixer.set_send_output_verified": ([], [[STEREO, False]], dict(after=STEREO)),
     "mixer.set_send_mode_verified": (dict(mode="post_pan", other=[]), dict(mode="pre_fader", other=[]),
                                      dict(after="pre_fader")),
-    "mixer.ensure_aux_bus_verified": ([[], []], [["Aux"], [[BUS, False]]],
+    "mixer.ensure_aux_bus_verified": ([[], [], None], [["Aux"], [[BUS, False]], None],
                                       dict(created_aux=dict(name="Aux", bus=5), checked_bus=5, not_done=["name"])),
-    "mixer.remove_aux_bus_verified": ([["Recipe return"], [[BUS, False]]], [["Recipe return"], []],
-                                      dict(connection_removed=True, aux_removed=False)),
+    "mixer.remove_aux_bus_verified": ([["Recipe return"], [[BUS, False]], BUS], [["Recipe return"], [], BUS],
+                                      dict(connection_removed=True, aux_removed=False, bus=5)),
     "mixer.insert_plugin": ([], [["Compressor", False]], dict(slots_before=[None], slots_after=["Compressor", None])),
     "mixer.remove_plugin": ([["Compressor", False]], [], dict(slots_before=["Compressor"], slots_after=[None])),
     "plugins.get_inventory": (["EQ"], ["EQ"], dict(complete=True, mixer_reveal_attempted=True,
@@ -1135,6 +1261,26 @@ def case_order(selected):
 
 
 def check_edges():
+    assert patch_prefix(4, [None, "one", "two", None].__getitem__) == ["one", "two"]
+    assert len(patch_prefix(5833, lambda i: str(i) if i else None)) == 199
+    try:
+        patch_prefix(4, ["one", None, "two", None].__getitem__)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("accepted missing interior Browser row")
+    class Rows:
+        value = staticmethod(dict.get)
+        @staticmethod
+        def children(e):
+            return e["children"]
+    table = dict(AXRole="AXTable", AXVisibleRows=[dict(AXRole="AXRow", children=[])],
+                 children=[dict(AXRole="AXRow"), dict(AXRole="AXMenu", children=[])])
+    assert [e["AXRole"] for e, _ in ProjectAX(Rows()).walk(table, 4)] == ["AXTable", "AXRow", "AXMenu"]
+    assert list(ProjectAX(Rows()).walk(dict(AXRole="AXTable", AXVisibleChildren=[]), 4))[0][1] == 0
+    remove = "mixer.remove_aux_bus_verified"
+    old, new, receipt = SAMPLES[remove]
+    assert not agrees(remove, old, [*new[:2], STEREO], dict(receipt, cancel_received="after_change"))
     cases = case_order(set(OPS))
     assert len(cases) == len(set(cases)) == 74
     stale = dict(events=[], fired=False, error="no uniquely associated strip", setup_track_reasons=["target_snapshot_stale"])
@@ -1270,6 +1416,10 @@ def check_edges():
     old, new, body = SAMPLES["edit.write_chord"]
     for rows, receipt in [([(new[0][0], 4, 1)], body), (new, dict(body, steps_confirmed=None))]:
         assert not agrees("edit.write_chord", old, rows, dict(receipt, cancel_received="after_change"))
+    unchanged = dict(events=[(1, "route")], fired=False, error=None,
+                     reply=dict(state="C", write_attempted=False, selection_detail="mixer_view_unread"))
+    refused = run_case(op, "before", lambda *_: unchanged)
+    assert refused["status"] == "not placed" and not refused["retries"] and "mixer_view_unread" in refused["reason"]
     clean = fake_attempt(op, "before", True)
     assert reusable(op, "before", clean)
     assert not reusable(op, "before", dict(clean, after=["drift"]))

@@ -47,6 +47,9 @@ def routing(it, report, state):
             ("output", "set_output_verified", stereo, other),
             ("sends", "set_send_output_verified", bus[0][0], stereo)]:
         with point(it, op):
+            if field == "output":
+                it.match_bus_format(1, other)
+                require(state() == baseline, "format setup changed the routing view or selection")
             for direction, old, new in [("write", start, end), ("restore", end, start)]:
                 def slot():
                     value = it.read_strip(1, field)
@@ -427,6 +430,7 @@ def live(args, report, errors):
         it.open_fixture()
         it.ax.perform(owned(it), "AXRaise")
         time.sleep(.3)
+        it.set_pane("inspector", False)
         it.set_pane("mixer", True)
         select_mode(it, "mixerPresentationTracks")
         # Use the original slot census fixture, including both added tracks.
@@ -457,6 +461,8 @@ def live(args, report, errors):
                 it.note(rename=stage, target=index, headers=it.read_tracks_selected(),
                         strips=None if selected is None else [rows.index(e) if e in rows else -1 for e in selected])
 
+            from probe_slot_kinds import select_fixture_track
+            select_fixture_track(it, index)
             selection("before")
             receipt, refused = it.call("tracks.rename", {"index": index, "name": "Probe return 3"})
             selection("after")
@@ -552,6 +558,9 @@ def check(report):
         sends = [[dict(kind="bus", number=3), False]]
         output = dict(kind="stereo_output")
         count = 0
+
+        def match_bus_format(self, index, bus):
+            assert index == 1 and bus == dict(kind="bus", number=1)
 
         def reference(self, index):
             self.count += 1
