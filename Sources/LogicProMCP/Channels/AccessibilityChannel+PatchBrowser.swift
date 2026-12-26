@@ -120,29 +120,45 @@ struct PatchBrowser {
             return !(mark ?? "").isEmpty
         }
         for _ in 0..<4 {
-            guard press(more) else { return nil }
+            let began = ProcessInfo.processInfo.systemUptime
+            guard press(more) else {
+                Log.info("patch_sort more_press_failed", subsystem: "ax")
+                return nil
+            }
             var root: AXUIElement?
             var items: [AXUIElement] = []
             var ambiguous = false
-            _ = await AccessibilityChannel.waitForEffect(1.0) {
+            var seenHosts = Set<Int>()
+            var groupCount = 0, submenuCount = 0
+            let foundName = await AccessibilityChannel.waitForEffect(1.0) {
                 root = nil
                 items = []
-                for menu in hosts.lazy.flatMap({ children($0) }) where AXHelpers.getRole(menu, runtime: runtime) == "AXMenu" {
-                    if let root, CFEqual(root, menu) { continue }
-                    let groups = children(menu).filter { AXLocalePolicy.patchBrowserSortBy.matches(title($0)) }
-                    guard let group = groups.first else { continue }
-                    guard root == nil, groups.count == 1 else {
-                        ambiguous = true
-                        return true
+                for (host, element) in hosts.enumerated() {
+                    for menu in children(element) where AXHelpers.getRole(menu, runtime: runtime) == "AXMenu" {
+                        seenHosts.insert(host)
+                        if let root, CFEqual(root, menu) { continue }
+                        let groups = children(menu).filter { AXLocalePolicy.patchBrowserSortBy.matches(title($0)) }
+                        groupCount = max(groupCount, groups.count)
+                        guard let group = groups.first else { continue }
+                        guard root == nil, groups.count == 1 else {
+                            ambiguous = true
+                            return true
+                        }
+                        guard AXHelpers.getRole(group, runtime: runtime) == "AXMenuItem" else { continue }
+                        root = menu
+                        let submenus = children(group).filter { AXHelpers.getRole($0, runtime: runtime) == "AXMenu" }
+                        submenuCount = max(submenuCount, submenus.count)
+                        guard submenus.count == 1 else { continue }
+                        items = children(submenus[0]).filter { AXHelpers.getRole($0, runtime: runtime) == "AXMenuItem" }
                     }
-                    guard AXHelpers.getRole(group, runtime: runtime) == "AXMenuItem" else { continue }
-                    root = menu
-                    let submenus = children(group).filter { AXHelpers.getRole($0, runtime: runtime) == "AXMenu" }
-                    guard submenus.count == 1 else { continue }
-                    items = children(submenus[0]).filter { AXHelpers.getRole($0, runtime: runtime) == "AXMenuItem" }
                 }
                 return items.contains(where: { title($0) == AXLocalePolicy.patchBrowserName.canonical })
             }
+            // Host 0 is More, 1 the panel, 2 the window, 3 the application,
+            // and 4+ the intervening ancestors. Never log user menu titles.
+            let elapsed = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
+            Log.info("patch_sort ms=\(elapsed) hosts=\(seenHosts.sorted()) groups=\(groupCount) " +
+                     "submenus=\(submenuCount) items=\(items.count) name=\(foundName && !ambiguous) ambiguous=\(ambiguous)", subsystem: "ax")
             guard !ambiguous else { throw SortError.ambiguousTarget }
             guard let root else { return nil }
             let names = items.filter { title($0) == AXLocalePolicy.patchBrowserName.canonical }

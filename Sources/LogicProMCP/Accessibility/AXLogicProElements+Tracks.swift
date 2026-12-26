@@ -1084,7 +1084,8 @@ extension AXLogicProElements {
             controls.append(contentsOf: inner)
         }
         var hasMenu = false
-        var hasWidthGroup = false
+        let modeLabels = [AXLocalePolicy.mixerPresentationSingle, AXLocalePolicy.mixerPresentationTracks,
+                          AXLocalePolicy.mixerPresentationAll]
         var modeGroups: [[AXUIElement]] = []
         var filterGroups: [[AXUIElement]] = []
         for control in controls {
@@ -1094,25 +1095,13 @@ extension AXLogicProElements {
             guard let members = children(control) else { return "mixer_view_unread" }
             let roles = members.map(role)
             if controlRole == kAXRadioGroupRole as String {
-                guard roles.allSatisfy({ $0 == kAXRadioButtonRole as String }) else { return "mixer_view_unread" }
-                // LB-162/LB-189: the toolbar can end in a second radio group
-                // for strip width. Never accept two remaining mode radios as width.
-                if members.count == 2 && !hasWidthGroup {
-                    let values = members.map(flag)
-                    guard values == [true, false] || values == [false, true] else { return "mixer_view_unread" }
-                    for member in members {
-                        let description: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
-                            member, kAXDescriptionAttribute as String, runtime: ax)
-                        switch description {
-                        case .success(let text) where (text ?? "").isEmpty: break
-                        case .failure(let error) where error.isDefinitiveAbsence: break
-                        default: return "mixer_view_unread"
-                        }
-                    }
-                    hasWidthGroup = true
-                    continue
-                }
-                guard members.count == 3 else { return "mixer_view_unread" }
+                // LB-189: the unnamed width pair is independent of Single/Tracks/All.
+                // A partial group naming any view must still fail the complete check.
+                guard members.count == 3 || members.contains(where: { member in
+                    let label = string(member, kAXDescriptionAttribute as String)
+                    return modeLabels.contains(where: { $0.containsNormalized(label) })
+                }) else { continue }
+                guard members.count == 3, roles.allSatisfy({ $0 == kAXRadioButtonRole as String }) else { return "mixer_view_unread" }
                 modeGroups.append(members)
             }
             if controlRole == kAXGroupRole as String,
@@ -1129,8 +1118,6 @@ extension AXLogicProElements {
             guard hasMenu, !hasWidthGroup else { return "mixer_view_unread" }
         } else {
             guard modeGroups.count == 1, let modes = modeGroups.first else { return "mixer_view_unread" }
-            let modeLabels = [AXLocalePolicy.mixerPresentationSingle, AXLocalePolicy.mixerPresentationTracks,
-                              AXLocalePolicy.mixerPresentationAll]
             let selected = modes.map(flag)
             guard selected.allSatisfy({ $0 != nil }), selected.filter({ $0 == true }).count == 1,
                   zip(modes, modeLabels).allSatisfy({ $1.containsNormalized(string($0, kAXDescriptionAttribute as String)) })

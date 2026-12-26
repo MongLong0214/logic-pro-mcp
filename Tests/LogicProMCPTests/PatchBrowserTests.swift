@@ -19,6 +19,7 @@ struct PatchBrowserTests {
         var rowReads = 0, confirmations = 0
         var nameReads = 0
         var countSamples: [ContinuousClock.Instant] = []
+        var sortMenuAppears: ContinuousClock.Instant?
         var sortedMode: String?
         var sortWrites: [String] = []
         var priorChip = false
@@ -78,6 +79,8 @@ struct PatchBrowserTests {
         var fieldText: String? { AXHelpers.getAttribute(field, kAXValueAttribute, runtime: runtime.ax) }
         var runtime: AXLogicProElements.Runtime {
             b.makeLogicRuntime(appElement: app, attributeValueHandler: { [self] element, key in
+                if key == kAXRoleAttribute as String, CFEqual(element, b.element(32)),
+                   let sortMenuAppears, ContinuousClock.now < sortMenuAppears { return .some(nil) }
                 if confirmations > 0, key == kAXValueAttribute as String, !CFEqual(element, field),
                    !CFEqual(element, toggle) { nameReads += 1 }
                 if CFEqual(element, table), key == kAXRowsAttribute as String {
@@ -99,6 +102,9 @@ struct PatchBrowserTests {
                 }
                 b.setAttribute(element, attribute, value); return true
             }, performActionHandler: { [self] element, action in
+                if sortedMode == "lateMenu", CFEqual(element, b.element(30)), sortMenuAppears == nil {
+                    sortMenuAppears = ContinuousClock.now + .milliseconds(600)
+                }
                 if sortedMode != nil && (CFEqual(element, b.element(35)) || CFEqual(element, b.element(36))) {
                     for i in [35, 36] {
                         b.setAttribute(b.element(i), "AXMenuItemMarkChar", CFEqual(element, b.element(i)) ? "✓" : "")
@@ -375,7 +381,7 @@ struct PatchBrowserTests {
         #expect(logic.fieldText == "pending" && !logic.filtered && logic.shown)
     }
 
-    @Test(arguments: ["ordinary", "retained", "recover", "stranded", "duplicate", "descending", "windowMenu", "duplicateMenu", "changedTrack"])
+    @Test(arguments: ["ordinary", "retained", "recover", "stranded", "duplicate", "descending", "windowMenu", "lateMenu", "duplicateMenu", "changedTrack"])
     func sortedBrowserUsesRangesAndAccountsForEveryLoad(_ mode: String) async throws {
         let logic = Logic()
         logic.shown = true
@@ -395,10 +401,12 @@ struct PatchBrowserTests {
         b.setAttribute(e(31), kAXDescriptionAttribute, "Instruments")
         b.setAttribute(e(31), kAXValueAttribute, 1)
         b.setChildren(logic.panel, [logic.toggle, logic.field, e(30), e(31), logic.table])
-        if mode == "windowMenu" {
+        if mode == "windowMenu" || mode == "lateMenu" {
             b.setChildren(logic.window, b.makeAXRuntime().children(logic.window) + [e(32)])
-            b.setAttribute(e(30), kAXDescriptionAttribute, "추가")
-            b.setAttribute(e(31), kAXDescriptionAttribute, "악기")
+            if mode == "windowMenu" {
+                b.setAttribute(e(30), kAXDescriptionAttribute, "추가")
+                b.setAttribute(e(31), kAXDescriptionAttribute, "악기")
+            }
         } else {
             b.setChildren(logic.app, [e(32)])
         }

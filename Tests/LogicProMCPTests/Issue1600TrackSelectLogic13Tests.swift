@@ -149,7 +149,17 @@ final class Logic13SelectFixture: @unchecked Sendable {
             }
             b.setChildren(modeGroup, radios)
             b.setChildren(filterGroup, checkboxes)
-            b.setChildren(toolbar, [modeGroup, filterGroup])
+            // Logic 13 also exposes two unnamed strip-width radios beside the view.
+            let width = b.element(1_600_080)
+            b.setRole(width, kAXRadioGroupRole as String)
+            let widths = [1, 0].map { value -> AXUIElement in
+                let button = b.element(1_600_081 + value)
+                b.setRole(button, kAXRadioButtonRole as String)
+                b.setAttribute(button, kAXValueAttribute, value)
+                return button
+            }
+            b.setChildren(width, widths)
+            b.setChildren(toolbar, [modeGroup, filterGroup, width])
             b.setChildren(owner, [toolbar, mixer])
             b.setAttribute(mixer, kAXParentAttribute as String, owner)
             windowChildren.append(owner)
@@ -312,6 +322,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
         if showMode { controls.append(b.element(1_600_007)) }
         if showFilters { controls.append(b.element(1_600_008)) }
         if menu { controls.append(more) }
+        controls.append(b.element(1_600_080))
         b.setChildren(b.element(1_600_006), controls)
     }
 
@@ -587,6 +598,23 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(AccessibilityChannel.isNotSelectedAlone(f.rows[1], runtime: f.runtime))
         f.alsoSelect(1)
         #expect(AccessibilityChannel.isNotSelectedAlone(f.rows[3], runtime: f.runtime))
+    }
+
+    // R11: set_instrument requires State A from track.select even when the
+    // requested header is already selected. Borrow a hidden Mixer as in dispatch.
+    @Test(arguments: [false, true], [false, true])
+    func patchSelectionWithStripWidthPair(hidden: Bool, foldedFilters: Bool) async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Stereo Out", nil)], selected: 2)
+        if foldedFilters { f.foldMixerToolbar(showMode: true) }
+        if hidden { f.hideMixerWithRegionInFocus() }
+        let result = await ControlSelection.withSelectionLoan {
+            await AccessibilityChannel.defaultSelectTrack(
+                params: ["index": "2"], runtime: f.runtime, processRuntime: f.processRuntime)
+        }
+        #expect(channelResultIsVerified(result), "\(result.message)")
+        #expect(f.selectedRow == 2 && f.mixerSelectedStrip == 2)
+        #expect(f.events.filter { $0.hasPrefix("mixer_") } == (hidden ? ["mixer_shown", "mixer_hidden"] : []))
+        if hidden { #expect(!f.mixerIsShown) }
     }
 
     @Test(arguments: [2, 3], ["select", "rename"])
