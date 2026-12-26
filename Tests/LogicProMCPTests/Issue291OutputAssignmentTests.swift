@@ -628,10 +628,12 @@ func busOutputReportsFormatEvidence(_ reading: String) async throws {
     }
     let result = try await runChannel(fixture, destination: .bus(5), byStripReference: true)
     if reading == "mono" {
-        #expect(result["state"] as? String == "C")
+        // Logic routes mono into stereo and the other way round (v3.23.0 did it in ten languages): said, not refused.
+        #expect(result["state"] as? String == "A")
         #expect(result["source_format"] as? String == "stereo")
         #expect(result["bus_receiver_formats"] as? [String] == ["mono"])
-        #expect(fixture.presses.isEmpty)
+        #expect(dictionary(result["after"]) == json(.bus(5)))
+        #expect(fixture.presses.count == 2)
     } else {
         #expect(result["state"] as? String == "A")
         #expect(result["dependency_check"] as? String == "unverified")

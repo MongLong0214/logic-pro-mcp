@@ -270,12 +270,7 @@ extension AccessibilityChannel {
         }
 
         let formats = RouteFormats(strip, receivers: originalReceivers, runtime: runtime.ax)
-        guard formats.compatible(&extras) else {
-            extras["source_format"] = formats.value
-            // Same order as bus_receivers. Preserve unknown peers in a mixed fanout.
-            extras["bus_receiver_formats"] = formats.peers.map { $0.1 ?? "unknown" }
-            return refusal(.routingDependencyUnknown, "The source and Bus receivers lack compatible channel formats.")
-        }
+        formats.report(&extras)
 
         // A menu observed before this operation's opener is not owned by this
         // operation, and the cleanup below would close it too.
