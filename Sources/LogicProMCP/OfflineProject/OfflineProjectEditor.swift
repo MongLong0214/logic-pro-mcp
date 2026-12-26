@@ -729,8 +729,11 @@ enum OfflineProjectEditor {
             }
             edited = original
             for op in request.operations {
-                if case .timeline(.automationTrim(let lane, _, _)) = op {
+                switch op {
+                case .timeline(.automationTrim(let lane, _, _)), .timeline(.automationChange(let lane, _)),
+                     .timeline(.automationDelete(let lane, _)):
                     inverse.append(try lane.restoreEdit(in: edited))
+                default: break
                 }
                 try op.apply(to: &edited)
             }

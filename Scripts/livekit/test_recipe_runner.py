@@ -573,5 +573,195 @@ class Recipes(unittest.TestCase):
             self.assertTrue(R.released(rows[op]), op)
 
 
+class ChordReadingTests(unittest.TestCase):
+    def test_group_members_have_independent_positions(self):
+        labels = json.loads(R.LEDGER.read_text())["labels"]
+        desc = "코드 그룹 c major, d major/f sharp"
+        help_text = "코드 그룹은 3 마디 에서 시작하여 4 마디 , c major 3 마디 , d major/f sharp 3 마디 3 비트 에서 끝납니다."
+        rows = R.chord_rows(labels, desc, help_text)
+        self.assertEqual(rows, [[3, 1, "c major"], [3, 3, "d major/f sharp"]])
+        for bad in ("", "2 디비전", "3 비트 2 디비전"):
+            with self.assertRaises(ValueError):
+                R.chord_rows(labels, desc, help_text.split("d major")[0] + bad)
+        with self.assertRaises(ValueError):
+            R.chord_rows(labels, desc, help_text.replace("3 비트", "3 비트 2 디비전"))
+        self.assertEqual(R.chord_rows(labels, "Chord group c major", "3 bars to 4 bars"), [[3, 1, "c major"]])
+
+    def test_read_requires_same_positions_and_names(self):
+        rows = [[3, 3, "d major/f sharp"]]
+        chord = dict(start_bar=3, start_beat=3, start_position="3.3", name=rows[0][2])
+        for beat in (1, 3):
+            reply = dict(chords=[dict(chord, start_beat=beat)], count=1)
+            self.assertEqual(bool(R.unmet({"chord_reply": True}, rows, rows, reply)), beat != 3)
+
+
+class ReviewTests(unittest.TestCase):
+    def test_no_close_with_an_unsaved_document(self):
+        import probe_1723 as g
+        it = Mock(pinned_document="/a.logicx")
+        it.osa.return_value = "/a.logicx, missing value"
+        with self.assertRaises(RuntimeError):
+            g.close_pinned(it, Path("/a.logicx"))
+        self.assertFalse(any("close" in str(c) for c in it.osa.call_args_list))
+        it.osa.side_effect = ["/a.logicx", "1", "", "0"]
+        g.close_pinned(it, Path("/a.logicx"))
+        self.assertIn('whose path is "/a.logicx"', str(it.osa.call_args_list[-2]))
+
+    def test_chord_members_and_menu(self):
+        import probe_menu_interruptions as menu
+        rows = [[3, 1, "c major"], [3, 3, "d major/f sharp"]]
+        reply = dict(cancel_received="after_change", created_at_bar=3, observed_at_bar=["d major/f sharp"])
+        self.assertTrue(menu.agrees("edit.write_chord", rows[:1], rows, reply))
+        self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows[:1]+[[3,2,rows[1][2]]], reply))
+        it = R.Live.__new__(R.Live)
+        it.labels = json.loads(R.LEDGER.read_text())["labels"]
+        it.chord_track, it.note, it.ax = Mock(return_value="lane"), Mock(), Mock()
+        it.ax.f = {"AXUIElementCopyAttributeValue": lambda *_: (0, ["group"])}
+        attrs = dict(AXRole="AXGroup", AXDescription="chord group c major, d major/f sharp",
+                     AXHelp="c major 3 bars, d major/f sharp 3 bars 3 beats")
+        it.get = lambda e,k: attrs[k]
+        self.assertEqual(it.read_chords(), rows)
+        self.assertEqual(it.chord_members, [r[2] for r in rows])
+        self.assertEqual(len(it.chord_descriptions), 1)
+        attrs["AXDescription"] = "unknown"
+        with self.assertRaises(ValueError):
+            it.read_chords()
+
+    def test_rename_reply(self):
+        import probe_1588 as p
+        target = dict(track=3, start_bar=1, current_name="old", name="new")
+        reply = dict(track=3, start_bar=1, current_name="old", requested="new", observed="new")
+        self.assertTrue(p.rename_matches(target, reply, "new"))
+        for key in ("track", "start_bar", "observed"):
+            self.assertFalse(p.rename_matches(target, {**reply, key: "wrong"}, "new"))
+
+
+    def test_gain_checks_each_display_and_saved_word(self):
+        import probe_1723 as g
+        words = [(38400, 0, 1 << 30), (42240, 0, 1 << 29)]
+        lane = dict(plugin="Gain", slot=1, parameter_number=4, parameter="Gain", unit="dB", point_count=2,
+                    points=[dict(tick=38400, bar=1, raw=.5, value=-10), dict(tick=42240, bar=2, raw=.25, value=-20)])
+        g.verify_lane(lane, words, [-100, -200], [-100, -200])
+        for bad in (dict(lane, unit="0_to_1"), dict(lane, points=lane["points"][::-1])):
+            with self.assertRaises(ValueError):
+                g.verify_lane(bad, words, [-100, -200], [-100, -200])
+        with self.assertRaises(ValueError):
+            g.verify_lane(lane, words, [-100, -100], [-100, -200])
+
+    def test_transient_warning_or_write_invalidates_edit(self):
+        from probe_884 import safe_samples
+        clear = (0, 0, ("read",), False)
+        self.assertTrue(safe_samples([clear, clear]))
+        for bad in [(1, 0, ("read",), False), (0, 0, ("write",), False), (0, 0, (), True), (None, 0, (), False)]:
+            self.assertFalse(safe_samples([clear, bad, clear]))
+        self.assertFalse(safe_samples([]))
+
+    def test_quarter_second_plateaus(self):
+        from probe_884 import envelope
+        ref = [1000]*800
+        steps = ref[:600] + [1000*(20-i//10)/20 for i in range(200)]
+        self.assertFalse(envelope(ref, steps))
+        self.assertTrue(envelope(ref, ref[:600]+[1000*(200-i)/200 for i in range(200)]))
+
+
+class AutomationProbeTests(unittest.TestCase):
+    def test_automation_monitor_uses_group_context_and_rejects_partial_reads(self):
+        from probe_884 import strip_mode
+        labels = json.loads(R.LEDGER.read_text())["labels"]
+        group = ["Read, automation enabled", ["automation", "list"]]
+        for groups, expected in [([group], "read"), ([group, group], None), ([], None),
+                                 ([["Read", ["open", "list"]]], None),
+                                 ([["Read, Write", ["automation"]]], None),
+                                 ([["Write, automation enabled", ["automation"]]], "write")]:
+            self.assertEqual(strip_mode(labels, groups), expected)
+
+    def test_bounce_uses_both_regions_and_the_exact_cycle(self):
+        import probe_884 as p
+        it = Mock()
+        it.locale.return_value = "en-US"
+        it.labels = json.loads(R.LEDGER.read_text())["labels"]
+        it.regions.return_value = ["first", "rest"]
+        it.settle.return_value = 2
+        it.ax.children.side_effect = lambda e: {"bar": ["Navigate"], "Navigate": ["menu"],
+                                               "menu": ["Set Locators by Selection and Enable Cycle"]}[e]
+        it.get.side_effect = lambda e,k: {"AXTitle": e, "AXMenuBar": "bar", "AXSelected": True,
+                                         "AXEnabled": True}.get(k)
+        it.ax.perform.return_value = 0
+        it.L.control_bar_boxes.return_value = [("Cycle", 1, "button")]
+        p.select_cycle(it)
+        it.ax.perform.assert_called_once_with("Set Locators by Selection and Enable Cycle", "AXPress")
+        it.regions.return_value = ["first"]
+        with self.assertRaises(RuntimeError):
+            p.select_cycle(it)
+        it.ax.perform.assert_called_once()
+
+    def test_disabled_gain_waits_for_a_fresh_enabled_button(self):
+        import probe_1723 as g
+        it = Mock()
+        it.get.side_effect = lambda e, k: (e == "ready") if k == "AXEnabled" else "AXButton"
+        with patch.object(g, "gain_button", side_effect=["disabled", "ready"]), patch.object(g.time, "sleep"):
+            self.assertEqual(g.ready_gain(it, "Audio 1", 0), "ready")
+        with patch.object(g, "gain_button", return_value="disabled"), self.assertRaisesRegex(RuntimeError, "disabled"):
+            g.ready_gain(it, "Audio 1", 0, limit=0)
+        it.ax.perform.assert_not_called()
+
+    def test_gain_retry_requires_unchanged_sole_project_and_no_sheet(self):
+        from probe_1723 import retry_gain
+        it = Mock()
+        it.window.return_value = "project"
+        it.overlays.return_value = []
+        it.get.side_effect = lambda e, k: it.get.return_value if k == "AXWindows" else 0
+        it.get.return_value = ["project"]
+        self.assertTrue(retry_gain(it, ["project"]))
+        for changed in (["other"], ["project", "editor"]):
+            it.get.return_value = changed
+            self.assertFalse(retry_gain(it, ["project"]))
+        it.get.return_value = ["project"]
+        it.overlays.return_value = ["sheet"]
+        self.assertFalse(retry_gain(it, ["project"]))
+        it.overlays.return_value = []
+        it.get.side_effect = lambda e, k: ["project"] if k == "AXWindows" else None
+        self.assertFalse(retry_gain(it, ["project"]))
+
+    def test_gain_uses_top_slot_even_when_a_second_gain_is_listed_first(self):
+        import probe_1723 as gain
+        slots = [(90, "Gain", "third"), (50, "Compressor", "second"), (10, "Gain", "first")]
+        self.assertEqual(gain.gain_opener(slots, 1), "first")
+        for bad in ([], slots[1:], slots + [(10, "Gain", "duplicate")],
+                    [(50, "Gain", "first"), *slots[:2]]):
+            with self.assertRaisesRegex(RuntimeError, "inserts"):
+                gain.gain_opener(bad, 1)
+
+    def test_missing_editor_reports_window_and_failed_line(self):
+        import probe_1723 as gain
+        try:
+            gain.only([], "Gain editor", ["Scale.logicx"])
+        except RuntimeError as exc:
+            self.assertRegex(gain.failure(exc), r"probe_1723.py:\d+.*Gain editor.*Scale.logicx")
+        else:
+            self.fail("missing editor accepted")
+
+
+    def test_a_held_value_and_a_silent_reference_are_not_a_continuous_fade(self):
+        from probe_884 import envelope
+        reference = [1000] * 800
+        fade = reference[:600] + [1000 * ((200-i)/200)**2 for i in range(200)]
+        self.assertTrue(envelope(reference, fade))
+        self.assertFalse(envelope(reference, reference[:-1] + [0]))
+        self.assertFalse(envelope(reference, [500] * 600 + fade[600:]))
+        self.assertFalse(envelope([0] * 800, [0] * 800))
+        self.assertFalse(envelope(reference, fade[:650] + [0] * 150))
+
+
+    def test_conflicting_gain_displays_or_mismatched_saved_words_fail(self):
+        import probe_1723 as gain
+        values = [0.25, 0.5, 0.75]
+        points = [(42240 + i * 3840, 0, int(v * 2**31)) for i, v in enumerate(values)]
+        self.assertTrue(gain.stable(points, values, [-20, 0, 20, -20, 0, 20]))
+        self.assertFalse(gain.stable(points, values, [0, -356, -53, 0, -356, -53]))
+        self.assertFalse(gain.stable(points, values, [-20, 0, 20, -20, 1, 20]))
+        self.assertFalse(gain.stable(points[::-1], values, [-20, 0, 20, -20, 0, 20]))
+
+
 if __name__ == "__main__":
     unittest.main()

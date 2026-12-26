@@ -254,6 +254,43 @@ def smf(path):
     return sorted(notes)
 
 
+def chord_rows(labels, description, help_text):
+    """Read the fixture's whole beats, including members without their own AX item."""
+    def words(*keys):
+        for key in keys:
+            yield from [labels[key]["canonical"], *labels[key]["variants"]]
+
+    def unit(*keys):
+        variants = {re.escape(w.replace("%@", "").strip()) for w in words(*keys)}
+        return r"\s*(?:" + "|".join(variants) + r")(?![a-z])"
+
+    bar = unit("positionBar", "positionBars")
+    beat = unit("positionBeat", "positionBeats", "beatSliderLabel", "beatsUnitWord")
+    for template in words("chordTrackChordGroupFormat"):
+        match = re.fullmatch(re.escape(template).replace("%@", "(.+)"), description or "", re.I)
+        if match:
+            names = re.split(r"[,、，]\s*", match[1])
+            break
+    else:
+        raise ValueError(f"unknown chord group {description}")
+    rest, rows = help_text or "", []
+    for name in names:
+        start = (re.search(re.escape(name) + r"\s+(?=\d+" + bar + ")", rest, re.I)
+                 if len(names) > 1 else re.match(r"\D*", rest))
+        if not start:
+            raise ValueError(f"missing {name} in {help_text}")
+        rest = rest[start.end():]
+        pos = re.match(r"(\d+)" + bar + r"(?:\s*(\d+)" + beat + ")?", rest, re.I)
+        if not pos:
+            raise ValueError(f"unknown position {rest}")
+        rest = rest[pos.end():]
+        following = re.search(r"\d+", rest)
+        if following and not re.match(bar, rest[following.end():], re.I):
+            raise ValueError(f"unverified whole beat {rest}")
+        rows.append([int(pos[1]), int(pos[2] or 1), name.strip()])
+    return rows
+
+
 def unmet(expect, before, after, reply):
     """The expectations that do not hold."""
     out = []
@@ -280,6 +317,10 @@ def unmet(expect, before, after, reply):
                                                            if r["Length/Info"].get("group_slider_values")) == sorted(n[1] for n in after),
             "agrees": lambda: all(same(dig(reply, path), after) for path in ([want] if isinstance(want, str) else want)),
             "reply_says": lambda: all(same(dig(reply, path), value) for path, value in want.items()),
+            "chord_reply": lambda: bool(after) and before == after and reply.get("count") == len(after)
+                and [[x["start_bar"], x["start_beat"], x["name"]] for x in reply.get("chords", [])
+                     if x.get("start_position") == f"{x['start_bar']}.{x['start_beat']}"] == after
+                and len(reply["chords"]) == len(after),
             "reply_has_all": lambda: bool(after) and all(json.dumps(x, ensure_ascii=False) in json.dumps(reply, ensure_ascii=False) for x in after),
             "reply_text": lambda: want in json.dumps(reply).lower() and after is True,
         }[kind]
@@ -1230,21 +1271,71 @@ RunLoop.main.run()
         return []
 
     def chord_track(self):
-        return next((e for e, _ in self.ax.walk(self.window(), 11) if self.get(e, "AXRole") in ("AXLayoutArea", "AXGroup")
-                     and self.L.matches(self.get(e, "AXDescription"), "chordTrackLane") and self.ax.children(e)), None)
+        lanes, headers = [], []
+        for e, _ in self.ax.walk(self.window(), 14):
+            role = self.get(e, "AXRole")
+            if role == "AXLayoutArea" and self.L.matches(self.get(e, "AXDescription"), "chordTrackLane"):
+                lanes.append(e)
+            if role == "AXButton" and self.L.matches(self.get(e, "AXDescription"), "chordTrackCreateChordButton"):
+                headers.append(e)
+        if len(lanes) > 1 or len(lanes) != len(headers):
+            raise RuntimeError("ambiguous Chord Track")
+        return lanes[0] if lanes else None
+
+    def toggle_chords(self):
+        for title in ("showChordTrackMenuItem", "hideChordTrackMenuItem", "chordTrackMenuItem"):
+            try:
+                self.press_menu(["trackMenuBar", "chordTrackGlobalTracksMenuItem", title])
+                time.sleep(1)
+                return
+            except StopIteration:
+                continue
+        raise RuntimeError("missing Chord Track menu")
 
     def read_chords(self):
-        """The chord groups of the Chord Track; shown for the reading and hidden again when it was hidden."""
-        path, lane = ["trackMenuBar", "chordTrackGlobalTracksMenuItem", "chordTrackMenuItem"], self.chord_track()
-        shown = lane is not None
-        if not shown:
-            self.press_menu(path)
-            time.sleep(1)
-            lane = self.chord_track()
-        out = [] if lane is None else [self.get(e, "AXDescription") for e, _ in self.ax.walk(lane, 1) if self.get(e, "AXRole") == "AXGroup" or self.get(e, "AXRole") == "AXLayoutItem"]
-        if not shown:
-            self.press_menu(path)
-        return [x for x in out if x]
+        lane = self.chord_track()
+        hidden = lane is None
+        try:
+            for _ in range(2):  # first press may only refresh the menu
+                if lane is not None:
+                    break
+                self.toggle_chords()
+                lane = self.chord_track()
+            if lane is None:
+                raise RuntimeError("missing Chord Track")
+            status, children = self.ax.f["AXUIElementCopyAttributeValue"](lane, "AXChildren", None)
+            if status == -25212:  # kAXErrorNoValue for an empty lane
+                import objc
+                from Foundation import NSBundle
+                functions = {}
+                objc.loadBundleFunctions(NSBundle.bundleWithPath_(self.L.HISERVICES), functions,
+                                         [("AXUIElementGetAttributeValueCount", b"i@@o^q")])
+                count = functions["AXUIElementGetAttributeValueCount"]
+                if (count(lane, "AXChildren", None) != (0, 0) or self.get(lane, "AXSelectedChildren") != []
+                        or count(lane, "AXChildren", None) != (0, 0)):
+                    raise RuntimeError("unreadable Chord Track")
+            elif status or children is None:
+                raise RuntimeError(f"Chord Track AXChildren failed ({status})")
+            groups, rows, members = [], [], []
+            for item in children or []:
+                role = self.get(item, "AXRole")
+                if not role:
+                    raise RuntimeError("unreadable chord item")
+                if role in ("AXLayoutItem", "AXGroup"):
+                    pair = [self.get(item, key) for key in ("AXDescription", "AXHelp")]
+                    groups.append(pair)
+                    parsed = chord_rows(self.labels, *pair)
+                    rows.extend(parsed)
+                    members.extend((row, row[2] if len(parsed) > 1 else pair[0]) for row in parsed)
+            self.chord_members = [description for _, description in sorted(members)]
+            self.chord_descriptions = [description for description, _ in groups]
+            self.note(chord_groups=groups, positions=rows)
+            return sorted(rows)
+        finally:
+            if hidden and self.chord_track() is not None:
+                self.toggle_chords()
+                if self.chord_track() is not None:
+                    raise RuntimeError("Chord Track remained visible")
 
     # menus and dialogs, by this script's own hand
     def by_menu(self, path):
@@ -1895,6 +1986,9 @@ RunLoop.main.run()
         command_view = self.whole() if what == "threshold" else None
         after = self.settle(what, lambda x: not unmet(expect, before, x, reply))
         wrong = unmet(expect, before, after, reply) + (["refused"] if refused else [])
+        if r["op"] == "edit.read_chords":
+            if [x.get("description") for x in reply.get("chords", [])] != self.chord_members:
+                wrong.append("chord descriptions")
         if not stayed:
             wrong.append("took the front")
         if not arrived:
