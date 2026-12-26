@@ -121,7 +121,10 @@ private actor FailingTransportStateChannel: Channel {
     nonisolated let id: ChannelID = .accessibility
     private let errorMessage: String
 
-    init(errorMessage: String) {
+    private let duringRead: @Sendable () async -> Void
+
+    init(errorMessage: String, duringRead: @escaping @Sendable () async -> Void = {}) {
+        self.duringRead = duringRead
         self.errorMessage = errorMessage
     }
 
@@ -130,6 +133,7 @@ private actor FailingTransportStateChannel: Channel {
 
     func execute(operation: String, params _: [String: String]) async -> ChannelResult {
         if operation == "transport.get_state" {
+            await duringRead()
             return .error(errorMessage)
         }
         return .error("unexpected operation: \(operation)")
@@ -191,6 +195,37 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     let json = envelope["data"] as! [[String: Any]]
     #expect(json.count == 1)
     #expect(json[0]["automationMode"] as? String == "trim")
+}
+
+@Test func unreadPanDoesNotHideTheTrackOrClaimCenter() async throws {
+    let cache = StateCache()
+    var track = TrackState(id: 0, name: "Lead", type: .audio)
+    track.panObserved = false
+    await cache.updateTracks([track])
+    let result = try await ResourceHandlers.read(uri: "logic://tracks", cache: cache, router: ChannelRouter())
+    let envelope = try #require(sharedJSONObject(resourceText(result)))
+    let rows = try #require(envelope["data"] as? [[String: Any]])
+    let row = try #require(rows.first)
+    #expect(row["name"] as? String == "Lead")
+    let observed = try #require(row["panObserved"] as? Bool)
+    #expect(!observed)
+    let unread = try #require(envelope["pan_unread"] as? [String: Any])
+    #expect(unread["track_indices"] as? [Int] == [0])
+    #expect(unread["reason"] as? String == "slider_range_or_value_unavailable")
+}
+
+@Test func unavailablePreReadStillAllowsOwnedWindStopAfterPoll() async throws {
+    let cache = StateCache()
+    let router = ChannelRouter()
+    let wind = TransportWindState()
+    await wind.started()
+    await router.register(FailingTransportStateChannel(errorMessage: "AX unavailable", duringRead: {
+        await cache.updateTransport(TransportState())
+    }))
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router,
+                                                  cache: cache, windState: wind)
+    #expect(toolText(result).contains("transport_pre_read_unavailable"))
+    #expect(toolText(result).contains("mcu_stop_result"))
 }
 
 @Test func testStopCannotAdoptAnotherProjectOnRetry() async {
@@ -287,6 +322,24 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     #expect(!(cached.isPlaying))
     #expect(cached.tempo == 90.5)
     #expect(cached.isCycleEnabled)
+}
+
+@Test func unreadTransportKeepsNewerSameProjectCache() async throws {
+    let cache = StateCache()
+    let router = ChannelRouter()
+    await router.register(FailingTransportStateChannel(errorMessage: "AX unavailable", duringRead: {
+        var state = TransportState()
+        state.position = "42.1.1.1"
+        state.lastUpdated = Date()
+        await cache.updateTransport(state)
+    }))
+    let result = try await ResourceHandlers.read(uri: "logic://transport/state", cache: cache, router: router)
+    let envelope = try #require(sharedJSONObject(resourceText(result)))
+    #expect(envelope["acquisition"] as? String == "cache")
+    #expect(envelope["refresh_error"] != nil)
+    let unverified = try #require(envelope["unverified"] as? Bool)
+    #expect(unverified)
+    #expect(resourceText(result).contains("42.1.1.1"))
 }
 
 @Test func testTransportStateResourceMarksCachedFallbackAsUnverifiedWhenLiveRefreshFails() async throws {
