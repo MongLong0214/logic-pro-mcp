@@ -17,7 +17,8 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     let parameters: [Parameter]
     private(set) var selected: Int
     private var focused = 0
-    private var page = 1
+    private(set) var page = 1
+    private(set) var moves: [String] = []
     private var shown = 1
     private var steps: [[Int]]
     private(set) var writes: [String] = []
@@ -26,10 +27,24 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     private var stuck: [String: Int] = [:]
     /// Written to right after the n-th write, as a user would.
     private var intruder: (after: Int, name: String, step: Int)?
+    private var switchProject = false
+    func changeProjectOnWrite() { switchProject = true }
+    func project() -> String { switchProject && !writes.isEmpty ? "/tmp/other.logicx" : listProject }
+    private var stopAfterWrite: OSCChannel?
+    func cancelAfterWrite(_ channel: OSCChannel) { stopAfterWrite = channel }
     private var echoOnly: String?
     func echoWithoutHolding(_ name: String) { echoOnly = name }
     private var silentAfter: Int?
     private var mute = false
+    private var dropPage = false
+    private var overlapEdit = false
+    private var silentEdit = false
+    func dropAdvance() { dropPage = true }
+    func editOverlap() { overlapEdit = true }
+    func editAfterRead() { silentEdit = true }
+    func resumeFeedback() { mute = false; muteAt = nil }
+    private var muteAt: Int?
+    func silenceAfterEcho(_ count: Int) { muteAt = count }
     func stopFeedback() { mute = true }
     /// Logic in front with the plug-in window closed: a write is taken and not answered until an insert press opens it.
     private var windowClosed = false
@@ -114,6 +129,10 @@ private actor PluginPagesSurface: OSCSurfaceLink {
             guard index < parameters.count, focused == 0, visible(index), let value = arguments.first?.number else { return true }
             writes.append(parameters[index].name)
             controls.append(value)
+            if let channel = stopAfterWrite {
+                stopAfterWrite = nil
+                await channel.stopList()
+            }
             let last = Double(parameters[index].texts.count - 1)
             let previous = steps[selected][index], step = Int((value * last).rounded())
             if let seen = received {
@@ -130,21 +149,27 @@ private actor PluginPagesSurface: OSCSurfaceLink {
             }
             steps[selected][index] = stuck.removeValue(forKey: parameters[index].name) ?? step
             if !windowClosed && !silenceNextWrite { push() }
+            if muteAt == writes.count { mute = true }
             silenceNextWrite = false
             if echoOnly == parameters[index].name { steps[selected][index] = previous }
             if let next = intruder, writes.count == next.after { intruder = nil; turn(next.name, to: next.step, track: selected) }
             return true
         }
+        if ["/3/page-", "/3/page+", "/3/track-", "/3/track+"].contains(address) { moves.append(address) }
         switch address {
         case "/1", "/2", "/3", "/4": shown = Int(address.dropFirst()) ?? shown
         case "/3/track+": selected = min(tracks.count - 1, selected + 1); focused = 0; page = 1
         case "/3/track-": selected = max(0, selected - 1); focused = 0; page = 1
-        case "/3/page+": page = min(pageCount, page + 1)
+        case "/3/page+":
+            if dropPage { return true }
+            if overlapEdit { steps[selected][5] = 7; overlapEdit = false }
+            page = min(pageCount, page + 1)
         case "/3/page-": page = max(1, page - 1)
         default:
             if address.hasPrefix("/3/mInsertEdit/"), let row = Int(address.split(separator: "/")[2]) { focused = 12 - row; windowClosed = false }
         }
         push()
+        if silentEdit && page == 2 && focused == 0 { steps[selected][2] = 9; silentEdit = false }
         return true
     }
 }
@@ -154,7 +179,7 @@ private let listProject = "/tmp/issue955-list.logicx"
 private func listChannel(_ fake: PluginPagesSurface) -> OSCChannel {
     OSCChannel(link: fake, host: OSCChannel.Host(
         enabled: { true }, trackNames: { await fake.headerNames() }, boundStrip: { nil },
-        frontDocumentPath: { listProject }, enable: {}, pageSettleMs: 5, echoTimeoutMs: 60, quietMs: 10, latencyBoundMs: 20,
+        frontDocumentPath: { await fake.project() }, enable: {}, pageSettleMs: 5, echoTimeoutMs: 60, quietMs: 10, latencyBoundMs: 20,
         logicInstances: { (1, "13.0") }
     ))
 }
@@ -207,6 +232,27 @@ struct Issue955ParameterListTests {
         let pending = await channel.feedbackPending
         if silent { #expect(pending) } else { #expect(!pending) }
         #expect(await fake.writes.isEmpty)
+    }
+
+    @Test("A complete read does not replay a proved round trip to its original track or page")
+    func avoidReplayingNavigation() async throws {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        let channel = listChannel(fake)
+        _ = await fake.send("/3", [])
+        let read = await channel.execute(operation: "plugin.get_parameters_verified", params: request("Phat FX"))
+        let readNavigationRestored = try #require(body(read)["navigation_restored"] as? Bool)
+        #expect(readNavigationRestored)
+        #expect(await fake.selected == 0)
+        #expect(await fake.moves.filter({ $0.hasPrefix("/3/track") }).count == 2)
+
+        // Start on page two with fresh track evidence on the first page request.
+        let second = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        _ = await second.send("/3/page+", [])
+        let result = await listChannel(second).execute(operation: "plugin.get_parameters_verified", params: request("Phat FX"))
+        let applyNavigationRestored = try #require(body(result)["navigation_restored"] as? Bool)
+        #expect(applyNavigationRestored)
+        #expect(await second.page == 2)
+        #expect(await second.moves == ["/3/page+", "/3/page-", "/3/page+"])
     }
 
     @Test("every parameter is read once, in Logic's order, and the surface is handed back")
@@ -301,6 +347,205 @@ struct Issue955ParameterListTests {
         }
     }
 
+    @Test("issued recommendations cannot change their settings, recording or approved insert")
+    func issuedAdvice() throws {
+        let changes: Value = .array([.object(["param": .string("attack"), "value": .int(5)])])
+        let receipt = try #require(PluginsDispatcher.issueAdvice(plugin: OSCParameterTable.compressor,
+            fingerprint: "sha256:source", changes: ResourceHandlers.jsonObject(changes)))
+        var params: [String: Value] = ["target_ref": .string("ins_a"), "changes": changes, "idempotency_key": .string("one"),
+            "recommendation": .object(receipt.mapValues { .string($0) })]
+        let preview = try #require(PluginsDispatcher.parameterBatchRefusal(command: "apply_parameters_verified", params: params))
+        let issued = try #require(sharedJSONObject(sharedToolText(preview))?["recommendation"] as? [String: String])
+        params["recommendation"] = .object(issued.mapValues { .string($0) })
+        params["confirmed"] = .bool(true)
+        #expect(PluginsDispatcher.parameterBatchRefusal(command: "apply_parameters_verified", params: params) == nil)
+        for key in ["target_ref", "changes", "recommendation"] {
+            var other = params
+            if key == "target_ref" { other[key] = .string("ins_b") }
+            if key == "changes" { other[key] = .array([.object(["param": .string("attack"), "value": .int(6)])]) }
+            if key == "recommendation" {
+                var bad = issued
+                bad["artifact_fingerprint"] = "fake"
+                other[key] = .object(bad.mapValues { .string($0) })
+            }
+            #expect(PluginsDispatcher.parameterBatchRefusal(command: "apply_parameters_verified", params: other) != nil)
+        }
+    }
+
+    @Test("the key binds recording, track index, and settings; a new session has no inverse")
+    func provenance() async throws {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        let channel = listChannel(fake)
+        var params = request("Phat FX", key: "recording", changes: two)
+        let receipt = try #require(PluginsDispatcher.issueAdvice(plugin: "Phat FX", fingerprint: "sha256:first",
+                                                                changes: two, target: "ins_recording"))
+        params["approved_insert"] = "ins_recording"
+        params["recommendation"] = ResourceHandlers.encodeJSONObject(receipt)
+        let made = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: params))
+        #expect(made["state"] as? String == "A")
+        await fake.forgetWrites()
+        for (key, value) in [("recommendation", #"{"artifact_fingerprint":"sha256:second"}"#), ("track", "1")] {
+            let other = params.merging([key: value]) { _, new in new }
+            let result = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: other))
+            let conflict = try #require(result["idempotency_conflict"] as? Bool)
+            #expect(conflict)
+        }
+        let restarted = body(await listChannel(fake).execute(operation: "plugin.undo_parameters_verified", params: params))
+        #expect(restarted["state"] as? String == "C")
+        #expect(await fake.writes.isEmpty)
+    }
+
+    @Test("a scalar measured write cannot succeed or compensate after a project switch")
+    func scalarProjectDrift() async throws {
+        let parameters = try measured(OSCParameterTable.compressor)
+        let fake = PluginPagesSurface(insert: "Compressor", parameters: parameters, steps: start(parameters))
+        await fake.changeProjectOnWrite()
+        let params = request("Compressor").merging(["param": "attack", "value": "5", "unit": "ms"]) { _, new in new }
+        let result = await listChannel(fake).execute(operation: "plugin.set_param_verified", params: params)
+        #expect(!result.isSuccess)
+        #expect(await fake.writes == ["Attack"])
+    }
+
+    @Test("losing the project after one write forbids the next write and the inverse")
+    func projectDrift() async {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        await fake.changeProjectOnWrite()
+        let result = body(await listChannel(fake).execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "drift", changes: two)))
+        #expect(result["state"] as? String == "C")
+        #expect(statuses(result) == ["P3": "unknown", "P19": "not_attempted"])
+        #expect((result["restoration"] as? [String: Any])?["outcome"] as? String == "outcome_unknown")
+        #expect(await fake.writes == ["P3"])
+    }
+
+    @Test("cancellation during the last write still reconciles its inverse")
+    func cancelledLastWrite() async {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        let channel = listChannel(fake)
+        await fake.cancelAfterWrite(channel)
+        let result = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "cancel", changes: [two[0]])))
+        #expect(result["state"] as? String == "C")
+        #expect((result["restoration"] as? [String: Any])?["outcome"] as? String == "fully_restored")
+        #expect(await fake.text("P3") == "5.0 dB")
+    }
+
+    @Test("an unresolved page, conflicting overlap or stale no-op cannot succeed", arguments: [0, 1, 2])
+    func pageEvidence(_ scenario: Int) async {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        switch scenario {
+        case 0: await fake.dropAdvance()
+        case 1: await fake.editOverlap()
+        default: await fake.editAfterRead()
+        }
+        let result = await listChannel(fake).execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "page", changes: [["param": "P3", "value": scenario == 0 ? 0.7 : 0.5]]))
+        #expect(!result.isSuccess)
+        #expect(await fake.writes.isEmpty)
+    }
+
+    @Test("an explicit undo stops on cancellation and reports collateral movement", arguments: [false, true])
+    func interruptedUndo(_ cancel: Bool) async {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        let channel = listChannel(fake)
+        let result = await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "stop", changes: two))
+        #expect(result.isSuccess)
+        if cancel { await fake.cancelAfterWrite(channel) } else { await fake.intrude(after: 3, "P7", 8) }
+        let undo = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: request("Phat FX", key: "stop")))
+        #expect(undo["state"] as? String == "C")
+        if cancel { #expect(await fake.text("P19") == "2.0 dB") }
+        else { #expect(await fake.text("P7") == "8.0 dB") }
+    }
+
+    @Test("a one-step EQ edit inside echo tolerance is not ours")
+    func adjacentGain() async throws {
+        let (parameters, initial) = try eqPages()
+        let fake = PluginPagesSurface(insert: "Channel EQ", parameters: parameters, steps: initial)
+        await fake.intrude(after: 1, "Peak1Gai", 209)
+        let result = await listChannel(fake).execute(operation: "plugin.apply_parameters_verified",
+            params: request("Channel EQ", key: "adjacent", changes: [["param": "peak_1_gain", "value": -3]]))
+        #expect(!result.isSuccess)
+        #expect(await fake.writes == ["Peak1Gai"])
+        #expect(await fake.text("Peak1Gai") == "-3.1 dB")
+    }
+
+    @Test("saved control must be a measured step for the supplied text")
+    func forgedSnapshot() throws {
+        let entry = try #require(OSCParameterTable.entry(plugin: OSCParameterTable.compressor, param: "attack"))
+        let row: [String: Any] = ["control": 1, "display": "5.0 ms", "value": 5]
+        if case .success = OSCChannel.wanted(row, entry: entry) { Issue.record("accepted 200 ms as 5 ms") }
+    }
+
+    @Test("an inverse echo without a final page cannot establish restoration")
+    func lostUndoRead() async throws {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        let channel = listChannel(fake)
+        let result = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "inverse", changes: [two[0]])))
+        #expect(result["state"] as? String == "A")
+        await fake.silenceAfterEcho(2)
+        let undo = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: request("Phat FX", key: "inverse")))
+        let restoration = try #require(undo["restoration"] as? [String: Any])
+        #expect(undo["state"] as? String == "C")
+        #expect(restoration["outcome"] as? String == "outcome_unknown")
+        #expect(statuses(restoration) == ["P3": "unknown"])
+        await fake.resumeFeedback()
+        await fake.turn("P3", to: 7)
+        await fake.forgetWrites()
+        _ = await channel.execute(operation: "plugin.undo_parameters_verified", params: request("Phat FX", key: "inverse"))
+        #expect(await fake.writes.isEmpty)
+    }
+
+    @Test("lost final page invalidates write echoes, including on replay")
+    func lostFinalRead() async {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        let channel = listChannel(fake)
+        await fake.silenceAfterEcho(2)
+        let params = request("Phat FX", key: "lost", changes: two)
+        for _ in 0..<2 {
+            let result = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: params))
+            #expect(result["state"] as? String == "C")
+            #expect(statuses(result) == ["P3": "unknown", "P19": "unknown"])
+            #expect((result["restoration"] as? [String: Any])?["outcome"] as? String == "outcome_unknown")
+        }
+    }
+
+    @Test("expected_before stays in the requested unit, including controls with a zero endpoint")
+    func expectedUnit() {
+        let threshold = OSCChannel.SurfaceValue(position: 2, name: "Thrs", location: .init(page: 1, slot: 2), control: 0, display: "-50.0 dB")
+        let row: [String: Any] = ["param": "threshold", "unit": "osc_control", "expected_before": -50, "value": 0.3]
+        let checked = OSCChannel.check([row], against: [threshold], plugin: OSCParameterTable.compressor)
+        #expect(checked.first?.status == "changed_since_read")
+    }
+
+    @Test("a user edit smaller than the echo tolerance still owns the control")
+    func fineEdit() async throws {
+        let parameter = PluginPagesSurface.Parameter(name: "Fine", texts: Array(repeating: "same", count: 1001))
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: [parameter] + Array(unknownPlugin.dropFirst()))
+        let channel = listChannel(fake)
+        let result = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "fine", changes: [["param": "Fine", "value": 0.7]])))
+        #expect(result["state"] as? String == "A")
+        await fake.turn("Fine", to: 701)
+        await fake.forgetWrites()
+        let undo = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: request("Phat FX", key: "fine")))
+        #expect(undo["state"] as? String == "C")
+        let attempted = try #require(undo["write_attempted"] as? Bool)
+        #expect(!attempted)
+        #expect(await fake.writes.isEmpty)
+    }
+
+    @Test("control-only movement is collateral even when the display rounded to the same text")
+    func roundedPeer() {
+        let before = OSCChannel.SurfaceValue(position: 2, name: "P", location: .init(page: 1, slot: 2), control: 0.3, display: "3")
+        let after = OSCChannel.SurfaceValue(position: 2, name: "P", location: before.location, control: 0.301, display: "3")
+        let changes = OSCChannel.alsoChanged([before], [after], except: [])
+        #expect(changes.first?["control_after"] as? Double == 0.301)
+        let diff = OSCChannel.compare([["param": "P", "display": "3"]], [after], plugin: "Phat FX")
+        #expect(diff["unknown"] as? [String] == ["P"])
+    }
+
     @Test("one key writes once: a repeat gives the first answer, another list under it is refused")
     func idempotency() async throws {
         let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
@@ -321,6 +566,11 @@ struct Issue955ParameterListTests {
     }
 
     private static let badRows: [(row: String, status: String)] = [
+        (#"{"param":"P5","value":0.4,"position":5.5}"#, "invalid_request"),
+        (#"{"param":"P5","value":0.4,"position":"5"}"#, "invalid_request"),
+        (#"{"param":"P5","value":0.4,"unit":false}"#, "invalid_request"),
+        (#"{"param":"P5","value":0.4,"control":0.2}"#, "invalid_request"),
+        (#"{"param":"P5","control":0.2,"display":null}"#, "invalid_request"),
         (#"{"param":"Nope","value":0.5}"#, "unknown_parameter"), (#"{"param":"P5","value":1.5}"#, "out_of_range"),
         (#"{"param":"P5","value":"loud"}"#, "out_of_range"), (#"{"param":"P3","value":0.1}"#, "duplicate_parameter"),
         (#"{"param":"P5","value":0.1,"expected_before":0.9}"#, "changed_since_read"), (#"{"param":"P5"}"#, "invalid_request"),
@@ -340,6 +590,17 @@ struct Issue955ParameterListTests {
         #expect(await fake.writes.isEmpty)
         let good = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: request("Phat FX", key: "a", changes: two)))
         #expect(good["state"] as? String == "A")
+    }
+
+    @Test("a proved full walk must still reject an echo that the host did not keep")
+    func discardedWrite() async {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        await fake.echoWithoutHolding("P3")
+        let result = await listChannel(fake).execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "discarded", changes: [two[0]]))
+        #expect(!result.isSuccess)
+        #expect(await fake.writes == ["P3"])
+        #expect(await fake.text("P3") == "5.0 dB")
     }
 
     @Test("A page that echoes a change but retains the old value cannot verify a batch")
@@ -451,6 +712,13 @@ struct Issue955ParameterListTests {
         #expect(await fake.text("P3") == "9.0 dB")
         #expect(await fake.text("P19") == "5.0 dB")
         #expect(undone["state"] as? String == "C")
+        // Returning to the same two positions later does not renew the first call's ownership.
+        await fake.turn("P3", to: 7)
+        await fake.turn("P19", to: 2)
+        await fake.forgetWrites()
+        let repeated = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: request("Phat FX", key: "a")))
+        #expect(repeated["state"] as? String == "C")
+        #expect(await fake.writes.isEmpty)
     }
 
     @Test("a value moved while the list runs is not written over")
@@ -470,6 +738,9 @@ struct Issue955ParameterListTests {
         await fake.intrude(after: 2, "P7", 3)
         let channel = listChannel(fake)
         let object = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: request("Phat FX", key: "a", changes: two)))
+        #expect(object["state"] as? String == "C")
+        #expect(await fake.text("P7") == "3.0 dB")
+        #expect(await fake.text("P3") == "5.0 dB")
         #expect((object["also_changed"] as? [[String: Any]])?.compactMap { $0["param"] as? String } == ["P7"], "\(object)")
         let elsewhere = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: request("Phat FX", track: "1", name: "Keys", key: "a")))
         #expect(elsewhere["error"] as? String == "stale_target_reference")
@@ -505,6 +776,94 @@ struct Issue955ParameterListTests {
     }
 
     private func start(_ parameters: [PluginPagesSurface.Parameter]) -> [Int] { parameters.map { $0.name == "CirctTyp" ? 0 : $0.texts.count / 2 } }
+
+    @Test("#299: advice applies once, reads back and restores on each measured circuit", arguments: 0..<7)
+    func advisedCircuit(_ circuit: Int) async throws {
+        let parameters = try measured(OSCParameterTable.compressor)
+        let fake = PluginPagesSurface(insert: "Compressor", parameters: parameters, steps: start(parameters))
+        await fake.turn("CirctTyp", to: circuit)
+        await fake.connectNew()
+        let channel = listChannel(fake)
+        let levels = (0..<1200).map { $0 / 60 % 2 == 0 ? -30.0 : -14.0 }
+        let advice = CompressorRecommendation(DynamicsAnalysis(
+            blocks: levels.map { (power: pow(10, $0 / 10), peak: pow(10, ($0 + 3) / 20)) }, artifactFingerprint: "sha256:recording"))
+        let changes = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(advice.changes)) as? [[String: Any]])
+        #expect(changes.count == 7)
+        let params = request("Compressor", key: "advice", changes: changes)
+        let result = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: params))
+        #expect(result["state"] as? String == "A", "\(result)")
+        let read = body(await channel.execute(operation: "plugin.get_parameters_verified", params: request("Compressor")))
+        let rows = try #require(read["parameters"] as? [[String: Any]])
+        #expect(rows.count == 20)
+        for change in changes {
+            let key = try #require(change["param"] as? String)
+            let row = try #require(rows.first(where: { $0["param_key"] as? String == key }))
+            let expected = try #require(change["value"] as? NSObject)
+            let actual = try #require(row["value"] as? NSObject)
+            #expect(expected == actual)
+        }
+        await fake.forgetWrites()
+        let again = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Compressor", key: "noop", changes: changes)))
+        let attempted = try #require(again["write_attempted"] as? Bool)
+        #expect(!attempted)
+        #expect(await fake.writes.isEmpty)
+        let undo = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: request("Compressor", key: "advice")))
+        #expect(undo["state"] as? String == "A")
+        for (parameter, step) in zip(parameters, start(parameters)) {
+            #expect(await fake.text(parameter.name) == parameter.texts[parameter.name == "CirctTyp" ? circuit : step])
+        }
+    }
+
+    @Test("#299: a truncated Compressor page cannot authorize even a visible knob")
+    func truncatedCompressor() async throws {
+        let parameters = Array(try measured(OSCParameterTable.compressor).prefix(16))
+        let fake = PluginPagesSurface(insert: "Compressor", parameters: parameters, steps: start(parameters))
+        let channel = listChannel(fake)
+        let read = body(await channel.execute(operation: "plugin.get_parameters_verified", params: request("Compressor")))
+        #expect(read["state"] as? String == "B")
+        #expect(read["unread"] as? [String] == ["Mode", "Freq", "Q", "Gain"])
+        let result = await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Compressor", key: "short", changes: [["param": "attack", "value": 5]]))
+        #expect(body(result)["state"] as? String == "C")
+        #expect(await fake.writes.isEmpty)
+    }
+
+    @Test("#299: a foreign step during a measured write is never treated as our inverse", arguments: [false, true])
+    func measuredInterference(_ batch: Bool) async throws {
+        let parameters = try measured(OSCParameterTable.compressor)
+        let fake = PluginPagesSurface(insert: "Compressor", parameters: parameters, steps: start(parameters))
+        await fake.intrude(after: 1, "Attack", 30)
+        let channel = listChannel(fake)
+        let result: ChannelResult
+        if batch {
+            result = await channel.execute(operation: "plugin.apply_parameters_verified",
+                params: request("Compressor", key: "edit", changes: [["param": "attack", "value": 5]]))
+        } else {
+            let params = request("Compressor").merging(["param": "attack", "value": "5", "unit": "ms"]) { _, new in new }
+            result = await channel.execute(operation: "plugin.set_param_verified", params: params)
+        }
+        #expect(body(result)["state"] as? String == "C")
+        #expect(await fake.writes == ["Attack"])
+        #expect(await fake.text("Attack") == "15.0 ms")
+    }
+
+    @Test("#299: a circuit change by the user stops dependent writes and undo", arguments: [true, false])
+    func externalCircuit(_ during: Bool) async throws {
+        let parameters = try measured(OSCParameterTable.compressor)
+        let fake = PluginPagesSurface(insert: "Compressor", parameters: parameters, steps: start(parameters))
+        let channel = listChannel(fake)
+        if during { await fake.intrude(after: 1, "CirctTyp", 2) }
+        let result = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: request("Compressor",
+            key: "type", changes: [["param": "threshold", "value": -10], ["param": "attack", "value": 5]])))
+        #expect(result["state"] as? String == (during ? "C" : "A"))
+        if during { #expect(await fake.writes == ["Thrs"]) }
+        await fake.turn("CirctTyp", to: 2)
+        await fake.forgetWrites()
+        let undone = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: request("Compressor", key: "type")))
+        #expect(undone["state"] as? String == "C")
+        #expect(await fake.writes.isEmpty)
+    }
 
     @Test("Unknown circuits keep ordinary verification and Platinum Digital still accepts an unchanged On")
     func autoReleaseScope() {
@@ -590,6 +949,12 @@ struct Issue955ParameterListTests {
         let object = body(await channel.execute(operation: "plugin.apply_parameters_verified", params: request("Compressor", key: "a", changes: changes)))
         #expect(object["state"] as? String == "A", "\(object)")
         #expect(await fake.writes.first == "CirctTyp")
+        let entries = try #require(object["entries"] as? [[String: Any]])
+        for row in entries {
+            let index = try #require(row["request_index"] as? Int)
+            let name = try #require(changes[index]["param"] as? String)
+            #expect(row["param"] as? String == name)
+        }
         #expect(statuses(object).values.allSatisfy { $0 == "applied" || $0 == "unchanged" })
         let read = body(await channel.execute(operation: "plugin.get_param_verified",
             params: request("Compressor").merging(["param": "circuit_type"]) { _, new in new }))
@@ -682,9 +1047,56 @@ struct Issue955ParameterListTests {
         }
     }
 
+    private func eqPages() throws -> (parameters: [PluginPagesSurface.Parameter], initial: [Int]) {
+        let start = try #require(OSCParameterTable.startState[OSCParameterTable.channelEQ])
+        var parameters: [PluginPagesSurface.Parameter] = []
+        var initial: [Int] = []
+        for row in start {
+            if row.position == 40 {
+                parameters.append(.init(name: "", texts: ["", ""], hiddenInTypes: [2000]))
+                initial.append(0)
+            }
+            if row.position == 3 {
+                var gain = Array(repeating: "?", count: 481)
+                gain[120] = "-12.0 dB"; gain[209] = "-3.1 dB"; gain[210] = "-3.0 dB"; gain[240] = row.display
+                parameters.append(.init(name: row.name, texts: gain))
+                initial.append(120)
+                continue
+            }
+            let step = Int((row.control * 10_000).rounded())
+            var texts = Array(repeating: "?", count: 10_001)
+            texts[step] = row.display
+            let gain = (3...6).contains(row.position)
+            if gain { texts[2500] = "-12.0 dB" }
+            parameters.append(.init(name: row.name, texts: texts))
+            initial.append(gain ? 2500 : step)
+        }
+        return (parameters, initial)
+    }
+
+    @Test("a complete EQ plan resets all four peaks, including undo across the blank 39th position")
+    func eqReset() async throws {
+        let start = try #require(OSCParameterTable.startState[OSCParameterTable.channelEQ])
+        let (parameters, initial) = try eqPages()
+        let fake = PluginPagesSurface(insert: "Channel EQ", parameters: parameters, steps: initial)
+        let channel = listChannel(fake)
+        let changes: [[String: Any]] = start.map { ["param": $0.name, "position": $0.position, "control": $0.control, "display": $0.display] }
+        let result = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Channel EQ", key: "reset", changes: changes)))
+        #expect(result["state"] as? String == "A", "\(result)")
+        #expect(statuses(result).count == 41)
+        let reports = try #require(result["entries"] as? [[String: Any]])
+        #expect(reports.allSatisfy { $0["observed_after"] != nil })
+        for row in start { #expect(await fake.text(row.name) == row.display) }
+        let undo = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: request("Channel EQ", key: "reset")))
+        #expect(undo["state"] as? String == "A")
+        for (parameter, step) in zip(parameters, initial) { #expect(await fake.text(parameter.name) == parameter.texts[step]) }
+    }
+
     // MARK: Command
 
     private static let unclear: [(command: String, params: String, part: String)] = [
+        ("apply_parameters_verified", #"{"target_ref":"ins_x","idempotency_key":"a","confirmed":true,"reset":true,"recommendation":{}}"#, "artifact_fingerprint"),
         ("apply_parameters_verified", #"{"target_ref":"ins_x","idempotency_key":"a","changes":[{"param":"ratio","value":2}]}"#, "confirmation_required"),
         ("apply_parameters_verified", #"{"target_ref":"ins_x","idempotency_key":"a","confirmed":true}"#, "changes, reset:true, or both"),
         ("apply_parameters_verified", #"{"target_ref":"ins_x","idempotency_key":"a","confirmed":true,"reset":false}"#, "changes, reset:true, or both"),
