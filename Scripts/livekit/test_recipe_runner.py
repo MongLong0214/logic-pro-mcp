@@ -1804,18 +1804,23 @@ class ReviewTests(unittest.TestCase):
         pair = [(p.START, 0, 90 << 24), (p.END, 0, 0)]
         finite = [pair[0], (p.END, 0, 64 << 24)]
         dense = [(p.START + i*9600//90, (i*9600*65536//90) % 65536, (90-i) << 24) for i in range(91)]
-        lanes = {"NoAnchor": pair, "Finite": initial + finite, "Dense": dense}
+        inside = initial + [pair[0], (p.END - 1920, 0, 0)]
+        lanes = {"NoAnchor": pair, "Finite": initial + finite, "Inside": inside, "Dense": initial + dense}
         def read(path):
             return {p.TRACK: {p.VOLUME: lanes[path]}}
         def edit(it, source, name, edits):
             self.assertEqual(source, "source" if name == "Dense" else "pair")
-            return name, {}
+            receipt = dict(channel="Inst 2", parameter="volume", tick=p.ORIGIN, unit="dB", raw=90, value=0)
+            return name, {"added_points": [receipt]} if name in ("Dense", "Inside") else {}
         with patch.object(p, "monitored_edit", edit), patch.object(p, "saved", read), \
                 patch.object(p, "check_source"), patch.object(p, "render", return_value=reference) as render:
             got = p.fade_controls(Mock(), "source", "pair", reference)
             self.assertEqual(set(got), set(lanes))
-            self.assertEqual(render.call_count, 3)
+            self.assertEqual(render.call_count, 4)
             self.assertEqual(got["Finite"]["mid_ratio"], 1)
+            lanes["Dense"] = dense
+            with self.assertRaisesRegex(ValueError, "Dense"):
+                p.fade_controls(Mock(), "source", "pair", reference)
             lanes["NoAnchor"] = initial + pair
             with self.assertRaisesRegex(ValueError, "NoAnchor"):
                 p.fade_controls(Mock(), "source", "pair", reference)

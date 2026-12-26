@@ -286,26 +286,41 @@ def monitored_edit(it, source, name, edits):
     return result
 
 
+def check_start_receipt(name, reply):
+    added = reply.get("added_points")
+    if added != [dict(channel="Inst 2", parameter="volume", tick=ORIGIN, unit="dB", raw=90, value=0)]:
+        raise ValueError(f"{name} unexpected start point receipt {added}")
+
+
 def fade_controls(it, source, pair, reference):
     # Separate missing initial level, a special silence endpoint and a held
     # segment. Each control is a fresh copy and none earns acceptance credit.
     controls = [
         ("NoAnchor", pair, dict(field="automation_delete", tick=ORIGIN)),
         ("Finite", pair, dict(field="automation_change", tick=END, value=-6)),
+        # Put the endpoint a full second inside the bounce to separate a held
+        # segment from a renderer that excludes the event at the right locator.
+        ("Inside", pair, dict(field="automation_set", points=[
+            dict(tick=START, value=0), dict(tick=END - 1920, value="-inf")])),
         ("Dense", source, dict(field="automation_fade", from_tick=START, to_tick=END,
                                from_value=0, to_value="-inf")),
     ]
     first, last = (START, 0, 90 << 24), (END, 0, 0)
     readings = {}
     for name, src, edit in controls:
-        path, _ = monitored_edit(it, src, name, [dict(edit, channel="Inst 2", parameter="volume")])
+        path, reply = monitored_edit(it, src, name, [dict(edit, channel="Inst 2", parameter="volume")])
         check_source(path)
         points = saved(path)[TRACK][VOLUME]
+        if name in ("Dense", "Inside"):
+            check_start_receipt(name, reply)
         if name == "Dense":
-            valid = (len(points) == 91 and points[0] == first and points[-1] == last
+            valid = (len(points) == 92 and points[0] == (ORIGIN, 0, 90 << 24)
+                     and points[1] == first and points[-1] == last
                      and all(word == (90-i) << 24 and
                              abs((tick-START)*65536 + fraction - i*(END-START)*65536/90) <= 1
-                             for i, (tick, fraction, word) in enumerate(points)))
+                             for i, (tick, fraction, word) in enumerate(points[1:])))
+        elif name == "Inside":
+            valid = points == [(ORIGIN, 0, 90 << 24), first, (END - 1920, 0, 0)]
         else:
             expected = ([first, last] if name == "NoAnchor"
                         else [(ORIGIN, 0, 90 << 24), first, (END, 0, 64 << 24)])
@@ -349,9 +364,7 @@ def measure(it, passed):
     points = [dict(tick=START, value=0), dict(tick=END, value="-inf")]
     expected = [(ORIGIN, 90), (START, 90), (END, 0)]
     pair, reply = change(source, "Pair", "automation_set", expected, points=points)
-    added = reply.get("added_points")
-    if added != [dict(channel="Inst 2", parameter="volume", tick=ORIGIN, unit="dB", raw=90, value=0)]:
-        raise ValueError(f"unexpected start point receipt {added}")
+    check_start_receipt("Pair", reply)
     passed.append("two-points")
     read_pair(it, pair)
     passed.append("readback")
@@ -392,7 +405,8 @@ def measure(it, passed):
                 controls = fade_controls(it, source, pair, reference)
             except Exception as exc:
                 raise RuntimeError(f"{cause}, original {reading}, after rewind {comparison}, control failed {failure(exc)}") from exc
-        raise ValueError(f"{cause}, original {reading}, after rewind {comparison}, controls {controls}")
+        summary = {name: (r["early_ratio"], r["mid_ratio"], r["late_ratio"]) for name, r in controls.items()}
+        raise ValueError(f"{cause}, controls (early, 17.5s, 19.5s) {summary}, original {reading}, after rewind {comparison}")
     passed.append("continuous-fade")
 
 

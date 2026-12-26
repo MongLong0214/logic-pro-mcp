@@ -55,6 +55,12 @@ struct Issue1984OfflineEditionTests {
         #expect(inventory("") == nil)
     }
 
+    @Test func unresolvedLiveLogicMakesInventoryUnavailable() {
+        // Model a Logic name with a permanently live PID whose executable has no app bundle (launchd).
+        let lines = "36 /usr/bin/other\n1 /Volumes/Missing.app/Contents/MacOS/Logic Pro"
+        #expect(ProcessUtils.runningLogicBundleIDs(from: lines) == nil)
+    }
+
     @Test func unavailableTableCannotProveDocumentsClosedOrAuthorizeSave() async {
         let scripts = Scripts()
         let live = OfflineProjectEditor.Session.live(router: ChannelRouter(), running: { nil },
