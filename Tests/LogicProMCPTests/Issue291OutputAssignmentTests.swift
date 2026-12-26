@@ -614,6 +614,34 @@ func outputRefusesUnreadTargetAfterInitialLookup(_ fault: String) async throws {
     #expect(fixture.presses == [fixture.id(fixture.outputButton)])
 }
 
+@Test(arguments: ["missing", "unknown", "source_unknown", "mono"])
+func busOutputReportsFormatEvidence(_ reading: String) async throws {
+    let fixture = R2Fixture(.init(offerBusFive: true, auxInput: "Bus 5"))
+    fixture.b.setAttribute(fixture.b.element(8291012), kAXValueAttribute as String, 0)
+    fixture.b.setAttribute(fixture.b.element(8291011), kAXValueAttribute as String, 1)
+    let source = reading == "source_unknown"
+    let mode = try #require(fixture.b.makeAXRuntime().children(fixture.strips[source ? 0 : 1]).last)
+    if reading == "missing" {
+        fixture.b.removeAttribute(mode, kAXValueAttribute as String)
+    } else {
+        fixture.b.setAttribute(mode, kAXValueAttribute as String, reading == "mono" ? "Mono" : "Unrecognized")
+    }
+    let result = try await runChannel(fixture, destination: .bus(5), byStripReference: true)
+    if reading == "mono" {
+        #expect(result["state"] as? String == "C")
+        #expect(result["source_format"] as? String == "stereo")
+        #expect(result["bus_receiver_formats"] as? [String] == ["mono"])
+        #expect(fixture.presses.isEmpty)
+    } else {
+        #expect(result["state"] as? String == "A")
+        #expect(result["dependency_check"] as? String == "unverified")
+        let reasons = try #require(result["dependency_reasons"] as? [String])
+        #expect(reasons.contains(source ? "Source channel format unavailable" : "Bus receiver format unavailable"))
+        #expect(dictionary(result["after"]) == json(.bus(5)))
+        #expect(fixture.presses.count == 2)
+    }
+}
+
 @Test(arguments: ["filtered", "hidden", "collapsed", "source", "receiver", "after", "checkmark", "missing_mark"])
 func outputReportsCoverageAndRequiresConsistentMenuAndFormat(_ fault: String) async throws {
     let fixture = R2Fixture(.init(formatChange: ["source", "receiver", "after"].contains(fault) ? fault : nil))
