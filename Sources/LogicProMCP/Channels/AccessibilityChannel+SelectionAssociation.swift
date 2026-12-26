@@ -2282,6 +2282,49 @@ extension AccessibilityChannel {
             return nil
         }
 
+        // All interleaves trackless strips with tracks in a different order.
+        // A unique label proposes one probe only. Never probe an arbitrary
+        // unclaimed strip when the proposal is missing or ambiguous.
+        private func allViewCandidates(_ population: SessionPopulationObservation.FreshPopulation)
+            -> [Int: AXUIElement] {
+            guard let tracks = population.tracks, let rows = population.strips,
+                  tracks.count == headers.count, rows.count == strips.count,
+                  zip(tracks, headers).allSatisfy({ row, header in
+                      guard let owner = row.physicalBinding else { return false }
+                      return CFEqual(owner.window, window) && CFEqual(owner.header, header)
+                          && owner.document.utf8.elementsEqual(document.utf8)
+                  }), zip(rows, strips).allSatisfy({ row, strip in
+                      guard let owner = row.physicalBinding else { return false }
+                      return CFEqual(owner.window, window) && CFEqual(owner.mixer, mixer)
+                          && CFEqual(owner.strip, strip) && owner.document.utf8.elementsEqual(document.utf8)
+                  }) else { return [:] }
+            var result: [Int: AXUIElement] = [:]
+            for index in headers.indices where index != originalIndex {
+                let name = tracks[index].name
+                guard !name.isEmpty, tracks.filter({ $0.name == name }).count == 1 else { continue }
+                let matches = rows.filter { $0.name == name }
+                guard matches.count == 1, let strip = matches.first?.physicalBinding?.strip,
+                      originalSelectedChild.map({ CFEqual($0, strip) }) != true else { continue }
+                result[index] = strip
+            }
+            return result
+        }
+
+        // Independent physical references can survive optional discovery only
+        // under the exact retained selection and last owned scroll position.
+        // Never adopt a new position, a replacement control or a foreign focus.
+        private var independentReadbackEligible = false
+
+        func permitsIndependentStripReadback() -> Bool {
+            guard independentReadbackEligible, !lost, effects.navigationPerformed, !preparedPopulationFocusIsActive,
+                  (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
+                  expectedIndex == originalIndex, let originalSelectedChild, let expectedSelectedChild,
+                  CFEqual(originalSelectedChild, expectedSelectedChild), observationFocusIsRestored(),
+                  let current = currentViewport(), Self.sameViewport(current, expectedViewport),
+                  mixerViewportIsExpected(), permitsRead() else { return false }
+            return true
+        }
+
         // A rail no-op on an expanded parent must not start probing its
         // descendants. With passive Mixer custody, try one earlier stack
         // instead. A unique label only orders the challenge. Publication still
@@ -2540,6 +2583,13 @@ extension AccessibilityChannel {
             defer { settlingSelection = false }
             let accepted = AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute as String,
                 [candidate] as CFArray, runtime: logic.ax)
+            let writtenIndex = strips.firstIndex { CFEqual($0, candidate) }
+            var verified = false
+            defer {
+                if !verified {
+                    Log.info("association_mixer_failed requested=\(index) written=\(writtenIndex ?? -1) held=\(expectedIndex) ack=\(accepted)", subsystem: "ax")
+                }
+            }
             for attempt in 0...Self.selectionSettlementDelays.count {
                 guard !stop(), await referenceIsCurrent(),
                       (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
@@ -2605,6 +2655,7 @@ extension AccessibilityChannel {
                         Log.debug("association_mixer requested=\(index) first_unclaimed=\(first ?? -1) written=\(written ?? -1) landed=\(selectedIndex) ack=\(accepted) current=\(current)", subsystem: "ax")
                     }
                     if selectedIndex == index, accepted, current {
+                        verified = true
                         mixerSelectionByHeader[index] = candidate
                         return true
                     }
@@ -3027,6 +3078,7 @@ extension AccessibilityChannel {
                      settlingSelectedChallenge: @Sendable () async -> Void = {
                          try? await Task.sleep(for: .milliseconds(30))
                      }) async -> [Pair] {
+            independentReadbackEligible = false
             let earlierStack = allHeldHeaders ? earlierStackChallenge(challengePopulation) : nil
             var preferredIndex: Int? = earlierStack?.index
             if let prioritizingHeader {
@@ -3060,6 +3112,19 @@ extension AccessibilityChannel {
             if let preferredIndex, preferredIndex != originalIndex {
                 eligibleChallenges.removeAll { $0 == preferredIndex }
                 eligibleChallenges.insert(preferredIndex, at: 0)
+            }
+            var proposals: [Int: AXUIElement] = [:]
+            let allView = allHeldHeaders && challengePopulation?.mixerPresentation?.mode == "all"
+            if allView, let population = challengePopulation {
+                proposals = allViewCandidates(population)
+                eligibleChallenges.removeAll { proposals[$0] == nil }
+                // An expanded parent can end exploration. Visit it last unless
+                // the existing stack rule requires it as the first challenge.
+                if preferredIndex == nil, let tracks = population.tracks {
+                    eligibleChallenges = eligibleChallenges.filter { tracks[$0].isStackHeader != true }
+                        + eligibleChallenges.filter { tracks[$0].isStackHeader == true }
+                }
+                if eligibleChallenges.isEmpty { return [] }
             }
             let firstChallenge = eligibleChallenges.first
             guard let firstChallenge else {
@@ -3176,6 +3241,7 @@ extension AccessibilityChannel {
             }
             var restored = true
             var selectionsVerified = true
+            var failedChallenge: (step: String, before: Int?)?
             // An initially selected header and passive focus are not a pair
             // witness. Whole-held collection needs its own changed-strip return
             // to that header, just as it does for every challenged header.
@@ -3203,13 +3269,23 @@ extension AccessibilityChannel {
                    hint.document.utf8.elementsEqual(document.utf8) {
                     candidates.insert(hint.strip, at: 0)
                 }
+                if let proposal = proposals[challenge] {
+                    let candidate = renewed(proposal)
+                    guard !CFEqual(candidate, precedingStrip),
+                          !mixerSelectionByHeader.values.contains(where: { CFEqual($0, candidate) }) else { continue }
+                    candidates = [candidate]
+                }
                 let advanced = await select(challenge, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop,
                     requiresNonStackHeader: !allHeldHeaders,
                     earlierStackStrip: earlierStack?.index == challenge ? earlierStack?.strip : nil,
                     requestedMixerCandidates: candidates)
                 let challengeStrip = associationStrip
                 if allHeldHeaders {
-                    guard advanced else { selectionsVerified = false; break }
+                    guard advanced else {
+                        failedChallenge = (diagnosticStep, diagnosticSelectionBefore)
+                        selectionsVerified = false
+                        break
+                    }
                     if !CFEqual(challengeStrip, renewed(precedingStrip)) {
                         // The exclusive header and a changed Mixer relationship
                         // are renewed together under full held census
@@ -3234,7 +3310,8 @@ extension AccessibilityChannel {
                         originalPairVerified = true
                         guard await referenceIsCurrent(),
                               await select(challenge, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop,
-                                requestedMixerCandidates: requestedMixerCandidates) else {
+                                requestedMixerCandidates: allView ? candidates : requestedMixerCandidates) else {
+                            failedChallenge = (diagnosticStep, diagnosticSelectionBefore)
                             selectionsVerified = false; break
                         }
                         if !CFEqual(associationStrip, originalAssociationStrip) { observed.append((challenge, associationStrip)) }
@@ -3314,6 +3391,8 @@ extension AccessibilityChannel {
                 Self.sameViewport(values, viewport)
             } ?? false)
             guard restored, viewRestored, await referenceIsCurrent(), permitsRead(), !stop() else {
+                independentReadbackEligible = allView && restored && !viewRestored
+                if independentReadbackEligible { effects.restoration = "not_restored" }
                 effects.reason = "association_restoration_unverified"; return []
             }
             if let originalMixerViewport {
@@ -3326,6 +3405,7 @@ extension AccessibilityChannel {
                     }
                 } else { mixerRestored = false }
                 guard mixerRestored else {
+                    independentReadbackEligible = allView
                     effects.restoration = "not_restored"
                     effects.reason = "association_mixer_viewport_restoration_unverified"
                     return []
@@ -3335,9 +3415,23 @@ extension AccessibilityChannel {
             effects.restoration = preparedPopulationFocusIsActive || expectedMixerViewport != nil
                 ? "not_restored" : "restored"
             guard selectionsVerified, !observed.isEmpty else {
+                // The inverse has its own diagnostic step. Once it succeeded,
+                // report the failed forward step, not the last cleanup read.
+                if let failedChallenge {
+                    diagnosticStep = failedChallenge.step
+                    diagnosticSelectionBefore = failedChallenge.before
+                }
                 Log.info("Association challenge refused: rail_no_effect=\(railSelectionProvenNoEffect) mixer_attempted=\(effects.attempted.contains("mixer_selection")) verified=\(selectionsVerified) observed=\(observed.count)", subsystem: "ax")
                 // A fully restored, unchanged inspection has no pair evidence.
                 // The caller must still reacquire and compare the population.
+                if allView, !preparedPopulationFocusIsActive {
+                    // No pair from a refused walk. The caller rechecks every
+                    // physical owner before issuing independent references.
+                    independentReadbackEligible = true
+                    effects.restoration = "restored"
+                    effects.reason = "association_selection_unverified"
+                    return []
+                }
                 if allHeldHeaders, challengePopulation != nil, mixerGroupPath != nil,
                    observed.isEmpty, effects.changed.isEmpty, !preparedPopulationFocusIsActive,
                    expectedIndex == originalIndex, selectedChildRestored() {

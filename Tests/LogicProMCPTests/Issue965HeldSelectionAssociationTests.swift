@@ -1024,7 +1024,8 @@ struct Issue965HeldSelectionAssociationTests {
         /// a large session (#1688) uses a separate range so no id collides with other controls.
         func nameFieldID(_ index: Int) -> Int { index < 4 ? 1_965_710 + index : 1_992_000 + index }
 
-        init(withViewport: Bool = false, fourTracks: Bool = false, trackCount: Int? = nil) throws {
+        init(withViewport: Bool = false, fourTracks: Bool = false, trackCount: Int? = nil,
+             extraMixerStrips: Int = 0) throws {
             let folder = try TestScratch.directory("965-selection-", suffix: ".logicx")
             scratch = folder
             bundle = folder.url
@@ -1036,6 +1037,9 @@ struct Issue965HeldSelectionAssociationTests {
             for index in 4..<max(4, trackCount ?? 0) {
                 extraHeaders.append(builder.element(1_990_000 + index))
                 extraStrips.append(builder.element(1_991_000 + index))
+            }
+            for index in 0..<extraMixerStrips {
+                extraStrips.append(builder.element(1_995_000 + index))
             }
             headers = [builder.element(1_965_704), builder.element(1_965_705)]
                 + (fourTracks || (trackCount ?? 0) > 2 ? [builder.element(1_965_760), builder.element(1_965_761)] : [])
