@@ -1497,7 +1497,8 @@ struct Issue291SideChainTests {
             try await run(f, ["source": "bus:7"])
         }
         #expect(result["state"] as? String == "C")
-        #expect(result["write_attempted"] as? Bool == false)
+        let resultAttempted = try #require(result["write_attempted"] as? Bool)
+        #expect(!resultAttempted)
         #expect(f.editorIsOpen)
         #expect(f.sideChain == "내부")
     }
@@ -1525,15 +1526,29 @@ struct Issue291SideChainTests {
         #expect(f.sideChain == (fault == "same" ? "오디오 2 (Audio 2)  (오디오 2)" : "Bus 7  (버스 7)"))
     }
 
+    @Test func offeredSourceWithoutAnActualTrackCannotBeSelected() async throws {
+        let f = FakeMixer()
+        f.sideChainEntries[0].1.append("Absent (Audio 9)")
+        let result = try await run(f, ["source": "track:Absent"])
+        #expect(result["state"] as? String == "C")
+        let attempted = try #require(result["write_attempted"] as? Bool)
+        #expect(!attempted)
+        #expect(f.sideChain == "내부")
+    }
+
     @Test func unknownCheckedSourceIsReadableOnly() async throws {
         let f = FakeMixer()
         f.sideChain = "External CV"
         f.sideChainEntries.append(("Other", [f.sideChain]))
         let read = try await run(f, writing: false)
         #expect(read["title"] as? String == f.sideChain)
-        #expect((read["offered"] as? [String])?.contains(f.sideChain) == true)
+        let offered = try #require(read["offered"] as? [String])
+        #expect(offered.contains(f.sideChain))
         let write = try await run(f, ["source": "bus:7"])
-        #expect(write["write_attempted"] as? Bool == false)
+        let writeAttempted = try #require(write["write_attempted"] as? Bool)
+        #expect(!writeAttempted)
+        #expect(write["state"] as? String == "C")
+        #expect(write["inverse"] == nil)
         #expect(f.sideChain == "External CV")
     }
 

@@ -122,9 +122,8 @@ extension AccessibilityChannel {
             return refusal(.staleSnapshot, "expected_current does not match the checked input; no destination was pressed.")
         }
         let owner = before.inputRenewal?.pair.strip ?? original
-        guard let formats = RouteFormats(owner.strip, receivers: [], runtime: runtime.ax) else {
-            return refusal(.routingDependencyUnknown, "The input channel format did not read.")
-        }
+        let formats = RouteFormats(owner.strip, receivers: [], runtime: runtime.ax)
+        _ = formats.compatible(&extras)
         let pair = before.inputRenewal?.pair ?? AXMixerStripBinding.outputAssociation
         // An inverse uses the already-owned retained read, not a new acquisition.
         // Its historical renewal has already been consumed by the name owner.
@@ -340,7 +339,7 @@ extension AccessibilityChannel {
               popupOwned() else {
             return await refuseAndClose(.staleTargetReference, "Original source/menu action custody changed; nothing was selected.")
         }
-        guard formats.matches(owner.strip, runtime: runtime.ax), popupOwned() else {
+        guard formats.matches(owner.strip, runtime: runtime.ax, extras: &extras), popupOwned() else {
             return await refuseAndClose(.staleSnapshot, "The input channel format or popup changed.")
         }
         guard OperationTraceContext.admitMenuChoice() else {
@@ -442,7 +441,7 @@ extension AccessibilityChannel {
         extras["popup_menu_state"] = "closed"
         extras["after"] = OutputAssignment.bus(actual).json
         extras["changed"] = InputAssignment.bus(actual) != observed
-        guard formats.matches(finalOwner.strip, runtime: runtime.ax) else {
+        guard formats.matches(finalOwner.strip, runtime: runtime.ax, extras: &extras) else {
             return uncertain(.readbackUnavailable, "The input channel format changed. Stop dependent writes.")
         }
         extras["verify_source"] = "ax_input_menu_checkmark"

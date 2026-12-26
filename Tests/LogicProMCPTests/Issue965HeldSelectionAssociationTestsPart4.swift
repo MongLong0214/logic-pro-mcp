@@ -2242,9 +2242,7 @@ extension Issue965HeldSelectionAssociationTests {
                     beforeForward: { boundary.insideNativeWriter = true },
                     observedResult: { _ in boundary.insideNativeWriter = false }))
             } else { await router.register(f.channel()) }
-            // An Aux witness takes the gate away from the request by letting a successor reclaim it (TTL 0).
             let gate = LogicMutationGate(staleHolderTTL: auxCreation ? 0 : 360)
-            f.routingGateLoss = { _ = gate.tryAcquire(operation: "successor") }
             let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry,
                 poller: StatePoller(axChannel: f.channel(), cache: cache,
                     runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
@@ -3127,6 +3125,25 @@ extension Issue965HeldSelectionAssociationTests {
             let result = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_send_output_verified",
                 commandParams: params, mutationGate: gate, deadlineClock: menuClock?.clock ?? .system) {
                 await FeatureFlags.withAdr002TargetRefForTests(true) {
+                    if auxCreation, fault == "walk_gate_lost", let parent = OperationTraceContext.current {
+                        // The server's menu claim is release-only. Keep it held and
+                        // inject a real epoch change on the writer's nested claim.
+                        let writerGate = LogicMutationGate(staleHolderTTL: 0)
+                        guard let claim = writerGate.tryAcquire(operation: "writer") else {
+                            Issue.record("Failed to acquire the writer claim")
+                            return toolStateCResult(.unsupportedState)
+                        }
+                        f.routingGateLoss = {
+                            let successor = writerGate.tryAcquire(operation: "successor")
+                            #expect(successor != nil)
+                            #expect(!writerGate.stillOwns(claim))
+                            if let successor { writerGate.release(successor) }
+                        }
+                        let child = OperationTraceContext(mutationGateAcquired: parent.mutationGateAcquired,
+                            ownsGate: { parent.ownsGate() && writerGate.stillOwns(claim) },
+                            deadline: parent.deadline, cancellationRequested: parent.cancellationRequested)
+                        return await OperationTraceContext.$current.withValue(child) { await handler(dependencies, params) }
+                    }
                     if restoring {
                         return await AXMixerStripBinding.$current.withValue(originalPair.strip) {
                             await AXMixerStripBinding.$outputAssociation.withValue(originalPair) {

@@ -100,12 +100,18 @@ struct Issue291AssignedSendMenuTests {
     }
 
     @Test(arguments: ["filter", "receiver", "source"])
-    func busSendRefusesMissingCoverageOrIncompatibleFormats(_ fault: String) async throws {
+    func busSendReportsMissingCoverageAndRefusesIncompatibleFormats(_ fault: String) async throws {
         let p = try prepare(), probe = SendWriterProbe(p, withBus: true)
         describeStrips(p.f)
         if fault == "filter" { p.f.b.setAttribute(p.f.b.element(8291022), kAXValueAttribute as String, 0) }
         else { p.f.b.setAttribute(p.f.b.element(fault == "receiver" ? 8291101 : 8291100), kAXValueAttribute as String, "Mono") }
         let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1").message))
+        if fault == "filter" {
+            #expect(body["state"] as? String == "A")
+            #expect(body["dependency_check"] as? String == "unverified")
+            #expect(probe.pressed == ["Bus 1 → Aux 1"])
+            return
+        }
         #expect(body["state"] as? String == "C")
         #expect(probe.pressed.isEmpty)
     }
@@ -800,6 +806,14 @@ struct Issue291AssignedSendMenuTests {
             f.b.setChildren(f.b.element(291_982), [probe.bus, duplicate])
         }
         let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1").message))
+        if ["dependency", "late_dependency", "late_unreadable_input"].contains(fault) {
+            if fault.hasPrefix("late_") { #expect(probe.busLookupFaultReached) }
+            #expect(body["state"] as? String == "A", "\(body)")
+            #expect(body["dependency_check"] as? String == "unverified")
+            #expect(body["dependency_unread"] as? String == (fault == "late_unreadable_input" ? "input" : "output"))
+            #expect(probe.pressed == ["Bus 1 → Aux 1"])
+            return
+        }
         #expect(body["state"] as? String == "C", "Actual Bus guard response: \(body)")
         let attempted = try #require(body["write_attempted"] as? Bool)
         #expect(!attempted)
@@ -809,7 +823,6 @@ struct Issue291AssignedSendMenuTests {
         switch fault {
         case "no_receiver", "late_receiver": expectedError = "bus_has_no_receiver"
         case "loop", "late_loop": expectedError = "routing_cycle"
-        case "dependency", "late_dependency", "late_unreadable_input": expectedError = "routing_dependency_unknown"
         default: expectedError = "stale_target_reference"
         }
         #expect(body["error"] as? String == expectedError)

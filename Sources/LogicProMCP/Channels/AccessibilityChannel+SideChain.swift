@@ -97,8 +97,7 @@ extension AccessibilityChannel {
                 return nil
             }
             func ownsExistingEditor() -> Bool {
-                guard allReceiverTypesVisible(mixer, runtime: runtime),
-                      let target = namedTrack(name), !target.ambiguousEditorTitle,
+                guard let target = namedTrack(name), !target.ambiguousEditorTitle,
                       CFEqual(target.strip, strip) else { return false }
                 return true
             }
@@ -194,8 +193,7 @@ extension AccessibilityChannel {
                 _ = await first.popup.close(timing: timing, runtime: ax)
                 return await done(refuse(error, hint + " Nothing was changed.", ["offered": first.entries.filter(\.inSubmenu).map(\.title)]))
             }
-            guard let original = before.source, original.matches(in: first.entries).count == 1,
-                  SideChainSource.own.matches(in: first.entries).count == 1 else {
+            guard let original = before.source, original.matches(in: first.entries).count == 1 else {
                 return await leave(.readbackUnavailable, "The checked source is not uniquely reversible.")
             }
             if params["inverse_id"] != nil, expected == nil || before.source == wanted {
@@ -235,14 +233,17 @@ extension AccessibilityChannel {
                     checkedTitle: reversed ? selectedTitle : before.title, restoreTitle: reversed ? before.title : selectedTitle)
             }
             guard let inverseBinding = receipt(reversed: true) else {
-                return await leave(.readbackUnavailable, "The project or source track could not be bound.")
+                return await leave(.readbackUnavailable, "The project or side-chain source could not be bound.")
+            }
+            func bindingUnchanged() -> Bool {
+                receipt(reversed: true).map(inverseBinding.matches) == true
             }
             if let id = params["inverse_id"] {
                 guard let held = sideChainReceipts.take(id), let now = receipt(reversed: false), held.matches(now) else {
                     return await leave(.staleSnapshot, "The original project, insert or side-chain source changed.")
                 }
             }
-            guard receiverCurrent(), auxStopped(runtime), receipt(reversed: true).map(inverseBinding.matches) == true, first.popup.isOpen(runtime: ax),
+            guard receiverCurrent(), auxStopped(runtime), bindingUnchanged(), first.popup.isOpen(runtime: ax),
                   let live = sideChainEntries(in: first.popup.menu, runtime: ax),
                   live.map(\.0) == first.entries, CFEqual(live[chosen[0]].1, first.items[chosen[0]]),
                   AXHelpers.getAttribute(first.items[chosen[0]], kAXEnabledAttribute as String, runtime: ax) as Bool? == true,
@@ -275,7 +276,8 @@ extension AccessibilityChannel {
                 extras["hint"] = "The source was chosen, but the menu marks another one."
                 return await done(.success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras)))
             }
-            guard reversible, receipt(reversed: true).map(inverseBinding.matches) == true else { return await uncertain("The original source is no longer uniquely selectable.") }
+            guard bindingUnchanged() else { return await uncertain("The original binding changed.") }
+            guard reversible else { return await uncertain("The original source is no longer uniquely selectable.") }
             var inverse: [String: Any] = ["slot": slotIndex, "plugin_name": plugin,
                 "inverse_id": sideChainReceipts.issue(inverseBinding), "source": original.json, "expected_current": wanted.json]
             if let ref = params["target_ref"] { inverse["target_ref"] = ref }
@@ -316,7 +318,7 @@ extension AccessibilityChannel {
                 guard let text = value as? String, text.isEmpty || text == "✓" else { return nil }
                 checked = !text.isEmpty
             case .failure(let error) where error.raw == -25212: checked = false
-            default: return nil
+            case .failure: return nil
             }
             found.append((.init(title: title, inSubmenu: below, checked: checked), item))
         }
