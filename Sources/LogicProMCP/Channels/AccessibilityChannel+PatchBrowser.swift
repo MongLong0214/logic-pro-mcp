@@ -5,7 +5,7 @@ import Foundation
 ///
 /// Measured on 13.0 (7801), ko: View > Browser shows an AXTable of every patch. A text written to the search
 /// field filters once the field gets AXConfirm; it then stands in the panel as a button described with that
-/// text, and pressing the button takes the filter away. Up to 1000 rows stay, sorted by Logic's own relevance:
+/// text, and pressing the button takes the filter away. About 1000 rows can remain, sorted by Logic's own relevance:
 /// the exact name was mostly among the first 14, once at 471, and for a few patches not there at all. AXSelected on the row loads the patch on the selected track while "replace on selection" is on, and
 /// the track takes the patch's name, unless the user named it: then the track keeps his name, and only the
 /// Setting button of its channel strip shows the patch. A row shows no folder.
@@ -206,29 +206,32 @@ extension AccessibilityChannel {
         var shownBefore: Bool?
         var candidate: AXUIElement?
         var hitCount = 0
+        var completeMiss = false
         for attempt in 1...2 {
             var rows: [AXUIElement] = []
             var previous = 0
+            var hits: [Int] = []
+            var scanned = 0
             let ready = await waitForEffect(2) {
                 guard searching() else { return true }
                 guard browser.filterButtons(patch).count == 1 else { previous = 0; return false }
                 rows = browser.rows
                 defer { previous = rows.count }
-                return !rows.isEmpty && rows.count <= 1000 && rows.count == previous
-            }
-            mark("attempt=\(attempt) rows=\(rows.count) ready=\(ready && searching())")
-            guard ready, searching() else { break }
-            var hits: [Int] = []
-            var scanned = 0
-            for position in rows.indices {
-                if position == 100 && !hits.isEmpty { break }
-                guard searching() else { break }
-                if browser.name(of: rows[position]) == patch { hits.append(position) }
-                scanned += 1
+                // An active chip can briefly leave a short list with no
+                // exact match. Wait for the hit before spending the retry.
+                guard !rows.isEmpty, rows.count == previous else { return false }
+                for position in rows.indices {
+                    if position == 100 && !hits.isEmpty { break }
+                    guard searching() else { return true }
+                    if browser.name(of: rows[position]) == patch { hits.append(position) }
+                    scanned += 1
+                }
+                completeMiss = hits.isEmpty
+                return !hits.isEmpty || rows.count > 100
             }
             hitCount = hits.count
-            mark("scanned=\(scanned) hits=\(hits.count) first=\(hits.first ?? -1)")
-            guard searching(), hits.count <= 1 else { break }
+            mark("attempt=\(attempt) rows=\(rows.count) scanned=\(scanned) hits=\(hitCount) first=\(hits.first ?? -1)")
+            guard ready, searching(), hitCount <= 1 else { break }
             guard let position = hits.first else { continue }
             func currentRow() -> AXUIElement? {
                 guard searching(), browser.filterButtons(patch).count == 1, browser.replaces == true else { return nil }
@@ -254,9 +257,11 @@ extension AccessibilityChannel {
             }
         }
         guard let row = candidate else {
-            let interrupted = !searching()
+            let interrupted = Task.isCancelled || AXHelpers.requestDeadlineReached
+            let expired = ContinuousClock.now >= limit
+            mark("search_end interrupted=\(interrupted) limit=\(expired) complete_miss=\(completeMiss)")
             let restored = await restore()
-            if interrupted {
+            if interrupted || (expired && !completeMiss) {
                 return refuse(.readbackUnavailable, "Patch search was interrupted", ["browser_restored": restored])
             }
             if hitCount == 1 {
