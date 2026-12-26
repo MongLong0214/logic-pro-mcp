@@ -1,7 +1,13 @@
 """Non-passing handoff between a trusted batch driver and the source CI run."""
 
 from dataclasses import dataclass
+import fcntl
+import json
+import os
+from pathlib import Path
+import pwd
 import re
+import subprocess
 
 
 def source_candidate(jobs):
@@ -45,12 +51,37 @@ class NativeDeferral:
 
     def update(self, history, publish, *, withdraw=False, current_attempt=None):
         """The caller verifies integration membership and serializes writers. Never replace a real result."""
+        # train_batch.defer_sources validates the selected member again inside
+        # post(). Its admission call supplies no separate attempt callback.
+        if current_attempt is None and not withdraw:
+            def active(source):
+                raw = subprocess.check_output(
+                    ["gh", "api", f"repos/MongLong0214/logic-pro-mcp/actions/runs/{self.run}"],
+                    stdin=subprocess.DEVNULL, timeout=30, env={**os.environ, "GH_PROMPT_DISABLED": "1"})
+                run = json.loads(raw)
+                if (run.get("event") == "pull_request" and run.get("path") == ".github/workflows/ci.yml"
+                        and run.get("status") in ("queued", "in_progress")
+                        and [p["number"] for p in run["pull_requests"]] == [source]):
+                    return run["id"], run["run_attempt"]
+
+            directory = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".cache/logic-pro-mcp/native"
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with (directory / f"{self.candidate}.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self.update(history, publish, current_attempt=active)
+
+        def earlier_attempt(row):
+            prefix = self.target.rsplit("/", 1)[0] + "/"
+            url = row.get("target_url") or ""
+            return (url.startswith(prefix) and re.fullmatch("[1-9][0-9]*", url[len(prefix):])
+                    and int(url[len(prefix):]) < self.attempt)
+
         def latest():
             # A withdrawal must still own the *whole* commit context. Pending
             # would otherwise hide a newer attempt's success or failure.
             return next((row for row in history(self.candidate)
                          if row["context"].casefold() == "logic-native-e2e"
-                         and (withdraw or row["target_url"] == self.target)), None)
+                         and (withdraw or not earlier_attempt(row))), None)
 
         def matches(row, status):
             actor = (row or {}).get("creator") or {}
@@ -58,7 +89,7 @@ class NativeDeferral:
                     and all(row.get(k) == v for k, v in status.items()))
 
         wanted = self.status(withdraw)
-        if withdraw and (not current_attempt or current_attempt(self.source) != (self.run, self.attempt)):
+        if not current_attempt or current_attempt(self.source) != (self.run, self.attempt):
             return False
         prior = latest()
         if matches(prior, wanted):
@@ -69,6 +100,24 @@ class NativeDeferral:
         if not matches(latest(), wanted):
             raise RuntimeError("could not confirm native handoff on the source attempt")
         return True
+
+    @classmethod
+    def withdrawn(cls, source, run, attempt, jobs, history):
+        """Recognize only the trusted withdrawal immediately following this handoff."""
+        from ci_native_proof import CONTEXT, trusted
+        candidate = source_candidate(jobs)
+        rows = [r for r in history if r["context"].casefold() == CONTEXT]
+        if not candidate or len(rows) < 2:
+            return False
+        pending, marker = rows[:2]
+        match = re.fullmatch(r"Native #([1-9][0-9]*) deferred to integration #([1-9][0-9]*) at ([a-f0-9]{40})",
+                             marker.get("description") or "")
+        if not match or match[1] != str(source) or match[2] == match[1] or match[3] == candidate:
+            return False
+        handoff = cls(source, candidate, run, attempt, int(match[2]), match[3])
+        return (trusted(pending, handoff.target, "pending", handoff.status(True)["description"])
+                and trusted(marker, handoff.target, "error", handoff.status(False)["description"])
+                and pending["id"] > marker["id"] and handoff.only_deferred(jobs))
 
     def only_deferred(self, jobs):
         """A failed-only retry on withdrawal must have no other failing or unfinished work."""

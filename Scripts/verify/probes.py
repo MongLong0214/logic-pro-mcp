@@ -71,6 +71,7 @@ PROBES = {
     "routing_slots": {
         "args": {},
         "returns": '{"strip_count": <int>, "occupied_strips": [<int>, ...], '
+                   '"occupied_slots": [[<strip>, <ordinal>], ...], '
                    '"send_counts": [<int>, ...], "inputs": [<assignment | null>, ...], '
                    '"outputs": [<assignment | null>, ...], "product_edges": [<edge>, ...], '
                    '"product_send_edges": []}',

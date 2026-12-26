@@ -181,7 +181,7 @@ def gate_reading_of(fx: dict, flags: dict, upper_row, mixer=None, lproj=None) ->
     live/fixture.py declaration `fx` it is compared with, an upper-row reading (or None), and the
     independently normalized Mixer routing when that declaration carries an exact topology."""
     observation = flags.get("observation") or {}
-    fingerprint = fixture.fingerprint_of(observation)
+    fingerprint = fixture.fingerprint_of(observation, mixer=bool(fx["mixer_strips"]))
     mixer_observation = (mixer or {}).get("observation") or {}
     if mixer_observation.get("readable") and mixer_observation.get("mixer_found"):
         fingerprint["mixer_strips"] = len(mixer_observation.get("strips") or [])
@@ -372,6 +372,7 @@ class LiveLifecycle(runner.Lifecycle):
         record = live_locale.restore_locale()
         after = record.get("after") or live_locale.reading(runner.RESTING)
         return {"in_locale": live_locale.in_locale(after), "reading": after,
+                "switched": record.get("switched") is True, "attempted": record.get("attempted") is True,
                 "record_sha256": self._kept(record)}
 
     def _kept(self, record) -> str:

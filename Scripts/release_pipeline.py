@@ -820,7 +820,7 @@ def classify_native(output):
     return None
 
 
-def run_native(ctx, merge_sha, run_id, trusted, candidate, *, reuse_attempt=None, verify_attempt=None):
+def run_native(ctx, merge_sha, run_id, trusted, candidate, *, reuse_attempt=None, verify_attempt=None, expected_attempt=None):
     """(exit code, output) of one native qualification through ci-native-qualify.sh."""
     token = gh(["auth", "token"]).stdout.strip()
     args = ["bash", "Scripts/ci-native-qualify.sh", merge_sha, str(run_id), candidate]
@@ -828,6 +828,8 @@ def run_native(ctx, merge_sha, run_id, trusted, candidate, *, reuse_attempt=None
         args.append(f"--verify-pass={verify_attempt}")
     elif reuse_attempt is not None:
         args.append(f"--reuse-pass={reuse_attempt}")
+    elif expected_attempt is not None:
+        args.append(f"--expected-attempt={expected_attempt}")
     done = run(args,
                cwd=trusted, check=False, stdin=token + "\n")
     (ctx.work / f"native-{run_id}.log").write_text(done.stdout + done.stderr, encoding="utf-8")
@@ -934,14 +936,63 @@ def checks_state(view, optional=()):
     return pending, bad
 
 
+def require_current_attempt(pr, head, ci):
+    current = newest_pr_run(head)
+    if (not current or not run_bound(current, pr) or current.get("id") != ci["id"]
+            or current.get("run_attempt") != ci["run_attempt"]):
+        raise Stop("failed", f"CI run or attempt changed for #{pr} at {head[:8]}")
+
+
+def withdrawn_source(pr, head, ci, previous):
+    from ci_native_proof import PRODUCERS, CONSUMERS
+    from native_deferral import NativeDeferral, source_candidate
+
+    if previous.get("headSha") != head or not any(
+            step["name"].startswith(f"Record native #{pr} deferred to integration ")
+            for job in previous["jobs"] if job["name"] == "native-logic-e2e"
+            for step in job.get("steps", [])):
+        return False
+    # gh run view omits job attempts. Include carried producers but require
+    # the failed native and build jobs on this attempt, with no other misses.
+    page = gh_json(["api", f"repos/{REPO}/actions/runs/{ci['id']}/jobs?per_page=100"])
+    jobs = {job["name"]: job for job in page["jobs"]}
+    if (len(jobs) != len(page["jobs"]) or len(jobs) != page["total_count"]
+            or set(jobs) != PRODUCERS | set(CONSUMERS)
+            or any(j["run_id"] != ci["id"] or j["head_sha"] != head or j["status"] != "completed"
+                   or not 1 <= j["run_attempt"] <= ci["run_attempt"] for j in jobs.values())):
+        return False
+    candidate = source_candidate(jobs)
+    if not candidate:
+        return False
+    history = gh_json(["api", f"repos/{REPO}/commits/{candidate}/statuses?per_page=100"])
+    return NativeDeferral.withdrawn(pr, ci["id"], ci["run_attempt"], jobs, history)
+
+
+def verify_landed(ctx, pr, final, head, base, tree):
+    oid = (final.get("mergeCommit") or {}).get("oid")
+    fetch(ctx)
+    root = str(ctx.root)
+    if final["state"] != "MERGED" or not oid or git(["rev-parse", f"{oid}^2"], root).stdout.strip() != head \
+            or git(["merge-base", "--is-ancestor", oid, "origin/main"], root, check=False).returncode != 0:
+        raise Stop("failed", f"#{pr} merge commit {str(oid)[:8]} is not a merge of {head[:8]} on main")
+    if git(["rev-parse", f"{oid}^1"], root).stdout.strip() != base:
+        raise Stop("failed", f"merged-on-unqualified-base: #{pr} merged as {oid[:8]} on a base native did not qualify; not undone")
+    if tree is not None and git(["rev-parse", f"{oid}^{{tree}}"], root).stdout.strip() != tree:
+        raise Stop("failed", f"merged-tree-differs: #{pr} merge commit {oid[:8]} is not the tree native qualified; not undone")
+    return oid
+
+
 def land(ctx, pr):
     """Bring PR onto main with a merge commit. Returns (status, detail).
 
     Native qualifies the merge ref of one (head, base) pair. If the PR head or main moved while that
     ran, the pair is stale and qualification restarts from the CI wait, at most twice.
     """
+    saved = ctx.work / f"qualified-{pr}.json"
     view = pr_view(pr)
     if view["state"] == "MERGED":
+        if saved.exists():
+            verify_landed(ctx, pr, view, **json.loads(saved.read_text()))
         return "skipped", f"#{pr} merged {(view.get('mergeCommit') or {}).get('oid', '')[:8]}"
     if view["state"] != "OPEN":
         raise Stop("failed", f"#{pr} is {view['state']}")
@@ -955,7 +1006,7 @@ def land(ctx, pr):
             git(["fetch", "--quiet", "origin", head], ctx.root)
         if not branch_has_main(ctx, head):
             if gh(["pr", "update-branch", str(pr), "-R", REPO], check=False).returncode != 0:
-                raise Stop("failed", f"update-branch-failed for #{pr}; bring it onto main by hand")
+                raise Stop("failed", f"update-branch-failed for #{pr}")
             old = head
             head = poll("new head after update-branch",
                         lambda: (lambda h: h if h != old else None)(pr_view(pr)["headRefOid"]), interval=10, limit=600)
@@ -966,15 +1017,28 @@ def land(ctx, pr):
         ci = poll(f"a CI run for {head}", lambda: newest_pr_run(head), interval=20, limit=1800)
         if not run_bound(ci, pr):
             raise Stop("failed", f"run-not-bound-to-pr: run {ci['id']} for {head} was not started for #{pr}")
+        if type(ci.get("run_attempt")) is not int or ci["run_attempt"] < 1:
+            raise Stop("failed", f"missing CI attempt for {head}")
         if ci["status"] == "completed" and ci["conclusion"] in ("failure", "cancelled", "timed_out"):
             # Preserve failed-only retries for unrelated jobs, never retry a failed native verdict here.
             previous = run_detail(ci["id"])
-            if previous["status"] == "completed":
+            if previous.get("status") != "completed" or previous.get("conclusion") != ci["conclusion"]:
+                raise Stop("failed", f"conflicting CI attempt state for #{pr} at {head[:8]}")
+            if not withdrawn_source(pr, head, ci, previous):
                 native_state(previous, head, exemption)
+            require_current_attempt(pr, head, ci)
+            if pr_view(pr)["headRefOid"] != head:
+                continue
             if gh(["run", "rerun", str(ci["id"]), "-R", REPO, "--failed"], check=False).returncode != 0:
                 raise Stop("failed", f"run {ci['id']} for {head} ended {ci['conclusion']} and its failed jobs cannot be rerun")
             sleep(30)
-            ci = gh_json(["api", f"repos/{REPO}/actions/runs/{ci['id']}"])
+            old_run, old_attempt = ci["id"], ci["run_attempt"]
+            ci = gh_json(["api", f"repos/{REPO}/actions/runs/{old_run}"])
+            if (ci.get("id") != old_run or not run_bound(ci, pr) or type(ci.get("run_attempt")) is not int
+                    or ci["run_attempt"] != old_attempt + 1 or ci.get("head_sha") != head):
+                raise Stop("failed", f"unconfirmed retry attempt for {head}")
+
+        attempt = ci["run_attempt"]
 
         def decision():
             detail = run_detail(ci["id"])
@@ -994,15 +1058,24 @@ def land(ctx, pr):
             merged = merge_ref_for(ctx, pr, head)
             if git(["rev-parse", f"{merged}^1"], str(ctx.root)).stdout.strip() != base:
                 continue
+            target = f"https://github.com/{REPO}/actions/runs/{ci['id']}/attempts/{attempt}"
+            history = gh_json(["api", f"repos/{REPO}/commits/{merged}/statuses?per_page=100"])
+            current = next((r for r in history if r["context"].casefold() == "logic-native-e2e"
+                            and r.get("target_url") == target), None)
+            if current and (current["state"] == "error" or
+                            (current.get("description") or "").startswith("Individual native required")):
+                raise Stop("failed", f"#{pr} native deferred on attempt {attempt}")
+            if current is None and len(history) >= 100:
+                raise Stop("failed", "incomplete native status history")
             if need == "verify":
                 with worktree(ctx, "trusted-main", "origin/main") as trusted, worktree(ctx, "candidate", merged) as candidate:
                     code, _ = run_native(ctx, merged, ci["id"], trusted, candidate,
-                                         verify_attempt=ci.get("run_attempt", 1))
+                                         verify_attempt=attempt)
                     if code:
                         raise Stop("failed", f"completed run {ci['id']} for {head} failed native receipt verification ({code})")
             else:
                 try:
-                    native(ctx, ci["id"], merged, ci.get("run_attempt", 1))
+                    native(ctx, ci["id"], merged, attempt)
                 except Stop as error:
                     raise Stop(error.status, f"{head}: {error.detail}") from error
 
@@ -1022,19 +1095,22 @@ def land(ctx, pr):
         fetch(ctx)
         if pr_view(pr)["headRefOid"] != head or main_head(ctx) != base:
             continue  # what native qualified is no longer what would merge
-        if gh(["pr", "merge", str(pr), "-R", REPO, "--merge", "--match-head-commit", head], check=False).returncode != 0:
-            raise Stop("failed", f"merge of #{pr} refused at {head[:8]}")
-        final = pr_view(pr)
-        oid = (final.get("mergeCommit") or {}).get("oid")
-        fetch(ctx)
-        root = str(ctx.root)
-        if final["state"] != "MERGED" or not oid or git(["rev-parse", f"{oid}^2"], root).stdout.strip() != head \
-                or git(["merge-base", "--is-ancestor", oid, "origin/main"], root, check=False).returncode != 0:
-            raise Stop("failed", f"#{pr} merge commit {str(oid)[:8]} is not a merge of {head[:8]} on main")
-        if git(["rev-parse", f"{oid}^1"], root).stdout.strip() != base:
-            raise Stop("failed", f"merged-on-unqualified-base: #{pr} merged as {oid[:8]} on a base native did not qualify; not undone")
-        if merged and git(["rev-parse", f"{oid}^{{tree}}"], root).stdout != git(["rev-parse", f"{merged}^{{tree}}"], root).stdout:
-            raise Stop("failed", f"merged-tree-differs: #{pr} merge commit {oid[:8]} is not the tree native qualified; not undone")
+        require_current_attempt(pr, head, ci)
+        tree = git(["rev-parse", f"{merged}^{{tree}}"], str(ctx.root)).stdout.strip() if merged else None
+        binding = dict(head=head, base=base, tree=tree)
+        ctx.work.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", dir=ctx.work, delete=False) as tmp:
+            json.dump(binding, tmp)
+        os.replace(tmp.name, saved)
+        # A lost response may follow a successful mutation. Never submit it twice.
+        result = gh(["pr", "merge", str(pr), "-R", REPO, "--merge", "--match-head-commit", head], check=False)
+        try:
+            final = pr_view(pr)
+        except Stop as error:
+            raise Stop("failed", f"merge outcome uncertain for #{pr} at {head[:8]}: {error.detail}") from error
+        if result.returncode and final["state"] != "MERGED":
+            raise Stop("failed", f"merge outcome uncertain for #{pr} at {head[:8]} (read back {final['state']})")
+        oid = verify_landed(ctx, pr, final, **binding)
         return "done", f"#{pr} merged as {oid[:8]}"
     raise Stop("failed", f"#{pr}: its head or main moved during qualification three times")
 
@@ -1049,16 +1125,16 @@ def native(ctx, run_id, merged, run_attempt=1):
             if code == 0:
                 return
             if code != 76:
-                raise Stop("failed", f"native reuse check exited {code}; inspect the attempt before retrying")
+                raise Stop("failed", f"native reuse check exited {code} for run {run_id} attempt {run_attempt}")
         with driving_logic(f"native {run_id}"):
             try:
                 for attempt in (1, 2):
                     prepare_logic()
-                    code, output = run_native(ctx, merged, run_id, trusted, candidate)
+                    code, output = run_native(ctx, merged, run_id, trusted, candidate, expected_attempt=run_attempt)
                     if code == 0:
                         return
                     if code == 79:
-                        raise Stop("failed", "native status delivery uncertain; check this attempt before retrying")
+                        raise Stop("failed", f"native status delivery uncertain for run {run_id} attempt {run_attempt}")
                     cause = classify_native(output)
                     if cause is None:
                         raise Stop("failed", f"native failed (exit {code}) and it is not an environmental cause; not retried")
