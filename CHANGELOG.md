@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.23.0 source candidate.
+- `logic_audio analyze_file` measures loudness: a new `loudness` object gives integrated LUFS, loudness range and true peak per ITU-R BS.1770-4 / EBU R128. `true_peak_dbfs`, absent until now, repeats the true peak. `loudness_estimate_lufs` is unchanged and is still the RMS level (#1939). Does not drive Logic.
 
 ---
 
