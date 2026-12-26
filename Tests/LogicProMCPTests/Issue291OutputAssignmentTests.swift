@@ -4,6 +4,65 @@ import MCP
 import Testing
 @testable import LogicProMCP
 
+extension FakeAXRuntimeBuilder {
+    func routingMode(_ id: Int) -> AXUIElement {
+        let mode = element(id)
+        setButton(mode, description: "channel mode", help: "Channel Mode button. Click to switch the channel strip input format.",
+            value: "Stereo", x: 1, y: 1, width: 10, height: 10)
+        setChildren(mode, [])
+        return mode
+    }
+
+    func routingHeaders(_ rail: AXUIElement, window: AXUIElement) -> AXUIElement {
+        let split = element(8291400), left = element(8291401), right = element(8291402)
+        let scroll = element(8291403), legend = element(8291404), show = element(8291405)
+        for part in [split, left, right] { setRole(part, kAXSplitGroupRole as String) }
+        setRole(scroll, kAXScrollAreaRole as String)
+        setRole(legend, kAXGroupRole as String)
+        setRole(rail, kAXGroupRole as String)
+        setAttribute(rail, kAXDescriptionAttribute as String, "Tracks header")
+        setRole(show, kAXCheckBoxRole as String)
+        setAttribute(show, kAXDescriptionAttribute as String, "Show/Hide Hidden Tracks   H")
+        setAttribute(show, kAXValueAttribute as String, 1)
+        setAttribute(show, kAXWindowAttribute as String, window)
+        setChildren(show, [])
+        setChildren(scroll, [rail])
+        setChildren(left, [scroll])
+        setChildren(legend, [show])
+        setChildren(right, [legend])
+        setChildren(split, [left, right])
+        return split
+    }
+
+    func routingPane(_ mixer: AXUIElement) -> AXUIElement {
+        let pane = element(8291000), toolbar = element(8291001), filters = element(8291002)
+        for group in [pane, toolbar, filters] {
+            setRole(group, kAXGroupRole as String)
+            setAttribute(group, kAXDescriptionAttribute as String, "Mixer")
+        }
+        let modes = ["Single", "Tracks", "All"].enumerated().map { index, title in
+            let mode = element(8291010 + index)
+            setRole(mode, kAXRadioButtonRole as String)
+            setAttribute(mode, kAXDescriptionAttribute as String, title)
+            setAttribute(mode, kAXValueAttribute as String, index == 2 ? 1 : 0)
+            setChildren(mode, [])
+            return mode
+        }
+        let types = ["Audio", "Inst", "Aux", "Bus", "Input", "Output", "Master/VCA", "MIDI"]
+        setChildren(filters, types.enumerated().map { index, title in
+            let button = element(8291020 + index)
+            setRole(button, kAXCheckBoxRole as String)
+            setAttribute(button, kAXDescriptionAttribute as String, title)
+            setAttribute(button, kAXValueAttribute as String, 1)
+            setChildren(button, [])
+            return button
+        })
+        setChildren(toolbar, modes + [filters])
+        setChildren(pane, [toolbar, mixer])
+        return pane
+    }
+}
+
 // #291 R2 — `logic_mixer set_output_verified`. The fixture is the output popup as measured on
 // Logic 12.3 in ko and de on 2026-09-28: pressing a strip's output slot parents one AXMenu to the
 // Mixer's AXLayoutArea; its root holds a checked echo of the CURRENT output, `No Output`, an Output
@@ -80,6 +139,7 @@ private final class R2Fixture: @unchecked Sendable {
     struct Options {
         var language = R2PopupLanguage.en
         var current = CurrentOutput.stereo
+        var formatChange: String?
         /// Strip 0's input. A bus here is what lets an output assignment close a loop.
         var sourceInput = "Input 1"
         var auxInput: String?
@@ -182,12 +242,13 @@ private final class R2Fixture: @unchecked Sendable {
         b.setChildren(mixer, strips)
         let rail = make(role: kAXGroupRole as String, description: "트랙 헤더")
         let header = make(role: kAXLayoutItemRole as String, description: "1개의 ‘Audio 1’ 트랙")
+        b.setChildren(header, [])
         b.setChildren(rail, [header])
         b.setAttribute(header, kAXSelectedAttribute as String, true)
         b.linkMixerSelection(mixer, headers: [header], strips: [audio])
         b.setAttribute(window, kAXRoleAttribute as String, kAXWindowRole as String)
         b.setAttribute(app, kAXWindowsAttribute as String, [window])
-        b.setChildren(window, options.mixerVisible ? [controlBar, rail, mixer] : [controlBar, rail])
+        b.setChildren(window, options.mixerVisible ? [controlBar, b.routingHeaders(rail, window: window), b.routingPane(mixer)] : [controlBar, rail])
         buildPopup(current: current)
         if options.preexistingPopupOpen { menuOpen = true }
         switch options.failingRead {
@@ -281,6 +342,7 @@ private final class R2Fixture: @unchecked Sendable {
         let field = make(role: kAXTextFieldRole as String, description: "이름")
         b.setAttribute(field, kAXValueAttribute as String, name)
         children.append(field)
+        children.append(b.routingMode(8292000 + nextID))
         b.setChildren(strip, children)
         stripChildren[id(strip)] = children
         return (strip, outputSlot)
@@ -355,6 +417,9 @@ private final class R2Fixture: @unchecked Sendable {
         submenuStereoOutput = item(language.stereoOutput, result: language.stereoOutput)
         pair34 = item(language.pair34, result: language.pair34)
         busOne = item("\(language.bus(1)) \u{2192} Aux 1", result: language.bus(1))
+        b.setAttribute(rootEcho, "AXMenuItemMarkChar", "✓")
+        let selected: AXUIElement? = current == language.stereoOutput ? submenuStereoOutput : (current == language.pair34 ? pair34 : busOne)
+        if let selected { b.setAttribute(selected, "AXMenuItemMarkChar", "✓") }
         var outputItems = [submenuStereoOutput!]
         if options.duplicateSubmenuStereoOutput {
             outputItems.append(item(language.stereoOutput, result: language.stereoOutput))
@@ -419,6 +484,10 @@ private final class R2Fixture: @unchecked Sendable {
             if pressed == id(outputButton) {
                 menuOpen = true
                 menuClock?.expire()
+                if let change = options.formatChange, change != "after" {
+                    let row = strips[change == "source" ? 0 : 1]
+                    if let mode = stripChildren[id(row)]?.last { b.setAttribute(mode, kAXValueAttribute as String, "Mono") }
+                }
                 if let drift = options.sourceDriftWhilePopupOpen { driftSourceAtOpener(drift) }
                 if let input = options.auxInputWhilePopupOpen { reassignAuxInput(to: input) }
                 if options.stripAddedWhilePopupOpen { strips.append(make(role: kAXLayoutItemRole as String)) }
@@ -434,6 +503,9 @@ private final class R2Fixture: @unchecked Sendable {
             case .slotGoesBlank: replaceAudioStrip(output: "")
             }
             b.setChildren(mixer, strips)
+            if options.formatChange == "after", let mode = stripChildren[id(strips[1])]?.last {
+                b.setAttribute(mode, kAXValueAttribute as String, "Mono")
+            }
             let busWithoutReceiver = label.hasPrefix(options.language.busWord) && label != auxInputNow
             if options.alwaysCreatesStrip || busWithoutReceiver {
                 strips.append(make(role: kAXLayoutItemRole as String))
@@ -479,6 +551,33 @@ private func runChannel(
     }
     let data = try #require(result.message.data(using: .utf8))
     return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+}
+
+@Test(arguments: ["filtered", "hidden", "collapsed", "source", "receiver", "after", "checkmark"])
+func outputRequiresCurrentMenuCoverageAndFormat(_ fault: String) async throws {
+    let fixture = R2Fixture(.init(formatChange: ["source", "receiver", "after"].contains(fault) ? fault : nil))
+    if fault == "filtered" { fixture.b.setAttribute(fixture.b.element(8291022), kAXValueAttribute as String, 0) }
+    if fault == "hidden" { fixture.b.setAttribute(fixture.b.element(8291405), kAXValueAttribute as String, 0) }
+    if fault == "collapsed" {
+        let arrow = fixture.b.element(8291406)
+        fixture.b.setRole(arrow, kAXDisclosureTriangleRole as String)
+        fixture.b.setAttribute(arrow, kAXValueAttribute as String, 0)
+        let rail = try #require(fixture.b.makeAXRuntime().children(fixture.b.element(8291403)).first)
+        let header = try #require(fixture.b.makeAXRuntime().children(rail).first)
+        fixture.b.setChildren(header, [arrow])
+    }
+    if fault == "checkmark" {
+        fixture.b.setAttribute(fixture.rootEcho, kAXTitleAttribute as String, "Bus 1 → Aux 1")
+        fixture.b.setAttribute(fixture.submenuStereoOutput, "AXMenuItemMarkChar", "")
+        fixture.b.setAttribute(fixture.busOne, "AXMenuItemMarkChar", "✓")
+    }
+    let result = try await runChannel(fixture, destination: .bus(1))
+    #expect(result["state"] as? String == (fault == "after" ? "B" : "C"))
+    let attempted = try #require(result["write_attempted"] as? Bool)
+    #expect(fault == "after" ? attempted : !attempted)
+    #expect(result["inverse"] == nil)
+    let pressed = fixture.presses.contains(fixture.id(fixture.busOne))
+    #expect(fault == "after" ? pressed : !pressed)
 }
 
 private func json(_ assignment: OutputAssignment) -> NSDictionary {
@@ -808,6 +907,15 @@ func outputAssignmentRefusesABusWithoutReceiver() async throws {
     #expect(fixture.presses.isEmpty)
 }
 
+@Test("A replacement receiver at the same ordinal and bus cannot inherit the route")
+func outputAssignmentRejectsReplacedReceiver() async throws {
+    let fixture = R2Fixture(.init(auxInputWhilePopupOpen: "Bus 1", auxChange: .replaced))
+    let result = try await runChannel(fixture, destination: .bus(1))
+    #expect(result["error"] as? String == "stale_snapshot")
+    #expect(fixture.presses == [fixture.id(fixture.outputButton)])
+    #expect(fixture.cancelCount == 1)
+}
+
 enum R2ReceiverChange: String, CaseIterable, Sendable { case inPlace, replaced }
 
 /// Kills M32: checking the bus only before the popup opens. Aux 1, Bus 1's only receiver, takes
@@ -898,6 +1006,15 @@ private func outputAssignmentRefusesSourceDriftWhilePopupOpens(_ drift: R2Source
     #expect(fixture.presses.filter { $0 == fixture.id(fixture.busOne) }.isEmpty)
     // Opener drift must not be counted as the legitimate replacement after a selected entry.
     #expect(fixture.stripsReplaced == 0)
+}
+
+@Test("One receiver cannot establish fanout when a peer input is unreadable")
+func outputAssignmentRefusesIncompleteFanout() async throws {
+    let fixture = R2Fixture(.init(failingRead: .thirdStripChildren))
+    let body = try await runChannel(fixture, destination: .bus(1), byStripReference: true)
+    #expect(body["error"] as? String == "routing_dependency_unknown")
+    #expect(body["strips_with_input_not_read"] as? [Int] == [2])
+    #expect(fixture.presses.isEmpty)
 }
 
 @Test("a strip whose input did not read is listed beside bus_has_no_receiver, never counted")
