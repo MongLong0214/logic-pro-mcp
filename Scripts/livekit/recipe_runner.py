@@ -3023,6 +3023,11 @@ RunLoop.main.run()
         current = self.whole()
         expected = effect_view(prior, current, negative.get("effect"), refusal)
         if current != expected or (snapshot_value(current, what) if from_snapshot else self.read(what)) != still:
+            if r["op"] == "mixer.set_input_bus_verified":
+                self.note(input_refusal_delta={key: [expected.get(key), current.get(key)]
+                                              for key in expected.keys() | current.keys()
+                                              if expected.get(key) != current.get(key)},
+                          input_before=still, input_after=self.read(what))
             return wrong, ["refusal changed state"], before, after
         self.timing.switch("undo")
         if expected != prior:
