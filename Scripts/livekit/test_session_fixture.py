@@ -34,6 +34,22 @@ class SessionFixtureTests(unittest.TestCase):
         self.assertEqual((data["unnamed"], data["outside"], data["scroll"]), ([1], [1], [.5]))
         self.assertTrue(data["folded"])
 
+    def test_filter_menu_observation_cancels_without_choosing(self):
+        live = Mock()
+        children = {"owner": ["toolbar", "area"], "toolbar": ["button"],
+                    "popup": ["audio", "aux"]}
+        roles = dict(toolbar="AXGroup", button="AXMenuButton", popup="AXMenu")
+        def perform(element, action):
+            children["button"] = ["popup"] if action == "AXPress" else []
+        live.ax.perform.side_effect = perform
+        live.ax.children.side_effect = lambda e: children.get(e, [])
+        live.get.side_effect = lambda e, k: roles.get(e) if k == "AXRole" else e if k == "AXTitle" and e in ("audio","aux") else None
+        live.ax.f = {"AXUIElementCopyAttributeValue": lambda e, k, out: (0, "✓") if e == "audio" else (-25212, None)}
+        with patch.object(fixture, "owned"), patch("time.sleep"):
+            rows = fixture._filter_menu(live, "button", ["button", "toolbar", "owner", "area"])
+        self.assertEqual(rows, [("audio", 0, "✓"), ("aux", -25212, None)])
+        self.assertEqual([c.args for c in live.ax.perform.call_args_list], [("button", "AXPress"), ("popup", "AXCancel")])
+
     def test_flat_selection_recovers_wrong_bank_only_after_tracks_read(self):
         live = Mock()
         names = [f"Session {i:03}" for i in range(29)]
