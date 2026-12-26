@@ -87,6 +87,7 @@ private final class LiveFixture: @unchecked Sendable {
         sliderBeforeReadable: Bool = true,
         pluginWindowPresent: Bool = true,
         openWindowOnSlotPress: Bool = false,
+        swallowFirstOpenPress: Bool = false,
         forcedAfterValue: Double? = nil,
         otherTracks: Int = 0,
         mixerAuxCountBeforeTarget: Int = 0,
@@ -422,6 +423,9 @@ private final class LiveFixture: @unchecked Sendable {
         let sliderKey = b.elementID(slider)
         let targetSlotKey = targetSlot.map { b.elementID($0) }
         let targetSlotForViewMutation = targetSlot
+        if swallowFirstOpenPress, let targetOpenButton {
+            b.setAttribute(targetOpenButton, kAXEnabledAttribute as String, false)
+        }
         let targetOpenButtonKey = targetOpenButton.map { b.elementID($0) }
         let pluginCloseKey = b.elementID(pluginClose)
         let renewedPluginCloseKey = b.elementID(renewedPluginClose)
@@ -772,6 +776,7 @@ private final class LiveFixture: @unchecked Sendable {
                 }
                 if key == targetOpenButtonKey {
                     targetOpenControlPressCount.value += 1
+                    if swallowFirstOpenPress && targetOpenControlPressCount.value == 1 { return true }
                 }
                 if pluginWindowTitleBeforeSlotPress != nil {
                     b.setAttribute(pluginWindow, kAXTitleAttribute as String, trackDisplayName)
@@ -3030,6 +3035,19 @@ func testLostEditorIdentityPreventsCompensatingViewActions(_ loss: String) async
 
 // MARK: - #726 per-track plug-in-instance ambiguity
 
+@Test(arguments: [false, true])
+func testIssue1723SwallowedOpenPressRetriesTheSameInsert(duplicate: Bool) async {
+    let fixture = LiveFixture(
+        beforeValue: 51, pluginWindowPresent: false, openWindowOnSlotPress: true,
+        swallowFirstOpenPress: true,
+        pluginSlotNamesByTrack: duplicate ? [0: [0: "Compressor", 6: "Compressor"]] : [:]
+    )
+    let obj = await runLive(fixture: fixture, params: thresholdParams())
+    #expect(obj["state"] as? String == "A")
+    #expect(fixture.targetOpenControlPressCount.value == 2)
+    #expect(fixture.currentSliderValue == 60)
+}
+
 @Test func testDuplicatePluginInstancesAcquireByOneTargetOpenPress() async {
     // Mutation caught: reusing the name-only opener (or taking an unproven
     // editor) would make this fail before State A or press another control.
@@ -3296,10 +3314,10 @@ func testIssue862OpenMustStillBelongToItsSlot(_ fault: String, _ duplicate: Bool
     if !duplicate { #expect(!(try #require(result["opener_action_attempted"] as? Bool))) }
 }
 
-@Test(arguments: ["moved", "revoked"])
-func testIssue862OpenerRetriesNeedFreshAuthority(_ fault: String) async throws {
+@Test(arguments: ["moved", "revoked"], [false, true])
+func testIssue862OpenerRetriesNeedFreshAuthority(_ fault: String, duplicate: Bool) async throws {
     let f = LiveFixture(pluginWindowPresent: false,
-        pluginSlotNamesByTrack: [0: [0: "Noise Gate", 6: "Compressor"]])
+        pluginSlotNamesByTrack: [0: [0: duplicate ? "Compressor" : "Noise Gate", 6: "Compressor"]])
     let b = f.builder, injected = MutableBox(false)
     let runtime = parameterReadRuntime(f, attributeRead: { element, attribute in
         if CFEqual(element, f.app), attribute == kAXWindowsAttribute as String,
@@ -3405,7 +3423,7 @@ func testIssue862PreexistingHandleCannotBecomeAnOwnedEditor(_ duplicate: Bool) a
     #expect(fixture.pluginCloseControlPressCount.value == 0)
 }
 
-@Test func testDuplicatePluginWithNoEditorAfterOnePressRefuses() async throws {
+@Test func testDuplicatePluginWithNoEditorAfterTwoPressesRefuses() async throws {
     let fixture = LiveFixture(
         beforeValue: 51,
         pluginWindowPresent: false,
@@ -3418,7 +3436,7 @@ func testIssue862PreexistingHandleCannotBecomeAnOwnedEditor(_ duplicate: Bool) a
     let writeAttempted = try #require(obj["write_attempted"] as? Bool)
     #expect(!writeAttempted)
     #expect(obj["matching_editor_count_after_press"] as? Int == 0)
-    #expect(fixture.targetOpenControlPressCount.value == 1)
+    #expect(fixture.targetOpenControlPressCount.value == 2)
     #expect(fixture.currentSliderValue == 51)
 }
 
@@ -3497,7 +3515,7 @@ func testIssue862PreexistingHandleCannotBecomeAnOwnedEditor(_ duplicate: Bool) a
     #expect(!writeAttempted)
     #expect(obj["conflicting_insert_indices"] as? [Int] == [0, 6])
     #expect(obj["matching_editor_count_after_press"] as? Int == 0)
-    #expect(fixture.targetOpenControlPressCount.value == 1)
+    #expect(fixture.targetOpenControlPressCount.value == 2)
     #expect(!openerInvoked.value, "the duplicate branch must not reuse the generic opener")
 }
 

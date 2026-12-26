@@ -704,14 +704,27 @@ class AutomationProbeTests(unittest.TestCase):
         it.labels = json.loads(R.LEDGER.read_text())["labels"]
         it.regions.return_value = ["first", "rest"]
         it.settle.return_value = 2
-        it.ax.children.side_effect = lambda e: {"bar": ["Navigate"], "Navigate": ["menu"],
-                                               "menu": ["Set Locators by Selection and Enable Cycle"]}[e]
+        it.window.return_value = "window"
+        children = {"bar": ["Navigate"], "Navigate": ["menu"],
+                    "menu": ["Set Locators by Selection and Enable Cycle"],
+                    "window": ["toolbar"], "toolbar": ["views", "transport", "customize"],
+                    "views": ["Mixer"], "transport": ["Cycle"], "customize": ["Cycle"]}
+        roles = {"toolbar": "AXToolbar", "views": "AXGroup", "transport": "AXGroup", "customize": "AXPopover"}
+        it.ax.children.side_effect = lambda e: children.get(e, [])
         it.get.side_effect = lambda e,k: {"AXTitle": e, "AXMenuBar": "bar", "AXSelected": True,
-                                         "AXEnabled": True}.get(k)
+                                         "AXEnabled": True, "AXRole": roles.get(e, "AXCheckBox"),
+                                         "AXIdentifier": "controlBar/" + str(e).lower() + "Button",
+                                         "AXDescription": e, "AXValue": 1}.get(k)
         it.ax.perform.return_value = 0
-        it.L.control_bar_boxes.return_value = [("Cycle", 1, "button")]
+        it.L.control_bar_boxes.return_value = [("Mixer", 1, "button")]
         p.select_cycle(it)
         it.ax.perform.assert_called_once_with("Set Locators by Selection and Enable Cycle", "AXPress")
+        children["transport"] = []
+        with self.assertRaises(RuntimeError):
+            p.confirm_cycle(it)
+        children["transport"] = ["Cycle", "Cycle"]
+        with self.assertRaises(RuntimeError):
+            p.confirm_cycle(it)
         it.regions.return_value = ["first"]
         with self.assertRaises(RuntimeError):
             p.select_cycle(it)
@@ -732,14 +745,34 @@ class AutomationProbeTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             g.select_gain_track(it, 1, "Audio 1")
 
-    def test_disabled_gain_waits_for_a_fresh_enabled_button(self):
+    def test_gain_retries_only_a_swallowed_open(self):
         import probe_1723 as g
-        it = Mock()
-        it.get.side_effect = lambda e, k: (e == "ready") if k == "AXEnabled" else "AXButton"
-        with patch.object(g, "gain_button", side_effect=["disabled", "ready"]), patch.object(g.time, "sleep"):
-            self.assertEqual(g.ready_gain(it, "Audio 1", 0), "ready")
-        with patch.object(g, "gain_button", return_value="disabled"), self.assertRaisesRegex(RuntimeError, "disabled"):
-            g.ready_gain(it, "Audio 1", 0, limit=0)
+        for opens_on in (1, 2, 3):
+            it = Mock(labels=json.loads(R.LEDGER.read_text())["labels"])
+            it.get.side_effect = lambda e,k: {"AXEnabled": False, "AXRole": "AXButton", "AXDescription": "open",
+                                             "AXFrontmost": True, "AXTitle": e}.get(k)
+            it.read_tracks_selected.return_value = [0]
+            it.ax.perform.return_value = 0
+            def current(_):
+                return ["Tracks", "Audio 1"] if it.ax.perform.call_count >= opens_on else ["Tracks"]
+            with patch.object(g, "windows", side_effect=current), patch.object(g, "retry_gain", return_value=True), \
+                    patch.object(g.time, "monotonic", side_effect=range(100)), patch.object(g, "gain_button", return_value="button"):
+                if opens_on == 3:
+                    with self.assertRaisesRegex(RuntimeError, "Gain editor"):
+                        g.press_gain(it, "Audio 1", 0)
+                else:
+                    self.assertEqual(g.press_gain(it, "Audio 1", 0), ("Audio 1", "Audio 1"))
+            self.assertEqual(it.ax.perform.call_count, min(2, opens_on))
+            it.ax.perform.assert_called_with("button", "AXPress")
+
+    def test_gain_will_not_press_a_list_button(self):
+        import probe_1723 as g
+        it = Mock(labels=json.loads(R.LEDGER.read_text())["labels"])
+        it.get.side_effect = lambda e,k: {"AXRole": "AXButton", "AXDescription": "list", "AXEnabled": False}.get(k)
+        it.read_tracks_selected.return_value = [0]
+        with patch.object(g, "windows", return_value=["Tracks"]), patch.object(g, "gain_button", return_value="button"):
+            with self.assertRaisesRegex(RuntimeError, "opener changed"):
+                g.press_gain(it, "Audio 1", 0)
         it.ax.perform.assert_not_called()
 
     def test_gain_retry_requires_unchanged_sole_project_and_no_sheet(self):

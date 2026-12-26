@@ -114,10 +114,21 @@ def select_cycle(it):
     if it.get(item, "AXEnabled") != 1 or it.ax.perform(item, "AXPress") != 0:
         raise RuntimeError(f"cannot set locators with {command}")
     time.sleep(.5)
-    boxes = it.L.control_bar_boxes(it.ax, it.window()) or []
-    it.note(locator_command=command, transport=[[desc, val] for desc, val, _ in boxes])
-    if [val for desc, val, _ in boxes if label_matches(desc, it.labels["transportCycleControl"])] != [1]:
-        raise RuntimeError(f"cycle not confirmed {[(d, v) for d, v, _ in boxes]}")
+    it.note(locator_command=command)
+    confirm_cycle(it)
+
+
+def confirm_cycle(it):
+    # The view switches and transport live in sibling toolbar groups.
+    # Avoid Customize's popover, which repeats the same labels.
+    boxes = [[it.get(box, "AXIdentifier"), it.get(box, "AXDescription") or it.get(box, "AXTitle"), it.get(box, "AXValue")]
+             for bar in it.ax.children(it.window()) if it.get(bar, "AXRole") == "AXToolbar"
+             for group in it.ax.children(bar) if it.get(group, "AXRole") == "AXGroup"
+             for box in it.ax.children(group) if it.get(box, "AXRole") == "AXCheckBox"]
+    it.note(transport=boxes)
+    cycle = only([row for row in boxes if row[0] == "controlBar/cycleButton"], "Cycle", boxes)
+    if cycle[2] != 1 or not label_matches(cycle[1] or "", it.labels["transportCycleControl"]):
+        raise RuntimeError(f"cycle not confirmed {boxes}")
 
 
 def render(it, path, name):

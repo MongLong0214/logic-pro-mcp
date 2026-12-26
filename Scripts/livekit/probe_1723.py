@@ -159,10 +159,10 @@ def seek(it, bar, beat=2):
     it.call("transport.goto_position", {"position": f"{bar}.{beat}.1.1"})  # AX below proves the position
     time.sleep(.5)
     group, = [e for e, _ in it.ax.walk(it.window(), 8) if it.get(e, "AXRole") == "AXGroup"
-              and it.L.matches(it.get(e, "AXDescription"), "playheadPositionGroupLabel")]
+              and label_matches(it.get(e, "AXDescription") or "", it.labels["playheadPositionGroupLabel"])]
     for key, wanted in [("barSliderLabel", bar), ("beatSliderLabel", beat)]:
         value, = [it.get(e, "AXValue") for e, _ in it.ax.walk(group, 8) if it.get(e, "AXRole") == "AXSlider"
-                  and it.L.matches(it.get(e, "AXDescription"), key)]
+                  and label_matches(it.get(e, "AXDescription") or "", it.labels[key])]
         if value != wanted:
             raise RuntimeError(f"{key} {value} expected {wanted}")
 
@@ -222,7 +222,13 @@ def retry_gain(it, before):
 
 def gain_button(it, name, track):
     strips = mixer_strips(it, it.window())
-    labels = [[it.get(e, "AXDescription"), it.strip(e)["name"]] for e in strips]
+    labels = []
+    for strip in strips:
+        fields = [it.get(e, "AXValue") for e in it.ax.children(strip) if it.get(e, "AXRole") == "AXTextField"
+                  and label_matches(it.get(e, "AXDescription") or "", it.labels["mixerStripNameField"])]
+        if len(fields) > 1:
+            raise RuntimeError(f"ambiguous strip name {fields}")
+        labels.append([it.get(strip, "AXDescription"), fields[0] if fields else None])
     it.note(target=name, strips=labels)
     strip = only([e for e, (desc, field) in zip(strips, labels) if norm(field or desc) == name],
                  f"strip {name}", labels)
@@ -246,21 +252,6 @@ def gain_button(it, name, track):
     return gain_opener(slots, track)
 
 
-def ready_gain(it, name, track, limit=50):
-    # The Tracks window can be ready while a channel strip is still loading.
-    start = time.monotonic()
-    while True:
-        button = gain_button(it, name, track)
-        role, enabled = (it.get(button, key) for key in ("AXRole", "AXEnabled"))
-        elapsed = time.monotonic() - start
-        it.note(gain_wait=elapsed, role=role, enabled=enabled)
-        if role == "AXButton" and enabled == 1:
-            return button
-        if role != "AXButton" or elapsed >= limit:
-            raise RuntimeError(f"Gain opener disabled or unreadable after {elapsed:.1f}s: {role} enabled={enabled}")
-        time.sleep(1)
-
-
 def select_gain_track(it, track, name):
     if it.read_tracks_selected() != [track]:
         it.call("tracks.select", {"index": track})
@@ -270,7 +261,7 @@ def select_gain_track(it, track, name):
         raise RuntimeError(f"Gain selection {selected}, headers {headers}, expected {track} {name}")
 
 
-def open_gain(it, track, bar):
+def open_gain(it, track):
     if not it.read_mixer_visible():
         it.call("navigate.toggle_view", dict(view="mixer", visible=True))
         if not it.settle("mixer_visible", bool):
@@ -280,47 +271,37 @@ def open_gain(it, track, bar):
     name = norm(tracks[track])
     if not name or sum(norm(t) == name for t in tracks) != 1:
         raise RuntimeError(f"uncertain header {track}: {tracks}")
-    def readiness(stage):
-        header = it.headers()[track]
-        it.note(stage=stage, selected=it.read_tracks_selected(),
-                header=[[it.get(e, k) for k in ("AXRole", "AXDescription", "AXEnabled", "AXValue")]
-                        for e in it.ax.children(header)],
-                mixer=it.get(it.pane("mixer"), "AXValue"),
-                strips_enabled=[[it.get(s, "AXDescription"), it.get(s, "AXEnabled")]
-                                for s in mixer_strips(it, it.window())])
-
-    readiness("before selection")
     select_gain_track(it, track, name)
-    readiness("after selection")
-    # Visit the saved lane before opening Controls, as in the working calibration capture.
-    seek(it, bar)
-    readiness("after seek")
+    return press_gain(it, name, track)
+
+
+def press_gain(it, name, track):
     before = windows(it)
+    button = gain_button(it, name, track)
+    # LB-190: Logic reports AXEnabled=false even on working Mixer controls.
+    # The first AXPress can select the strip without opening the editor.
     for attempt in (1, 2):
-        button = ready_gain(it, name, track)
-        if attempt == 2:
-            if not retry_gain(it, before):
-                raise RuntimeError(f"unsafe Gain retry {snapshot(it, windows(it))}")
-            it.note(focus_gain=it.ax.set(button, "AXFocused", True))
-            time.sleep(.25)
+        if attempt == 2 and not retry_gain(it, before):
+            raise RuntimeError(f"unsafe Gain retry {snapshot(it, windows(it))}")
         attributes = {key: it.get(button, key) for key in
                       ("AXRole", "AXDescription", "AXHelp", "AXEnabled", "AXFocused", "AXValue")}
         it.note(attempt=attempt, opener=attributes, frame=it.ax.frame(button),
                 frontmost=it.get(it.app(), "AXFrontmost"), before=snapshot(it, windows(it)))
         it.window()
-        if (it.read_tracks_selected() != [track] or windows(it) != before
-                or attributes["AXEnabled"] != 1 or attributes["AXRole"] != "AXButton"):
-            raise RuntimeError(f"Gain opener changed or disabled {attributes}")
+        if (attributes["AXRole"] != "AXButton" or it.read_tracks_selected() != [track]
+                or not label_matches(attributes["AXDescription"] or "", it.labels["pluginSlotOpenControl"])
+                or it.get(it.app(), "AXFrontmost") != 1 or windows(it) != before):
+            raise RuntimeError(f"Gain opener changed {attributes}")
         status = it.ax.perform(button, "AXPress")
         it.note(open_gain=status, focused=it.get(button, "AXFocused"))
-        deadline = time.monotonic() + 6
+        deadline = time.monotonic() + .7
         while True:
             current = windows(it)
             new = [w for w in current if w not in before]
             if ((new and all(norm(it.get(w, "AXTitle")) for w in new))
                     or time.monotonic() >= deadline):
                 break
-            time.sleep(.2)
+            time.sleep(.05)
         seen = snapshot(it, current)
         it.note(after_open=seen, opener_focused=it.get(button, "AXFocused"))
         if new or current != before or attempt == 2:
@@ -335,7 +316,7 @@ def open_gain(it, track, bar):
 
 
 def gain_values(it, track, bars):
-    name, editor = open_gain(it, track, bars[0])
+    name, editor = open_gain(it, track)
 
     def elements(role):
         return [e for e, _ in it.ax.walk(editor, 14) if it.get(e, "AXRole") == role]

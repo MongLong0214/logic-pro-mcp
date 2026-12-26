@@ -3699,6 +3699,7 @@ extension AccessibilityChannel {
             for window in windows { priorWindows.insert(window) }
         }
         func isNewWindow(_ window: AXUIElement) -> Bool { !priorWindows.contains(window) }
+        var duplicateWindowCount: Int?
         func beginSlotPress(_ button: SlotOpenControl?) -> Bool {
             var sawWindowList = false
             guard acquisitionAllowed(), retainedTargetIsCurrent(),
@@ -3707,6 +3708,12 @@ extension AccessibilityChannel {
                     matchingObservedPluginName: matchesTargetBoundObservedPluginName ? pluginID : nil,
                     matchingSliderDescription: nil, requiringMatchingSlider: false,
                     observingWindows: { windows in
+                        if duplicatedPluginInstance {
+                            // A new, still unclassified window may be the editor drawing.
+                            if let count = duplicateWindowCount,
+                               count != windows.count || windows.contains(where: isNewWindow) { return }
+                            duplicateWindowCount = windows.count
+                        }
                         recordWindows(windows)
                         sawWindowList = windows.contains { CFEqual($0, target.window) }
                     }, runtime: runtime
@@ -3904,8 +3911,7 @@ extension AccessibilityChannel {
 
         let resultAfterAcquisition: ChannelResult = await {
         if duplicatedPluginInstance {
-            // #726 follow-up measurement: when no matching editor is open, one
-            // target-slot `열기` press creates the target editor. A pre-existing
+            // #726: only the target slot may open the editor. A pre-existing
             // editor makes the result indistinguishable, and a hidden sibling can
             // make one press restore two editors. These header-proven counts are
             // therefore the provenance proof; neither geometry nor name-only
@@ -3964,37 +3970,43 @@ extension AccessibilityChannel {
             // human or other automation opening the same-track sibling between
             // the snapshot and poll remains unprovable; the one-new-window rule
             // makes that uncertainty refuse rather than reuse an old editor.
-            guard beginSlotPress(targetOpenControl) else {
-                return .error(windowIdentityUnresolvedStateC(operation, identity,
-                    "the target insert or empty editor census changed before the duplicate-instance press"))
-            }
-            _ = pressElement(targetOpenControl.element, runtime: runtime.ax)
-            let matchingEditorsAfterPress: [AXUIElement]
-            switch await pollMatchingPluginEditorWindows(
-                trackName: trackName,
-                pluginID: pluginID,
-                matchingObservedPluginName: matchesTargetBoundObservedPluginName,
-                runtime: runtime,
-                timeoutMs: 1_250,
-                contextIsCurrent: acquisitionAllowed
-            ) {
-            case let .success(observed):
-                matchingEditorsAfterPress = observed
-            case let .failure(error):
-                // A failed census after the press gives us no custody over
-                // the visible windows. Retain the observed delta for cleanup.
-                var diagnostics: [String: Any] = [
-                    "plugin_window_read_failure": error.diagnosticLabel,
-                    "editor_cleanup_unobserved": true,
-                    "editor_close_attempted": false,
-                    "editor_close_observed": false,
-                ]
-                if case let .success(after) = AXLogicProElements.pluginEditorWindows(runtime: runtime) {
-                    diagnostics["newly_observed_editor_count"] = after.filter(isNewWindow).count
+            // LB-190: the first press may only select the strip. Retry the
+            // same control once, after a readable empty poll and a fresh
+            // check of the project, slot binding and complete window list.
+            var matchingEditorsAfterPress: [AXUIElement] = []
+            for attempt in 1...2 {
+                guard beginSlotPress(targetOpenControl) else {
+                    return .error(windowIdentityUnresolvedStateC(operation, identity,
+                        "the target insert or empty editor census changed before the duplicate-instance press"))
                 }
-                return .error(windowIdentityUnresolvedStateC(operation, identity,
-                    "the duplicate-editor post-press census could not establish unambiguous ownership",
-                    diagnostics: diagnostics))
+                _ = pressElement(targetOpenControl.element, runtime: runtime.ax)
+                switch await pollMatchingPluginEditorWindows(
+                    trackName: trackName,
+                    pluginID: pluginID,
+                    matchingObservedPluginName: matchesTargetBoundObservedPluginName,
+                    runtime: runtime,
+                    timeoutMs: attempt == 1 ? 700 : 1_250,
+                    contextIsCurrent: acquisitionAllowed
+                ) {
+                case let .success(observed):
+                    matchingEditorsAfterPress = observed
+                case let .failure(error):
+                    // A failed census after the press gives us no custody over
+                    // the visible windows. Retain the observed delta for cleanup.
+                    var diagnostics: [String: Any] = [
+                        "plugin_window_read_failure": error.diagnosticLabel,
+                        "editor_cleanup_unobserved": true,
+                        "editor_close_attempted": false,
+                        "editor_close_observed": false,
+                    ]
+                    if case let .success(after) = AXLogicProElements.pluginEditorWindows(runtime: runtime) {
+                        diagnostics["newly_observed_editor_count"] = after.filter(isNewWindow).count
+                    }
+                    return .error(windowIdentityUnresolvedStateC(operation, identity,
+                        "the duplicate-editor post-press census could not establish unambiguous ownership",
+                        diagnostics: diagnostics))
+                }
+                if !matchingEditorsAfterPress.isEmpty { break }
             }
             let newlyObservedMatchingEditors = matchingEditorsAfterPress.filter(isNewWindow)
             // A target press may have restored a hidden sibling as well. These
@@ -4040,8 +4052,8 @@ extension AccessibilityChannel {
 
         // Step 8 — normal single-instance acquisition retains the original
         // name/parameter resolution and opener behaviour. For a duplicated
-        // instance, `constructedWindow` above is already proven by the one
-        // target-slot press and the two editor counts.
+        // instance, `constructedWindow` above is already proven by the
+        // target slot and the two editor counts.
         let preAcquisitionWindowMatch = AXLogicProElements.pluginWindowMatch(
             forTrackName: trackName,
             matchingPluginID: pluginID,
@@ -5846,8 +5858,8 @@ extension AccessibilityChannel {
                 "conflicting_insert_indices": conflictingInsertIndices,
                 "matching_editor_count_after_press": matchingEditorCount,
                 "new_matching_editor_count_after_press": newlyObservedMatchingEditorCount,
-                "what_was_attempted": "press insert \(insert)'s open control once and observe exactly one newly created \(pluginID) editor",
-                "what_was_observed": "the one target-slot press left \(matchingEditorCount) matching \(pluginID) editor(s), \(newlyObservedMatchingEditorCount) newly observed, visible on track \(track)",
+                "what_was_attempted": "press insert \(insert)'s open control up to twice and observe exactly one newly created \(pluginID) editor",
+                "what_was_observed": "the target-slot acquisition left \(matchingEditorCount) matching \(pluginID) editor(s), \(newlyObservedMatchingEditorCount) newly observed, visible on track \(track)",
                 "safe_to_retry": false,
                 "write_attempted": false,
             ]
@@ -6079,7 +6091,7 @@ extension AccessibilityChannel {
                 : VerifiedPluginCatalog.pluginID(forObservedName: name) == pluginID
         }
         // Preserve the original ambiguity proof, including a duplicate set
-        // that was disambiguated by a single target-slot press.
+        // that was disambiguated by opening the target slot.
         guard let slots = verifiedInsertSlots(in: strip, runtime: runtime),
               slots.indices.contains(insert), matches(slots[insert]),
               slots.allSatisfy({ $0.isEmpty || $0.readStatus == .occupiedReadable }) else { return false }
