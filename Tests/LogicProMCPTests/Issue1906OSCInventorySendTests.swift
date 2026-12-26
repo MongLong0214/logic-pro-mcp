@@ -13,6 +13,11 @@ private actor FakeSendSurface: OSCSurfaceLink {
     var sendNorm: [[Double]]
     private let sendCount: [Int]
     var sent: [String] = []
+    private var bindingReads = 0
+    func boundTrack(until limit: Int) -> Int? {
+        bindingReads += 1
+        return bindingReads <= limit ? 0 : nil
+    }
     private var lastSent: [String: [OSCArgument]] = [:]
     private var cache: [String: OSCEcho] = [:]
     private var seq: UInt64 = 0
@@ -505,17 +510,45 @@ struct Issue1906OSCSetupFrontmostTests {
     }
 }
 
-@Test(arguments: [true, false])
-func issue1906SendNeedsMatchingDestination(matching: Bool) async {
-    let fake = FakeSendSurface(tracks: ["Keys"], selected: 0, inserts: [[]], sends: [["Bus 1"]])
-    let channel = OSCChannel(link: fake, host: .init(
+private func sendChannel(_ fake: FakeSendSurface, matching: Bool, validReads: Int = .max) -> OSCChannel {
+    OSCChannel(link: fake, host: .init(
         enabled: { true }, trackNames: { await fake.headerNames() }, boundStrip: { nil },
         boundSends: {
             let norm = await fake.sendNorm[0][0]
             let slot = SendSlotObservation(ordinal: 2, state: .occupiedUnknownDestination, levelRaw: norm,
                                            levelDescription: FakeSendSurface.db(norm), destinationDisplay: matching ? "Bus 1" : "Bus 2")
-            return ("Keys", [slot])
+            return ("Keys", [slot], await fake.boundTrack(until: validReads))
         }, frontDocumentPath: { projectPath }, enable: {}, pageSettleMs: 0, echoTimeoutMs: 40))
+}
+
+@Test("An unassociated namesake, lost binding or Saga observer leaves the send to AX", arguments: [0, 2, 3, Int.max])
+func issue1906SendBinding(_ validReads: Int) async {
+    let fake = FakeSendSurface(tracks: ["Keys"], selected: 0, inserts: [[]], sends: [["Bus 1"]])
+    let channel = sendChannel(fake, matching: true, validReads: validReads)
+    let params = ["ordinal": "2", "level_db": "-6", "expected_current": "-27"]
+    let result: ChannelResult
+    if validReads == .max {
+        result = await AccessibilityChannel.$sendLevelChangeObserver.withValue({ _ in }) {
+            await channel.execute(operation: "mixer.set_send_level_verified", params: params)
+        }
+    } else {
+        result = await channel.execute(operation: "mixer.set_send_level_verified", params: params)
+    }
+    let writes = await fake.sent.filter { $0 == "/3/sendlevel1" }
+    if validReads == 3 {
+        #expect(writes.count == 1)
+        #expect(!result.isSuccess)
+        if case .notSent = result { Issue.record("AX must not replay a started write") }
+    } else {
+        #expect(writes.isEmpty)
+        guard case .notSent = result else { Issue.record("Expected AX fallback"); return }
+    }
+}
+
+@Test(arguments: [true, false])
+func issue1906SendNeedsMatchingDestination(matching: Bool) async {
+    let fake = FakeSendSurface(tracks: ["Keys"], selected: 0, inserts: [[]], sends: [["Bus 1"]])
+    let channel = sendChannel(fake, matching: matching)
     let result = await channel.execute(operation: "mixer.set_send_level_verified",
                                        params: ["ordinal": "2", "level_db": "-6", "expected_current": "-27"])
     let writes = await fake.sent.filter { $0 == "/3/sendlevel1" }
