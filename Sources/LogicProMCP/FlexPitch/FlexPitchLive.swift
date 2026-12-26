@@ -1,0 +1,137 @@
+import AVFoundation
+import AppKit
+import ApplicationServices
+
+/// Passive, whole-bar Desktop observation. Never enable Flex or change selection.
+enum FlexPitchLive {
+    private static let session = UUID().uuidString
+
+    static func generation(_ project: URL, data: LogicProjectData, region: LogicProjectData.RegionEntry) throws -> String {
+        let file = try OfflineProjectEditor.projectDataURL(project)
+        let slot = LogicProjectData.u32(data.bytes, region.entryHead + LogicProjectData.Audio.entryOrdinalAt)
+        let files = data.records.filter {
+            $0.tag == LogicProjectData.Audio.fileTag &&
+                LogicProjectData.u16(data.bytes, $0.start + LogicProjectData.Markers.slotAt) == slot
+        }
+        guard files.count == 1, let audio = files.first,
+              audio.payloadSize >= LogicProjectData.Audio.nameAt, data.fileMagic(audio) <= audio.end else {
+            throw LogicProjectData.Failure.outOfRange("missing or ambiguous Flex media record")
+        }
+        let source = try data.flexAudioFile(entryHead: region.entryHead, project: project.path)
+        let media = project.appendingPathComponent("Media/Audio Files")
+        guard source.url.resolvingSymlinksInPath().deletingLastPathComponent().path == media.standardizedFileURL.path,
+              let record = data.audioRegionRecord(entryHead: region.entryHead),
+              record.payloadSize >= LogicProjectData.Audio.regionFramesAt + 4,
+              let sound = try? AVAudioFile(forReading: source.url),
+              sound.length >= source.offset + LogicProjectData.u32(data.bytes, record.payload + LogicProjectData.Audio.regionFramesAt)
+        else { throw LogicProjectData.Failure.outOfRange("missing or incomplete packaged Flex audio") }
+        var identity = session + project.path + data.savedFlexRegion(region).rawValue
+        for url in [file, source.url] {
+            var info = stat()
+            guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+                throw LogicProjectData.Failure.outOfRange("unreadable Flex generation")
+            }
+            identity += "/\(info.st_dev)/\(info.st_ino)/\(info.st_size)/\(info.st_ctimespec.tv_sec)/\(info.st_ctimespec.tv_nsec)"
+        }
+        return identity
+    }
+
+    static func token(_ generation: String, _ saved: String) -> String {
+        "fp_" + OfflineOrganize.sha256(Array((generation + saved).utf8))
+    }
+
+    static func observe(_ project: URL, data: LogicProjectData, region: LogicProjectData.RegionEntry) -> String? {
+        let signatures = data.timeSignatures()
+        guard let host = NSWorkspace.shared.frontmostApplication, host.bundleIdentifier == "com.apple.logic10",
+              signatures.count == 1, let bar = signatures.first?.barTicks, bar > 0,
+              region.start >= 38400, (region.start - 38400) % bar == 0,
+              let run = try? data.arrangeRun(), !region.name.isEmpty,
+              let generation = try? Self.generation(project, data: data, region: region) else { return nil }
+        let tracks = data.arrangeRows(run)
+        let targets = tracks.indices.filter { tracks[$0].objectID == region.trackObject }
+        guard targets.count == 1, let index = targets.first,
+              LogicProjectData.u16(data.bytes, region.entryHead + LogicProjectData.SongEntries.rowAt) == index + 1 else { return nil }
+        let start = 1 + (region.start - 38400) / bar
+        var end = region.entryHead + 80
+        while end + 80 <= data.bytes.count, data.bytes[end+7] == 0xaa { end += 80 }
+        let duration = LogicProjectData.u32(data.bytes, end - 80 + 12)
+        guard duration > 0, duration % bar == 0, LogicProjectData.u16(data.bytes, end - 80 + 10) == 0 else { return nil }
+        let finish = start + duration / bar
+        let app = AXHelpers.axApp(pid: host.processIdentifier)
+        let deadline = ContinuousClock.now + .seconds(6)
+        func flag(_ e: AXUIElement, _ key: String) -> Bool {
+            let value: Bool? = AXHelpers.getAttribute(e, key)
+            return value == true
+        }
+        func capture() -> Bool {
+            guard host.isActive, !Task.isCancelled,
+                  let windows: [AXUIElement] = AXHelpers.getAttribute(app, "AXWindows"), windows.count == 2,
+                  let editor = windows.first(where: { flag($0, "AXMain") }),
+                  let arrange = windows.first(where: { !CFEqual($0, editor) }) else { return false }
+            for window in windows {
+                guard let doc: String = AXHelpers.getAttribute(window, "AXDocument"),
+                      let url = URL(string: doc), url.isFileURL, OfflineProjectEditor.canonical(url).path == project.path else { return false }
+            }
+            guard let close: AXUIElement = AXHelpers.getAttribute(arrange, "AXCloseButton"),
+                  let dirty: Bool = AXHelpers.getAttribute(close, "AXEdited"), !dirty else { return false }
+            var count = 0
+            func walk(_ e: AXUIElement, _ depth: Int, _ rows: inout [AXUIElement]) -> Bool {
+                count += 1
+                guard depth <= 24, count <= 5000, !Task.isCancelled, ContinuousClock.now < deadline,
+                      let role = AXHelpers.getRole(e), role != "AXSheet", role != "AXDialog", role != "AXProgressIndicator" else { return false }
+                rows.append(e)
+                let children: Result<[AXUIElement]?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(e, "AXChildren")
+                switch children {
+                case .failure(let error): return error.isDefinitiveAbsence
+                case .success(let nodes):
+                    for child in nodes ?? [] {
+                        if !walk(child, depth + 1, &rows) { return false }
+                    }
+                }
+                return true
+            }
+            var main = [AXUIElement](), edit = [AXUIElement]()
+            guard walk(arrange, 0, &main), walk(editor, 0, &edit) else { return false }
+            let rails = main.filter { AXHelpers.getRole($0) == "AXGroup" && AXLocalePolicy.trackHeadersDescription.matches(AXHelpers.getDescription($0)) }
+            let contents = main.filter { AXHelpers.getRole($0) == "AXGroup" && AXLocalePolicy.trackContentExplicit.matches(AXHelpers.getDescription($0)) }
+            guard contents.count == 1, let content = contents.first, rails.count == 1, let rail = rails.first,
+                  let selected: [AXUIElement] = AXHelpers.getAttribute(rail, "AXSelectedChildren"), selected.count == 1 else { return false }
+            let headers = AXHelpers.getChildren(rail).filter { AXHelpers.getRole($0) == "AXLayoutItem" }
+            guard headers.count == tracks.count, CFEqual(headers[index], selected[0]),
+                  let label = AXHelpers.getDescription(selected[0]), !label.isEmpty,
+                  headers.filter({ AXHelpers.getDescription($0) == label }).count == 1
+            else { return false }
+            for (pane, rows) in [main, edit].enumerated() {
+                let clips = rows.filter { AXHelpers.getRole($0) == "AXLayoutItem" && AXHelpers.getDescription($0) == region.name }
+                guard clips.count == 1, let clip = clips.first, flag(clip, "AXSelected"),
+                      let lane: AXUIElement = AXHelpers.getAttribute(clip, "AXParent"),
+                      AXHelpers.getRole(lane) == "AXLayoutArea", AXHelpers.getDescription(lane) == label,
+                      AXHelpers.getChildren(lane).contains(where: { CFEqual($0, clip) }),
+                      let help = AXHelpers.getHelp(clip) else { return false }
+                if pane == 0 {
+                    guard let parent: AXUIElement = AXHelpers.getAttribute(lane, "AXParent"),
+                          CFEqual(content, parent) else { return false }
+                    for area in AXHelpers.getChildren(content) where AXHelpers.getRole(area) == "AXLayoutArea" {
+                        for item in AXHelpers.getChildren(area) where AXHelpers.getRole(item) == "AXLayoutItem" && !CFEqual(item, clip) {
+                            guard let selected: Bool = AXHelpers.getAttribute(item, "AXSelected"), !selected else { return false }
+                        }
+                    }
+                }
+                let text = help.replacingOccurrences(of: " ", with: "")
+                guard text.hasPrefix("리전은\(start)마디에서시작하여\(finish)마디에서끝납니다.,오디오리전") ||
+                        text.hasPrefix("Regionstartsat\(start)barsandendsat\(finish)bars,Audioregion") else { return false }
+            }
+            let modes = edit.filter { AXHelpers.getRole($0) == "AXPopUpButton" && (AXHelpers.getAttribute($0, "AXValue") as String?) == "Flex Pitch" }
+            let shows = edit.filter { e in
+                guard AXHelpers.getRole(e) == "AXCheckBox", let help = AXHelpers.getHelp(e) else { return false }
+                return help.hasPrefix("Flex 보기/가리기") || help.hasPrefix("Show/Hide Flex")
+            }
+            guard let clean: Bool = AXHelpers.getAttribute(close, "AXEdited"), !clean else { return false }
+            return modes.count == 1 && shows.count == 1 && flag(modes[0], "AXEnabled") &&
+                flag(shows[0], "AXEnabled") && flag(shows[0], "AXValue") && host.isActive && ContinuousClock.now < deadline
+        }
+        guard capture(), capture(), (try? Self.generation(project, data: data, region: region)) == generation,
+              (try? OfflineProjectEditor.load(project).bytes) == data.bytes else { return nil }
+        return generation
+    }
+}

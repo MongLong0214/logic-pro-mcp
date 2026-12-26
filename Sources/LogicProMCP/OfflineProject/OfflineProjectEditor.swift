@@ -139,6 +139,7 @@ enum OfflineProjectEditor {
         /// Set when the edits come from an organize plan: the file must still be the one planned.
         var organize: OfflineOrganize.Plan?
         var automationRefs: [String: String] = [:]
+        var flexProof: FlexPitchProof?
     }
 
     /// Logic, driven by document path only. Production uses AppleScript; tests inject a fake.
@@ -160,6 +161,7 @@ enum OfflineProjectEditor {
         /// The installed Logic's version for the version gate (`OfflineVersionGate`); nil when the
         /// session does not drive a real Logic and the installed version is not checked.
         var logicVersion: (@Sendable () -> String?)? = nil
+        var flexBounce: (@Sendable (String, Int, Int) async -> Double?)? = nil
     }
 
     struct Outcome {
@@ -183,9 +185,32 @@ enum OfflineProjectEditor {
             guard source.hasPrefix("/"), source.hasSuffix(".logicx") else { throw fail("target_ref needs an absolute .logicx source") }
             refs = try load(URL(fileURLWithPath: source)).automationRefs()
         }
+        var flexProof: FlexPitchProof?
         let ops: [Operation] = try raw.map { edit in
             var e = edit
             let field = e["field"] as? String ?? ""
+            if field.hasPrefix("flex_") || e["saved_note_ref"] != nil || e["region_ref"] != nil, e.keys.contains(where: { $0.hasSuffix("_ref") && $0 != "target_ref" && $0 != "note_ref" }) {
+                throw fail("unsupported reference parameter")
+            }
+            if e["note_ref"] != nil || (field.hasPrefix("flex_") && params["confirmed"] != nil) {
+                guard field.hasPrefix("flex_"), raw.count == 1, destination != nil,
+                      let reference = e.removeValue(forKey: "note_ref") as? String, reference.hasPrefix("fp_"), reference.count == 67,
+                      let region = e["region"] as? String, source.hasPrefix("/"), source.hasSuffix(".logicx"),
+                      e["note"] == nil else { throw fail("a Flex edit needs a live note_ref instead of an ordinal, one region and a destination") }
+                let change = e["change"] as? [String: Any]
+                var delta: Double?
+                if field == "flex_notes" {
+                    guard Set(e.keys) == ["field", "region", "change"], let change else { throw fail("unexpected Flex selector") }
+                    if let value = change["pitch_by"] {
+                        guard change.count == 1, let number = value as? NSNumber, number.doubleValue.isFinite else { throw fail("pitch_by must be a single shift") }
+                        delta = number.doubleValue
+                    }
+                }
+                let url = canonical(URL(fileURLWithPath: source))
+                let proof = try FlexPitchProof.resolve(url, data: load(url), region: region, reference: reference, number: nil, delta: delta)
+                flexProof = proof
+                e["note"] = proof.number
+            }
             if let ref = e.removeValue(forKey: "target_ref") {
                 guard field.hasPrefix("automation_"), e["channel"] == nil else { throw fail("use target_ref alone for an automation lane") }
                 guard let ref = ref as? String, let label = refs.first(where: { $0.value == ref })?.key else {
@@ -329,7 +354,7 @@ enum OfflineProjectEditor {
                 throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, tempo_point, tempo_add, transpose, velocity, quantize, import_midi, import_wav, region_tick, region_name, region_duplicate, marker_tick, marker_name, marker_delete, marker_create, track_name, track_color, output, input, send_level, send_destination, send_add, send_remove, send_mode, track_sort, plugin_insert, plugin_replace, plugin_remove, instrument, track_create, track_duplicate, track_stack, \(TimelineEdit.fields.joined(separator: ", "))")
             }
         }
-        return Request(source: source, destination: destination, owned: owned, operations: ops, automationRefs: refs)
+        return Request(source: source, destination: destination, owned: owned, operations: ops, automationRefs: refs, flexProof: flexProof)
     }
 
     // MARK: - Files
@@ -353,14 +378,14 @@ enum OfflineProjectEditor {
             let data = try load(URL(fileURLWithPath: path))
             return Outcome(success: true, json: ["success": true, "path": path, "file_format": data.fileFormat,
                                                 "editable_format": LogicProjectData.supportedFileFormats.contains(data.fileFormat),
-                                                "project": snapshot(data), "write_attempted": false])
+                                                "project": snapshot(data, project: canonical(URL(fileURLWithPath: path))), "write_attempted": false])
         } catch {
             return Outcome(success: false, json: ["success": false, "verified": false, "state": "C", "error": "element_not_found",
                                                  "hint": "\(error)", "write_attempted": false])
         }
     }
 
-    static func snapshot(_ data: LogicProjectData) -> [String: Any] {
+    static func snapshot(_ data: LogicProjectData, project: URL? = nil) -> [String: Any] {
         var out: [String: Any] = [
             "channels": data.channels().map { c -> [String: Any] in
                 ["channel": c.label, "fader_db": c.faderDB.map { ($0 * 100).rounded() / 100 } as Any? ?? "-inf",
@@ -387,7 +412,31 @@ enum OfflineProjectEditor {
                                     "length": r.length as Any? ?? NSNull(),
                                     "editable": r.kind == .midi && r.aliases == 1 && !r.keyEvent]
             if r.kind == .midi { o["events"] = data.regionEvents(r) }
-            if r.kind == .audio { o["flex_notes"] = data.flexSnapshot(r) }
+            if r.kind == .audio {
+                let notes = data.flexNotes(entryHead: r.entryHead, regionStart: r.start)
+                var issue = data.flexAnalysisIssue(r, notes: notes)
+                if issue == nil, data.audioRegionRecord(entryHead: r.entryHead) == nil { issue = "missing_audio_region" }
+                var rows = data.flexSnapshot(r)
+                if let issue {
+                    o["flex_partial_reason"] = issue
+                    for i in rows.indices {
+                        rows[i]["region_ref"] = nil
+                        rows[i]["saved_note_ref"] = nil
+                        rows[i]["saved_analysis_complete"] = false
+                        rows[i]["partial_reason"] = issue
+                    }
+                }
+                o["flex_analysis_status"] = issue == nil ? "saved" : (issue == "no_saved_analysis" ? "absent" : "partial")
+                if issue == nil, let project, let generation = FlexPitchLive.observe(project, data: data, region: r) {
+                    for i in rows.indices {
+                        if let saved = rows[i]["saved_note_ref"] as? String {
+                            rows[i]["note_ref"] = FlexPitchLive.token(generation, saved)
+                        }
+                    }
+                    o["flex_analysis_status"] = "editor_bound"
+                }
+                o["flex_notes"] = rows
+            }
             return o
         }
         return out
@@ -761,10 +810,35 @@ enum OfflineProjectEditor {
         // Write: a copy we create, or the owned project after a backup beside it.
         var backup: URL?
         var copied = false
+        var beforeHz: Double?
+        let proof = request.flexProof
+        let flex = request.operations.contains { op in
+            switch op {
+            case .timeline(.flexNotes), .timeline(.flexTiming): return true
+            default: return false
+            }
+        }
+        if flex, session.logicVersion != nil, proof == nil {
+            return refuse("invalid_params", "Flex requires a fresh note_ref")
+        }
         do {
+            if flex {
+                try proof?.validate(source, expected: original)
+                try Task.checkCancellation()
+            }
             if request.destination != nil {
                 try fm.copyItem(at: source, to: target)
                 copied = true
+                if let proof {
+                    try proof.checkCopy(target, expected: original)
+                    if proof.delta != nil {
+                        let hz = try await proof.measure(target, expected: original, session: session)
+                        guard abs(69 + 12 * log2(hz / 440) - proof.pitch) <= 0.15 else {
+                            throw LogicProjectData.Failure.outOfRange("before render disagrees with the analysed note")
+                        }
+                        beforeHz = hz
+                    }
+                }
             } else {
                 let stamp = Int(now().timeIntervalSince1970)
                 let b = source.deletingLastPathComponent().appendingPathComponent(
@@ -783,9 +857,30 @@ enum OfflineProjectEditor {
                     throw LogicProjectData.Failure.outOfRange("the project's media folder already holds a different file named \(dest.lastPathComponent); rename the WAV before importing it")
                 }
             }
-            try Data(edited.bytes).write(to: projectDataURL(target), options: .atomic)
+            let output = try projectDataURL(target)
+            let contents = Data(edited.bytes)
+            if flex {
+                guard await session.openDocuments() == [] else {
+                    throw LogicProjectData.Failure.outOfRange("cannot establish that Logic is still empty")
+                }
+                try proof?.checkCopy(target, expected: original)
+                try proof?.validate(source, expected: original)
+                guard try projectDataURL(target) == output else {
+                    throw LogicProjectData.Failure.outOfRange("Flex output path changed")
+                }
+                try Task.checkCancellation()
+            }
+            try contents.write(to: output, options: .atomic)
             if request.destination != nil { recordOwned(target, ledger: ownershipLedger) }
         } catch {
+            if flex {
+                let open = copied ? await isOpen(target, session) != false : false
+                let unchanged = (try? load(source).bytes) == original.bytes
+                return refuse("ax_write_failed", "Flex write stopped: \(error)", [
+                    "write_attempted": copied || backup != nil, "source_unchanged": unchanged,
+                    "document_left_open": open, "path": target.path, "copy_retained": copied,
+                    "safe_to_retry": false])
+            }
             // The destination copy exists once copied: that is a write, even if the edit then failed.
             return refuse("ax_write_failed", "writing the project failed: \(error.localizedDescription)",
                           ["write_attempted": copied, "path": target.path])
@@ -796,6 +891,7 @@ enum OfflineProjectEditor {
         var leftOpen = false
         var verified: LogicProjectData?
         for round in 1...2 where failure == nil {
+            if flex && Task.isCancelled { failure = "Flex cancelled after writing the copy"; break }
             let r = await roundTrip(target: target, ops: request.operations, expected: expected, session: session, verified: &verified)
             rounds.append(r.report.merging(["round": round]) { a, _ in a })
             failure = r.failure
@@ -806,6 +902,54 @@ enum OfflineProjectEditor {
             "path": target.path, "source": source.path, "write_attempted": true,
             "edits": request.operations.count, "rounds": rounds, "expected": expected,
         ]
+        if flex {
+            json["safe_to_retry"] = false
+            if failure == nil, let proof, let delta = proof.delta, let beforeHz, let verified {
+                do {
+                    let actualRegion = try verified.regionEntry(proof.region)
+                    let expectedRegion = try edited.regionEntry(proof.region)
+                    guard actualRegion.trackObject == expectedRegion.trackObject, actualRegion.start == expectedRegion.start,
+                          actualRegion.name == expectedRegion.name, verified.flexKey(actualRegion) == edited.flexKey(expectedRegion),
+                          verified.flexState() == edited.flexState() else {
+                        throw LogicProjectData.Failure.outOfRange("saved Flex target changed")
+                    }
+                    let afterHz = try await proof.measure(target, expected: verified, session: session)
+                    try proof.validate(source, expected: original)
+                    json["flex_render"] = ["before_hz": beforeHz, "after_hz": afterHz, "delta_semitones": 12 * log2(afterHz / beforeHz)]
+                    if !FlexPitchProof.matches(beforeHz, afterHz, pitch: proof.pitch, delta: delta) {
+                        failure = "rendered pitch does not match the selected note shift"
+                    }
+                } catch {
+                    failure = "Flex render failed: \(error)"
+                    leftOpen = await isOpen(target, session) != false
+                }
+            }
+            if Task.isCancelled {
+                failure = "Flex edit cancelled after writing"
+                json["copy_project_data_restored"] = false
+                leftOpen = await isOpen(target, session) != false
+            }
+            if Task.isCancelled, copied, !leftOpen, await isOpen(target, session) == false,
+               isOwned(target, ledger: ownershipLedger), (try? load(source).bytes) == original.bytes {
+                // Logic may have saved unrelated changes. Only reverse our exact write.
+                if (try? load(target).bytes) == edited.bytes {
+                    do {
+                        try Data(original.bytes).write(to: projectDataURL(target), options: .atomic)
+                        json["copy_project_data_restored"] = (try? load(target).bytes) == original.bytes
+                    } catch { json["restore_error"] = String(describing: error) }
+                } else {
+                    json["restore_error"] = "copy differs from the exact Flex write; retained for inspection"
+                }
+            }
+            if failure != nil {
+                json["source_unchanged"] = (try? load(source).bytes) == original.bytes
+                json["copy_retained"] = copied
+            } else if json["flex_render"] == nil {
+                json["state_after"] = verified.map { snapshot($0) } ?? NSNull()
+                json.merge(["success": true, "verified": false, "state": "B", "saved_values_verified": true]) { _, new in new }
+                return Outcome(success: true, json: json)
+            }
+        }
         // A MIDI import keeps its notes' bars and beats; a file tempo that differs is reported, not applied.
         let imports = request.operations.compactMap { op -> [String: Any]? in
             let r: String, n: [LogicProjectData.ImportedNote], bpm: Double?
@@ -852,11 +996,11 @@ enum OfflineProjectEditor {
                     json["ownership_kept"] = recordOwned(target, ledger: ownershipLedger)
                 }
             }
-            json["state_after"] = (try? load(target)).map(snapshot) ?? NSNull()
+            json["state_after"] = (try? load(target)).map { snapshot($0) } ?? NSNull()
             json.merge(["success": false, "verified": false, "state": "C", "error": error, "hint": failure]) { _, b in b }
             return Outcome(success: false, json: json)
         }
-        json["state_after"] = verified.map(snapshot) ?? NSNull()
+        json["state_after"] = verified.map { snapshot($0) } ?? NSNull()
         json.merge(["success": true, "verified": true, "state": "A"]) { _, b in b }
         return Outcome(success: true, json: json)
     }
@@ -890,9 +1034,17 @@ enum OfflineProjectEditor {
         }
         let dataURL = (try? projectDataURL(target))
         let before = dataURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
+        let flex = ops.contains { op in
+            switch op {
+            case .timeline(.flexNotes), .timeline(.flexTiming): return true
+            default: return false
+            }
+        }
+        if flex && Task.isCancelled { return (report, "cancelled before open", false) }
         guard await session.open(target.path) else { return await fail("Logic did not accept the open request") }
         var waited = 0.0
         while !(await isFront(target, session)) {
+            if flex && Task.isCancelled { return await fail("cancelled during open") }
             if waited >= session.openTimeout {
                 return await fail("the edited project did not become Logic's front document within \(Int(session.openTimeout)) s")
             }
@@ -908,7 +1060,7 @@ enum OfflineProjectEditor {
             }
         }
         // Save only while the front document is still ours.
-        guard await isFront(target, session), await session.saveFront() else {
+        guard await isFront(target, session), !(flex && Task.isCancelled), await session.saveFront() else {
             return await fail("Logic did not save the edited project")
         }
         // One close, not repeated: its result is read, and a refusal or an unknown result leaves the document as it is.
