@@ -402,6 +402,23 @@ def select_track(live, name, *, flat=False):
     return index
 
 
+def _return_bus(live, reply, label, parallel):
+    strips = live.strips()
+    receivers = [s for s in strips if s["name"] == label]
+    senders = [s for s in strips if s["name"] == parallel]
+    route = receivers[0]["input"] if len(receivers) == 1 else None
+    if (reply.get("state") == "A" and reply.get("verified") is True and reply.get("outcome") == "created"
+            and route and route.get("kind") == "bus" and len(senders) == 1
+            and [s[0] for s in senders[0]["sends"]].count(route) == 1):
+        return route["number"]
+    evidence = dict(expected=label, senders=senders, inputs=[
+        (s["name"], s.get("input")) for s in strips if (s.get("input") or {}).get("kind") == "bus"])
+    live.note(return_readback=evidence)
+    print("DIAG return_readback", evidence, flush=True)
+    why = reply.get("landing_failure") or reply.get("hint") or "return and send disagree"
+    raise RuntimeError(f"{label} creation state {reply.get('state')}: {why}")
+
+
 def make(live, folder, *, tracks=32):
     """Return (closed project Path, JSON-compatible inventory). Indices are zero-based."""
     folder = Path(folder).resolve()
@@ -511,15 +528,9 @@ def make(live, folder, *, tracks=32):
                 preview = call("mixer.ensure_aux_bus_verified", **params)
                 if preview.get("will_create_aux") is not True or preview.get("outcome") != "preview":
                     raise RuntimeError("return is not a new allocation")
-                call("mixer.ensure_aux_bus_verified", **params, confirmed=True, allow_create_aux=True,
-                     confirmed_plan_hash=preview["confirmed_plan_hash"], idempotency_key=preview["idempotency_key"])
-                strips = live.strips()
-                receiver, = [s for s in strips if s["name"] == label]
-                sender, = [s for s in strips if s["name"] == parallel]
-                route = receiver["input"]
-                if route["kind"] != "bus" or [s[0] for s in sender["sends"]].count(route) != 1:
-                    raise RuntimeError("return and send disagree")
-                buses.append(route["number"])
+                reply = call("mixer.ensure_aux_bus_verified", **params, confirmed=True, allow_create_aux=True,
+                             confirmed_plan_hash=preview["confirmed_plan_hash"], idempotency_key=preview["idempotency_key"])
+                buses.append(_return_bus(live, reply, label, parallel))
         owned(live)
         live.save_rail(force=True)
     except Exception as exc:
