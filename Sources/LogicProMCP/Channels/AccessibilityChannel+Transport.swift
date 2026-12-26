@@ -951,12 +951,16 @@ extension AccessibilityChannel {
     /// Check each landing before issuing the next step. A failed write can still have moved
     /// the playhead, so never retry it via the dialog, MMC or a key.
     static func backgroundSeek(
-        _ requested: String, runtime: AXLogicProElements.Runtime, clear: () -> Bool
+        _ requested: String, runtime: AXLogicProElements.Runtime, originalWindow: AXUIElement? = nil, clear: () -> Bool
     ) async -> ChannelResult {
         let labels = [AXLocalePolicy.barSliderLabel, AXLocalePolicy.beatSliderLabel,
                       AXLocalePolicy.subdivisionSliderLabel, AXLocalePolicy.tickSliderLabel]
         let target = requested.split(separator: ".").compactMap { Int($0) }
-        let window = AXLogicProElements.mainWindow(runtime: runtime)
+        let window = originalWindow ?? AXLogicProElements.mainWindow(runtime: runtime)
+        func sameWindow() -> Bool {
+            guard let window, let current = AXLogicProElements.mainWindow(runtime: runtime) else { return false }
+            return CFEqual(current, window)
+        }
         func allowed() -> Bool {
             guard !Task.isCancelled else { return false }
             if let context = OperationTraceContext.current {
@@ -966,8 +970,7 @@ extension AccessibilityChannel {
             return true
         }
         func reading() -> (values: [Int], sliders: [AXUIElement])? {
-            guard let window, let current = AXLogicProElements.mainWindow(runtime: runtime), CFEqual(current, window),
-                  AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportPlayControl, runtime: runtime) == false else { return nil }
+            guard AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportPlayControl, runtime: runtime) == false else { return nil }
             let sliders = AXLogicProElements.playheadPositionSliders(runtime: runtime)
             guard (2...4).contains(sliders.count) else { return nil }
             var values: [Int] = []
@@ -988,7 +991,7 @@ extension AccessibilityChannel {
             }
             return .error(HonestContract.encodeStateC(error: .readbackUnavailable, hint: why, extras: extras))
         }
-        guard target.count == 4, allowed() else { return refusal("Background seek is no longer safe.") }
+        guard target.count == 4, allowed(), sameWindow() else { return refusal("Background seek is no longer safe.") }
         guard let first = reading(), target.dropFirst(first.values.count).allSatisfy({ $0 == 1 }) else {
             return .notSent(refusal("A background seek needs a stopped project and a display showing every requested non-default component.").message)
         }
@@ -1002,7 +1005,7 @@ extension AccessibilityChannel {
             return sum + (i == 0 ? distance / 10 + distance % 10 : distance)
         }
         for _ in 0..<cost {
-            guard allowed(), clear(), let now = reading(), now.values == held,
+            guard allowed(), clear(), sameWindow(), let now = reading(), now.values == held,
                   let i = held.indices.first(where: { held[$0] != wanted[$0] }), allowed() else {
                 return refusal("The project, playback or position changed during a background seek.")
             }
@@ -1018,14 +1021,14 @@ extension AccessibilityChannel {
                 _ = AXHelpers.setAttribute(now.sliders[i], kAXValueAttribute as String, next[i] as CFNumber, runtime: runtime.ax)
             }
             let prior = held
-            _ = await waitForEffect(0.5) { reading()?.values != prior }
-            let landed = reading()?.values
+            _ = await waitForEffect(0.5) { !sameWindow() || reading()?.values != prior }
+            let landed = sameWindow() ? reading()?.values : nil
             if let landed { extras["observed"] = landed.map(String.init).joined(separator: ".") }
             guard landed == next else { return refusal("The position did not follow the requested slider step.") }
             held = next
         }
         try? await Task.sleep(for: .milliseconds(150))
-        guard allowed(), clear(), let settled = reading()?.values else {
+        guard allowed(), clear(), sameWindow(), let settled = reading()?.values else {
             return refusal("The playhead did not settle at the requested position.")
         }
         extras["observed"] = settled.map(String.init).joined(separator: ".")
@@ -1102,27 +1105,44 @@ extension AccessibilityChannel {
                 hint: "Cannot identify Logic before seeking.", extras: ["write_attempted": false]))
         }
         let unreadFocus = runtime.focusedPIDReader != nil && focusedPID == nil
+        let original: (window: AXUIElement, document: String?)?
+        func sameProject() -> Bool {
+            guard let original else { return true }
+            guard runtime.logicProPID() == logicPID,
+                  case .found(let current) = AXLogicProElements.pollWindow(runtime: runtime),
+                  CFEqual(current, original.window) else { return false }
+            guard let document = original.document else { return true }
+            return (try? AXLogicProElements.projectPickerDocumentRead(current, runtime: runtime).get()) == document
+        }
+        func projectChanged() -> ChannelResult {
+            .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+                hint: "The original Logic project could not be confirmed.", extras: ["write_attempted": false]))
+        }
         if let pid = logicPID, let front = focusedPID, front != pid {
             guard let version = runtime.observeHost(pid)?.logicVersion, !version.isEmpty else {
                 return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
                     hint: "Background position writes require a known Logic process.", extras: ["write_attempted": false]))
             }
+            guard case .found(let window) = AXLogicProElements.pollWindow(runtime: runtime) else { return projectChanged() }
+            original = (window, try? AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime).get())
             if version.hasPrefix("13.") {
                 guard let lock = GoToPositionDialogExecutionLock.acquire(path: dialogExecutionLockPath) else {
                     return .error(HonestContract.encodeStateC(error: .mutatingOperationInProgress,
                         hint: "Another seek owns the playhead.", extras: ["write_attempted": false]))
                 }
                 defer { lock.release() }
-                let attempt = await backgroundSeek(requestedPosition, runtime: runtime, clear: {
-                    runtime.logicProPID() == pid && runtime.focusedApplicationPID() == front
+                let attempt = await backgroundSeek(requestedPosition, runtime: runtime, originalWindow: window, clear: {
+                    sameProject() && runtime.focusedApplicationPID() == front
                         && observeTempoModal(runtime: runtime).refusalLabel == nil
                 })
                 guard case .notSent = attempt else { return attempt }
             }
-            guard runtime.logicProPID() == pid, runtime.focusedApplicationPID() == front else {
+            guard sameProject(), runtime.focusedApplicationPID() == front else {
                 return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
                     hint: "Focus changed before dialog preparation.", extras: ["write_attempted": false]))
             }
+        } else {
+            original = nil
         }
         var baseExtras: [String: Any] = ["requested": requestedPosition]
 
@@ -1132,8 +1152,9 @@ extension AccessibilityChannel {
         // fake gate. Production dispatch passes its observer explicitly.
         let observedPreparation = FrontmostGate.prepareObserved(
             observe: observeFrontmost, isFrontmost: isFrontmost,
-            activate: { !unreadFocus && activateLogic() }, sleepMicros: sleepMicros
+            activate: { !unreadFocus && sameProject() && activateLogic() }, sleepMicros: sleepMicros
         )
+        guard sameProject() else { return projectChanged() }
         if unreadFocus { baseExtras["focus_pid_unread"] = "Focused application PID unavailable" }
         let preparation = observedPreparation.preparation
         baseExtras.merge(observedPreparation.diagnosticExtras) { _, new in new }
@@ -1241,6 +1262,7 @@ extension AccessibilityChannel {
             }
             return Set(LogicOnScreenWindows.logicOwned(windows, logicPID: logicPID).map(\.number))
         }()
+        guard sameProject() else { return projectChanged() }
         let dialogResult = await gotoPositionViaDialog(
             position: requestedPosition,
             executeScript: dialogScriptExecutor,
