@@ -1,0 +1,131 @@
+{
+  "record": "2026-12-26-routing-menu-close",
+  "fixture": "<fixture>",
+  "directory": "<tmp>",
+  "indices": "zero-based",
+  "samples": [
+    {
+      "source": "popclose.log",
+      "what": "individual closes",
+      "samples": [
+        {
+          "kind": "output",
+          "selection": "still",
+          "cancel_s": 0.005,
+          "ax_menu_gone_s": 0.03,
+          "window_gone_s": 0.045
+        },
+        {
+          "kind": "send",
+          "selection": "still",
+          "cancel_s": 0.007,
+          "ax_menu_gone_s": 0.013,
+          "window_gone_s": 0.028
+        },
+        {
+          "kind": "input",
+          "selection": "still",
+          "cancel_s": 0.007,
+          "ax_menu_gone_s": 0.099,
+          "window_gone_s": 0.1
+        },
+        {
+          "kind": "output",
+          "selection": "moved",
+          "cancel_s": 0.004,
+          "ax_menu_gone_s": 0.025,
+          "window_gone_s": 0.039
+        },
+        {
+          "kind": "send",
+          "selection": "moved",
+          "cancel_s": 0.007,
+          "ax_menu_gone_s": 0.028,
+          "window_gone_s": 0.029
+        },
+        {
+          "kind": "input",
+          "selection": "moved",
+          "cancel_s": 0.008,
+          "ax_menu_gone_s": 0.013,
+          "window_gone_s": 0.028
+        }
+      ],
+      "window_after_ax_menu_s": [
+        0.015,
+        0.015,
+        0.001,
+        0.014,
+        0.001,
+        0.015
+      ]
+    },
+    {
+      "source": "popclose.log",
+      "what": "time until both the menu and its window were gone",
+      "stats": [
+        {
+          "kind": "input",
+          "selection": "moved",
+          "n": 33,
+          "median_s": 0.097,
+          "p95_s": 0.139,
+          "max_s": 0.152
+        },
+        {
+          "kind": "input",
+          "selection": "still",
+          "n": 33,
+          "median_s": 0.079,
+          "p95_s": 0.131,
+          "max_s": 0.193
+        },
+        {
+          "kind": "output",
+          "selection": "moved",
+          "n": 33,
+          "median_s": 0.032,
+          "p95_s": 0.041,
+          "max_s": 0.042
+        },
+        {
+          "kind": "output",
+          "selection": "still",
+          "n": 33,
+          "median_s": 0.033,
+          "p95_s": 0.042,
+          "max_s": 0.045
+        },
+        {
+          "kind": "send",
+          "selection": "moved",
+          "n": 33,
+          "median_s": 0.027,
+          "p95_s": 0.036,
+          "max_s": 0.036
+        },
+        {
+          "kind": "send",
+          "selection": "still",
+          "n": 33,
+          "median_s": 0.024,
+          "p95_s": 0.039,
+          "max_s": 0.045
+        }
+      ]
+    },
+    {
+      "source": "popclose.log",
+      "cancels": 198,
+      "not_closed_by_the_first_cancel": 0
+    },
+    {
+      "source": "outloop-before-fr-FR.log",
+      "operation": "mixer.get_output_verified after project.inspect_session",
+      "locale": "fr-FR",
+      "calls": 120,
+      "refused_with_popup_not_restored": 5,
+      "menu_left_after_the_reply": 0
+    }
+  ]
+}

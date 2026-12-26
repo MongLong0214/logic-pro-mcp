@@ -101,6 +101,7 @@ Not verified: Logic Pro 12.x and earlier; control of Logic Pro in Apple Creator 
 - Breaking change — Track, master and send levels now use `level_db`, including in `logic://tracks` and `logic://mixer`. Use `"-6.0"` or `"-∞"`. The old 0–1 values are refused (#1988).
 - Faders and send knobs are checked against Logic’s display. For a level between steps you get both nearby choices. `set_send_level_verified` addresses the chosen send even when two sends have the same level (#1988).
 - Pan moves to the nearest of Logic’s 128 steps (#1988).
+- `get_output_verified` no longer refuses a correct reading now and then because Logic’s menu was still closing (#2017).
 - Show the Master strip to use `set_master_volume`. A track named Master won’t be mistaken for it.
 - Breaking change — `insert_plugin`, `remove_plugin` and `set_output_verified` use the track number in `logic://tracks`. Ambiguous names are refused. For an Aux or Stereo Out plug-in use the strip’s `mix_` reference.
 - Preview the exact bus before approving a send or output with `ensure_aux_bus_verified`. You can name a new return and retry the same approved request after a lost reply (#967, #291).
