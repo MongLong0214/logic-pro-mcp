@@ -1,19 +1,363 @@
+import json
+import sys
 import unittest
 from pathlib import Path
 
-from Scripts import ui_flows
-
 SCRIPTS = Path(__file__).resolve().parent
+if not __package__:
+    # Direct execution puts Scripts/ on sys.path, but package imports need its parent.
+    sys.path.insert(0, str(SCRIPTS.parent))
+
+from Scripts import ui_flows
+from Scripts.livekit import probe_1921 as probe
 
 
 class UiFlowsTests(unittest.TestCase):
-    def test_nine_controls_each_say_how_to_find_drive_and_read_back(self):
-        flows = ui_flows.flows()
-        self.assertEqual(len(flows), 9)
-        for name, flow in flows.items():
-            for key in ("find", "preferred", "fallback", "readback"):
-                self.assertIn(key, flow, name)
-            self.assertTrue(flow["find"] and flow["preferred"] and flow["readback"], name)
+    def test_patch_steps_and_native_ladder_are_generated(self):
+        for locale in ui_flows.LOCALES:
+            patch = ui_flows.flows(locale)["track.set_instrument"]
+            self.assertEqual([step["path"] for step in patch["find"]["steps"]],
+                             ["AXValue", "AXConfirm", "AXSelected"])
+            self.assertEqual(patch["preconditions"]["replaceOnSelectionButton"], True)
+        data = json.loads(ui_flows.FILE.read_text())
+        native = ui_flows.native(data)
+        self.assertEqual(native, ui_flows.NATIVE.read_text())
+        for rows in data["locales"].values():
+            rows["track.set_mute"]["native"]["paths"].pop()
+        self.assertNotEqual(native, ui_flows.native(data))
+
+    def test_sites_need_an_action_even_after_regeneration(self):
+        data = ui_flows.generate()
+        self.assertIn("chromaverb_room_type", data["bindings"]["Scripts/song_rebuild/live_fx.py"]["s.press(pop, v)"])
+        for rows in data["locales"].values():
+            del rows["chromaverb_room_type"]
+        with self.assertRaises(ValueError):
+            ui_flows.validate(data)
+
+    def test_running_locale_controls_settings_and_menu(self):
+        locale = ui_flows.detect_locale(["File", "Edit", "Track", "Navigate"])
+        self.assertEqual(locale, "en-US")
+        self.assertEqual(ui_flows.find("settings_general", locale)["keep"], "Keep current Project open")
+        with self.assertRaises(RuntimeError):
+            ui_flows.detect_locale(["File"])
+
+    def test_pending_paths_and_selector_drift(self):
+        row = ui_flows.flows()["cycle"]
+        current = dict(locale="ko-KR", controls={"cycle": []})
+        previous = dict(current, outcomes={"cycle": {"AXPress": True, "AXValue": False}})
+        self.assertEqual(probe.pending(previous, current, {"cycle": row}),
+                         {"cycle": ["AXValue", "coordinate_click"]})
+        self.assertEqual(len(probe.pending(current, current, {"cycle": row})["cycle"]), 3)
+        self.assertNotEqual(probe.fingerprint({"title": "Mute"}), probe.fingerprint({"title": "Mute Track"}))
+
+    def test_requested_value_and_position_are_required(self):
+        self.assertFalse(probe.verified_change({"differs": True}, "-12 dB", "-9 dB"))
+        self.assertFalse(probe.verified_change({"delta": 1}, [], ["chord group d major"]))
+        self.assertFalse(probe.target_matches("send0_level", {"level_db": "-6"}, "-9 dB"))
+        self.assertTrue(probe.target_matches("send0_level", {"level_db": "-6"}, "−6.0 dB"))
+        params = {"bar": 3, "root": "C", "quality": "major"}
+        self.assertFalse(probe.target_matches("chords", params, [("C major", 4)]))
+        self.assertTrue(probe.target_matches("chords", params, [("C major", 3)]))
+
+    def test_toggle_order_and_uncertainty(self):
+        from unittest.mock import Mock, patch
+        from Scripts.score_rebuild import logic
+        ui = Mock(locale="en-US")
+        ui.v.return_value = 0
+        ui.write.side_effect = lambda *_: setattr(ui.v, "return_value", 1) or 0
+        with patch.object(logic.time, "sleep"):
+            logic.UI.drive_toggle(ui, "cycle", "window", lambda: "box", 1)
+        ui.press.assert_called_once()
+        ui.write.assert_called_once()
+        ui.click.assert_not_called()
+        ui.v.return_value = None
+        with self.assertRaises(RuntimeError):
+            logic.UI.drive_toggle(ui, "track_mute", "window", lambda: "box", 1)
+        ui.click.assert_not_called()
+
+    def test_production_tap_blocks_clipping_and_foreign_owner_before_post(self):
+        from unittest.mock import Mock, patch
+        from Scripts.score_rebuild import logic
+        driver = object.__new__(logic.UI)
+        driver.ax = Mock(app=10)
+        driver.ax.ax.AXUIElementCreateSystemWide.return_value = 22
+        driver.own, driver.at, driver.active, driver.raise_window = 1, Mock(), Mock(), Mock()
+        driver.v = Mock(return_value="AXRadioButton")
+        driver.frame = Mock(return_value=(0, 0, 50, 50))
+        driver.desc = Mock(return_value="radio")
+        driver.same = lambda left, right: left == right
+        driver.hit = Mock(return_value=(0, True))
+        with patch.object(logic.Q, "CGEventCreateMouseEvent", return_value=1), \
+                patch.object(logic.Q, "CGEventSetIntegerValueField"):
+            driver.measure = Mock(return_value=(2, [], (40, 20, 51, 30), driver.frame(), {"window": driver.frame()}))
+            self.assertTrue(probe.refusal(driver, 2))
+            driver.measure.return_value = (2, [], (40, 20, 49, 30), driver.frame(), {"window": driver.frame()})
+            self.assertTrue(probe.refusal(driver, 2, 42))
+            self.assertFalse(probe.refusal(driver, 2, 2))
+
+    def test_pane_requires_actual_window_group_on_both_dispatches(self):
+        from unittest.mock import Mock, patch
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as out, patch.object(probe, "owned"), patch.object(probe, "pane_visible") as pane:
+            it = Mock(out=Path(out))
+            pane.side_effect = [False, True, True, False, False]
+            probe.product_pane(it, {"locale": "en-US"}, "mixer")
+            self.assertEqual(it.call.call_count, 2)
+            it.call.assert_called_with("navigate.toggle_view", {"view": "mixer"})
+            pane.side_effect = [False, False]
+            with patch.object(probe.time, "monotonic", side_effect=[0, 4]), self.assertRaises(RuntimeError):
+                probe.product_pane(it, {"locale": "ko-KR"}, "inspector")
+
+    def test_failed_and_unattempted_paths_stay_pending_after_publication(self):
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        rows = {"cycle": ui_flows.flows()["cycle"]}
+        snapshot = dict(locale="ko-KR", controls={"cycle": []}, outcomes={"cycle": {"AXPress": True}})
+        required = probe.pending(None, snapshot, rows)
+        with TemporaryDirectory() as out:
+            it = SimpleNamespace(atlas_snapshot=snapshot, required=required, out=Path(out))
+            results = {"cleanup": True}
+            probe.finish(it, results, lambda k, ok, msg: results.update({k: ok}))
+            old = json.loads((it.out / "atlas.json").read_text())
+            self.assertEqual(probe.pending(old, snapshot, rows), required)
+            self.assertFalse(results["cycle/coordinate_click"])
+
+    def test_renamed_policy_changes_its_dependent_route(self):
+        old = dict(locale="en-US", controls={"track.set_mute": [], "trackMuteButton": []},
+                   definitions={"trackMuteButton": "before"})
+        current = dict(old, dependencies={"track.set_mute": ["trackMuteButton"]},
+                       definitions={"trackMuteButton": "after"})
+        self.assertEqual(set(probe.worklist(old, current)), {"track.set_mute", "trackMuteButton"})
+
+    def test_wrong_chord_and_wrong_send_level_do_not_qualify(self):
+        chord = dict(read="chords", params=dict(root="C", quality="major", bar=3))
+        for after in [[("D major", 3)], [("C major", 4)], [("C major", 3), ("C major", 3)]]:
+            self.assertFalse(probe.recipe_verified(chord, {"delta": 1}, [], after))
+        self.assertTrue(probe.recipe_verified(chord, {"delta": 1}, [], [("C major", 3)]))
+        send = dict(read="send0_level", params={"level_db": "-6"})
+        self.assertFalse(probe.recipe_verified(send, {"differs": True}, "-12 dB", "-9 dB"))
+
+    def test_unrecognized_target_fails_in_an_existing_function(self):
+        from unittest.mock import patch
+        source = Path.read_text
+        def changed(path, *args, **kwargs):
+            text = source(path, *args, **kwargs)
+            if path.name == "live_fx.py":
+                return text.replace("s.press(pop,v)", "s.press(pop,v);s.press(unknown,v)")
+            return text
+        with patch.object(Path, "read_text", changed), self.assertRaisesRegex(ValueError, "unbound drive"):
+            ui_flows.generate()
+
+    def test_swallowed_mute_requires_recovery_and_neighbor_readback(self):
+        from unittest.mock import Mock, patch
+        from Scripts.score_rebuild import logic
+        session = Mock(locale="en-US", meta={"lanes": ["target", "neighbor"]})
+        session.mapping.return_value = {"target": ("row", None), "neighbor": ("other", None)}
+        session.get.return_value = "mute"
+        session.drive_toggle = lambda *args: logic.UI.drive_toggle(session, *args)
+        state = {"target": False, "neighbor": False}
+        session.mute_state.side_effect = state.copy
+        session.v.side_effect = lambda *_: state["target"]
+        wanted = {"target": True, "neighbor": False}
+        with patch.object(logic.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "unchanged"):
+                logic.Session.set_mutes(session, wanted)
+            session.click.side_effect = lambda *_: state.update(target=True, neighbor=True)
+            with self.assertRaisesRegex(RuntimeError, "unexpected mute"):
+                logic.Session.set_mutes(session, wanted)
+            state.update(target=False, neighbor=False)
+            session.click.side_effect = lambda *_: state.update(target=True)
+            logic.Session.set_mutes(session, wanted)
+        self.assertEqual(state, wanted)
+        self.assertEqual(session.press.call_count, 3)
+        self.assertEqual(session.click.call_count, 3)
+
+    def test_generated_from_current_consumers_in_both_languages(self):
+        registry = json.loads(ui_flows.FILE.read_text())
+        self.assertEqual(registry, ui_flows.generate())
+        for locale in ("ko-KR", "en-US"):
+            flows = ui_flows.flows(locale)
+            for key in ("settings_general new_project import_midi bounce_project track_focus "
+                        "track_mute eq_bypass mixer_mute mixer_fader cycle sampler_release "
+                        "limiter_gain limiter_output_level limiter_release edit.split").split():
+                self.assertIn(key, flows)
+            for key, row in flows.items():
+                for field in ("find", "preferred", "preconditions", "readback"):
+                    self.assertTrue(row[field], (key, field))
+                self.assertIn("fallback", row)
+                for path in row["preferred"]:
+                    self.assertIn("evidence", path)
+            self.assertEqual(set(flows), set(ui_flows.flows()))
+        self.assertEqual(ui_flows.find("track_focus", "en-US")["title"], "Has Focus")
+        self.assertEqual(ui_flows.menu("import_midi", "en-US"), ("File", "Import", "MIDI File…"))
+        with self.assertRaises(ValueError):
+            ui_flows.flows("fr-FR")
+
+    def test_refuse_missing_entry_and_incomplete_click_guards(self):
+        for mutation in ("missing", "unsafe", "evidence", "version"):
+            data = json.loads(ui_flows.FILE.read_text())
+            controls = data["locales"]["en-US"]
+            if mutation == "missing":
+                del controls["track_focus"]
+            elif mutation == "unsafe":
+                controls["track_focus"]["fallback"]["requires"].remove("system_hit_is_target")
+            elif mutation == "version":
+                data["logic"]["measured_host"] += " (different build)"
+            else:
+                controls["track_focus"]["preferred"][0]["state"] = "measured"
+            with self.assertRaises(ValueError, msg=mutation):
+                ui_flows.validate(data)
+
+    def test_worklist_includes_missing_new_and_changed_capabilities(self):
+        before = {"a": [{"actions": ["AXPress"]}], "b": [], "c": [1]}
+        after = {"a": [{"actions": []}], "b": [], "d": [2]}
+        self.assertEqual(ui_flows.changed(before, after), ["a", "c", "d"])
+
+    def test_fallback_requires_proved_zero_and_full_frame(self):
+        self.assertTrue(ui_flows.needs_focus_click(0))
+        self.assertFalse(ui_flows.needs_focus_click(1))
+        for bad in (None, "0", -1):
+            with self.assertRaises(RuntimeError):
+                ui_flows.needs_focus_click(bad)
+        for frame in (None, (0, 0, 2, 11), (1, 1, 1, 2)):
+            self.assertFalse(ui_flows.inside(frame, (0, 0, 10, 10)))
+        self.assertTrue(ui_flows.inside((1, 1, 2, 2), (0, 0, 10, 10)))
+
+    def test_all_ax_routes_have_bound_selectors_and_language_specific_names(self):
+        for locale in ui_flows.LOCALES:
+            atlas = ui_flows.registry()["atlas"][locale]
+            for key, paths in ui_flows.swift_tables()[0].items():
+                if "Accessibility" in paths:
+                    spec = ui_flows.find(key, locale)
+                    self.assertTrue(spec.keys() & {"policy", "controls", "selectors", "menu"}, key)
+                    for policy in spec.get("controls", []):
+                        self.assertIn(policy, atlas)
+            self.assertIn("AXCheckBox", atlas["trackMuteButton"]["roles"])
+        self.assertNotIn("Stumm", ui_flows.registry()["atlas"]["en-US"]["trackMuteButton"]["labels"])
+
+    def test_live_worklist_rejects_locale_changes_and_only_retries_drift(self):
+        old = dict(locale="ko-KR", logic={"version": "12.3"}, controls={"mute": [1], "cycle": []})
+        current = dict(old, logic=ui_flows.LOGIC, controls={"mute": [1], "cycle": [2]})
+        self.assertEqual(probe.worklist(old, current), ["cycle"])
+        with self.assertRaises(RuntimeError):
+            probe.worklist(dict(old, locale="en-US"), current)
+
+    def test_unknown_capabilities_never_mean_no_actions_or_read_only(self):
+        from types import SimpleNamespace
+        it = SimpleNamespace(ax=SimpleNamespace(f={
+            "AXUIElementCopyActionNames": lambda *_: (-25200, []),
+            "AXUIElementIsAttributeSettable": lambda *_: (-25200, False),
+        }))
+        result = probe.capabilities(it, "item")
+        self.assertIsNone(result["actions"])
+        self.assertIsNone(result["settable"])
+
+    def test_refuse_a_different_hit_even_in_logic(self):
+        self.assertFalse(ui_flows.target_hit(0, "other", "target"))
+        self.assertFalse(ui_flows.target_hit(-25200, "target", "target"))
+        self.assertFalse(ui_flows.target_hit(0, None, None))
+        self.assertTrue(ui_flows.target_hit(0, "target", "target"))
+
+    def test_fx_controls_use_the_actual_plugin_and_tolerance(self):
+        self.assertEqual(ui_flows.slider("Limiter", "Gain", .05), "Gain")
+        self.assertEqual(ui_flows.slider("ChromaVerb", "Decay Time", .1), "Decay Time")
+        self.assertEqual(ui_flows.slider("Channel EQ", "High Shelf Frequency", .5), "High Shelf Frequency")
+        with self.assertRaises(ValueError):
+            ui_flows.slider("Limiter", "Gain", .5)
+        self.assertEqual(ui_flows.release_keys(["Filter Release", "Env 1 Release"]), ["Env 1 Release"])
+        self.assertEqual(ui_flows.release_keys(["Filter Release", "Other Release"]), ["Filter Release", "Other Release"])
+        self.assertEqual(ui_flows.release_keys(["Filter Release"]), [])
+
+    def test_pipeline_identifier_and_menu_sites_project_from_code(self):
+        for loc in ui_flows.LOCALES:
+            rows = ui_flows.flows(loc)
+            self.assertEqual(rows["bounce.812"]["find"]["identifier"], "_NS:812")
+            self.assertEqual(rows["bounce.812"]["find"]["role"], "AXPopUpButton")
+            self.assertIn("PathTextField", ui_flows.registry()["atlas"][loc])
+        self.assertEqual(ui_flows.pipeline_menu(("트랙", "트랙 이름 변경"), "en-US"), ("Track", "Rename Track"))
+        self.assertEqual(ui_flows.pipeline_menu(("파일", "저장"), "en-US"), ("File", "Save"))
+        with self.assertRaises(ValueError):
+            ui_flows.pipeline_menu(("파일", "unknown"), "en-US")
+
+    def test_live_trials_follow_the_worklist_and_exclude_server_only_oracles(self):
+        rows = probe.trials(ui_flows.flows(), ["edit.split", "project.get_regions", "track.create_audio"])
+        self.assertEqual({r["op"] for _, r in rows}, {"edit.split", "tracks.create_audio"})
+        self.assertFalse(probe.trials(ui_flows.flows(), []))
+        self.assertFalse(probe.trials(ui_flows.flows(), ["edit.cut", "edit.copy", "project.quit"]))
+        self.assertFalse(probe.verified_change({"equals": 1}, 0, 0))
+        self.assertTrue(probe.verified_change({"equals": 1}, 0, 1))
+        self.assertFalse(probe.verified_change({"reply_says": {"success": True}}, 0, 1))
+
+    def test_evidence_is_bound_to_control_path_host_and_real_date(self):
+        data = json.loads(ui_flows.FILE.read_text())
+        sample = dict(logic=ui_flows.LOGIC, locale="ko-KR", date="2026-12-26T01:00:00+00:00",
+                      control="track_focus", path="AXPress", verified=True, observed=1, before=0, expected=1)
+        ui_flows.apply_evidence(data, [sample])
+        self.assertEqual(data["locales"]["ko-KR"]["track_focus"]["preferred"][0]["state"], "measured")
+        self.assertEqual(data["locales"]["en-US"]["track_focus"]["preferred"][0]["state"], "unmeasured")
+        for wrong in (dict(date="today"), dict(control="track_mute"), dict(locale="en-US"),
+                      dict(logic={}), dict(path="MCU"), dict(observed=0)):
+            data["locales"]["ko-KR"]["track_focus"]["preferred"][0]["evidence"] = dict(sample, **wrong)
+            with self.assertRaises(ValueError):
+                ui_flows.validate(data)
+
+    def test_swallowed_press_cannot_be_promoted_by_later_success(self):
+        data = json.loads(ui_flows.FILE.read_text())
+        sample = dict(logic=ui_flows.LOGIC, locale="ko-KR", date="2026-12-26T01:00:00+00:00",
+                      control="track_focus", path="AXPress", verified=True, observed=1, before=0, expected=1)
+        ui_flows.apply_evidence(data, [dict(sample, verified=False, observed=0), sample])
+        self.assertEqual(data["locales"]["ko-KR"]["track_focus"]["preferred"][0]["state"], "unmeasured")
+
+    def test_zero_ax_status_without_a_state_change_is_a_failed_observation(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock, patch
+        with TemporaryDirectory() as out:
+            it = Mock(out=Path(out))
+            it.get.return_value = 1
+            it.ax.perform.return_value = 0
+            with patch.object(probe, "owned"), patch.object(probe, "capabilities", return_value={"actions": ["AXPress"]}), \
+                    patch.object(probe.time, "monotonic", side_effect=(0, 3)):
+                result = probe.attempt(it, {}, "track_focus", "AXPress", lambda: "radio", 1, lambda: 0)
+            self.assertEqual(result, 0)
+            self.assertIs(json.loads((it.out / "evidence.jsonl").read_text())["verified"], False)
+            it.ax.perform.assert_called_once()
+
+    def test_crawl_matches_policy_roles_and_does_not_record_unrelated_titles(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        roots = {"app": {"AXWindows": ["window"], "AXMenuBar": "menu"},
+                 "window": {"AXRole": "AXWindow", "AXTitle": "Private song"},
+                 "menu": {"AXRole": "AXMenuBar"},
+                 "bar": {"AXRole": "AXToolbar"},
+                 "cycle": {"AXRole": "AXCheckBox", "AXIdentifier": "controlBar/cycleButton", "AXDescription": "Cycle"},
+                 "wrong": {"AXRole": "AXTextField", "AXTitle": "Mute"},
+                 "fader": {"AXRole": "AXSlider", "AXHelp": "Volume fader. Set level."}}
+        children = {"window": ["bar", "wrong", "fader"], "bar": ["cycle"]}
+        it = SimpleNamespace(app=lambda: "app", get=lambda el, key: roots[el].get(key),
+                             ax=SimpleNamespace(children=lambda el: children.get(el, [])))
+        with patch.object(probe, "capabilities", return_value={"actions": [], "settable": False}):
+            nodes, controls = probe.crawl(it, "en-US")
+        self.assertNotIn("Private song", json.dumps(nodes))
+        self.assertEqual(len(controls["cycle"]), 1)
+        self.assertEqual(len(controls["transport.toggle_cycle"]), 1)
+        self.assertEqual(len(controls["mixer.set_volume"]), 1)
+        self.assertEqual(controls["trackMuteButton"], [])
+
+    def test_swift_identifiers_are_not_confined_to_control_bar_buttons(self):
+        for locale in ui_flows.LOCALES:
+            atlas = ui_flows.registry()["atlas"][locale]
+            for identifier in ("replaceOnSelectionButton", "Track Headers", "OKButton",
+                               "Transport", "GoToWindow", "open-panel", "deselectAll:", "selectAll:"):
+                self.assertEqual(atlas[identifier]["identifier"], identifier)
+
+    def test_setup_controls_are_not_lost_outside_the_router(self):
+        for locale in ui_flows.LOCALES:
+            for name, label in (("system.setup_control_surface", "controlSurfaceAddButton"),
+                                ("system.setup_arm_key", "recordArmKeyCommandName"),
+                                ("system.setup_midi_key_commands", "learnNewAssignmentControl")):
+                row = ui_flows.flows(locale)[name]
+                self.assertTrue(row["preconditions"]["consent"])
+                self.assertIn(label, row["find"]["controls"])
 
     def test_the_pipeline_reads_labels_from_the_registry(self):
         self.assertEqual(ui_flows.find("track_focus")["title"], "포커스 있음")

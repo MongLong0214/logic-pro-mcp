@@ -18,7 +18,7 @@ extension ResourceHandlers {
         }
         let body = wrapWithCacheEnvelope(bodyJSON: encodeJSON(observation.snapshot), fetchedAt: Date(),
             extras: ["source": "ax_live", "readable": true, "complete": false, "coverage": "partial",
-                "project_file_path": observation.projectFilePath,
+                "project_file_path": observation.projectFilePath, "generation": observation.generation,
                 "reason": "tempo_list_count_agreement_only",
                 "observation_source": "ax_tempo_list_two_pass_count_agreement"])
         return .init(contents: [.text(body, uri: uri, mimeType: "application/json")])
@@ -31,15 +31,17 @@ extension ResourceHandlers {
         targetRegistry: TargetRegistry? = nil
     ) async throws -> ReadResource.Result {
         ReadTimeline.mark("transport_read_route")
+        let version = await cache.currentVersion(for: .transport)
         let liveRefresh = await readLiveTransportState(router: router)
         ReadTimeline.mark(liveRefresh.state == nil ? "transport_live_unavailable" : "transport_live_read")
         if let liveState = liveRefresh.state {
-            await cache.updateTransport(liveState)
+            guard await cache.updateTransport(liveState, ifCurrent: version) else { return staleResource(uri) }
         }
 
-        let state = await cache.getTransport()
-        let hasDocument = await cache.getHasDocument()
-        let axOccluded = await cache.getAXOccluded()
+        let snapshot = await cache.auditSnapshot()
+        let state = snapshot.transport
+        let hasDocument = snapshot.hasDocument
+        let axOccluded = snapshot.axOccluded
         // v3.1.1 (T-9) — unified `{cache_age_sec, fetched_at, data}` envelope.
         // v3.1.4 — `ax_occluded` added so clients can detect when the
         // StatePoller is preserving cache through a modal-dialog or
@@ -68,6 +70,10 @@ extension ResourceHandlers {
                 bodyJSON: body
             )) { _, new in new }
         }
+        let current = await cache.currentVersion(for: .transport)
+        guard current.projectEpoch == version.projectEpoch,
+              current.sectionRevision == version.sectionRevision &+ (liveRefresh.state == nil ? 0 : 1)
+        else { return staleResource(uri) }
         // #1565: where this read spent its time (`ReadTimeline`), when it ran under one.
         if let timeline = ReadTimeline.current {
             timeline.record("response_encode")
@@ -115,11 +121,12 @@ extension ResourceHandlers {
         cachedState: TransportState
     ) -> [String: Any] {
         if liveRefresh.state != nil {
-            return ["source": "ax_live"]
+            return ["source": "ax_live", "acquisition": "request"]
         }
 
         let hasCachedState = cachedState.lastUpdated > .distantPast
         var extras: [String: Any] = [
+            "acquisition": hasCachedState ? "cache" : "default",
             "source": hasCachedState ? "cache" : "default",
             "unverified": true,
             "stale": hasCachedState,
@@ -312,11 +319,13 @@ extension ResourceHandlers {
         let complete = false
         var extras: [String: Any] = [
             "source": source,
+            "acquisition": liveTracks.isEmpty ? source : "cache",
             "readable": observedLive,
             "complete": complete,
             "verified_empty": observedLive && complete && tracksOut.isEmpty,
         ]
         if observedLive {
+            extras["observed_at_unix"] = cacheFetchedAt.timeIntervalSince1970
             if !collapsedStacks.isEmpty {
                 extras["reason"] = "collapsed_track_stack"
                 extras["collapsed_stacks"] = collapsedStacks

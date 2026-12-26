@@ -480,6 +480,26 @@ struct RoutingGraphTests {
         #expect(!decision.writeAttempted)
     }
 
+    @Test func observedSendsFollowTheirControlsAcrossPaddingAndRefuseAmbiguity() throws {
+        let b = FakeAXRuntimeBuilder()
+        func edge(_ ordinal: Int, _ bus: Int, _ id: Int) -> RoutingEdge {
+            let control = AXLogicProElements.AssignedSendMenuControl(ordinal: ordinal, group: b.element(id),
+                list: b.element(id + 1), bypass: b.element(id + 2), sourcePath: [b.element(1)], parentProxy: b.element(2))
+            return .init(kind: .send, source: "mix_a", destination: "bus_\(bus)", send: nil,
+                provenance: .axSendMenuCheckmark, observedSendOrdinal: ordinal, sendWitness: .init(control: control))
+        }
+        let old = edge(1, 1, 10), new = edge(2, 2, 10)
+        let before = graph(edges: [old])
+        let diff = routingDiff(before: before, after: graph(edges: [new]))
+        #expect(diff.observedSendChanges == [.init(before: old, after: new)])
+        #expect(diff.ambiguousSendSources.isEmpty)
+        for rows in [[new, new], [edge(1, 2, 20)], [try JSONDecoder().decode(RoutingEdge.self, from: JSONEncoder().encode(new))]] {
+            let ambiguous = routingDiff(before: before, after: graph(edges: rows))
+            #expect(ambiguous.observedSendChanges.isEmpty)
+            #expect(ambiguous.ambiguousSendSources == ["mix_a"])
+        }
+    }
+
     @Test func graphDiffDetectsAddedRemovedAndChangedSends() {
         let unchanged = send(slot: 3, bus: 1, level: 0.25)
         let changedBefore = send(slot: 0, bus: 1, level: 0.5)

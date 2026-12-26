@@ -40,6 +40,7 @@ enum OfflineProjectEditor {
         case sendAdd(channel: String, bus: Int, decibels: Double?, mode: String?, bypassed: Bool?)
         case sendRemove(channel: String, slot: Int)
         case sendMode(channel: String, slot: Int, mode: String)
+        case trackDelete(channel: String)
         case trackMove(channel: String, target: String, before: Bool)
         case pluginInsert(channel: String, slot: Int?, plugin: String, donor: PluginDonor?)
         case pluginReplace(channel: String, slot: Int, plugin: String, donor: PluginDonor?)
@@ -76,13 +77,29 @@ enum OfflineProjectEditor {
                 try data.importWAV(onTrackOf: r, atTick: t, name: URL(fileURLWithPath: w).lastPathComponent, wav: [UInt8](raw), folder: f)
             case let .trackName(c, n): try data.renameTrack(c, to: n)
             case let .trackColour(c, i): try data.setTrackColour(c, i)
-            case let .output(c, d): try data.setOutput(c, to: d)
+            case let .output(c, d):
+                _ = try data.channel(c)
+                var next = data
+                try next.prepareReturn(for: d)
+                try next.setOutput(c, to: d)
+                data = next
             case let .input(c, s): try data.setInput(c, from: s)
             case let .sendLevel(c, k, db): try data.setSendLevel(c, slot: k, decibels: db)
-            case let .sendBus(c, k, b): try data.setSendBus(c, slot: k, bus: b)
-            case let .sendAdd(c, b, db, m, by): try data.addSend(c, bus: b, decibels: db, mode: m, bypassed: by)
+            case let .sendBus(c, k, b):
+                _ = try data.send(c, slot: k)
+                var next = data
+                try next.prepareReturn(for: "Bus \(b)")
+                try next.setSendBus(c, slot: k, bus: b)
+                data = next
+            case let .sendAdd(c, b, db, m, by):
+                _ = try data.channel(c)
+                var next = data
+                try next.prepareReturn(for: "Bus \(b)")
+                try next.addSend(c, bus: b, decibels: db, mode: m, bypassed: by)
+                data = next
             case let .sendRemove(c, k): try data.removeSend(c, slot: k)
             case let .sendMode(c, k, m): try data.setSendMode(c, slot: k, mode: m)
+            case let .trackDelete(c): try data.deleteTrack(c)
             case let .trackMove(c, t, before):
                 if before { try data.moveTrack(c, before: t) } else { try data.moveTrack(c, after: t) }
             case let .pluginInsert(c, k, n, d): try data.insertPlugin(channel: c, at: k, plugin: n, from: try d?.source() ?? .bundled)
@@ -139,6 +156,7 @@ enum OfflineProjectEditor {
         /// Set when the edits come from an organize plan: the file must still be the one planned.
         var organize: OfflineOrganize.Plan?
         var automationRefs: [String: String] = [:]
+        var flexProof: FlexPitchProof?
     }
 
     /// Logic, driven by document path only. Production uses AppleScript; tests inject a fake.
@@ -160,6 +178,7 @@ enum OfflineProjectEditor {
         /// The installed Logic's version for the version gate (`OfflineVersionGate`); nil when the
         /// session does not drive a real Logic and the installed version is not checked.
         var logicVersion: (@Sendable () -> String?)? = nil
+        var flexBounce: (@Sendable (String, Int, Int) async -> Double?)? = nil
     }
 
     struct Outcome {
@@ -183,9 +202,32 @@ enum OfflineProjectEditor {
             guard source.hasPrefix("/"), source.hasSuffix(".logicx") else { throw fail("target_ref needs an absolute .logicx source") }
             refs = try load(URL(fileURLWithPath: source)).automationRefs()
         }
+        var flexProof: FlexPitchProof?
         let ops: [Operation] = try raw.map { edit in
             var e = edit
             let field = e["field"] as? String ?? ""
+            if field.hasPrefix("flex_") || e["saved_note_ref"] != nil || e["region_ref"] != nil, e.keys.contains(where: { $0.hasSuffix("_ref") && $0 != "target_ref" && $0 != "note_ref" }) {
+                throw fail("unsupported reference parameter")
+            }
+            if e["note_ref"] != nil || (field.hasPrefix("flex_") && params["confirmed"] != nil) {
+                guard field.hasPrefix("flex_"), raw.count == 1, destination != nil,
+                      let reference = e.removeValue(forKey: "note_ref") as? String, reference.hasPrefix("fp_"), reference.count == 67,
+                      let region = e["region"] as? String, source.hasPrefix("/"), source.hasSuffix(".logicx"),
+                      e["note"] == nil else { throw fail("a Flex edit needs a live note_ref instead of an ordinal, one region and a destination") }
+                let change = e["change"] as? [String: Any]
+                var delta: Double?
+                if field == "flex_notes" {
+                    guard Set(e.keys) == ["field", "region", "change"], let change else { throw fail("unexpected Flex selector") }
+                    if let value = change["pitch_by"] {
+                        guard change.count == 1, let number = value as? NSNumber, number.doubleValue.isFinite else { throw fail("pitch_by must be a single shift") }
+                        delta = number.doubleValue
+                    }
+                }
+                let url = canonical(URL(fileURLWithPath: source))
+                let proof = try FlexPitchProof.resolve(url, data: load(url), region: region, reference: reference, number: nil, delta: delta)
+                flexProof = proof
+                e["note"] = proof.number
+            }
             if let ref = e.removeValue(forKey: "target_ref") {
                 guard field.hasPrefix("automation_"), e["channel"] == nil else { throw fail("use target_ref alone for an automation lane") }
                 guard let ref = ref as? String, let label = refs.first(where: { $0.value == ref })?.key else {
@@ -297,6 +339,8 @@ enum OfflineProjectEditor {
                 let db: Double? = e["level_db"] == nil ? nil : try number("level_db")
                 return .sendAdd(channel: try need(channel, "channel"), bus: try integer(), decibels: db,
                                 mode: e["mode"] as? String, bypassed: e["bypass"] as? Bool)
+            case "track_delete" where Set(e.keys) == ["field", "channel"]:
+                return .trackDelete(channel: try need(channel, "channel"))
             case "track_sort":
                 let before = e["before"] as? String, after = e["after"] as? String
                 guard (before == nil) != (after == nil), let t = before ?? after, !t.isEmpty else {
@@ -329,7 +373,7 @@ enum OfflineProjectEditor {
                 throw fail("unsupported field \(field.isEmpty ? "(none)" : field); supported: fader_db, pan, mute, solo, tempo, tempo_point, tempo_add, transpose, velocity, quantize, import_midi, import_wav, region_tick, region_name, region_duplicate, marker_tick, marker_name, marker_delete, marker_create, track_name, track_color, output, input, send_level, send_destination, send_add, send_remove, send_mode, track_sort, plugin_insert, plugin_replace, plugin_remove, instrument, track_create, track_duplicate, track_stack, \(TimelineEdit.fields.joined(separator: ", "))")
             }
         }
-        return Request(source: source, destination: destination, owned: owned, operations: ops, automationRefs: refs)
+        return Request(source: source, destination: destination, owned: owned, operations: ops, automationRefs: refs, flexProof: flexProof)
     }
 
     // MARK: - Files
@@ -353,14 +397,14 @@ enum OfflineProjectEditor {
             let data = try load(URL(fileURLWithPath: path))
             return Outcome(success: true, json: ["success": true, "path": path, "file_format": data.fileFormat,
                                                 "editable_format": LogicProjectData.supportedFileFormats.contains(data.fileFormat),
-                                                "project": snapshot(data), "write_attempted": false])
+                                                "project": snapshot(data, project: canonical(URL(fileURLWithPath: path))), "write_attempted": false])
         } catch {
             return Outcome(success: false, json: ["success": false, "verified": false, "state": "C", "error": "element_not_found",
                                                  "hint": "\(error)", "write_attempted": false])
         }
     }
 
-    static func snapshot(_ data: LogicProjectData) -> [String: Any] {
+    static func snapshot(_ data: LogicProjectData, project: URL? = nil) -> [String: Any] {
         var out: [String: Any] = [
             "channels": data.channels().map { c -> [String: Any] in
                 ["channel": c.label, "fader_db": c.faderDB.map { ($0 * 100).rounded() / 100 } as Any? ?? "-inf",
@@ -387,7 +431,31 @@ enum OfflineProjectEditor {
                                     "length": r.length as Any? ?? NSNull(),
                                     "editable": r.kind == .midi && r.aliases == 1 && !r.keyEvent]
             if r.kind == .midi { o["events"] = data.regionEvents(r) }
-            if r.kind == .audio { o["flex_notes"] = data.flexSnapshot(r) }
+            if r.kind == .audio {
+                let notes = data.flexNotes(entryHead: r.entryHead, regionStart: r.start)
+                var issue = data.flexAnalysisIssue(r, notes: notes)
+                if issue == nil, data.audioRegionRecord(entryHead: r.entryHead) == nil { issue = "missing_audio_region" }
+                var rows = data.flexSnapshot(r)
+                if let issue {
+                    o["flex_partial_reason"] = issue
+                    for i in rows.indices {
+                        rows[i]["region_ref"] = nil
+                        rows[i]["saved_note_ref"] = nil
+                        rows[i]["saved_analysis_complete"] = false
+                        rows[i]["partial_reason"] = issue
+                    }
+                }
+                o["flex_analysis_status"] = issue == nil ? "saved" : (issue == "no_saved_analysis" ? "absent" : "partial")
+                if issue == nil, let project, let generation = FlexPitchLive.observe(project, data: data, region: r) {
+                    for i in rows.indices {
+                        if let saved = rows[i]["saved_note_ref"] as? String {
+                            rows[i]["note_ref"] = FlexPitchLive.token(generation, saved)
+                        }
+                    }
+                    o["flex_analysis_status"] = "editor_bound"
+                }
+                o["flex_notes"] = rows
+            }
             return o
         }
         return out
@@ -428,7 +496,7 @@ enum OfflineProjectEditor {
                 out["plugins:\(c.label)#\(k)"] = slots.map { "\($0.position):\($0.name):\($0.bypassed)" }.joined(separator: ",")
             }
             let sends = sendsOf[c.owner] ?? []
-            if !sends.isEmpty { out["sends:\(c.label)#\(k)"] = sends.map { "\($0.slot):\($0.bus):\($0.levelWord):\(data.sendMode($0)):\(data.sendBypassed($0))" }.joined(separator: ",") }
+            out["sends:\(c.label)#\(k)"] = sends.map { "\($0.slot):\($0.bus):\($0.levelWord):\(data.sendMode($0)):\(data.sendBypassed($0))" }.joined(separator: ",")
         }
         if let run = try? data.arrangeRun() {
             let rows = data.arrangeRows(run)
@@ -465,9 +533,14 @@ enum OfflineProjectEditor {
         var markerTick: [Int: Int] = [:], markerName: [Int: String] = [:]
         func slot(_ m: String) throws -> Int { try scratch.marker(m).textSlot }
         var structural = false
+        var verifyInserts = false
         for op in ops {
             switch op {
-            case let .fader(c, db): values["fader_word:\(c)"] = "\(try LogicProjectData.faderWord(decibels: db))"; channelKeys(c)
+            case let .fader(c, db):
+                let word = try LogicProjectData.faderWord(decibels: db)
+                values["fader_word:\(c)"] = String(word)
+                if values["return_fader:\(c)"] != nil { values["return_fader:\(c)"] = String(word >> 24) }
+                channelKeys(c)
             case let .pan(c, v): values["pan:\(c)"] = "\(v)"; channelKeys(c)
             case let .mute(c, on): values["mute:\(c)"] = "\(on)"; channelKeys(c)
             case let .solo(c, on): values["solo:\(c)"] = "\(on)"; channelKeys(c)
@@ -500,6 +573,11 @@ enum OfflineProjectEditor {
             case let .sendLevel(c, k, db): values["send_level:\(k):\(c)"] = "\(try LogicProjectData.sendLevelWord(decibels: db))"; channelKeys(c)
             case let .sendBus(c, k, b): values["send_bus:\(k):\(c)"] = "\(b)"; channelKeys(c)
             case let .sendAdd(c, _, _, _, _), let .sendRemove(c, _), let .sendMode(c, _, _): channelKeys(c)
+            case let .trackDelete(c):
+                let id = try scratch.trackObject(forChannel: c).objectID
+                values["deleted:\(id):\(c)"] = c.hasPrefix("Audio ") ? "released" : "retained"
+                channelKeys(c)
+                touched.formUnion(["track_order", "track_stacks"])
             case let .trackMove(c, _, _): channelKeys(c); touched.formUnion(["track_order", "track_stacks"])
             case .trackCreate, .trackDuplicate, .trackStack: touched.insert("track_order")
             case let .pluginInsert(c, _, _, _), let .pluginReplace(c, _, _, _), let .pluginRemove(c, _), let .instrument(c, _, _): channelKeys(c)
@@ -512,8 +590,25 @@ enum OfflineProjectEditor {
             if case .trackCreate = op { structural = true }
             if case .trackDuplicate = op { structural = true }
             if case .trackStack = op { structural = true }
+            let previousChannels: Set<String>
+            switch op {
+            case .sendAdd, .sendBus, .output: previousChannels = Set(scratch.channels().map(\.label))
+            default: previousChannels = []
+            }
             let beforeOp = structural ? state(scratch) : [:]
+            let oldBase: Int?
+            switch op {
+            case .sendAdd, .sendRemove: oldBase = scratch.slotIndexBase()
+            default: oldBase = nil
+            }
             try op.apply(to: &scratch)
+            if let oldBase, scratch.slotIndexBase() != oldBase { verifyInserts = true }
+            if !previousChannels.isEmpty {
+                for c in scratch.channels() where c.label.hasPrefix("Aux ") && !previousChannels.contains(c.label) {
+                    channelKeys(c.label)
+                    values["return_fader:\(c.label)"] = "90"
+                }
+            }
             if structural {
                 // A new track adds channels, rows and objects: every key the op changed or made is its own.
                 let afterOp = state(scratch)
@@ -522,6 +617,13 @@ enum OfflineProjectEditor {
                 touched.formUnion(Set(beforeOp.keys).subtracting(afterOp.keys))
                 structural = false
             }
+        }
+        if verifyInserts {
+            // Rebasing also moved keys on channels the caller never edited. Require their
+            // inserts to survive both Logic saves without exempting them from collateral checks.
+            _ = try scratch.insertSlotsByOwner()
+            values["send_layout"] = sendLayout(scratch)
+            for (key, value) in state(scratch) where key.hasPrefix("plugins:") { values[key] = value }
         }
         let final = scratch.markers()
         for (slot, tick) in markerTick {
@@ -546,6 +648,26 @@ enum OfflineProjectEditor {
             .merging(requested) { a, _ in a }
     }
 
+    /// Only the rebase fields. Other mixer bytes can change on a normal Logic save.
+    private static func sendLayout(_ data: LogicProjectData) -> String {
+        var fields: [String] = []
+        for r in data.records {
+            if data.isChannelCountRecord(r) {
+                fields.append("count=\(data.bytes[r.payload + 60])")
+            } else if data.isMixerRecord(r) {
+                let n = LogicProjectData.u16(data.bytes, r.payload + 26)
+                let base = LogicProjectData.u16(data.bytes, r.payload + 28)
+                guard r.payloadSize == 201 + 4 * n else {
+                    fields.append("\(r.owner)=\(base)/invalid-\(n)-\(r.payloadSize)")
+                    continue
+                }
+                let flags = (0..<n).map { String(LogicProjectData.u32(data.bytes, r.payload + 132 + 4 * $0)) }
+                fields.append("\(r.owner)=\(base)/" + flags.joined(separator: ","))
+            }
+        }
+        return fields.joined(separator: "|")
+    }
+
     /// What a `requested` or `state` key reads in `data`.
     static func observe(_ keys: some Sequence<String>, in data: LogicProjectData) -> [String: String] {
         let full = state(data)
@@ -559,6 +681,28 @@ enum OfflineProjectEditor {
             let label = key.split(separator: ":", maxSplits: 1).last.map(String.init) ?? ""
             let value: String?
             switch key.split(separator: ":", maxSplits: 1).first.map(String.init) ?? key {
+            case "deleted":
+                let parts = label.split(separator: ":", maxSplits: 1)
+                if parts.count == 2, let id = Int(parts[0]), let run = try? data.arrangeRun(), let flat = try? data.flatRun(run),
+                   let channel = data.routedChannels().first(where: { $0.label == String(parts[1]) }),
+                   !run.contains(where: { data.rowObject(data.records[$0]) == id }),
+                   flat.filter({ data.rowObject(data.records[$0]) == id }).count == 1,
+                   let registry = data.records.first(where: { $0.tag == LogicProjectData.Registry.tag }) {
+                    let gone = LogicProjectData.goneObjectIDs(Array(data.bytes[registry.payload..<registry.end]), floor: id)
+                    let objects = data.trackObjects().filter { $0.objectID == id }
+                    if gone.contains(id), objects.isEmpty, !channel.inUse, channel.own.allSatisfy({ $0 == 0 }) {
+                        value = "released"
+                    } else if !gone.contains(id), channel.inUse, objects.count == 1, objects.first?.uuid == channel.own {
+                        value = "retained"
+                    } else { value = nil }
+                } else { value = nil }
+            case "send_layout": value = sendLayout(data)
+            case "return_fader":
+                if let channel = try? data.channel(label) {
+                    let rows = data.records.filter { data.isMixerRecord($0) && $0.owner == channel.owner }
+                    let bytes = Set(rows.map { data.bytes[$0.payload + LogicProjectData.Channel.faderByteAt] })
+                    value = bytes.count == 1 ? bytes.first.map { String($0) } : nil
+                } else { value = nil }
             case "fader_word": value = (try? data.channel(label)).map { "\($0.faderWord)" }
             case "pan": value = (try? data.channel(label)).map { "\($0.pan)" }
             case "mute": value = (try? data.channel(label)).map { "\($0.mute)" }
@@ -729,8 +873,11 @@ enum OfflineProjectEditor {
             }
             edited = original
             for op in request.operations {
-                if case .timeline(.automationTrim(let lane, _, _)) = op {
+                switch op {
+                case .timeline(.automationTrim(let lane, _, _)), .timeline(.automationChange(let lane, _)),
+                     .timeline(.automationDelete(let lane, _)):
                     inverse.append(try lane.restoreEdit(in: edited))
+                default: break
                 }
                 try op.apply(to: &edited)
             }
@@ -758,13 +905,46 @@ enum OfflineProjectEditor {
             return refuse("invalid_params", "\(error)")
         }
 
+        if let plan = request.organize {
+            guard let identity = try? OfflineOrganize.identity(request.source),
+                  identity == plan.json["bundle_identity"], canonical(URL(fileURLWithPath: request.source)) == source,
+                  let current = try? load(source), OfflineOrganize.sha256(current.bytes) == plan.sourceSHA256 else {
+                return refuse("stale_snapshot", "The source bundle changed before writing.")
+            }
+            if Task.isCancelled { return refuse("cancelled", "Cancelled before creating the copy.") }
+        }
         // Write: a copy we create, or the owned project after a backup beside it.
         var backup: URL?
         var copied = false
+        var beforeHz: Double?
+        let proof = request.flexProof
+        let flex = request.operations.contains { op in
+            switch op {
+            case .timeline(.flexNotes), .timeline(.flexTiming): return true
+            default: return false
+            }
+        }
+        if flex, session.logicVersion != nil, proof == nil {
+            return refuse("invalid_params", "Flex requires a fresh note_ref")
+        }
         do {
+            if flex {
+                try proof?.validate(source, expected: original)
+                try Task.checkCancellation()
+            }
             if request.destination != nil {
                 try fm.copyItem(at: source, to: target)
                 copied = true
+                if let proof {
+                    try proof.checkCopy(target, expected: original)
+                    if proof.delta != nil {
+                        let hz = try await proof.measure(target, expected: original, session: session)
+                        guard abs(69 + 12 * log2(hz / 440) - proof.pitch) <= 0.15 else {
+                            throw LogicProjectData.Failure.outOfRange("before render disagrees with the analysed note")
+                        }
+                        beforeHz = hz
+                    }
+                }
             } else {
                 let stamp = Int(now().timeIntervalSince1970)
                 let b = source.deletingLastPathComponent().appendingPathComponent(
@@ -783,9 +963,33 @@ enum OfflineProjectEditor {
                     throw LogicProjectData.Failure.outOfRange("the project's media folder already holds a different file named \(dest.lastPathComponent); rename the WAV before importing it")
                 }
             }
-            try Data(edited.bytes).write(to: projectDataURL(target), options: .atomic)
+            let output = try projectDataURL(target)
+            let contents = Data(edited.bytes)
+            if flex {
+                guard await session.openDocuments() == [] else {
+                    throw LogicProjectData.Failure.outOfRange("cannot establish that Logic is still empty")
+                }
+                try proof?.checkCopy(target, expected: original)
+                try proof?.validate(source, expected: original)
+                guard try projectDataURL(target) == output else {
+                    throw LogicProjectData.Failure.outOfRange("Flex output path changed")
+                }
+                try Task.checkCancellation()
+            }
+            if request.organize != nil && Task.isCancelled {
+                return refuse("cancelled", "Cancelled before writing edits.", ["write_attempted": copied, "path": target.path])
+            }
+            try contents.write(to: output, options: .atomic)
             if request.destination != nil { recordOwned(target, ledger: ownershipLedger) }
         } catch {
+            if flex {
+                let open = copied ? await isOpen(target, session) != false : false
+                let unchanged = (try? load(source).bytes) == original.bytes
+                return refuse("ax_write_failed", "Flex write stopped: \(error)", [
+                    "write_attempted": copied || backup != nil, "source_unchanged": unchanged,
+                    "document_left_open": open, "path": target.path, "copy_retained": copied,
+                    "safe_to_retry": false])
+            }
             // The destination copy exists once copied: that is a write, even if the edit then failed.
             return refuse("ax_write_failed", "writing the project failed: \(error.localizedDescription)",
                           ["write_attempted": copied, "path": target.path])
@@ -796,6 +1000,11 @@ enum OfflineProjectEditor {
         var leftOpen = false
         var verified: LogicProjectData?
         for round in 1...2 where failure == nil {
+            if request.organize != nil && Task.isCancelled {
+                failure = "Cancelled before verification round \(round)"
+                break
+            }
+            if flex && Task.isCancelled { failure = "Flex cancelled after writing the copy"; break }
             let r = await roundTrip(target: target, ops: request.operations, expected: expected, session: session, verified: &verified)
             rounds.append(r.report.merging(["round": round]) { a, _ in a })
             failure = r.failure
@@ -806,6 +1015,54 @@ enum OfflineProjectEditor {
             "path": target.path, "source": source.path, "write_attempted": true,
             "edits": request.operations.count, "rounds": rounds, "expected": expected,
         ]
+        if flex {
+            json["safe_to_retry"] = false
+            if failure == nil, let proof, let delta = proof.delta, let beforeHz, let verified {
+                do {
+                    let actualRegion = try verified.regionEntry(proof.region)
+                    let expectedRegion = try edited.regionEntry(proof.region)
+                    guard actualRegion.trackObject == expectedRegion.trackObject, actualRegion.start == expectedRegion.start,
+                          actualRegion.name == expectedRegion.name, verified.flexKey(actualRegion) == edited.flexKey(expectedRegion),
+                          verified.flexState() == edited.flexState() else {
+                        throw LogicProjectData.Failure.outOfRange("saved Flex target changed")
+                    }
+                    let afterHz = try await proof.measure(target, expected: verified, session: session)
+                    try proof.validate(source, expected: original)
+                    json["flex_render"] = ["before_hz": beforeHz, "after_hz": afterHz, "delta_semitones": 12 * log2(afterHz / beforeHz)]
+                    if !FlexPitchProof.matches(beforeHz, afterHz, pitch: proof.pitch, delta: delta) {
+                        failure = "rendered pitch does not match the selected note shift"
+                    }
+                } catch {
+                    failure = "Flex render failed: \(error)"
+                    leftOpen = await isOpen(target, session) != false
+                }
+            }
+            if Task.isCancelled {
+                failure = "Flex edit cancelled after writing"
+                json["copy_project_data_restored"] = false
+                leftOpen = await isOpen(target, session) != false
+            }
+            if Task.isCancelled, copied, !leftOpen, await isOpen(target, session) == false,
+               isOwned(target, ledger: ownershipLedger), (try? load(source).bytes) == original.bytes {
+                // Logic may have saved unrelated changes. Only reverse our exact write.
+                if (try? load(target).bytes) == edited.bytes {
+                    do {
+                        try Data(original.bytes).write(to: projectDataURL(target), options: .atomic)
+                        json["copy_project_data_restored"] = (try? load(target).bytes) == original.bytes
+                    } catch { json["restore_error"] = String(describing: error) }
+                } else {
+                    json["restore_error"] = "copy differs from the exact Flex write; retained for inspection"
+                }
+            }
+            if failure != nil {
+                json["source_unchanged"] = (try? load(source).bytes) == original.bytes
+                json["copy_retained"] = copied
+            } else if json["flex_render"] == nil {
+                json["state_after"] = verified.map { snapshot($0) } ?? NSNull()
+                json.merge(["success": true, "verified": false, "state": "B", "saved_values_verified": true]) { _, new in new }
+                return Outcome(success: true, json: json)
+            }
+        }
         // A MIDI import keeps its notes' bars and beats; a file tempo that differs is reported, not applied.
         let imports = request.operations.compactMap { op -> [String: Any]? in
             let r: String, n: [LogicProjectData.ImportedNote], bpm: Double?
@@ -834,7 +1091,7 @@ enum OfflineProjectEditor {
         if let failure {
             // Sorted JSON previews otherwise end in the full expected snapshot, before the hint.
             json["diagnostic"] = "Round \(rounds.count): \(failure)"
-            var error = "readback_mismatch"
+            var error = request.organize != nil && Task.isCancelled ? "cancelled" : "readback_mismatch"
             if leftOpen {
                 // Never replace a bundle under an open document: its next save would overwrite it.
                 error = "document_left_open"
@@ -852,11 +1109,11 @@ enum OfflineProjectEditor {
                     json["ownership_kept"] = recordOwned(target, ledger: ownershipLedger)
                 }
             }
-            json["state_after"] = (try? load(target)).map(snapshot) ?? NSNull()
+            json["state_after"] = (try? load(target)).map { snapshot($0) } ?? NSNull()
             json.merge(["success": false, "verified": false, "state": "C", "error": error, "hint": failure]) { _, b in b }
             return Outcome(success: false, json: json)
         }
-        json["state_after"] = verified.map(snapshot) ?? NSNull()
+        json["state_after"] = verified.map { snapshot($0) } ?? NSNull()
         json.merge(["success": true, "verified": true, "state": "A"]) { _, b in b }
         return Outcome(success: true, json: json)
     }
@@ -890,9 +1147,17 @@ enum OfflineProjectEditor {
         }
         let dataURL = (try? projectDataURL(target))
         let before = dataURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
+        let flex = ops.contains { op in
+            switch op {
+            case .timeline(.flexNotes), .timeline(.flexTiming): return true
+            default: return false
+            }
+        }
+        if flex && Task.isCancelled { return (report, "cancelled before open", false) }
         guard await session.open(target.path) else { return await fail("Logic did not accept the open request") }
         var waited = 0.0
         while !(await isFront(target, session)) {
+            if flex && Task.isCancelled { return await fail("cancelled during open") }
             if waited >= session.openTimeout {
                 return await fail("the edited project did not become Logic's front document within \(Int(session.openTimeout)) s")
             }
@@ -908,7 +1173,7 @@ enum OfflineProjectEditor {
             }
         }
         // Save only while the front document is still ours.
-        guard await isFront(target, session), await session.saveFront() else {
+        guard await isFront(target, session), !(flex && Task.isCancelled), await session.saveFront() else {
             return await fail("Logic did not save the edited project")
         }
         // One close, not repeated: its result is read, and a refusal or an unknown result leaves the document as it is.

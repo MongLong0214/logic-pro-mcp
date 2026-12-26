@@ -62,7 +62,11 @@ extension LogicProjectData {
         }
         let b = try auxFedBus(bus)
         if key == 2, slotBaseNeedsMove(rebaseFrom: 2) {
-            throw Failure.outOfRange("a third send in a project whose plug-in slots start at key 2 moves every slot key (Logic 12's layout); that rebase is not supported offline")
+            var next = self
+            try next.moveSlotBase(from: 2, to: 4)
+            let slot = try next.addSend(label, bus: bus, decibels: decibels, mode: mode, bypassed: bypassed)
+            self = next
+            return slot
         }
 
         var (head, payload) = sendTemplate(owner: owner)
@@ -102,7 +106,10 @@ extension LogicProjectData {
         var next = try Self.rebuilt(prefix: Array(bytes[0..<Self.bodyStart]), chunks)
         try next.syncKeyFlags()
         if next.wouldSettleBase(restedAt: baseBefore, project: self) {
-            throw Failure.outOfRange("removing this send leaves the project's plug-in slot base above what its sends need; Logic lowers every slot and property key then, which is not supported offline")
+            guard let baseBefore, next.sendsNeedBase() == 2 else {
+                throw Failure.outOfRange("no measured slot layout for this removal")
+            }
+            try next.moveSlotBase(from: baseBefore, to: 2)
         }
         self = next
     }
@@ -156,7 +163,7 @@ extension LogicProjectData {
             throw Failure.outOfRange("the project has no bus channel labelled Bus \(bus) to route to")
         }
         guard chans.contains(where: { $0.label.hasPrefix("Aux ") && $0.inUse && $0.input == b.own }) else {
-            throw Failure.outOfRange("Bus \(bus) feeds no aux strip; creating its aux is not supported offline, so the send would go nowhere")
+            throw Failure.outOfRange("Bus \(bus) feeds no aux strip; no empty return was proved for this bus")
         }
         return b.own
     }
@@ -188,9 +195,9 @@ extension LogicProjectData {
 
     /// Every mixer channel's key flags recomputed from the `UCuA` records its owner carries
     /// (logicxkit `sync_key_flags`); a record whose size disagrees with its +26 is left alone.
-    private mutating func syncKeyFlags() throws {
+    private mutating func syncKeyFlags(trim: Int = 0, moved: Set<Int> = []) throws {
         var keys: [Int: Set<Int>] = [:]
-        for r in records where r.tag == Send.tag { keys[r.owner, default: []].insert(r.key) }
+        for r in records where r.tag == Send.tag && r.key != 0xFFFF { keys[r.owner, default: []].insert(r.key) }
         var changed = false
         var chunks: [[UInt8]] = []
         for r in records {
@@ -209,6 +216,11 @@ extension LogicProjectData {
                         Self.put16(&p, KeyFlags.countAt, n)
                     }
                     for k in 0..<n { Self.put32(&p, KeyFlags.flagsAt + 4 * k, want.contains(k) ? 1 : 0) }
+                    if moved.contains(r.owner), n > need, trim > 0 {
+                        let keep = max(need, n - trim)
+                        p.removeSubrange((KeyFlags.flagsAt + 4 * keep)..<(KeyFlags.flagsAt + 4 * n))
+                        Self.put16(&p, KeyFlags.countAt, keep)
+                    }
                     var head = Array(raw[..<Self.recordHeader])
                     Self.put32(&head, 28, p.count)
                     let next = head + p
@@ -220,9 +232,39 @@ extension LogicProjectData {
         if changed { self = try Self.rebuilt(prefix: Array(bytes[0..<Self.bodyStart]), chunks) }
     }
 
+    // logicxkit v0.22.0 slotkeys.py: the base lives in both the mixer and the count record.
+    // Move every owner's properties along with its inserts. Never shift send keys.
+    private mutating func moveSlotBase(from old: Int, to new: Int) throws {
+        let counts = records.filter(isChannelCountRecord)
+        let mixers = records.filter(isMixerRecord)
+        guard fileFormat == 2514, slotIndexBase() == old, counts.count == 1, let count = counts.first,
+              bytes[count.payload + 60] == old, mixers.allSatisfy({ recordClass($0) == Route.mixerClass }) else {
+            throw Failure.outOfRange("the project does not prove one Logic 13 slot base")
+        }
+        let delta = new - old
+        var moved = Set<Int>()
+        for r in records where r.tag == Send.tag && r.key != 0xFFFF && !isSendRecord(r) {
+            guard r.key >= old, r.key + delta < 0xFFFF,
+                  mixers.contains(where: { $0.owner == r.owner }) else {
+                throw Failure.outOfRange("an unbound or out-of-range property key cannot move")
+            }
+            moved.insert(r.owner)
+            Self.put16(&bytes, r.start + TrackAdd.keyAt, r.key + delta)
+        }
+        for r in mixers {
+            if moved.contains(r.owner), r.payloadSize != 201 + 4 * Self.u16(bytes, r.payload + KeyFlags.countAt) {
+                throw Failure.outOfRange("the channel's flag count disagrees with its size")
+            }
+            Self.put16(&bytes, r.payload + SendWrite.channelBaseAt, new)
+        }
+        bytes[count.payload + 60] = UInt8(new)
+        self = try LogicProjectData(bytes: bytes)
+        try syncKeyFlags(trim: max(0, -delta), moved: moved)
+    }
+
     /// The key slot index 0 sits at, when every channel record's +28 agrees on 2, 3 or 4
     /// (logicxkit `slot_index_base`; its fallback vote over plug-in slot records is not ported).
-    private func slotIndexBase() -> Int? {
+    func slotIndexBase() -> Int? {
         let words = Set(records.filter { $0.tag == Channel.tag && $0.payloadSize > SendWrite.channelBaseAt + 2 }
             .map { Self.u16(bytes, $0.payload + SendWrite.channelBaseAt) })
         guard words.count == 1, let w = words.first, SendWrite.slotBases.contains(w) else { return nil }

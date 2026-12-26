@@ -50,12 +50,15 @@ extension AccessibilityChannel {
                 }
             }
         }
-        guard params.keys.allSatisfy({ ["destination", "expected_current", "replace_existing"].contains($0) }),
+        guard params.keys.allSatisfy({ ["destination", "expected_current", "replace_existing", "inverse_id"].contains($0) }),
               params["replace_existing"] == "true",
               let rawDestination = params["destination"], case .bus(let destination)? = OutputAssignment(token: rawDestination),
               let original = AXMixerStripBinding.current, original.currentIndex(runtime: runtime) != nil else {
             return refusal(.invalidParams,
                 "A current physical Mixer reference, Bus 1..256 destination and expected_current, and replace_existing:true are required.")
+        }
+        guard RoutingInverse.permits(params, command: "set_input_bus_verified", owner: original, runtime: runtime.ax) else {
+            return refusal(.staleSnapshot, "The input inverse lost its original binding.")
         }
         let expected: InputAssignment
         if let ownedCreation {
@@ -119,6 +122,9 @@ extension AccessibilityChannel {
             return refusal(.staleSnapshot, "expected_current does not match the checked input; no destination was pressed.")
         }
         let owner = before.inputRenewal?.pair.strip ?? original
+        guard let formats = RouteFormats(owner.strip, receivers: [], runtime: runtime.ax) else {
+            return refusal(.routingDependencyUnknown, "The input channel format did not read.")
+        }
         let pair = before.inputRenewal?.pair ?? AXMixerStripBinding.outputAssociation
         // An inverse uses the already-owned retained read, not a new acquisition.
         // Its historical renewal has already been consumed by the name owner.
@@ -303,7 +309,12 @@ extension AccessibilityChannel {
             return result
         }
         func refuseAndClose(_ error: HonestContract.FailureError, _ hint: String) async -> ChannelResult {
-            extras.merge(await closeOwnedPopup(waitForSelfClose: false)) { _, new in new }
+            // The request deadline cannot revoke the exact-root dismissal.
+            // Keep all of the source, document, focus and gate checks.
+            let cleanup = await OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
+                await closeOwnedPopup(waitForSelfClose: false)
+            }
+            extras.merge(cleanup) { _, new in new }
             return refusal(error, hint)
         }
         // AXPress can report failure after Logic actually opens the menu. The
@@ -324,8 +335,16 @@ extension AccessibilityChannel {
                   in: root, runtime: runtime.ax, requiring: .input),
               CFEqual(finalItem, item), finalPath == path, popupOwned(),
               ownedCreation.map({ $0.permitsBefore(owner, popup: root) }) ?? true,
+              currentInputMenuAssignment(in: root, runtime: runtime.ax) == expected,
+              AXHelpers.getAttribute(finalItem, kAXEnabledAttribute as String, runtime: runtime.ax) as Bool? == true,
               popupOwned() else {
             return await refuseAndClose(.staleTargetReference, "Original source/menu action custody changed; nothing was selected.")
+        }
+        guard formats.matches(owner.strip, runtime: runtime.ax), popupOwned() else {
+            return await refuseAndClose(.staleSnapshot, "The input channel format or popup changed.")
+        }
+        guard OperationTraceContext.admitMenuChoice() else {
+            return await refuseAndClose(OperationTraceContext.menuChoiceError, "Stopped before selecting the input.")
         }
         extras["write_attempted"] = true; extras["menu_path"] = path
         _ = AXHelpers.performActionResult(item, kAXPressAction as String, runtime: runtime.ax)
@@ -423,6 +442,9 @@ extension AccessibilityChannel {
         extras["popup_menu_state"] = "closed"
         extras["after"] = OutputAssignment.bus(actual).json
         extras["changed"] = InputAssignment.bus(actual) != observed
+        guard formats.matches(finalOwner.strip, runtime: runtime.ax) else {
+            return uncertain(.readbackUnavailable, "The input channel format changed. Stop dependent writes.")
+        }
         extras["verify_source"] = "ax_input_menu_checkmark"
         guard actual == destination else {
             return uncertain(.readbackMismatch, "The committed checked input differs from the request; no inverse was attempted.")
@@ -432,6 +454,10 @@ extension AccessibilityChannel {
             control: finalSlot, population: finalPopulation.strips, sink: sink,
             before: observed, after: actual, checkedAfter: after, runtime: runtime, creation: ownedCreation) else {
             return uncertain(.readbackUnavailable, "The input changed but native effect custody could not be retained; stop dependent writes.")
+        }
+        if let old = observed.busOutputAssignment {
+            extras["inverse"] = RoutingInverse(command: "set_input_bus_verified", owner: finalOwner,
+                before: old, after: .bus(actual), control: finalControl).issue()
         }
         return .success(HonestContract.encodeStateA(extras: extras))
     }

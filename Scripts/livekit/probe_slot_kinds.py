@@ -247,14 +247,14 @@ def owned(it):
     return it.window()
 
 
-def setup(it):
+def setup(it, *, add_tracks=("audio", "instrument")):
     def call(op, **params):
         owned(it)
         reply, failed = it.call(op, params)
         require(not failed and reply.get("success") is not False, f"{op} failed, see records.jsonl")
         return reply
 
-    for kind in ("audio", "instrument"):
+    for kind in add_tracks:
         count = len(it.read_tracks())
         call("tracks.create_" + kind)
         require(len(it.read_tracks()) == count + 1, "missing new track")

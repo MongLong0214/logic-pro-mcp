@@ -204,8 +204,7 @@ struct MIDIRegionNoteSnapshot: Codable, Equatable, Sendable {
 
     #if FAULT_TEST_SEAM
     /// Test-only note-complete snapshot. Compiled solely under
-    /// `FAULT_TEST_SEAM` (debug); a release binary has no path to a
-    /// `.complete` verdict. A test seam, not a security boundary.
+    /// `FAULT_TEST_SEAM` (debug). Release observations require assessment.
     static func makeCompleteForTesting(
         regionReference: MIDIRegionReference,
         projectEpoch: UInt64,

@@ -41,6 +41,15 @@ struct SystemDispatcher: OperationTraceDispatching {
         ), isError: true)
     }
 
+    private static func midiSetupOwnership() -> @Sendable () -> Bool {
+        let context = OperationTraceContext.current
+        return {
+            guard let context else { return false }
+            return context.mutationGateAcquired && context.ownsGate() && !context.cancellationRequested()
+                && (context.deadline.map { ContinuousClock.now < $0 } ?? true)
+        }
+    }
+
     /// Consent-first refusal for `setup_midi_key_commands`. Even a check
     /// opens and searches Logic's Key Commands window, so it requires explicit
     /// authorization before validation, tracing, activation, or inspection.
@@ -50,7 +59,7 @@ struct SystemDispatcher: OperationTraceDispatching {
         guard params["consent"]?.stringValue == "true" else {
             return toolTextResult(HonestContract.encodeStateC(
                 error: .consentRequired,
-                hint: "MIDI Key Command setup opens Logic and apply can persist a metronome assignment. "
+                hint: "MIDI Key Command setup opens Logic and apply can persist Metronome and configured Split assignments. "
                     + "No Logic window was opened or inspected because this request has no "
                     + "accepted setup authorization. The request terminated.",
                 extras: ["stage": "consent", "write_source": "none",
@@ -190,18 +199,25 @@ struct SystemDispatcher: OperationTraceDispatching {
     }
 
     private static func learnResult(
-        _ result: MIDIKeyCommandSetup.LearnResult, entry: MIDIKeyCommandBindingCatalog.Entry
+        _ result: MIDIKeyCommandSetup.LearnResult, entry: MIDIKeyCommandBindingCatalog.Entry,
+        restoredMetronome: Bool? = nil
     ) -> CallTool.Result {
         var extras: [String: Any] = [
             "operation": OperationID.systemSetupMIDIKeyCommands.rawValue, "mode": "apply",
             "target_operation": entry.operation, "bound_operations": [String](),
         ]
+        if let restoredMetronome {
+            extras["bound_operations"] = ["transport.toggle_metronome"]
+            extras["metronome_before"] = restoredMetronome
+            extras["metronome_restored"] = true
+        }
         let stage: String
         let cleaned: Bool
         let wrote: Bool
         switch result {
         case .learnedAndObserved(let proof) where proof.entry == entry:
             extras["source_unverified_operations"] = [entry.operation]
+            extras["safe_to_retry"] = false
             extras["configuration_write_attempted"] = true
             extras["write_attempted"] = true
             extras["cleanup_confirmed"] = true
@@ -214,17 +230,18 @@ struct SystemDispatcher: OperationTraceDispatching {
             (stage, cleaned, wrote) = ("binding_conflict", cleanup, attempted)
             extras["conflicting_operations"] = [entry.operation]
         }
+        let attempted = wrote || restoredMetronome != nil
         extras["stage"] = stage
-        extras["configuration_write_attempted"] = wrote
-        extras["write_attempted"] = wrote
+        extras["configuration_write_attempted"] = attempted
+        extras["write_attempted"] = attempted
         extras["cleanup_confirmed"] = cleaned
         extras["terminal"] = true
         extras["terminal_scope"] = "mcp_request_only"
         extras["safe_to_retry"] = false
         extras["human_intervention_required"] = !cleaned
         return toolTextResult(HonestContract.encodeStateC(
-            error: wrote ? .axWriteFailed : .readbackUnavailable,
-            hint: "Metronome setup stopped. Inspect the assignment before retrying.", extras: extras
+            error: attempted ? .axWriteFailed : .readbackUnavailable,
+            hint: "MIDI setup stopped. Inspect the assignment before retrying.", extras: extras
         ), isError: true)
     }
 
@@ -630,7 +647,7 @@ struct SystemDispatcher: OperationTraceDispatching {
             drive that assigns the coordinate-free record-arm chord; no mouse); \
             setup_midi_key_commands -> { consent: "true", mode: "check" | "apply" } (check inspects only. \
             Apply can persist a missing metronome binding by sending CC 98 on channel 16. \
-            Neither mode certifies the assignment source or enables routing). \
+            With LOGIC_PRO_MCP_MIDI_SPLIT_PROJECT set it also learns Split on CC 35. Only a requested split can verify that binding). \
             setup_control_surface -> { consent: "true", surface?: "osc" | "osc_off" } (surface "osc" enables the #1906 OSC \
             surface for click-free plug-in, Channel EQ and insert-bypass writes, Logic asks once to connect it, \
             and "osc_off" turns it off again; \
@@ -733,11 +750,11 @@ struct SystemDispatcher: OperationTraceDispatching {
                 )
             )
         },
+        midiSplitProject: String? = MIDIKeyCommandSplit.configuredProject,
         midiCommandMapping: [String: UInt8] = MIDIKeyCommandsChannel.mappingTable,
         midiKeyCommandApply: @Sendable (ChannelRouter, MIDIKeyCommandBindingCatalog.Entry) async
             -> MIDIKeyCommandSetup.LearnResult = { router, entry in
-            let context = OperationTraceContext.current
-            let ownsGate: @Sendable () -> Bool = { context?.mutationGateAcquired == true && context?.ownsGate() == true }
+            let ownsGate = SystemDispatcher.midiSetupOwnership()
             guard ownsGate(), !Task.isCancelled, let channel = await router.learnChannel() else {
                 return .failed(stage: "keycmd_unavailable", cleanupConfirmed: true, writeAttempted: false)
             }
@@ -751,37 +768,9 @@ struct SystemDispatcher: OperationTraceDispatching {
             }
         },
         midiKeyCommandVerify: (@Sendable (ChannelRouter) async -> MetronomeFunctionalCheck)? = nil,
-        midiKeyCommandSetup: @escaping @Sendable (
+        midiKeyCommandSetup: (@Sendable (
             Bool, MIDIKeyCommandSetup.Mode
-        ) async -> MIDIKeyCommandSetup.Outcome = { consent, mode in
-            let context = OperationTraceContext.current
-            let ownsGate: @Sendable () -> Bool = { context?.ownsGate() ?? false }
-            let runtime = MIDIKeyCommandSetup.Runtime(
-                inspect: { entries in
-                    let inspect = InputCutOff.carried {
-                        MIDIKeyCommandCheckSession.inspect(
-                            entries: entries, runtime: .production(ownsGate: ownsGate)
-                        )
-                    }
-                    return await Task.detached(priority: .userInitiated) { inspect() }.value
-                },
-                learn: { _ in
-                    .failed(
-                        stage: "apply_not_supported",
-                        cleanupConfirmed: true,
-                        writeAttempted: false
-                    )
-                },
-                verifyBackgroundExecution: { _ in .noObservedEffect },
-                recordVerifiedIfOwned: { _ in false },
-                permitsMutation: ownsGate
-            )
-            return await MIDIKeyCommandSetup.run(
-                consent: consent,
-                mode: mode,
-                runtime: runtime
-            )
-        },
+        ) async -> MIDIKeyCommandSetup.Outcome)? = nil,
         // #884 — the consent-gated control-surface install. The default wires the production
         // engine; tests inject a canned Outcome so the envelope mapping is exercised without a live
         // Setup window. The functional verifier is supplied by the CALLER at the dispatch site
@@ -1080,13 +1069,17 @@ struct SystemDispatcher: OperationTraceDispatching {
             guard let mode = params["mode"]?.stringValue.flatMap(MIDIKeyCommandSetup.Mode.init(rawValue:)) else {
                 return toolInvalidParamsResult("mode must be check or apply")
             }
+            let split = MIDIKeyCommandBindingCatalog.split
+            guard params.keys.allSatisfy({ $0 == "consent" || $0 == "mode" }) else {
+                return toolInvalidParamsResult("setup_midi_key_commands takes only consent and mode")
+            }
+            if let midiSplitProject, !MIDIKeyCommandSplit.validProject(midiSplitProject) {
+                return toolInvalidParamsResult("LOGIC_PRO_MCP_MIDI_SPLIT_PROJECT must be an absolute .logicx path")
+            }
+            let wantsSplit = midiSplitProject != nil
             let traceID = await startTraceIfEnabled(command: command)
             if mode == .apply {
-                guard let entry = MIDIKeyCommandBindingCatalog.entries.first(where: {
-                    $0.operation == "transport.toggle_metronome"
-                }) else {
-                    return await finalizeTrace(toolInvalidParamsResult("Missing metronome catalog entry"), traceID: traceID)
-                }
+                let entry = MIDIKeyCommandBindingCatalog.entries[0]
                 guard MIDIKeyCommandSetup.catalogMatches(midiCommandMapping) else {
                     let refusal = Self.learnResult(
                         .failed(stage: "catalog_mapping", cleanupConfirmed: true, writeAttempted: false), entry: entry
@@ -1095,6 +1088,15 @@ struct SystemDispatcher: OperationTraceDispatching {
                 }
                 let channel = await router.channel(.midiKeyCommands) as? MIDIKeyCommandsChannel
                 let pid = await channel?.bindingPID()
+                let identity = await channel?.bindingIdentity()
+                if wantsSplit {
+                    await channel?.invalidateBinding(operation: split.operation)
+                    guard identity != nil, pid != nil else {
+                        return await finalizeTrace(Self.learnResult(
+                            .failed(stage: "binding_identity", cleanupConfirmed: true, writeAttempted: false),
+                            entry: split), traceID: traceID)
+                    }
+                }
                 await channel?.invalidateBinding(operation: entry.operation)
                 let result = await midiKeyCommandApply(router, entry)
                 if case .learnedAndObserved(let proof) = result, proof.entry == entry {
@@ -1104,24 +1106,63 @@ struct SystemDispatcher: OperationTraceDispatching {
                     } else {
                         check = await Self.productionMetronomeCheck(router, learnedOn: channel, pid: pid)
                     }
+                    if wantsSplit, case .flippedAndRestored(let before) = check {
+                        let ownsGate = Self.midiSetupOwnership()
+                        guard let channel, let identity, ownsGate(), await router.ownsLearnChannel(channel),
+                              await channel.bindingPID() == pid, await channel.bindingIdentity() == identity else {
+                            return await finalizeTrace(Self.learnResult(
+                                .failed(stage: "binding_identity", cleanupConfirmed: true, writeAttempted: false),
+                                entry: split, restoredMetronome: before), traceID: traceID)
+                        }
+                        let learned = await midiKeyCommandApply(router, split)
+                        if case .learnedAndObserved(let proof) = learned {
+                            guard await router.ownsLearnChannel(channel), ownsGate(),
+                                  await channel.rememberSplit(proof, pid: pid, identity: identity) else {
+                                return await finalizeTrace(Self.learnResult(
+                                    .failed(stage: "ownership_or_identity_lost", cleanupConfirmed: true, writeAttempted: true),
+                                    entry: split, restoredMetronome: before), traceID: traceID)
+                            }
+                        }
+                        return await finalizeTrace(Self.learnResult(learned, entry: split,
+                            restoredMetronome: before), traceID: traceID)
+                    }
                     if let verified = Self.functionalResult(check, entry: entry) {
                         return await finalizeTrace(verified, traceID: traceID)
                     }
                 }
                 return await finalizeTrace(Self.learnResult(result, entry: entry), traceID: traceID)
             }
-            let setupOutcome = await midiKeyCommandSetup(true, .check)
+            let setupOutcome: MIDIKeyCommandSetup.Outcome
+            if let midiKeyCommandSetup {
+                setupOutcome = await midiKeyCommandSetup(true, .check)
+            } else {
+                let ownsGate = Self.midiSetupOwnership()
+                let runtime = MIDIKeyCommandSetup.Runtime(
+                    inspect: { entries in
+                        await BlockingWork.run {
+                            MIDIKeyCommandCheckSession.inspect(
+                                entries: entries, runtime: .production(ownsGate: ownsGate))
+                        }
+                    },
+                    learn: { _ in .failed(stage: "apply_not_supported", cleanupConfirmed: true, writeAttempted: false) },
+                    verifyBackgroundExecution: { _ in .noObservedEffect },
+                    recordVerifiedIfOwned: { _ in false },
+                    permitsMutation: ownsGate
+                )
+                setupOutcome = await MIDIKeyCommandSetup.run(
+                    consent: true, mode: .check, runtime: runtime, checkingSplit: wantsSplit, mapping: midiCommandMapping)
+            }
             // A matching label cannot grant readiness. Contrary or incomplete evidence revokes it.
             let metronome = "transport.toggle_metronome"
-            let observations: [MIDIKeyCommandSetup.Inspection]
-            if case .checked(let readings) = setupOutcome {
-                observations = readings.filter { $0.operation == metronome }.map(\.inspection)
-            } else {
-                observations = []
-            }
-            if observations != [.matchingLabelUnverifiedSource],
-               let channel = await router.channel(.midiKeyCommands) as? MIDIKeyCommandsChannel {
-                await channel.invalidateBinding(operation: metronome)
+            let inspectedOperations = wantsSplit ? [metronome, split.operation] : [metronome]
+            if let channel = await router.channel(.midiKeyCommands) as? MIDIKeyCommandsChannel {
+                for operation in inspectedOperations {
+                    if case .checked(let readings) = setupOutcome,
+                       readings.filter({ $0.operation == operation }).map(\.inspection) == [.matchingLabelUnverifiedSource] {
+                        continue
+                    }
+                    await channel.invalidateBinding(operation: operation)
+                }
             }
             let setupResult: CallTool.Result
             switch setupOutcome {
@@ -1166,7 +1207,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                         "inspections": byOperation,
                         "catalog_count": readings.count,
                         "checked_operations": readings.map(\.operation),
-                        "inspection_only_operations": readings.map(\.operation).filter { $0 != metronome },
+                        "inspection_only_operations": readings.map(\.operation).filter { !inspectedOperations.contains($0) },
                         "bound_operations": [String](),
                         "source_unverified_operations": operations(.matchingLabelUnverifiedSource),
                         "missing_operations": operations(.missing),
@@ -1179,7 +1220,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                         "configuration_write_attempted": false,
                         "cleanup_confirmed": true,
                         "detail": "The Key Commands checks do not certify "
-                            + "the assignment source or promote routing readiness. Apply supports only Metronome. "
+                            + "the assignment source or promote routing readiness. Apply targets Metronome and adds Split when configured. "
                             + "Bounce in Place uses Accessibility. Loop and Set Start/End lack verified region targets.",
                     ]
                 ))
@@ -1947,6 +1988,9 @@ struct SystemDispatcher: OperationTraceDispatching {
                                     ? "approved_name_or_mixer_goal_unverified" : "approved_name_or_matching_input_goal_unverified"
                                 body["goal_before_evidence"] = approvedNameBefore
                                 proposed = .init(body: HonestContract.jsonString(body), isError: proposed.isError)
+                            }
+                            if let approval = approvedSessionRepair {
+                                proposed = await approval.includingAllocation(proposed)
                             }
                             let (winner, _) = await sagaJournal.finalizeReturningWinner(
                                 journalClaim,

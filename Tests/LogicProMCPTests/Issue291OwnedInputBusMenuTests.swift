@@ -239,7 +239,7 @@ struct Issue291OwnedInputBusMenuTests {
             f.b.setAttribute(knob, kAXHelpAttribute as String, "Send Level knob. Set level.")
             f.b.setAttribute(knob, kAXValueAttribute as String, 0)
             f.b.setChildren(knob, [])
-            f.b.setChildren(f.strips[0], [anchor, group, knob])
+            f.b.setChildren(f.strips[0], [anchor, group, knob, f.b.routingMode(8291100)])
             f.b.setRole(mode, kAXMenuItemRole as String)
             f.b.setAttribute(mode, kAXTitleAttribute as String, "Post Fader")
             f.b.setAttribute(mode, "AXMenuItemMarkChar", "✓")
@@ -1307,6 +1307,40 @@ struct Issue291OwnedInputBusMenuTests {
                 expectedProjectEpoch: graph.projectEpoch), against: graph)
             #expect(!write.allowed && !write.writeAttempted)
             #expect(f.mutations.isEmpty)
+        }
+    }
+
+    @Test func checkedFanoutPreservesDistinctReceiversAndFormat() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let f = try prepare().f
+            defer { try? FileManager.default.removeItem(at: f.bundle) }
+            f.b.setAttribute(f.outputs[1], kAXDescriptionAttribute as String, "Bus 256")
+            f.b.setAttribute(f.outputs[1], kAXHelpAttribute as String, "Input slot. Choose the channel strip input source.")
+            let button = f.modes[0]
+            f.b.setAttribute(button, kAXValueAttribute as String, "Mono")
+            let states = try #require(AccessibilityChannel.defaultGetMixerStates(runtime: f.logic, stoppingWhen: { false }).states)
+            let cache = StateCache(), registry = TargetRegistry()
+            await cache.updateProject(.init(name: "Session", filePath: f.bundle.path, source: "fixture"))
+            await cache.updateDocumentState(true)
+            await cache.updateChannelStrips(states)
+            let base = await SessionPopulationObservation.capture(cache: cache, targetRegistry: registry, fileReader: .unavailable)
+            var fresh = SessionPopulationObservation.FreshPopulation(project: base.project, tracks: base.tracks,
+                strips: states, fileTrackCount: nil, beganAt: base.beganAt, endedAt: base.endedAt, stable: true)
+            for state in states {
+                fresh.checkedInputs.append(.init(receiver: try #require(state.physicalBinding), busNumber: 7))
+            }
+            let format = try #require(AccessibilityChannel.RoutingFormat(fresh.checkedInputs[0].receiver, runtime: f.logic.ax))
+            fresh.routingFormats = [format]
+            let capture = inputCapture(base, fresh: fresh)
+            let section = SessionPopulationObservation.routingSection(capture: capture, moved: false)
+            let receivers = section.edges.filter { $0.source == "bus_7" && $0.kind == .inputAssignment }
+            #expect(Set(receivers.map(\.destination)).count == 2)
+            let id = try #require(base.mixerReference(at: 0)).rawValue
+            #expect(section.observations?[id]?.channelFormat == "Mono")
+            #expect(section.graph.busToAuxInput.state == .partial)
+            f.b.setAttribute(button, kAXValueAttribute as String, "Stereo")
+            #expect(!format.stillMatches(runtime: f.logic.ax))
+            #expect(SessionPopulationObservation.routingSection(capture: capture, moved: true).observations == nil)
         }
     }
 

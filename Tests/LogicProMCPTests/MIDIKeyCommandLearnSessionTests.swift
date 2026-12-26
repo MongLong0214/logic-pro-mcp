@@ -203,7 +203,7 @@ final class MIDILearnFixture: @unchecked Sendable {
                     case .liveArm: landed = "CC 98 (127) (+7)"
                     case .liveArmNoCC: landed = "8"
                     case .otherSurfaceUnchanged: landed = "Click (+6)"
-                    default: landed = "CC 98 (127)"
+                    default: landed = "CC \(entry.cc) (127)"
                     }
                     builder.setAttribute(assignment, kAXValueAttribute as String, landed)
                 }

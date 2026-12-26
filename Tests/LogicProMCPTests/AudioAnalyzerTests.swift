@@ -92,9 +92,10 @@ private func measureOnlyPolicy() -> AudioAnalyzer.AnalysisPolicy {
     #expect(abs(result.peakDbfs - (-6.0206)) < 0.1)
     #expect(abs(result.rmsDbfs - (-9.031)) < 0.15)
 
-    // Honesty contract: LUFS/true-peak/spectral stay unmeasured (null/empty); the
+    // Honesty contract: spectral stays unmeasured (null/empty); the legacy
     // loudness estimate is exactly the RMS dBFS value, not a real LUFS measurement.
-    #expect(result.truePeakDbfs == nil)
+    #expect(result.truePeakDbfs == result.loudness?.truePeakDbtp)
+    #expect(result.loudness?.method == "itu_r_bs1770_4")
     #expect(result.spectralCentroidHz == nil)
     #expect(result.frequencyPeaks.isEmpty)
     #expect(result.loudnessEstimateLufs == result.rmsDbfs)
@@ -594,4 +595,26 @@ private func measureOnlyPolicy() -> AudioAnalyzer.AnalysisPolicy {
     let verification = try #require(json["verification"] as? [String: Any])
     let reasons = try #require(verification["reasons"] as? [String])
     #expect(!reasons.contains("near_silent_output"))
+}
+
+@Test func testAudioAnalyzerNonFiniteSamplesFailVerification() throws {
+    for invalid in [Float.nan, Float.infinity, -Float.infinity] {
+        let url = try writeAudioFixture(named: "invalid.wav", durationSeconds: 1, sample: { frame in
+            frame % 2 == 0 ? invalid : 0.5
+        })
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let result = AudioAnalyzer.analyzeFile(path: url.path, policy: measureOnlyPolicy())
+        #expect(result.verification.status == .fail)
+        #expect(result.verification.reasons == ["non_finite_samples"])
+        let loudnessComplete = try #require(result.loudness?.complete)
+        #expect(!loudnessComplete)
+        #expect(result.peakDbfs == -6.021)
+        #expect(result.rmsDbfs == -9.031)
+        #expect(result.loudnessEstimateLufs == result.rmsDbfs)
+        #expect(result.silenceRatio == 0.5)
+        let data = try JSONEncoder().encode(result)
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let verification = try #require(object["verification"] as? [String: Any])
+        #expect(verification["reasons"] as? [String] == ["non_finite_samples"])
+    }
 }

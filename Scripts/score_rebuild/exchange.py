@@ -1,4 +1,4 @@
-"""Assign a verified portable Sampler to an owned MIDI region in the Korean Logic UI."""
+"""Assign a verified portable Sampler to an owned MIDI region in the running Logic UI."""
 
 import ctypes
 import json
@@ -6,7 +6,8 @@ from pathlib import Path
 import re
 import time
 from Scripts import ui_flows
-from .logic import NSWorkspace, Q, axb, check_lock, ensure, one, wait, sha, note, private
+from ..score_project.populated import writable
+from .logic import untitled_tracks, Q, axb, check_lock, ensure, one, wait, sha, note, private
 
 
 def bank_entry(s, k, bank):
@@ -30,22 +31,22 @@ patch = "Solid Soul Electric Bass"
 
 def browser(s, show):
     w = s.project()
-    if bool(s.find(w, "Group", "브라우저", depth=1)) != show:
+    if bool(s.find(w, "Group", ui_flows.label('브라우저', 'Browser', s.locale), depth=1)) != show:
         bar = s.el(s.ax.app, "MenuBar")
-        entries = s.kids(s.get(s.get(bar, "MenuBarItem", "보기", depth=1), "Menu", depth=1))
+        entries = s.kids(s.get(s.get(bar, "MenuBarItem", ui_flows.label('보기', 'View', s.locale), depth=1), "Menu", depth=1))
         label = one(
             [
                 s.v(e, "Title")
                 for e in entries
-                if s.v(e, "Title") in ("브라우저 보기", "브라우저 가리기", "브라우저 숨기기", "브라우저")
+                if s.v(e, "Title") in (ui_flows.label('브라우저 보기', 'Show Browser', s.locale), ui_flows.label('브라우저 가리기', 'Hide Browser', s.locale), ui_flows.label('브라우저 숨기기', 'Hide Browser', s.locale), ui_flows.label('브라우저', 'Browser', s.locale))
             ],
             "browser toggle",
         )
-        s.menu("보기", label)
+        s.menu(ui_flows.label("보기", "View", s.locale), label)
         time.sleep(0.63)
-    ensure(bool(s.find(w, "Group", "브라우저", depth=1)) == show, "browser state")
+    ensure(bool(s.find(w, "Group", ui_flows.label('브라우저', 'Browser', s.locale), depth=1)) == show, "browser state")
     if show:
-        return s.get(w, "Group", "브라우저", depth=1)
+        return s.get(w, "Group", ui_flows.label('브라우저', 'Browser', s.locale), depth=1)
 
 
 def headers(s):
@@ -55,7 +56,7 @@ def headers(s):
 def focus_ok(s, k):
     mapping = s.mapping()
     focused = [
-        n for n, (row, e) in mapping.items() if s.v(s.get(row, "RadioButton", ui_flows.find("track_focus")["title"]), "Value") == 1
+        n for n, (row, e) in mapping.items() if s.v(s.get(row, "RadioButton", ui_flows.find("track_focus", s.locale)["title"]), "Value") == 1
     ]
     selected = [n for n, (row, e) in mapping.items() if s.v(e, "Selected")]
     ensure(focused == [k] and selected == [k], "focus/region mismatch " + str([focused, selected, k]))
@@ -69,7 +70,7 @@ def make(s, k):
     before = headers(s)
     ensure(patch not in before[k], "already a Sampler preset")
     panel = browser(s, True)
-    for label in ["선택 부분에 연결", "선택 부분에서 대치"]:
+    for label in [ui_flows.label("선택 부분에 연결", "Link to selection", s.locale), ui_flows.label("선택 부분에서 대치", "Replace on selection", s.locale)]:
         ensure(s.v(browser_one(s, panel, "CheckBox", label), "Value") == 1, "link state " + label)
     search = one(
         [e for e in browser_matches(s, panel, "TextField") if s.v(e, "Subrole") == "AXSearchField"],
@@ -106,7 +107,7 @@ def deep(s, node, depth=12):
 
 
 def inspector(s):
-    root = s.get(s.project(), "Group", "인스펙터", depth=1)
+    root = s.get(s.project(), "Group", ui_flows.label('인스펙터', 'Inspector', s.locale), depth=1)
     return root
 
 
@@ -114,7 +115,7 @@ def slots(s):
     root = inspector(s)
     groups = []
     for e, role in deep(s, root):
-        if role == "AXGroup" and s.find(e, "Button", "열기", depth=1):
+        if role == "AXGroup" and s.find(e, "Button", ui_flows.label('열기', 'open', s.locale), depth=1):
             groups.append((e, s.v(e, "Description") or s.v(e, "Title")))
     return groups
 
@@ -127,9 +128,19 @@ def samwin(s):
     return w
 
 
+def strip_muted(s, tree):
+    label = ui_flows.find("mixer_mute", s.locale)["description"]
+    mute = one([e for e, role in tree if role == "AXButton"
+                and label in (s.v(e, "Description"), s.v(e, "Title"))], "strip mute")
+    value = s.v(mute, "Value")
+    off, on = ui_flows.label("끔", "Off", s.locale), ui_flows.label("켬", "On", s.locale)
+    ensure(value in (off, on), "unknown strip mute")
+    return value == on
+
+
 def fader_readback(s, strip):
     slider = one([e for e, role in deep(s, strip) if role == "AXSlider"
-                  and "볼륨 페이더" in (s.v(e, "Description"), s.v(e, "Title"))], "volume fader")
+                  and ui_flows.find("mixer_fader", s.locale)["description"] in (s.v(e, "Description"), s.v(e, "Title"))], "volume fader")
     return s.v(slider, "Value"), s.v(slider, "ValueDescription")
 
 
@@ -142,17 +153,17 @@ def verify_strip(s, k, name, levels=None):
     ensure(name in names and k in names, "independent strip labels " + str(names[:7]))
     items = [e for e, role in details if role == "AXLayoutItem"]
     # Strip preset and current plug-in setting have distinct identities.
-    rebound = not s.created
+    rebound = not writable(s)
     identity = name if rebound else patch
     strip = one([e for e in items if identity in s.desc(e)], "verified Sampler strip")
     ensure(any("Stereo Out" in s.desc(e) for e in items), "missing stereo output")
     instruments = {
         s.v(e, "Description") or s.v(e, "Title"): e
         for e, role in deep(s, strip)
-        if role == "AXGroup" and s.find(e, "Button", "열기", depth=1)
+        if role == "AXGroup" and s.find(e, "Button", ui_flows.label('열기', 'open', s.locale), depth=1)
     }
     ensure(set(instruments) == {"Sampler", "Channel EQ"}, "unexpected inserts " + str(instruments.keys()))
-    ensure(s.v(s.get(instruments["Sampler"], "CheckBox", ui_flows.find("eq_bypass")["title"]), "Value") == False, "bypassed Sampler")
+    ensure(s.v(s.get(instruments["Sampler"], "CheckBox", ui_flows.find("eq_bypass", s.locale)["title"]), "Value") == False, "bypassed Sampler")
     if levels is not None:
         output = one([e for e in items if "Stereo Out" in s.desc(e)], "stereo output")
         ensure(rebound and not s.same(strip, output), "unexpected reopened strip")
@@ -164,15 +175,15 @@ def verify_strip(s, k, name, levels=None):
 def prepare(s, k):
     a = verify_strip(s, k, patch)
     w = s.project()
-    eq = s.get(a["Channel EQ"], "CheckBox", ui_flows.find("eq_bypass")["title"])
+    eq = s.get(a["Channel EQ"], "CheckBox", ui_flows.find("eq_bypass", s.locale)["title"])
     if s.v(eq, "Value") == False:
-        s.click(w, eq)
+        s.drive_toggle("eq_bypass", w, lambda: eq, 1)
         time.sleep(0.4)
     a = verify_strip(s, k, patch)
-    ensure(s.v(s.get(a["Channel EQ"], "CheckBox", ui_flows.find("eq_bypass")["title"]), "Value") == True, "EQ still active")
+    ensure(s.v(s.get(a["Channel EQ"], "CheckBox", ui_flows.find("eq_bypass", s.locale)["title"]), "Value") == True, "EQ still active")
     s.log("bypass checked", dict(lane=k, eq=True, sampler=False))
     s.bank_inflight = (k, headers(s))
-    s.click(w, s.get(a["Sampler"], "Button", "열기"))
+    s.click(w, s.get(a["Sampler"], "Button", ui_flows.label('열기', 'open', s.locale)))
     time.sleep(1.05)
     samwin(s)
 
@@ -200,7 +211,7 @@ def load_sample(s, bank, k):
     path = bank_entry(s, k, bank)
     menu = preset_menu(s)
     w = samwin(s)
-    load = s.get(menu, "MenuItem", "불러오기…", depth=1)
+    load = s.get(menu, "MenuItem", ui_flows.label('불러오기…', 'Load…', s.locale), depth=1)
     ensure(s.v(load, "Enabled"), "load disabled")
     s.press(load, w)
     w = s.dialog("open-panel")
@@ -214,7 +225,7 @@ def load_sample(s, bank, k):
 
 
 def finish_open(s, bank, k):
-    ensure(s.bank_inflight[0] == k and s.created, "inflight mismatch")
+    ensure(s.bank_inflight[0] == k and writable(s), "inflight mismatch")
     path = bank_entry(s, k, bank)
     resolve_here(s, bank, k)
     w = samwin(s)
@@ -233,7 +244,7 @@ def close_loaded(s, bank, k):
     path = bank_entry(s, k, bank)
     w = samwin(s)
     ensure(s.v(w, "Title") == path.stem and preset_popup(s, w, path.stem), "plugin changed")
-    s.press(s.get(w, "Button", "닫기", depth=1), w, closes=True)
+    s.press(s.get(w, "Button", ui_flows.label('닫기', 'Close', s.locale), depth=1), w, closes=True)
     wait(s.in_project, "return to tracks", 10)
     time.sleep(0.38)
     confirm(s, bank, k)
@@ -247,7 +258,7 @@ def confirm(s, bank, k):
     note("SAM headers", after)
     ensure(all(after[n] == before[n] for n in before if n != k), "another header changed")
     active = verify_strip(s, k, path.stem)
-    ensure(s.v(s.get(active["Channel EQ"], "CheckBox", ui_flows.find("eq_bypass")["title"]), "Value") == True, "insert reset")
+    ensure(s.v(s.get(active["Channel EQ"], "CheckBox", ui_flows.find("eq_bypass", s.locale)["title"]), "Value") == True, "insert reset")
     s.log("loaded Sampler", dict(key=k, voice=path.stem, header=after[k], digest=sha(path)))
     s.bank_inflight = None
     note("loaded", k, path.stem)
@@ -259,7 +270,7 @@ def alternate(s, k):
     before = headers(s)
     ensure(patch not in before[k], "already loaded")
     panel = browser(s, True)
-    for name in ["선택 부분에 연결", "선택 부분에서 대치"]:
+    for name in [ui_flows.label("선택 부분에 연결", "Link to selection", s.locale), ui_flows.label("선택 부분에서 대치", "Replace on selection", s.locale)]:
         ensure(s.v(browser_one(s, panel, "CheckBox", name), "Value") == 1, "off " + name)
     for name in ["Vintage Soul", patch]:
         focus_ok(s, k)
@@ -282,23 +293,23 @@ def alternate(s, k):
             name in after[k] and all(before[n] == after[n] for n in before if n != k),
             "alternate did not bind " + name,
         )
-    s.press(browser_one(s, panel, "Button", "모든 활성 필터 제거"), w)
+    s.press(browser_one(s, panel, "Button", ui_flows.label("모든 활성 필터 제거", "Remove All Active Filters", s.locale)), w)
     browser(s, False)
     focus_ok(s, k)
     s.log("alternate factory", dict(lane=k, fromHeader=before[k], toHeader=after[k]))
 
 
 def conflict(s, bank, k):
-    ensure(s.bank_inflight[0] == k and s.created, "not our strip")
+    ensure(s.bank_inflight[0] == k and writable(s), "not our strip")
     exs = bank_entry(s, k, bank)
     w = s.front()
     s.at(w)
     ensure(
-        s.v(w, "Title") == "파일 경로 선택" and s.v(w, "Modal") == 1 and s.v(w, "Subrole") == "AXDialog",
+        s.v(w, "Title") == ui_flows.label("파일 경로 선택", "File Path Select", s.locale) and s.v(w, "Modal") == 1 and s.v(w, "Subrole") == "AXDialog",
         "no path choice",
     )
     names = [s.v(e, "Value") for e in s.find(w, "StaticText")]
-    ensure("다음 파일에 대해 여러 개의 일치 항목이 발견됨" in names, "not ambiguity")
+    ensure(ui_flows.label("다음 파일에 대해 여러 개의 일치 항목이 발견됨", "Multiple matches found for file:", s.locale) in names, "not ambiguity")
     file = one([x for x in names if x and x.endswith(".wav")], "one sample")
     wanted = exs.parent / file
     ensure(
@@ -316,7 +327,7 @@ def resolve_here(s, bank, k):
     exs = bank_entry(s, k, bank)
     seen = set()
     for _ in range(len(list(exs.parent.glob("*.wav"))) + 1):
-        if s.v(s.front(), "Title") != "파일 경로 선택":
+        if s.v(s.front(), "Title") != ui_flows.label("파일 경로 선택", "File Path Select", s.locale):
             return
         w, table, wanted = conflict(s, bank, k)
         ensure(wanted not in seen, "repeated unresolved reference")
@@ -344,14 +355,14 @@ def resolve_here(s, bank, k):
             bank_entry(s, k, bank) == exs and s.same(w, conflict(s, bank, k)[0]), "sample or dialog changed"
         )
         correct()
-        s.press(s.get(w, "Button", "확인"), w)
+        s.press(s.get(w, "Button", ui_flows.label('확인', 'OK', s.locale)), w)
         s.log("bound exact copy", dict(lane=k, file=wanted.name, bank=exs.stem, digest=sha(wanted)))
         time.sleep(1.15)
     raise RuntimeError("too many references")
 
 
 def complete_panel(s, bank, k):
-    ensure(s.bank_inflight[0] == k and s.created, "unknown target")
+    ensure(s.bank_inflight[0] == k and writable(s), "unknown target")
     path = bank_entry(s, k, bank)
     w = s.front()
     s.at(w)
@@ -380,7 +391,7 @@ def complete_panel(s, bank, k):
             and bank_entry(s, k, bank) == path,
             "selection",
         )
-    s.press(s.get(w, "Button", "열기", ident="OKButton"), w)
+    s.press(s.get(w, "Button", ui_flows.label('열기', 'Open', s.locale), ident="OKButton"), w)
     wait(lambda: s.done(w), "panel close", 30)
     s.last = None
     time.sleep(1.35)
@@ -390,7 +401,7 @@ def complete_panel(s, bank, k):
         def settled():
             front = s.front()
             s.at(front)
-            if s.v(front, "Title") == "파일 경로 선택":
+            if s.v(front, "Title") == ui_flows.label("파일 경로 선택", "File Path Select", s.locale):
                 return True
             ensure(s.v(front, "Subrole") == "AXDialog" and not s.same(front, s.own), "unexpected load window")
             return s.v(front, "Title") == path.stem and any(
@@ -405,7 +416,7 @@ def folder_select(s, bank, k):
     path = bank_entry(s, k, bank)
     w = s.front()
     s.at(w)
-    ensure(s.bank_inflight[0] == k and s.created and any(s.same(w, p) for p in s.knownpanels), "identifier")
+    ensure(s.bank_inflight[0] == k and writable(s) and any(s.same(w, p) for p in s.knownpanels), "identifier")
     ensure(s.v(w, "Identifier") == "open-panel" and not s.find(w, "Sheet", depth=1), "unexpected sheet")
     ensure(s.v(s.get(w, "PopUpButton", ident="where popup"), "Value") == path.parent.name, "folder")
     # Large instruments can publish their outline in batches. Read only
@@ -447,7 +458,7 @@ def folder_choice(s, bank, k, do=False):
     path = bank_entry(s, k, bank)
     w = s.front()
     s.at(w)
-    ensure(s.bank_inflight[0] == k and s.created and any(s.same(w, p) for p in s.knownpanels), "identifier")
+    ensure(s.bank_inflight[0] == k and writable(s) and any(s.same(w, p) for p in s.knownpanels), "identifier")
     sheet = s.get(w, "Sheet", depth=1)
     ensure(
         s.v(w, "Identifier") == "open-panel" and s.v(sheet, "Identifier") == "GoToWindow", "unexpected sheet"
@@ -503,6 +514,10 @@ def folder_choice(s, bank, k, do=False):
 
 
 def choose_pathrow(s, w, sheet, f, table, row, item, path):
+    from AppKit import NSWorkspace
+
+    flow = ui_flows.flows(s.locale)["sampler_choose_path"]
+    ensure(flow["fallback"] and s.v(f, "Identifier") == flow["find"]["identifier"], "path flow")
     desktop = s.ax.ax.AXUIElementCreateSystemWide()
     ensure(desktop, "no AX")
     try:
@@ -513,6 +528,9 @@ def choose_pathrow(s, w, sheet, f, table, row, item, path):
 
         def verify():
             s.at(w)
+            s.raise_window(w)
+            _, _, rect, clip, _ = s.measure(lambda: target, w)
+            ensure(ui_flows.inside(rect, clip) and ui_flows.inside(rect, s.frame(w)), "clipped path component")
             ensure(
                 s.same(s.el(s.ax.app, "FocusedWindow"), sheet)
                 and s.v(f, "Value") == str(path.parent)
@@ -535,11 +553,11 @@ def choose_pathrow(s, w, sheet, f, table, row, item, path):
 
         for n in (1, 2):
             verify()
-            for kind in (Q.kCGEventLeftMouseDown, Q.kCGEventLeftMouseUp):
-                evt = Q.CGEventCreateMouseEvent(None, kind, pos, Q.kCGMouseButtonLeft)
+            for kind in ("kCGEventLeftMouseDown", "kCGEventLeftMouseUp"):
+                evt = Q.CGEventCreateMouseEvent(kind, pos)
                 ensure(evt is not None, "mouse event")
-                Q.CGEventSetIntegerValueField(evt, Q.kCGMouseEventClickState, n)
-                Q.CGEventPost(Q.kCGHIDEventTap, evt)
+                Q.CGEventSetIntegerValueField(evt, n)
+                Q.CGEventPost(evt)
                 time.sleep(0.048)
             if not s.find(w, "Sheet", depth=1):
                 break
@@ -552,7 +570,7 @@ def browser_matches(s, panel, role, name=None):
     # in this query. In particular, the result list is observed only via AXRows.
     w = s.project()
     s.at(w)
-    ensure(s.same(s.get(w, "Group", "브라우저", depth=1), panel), "browser has changed")
+    ensure(s.same(s.get(w, "Group", ui_flows.label('브라우저', 'Browser', s.locale), depth=1), panel), "browser has changed")
 
     def items(e, depth):
         ensure(depth <= 10, "unexpectedly deep browser")
@@ -575,9 +593,9 @@ def browser_one(s, panel, role, name=None):
 def check_take(s, w):
     check_lock()
     ensure(s.same(w, s.project()) and s.fresh(w) and s.same(w, s.own), "not an owned project")
-    ensure(s.created and s.path == s.doc(w) and s.v(w, "Document") not in s.prevdocs, "unowned draft")
+    ensure(writable(s) and s.path == s.doc(w) and s.v(w, "Document") not in s.prevdocs, "unowned draft")
     ensure(
-        re.fullmatch(r"무제(?: \d+)? - 트랙", s.v(w, "Title") or "") and s.meta["digest"] == sha(s.src),
+        (not s.created or untitled_tracks(s, w)) and s.meta["digest"] == sha(s.src),
         "expected a fresh MIDI import",
     )
     ensure(
@@ -607,14 +625,14 @@ def readings(s, w, key, voice):
         plug = {
             s.v(e, "Description") or s.v(e, "Title"): e
             for e, r in deep(s, strip)
-            if r == "AXGroup" and s.find(e, "Button", "열기", depth=1)
+            if r == "AXGroup" and s.find(e, "Button", ui_flows.label('열기', 'open', s.locale), depth=1)
         }
         ensure(
             set(plug) == {"Sampler", "Channel EQ"}
-            and s.v(s.get(plug["Sampler"], "CheckBox", ui_flows.find("eq_bypass")["title"]), "Value") == False,
+            and s.v(s.get(plug["Sampler"], "CheckBox", ui_flows.find("eq_bypass", s.locale)["title"]), "Value") == False,
             "unexpected sampler strip",
         )
-    ensure(s.v(s.get(plug["Channel EQ"], "CheckBox", ui_flows.find("eq_bypass")["title"]), "Value") == 1, "expected no EQ")
+    ensure(s.v(s.get(plug["Channel EQ"], "CheckBox", ui_flows.find("eq_bypass", s.locale)["title"]), "Value") == 1, "expected no EQ")
     output = one([e for e in items if "Stereo Out" in s.desc(e)], "stereo output")
     ensure(not s.same(strip, output), "output collision")
 
@@ -626,19 +644,18 @@ def readings(s, w, key, voice):
                 [e for e, r in tree if r == kind and desc in (s.v(e, "Description"), s.v(e, "Title"))], desc
             )
 
-        fader = item("AXSlider", "볼륨 페이더")
-        pan = item("AXSlider", "패닝")
-        solo = item("AXButton", "솔로")
-        mute = item("AXButton", "음소거")
+        fader = item("AXSlider", ui_flows.find("mixer_fader", s.locale)["description"])
+        pan = item("AXSlider", ui_flows.label('패닝', 'pan', s.locale))
+        solo = item("AXButton", ui_flows.label('솔로', 'solo', s.locale))
         ensure(
-            s.v(pan, "Value") == 0.0 and s.v(solo, "Value") == "끔" and s.v(mute, "Value") == "끔",
+            s.v(pan, "Value") == 0.0 and s.v(solo, "Value") == ui_flows.label('끔', 'Off', s.locale) and not strip_muted(s, tree),
             "unexpected channel settings",
         )
         return fader, (s.v(fader, "Value"), s.v(fader, "ValueDescription"))
 
     slider, z = fields(strip)
     outs = one(
-        [e for e, r in deep(s, output) if r == "AXSlider" and s.v(e, "Description") == "볼륨 페이더"],
+        [e for e, r in deep(s, output) if r == "AXSlider" and s.v(e, "Description") == ui_flows.find("mixer_fader", s.locale)["description"]],
         "output level",
     )
     ensure(
@@ -687,7 +704,7 @@ def write_level(s, w, key, voice, element, previous, raw):
         focus_ok(s, key)
         s.at(w)
         ensure(
-            s.v(element, "Value") == previous[0] and s.v(element, "Description") == "볼륨 페이더",
+            s.v(element, "Value") == previous[0] and s.v(element, "Description") == ui_flows.find("mixer_fader", s.locale)["description"],
             "stale slider",
         )
         rc = s.ax.ax.AXUIElementSetAttributeValue(element, attr, number)

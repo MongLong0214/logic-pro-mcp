@@ -623,6 +623,31 @@ struct ControlSelectionTests {
         #expect(peer(.insertState) == nil)
     }
 
+    @Test("969: Mixer redraw after a multi-selection retains the same physical rail")
+    func stackSelectionSurvivesStripRedraw() {
+        let f = fixture(.single)
+        f.onAttributeRead = { [weak f] _, _ in
+            guard let f, f.events.contains("mixer_write:1") else { return }
+            f.onAttributeRead = nil
+            f.redrawStrips()
+        }
+        #expect(AXTrackStackSurface(runtime: f.runtime).select(rows: [1, 3]))
+        #expect(f.events == ["mixer_write:1"])
+        #expect(ControlSelection.Mixer.read(f.runtime)?.selected == [1, 3])
+    }
+
+    @Test("969: same indices in a replacement project cannot certify selection")
+    func stackSelectionLosesProject() {
+        let f = fixture(.single)
+        f.onAttributeRead = { [weak f] _, _ in
+            guard let f, f.events.contains("mixer_write:1") else { return }
+            f.onAttributeRead = nil
+            f.b.setAttribute(f.window, kAXDocumentAttribute, "file:///tmp/Other.logicx")
+        }
+        #expect(!AXTrackStackSurface(runtime: f.runtime).select(rows: [1, 3]))
+        #expect(f.events == ["mixer_write:1"])
+    }
+
     @Test func stackSelectionDoesNotTrustAnExclusiveRailAfterUndo() {
         let f = fixture(.undo)
         let surface = AXTrackStackSurface(runtime: f.runtime)

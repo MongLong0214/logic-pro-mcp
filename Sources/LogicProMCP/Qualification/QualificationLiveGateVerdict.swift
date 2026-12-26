@@ -252,6 +252,78 @@ enum QualificationLiveGateValueChecks {
 }
 
 enum QualificationLiveGateVerdict {
+    /// Private native results. Only digests and bounded dispositions leave the qualification host.
+    struct NativeEvidence: Codable {
+        let comparison: AtlasQualification.ComparisonEvidence
+        let records: [QualificationMutationRestoreRecord]
+        let waivers: [QualificationWaiver]
+
+        func validate(version: String, logic: String, verdicts: [String: String],
+                      claimed: [String], cycles: [String: String]) throws {
+            guard case .diffed(.reuseFull, _, _, _) = comparison.outcome,
+                  comparison.pairs.allSatisfy({ $0.current.logicVersion == logic }),
+                  QualificationWaiverValidator.issues(in: waivers).isEmpty else {
+                throw QualificationTransportError.protocolViolation("invalid atlas comparison or waiver")
+            }
+            for waiver in waivers {
+                let op = String(waiver.caseID.dropFirst("in-process/".count))
+                guard waiver.governsOperation(caseID: "in-process/" + op, operationID: op),
+                      verdicts[op] != nil, verdicts[op] != "exercised", !claimed.contains(op),
+                      QualificationRunner.waiverIsUnexpired(waiver, at: version) else {
+                    throw QualificationTransportError.protocolViolation("invalid waiver for " + op)
+                }
+            }
+            try Self.checkCycles(records, claimed: claimed, cycles: cycles)
+        }
+
+        static func replayPeer(root: URL, locale: QualificationLocale, version: String,
+                               logic: String, binary: String, claimed: [String]) throws -> [String: String] {
+            let other: QualificationLocale = locale == .enUS ? .koKR : .enUS
+            let pointer = root.appendingPathComponent(other.rawValue)
+            guard FileManager.default.fileExists(atPath: pointer.path) else { return [:] }
+            let key = try String(contentsOf: pointer, encoding: .utf8)
+            guard key.count == 64, key.allSatisfy({ "0123456789abcdef".contains($0) }) else {
+                throw QualificationTransportError.protocolViolation("invalid native run reference")
+            }
+            let directory = root.appendingPathComponent(key)
+            let raw = try Data(contentsOf: directory.appendingPathComponent("evidence.json"))
+            let gate = try Data(contentsOf: directory.appendingPathComponent("gate.json"))
+            let evidence = try JSONDecoder().decode(Self.self, from: raw)
+            let axis = QualificationAxis(variant: .desktop, locale: other, profile: .core, cache: .cold, fixture: .empty)
+            guard evidence.comparison.binarySHA256 == binary, evidence.comparison.axis == axis,
+                  let object = try JSONSerialization.jsonObject(with: gate) as? [String: Any],
+                  let verdicts = object["verdicts"] as? [String: String],
+                  let cycles = object["cycles"] as? [String: String],
+                  object["atlas_sha256"] as? String == SupportBundleBuilder.sha256(
+                      try QualificationRunner.encoded(evidence.comparison)),
+                  object["waivers_sha256"] as? String == SupportBundleBuilder.sha256(
+                      try QualificationRunner.encoded(evidence.waivers)) else {
+                throw QualificationTransportError.protocolViolation("changed native evidence")
+            }
+            try evidence.validate(version: version, logic: logic, verdicts: verdicts, claimed: claimed, cycles: cycles)
+            return ["key": key, "raw": SupportBundleBuilder.sha256(raw), "gate": SupportBundleBuilder.sha256(gate)]
+        }
+
+        static func checkCycles(_ records: [QualificationMutationRestoreRecord],
+                                claimed: [String], cycles: [String: String]) throws {
+            let writes = Set(OperationRegistry.specs.filter { $0.mutability == .mutating }.map { $0.id.rawValue })
+            guard Set(cycles.keys) == writes.intersection(claimed) else {
+                throw QualificationTransportError.protocolViolation("missing claimed write evidence")
+            }
+            for (op, digest) in cycles {
+                let matching = records.filter { $0.operationID == op }
+                guard matching.count == 1, let record = matching.first, record.verifiedCycleShape,
+                      try QualificationRunner.recordDigest(record) == digest,
+                      [record.mutation, record.restore].allSatisfy({ reply in
+                          guard let body = JSONInspector.parse(Data(reply.utf8)) as? [String: Any] else { return false }
+                          return body["state"] as? String == "A" && body["success"] as? Bool != false
+                      }) else {
+                    throw QualificationTransportError.protocolViolation("unbound write or restore for " + op)
+                }
+            }
+        }
+    }
+
     struct Evaluation: Equatable, Sendable {
         let operationID: String
         let verdict: QualificationOperationVerdict
@@ -464,7 +536,8 @@ enum QualificationLiveGateVerdict {
         results: [QualificationOperationResult],
         requested: [OperationSpec],
         fixture: QualificationLiveGateFixtureFacts?,
-        list: QualificationNotQualifiedList
+        list: QualificationNotQualifiedList,
+        claimed: [String] = []
     ) -> [String] {
         let evaluations = verdicts(results: results, requested: requested, fixture: fixture)
         var found = evaluations.flatMap(\.violations)
@@ -499,6 +572,24 @@ enum QualificationLiveGateVerdict {
             evaluations.map { ($0.operationID, $0.verdict) }, uniquingKeysWith: { first, _ in first })
         let verdictObserved = Dictionary(
             evaluations.map { ($0.operationID, $0.observed) }, uniquingKeysWith: { first, _ in first })
+        let byID = Dictionary(grouping: results, by: \.operationID)
+        var seen = Set<String>()
+        for id in claimed + list.promised.map(\.operation).filter({ !claimed.contains($0) }) {
+            guard seen.insert(id).inserted, let matches = byID[id], matches.count == 1,
+                  let result = matches.first, result.status == .passed, verdictByID[id] == .exercised else {
+                found.append("\(id): claimed operation requires one exercised native result")
+                continue
+            }
+            if let record = result.mutationRestore {
+                for reply in [record.mutation, record.restore] {
+                    guard let body = JSONInspector.parse(Data(reply.utf8)) as? [String: Any],
+                          body["state"] as? String == "A", body["success"] as? Bool != false else {
+                        found.append("\(id): claimed write and restore must both report State A")
+                        break
+                    }
+                }
+            }
+        }
         for promise in list.promised {
             switch verdictByID[promise.operation] {
             case .exercised?:

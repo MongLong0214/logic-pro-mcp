@@ -221,14 +221,14 @@ enum AXValueExtractors {
         // #1040: a toggle that was not found, or whose value would not read, stays nil. These ended
         // in `?? false`, which published "off" for a control nobody had read; `extractTrackStackState`
         // below refuses the same move for the stack arrow.
-        let muted = extractTrackButtonState(from: header, prefix: AXLocalePolicy.trackMuteButton.canonical, runtime: runtime, observingExposure: observingExposure)
-        let soloed = extractTrackButtonState(from: header, prefix: AXLocalePolicy.trackSoloButton.canonical, runtime: runtime, observingExposure: observingExposure)
+        let muted = extractTrackButtonState(from: header, prefix: UIFlow.mute.canonical, runtime: runtime, observingExposure: observingExposure)
+        let soloed = extractTrackButtonState(from: header, prefix: UIFlow.solo.canonical, runtime: runtime, observingExposure: observingExposure)
         // The arm is read from the control the arm write verifies against (#1020), not by keyword.
         let armed = AXLogicProElements.trackArmControl(in: header, ax: runtime, observingExposure: observingExposure)
             .flatMap { extractButtonState($0, runtime: runtime) }
         // Input Monitoring is read the way Mute and Solo are, through its own label set (#1040), and
         // is unread (nil) on the same terms.
-        let inputMonitoring = extractTrackButtonState(from: header, prefix: AXLocalePolicy.trackInputMonitoringButton.canonical, runtime: runtime, observingExposure: observingExposure)
+        let inputMonitoring = extractTrackButtonState(from: header, prefix: UIFlow.monitor.canonical, runtime: runtime, observingExposure: observingExposure)
         let selected = extractSelectedState(header, runtime: runtime)
         let trackType: TrackType
         if readingTypeHelp {
@@ -245,6 +245,7 @@ enum AXValueExtractors {
         }
         let stack = extractTrackStackState(from: header, runtime: runtime, observingChildren: observingStackChildren)
 
+        let pan = trackHeaderPanIfReadable(from: header, runtime: runtime, observingExposure: observingExposure)
         return TrackState(
             id: index,
             name: extractedName.name,
@@ -256,7 +257,7 @@ enum AXValueExtractors {
             isSelected: selected ?? false,
             selectionReadback: selected,
             levelDB: trackHeaderLevelDB(from: header, runtime: runtime, observingExposure: observingExposure),
-            pan: extractTrackHeaderPan(from: header, runtime: runtime, observingExposure: observingExposure),
+            pan: pan ?? 0, panObserved: pan != nil,
             automationMode: extractTrackAutomationMode(from: header, runtime: runtime, observingExposure: observingExposure),
             color: extractTrackColor(from: header, runtime: runtime),
             liveIdentityBacked: extractedName.liveIdentityBacked,
@@ -346,18 +347,6 @@ enum AXValueExtractors {
     ) -> String? {
         AXLogicProElements.findVolumeFader(in: header, runtime: runtime, observingExposure: observingExposure)
             .flatMap { levelDB(of: $0, runtime: runtime) }
-    }
-
-    /// Real track-header pan as the public -1.0...1.0 contract (WS3 AC2). Uses
-    /// the same `panValue` mapping as the write path.
-    /// Returns `0.0` (center — the pre-fix fabricated default) when the pan
-    /// slider, its range, or its value is unreadable.
-    private static func extractTrackHeaderPan(
-        from header: AXUIElement,
-        runtime: AXHelpers.Runtime,
-        observingExposure: AXTrackBinding.Exposure?
-    ) -> Double {
-        trackHeaderPanIfReadable(from: header, runtime: runtime, observingExposure: observingExposure) ?? 0.0
     }
 
     /// The header pan, or nil when the slider, its range or its value does not read (#1687).
@@ -795,9 +784,9 @@ enum AXValueExtractors {
         observingExposure: AXTrackBinding.Exposure? = nil
     ) -> Bool? {
         let localizedKeywords: [String: AXLocalePolicy.LabelSet] = [
-            AXLocalePolicy.trackMuteButton.canonical: AXLocalePolicy.trackMuteButton,
-            AXLocalePolicy.trackSoloButton.canonical: AXLocalePolicy.trackSoloButton,
-            AXLocalePolicy.trackInputMonitoringButton.canonical: AXLocalePolicy.trackInputMonitoringButton,
+            UIFlow.mute.canonical: UIFlow.mute,
+            UIFlow.solo.canonical: UIFlow.solo,
+            UIFlow.monitor.canonical: UIFlow.monitor,
         ]
         let labels = localizedKeywords[prefix]
         var checkboxes: [AXUIElement] = []

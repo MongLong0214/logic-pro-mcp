@@ -59,6 +59,11 @@ extension AccessibilityChannel {
                 return refused(.readbackUnavailable, "Cannot verify the send strip.")
             }
             if proof.positions != nil {
+                if runtime.observeFrontmost != nil {
+                    guard let logic = runtime.logicProPID(), runtime.focusedApplicationPID() == logic else {
+                        return refused(.readbackUnavailable, "Cannot open a Send menu while Logic lacks keyboard focus.")
+                    }
+                }
                 let reading = await getOutputObservation(runtime: runtime, sendOrdinal: ordinal,
                     requiringOriginalSendControl: control)
                 guard reading.assignment != nil, reading.sendNonRoutingChecks != nil,

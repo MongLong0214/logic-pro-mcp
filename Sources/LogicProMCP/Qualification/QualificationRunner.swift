@@ -1110,7 +1110,7 @@ package struct QualificationRunner: Sendable {
         SupportBundleBuilder.sha256(try encoded(entries))
     }
 
-    private static func loadWaivers(
+    static func loadWaivers(
         from url: URL?,
         beforeRead: @Sendable (URL) -> Void
     ) throws -> [QualificationWaiver] {
@@ -1138,7 +1138,7 @@ package struct QualificationRunner: Sendable {
         version.first == "v" || version.first == "V" ? version.dropFirst() : version[...]
     }
 
-    private static func waiverIsUnexpired(
+    static func waiverIsUnexpired(
         _ waiver: QualificationWaiver,
         at releaseVersion: String
     ) -> Bool {
@@ -1580,7 +1580,7 @@ package struct QualificationRunner: Sendable {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    private static func encoded<T: Encodable>(_ value: T) throws -> Data {
+    static func encoded<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return try encoder.encode(value)

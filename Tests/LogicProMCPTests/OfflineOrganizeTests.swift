@@ -122,6 +122,217 @@ struct OfflineOrganizeTests {
         return params
     }
 
+    @Test func explicitOtherStillCleansName() throws {
+        let data = try LogicProjectData(bytes: Self.projectBytes(["Kick_01.wav", "Take_02.wav"]))
+        let options = OfflineOrganize.Options(overrides: [
+            .init(channel: "Audio 1", group: .other, name: nil, color: nil)
+        ], steps: [.name])
+        #expect(try OfflineOrganize.plan(data, options: options).result.map(\.name) == ["Kick 01", "Take_02.wav"])
+    }
+
+    @Test func cancelledOrganizeReachesDetachedWorker() async {
+        let observed = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            let result = await LogicProServer.runWithDeadline(tool: "logic_project", command: "offline_edit",
+                commandParams: ["mode": .string("organize"), "organize_plan": .object([:])]) {
+                toolTextResult(Task.isCancelled ? "cancelled" : "running")
+            }
+            return sharedToolText(result)
+        }.value
+        #expect(observed == "cancelled")
+    }
+
+    @Test(arguments: ["before", "open", "round"])
+    func verificationFailure(stage: String) async throws {
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let src = try Base.makeProject(in: dir, bytes: Self.projectBytes(["Kick_01.wav", "Vox"]))
+        let dest = dir.appendingPathComponent("Copy.logicx")
+        let preview = try await Self.call("organize_plan", ["path": .string(src.path)])
+        let params = try Self.applying(preview, to: dest)
+        let request = try OfflineOrganize.request(source: src.path, destination: dest.path, applying: params["organize_plan"])
+        let logic = Base.FakeLogic()
+        var session = logic.session()
+        if stage == "before" { session.openDocuments = { withUnsafeCurrentTask { $0?.cancel() }; return [] } }
+        if stage == "open" { session.open = { _ in false } }
+        if stage == "round" {
+            let close = session.close
+            session.close = { path in
+                let result = await close(path)
+                withUnsafeCurrentTask { $0?.cancel() }
+                return result
+            }
+        }
+        let bound = session
+        let statuses = await Task {
+            let out = await OfflineProjectEditor.runGated(request, session: bound)
+            let body = out.json["organize"] as? [String: Any]
+            let steps = body?["step_status"] as? [[String: Any]]
+            return (out.success, steps?.compactMap { $0["status"] as? String } ?? [])
+        }.value
+        #expect(!statuses.0)
+        #expect(!statuses.1.isEmpty)
+        #expect(Set(statuses.1) == [stage == "before" ? "not_run" : "residual"])
+        #expect((stage != "before") ? FileManager.default.fileExists(atPath: dest.path) : !FileManager.default.fileExists(atPath: dest.path))
+        if stage == "round" { #expect(logic.log == ["open", "save", "close"]) }
+    }
+
+    @Test func redirectedBundleIsStale() async throws {
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let fm = FileManager.default
+        let src = try Base.makeProject(in: dir, bytes: Self.projectBytes(["Kick_01.wav", "Vox"]))
+        let other = dir.appendingPathComponent("Other.logicx"), link = dir.appendingPathComponent("Link.logicx")
+        try fm.copyItem(at: src, to: other)
+        try fm.createSymbolicLink(at: link, withDestinationURL: src)
+        let preview = try await Self.call("organize_plan", ["path": .string(link.path)])
+        let params = try Self.applying(preview, to: dir.appendingPathComponent("Out.logicx"))
+        try fm.removeItem(at: link)
+        try fm.createSymbolicLink(at: link, withDestinationURL: other)
+        #expect(try await Self.call("offline_edit", params)["error"] as? String == "stale_snapshot")
+    }
+
+    @Test func independentStackReceipts() throws {
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        var data = try LogicProjectData(bytes: Self.projectBytes(["Kick", "Vox", "Snare", "Vox 2"]))
+        let plan = try OfflineOrganize.plan(data, options: .init())
+        for op in plan.operations { try op.apply(to: &data) }
+        let run = try data.arrangeRun()
+        let path = try Base.makeProject(in: dir, bytes: data.bytes).path
+        let position = data.records[run[2]].payload
+        data.bytes[position + 24] ^= 1
+        try Data(data.bytes).write(to: try OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: path)))
+        #expect(!OfflineOrganize.readback(plan, path: path).matches)
+        data.bytes[position + 24] ^= 1
+        data.bytes[position + 14] = 0
+        try Data(data.bytes).write(to: try OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: path)))
+        let result = OfflineOrganize.readback(plan, path: path)
+        let steps = try #require(result.json["step_status"] as? [[String: Any]])
+        let moves = steps.filter { ($0["id"] as? String)?.hasPrefix("order-") == true }
+        #expect(moves.contains { $0["status"] as? String == "residual" })
+        let stacks = steps.filter { ($0["id"] as? String)?.hasPrefix("stack-") == true }
+        #expect(stacks.compactMap { $0["status"] as? String } == ["failed", "residual"])
+    }
+
+    @Test func unclassifiedCleanupAndExplicitOverrides() throws {
+        let data = try LogicProjectData(bytes: Self.projectBytes(["Take_14.wav", "Take_15.wav", "Take_16.wav"]))
+        let plan = try OfflineOrganize.plan(data, options: .init(overrides: [
+            .init(channel: "Audio 2", group: nil, name: nil, color: 24),
+            .init(channel: "Audio 3", group: nil, name: "Room", color: nil)
+        ]))
+        #expect(plan.result.map(\.name) == ["Take_14.wav", "Take_15.wav", "Room"])
+        #expect(plan.steps.map(\.channels) == [["Audio 3"], ["Audio 2"]])
+    }
+
+    @Test func byteExactReadbackAndUnchangedOptions() throws {
+        let data = try LogicProjectData(bytes: Self.projectBytes(["Vox.wav", "Take"]))
+        let first = try OfflineOrganize.plan(data, options: .init())
+        let second = try OfflineOrganize.plan(data, options: .init(steps: [.name, .color]))
+        #expect(first.steps == second.steps)
+        #expect(first.digest != second.digest)
+        typealias Row = OfflineOrganize.Row
+        #expect(Row(name: "Café", channel: "Audio 1", color: 16, depth: 0)
+                != Row(name: "Cafe\u{301}", channel: "Audio 1", color: 16, depth: 0))
+    }
+
+    @Test func interruptedReadbackReportsEffectsLeftInCopy() async throws {
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let data = try LogicProjectData(bytes: Self.projectBytes(["Vox.wav", "Vox 2", "Kick"]))
+        let plan = try OfflineOrganize.plan(data, options: .init())
+        var edited = data
+        for op in plan.operations { try op.apply(to: &edited) }
+        let path = try Base.makeProject(in: dir, bytes: edited.bytes).path
+        #expect(OfflineOrganize.readback(plan, path: path).matches)
+        let states = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            let report = OfflineOrganize.readback(plan, path: path)
+            let steps = report.json["step_status"] as? [[String: Any]]
+            return steps?.compactMap { $0["status"] as? String }
+        }.value
+        #expect(states == plan.steps.map { _ in "residual" })
+    }
+
+    @Test func replacedPhysicalTargetFailsReadback() throws {
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let data = try LogicProjectData(bytes: Self.projectBytes(["Vox.wav", "Take"]))
+        let plan = try OfflineOrganize.plan(data, options: .init())
+        var edited = data
+        for op in plan.operations { try op.apply(to: &edited) }
+        let object = try edited.trackObject(forChannel: "Audio 1")
+        let channel = try #require(edited.records.first { $0.tag == "OCuA" && $0.owner == 1 })
+        edited.bytes[object.record.end - 1] ^= 1
+        edited.bytes[channel.end - 33] ^= 1
+        let path = try Base.makeProject(in: dir, bytes: edited.bytes).path
+        #expect(try OfflineOrganize.rows(edited).map(\.json) == plan.result.map(\.json))
+        #expect(!OfflineOrganize.readback(plan, path: path).matches)
+    }
+
+    @Test func projectSwitchAndRetry() async throws {
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let source = try Base.makeProject(in: dir, bytes: Self.projectBytes(["Vox.wav", "Vox 2", "Kick"]))
+        let other = dir.appendingPathComponent("Other.logicx")
+        try FileManager.default.copyItem(at: source, to: other)
+        let destination = dir.appendingPathComponent("Result.logicx")
+        let preview = try await Self.call("organize_plan", ["path": .string(source.path)])
+        let params = try Self.applying(preview, to: destination)
+        var switched = params
+        switched["source"] = .string(other.path)
+        let logic = Base.FakeLogic()
+        #expect(try await Self.call("offline_edit", switched, logic: logic)["error"] as? String == "stale_snapshot")
+        #expect(logic.log.isEmpty)
+        #expect(try await Self.call("offline_edit", params, logic: logic)["state"] as? String == "A")
+        let bytes = try OfflineProjectEditor.load(destination).bytes
+        let calls = logic.log
+        _ = try await Self.call("offline_edit", params, logic: logic)
+        #expect(logic.log == calls)
+        #expect(try OfflineProjectEditor.load(destination).bytes == bytes)
+    }
+
+    @Test func instrumentEvidenceStaysWithItsStrip() throws {
+        var bytes = Self.projectBytes(["Take_1.wav", "Take_2.wav", "Take_3.wav"])
+        let source = try LogicProjectData(bytes: bytes)
+        let first = OfflinePlugins.slotIndexBase(OfflinePlugins.records(bytes))
+        for owner in 1...3 {
+            let record = try #require(source.records.first { $0.tag == "OCuA" && $0.owner == owner })
+            let offset = record.payload + 60
+            bytes.replaceSubrange(offset..<(offset + 7), with: Array("Inst \(owner)".utf8) + [0])
+            var slot = [UInt8](repeating: 0, count: 200)
+            slot[4] = 1
+            slot[151] = 8
+            slot.replaceSubrange(120..<131, with: "Studio Bass".utf8)
+            slot.replaceSubrange(132..<136, with: (owner == 1 ? "MELC" : "ekaF").utf8)
+            slot.replaceSubrange(140..<144, with: "rWnI".utf8)
+            if owner == 1 {
+                LogicProjectData.put32(&slot, 136, 5)
+            } else {
+                let preset = ["manufacturer": owner == 2 ? 0x46616B65 : 0x41424344,
+                              "type": 0x61756D75, "subtype": 0x496E5772]
+                slot += try PropertyListSerialization.data(fromPropertyList: preset, format: .xml, options: 0)
+            }
+            bytes += Create.rec("UCuA", owner: owner, key: first, ver: 5, slot)
+        }
+        LogicProjectData.put32(&bytes, 16, bytes.count - 24)
+        let plan = try OfflineOrganize.plan(LogicProjectData(bytes: bytes), options: .init(steps: [.name]))
+        guard case .array(let tracks)? = plan.json["tracks"] else { Issue.record("no tracks"); return }
+        #expect(tracks.compactMap { $0.objectValue?["signal"]?.stringValue } == ["instrument", "none", "none"])
+        #expect(tracks[1].objectValue?["instrument_component"]?.objectValue?["manufacturer"] == .string("Fake"))
+        #expect(tracks[2].objectValue?["instrument_component"] == .null)
+        #expect(plan.steps.map(\.channels) == [["Inst 1"]])
+    }
+
+    @Test func componentEvidenceRequiresExactCode() {
+        #expect(OfflineOrganize.component(.au(type: "aumu", subtype: "InWr", manufacturer: "Fake")) ==
+                .object(["type": .string("aumu"), "subtype": .string("InWr"), "manufacturer": .string("Fake")]))
+        #expect(OfflineOrganize.component(.au(type: "aufx", subtype: "InWr", manufacturer: "Fake")) == nil)
+        #expect(OfflineOrganize.instrumentName(.coded("InWr", 5)) == "Studio Bass")
+        #expect(OfflineOrganize.instrumentName(.coded("InWr", nil)) == nil)
+        #expect(OfflineOrganize.instrumentName(.au(type: "aumu", subtype: "InWr", manufacturer: "Fake")) == nil)
+    }
+
     @Test("30 and 60 tracks: the dry run is what the copy holds; the original is untouched", arguments: [30, 60])
     func wholeSession(count: Int) async throws {
         let (dir, scratch) = try Base.tempDir()
@@ -193,7 +404,7 @@ struct OfflineOrganizeTests {
 
         // The file changes between the check and the edit.
         let request = try OfflineOrganize.request(source: source.path, destination: copy.path, applying: .object([
-            "digest": .string(try OfflineOrganize.plan(changed, options: .init()).digest)]))
+            "digest": .string(try OfflineOrganize.plan(changed, options: .init(), source: source.path).digest)]))
         try Data(bytes).write(to: try OfflineProjectEditor.projectDataURL(source))
         let raced = await OfflineProjectEditor.runGated(request, session: logic.session())
         let racedOrganize = try #require(raced.json["organize"] as? [String: Any])
@@ -231,6 +442,7 @@ struct OfflineOrganizeTests {
             #expect(!notInFile.isEmpty)
             let stepStatus = try #require(organize["step_status"] as? [[String: Any]])
             #expect(stepStatus.contains { $0["status"] as? String == "failed" })
+            #expect(stepStatus.contains { $0["status"] as? String == "residual" })
         }
     }
 

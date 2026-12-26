@@ -119,9 +119,19 @@ struct QualificationFaultInjectionTests {
         "Requires `swift build -c release` before scanning the release binary."
     ))
     func releaseBinaryContainsNoFaultInjectionEnvString() throws {
-        let data = try Data(contentsOf: Self.releaseExecutableURL, options: .mappedIfSafe)
-        let needle = Data("LOGIC_PRO_MCP_FAULT_INJECT".utf8)
-        #expect(data.range(of: needle) == nil)
+        let url = Self.releaseExecutableURL
+        let launcher = try Data(contentsOf: url, options: .mappedIfSafe)
+        // A local gated build launches a sibling executable. Scan its bytes too.
+        var images = [launcher]
+        if launcher.starts(with: "#!/bin/bash\n# LPM-SERVER-GATE ".utf8) {
+            images.append(try Data(contentsOf: URL(fileURLWithPath: url.path + "-gated"), options: .mappedIfSafe))
+        }
+        for data in images {
+            for key in ["LOGIC_PRO_MCP_FAULT_INJECT", "LOGIC_MCP_MENU_PROBE", "LOGIC_MCP_MENU_PROBE_DEADLINE", "menu-probe ",
+                        "LOGIC_MCP_PROBE_862_LCD", "LCD862 ", "TX862 "] {
+                #expect(data.range(of: Data(key.utf8)) == nil, "Unexpected release seam: \(key)")
+            }
+        }
     }
 
     /// TEST (B) — release behavior. Launching the release binary with the fault

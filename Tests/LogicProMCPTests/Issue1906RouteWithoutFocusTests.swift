@@ -20,15 +20,15 @@ private func decode(_ s: String) -> [String: Any] {
     ("track.set_mute", [ChannelID.mcu, .accessibility]),
     ("track.set_solo", [ChannelID.mcu, .accessibility]),
     ("track.set_arm", [ChannelID.mcu, .accessibility]),
-    ("mixer.set_volume", [ChannelID.accessibility]),
+    ("mixer.set_volume", [ChannelID.mcu, .accessibility]),
     ("mixer.set_master_volume", [ChannelID.accessibility]),
-    ("mixer.set_pan", [ChannelID.accessibility]),
+    ("mixer.set_pan", [ChannelID.mcu, .accessibility]),
     ("transport.goto_position", [ChannelID.accessibility, .mcu, .cgEvent]),
     ("plugin.get_param_verified", [ChannelID.osc, .accessibility]),
     ("plugin.get_channel_eq_state_verified", [ChannelID.osc, .accessibility]),
     ("plugin.plan_parameter_changes", [ChannelID.osc]),
     ("plugin.get_inventory", [ChannelID.osc, .accessibility]),
-    ("mixer.set_send_level_verified", [ChannelID.accessibility]),
+    ("mixer.set_send_level_verified", [ChannelID.osc, .accessibility]),
 ])
 func issue1906RouteOrder(operation: String, expected: [ChannelID]) {
     #expect(ChannelRouter.v2RoutingTable[operation] == expected)
@@ -139,4 +139,137 @@ func onlyRestoredMCUSelectMayContinueToAX(restored: Bool) async {
     #expect(result.isSuccess)
     #expect(try #require(obj["verified"] as? Bool))
     #expect(obj["verification_source"] as? String == "ax_selected_track")
+}
+
+@Test(arguments: [false, true])
+func issue1906BackgroundSeekStopsOnUnexpectedMovement(drift: Bool) async throws {
+    let p = Issue1516ViewTests.Position(1, 1)
+    let runtime = p.b.makeLogicRuntime(appElement: p.app, setAttributeHandler: { _, _, _ in
+        p.writes += 1
+        p.at.bar += drift ? 2 : 1
+        p.show()
+        return true
+    }, performActionHandler: { _, _ in
+        p.writes += 1
+        p.at.bar += 10
+        p.show()
+        return true
+    })
+    let result = await AccessibilityChannel.backgroundSeek("14.1.1.1", runtime: runtime, clear: { true })
+    #expect(result.isSuccess == !drift)
+    #expect(decode(result.message)["state"] as? String == "B")
+    let seekVerified = try #require(decode(result.message)["verified"] as? Bool)
+    #expect(!seekVerified)
+    #expect(decode(result.message)["observed"] as? String == (drift ? "13.1" : "14.1"))
+    #expect(p.at.bar == (drift ? 13 : 14))
+    #expect(p.writes == (drift ? 2 : 4))
+    let seekWriteAttempted = try #require(decode(result.message)["write_attempted"] as? Bool)
+    #expect(seekWriteAttempted)
+}
+
+@Test(arguments: ["3.1.2.1", "3.1.1.2", "3.1.1.1"])
+func issue1906BackgroundSeekRefusesUnknownOrPlaying(position: String) async throws {
+    let p = Issue1516ViewTests.Position(1, 1, playing: position == "3.1.1.1")
+    let runtime = p.b.makeLogicRuntime(appElement: p.app)
+    let result = await AccessibilityChannel.backgroundSeek(position, runtime: runtime, clear: { true })
+    #expect(!result.isSuccess)
+    let seekWriteAttempted = try #require(decode(result.message)["write_attempted"] as? Bool)
+    #expect(!seekWriteAttempted)
+}
+
+@Test func issue1906BackgroundSeekRefusesUnknownVersionBeforeActivation() async throws {
+    let p = Issue1516ViewTests.Position(1, 1)
+    let fake = p.b.makeLogicRuntime(appElement: p.app)
+    let runtime = AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: fake.ax, focusedApplicationPID: { 6000 })
+    let result = await AccessibilityChannel.gotoPositionViaBarSlider(
+        params: ["bar": "4"], runtime: runtime, isFrontmost: { false },
+        activateLogic: { Issue.record("took focus for an unproved background seek"); return false },
+        sleepMicros: { _ in })
+    #expect(!result.isSuccess)
+    let seekWriteAttempted = try #require(decode(result.message)["write_attempted"] as? Bool)
+    #expect(!seekWriteAttempted)
+}
+
+@Test func issue1906BackgroundLongSeek() async {
+    let p = Issue1516ViewTests.Position(1, 1)
+    let runtime = p.b.makeLogicRuntime(appElement: p.app, setAttributeHandler: nil, performActionHandler: { _, _ in
+        p.writes += 1
+        p.at.bar += 10
+        p.show()
+        return true
+    })
+    let result = await AccessibilityChannel.backgroundSeek("1291.1.1.1", runtime: runtime, clear: { true })
+    #expect(p.writes == 129)
+    #expect(decode(result.message)["observed"] as? String == "1291.1")
+    #expect(decode(result.message)["state"] as? String == "B")
+}
+
+@Test func issue1906LostFocusAfterStep() async {
+    let p = Issue1516ViewTests.Position(1, 1)
+    let runtime = p.b.makeLogicRuntime(appElement: p.app, setAttributeHandler: { _, _, _ in
+        p.writes += 1
+        p.at.bar += 1
+        p.show()
+        return true
+    }, performActionHandler: nil)
+    let result = await AccessibilityChannel.backgroundSeek("4.1.1.1", runtime: runtime, clear: { p.writes == 0 })
+    #expect(p.writes == 1)
+    #expect(!result.isSuccess)
+    #expect(decode(result.message)["state"] as? String == "B")
+    #expect(decode(result.message)["observed"] as? String == "2.1")
+}
+
+@Test func issue1906UnknownFocusedAppCannotActivate() async throws {
+    let p = Issue1516ViewTests.Position(1, 1)
+    let fake = p.b.makeLogicRuntime(appElement: p.app)
+    let runtime = AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: fake.ax,
+        focusedApplicationPID: { nil }, observeFrontmost: { ProcessUtils.keyboardOwnershipObservation() })
+    let result = await AccessibilityChannel.gotoPositionViaBarSlider(
+        params: ["bar": "4"], runtime: runtime, isFrontmost: { false },
+        activateLogic: { Issue.record("activation without a focused PID"); return false },
+        sleepMicros: { _ in })
+    #expect(!result.isSuccess)
+    let seekWriteAttempted = try #require(decode(result.message)["write_attempted"] as? Bool)
+    #expect(!seekWriteAttempted)
+}
+
+private actor MixerEchoPort: MCUTransportProtocol {
+    var sink: MCUChannel?
+    var packets: [[UInt8]] = []
+    func attach(_ channel: MCUChannel) { sink = channel }
+    func start(onReceive: @escaping @Sendable (MIDIFeedback.Event) -> Void) async throws {}
+    func stop() { sink = nil }
+    func send(_ bytes: [UInt8]) async {
+        packets.append(bytes)
+        if bytes.first == 0xE0 {
+            await sink?.handleFeedback(.pitchBend(channel: 0, value: UInt16(bytes[1]) | (UInt16(bytes[2]) << 7)))
+        } else if bytes.first == 0xB0 {
+            await sink?.handleFeedback(.controlChange(channel: 0, controller: 0x30, value: 6))
+        }
+    }
+}
+
+@Test(arguments: ["volume", "pan", "wrongLCD", "lostEcho"])
+func issue1906MCUMixerProof(scenario: String) async {
+    let port = MixerEchoPort(), cache = StateCache()
+    let ax = MCUChannel.AXReadback(readSelectedTrack: { 0 }, mixerReading: { _, pan, _ in
+        let moved = await !port.packets.isEmpty
+        return pan ? (moved ? 0 : -1.0 / 64) : (moved ? -6 : -6.2)
+    }, readTrackName: { _ in "Keys" })
+    let channel = MCUChannel(transport: port, cache: cache, axReadback: ax, sleep: { _ in })
+    if scenario != "lostEcho" { await port.attach(channel) }
+    await cache.updateMCUDisplayRow(upper: true, text: scenario == "wrongLCD" ? "Drums" : "Keys", offset: 0)
+    await channel.handleFeedback(.noteOn(channel: 0, note: 0x18, velocity: 127))
+    await channel.handleFeedback(.noteOn(channel: 0, note: 0x2A, velocity: 127))
+    await channel.handleFeedback(.noteOff(channel: 0, note: 0x32, velocity: 0))
+    await channel.handleFeedback(.pitchBend(channel: 0, value: 8192))
+    await channel.handleFeedback(.controlChange(channel: 0, controller: 0x30, value: 6))
+    let pan = scenario == "pan"
+    let result = await channel.execute(operation: pan ? "mixer.set_pan" : "mixer.set_volume",
+                                       params: ["index": "0", pan ? "pan" : "level_db": pan ? "0" : "-6"])
+    let packets = await port.packets
+    #expect(packets.count == (scenario == "wrongLCD" ? 0 : 1))
+    let expected = scenario == "wrongLCD" ? "C" : scenario == "lostEcho" ? "B" : "A"
+    #expect(decode(result.message)["state"] as? String == expected)
+    await port.stop()
 }

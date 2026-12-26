@@ -83,7 +83,7 @@ private final class TempoResourceFixture: @unchecked Sendable {
     var finalMutations = 0
     var trusted = true
     var pid: pid_t? = 4242
-    let mode: String
+    var mode: String
     let document = "file:///tmp/tempo-resource.logicx/"
 
     init(mode: String = "healthy") {
@@ -203,5 +203,79 @@ private final class TempoResourceFixture: @unchecked Sendable {
         let router = ChannelRouter()
         await router.register(channel)
         return router
+    }
+}
+
+extension Issue304TempoMapResourceTests {
+    @Test(arguments: ["wrong_path", "foreign_document", "late_pid", "unconfirmed"])
+    func projectEventEditRefusesBeforeAction(mode: String) async throws {
+        let fixture = TempoResourceFixture()
+        let router = await fixture.router()
+        let map = try resourceBody(try await ResourceHandlers.read(uri: "logic://tempo/map", cache: StateCache(), router: router))
+        let generation = try #require(map["generation"] as? String)
+        fixture.rowReads = 0
+        fixture.mode = mode
+        if mode == "foreign_document" {
+            fixture.builder.setAttribute(fixture.tempoWindow, kAXDocumentAttribute as String, "file:///tmp/foreign.logicx/")
+        }
+        let result = await ProjectDispatcher.handle(command: "set_tempo_event", params: [
+            "generation": .string(generation),
+            "path": .string(mode == "wrong_path" ? "/tmp/other.logicx" : "/tmp/tempo-resource.logicx"),
+            "confirmed": .bool(mode != "unconfirmed"), "bpm": .int(119), "position": .string("1 1 1 1 "),
+            "events": .array([.object(["position": .string("1 1 1 1 "), "tempo": .int(120), "smpte": .string("01:00:00:00.00")])])
+        ], router: router, cache: StateCache())
+        let resultIsError = try #require(result.isError)
+        #expect(resultIsError)
+        #expect(fixture.builder.actionCalls.isEmpty)
+        #expect(fixture.builder.setCalls.isEmpty)
+        #expect(fixture.rowReads == (mode == "late_pid" ? 2 : 0))
+    }
+}
+
+extension Issue304TempoMapResourceTests {
+    @Test(arguments: ["reopened", "replaced", "superseded"])
+    func sameDocumentAndRowsCannotReplayAnOldGeneration(mode: String) async throws {
+        let fixture = TempoResourceFixture()
+        let router = await fixture.router()
+        let map = try resourceBody(try await ResourceHandlers.read(uri: "logic://tempo/map", cache: StateCache(), router: router))
+        let generation = try #require(map["generation"] as? String)
+        let builder = fixture.builder
+        if mode == "superseded" {
+            let newer = try resourceBody(try await ResourceHandlers.read(uri: "logic://tempo/map", cache: StateCache(), router: router))
+            #expect(newer["generation"] as? String != generation)
+        } else {
+            let replacement = builder.element(304_080)
+            builder.setRole(replacement, kAXWindowRole as String)
+            builder.setAttribute(replacement, kAXSubroleAttribute as String, kAXStandardWindowSubrole as String)
+            builder.setAttribute(replacement, kAXDocumentAttribute as String, fixture.document)
+            if mode == "reopened" {
+                builder.setAttribute(replacement, kAXTitleAttribute as String, "tempo-resource - Tracks")
+                builder.setChildren(replacement, [builder.element(304_005)])
+                builder.setAttribute(fixture.app, kAXMainWindowAttribute as String, replacement)
+                builder.setAttribute(fixture.app, kAXWindowsAttribute as String, [replacement, fixture.tempoWindow])
+            } else {
+                builder.setChildren(replacement, [fixture.table, fixture.count])
+                builder.setAttribute(fixture.app, kAXWindowsAttribute as String, [fixture.arrange, replacement])
+            }
+        }
+        let result = await ProjectDispatcher.handle(command: "set_tempo_event", params: [
+            "generation": .string(generation), "path": .string("/tmp/tempo-resource.logicx"),
+            "confirmed": .bool(true), "bpm": .double(140.1), "position": .string("1 1 1 1 "),
+            "events": .array([.object(["position": .string("1 1 1 1 "), "tempo": .int(120), "smpte": .string("01:00:00:00.00")])])
+        ], router: router, cache: StateCache())
+        let resultIsError = try #require(result.isError)
+        #expect(resultIsError)
+        #expect(fixture.builder.actionCalls.isEmpty)
+        let body = try #require(sharedJSONObject(sharedToolText(result)))
+        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect(!bodyWriteAttempted)
+        #expect(body["error"] as? String == "readback_unavailable")
+    }
+
+    @Test func expiredGenerationRefusesIdenticalWindows() {
+        let fixture = TempoResourceFixture()
+        let expired = AccessibilityChannel.TempoGeneration(arrange: fixture.arrange, list: fixture.tempoWindow,
+            expires: .now.advanced(by: .seconds(-1)))
+        #expect(!expired.holds(fixture.arrange, fixture.tempoWindow))
     }
 }

@@ -96,7 +96,7 @@ extension OfflineProjectEditor {
             json["organize"] = OfflineOrganize.notRun(plan)
             return Outcome(success: outcome.success, json: json)
         }
-        let read = OfflineOrganize.readback(plan, path: path)
+        let read = OfflineOrganize.readback(plan, path: path, verified: outcome.success)
         var json = outcome.json
         json["organize"] = read.json
         if outcome.success, !read.matches {

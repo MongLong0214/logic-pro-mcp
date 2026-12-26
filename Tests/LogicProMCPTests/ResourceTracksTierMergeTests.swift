@@ -63,6 +63,9 @@ func cacheLive31_realNames_sourceAxLive() async throws {
         uri: "logic://tracks", cache: cache, router: ChannelRouter(), fileReader: runtime
     )
     let (envelope, data) = try parseTracksEnvelope(result)
+    #expect(envelope["acquisition"] as? String == "cache")
+    let observed = await cache.getTracksFetchedAt()
+    #expect(envelope["observed_at_unix"] as? Double == observed.timeIntervalSince1970)
     #expect(data.count == 31)
     #expect(data[0]["name"] as? String == "Bass 0")
     #expect(data[0]["placeholder"] == nil)  // real AX-live track omits the placeholder key

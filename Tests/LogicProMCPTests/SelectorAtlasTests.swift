@@ -1301,3 +1301,42 @@ struct Issue290AtlasDiffTests {
         #expect(AtlasDiff.verdict(for: [stable, stable, stable, stable, gone], assumingCoverage: []) == .failClosedMutation)
     }
 }
+
+@Suite("UI flow projection")
+struct UIFlowTests {
+    @Test func bothLocalesFollowTheShippedRoutesAndSelectors() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("docs/ui-flows.json")
+        struct Flow: Decodable {
+            struct Path: Decodable { let path: String }
+            let preferred: [Path]
+        }
+        struct Registry: Decodable {
+            let locales: [String: [String: Flow]]
+            let selectors: [String: [String]]
+        }
+        let registry = try JSONDecoder().decode(Registry.self, from: Data(contentsOf: url))
+        #expect(UIFlow.channels == ChannelRouter.v2RoutingTable)
+        for locale in ["ko-KR", "en-US"] {
+            let rows = try #require(registry.locales[locale])
+            for button in UIFlow.buttons {
+                #expect(rows[button.operation.rawValue] != nil)
+            }
+            for (name, route) in ChannelRouter.v2RoutingTable where !route.isEmpty {
+                let row = try #require(rows[name])
+                #expect(row.preferred.map(\.path) == route.map(\.rawValue))
+            }
+        }
+        for id in SelectorID.allCases {
+            #expect(registry.selectors[id.rawValue] == operations(affectedBy: id).map(\.rawValue))
+        }
+    }
+
+    @Test func transportFlowKeepsToggleAndAbsoluteTargetsDistinct() throws {
+        #expect(UIFlow.controlBarControl("Cycle")?.labels == AXLocalePolicy.transportCycleControl)
+        #expect(UIFlow.controlBarControl("Cycle")?.desired == nil)
+        let playDesired = try #require(UIFlow.controlBarControl("Play")?.desired)
+        #expect(playDesired)
+        #expect(UIFlow.controlBarControl("unknown") == nil)
+    }
+}

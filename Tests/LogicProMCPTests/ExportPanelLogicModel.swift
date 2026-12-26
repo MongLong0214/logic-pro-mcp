@@ -27,6 +27,14 @@ final class ExportPanelLogicModel: @unchecked Sendable {
     var folderSheetOpens = true
     /// The folder sheet opens without the keyboard focus.
     var focusStaysAway = false
+    var pathOnDeactivation: String?
+    private var foregroundReads = 0
+    var backgroundDuringSheet = false
+    var changeEditorOnBlur = false, replaceSheetOnBlur = false
+    var editedPath: String?
+    private var currentEditor = ID.path
+    private var currentSheet = ID.sheet
+    private(set) var sheetCancels = 0
     var folderSheetArrivesAt: String?
     var offersDepths = ["16비트", "24비트", "32비트 부동소수"]
     var ignoresDepth = false
@@ -75,6 +83,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
     /// The render goes on whether or not anyone waits for it.
     func advance(_ time: TimeInterval) {
         clock += time
+        if backgroundDuringSheet && sheet != nil { sheet = "" }
         if let due = menuDue, clock >= due.at { (openMenu, menuDue) = (due.id, nil) }
         if open == .progress, clock >= renderEnds {
             if !renderWritesNothing {
@@ -120,7 +129,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         static let type = 210, depth = 211, rate = 212, normalize = 213, perTrack = 214, labels = 220
         static let start = 230, end = 231, sliderStart = 232, sliderEnd = 233, text = 234, ok = 235, cancel = 236
         static let split = 300, name = 301, confirm = 302, cancelPanel = 303, browser = 304, list = 305
-        static let sheet = 310, path = 311, progress = 320, items = 400, menus = 600, choices = 2000
+        static let sheet = 310, path = 311, replacement = 312, cancelSheet = 313, editor = 314, progress = 320, items = 400, menus = 600, choices = 2000
     }
 
     private var ids: [Int: Int] = [:]
@@ -164,7 +173,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
             switch open {
             case .none: return []
             case .bounce: return [ID.table, ID.group, ID.start, ID.end, ID.text, ID.normalize + 10, ID.normalize, ID.ok, ID.cancel]
-            case .savePanel, .stemPanel: return [ID.split] + (sheet == nil ? [] : [ID.sheet])
+            case .savePanel, .stemPanel: return [ID.split] + (sheet == nil ? [] : [currentSheet])
             case .progress: return [ID.progress]
             }
         case ID.table: return [ID.pcm, ID.mp3]
@@ -175,7 +184,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
             return [ID.browser, ID.confirm, ID.cancelPanel] + (open == .savePanel ? [ID.name] : [ID.perTrack])
         case ID.browser: return [ID.list]
         case ID.list: return listed.indices.map { ID.items + $0 }
-        case ID.sheet: return [ID.path]
+        case ID.sheet, ID.replacement: return [currentEditor]
         case openMenu.map({ ID.menus + $0 }): return offered.indices.map { ID.choices + $0 }
         case openMenu: return [ID.menus + id]
         default: return []
@@ -204,21 +213,34 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case kAXWindowsAttribute as String where id == 0: return windows.map(e) as NSArray
         case kAXMainWindowAttribute as String where id == 0: return e(userPanel != nil ? ID.userPanel : filePanelIsOpen ? ID.panel : ID.window + front)
         case kAXFocusedUIElementAttribute as String where id == 0:
+            if sheet != nil && focusStaysAway {
+                if changeEditorOnBlur { currentEditor = ID.editor; sheet = "" }
+                if let editedPath { sheet = editedPath }
+                if replaceSheetOnBlur { currentSheet = ID.replacement }
+            }
             return e(sheet != nil && !focusStaysAway ? ID.path : ID.name)
         case kAXDocumentAttribute as String where projects.indices.contains(project):
             return URL(fileURLWithPath: projects[project], isDirectory: true).absoluteString
+        case kAXCancelButtonAttribute as String where id == ID.sheet && (changeEditorOnBlur || pathOnDeactivation != nil): return e(ID.cancelSheet)
         case kAXCloseButtonAttribute as String where projects.indices.contains(project): return e(ID.close + project)
         case kAXEditedAttribute as String: return unsaved
         case kAXEnabledAttribute as String where id == ID.openItem: return open == .none
         case kAXEnabledAttribute as String where id == ID.bounceItem || id == ID.stemItem: return open == .none && !itemsStale
         case kAXEnabledAttribute as String where id == ID.confirm: return clock >= confirmOnAt
         case kAXSelectedAttribute as String where id == ID.file: return menuIsOpen
+        case kAXFocusedAttribute as String where id == ID.path: return true
+        case kAXFrontmostAttribute as String where pathOnDeactivation != nil && sheet != nil:
+            foregroundReads += 1
+            if foregroundReads == 1 { return true }
+            sheet = pathOnDeactivation
+            return false
+        case kAXFrontmostAttribute as String where backgroundDuringSheet && sheet != nil: return false
         case kAXEnabledAttribute as String, kAXFrontmostAttribute as String: return true
         case kAXSubroleAttribute as String: 
             return [ID.dialog, ID.panel, ID.userPanel, ID.plugIn].contains(id) ? kAXDialogSubrole : nil
         case kAXModalAttribute as String: return id != ID.plugIn
         case kAXIdentifierAttribute as String:
-            return [ID.openItem: "openDocument:", ID.name: "saveAsNameTextField", ID.confirm: "OKButton", ID.cancelPanel: "CancelButton", ID.path: "PathTextField",
+            return [ID.openItem: "openDocument:", ID.name: "saveAsNameTextField", ID.confirm: "OKButton", ID.cancelPanel: "CancelButton", ID.path: "PathTextField", ID.editor: "PathTextField", ID.sheet: "GoToWindow", ID.replacement: "GoToWindow",
                     ID.userName: "saveAsNameTextField", ID.userConfirm: "OKButton", ID.userCancel: "CancelButton",
                     ID.userPanel: userPanel?.identifier ?? "", ID.panel: open == .savePanel ? "save-panel" : "open-panel"][id]
         case kAXRoleAttribute as String: return role(id)
@@ -240,7 +262,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case kAXValueAttribute as String:
             return [ID.type: fileType, ID.depth: depth, ID.rate: rate, ID.normalize: "끔", ID.perTrack: "트랙당 하나의 파일",
                     ID.type + 10: "파일 유형:", ID.depth + 10: "비트 심도:", ID.rate + 10: "샘플률:", ID.normalize + 10: "노멀라이즈:",
-                    ID.text: "582KB의 여유 디스크 공간 필요(재생 시간 0:0\(seconds))", ID.name: name, ID.path: sheet as Any,
+                    ID.text: "582KB의 여유 디스크 공간 필요(재생 시간 0:0\(seconds))", ID.name: name, ID.path: sheet as Any, ID.editor: sheet as Any,
                     ID.pcm: 1, ID.mp3: mp3 ? 1 : 0, ID.add: addToProject ? 1 : 0][id]
         default: return nil
         }
@@ -257,11 +279,11 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case ID.pcm, ID.mp3, ID.add: return kAXCheckBoxRole
         case ID.type, ID.depth, ID.rate, ID.normalize, ID.perTrack: return kAXPopUpButtonRole
         case ID.sliderStart, ID.sliderEnd: return kAXSliderRole
-        case ID.ok, ID.cancel, ID.confirm, ID.cancelPanel, ID.userConfirm, ID.userCancel: return kAXButtonRole
+        case ID.ok, ID.cancel, ID.cancelSheet, ID.confirm, ID.cancelPanel, ID.userConfirm, ID.userCancel: return kAXButtonRole
         case ID.split, ID.browser, ID.userSplit: return kAXSplitGroupRole
         case ID.list: return kAXListRole
-        case ID.sheet: return kAXSheetRole
-        case ID.name, ID.path, ID.userName: return kAXTextFieldRole
+        case ID.sheet, ID.replacement: return kAXSheetRole
+        case ID.name, ID.path, ID.editor, ID.userName: return kAXTextFieldRole
         case ID.progress: return kAXProgressIndicatorRole
         case ID.dialog, ID.panel, ID.userPanel, ID.plugIn, ID.window..<ID.close: return kAXWindowRole
         case ID.items..<ID.menus: return kAXTextFieldRole
@@ -301,6 +323,9 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case ID.ok:
             (open, name) = (folderPanelStaysAway ? .none : .savePanel, "Same")
             panelComes()
+        case ID.cancelSheet:
+            sheetCancels += 1
+            sheet = nil
         case ID.cancel, ID.cancelPanel: (open, sheet) = (.none, nil)
         case ID.userConfirm, ID.userCancel:
             (userPanel, userPanelPresses) = (nil, userPanelPresses + 1)

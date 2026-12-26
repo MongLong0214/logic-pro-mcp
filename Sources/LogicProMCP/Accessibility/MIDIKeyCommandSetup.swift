@@ -91,6 +91,7 @@ enum MIDIKeyCommandSetup {
         consent: Bool,
         mode: Mode,
         runtime: Runtime,
+        checkingSplit: Bool = false,
         mapping: [String: UInt8] = MIDIKeyCommandsChannel.mappingTable
     ) async -> Outcome {
         guard consent else { return .consentRequired }
@@ -107,7 +108,8 @@ enum MIDIKeyCommandSetup {
 
         var writeAttempted = false
         var learnedBindingPersisted = false
-        let targets = mode == .check ? MIDIKeyCommandBindingCatalog.checkEntries : [entry]
+        let catalog = MIDIKeyCommandBindingCatalog.checkEntries + (checkingSplit ? [MIDIKeyCommandBindingCatalog.split] : [])
+        let targets = mode == .check ? catalog : [entry]
         guard catalogMatches(mapping) else {
             return .failed(stage: "catalog_mapping", cleanupConfirmed: true, writeAttempted: false)
         }

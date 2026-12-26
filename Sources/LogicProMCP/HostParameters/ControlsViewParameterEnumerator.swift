@@ -108,6 +108,10 @@ enum ControlsViewParameterEnumerator {
         let valueDescription: String?
         let valueIsSettable: Bool?
         let classification: RowClassification
+        // Preserve both halves of compound rows for before/after comparison.
+        // The generic classifier still refuses ambiguous controls.
+        let controlValues: [ObservedRawValue?]
+        let cellCount: Int
     }
 
     struct Result: Equatable, Sendable {
@@ -222,7 +226,9 @@ enum ControlsViewParameterEnumerator {
                 observedRawValue: controlForObservation?.observedRawValue,
                 valueDescription: controlForObservation?.valueDescription,
                 valueIsSettable: controlForObservation?.valueIsSettable,
-                classification: classification
+                classification: classification,
+                controlValues: rowRead.controls.map(\.observedRawValue),
+                cellCount: rowRead.cells.count
             ))
             rowSignatures.append(RowSignature(
                 label: label,
@@ -641,7 +647,7 @@ enum ControlsViewParameterEnumerator {
         if label.isEmpty || colonStrippedParameterName(label).isEmpty {
             return .refusedEmptyLabel
         }
-        if label == "-" {
+        if colonStrippedParameterName(label) == "-" {
             return .refusedPlaceholderLabel
         }
         return .parameter(
@@ -657,7 +663,7 @@ enum ControlsViewParameterEnumerator {
         if label.isEmpty || colonStrippedParameterName(label).isEmpty {
             return .refusedEmptyLabel
         }
-        if label == "-" {
+        if colonStrippedParameterName(label) == "-" {
             return .refusedPlaceholderLabel
         }
         if row.controls.isEmpty {

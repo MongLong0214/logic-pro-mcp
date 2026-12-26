@@ -63,10 +63,24 @@ extension LogicProjectData {
     /// The notes as `offline_read` lists them, in the units Logic shows.
     func flexSnapshot(_ r: RegionEntry) -> [[String: Any]] {
         func round(_ x: Double, _ unit: Double = 1000) -> Double { (x * unit).rounded() / unit }
-        return flexNotes(entryHead: r.entryHead, regionStart: r.start).map { n in
-            ["note": n.number, "tick": n.tick, "length_frames": n.frames, "detected_pitch": round(n.detected), "pitch": round(n.pitch),
+        let notes = flexNotes(entryHead: r.entryHead, regionStart: r.start)
+        guard !notes.isEmpty else { return [] }
+        let issue = flexAnalysisIssue(r, notes: notes)
+        let region = issue == nil ? savedFlexRegion(r) : nil
+        return notes.map { n in
+            var row: [String: Any] = ["note": n.number, "tick": n.tick, "length_frames": n.frames, "detected_pitch": round(n.detected), "pitch": round(n.pitch),
              "gain_db": n.gain, "vibrato_percent": round(100 + 100 * n.vibrato, 10), "drift_in": round(n.driftIn),
              "drift_out": round(n.driftOut), "formant": round(100 * n.formant, 10)]
+            row["source_frame"] = n.frame
+            row["saved_analysis_complete"] = issue == nil
+            if let issue {
+                row["partial_reason"] = issue
+                row = row.filter { ($0.value as? Double)?.isFinite != false }
+            } else if let region {
+                row["region_ref"] = region.rawValue
+                row["saved_note_ref"] = savedFlexReference(region, note: n)
+            }
+            return row
         }
     }
 
@@ -77,6 +91,9 @@ extension LogicProjectData {
         let all = flexNotes(entryHead: r.entryHead, regionStart: r.start)
         guard !all.isEmpty else {
             throw Failure.outOfRange("region \(which) has no analysed Flex Pitch notes; turn on Flex Pitch for its track in Logic, wait for the analysis and save")
+        }
+        if let issue = flexAnalysisIssue(r, notes: all) {
+            throw Failure.outOfRange("cannot identify a Flex Pitch note: \(issue)")
         }
         let span = try select.span?.ticks(in: self)
         let chosen = all.filter { n in
@@ -108,10 +125,12 @@ extension LogicProjectData {
             }
         }
         let next = try LogicProjectData(bytes: b)
-        for n in next.flexNotes(entryHead: r.entryHead, regionStart: r.start) where !(0..<128).contains(n.pitch) {
+        for n in next.flexNotes(entryHead: r.entryHead, regionStart: r.start) where !(0...127).contains(n.pitch) {
             throw Failure.outOfRange("Flex Pitch note \(n.number) would get pitch \(n.pitch); a pitch is 0 to 127")
         }
         guard next.bytes != bytes else { throw Failure.outOfRange("the chosen Flex Pitch notes already have these values; nothing to change") }
+        try checkFlexReadback(next, region: r, before: all, chosen: chosen, changes: changes)
+        try Task.checkCancellation()
         self = next
     }
 
@@ -124,7 +143,12 @@ extension LogicProjectData {
             let notes = flexNotes(entryHead: r.entryHead, regionStart: r.start)
             guard !notes.isEmpty else { continue }
             let text = notes.map { n in FlexLayout.edited.map { String(Self.u32(bytes, n.at + $0) & ($0 == FlexLayout.gain ? 0xFFFF : 0xFFFF_FFFF), radix: 16) }.joined(separator: ":") }.joined(separator: ",")
-            out[flexKey(r)] = out[flexKey(r)].map { $0 + ";" + text } ?? text
+            // The readback must also preserve sub-tick timing
+            // and a complete marker sequence across both Logic saves.
+            let positions = flexTimingState(r)
+            let issue = flexAnalysisIssue(r, notes: notes) ?? "complete"
+            let state = "\(issue):\(positions):\(text)"
+            out[flexKey(r)] = out[flexKey(r)].map { $0 + ";" + state } ?? state
         }
         return out
     }

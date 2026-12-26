@@ -56,6 +56,7 @@ enum SessionPopulationObservation {
         /// Request-held menu observations, never reconstructed from cached labels or JSON.
         var checkedOutputs: [HeldCheckedOutput] = []
         var checkedInputs: [HeldCheckedInput] = []
+        var routingFormats: [AccessibilityChannel.RoutingFormat] = []
     }
 
     struct HeldCheckedInput: Sendable {
@@ -87,6 +88,7 @@ enum SessionPopulationObservation {
         var sendMode: AccessibilityChannel.SendModeState? = nil
         /// Complete agreeing menu entries, not availability or allocation authority.
         var observedBusNumbers: [Int]? = nil
+        var allocationCandidates: [Int]? = nil
         /// Original native Send control; never encoded or restored from report JSON.
         var sendControl: AXLogicProElements.AssignedSendMenuControl? = nil
     }
@@ -922,6 +924,7 @@ enum SessionPopulationObservation {
         let pluginCount: Int?
         let pluginsSource: String?
         var mixerStripRef: String? = nil
+        var reason: String? = nil
         var sendSlots: [SendSlotObservation]? = nil
         var observedTypeLabel: StripTypeLabelObservation? = nil
         var checkedInput: CheckedInputObservation? = nil
@@ -940,7 +943,7 @@ enum SessionPopulationObservation {
             case inputStatus = "input_status"
             case pluginCount = "plugin_count"
             case pluginsSource = "plugins_source"
-            case mixerStripRef = "mixer_strip_ref"
+            case mixerStripRef = "mixer_strip_ref", reason
             case sendSlots = "send_slots"
             case observedTypeLabel = "observed_type_label"
             case checkedInput = "checked_input"
@@ -967,6 +970,7 @@ enum SessionPopulationObservation {
             try container.encodeIfPresent(pluginCount, forKey: .pluginCount)
             try container.encodeIfPresent(pluginsSource, forKey: .pluginsSource)
             try container.encodeIfPresent(mixerStripRef, forKey: .mixerStripRef)
+            try container.encodeIfPresent(reason, forKey: .reason)
             try container.encodeIfPresent(sendSlots, forKey: .sendSlots)
             try container.encodeIfPresent(observedTypeLabel, forKey: .observedTypeLabel)
             try container.encodeIfPresent(checkedInput, forKey: .checkedInput)
@@ -1071,6 +1075,7 @@ enum SessionPopulationObservation {
         let graph: RoutingCoverage
         let nodes: [RoutingNode]
         let edges: [RoutingEdge]
+        var observations: [String: RoutingGraphPublication.StripObservation]? = nil
         let snapshotId: String
 
         enum CodingKeys: String, CodingKey {
@@ -1079,6 +1084,7 @@ enum SessionPopulationObservation {
             case graph
             case nodes
             case edges
+            case observations
             case snapshotId = "snapshot_id"
         }
     }
@@ -1166,9 +1172,11 @@ enum SessionPopulationObservation {
             result.checkedNonRoutingTitles = nil; result.nonRoutingSource = nil
             result.mode = nil; result.independentPan = nil; result.modeSource = nil
             if result.state == .occupiedKnownDestination { result.state = .occupiedUnknownDestination }
-            guard qualified, capture.freshPopulation?.stable == true,
-                  let owner = strip.physicalBinding,
-                  capture.channelStrips.filter({ $0.physicalBinding?.matches(owner) == true }).count == 1,
+            guard qualified, let owner = strip.physicalBinding,
+                  RoutingGraphPublication.hasFreshOwner(owner, in: capture),
+                  capture.freshPopulation?.strips?.first(where: {
+                      $0.physicalBinding?.matches(owner) == true
+                  })?.sendSlots == slots,
                   slot.state == .occupiedUnknownDestination, slot.ordinal >= 0,
                   slots.filter({ $0.ordinal == slot.ordinal }).count == 1 else { return result }
             let checked = capture.freshPopulation?.checkedOutputs.filter {
@@ -1222,6 +1230,7 @@ enum SessionPopulationObservation {
               let observed = strip.inputObservation, observed.state == .observedSource,
               observed.source?.utf8.elementsEqual(slot.source.utf8) == true,
               capture.channelStrips.filter({ $0.physicalBinding?.matches(owner) == true }).count == 1,
+              fresh.strips?.filter({ $0.physicalBinding?.matches(owner) == true }).count == 1,
               fresh.strips?.filter({ $0.physicalBinding?.matches(owner) == true
                   && $0.inputSlotBinding?.matches(slot) == true }).count == 1 else { return nil }
         let held = fresh.checkedInputs.filter { $0.receiver.matches(owner) }
@@ -1423,6 +1432,14 @@ enum SessionPopulationObservation {
                     ? [.countIsTheOnlyEndWitness] : [.mixerPresentationFiltered, .countIsTheOnlyEndWitness]
             } else { stripsReasons = [.mixerFiltersUnread] }
         }
+        func refusal(at row: Int, strip: ChannelStripState) -> String? {
+            guard capture.mixerReference(at: row) == nil else { return nil }
+            guard let owner = strip.physicalBinding else { return "physical_binding_missing" }
+            guard capture.channelStrips.filter({ $0.physicalBinding?.matches(owner) == true }).count == 1
+            else { return "physical_binding_nonunique" }
+            if moved { return "live_population_moved" }
+            return referencesStale ? "references_stale" : "mixer_strip_ref_unavailable"
+        }
         let strips = StripsSection(
             coverage: stripsCoverage,
             reasons: stripsReasons,
@@ -1443,6 +1460,7 @@ enum SessionPopulationObservation {
                         && strip.pluginsReadError == nil ? nil : strip.plugins.count,
                     pluginsSource: strip.pluginsSource,
                     mixerStripRef: capture.mixerReference(at: row)?.rawValue,
+                    reason: refusal(at: row, strip: strip),
                     sendSlots: reportedSendSlots(of: strip, capture: capture,
                         qualified: !moved && !referencesStale),
                     observedTypeLabel: reportedTypeLabel(of: strip, capture: capture),
@@ -1713,6 +1731,8 @@ enum SessionPopulationObservation {
             graph: graph.coverage,
             nodes: graph.nodes,
             edges: graph.edges,
+            observations: coverage == .partial || coverage == .complete
+                ? RoutingGraphPublication.observations(capture: capture, graph: graph) : nil,
             snapshotId: graph.snapshotId
         )
     }

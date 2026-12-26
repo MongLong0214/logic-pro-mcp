@@ -59,7 +59,16 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         let capture: SessionPopulationObservation.Capture
         let handle: String
 
+        var creationBus: Int? = nil
+
+        var inventory: [Value] {
+            guard let creationBus else { return [] }
+            return [.object(["kind": .string("aux"), "input_bus": .int(creationBus),
+                "created_by": .string("output_" + handle), "handle": .string("new:aux_bus_\(creationBus)")])]
+        }
+
         var prerequisiteBuses: [Int] {
+            if creationBus != nil { return [] } // proved by the All-view allocation preview
             var numbers: [Int] = []
             for assignment in [before, desired] {
                 if case .bus(let number) = assignment, !numbers.contains(number) { numbers.append(number) }
@@ -318,7 +327,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                                        request: SessionPopulationObservation.Request) -> OutputTask? {
         guard FeatureFlags.adr002TargetRef, FeatureFlags.adr004MutationSaga,
               policy.targets.count == 1, policy.outputs.count == 1,
-              policy.roles.isEmpty, policy.sends.count <= 1, policy.receivers.isEmpty, policy.protectedPaths.isEmpty,
+              policy.roles.isEmpty, policy.sends.count <= 1, policy.receivers.count <= 1, policy.protectedPaths.isEmpty,
               policy.trackSort == nil, policy.mixerVisible == nil,
               let target = policy.targets.first, target.mixerRef == nil,
               names.isEmpty || (names.count == 1 && names.first?.target == target.handle),
@@ -350,16 +359,47 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         // remain local, so this grants no Bus-output or Aux lifecycle authority.
         let combinedOccupiedSend: Bool
         if let send = policy.sends.first {
-            combinedOccupiedSend = names.isEmpty && policy.inputs.isEmpty
+            let allocating = policy.receivers.count == 1 && names.count == 1
+                && capturedSend(policy: policy, names: names, source: source, request: request) != nil
+            combinedOccupiedSend = (names.isEmpty || allocating) && policy.inputs.isEmpty
                 && send.target == target.handle && send.observedOrdinal != nil
                 && localAssignmentForBefore(before) != nil
-                && localAssignmentForBefore(desired) != nil
+                && (localAssignmentForBefore(desired) != nil || allocating)
                 && before != desired
         } else { combinedOccupiedSend = false }
         guard policy.sends.isEmpty || combinedOccupiedSend else { return nil }
-        // Bus routes remain singleton output-only tasks. A positive
-        // existing receiver is required; this grants no allocation/lifecycle
-        // or shared input/name sink authority.
+        let creationBus: Int?
+        if let (bus, receiver) = policy.receivers.first {
+            guard request.scope == .wholeProject, fresh.hiddenTracksShown == true,
+                  fresh.mixerPresentation?.mode == "all", fresh.mixerPresentation?.typeFilters.count == 8,
+                  fresh.mixerPresentation?.typeFilters.values.allSatisfy({ $0 == true }) == true,
+                  let membership = fresh.ownedMixerSelectedPopulation, membership.count == source.channelStrips.count,
+                  zip(source.channelStrips, membership).allSatisfy({ row, owner in
+                      guard row.physicalBinding?.matches(owner) == true,
+                            let evidence = row.sendEvidence, evidence.isComplete, evidence.slots == row.sendSlots,
+                            let output = row.outputObservation, output.state != .unreadable,
+                            output.state == .noSlot || output.destination.flatMap(OutputAssignment.observed(slotLabel:)) != nil
+                      else { return false }
+                      return evidence.slots.allSatisfy { slot in
+                          slot.state == .observedEmpty || slot.destinationDisplay.flatMap(AuxBus.sendNumber) != nil
+                              || slot.destinationDisplay.flatMap(OutputAssignment.observed(slotLabel:)) != nil
+                      }
+                  }),
+                  receiver == .new, desired == .bus(bus), OutputAssignment.busNumbers.contains(bus),
+                  (policy.sends.isEmpty || combinedOccupiedSend), policy.inputs.isEmpty, localAssignmentForBefore(before) != nil,
+                  checked.first?.allocationCandidates?.contains(bus) == true,
+                  let namespace = checked.first?.observedBusNumbers, namespace.contains(bus),
+                  Set(namespace).count == namespace.count,
+                  !fresh.checkedOutputs.contains(where: { $0.assignment == .bus(bus) }),
+                  !source.channelStrips.contains(where: { strip in
+                      if let label = strip.inputObservation?.source, AuxBus.number(label) == bus { return true }
+                      if let label = strip.outputObservation?.destination, AuxBus.number(label) == bus { return true }
+                      if SessionPopulationObservation.reportedCheckedInput(of: strip, capture: source,
+                          qualified: true)?.number == bus { return true }
+                      return strip.sendSlots?.contains(where: { $0.destinationDisplay.flatMap(AuxBus.sendNumber) == bus }) == true
+                  }) else { return nil }
+            creationBus = bus
+        } else { creationBus = nil }
         let busDeparture: Bool
         if case .bus(let number) = before {
             busDeparture = OutputAssignment.busNumbers.contains(number) && names.isEmpty && policy.inputs.isEmpty
@@ -368,9 +408,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         } else { busDeparture = false }
         let busArrival: Bool
         if case .bus(let number) = desired {
-            busArrival = OutputAssignment.busNumbers.contains(number) && names.isEmpty && policy.inputs.isEmpty
+            busArrival = OutputAssignment.busNumbers.contains(number)
+                && (names.isEmpty || creationBus == number) && policy.inputs.isEmpty
                 && localAssignmentForBefore(before) != nil
-                && capturedExistingBusPrerequisites(number, source: source, sourceIndex: stripIndex)
+                && (creationBus == number || capturedExistingBusPrerequisites(number, source: source, sourceIndex: stripIndex))
         } else { busArrival = false }
         let busReplacement: Bool
         if case .bus(let old) = before, case .bus(let new) = desired {
@@ -409,6 +450,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                       // Peers are preserved observations, not destinations or writer targets.
                       // Unknown endpoint identity is honest; an unread level/display/bypass is
                       // not a complete peer baseline, nor is an ambiguous multi-knob run.
+                      if creationBus != nil {
+                          return strip.sendEvidence?.isComplete == true
+                              && source.channelStrips.filter({ $0.physicalBinding?.matches(binding) == true }).count == 1
+                      }
                       guard sends.allSatisfy({ send in
                           send.state == .observedEmpty || (send.state == .occupiedUnknownDestination
                               && send.levelRaw?.isFinite == true && send.bypassed != nil
@@ -418,7 +463,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                   return source.channelStrips.filter { $0.physicalBinding?.matches(binding) == true }.count == 1
               }) else { return nil }
         return .init(reference: target.trackRef, mixerRef: mixerRef, pair: pair, before: before, desired: desired,
-            capture: source, handle: target.handle)
+            capture: source, handle: target.handle, creationBus: creationBus)
     }
 
     private static func localAssignmentForBefore(_ assignment: OutputAssignment) -> OutputAssignment? {
@@ -489,7 +534,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         request: SessionPopulationObservation.Request) -> SendTask? {
         guard FeatureFlags.adr002TargetRef, FeatureFlags.adr004MutationSaga,
               names.count <= 1, policy.targets.count == 1, policy.sends.count == 1,
-              policy.roles.isEmpty, policy.outputs.count <= 1, policy.receivers.isEmpty,
+              policy.roles.isEmpty, policy.outputs.count <= 1,
+              policy.receivers.isEmpty || (policy.outputs.count == 1 && policy.receivers.count == 1 && names.count == 1),
               policy.protectedPaths.isEmpty, policy.trackSort == nil, policy.mixerVisible == nil,
               let target = policy.targets.first, target.mixerRef == nil,
               let intent = policy.sends.first, intent.target == target.handle,
@@ -518,10 +564,15 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               checked.count == 1, let reading = checked.first else { return nil }
         if let output = policy.outputs.first {
             let checkedMain = fresh.checkedOutputs.filter { $0.source.matches(pair.strip) && $0.sendOrdinal == nil }
-            guard names.isEmpty, policy.inputs.isEmpty,
+            let allocating: Bool
+            if case .bus(let bus)? = localAssignment(output.destination), policy.receivers[bus] == .new,
+               case .bus(let old) = reading.assignment, case .bus(let new)? = desired {
+                allocating = names.count == 1 && old != new && old != bus && new != bus
+            } else { allocating = false }
+            guard (names.isEmpty || allocating), policy.inputs.isEmpty,
                   output.subject == .target(target.handle),
                   let desiredOutput = localAssignment(output.destination),
-                  localAssignmentForBefore(desiredOutput) != nil,
+                  localAssignmentForBefore(desiredOutput) != nil || allocating,
                   checkedMain.count == 1, let beforeOutput = checkedMain.first?.assignment,
                   localAssignmentForBefore(beforeOutput) != nil,
                   beforeOutput != desiredOutput else { return nil }
@@ -583,7 +634,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         before["level_raw"] = .int(0)
         before["bypassed"] = .bool(false)
         let dependencies: [Value]
-        if policy.outputs.isEmpty {
+        if policy.outputs.isEmpty || !policy.receivers.isEmpty {
             dependencies = names.isEmpty ? [] : [.string("name_" + task.handle)]
         } else {
             dependencies = [.string("output_" + task.handle)]
@@ -599,6 +650,13 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 "checked_send_readback", "conditional_owned_send_inverse"].map(Value.string))])
     }
 
+    static func creationInventory(policy: ProjectSessionAudit.IntentPolicy, names: [ProjectSessionAudit.ApprovedName],
+                                  source: SessionPopulationObservation.Capture,
+                                  request: SessionPopulationObservation.Request) -> [Value] {
+        guard !policy.receivers.isEmpty else { return [] }
+        return capturedOutput(policy: policy, names: names, source: source, request: request)?.inventory ?? []
+    }
+
     static func capturedOutputStep(policy: ProjectSessionAudit.IntentPolicy, names: [ProjectSessionAudit.ApprovedName],
                                    source: SessionPopulationObservation.Capture,
                                    request: SessionPopulationObservation.Request) -> Value? {
@@ -607,6 +665,16 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             source.tracks.first(where: { $0.physicalBinding?.matches(task.pair.track) == true })?.name
                 .utf8.elementsEqual(name.name.utf8) == false
         } ?? false
+        if let bus = task.creationBus {
+            return .object(["id": .string("output_" + task.handle), "kind": .string("create_aux_by_output"),
+                "target_ref": .string(task.reference.rawValue), "mixer_ref": .string(task.mixerRef.rawValue),
+                "before": assignmentValue(task.before), "after": assignmentValue(task.desired),
+                "input_bus": .int(bus), "initial_settings": .string("observed_host_defaults"),
+                "dependencies": .array(!policy.sends.isEmpty ? [.string("send_" + task.handle)]
+                    : nameChanged ? [.string("name_" + task.handle)] : []), "blocked_reasons": .array([]),
+                "required_invariants": .array(["free_bus_at_execution", "one_new_receiver", "unchanged_headers",
+                    "preserved_peers", "conditional_unlink_and_delete"].map(Value.string))])
+        }
         return .object(["id": .string("output_" + task.handle), "kind": .string("local_output"),
             "target_ref": .string(task.reference.rawValue), "mixer_ref": .string(task.mixerRef.rawValue),
             "before": assignmentValue(task.before), "after": assignmentValue(task.desired),
@@ -691,7 +759,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 names: [], renameCapture: nil, sort: sort)
         }
         guard policy.trackSort == nil, policy.roles.isEmpty, (policy.outputs.isEmpty || output != nil),
-              (policy.sends.isEmpty || send != nil), policy.receivers.isEmpty, policy.protectedPaths.isEmpty,
+              (policy.sends.isEmpty || send != nil), policy.receivers.isEmpty || output?.creationBus != nil,
+              policy.protectedPaths.isEmpty,
               names.count == policy.targets.count,
               !names.isEmpty || policy.mixerVisible != nil,
               case .issued(let issued)? = source.projectIssuance, policy.projectRef == issued else { return nil }
@@ -897,12 +966,17 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         guard let policyObject = object["approved_policy"]?.objectValue,
               case .accepted(let originalPolicy) = ProjectSessionAudit.parseIntentPolicy(policyObject),
               let names = ProjectSessionAudit.parseApprovedNames(object["approved_names"], policy: originalPolicy),
-              ["reasons", "questions", "receiver_questions", "findings", "new_object_inventory"].allSatisfy({
+              ["reasons", "questions", "receiver_questions", "findings"].allSatisfy({
                   object[$0]?.arrayValue?.isEmpty == true
               }),
               let unchanged = object["unchanged_tasks"]?.arrayValue,
               let captured = capturedGoals(policy: originalPolicy, policyValue: .object(policyObject), names: names,
-                  source: source.capture, request: source.request) else { return nil }
+                  source: source.capture, request: source.request),
+              object["new_object_inventory"]?.arrayValue == (captured.output?.inventory ?? []),
+              captured.output?.creationBus == nil || captured.send == nil
+                  || object["planning_options"]?.objectValue?["allow_replace_send"] == .bool(true),
+              captured.output?.creationBus == nil || object["planning_options"]?.objectValue?["allow_create_aux"] == .bool(true)
+        else { return nil }
         let policy = ProjectSessionAudit.normalizedMixerNaming(policy: originalPolicy, names: names,
             capture: source.capture, request: source.request).policy
         let unchangedNames = names.filter { name in
@@ -1093,7 +1167,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     expectedInverse: .init(operationID: .mixerSetOutputVerified, valueParameter: "destination")))
             }
             if let send = captured.send {
-                guard steps.last == capturedSendStep(policy: policy, names: names, source: source.capture, request: source.request),
+                guard steps[changed.count] == capturedSendStep(policy: policy, names: names, source: source.capture, request: source.request),
                       let current = await registry.resolve(send.reference), current.kind == .track,
                       current.physicalTrack?.matches(send.pair.track) == true,
                       let mixer = await registry.resolve(send.mixerRef), mixer.kind == .mixerStrip,
@@ -1104,6 +1178,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                         "expected_current": assignmentValue(send.before), "replace_existing": .bool(true),
                         "project_ref": .string(issued.rawValue)],
                     expectedInverse: .init(operationID: .mixerSetSendOutputVerified, valueParameter: "destination")))
+            }
+            if captured.output?.creationBus != nil, captured.send != nil {
+                guard sagaSteps.count == 3, changed.count == 1 else { return nil }
+                sagaSteps.swapAt(1, 2)
             }
             if let input = captured.input {
                 guard let current = await registry.resolve(input.reference), current.kind == .track,
@@ -1116,7 +1194,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 }
             }
             let saga = SagaPlan(steps: sagaSteps,
-                idempotencyKey: key, canonicalPlanID: id, canonicalDigest: digest)
+                idempotencyKey: key, canonicalPlanID: id, canonicalDigest: digest,
+                canonicalStepIDs: steps.compactMap { $0.objectValue?["id"]?.stringValue })
             return .init(plan: saga, projectRef: issued, document: captured.document, nameGoals: goals,
                 renameCapture: renameCapture, selectionOrigin: captured.selectionOrigin,
                 cacheProjectEpoch: source.capture.projectEpoch, outputTask: captured.output, sendTask: captured.send, inputTask: captured.input,
@@ -2004,7 +2083,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             return false
         }
         if sortTask != nil, !(await sortRegistryHeld()) { return false }
-        guard let target = await registry.resolve(sortProject ?? projectRef), target.kind == .project,
+        guard let target = await registry.resolve(allocationProject ?? sortProject ?? projectRef), target.kind == .project,
               target.projectEpoch == registryProjectEpoch,
               let url = URL(string: document), url.isFileURL,
               url.host == nil || url.host == "" || url.host == "localhost",
@@ -2990,7 +3069,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         }
         guard let assignment = reading.assignment,
               assignment == task.before || (outputAttempted && assignment == task.desired) else { return nil }
-        if !outputFootprintHeld(pair: pair, assignment: assignment) {
+        if !outputFootprintHeld(pair: pair, assignment: assignment,
+            taskOverride: allocationSend == nil ? nil : task, ownedSendChange: allocationSend) {
             stage = "unavailable_peer_recovery"
             guard outputPeerReadbackUnavailable, changedNameGoals.isEmpty,
                   let originalMixerGeometry, let currentProof = outputProof,
@@ -3184,7 +3264,11 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         let retained = allowingRetainedEffect
             ? (outputInverseConsumed ? checkedRestoredOutputEffect : checkedOutputEffect)
             : nil
-        if let retained, let current = await retainedOutputReading(retained) {
+        if let bus = task.creationBus, outputAttempted {
+            guard let current = await allocationReading(task, bus: bus) else { return nil }
+            assignment = current
+            sampledAt = ISO8601DateFormatter.cacheFormatter.string(from: Date())
+        } else if let retained, let current = await retainedOutputReading(retained) {
             assignment = current
             sampledAt = retained.sampledAt
         } else {
@@ -3192,7 +3276,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             assignment = current
             sampledAt = ISO8601DateFormatter.cacheFormatter.string(from: Date())
         }
-        if changedNameGoals.isEmpty {
+        if changedNameGoals.isEmpty || task.creationBus != nil {
             // The existing Saga's independent readback establishes whether our
             // attempted output is applied; a scalar acknowledgement does not.
             outputApplied = outputAttempted && assignment == task.desired
@@ -3283,6 +3367,227 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         return true
     }
 
+    // The Saga owns the mutation gate. The Aux journal entry is the same receipt
+    // used by standalone removal, including its eviction and consumer checks.
+    private var allocationSend: AccessibilityChannel.ChangedSendObservation?
+
+    func retainSendBeforeAllocation(_ change: AccessibilityChannel.ChangedSendObservation) -> Bool {
+        guard let output = outputTask, output.creationBus != nil else { return true }
+        guard let send = sendTask, !outputAttempted, change.checkedBefore == send.before,
+              change.checkedAfter == send.desired, change.control.ordinal == send.ordinal,
+              change.source.pair.track.matches(output.pair.track), change.source.pair.strip.matches(output.pair.strip),
+              change.permits(runtime: output.pair.track.runtime),
+              AccessibilityChannel.ChangedSendObservation.protectedSlots(change.footprint, ordinal: send.ordinal)
+                == AccessibilityChannel.ChangedSendObservation.protectedSlots(send.footprint, ordinal: send.ordinal)
+        else { return false }
+        allocationSend = change
+        return true
+    }
+
+    var allocationSendBus: Int? {
+        guard case .bus(let bus)? = allocationSend?.checkedAfter else { return nil }
+        return bus
+    }
+
+    private var allocationRestored = false
+    private var allocationProject: TargetReference?
+    private var allocationTrack: TargetReference?
+
+    // ensure/remove normally retire stale references in MixerDispatcher. Here
+    // we call the native adapter inside the Saga gate, so retire them here too.
+    // Only the original header, at its verified index and name, can continue.
+    private func renewAllocation(_ task: OutputTask, from prior: TargetRegistrySnapshot) async -> Bool {
+        let snapshot = await registry.currentSnapshot
+        let binding = task.pair.track
+        guard snapshot.projectEpoch == registryProjectEpoch, prior.projectEpoch == registryProjectEpoch,
+              snapshot.topologyGeneration == prior.topologyGeneration + 1,
+              let index = binding.currentIndex(),
+              var row = task.capture.tracks.first(where: { $0.id == index }),
+              row.physicalBinding?.matches(binding) == true,
+              case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: binding.header,
+                  runtime: binding.runtime.ax), name.utf8.elementsEqual((changedNameGoals.first?.name ?? row.name).utf8),
+              AccessibilityChannel.document(of: binding.window, runtime: binding.runtime) == document,
+              await cache.currentProjectIdentity()?.epoch == cacheProjectEpoch,
+              let path = task.capture.project.filePath, await cache.getProject().filePath == path,
+              case .issued(let project) = await ProjectReferenceIssuance.issue(cached: task.capture.project,
+                  registry: registry, snapshot: snapshot) else { return false }
+        row.name = name
+        guard let issued = await TrackReferenceIssuance.issue(for: [row], registry: registry, snapshot: snapshot),
+              let track = issued.byTrackIndex[index], await registry.currentSnapshot == snapshot,
+              binding.currentIndex() == index else { return false }
+        allocationProject = project
+        allocationTrack = track
+        return true
+    }
+
+    static func auxKey(id: String, digest: String, key: String) -> String {
+        "auxbus_" + AuxBus.digest(Data("\(id.utf8.count):\(id)\(digest):\(key)".utf8))
+    }
+
+    private var allocationKey: String? {
+        guard let id = plan.canonicalPlanID, let digest = plan.canonicalDigest else { return nil }
+        return Self.auxKey(id: id, digest: digest, key: plan.idempotencyKey)
+    }
+
+    static func preservedAllocationRow(_ row: ChannelStripState, _ live: ChannelStripState) -> Bool {
+        guard row.volumeReadback != nil, row.volumeReadback == live.volumeReadback,
+              row.panReadback != nil, row.panReadback == live.panReadback,
+              row.pluginsFullyObserved == true, live.pluginsFullyObserved == true,
+              row.plugins.count == live.plugins.count,
+              let before = row.sendEvidence, before.isComplete,
+              let after = live.sendEvidence, after.isComplete,
+              before.clusters == after.clusters,
+              before.slots.filter({ $0.state != .observedEmpty }) == after.slots.filter({ $0.state != .observedEmpty })
+        else { return false }
+        return zip(row.plugins, live.plugins).allSatisfy { old, new in
+            old.index == new.index && old.name.utf8.elementsEqual(new.name.utf8) && old.isBypassed == new.isBypassed
+        }
+    }
+
+    func allocationHeld(_ elements: [AXUIElement], inserted: Int?, original: Bool) -> Bool {
+        guard let task = outputTask, task.creationBus != nil else { return false }
+        let rows = task.capture.channelStrips
+        let mapped = elements.indices.filter { $0 != inserted }.map { elements[$0] }
+        guard mapped.count == rows.count,
+              let sampled = AccessibilityChannel.readChannelStrips(from: mapped, runtime: task.pair.track.runtime,
+                  window: task.pair.strip.window, mixer: task.pair.strip.mixer, readingScalarHelp: false,
+                  stoppingWhen: { !OperationTraceContext.canPrepareMenu }), sampled.count == rows.count else { return false }
+        return rows.indices.allSatisfy { i in
+            guard let owner = rows[i].physicalBinding, !original || CFEqual(owner.strip, mapped[i]) else { return false }
+            let expectedName: String?
+            if owner.matches(task.pair.strip), let goal = changedNameGoals.first {
+                guard let proof = nameExecutions[goal.reference]?.inverse,
+                      let effect = ExactTrackNameAdapter.recordedNameEffect(proof),
+                      effect.trackName.utf8.elementsEqual(goal.name.utf8) else { return false }
+                expectedName = effect.stripName
+            } else { expectedName = rows[i].name }
+            guard let name = expectedName, sampled[i].name?.utf8.elementsEqual(name.utf8) == true else { return false }
+            var expected = rows[i]
+            guard expected.inputObservation == sampled[i].inputObservation,
+                  (owner.matches(task.pair.strip) && inserted != nil)
+                      || expected.outputObservation == sampled[i].outputObservation else { return false }
+            if owner.matches(task.pair.strip), sendTask != nil {
+                guard let change = allocationSend, let evidence = expected.sendEvidence else { return false }
+                expected.sendEvidence = .init(slots: change.footprint, clusters: evidence.clusters)
+            }
+            return Self.preservedAllocationRow(expected, sampled[i])
+        }
+    }
+
+    func permitsAuxCreation(bus: Int, key: String, offered: [Int]) async -> Bool {
+        guard let task = outputTask, task.creationBus == bus, allocationKey == key,
+              let checked = task.capture.freshPopulation?.checkedOutputs.first(where: {
+                  $0.source.matches(task.pair.strip) && $0.sendOrdinal == nil
+              }), checked.observedBusNumbers == offered,
+              outputAttempted, !outputInverseConsumed,
+              await projectIsCurrent(),
+              task.pair.track.currentIndex() != nil else { return false }
+        return await Self.parentAllowsChoice(journal, key: plan.idempotencyKey)
+    }
+
+    static func parentAllowsChoice(_ journal: SagaJournal, key: String) async -> Bool {
+        await journal.record(for: key) == .inProgress
+    }
+
+    private func performAllocation(_ task: OutputTask, bus: Int, inverse: Bool) async -> CallTool.Result {
+        func refused() -> CallTool.Result {
+            toolStateCResult(.staleSnapshot, hint: "The approved free Bus or its source could not be proved.",
+                extras: ["write_attempted": false])
+        }
+        let runtime = task.pair.track.runtime
+        guard let key = allocationKey else { return refused() }
+        let prior = await registry.currentSnapshot
+        guard prior.projectEpoch == registryProjectEpoch, inverse || prior == task.capture.targetSnapshot else {
+            return refused()
+        }
+        let result: CallTool.Result
+        if inverse {
+            guard await journal.record(for: "remove_" + key) == nil else { return refused() }
+            outputInverseConsumed = true
+            let removal: [String: Value] = ["receipt": .string(key), "confirmed": .bool(true)]
+            result = await MixerDispatcher.auxRequest("remove_aux_bus_verified", removal, journal,
+                projectEpoch: registryProjectEpoch) {
+                await OperationTraceWriteBoundaryArm.armed(OperationTraceContext.current?.traceID) {
+                    toolTextResult(await AccessibilityChannel.removeAuxBus(params: ["receipt": key],
+                        runtime: runtime, compensatingRepair: true))
+                }
+            }
+        } else {
+            if let send = sendTask {
+                guard let change = allocationSend, let desired = send.desired,
+                      await AccessibilityChannel.readChangedSendObservation(change, runtime: runtime).assignment == desired
+                else { return refused() }
+            }
+            let intent: [String: Value] = ["via": .string("output"), "bus": .int(bus),
+                "target_ref": .string(task.mixerRef.rawValue)]
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            guard let data = try? encoder.encode(intent),
+                  let session = await journal.auxSession(for: registryProjectEpoch),
+                  await journal.record(for: key) == nil else { return refused() }
+            let preview = AuxBus.Execution(session: session, request: AuxBus.digest(data), journal: journal, key: key)
+            let params = ["via": "output", "bus": String(bus)]
+            let reading = await AuxBus.$execution.withValue(preview) {
+                await ApprovedSessionRepair.$current.withValue(self) {
+                    await AXMixerStripBinding.$current.withValue(task.pair.strip) {
+                        await AccessibilityChannel.ensureAuxBus(params: params, runtime: runtime)
+                    }
+                }
+            }
+            guard let hash = AuxBus.creationHash(reading, bus: bus, before: task.before),
+                  await projectIsCurrent(), task.pair.track.currentIndex() != nil else { return refused() }
+            let approved = intent.merging(["confirmed": .bool(true), "allow_create_aux": .bool(true),
+                "idempotency_key": .string(key), "confirmed_plan_hash": .string(hash)]) { _, new in new }
+            outputAttempted = true
+            result = await MixerDispatcher.auxRequest("ensure_aux_bus_verified", approved, journal,
+                projectEpoch: registryProjectEpoch) {
+                await ApprovedSessionRepair.$current.withValue(self) {
+                    await AXMixerStripBinding.$current.withValue(task.pair.strip) {
+                        await OperationTraceWriteBoundaryArm.armed(OperationTraceContext.current?.traceID) {
+                            toolTextResult(await AccessibilityChannel.ensureAuxBus(params: params, runtime: runtime))
+                        }
+                    }
+                }
+            }
+        }
+        allocationRestored = false
+        guard let fields = decodedJSONObject(sharedOutputText(result)) else {
+            await registry.bumpTopologyGeneration()
+            return result
+        }
+        guard fields["write_attempted"] as? Bool != false else { return result }
+        await registry.bumpTopologyGeneration()
+        guard AuxBus.restored(fields), fields["state"] as? String == "A",
+              !inverse || fields["repair_compensation"] as? Bool == true,
+              fields[inverse ? "aux_removed" : "changed"] as? Bool == true,
+              await renewAllocation(task, from: prior) else {
+            if fields["state"] as? String == "A" {
+                return toolTextResult(HonestContract.encodeStateB(reason: .readbackUnavailable,
+                    extras: ["write_attempted": true, "safe_to_retry": false, "receipt": key]), isError: true)
+            }
+            return result
+        }
+        allocationRestored = true
+        return result
+    }
+
+    private func allocationReading(_ task: OutputTask, bus: Int) async -> OutputAssignment? {
+        guard allocationRestored, await projectIsCurrent(allowPendingCancellation: true),
+              let key = allocationKey, case .completed(let stored)? = await journal.record(for: key),
+              let receipt = stored.auxReceipt, receipt.id == key,
+              receipt.session == (await journal.auxSession(for: registryProjectEpoch)),
+              receipt.bus == bus, receipt.outputBefore == task.before, receipt.via == .output,
+              receipt.document.utf8.elementsEqual(document.utf8), CFEqual(receipt.window, task.pair.track.window),
+              let index = task.pair.track.currentIndex(),
+              AccessibilityChannel.selectionIsExclusive(index: index, runtime: task.pair.track.runtime),
+              await AccessibilityChannel.verifyAuxOutput(receipt, removed: outputInverseConsumed, repair: self,
+                  runtime: task.pair.track.runtime),
+              await projectIsCurrent(allowPendingCancellation: true),
+              task.pair.track.currentIndex() == index,
+              AccessibilityChannel.selectionIsExclusive(index: index, runtime: task.pair.track.runtime) else { return nil }
+        return outputInverseConsumed ? task.before : task.desired
+    }
+
     func performOutput(
         _ step: SagaStep,
         router: ChannelRouter,
@@ -3295,6 +3600,12 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         guard (!inverse || (outputApplied && !outputInverseConsumed)),
               step.params["destination"] == .string(desired.token) else {
             return toolStateCResult(.staleTargetReference, extras: ["write_attempted": false])
+        }
+        if inverse, let bus = task.creationBus {
+            guard await projectIsCurrent(allowPendingCancellation: true) else {
+                return toolStateCResult(.staleTargetReference, extras: ["write_attempted": false])
+            }
+            return await performAllocation(task, bus: bus, inverse: true)
         }
         if changedNameGoals.isEmpty {
             // The Saga just read the owned before-state. The scalar writer
@@ -3312,6 +3623,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         guard await projectIsCurrent(allowPendingCancellation: inverse) else {
             Log.info("Canonical output refused: project or operation custody changed before routing", subsystem: "saga")
             return toolStateCResult(.staleTargetReference, extras: ["write_attempted": false])
+        }
+        if let bus = task.creationBus {
+            return await performAllocation(task, bus: bus, inverse: false)
         }
         if inverse {
             if sendTask != nil, !(await combinedSendBaselineCurrentBeforeOutputInverse()) {
@@ -3457,13 +3771,13 @@ final class ApprovedSessionRepair: @unchecked Sendable {
 
     func nameGoalEvidence(requiringMixerGoal: Bool = false, afterExecution: Bool = false) async -> [[String: Any]]? {
         guard hasMatchingNameGoals, FeatureFlags.adr004MutationSaga,
-              await projectIsCurrent(), await registry.resolveCurrentProject(projectRef) != nil else {
+              await projectIsCurrent(), await registry.resolveCurrentProject(allocationProject ?? projectRef) != nil else {
             return nil
         }
         func independentRead(_ goal: NameGoal) async -> SagaReadEvidence? {
             let expected = afterExecution ? goal.name : goal.before
             guard await projectIsCurrent(),
-                  let target = await registry.resolve(goal.reference), target.kind == .track,
+                  let target = await registry.resolve(allocationTrack ?? goal.reference), target.kind == .track,
                   target.physicalTrack?.matches(goal.binding) == true,
                   target.descriptor.trackName.utf8.elementsEqual(expected.utf8),
                   let index = goal.binding.currentIndex(),
@@ -3471,14 +3785,22 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     from: goal.binding.header, runtime: goal.binding.runtime.ax),
                   name.utf8.elementsEqual(expected.utf8),
                   goal.binding.currentIndex() == index,
-                  let after = await registry.resolve(goal.reference), after.physicalTrack?.matches(goal.binding) == true,
+                  let after = await registry.resolve(allocationTrack ?? goal.reference), after.physicalTrack?.matches(goal.binding) == true,
                   await projectIsCurrent(), originalSelectionHeld() else {
                 return nil
             }
             if let capture = renameCapture,
                goal.mixerRef != nil || changedNameGoals.contains(where: { $0.reference == goal.reference }) {
                 let observed: String?
-                if afterExecution, let proof = nameExecutions[goal.reference]?.inverse {
+                if afterExecution, outputAttempted, let task = outputTask, task.creationBus != nil,
+                   let proof = nameExecutions[goal.reference]?.inverse {
+                    guard let effect = ExactTrackNameAdapter.recordedNameEffect(proof),
+                          effect.trackName.utf8.elementsEqual(expected.utf8),
+                          !outputInverseConsumed, allocationRestored else { return nil }
+                    // The two header reads bracket the independent allocation reading below.
+                    // That census compares the live Mixer name with this exact name effect.
+                    observed = name
+                } else if afterExecution, let proof = nameExecutions[goal.reference]?.inverse {
                     // Track-origin aliases may leave the Mixer name unchanged.
                     // An explicitly approved Mixer-origin coupled_after may not.
                     // Frozen receipt data is corroborated by the native read below;
@@ -3513,6 +3835,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         if requiringMixerGoal {
             guard let task = mixerTask, let observed = await reading(), observed.0 == task.desired else { return nil }
         }
+        if afterExecution, outputAttempted, let task = outputTask, let bus = task.creationBus {
+            guard !outputInverseConsumed, await allocationReading(task, bus: bus) == task.desired else { return nil }
+        }
         var evidence: [[String: Any]] = []
         for (offset, goal) in nameGoals.enumerated() {
             guard let read = await independentRead(goal),
@@ -3531,7 +3856,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         if requiringMixerGoal {
             guard let task = mixerTask, let observed = await reading(), observed.0 == task.desired else { return nil }
         }
-        guard await projectIsCurrent(), await registry.resolveCurrentProject(projectRef) != nil,
+        guard await projectIsCurrent(), await registry.resolveCurrentProject(allocationProject ?? projectRef) != nil,
               originalSelectionHeld() else {
             return nil
         }
@@ -4056,6 +4381,35 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         return result
     }
 
+    // Preserve the Saga's own disposition. The nested native receipt describes
+    // what happened at creation, never a claim about what still exists on replay.
+    func includingAllocation(_ proposed: SagaJournal.StoredOutcome) async -> SagaJournal.StoredOutcome {
+        guard outputTask?.creationBus != nil, let key = allocationKey else { return proposed }
+        return await Self.withAuxEvidence(proposed, journal: journal, key: key)
+    }
+
+    static func withAuxEvidence(_ result: SagaJournal.StoredOutcome, journal: SagaJournal,
+                                key: String) async -> SagaJournal.StoredOutcome {
+        guard case .completed(let outcome)? = await journal.record(for: key),
+              let fields = decodedJSONObject(outcome.body),
+              fields["operation"] as? String == "mixer.ensure_aux_bus_verified",
+              fields["idempotency_key"] as? String == key,
+              var body = decodedJSONObject(result.body) else { return result }
+        body["aux_lifecycle"] = fields
+        // A later, standalone removal uses the same receipt and journal key.
+        // Only the inverse invoked by this repair belongs in its history.
+        let removalKey = "remove_" + key
+        if fields["receipt"] as? String == key,
+           case .completed(let inverse)? = await journal.record(for: removalKey),
+           let removal = decodedJSONObject(inverse.body),
+           removal["operation"] as? String == "mixer.remove_aux_bus_verified",
+           removal["repair_compensation"] as? Bool == true,
+           removal["receipt"] as? String == key, removal["idempotency_key"] as? String == removalKey {
+            body["aux_compensation"] = removal
+        }
+        return .init(body: HonestContract.jsonString(body), isError: result.isError)
+    }
+
     static func apply(request: ApplyRequest, dependencies: HandlerDependencies) async -> CallTool.Result {
         let id = request.planID, digest = request.digest, key = request.key
         if let replay = await dependencies.sagaJournal.canonicalReplay(key: key, planID: id, digest: digest) {
@@ -4080,6 +4434,18 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 finalDisposition: .refusedBeforeWrite
             )
             return toolTextResult(stored.body, isError: stored.isError)
+        }
+        if let task = approval.outputTask, let bus = task.creationBus,
+           let snapshot = task.capture.targetSnapshot, await dependencies.targetRegistry.currentSnapshot == snapshot,
+           AccessibilityChannel.document(of: task.pair.track.window, runtime: task.pair.track.runtime) == approval.document,
+           let current = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: task.pair.strip.mixer,
+               runtime: task.pair.track.runtime.ax),
+           current.strips.contains(where: { element in
+               let route = AccessibilityChannel.routing(of: element, runtime: task.pair.track.runtime.ax)
+               return route.inputBus == bus || route.feeds(bus)
+           }) {
+            return toolStateCResult(.staleSnapshot, hint: "An approved free bus is now occupied.",
+                extras: ["reason": "allocation_bus_occupied", "bus": bus, "write_attempted": false])
         }
         return await SystemDispatcher.handle(command: "saga_execute", params: [:], router: dependencies.router,
             cache: dependencies.cache, targetRegistry: dependencies.targetRegistry,

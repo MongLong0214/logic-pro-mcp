@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Run once per Desktop locale under LIVE.lock with no documents open."""
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import signal
+import subprocess
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from recipe_runner import FIXTURE, Live
+
+
+def require(ok, detail):
+    if not ok:
+        raise RuntimeError(str(detail))
+
+
+def owned(it, window):
+    url = urlsplit(it.get(window, "AXDocument") or "")
+    return (url.scheme == "file" and url.netloc in ("", "localhost")
+            and Path(unquote(url.path)).resolve() == it.copy)
+
+
+def read(it, window, bind=False):
+    require(owned(it, window), "Tempo List document changed")
+    nodes = [e for e, _ in it.ax.walk(window, 12)]
+    table, = [e for e in nodes if it.get(e, "AXRole") == "AXTable"]
+    count, = [it.get(e, "AXValue") for e in nodes if it.get(e, "AXRole") == "AXStaticText"
+              and it.L.matches(it.get(e, "AXDescription"), "tempoListNumberOfItemsLabel")]
+    rows = it.get(table, "AXRows")
+    match = re.match(r"\s*(\d+)", str(count))
+    require(rows and match and len(rows) == int(match[1]), f"count {count}, rows {rows}")
+    events = []
+    for row in rows:
+        values = []
+        for cell in it.ax.children(row):
+            require(it.get(cell, "AXRole") == "AXCell", "unexpected row")
+            group, = it.ax.children(cell)
+            value = it.get(group, "AXDescription")
+            require(value, "empty cell")
+            if len(values) == 1:
+                tempo_group = group
+            values.append(str(value))
+        position, tempo, smpte = values
+        events.append(dict(position=position, tempo=float(tempo), smpte=smpte))
+    if bind:
+        sliders = it.ax.children(tempo_group)
+        require(len(sliders) == 7 and all(it.get(e, "AXRole") == "AXSlider"
+                and it.get(e, "AXDescription") == f"Segment {i}" for i, e in enumerate(sliders)),
+                "unmeasured units control")
+        return events, sliders[3]
+    return events
+
+
+def preserves(rows, baseline, index):
+    return len(rows) == len(baseline) and all(
+        row["position"] == old["position"] and (i == index or row["tempo"] == old["tempo"])
+        and (i > index or row["smpte"] == old["smpte"])
+        for i, (row, old) in enumerate(zip(rows, baseline)))
+
+
+def samples_preserved(samples, baseline, index, refusal):
+    observed = (rows for _, rows in samples if isinstance(rows, list))
+    if refusal:
+        return all(rows == baseline for rows in observed)
+    return all(preserves(rows, baseline, index) for rows in observed)
+
+
+def window_evidence(it):
+    attrs = ("AXTitle", "AXDocument", "AXRole", "AXSubrole", "AXMain", "AXFocused", "AXModal")
+    return [dict({key: it.get(w, key) for key in attrs}, sheets=len(it.get(w, "AXSheets") or []))
+            for w in it.get(it.app(), "AXWindows") or []]
+
+
+def generation(it, window):
+    params = {"uri": "logic://tempo/map"}
+    before = read(it, window)
+    it.note(method="resources/read", params=params, windows=window_evidence(it), rows=before)
+    response = it.send("resources/read", params)
+    # Live.send bypasses Live.call's recorder. Flush even malformed replies before decoding.
+    it.note(method="resources/read", response=response)
+    after = read(it, window)
+    it.note(method="resources/read", windows=window_evidence(it), rows=after)
+    print("AX Tempo List", json.dumps(after, ensure_ascii=False), flush=True)
+    require(before == after, f"Tempo List changed during map read {before} -> {after}")
+    if "error" in response:
+        raise RuntimeError(f"map RPC failed {response['error']}")
+    body = json.loads(response["result"]["contents"][0]["text"])
+    token = body.get("generation") if isinstance(body, dict) else None
+    if not isinstance(token, str) or not token:
+        raise RuntimeError(f"map missing generation, AX rows={after}, response={body}")
+    return token
+
+
+def diagnostic(exc):
+    frames = traceback.extract_tb(exc.__traceback__)
+    frame = next((f for f in reversed(frames) if f.filename == __file__), frames[-1])
+    traceback.print_exception(type(exc), exc, exc.__traceback__)
+    return f"{frame.filename}:{frame.lineno} {exc!r}"
+
+
+def run(it, passed):
+    def check(name, ok, detail):
+        require(ok, f"{name} {detail}")
+        passed.add(name)
+
+    windows = lambda: list(it.get(it.app(), "AXWindows") or [])
+    for w in windows():
+        if owned(it, w) and it.L.matches((it.get(w, "AXTitle") or "").split(" - ")[-1], "markerListWindowTitle"):
+            close = it.get(w, "AXCloseButton")
+            require(close is not None, "Marker List cannot close")
+            it.ax.perform(close, "AXPress")
+    time.sleep(.5)
+    old = windows()
+    it.press_menu(["editMenuBar", "tempoMenuItem", "showTempoListMenuItem"])
+    time.sleep(1)
+    window, = [w for w in windows() if w not in old and owned(it, w)]
+
+    def stable():
+        first = read(it, window)
+        time.sleep(.15)
+        second = read(it, window)
+        require(first == second and not it.overlays(), f"unstable or blocked {first} {second}")
+        return second
+
+    def trial(name, params, expected, refusal=False, derived=False):
+        baseline = stable()
+        index, = [i for i, row in enumerate(baseline) if row["position"] == params["position"]]
+        require(owned(it, it.window()) and owned(it, window), "project changed")
+        start = time.monotonic()
+        samples = []
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            call = pool.submit(it.call, "project.set_tempo_event", params)
+            while not call.done():
+                try:
+                    sample = read(it, window)
+                except (RuntimeError, ValueError, TypeError) as exc:
+                    sample = str(exc)
+                samples.append([round((time.monotonic() - start) * 1000, 2), sample])
+                time.sleep(.02)
+            reply, refused = call.result()
+        actual = stable()
+        clean = samples_preserved(samples, baseline, index, refusal)
+        if refusal:
+            contract = refused and reply.get("write_attempted") is False
+        else:
+            contract = not refused and reply.get("state") == "A" and 0 < reply.get("attempts", 0) <= 64
+        if derived and len(actual) == len(expected):
+            expected = [dict(row, smpte=actual[i]["smpte"]) if i > index else row for i, row in enumerate(expected)]
+        if name == "precision":
+            contract = contract and reply.get("reachable_neighbors") == [bpm, bpm+.001]
+        evidence = dict(samples_ms=samples, path=str(it.copy), generation=params["generation"], position=baseline[index]["position"],
+                        initial=baseline[index]["tempo"], before=baseline, after=actual, expected=expected,
+                        observed=actual[index]["tempo"] if index < len(actual) else None)
+        (it.out / (name + ".json")).write_text(json.dumps(evidence))
+        if not refusal:
+            contract = contract and reply.get("inverse") == dict(params, events=actual, bpm=baseline[index]["tempo"])
+        check(name, clean and actual == expected and contract, (actual, reply, "samples clean", clean))
+        return reply
+
+    # Measure from AX dispatch itself. RPC duration includes project discovery and modal scans.
+    def timing(name, before, after):
+        log = []
+        for action, initial, goal in [("AXDecrement", before, after), ("AXIncrement", after, before)]:
+            require(stable() == initial and owned(it, it.window()), "changed before timing")
+            rows, unit = read(it, window, bind=True)
+            require(rows == initial, rows)
+            start = time.monotonic()
+            status = it.ax.perform(unit, action)
+            pairs = 0
+            while time.monotonic() - start < .5:
+                try:
+                    left, right = read(it, window), read(it, window)
+                except (RuntimeError, ValueError, TypeError) as exc:
+                    left, right = str(exc), None
+                log.append([action, status, round((time.monotonic()-start)*1000, 2), left, right])
+                pairs = pairs + 1 if left == right == goal else 0
+                if pairs == 2:
+                    break
+                time.sleep(.02)
+            (it.out / (name + ".json")).write_text(json.dumps(log))
+            require(status == 0 and pairs == 2 and stable() == goal, (action, log[-2:]))
+        check(name, stable() == before, log[-2:])
+
+    for size, kind in [(1, "single"), (2, "multiple")]:
+        if size == 2:
+            it.call("transport.goto_position", {"bar": 5})
+            require(owned(it, window) and not it.overlays(), "cannot prepare second event")
+            create, = [e for e, _ in it.ax.walk(window, 10) if it.get(e, "AXRole") == "AXButton"
+                       and (it.get(e, "AXDescription") or "").casefold() in
+                       ("create new tempo event", "새로운 템포 이벤트 생성")]
+            it.ax.perform(create, "AXPress")
+            time.sleep(1)
+        before = stable()
+        require([e["position"].split() for e in before] == [[str(b), "1", "1", "1"] for b in (1, 5)[:size]], before)
+        target = before[-1]
+        bpm = int(target["tempo"])
+        require(bpm == target["tempo"] and 100 <= bpm <= 969, target)
+        params = dict(path=str(it.copy), generation=generation(it, window),
+                      confirmed=True, events=before, position=target["position"], bpm=bpm+20.1)
+        if size == 1:
+            trial("wrong-project", dict(params, path=str(it.out / "Other.logicx")), before, True)
+            trial("precision", dict(params, bpm=bpm+.0001), before, True)
+            old_params = params
+            params = dict(params, generation=generation(it, window))
+            trial("stale-generation", old_params, before, True)
+        else:
+            stale = [dict(before[0], tempo=before[0]["tempo"]+1), target]
+            trial("stale-peer", dict(params, events=stale), before, True)
+        after = before[:-1] + [dict(target, tempo=bpm+20.1)]
+        reply = trial(kind, params, after)
+        inverse = reply.get("inverse")
+        require(inverse == dict(params, events=after, bpm=bpm), f"unexpected inverse {inverse}")
+        trial(kind+"-inverse", inverse, before)
+        if size == 2:
+            first = dict(params, position=before[0]["position"], bpm=before[0]["tempo"]+20.1)
+            changed = [dict(before[0], tempo=first["bpm"]), before[1]]
+            forward = trial("first", first, changed, derived=True)
+            trial("first-inverse", forward["inverse"], before)
+        timing(kind+"-settle", before, before[:-1] + [dict(target, tempo=bpm-1)])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", required=True, type=Path)
+    parser.add_argument("--out", required=True, type=Path)
+    args = parser.parse_args()
+    out = args.out.resolve()
+    out.mkdir(parents=True)
+    it = Live(str(args.binary.resolve(strict=True)), out, False)
+    it.copy = out / "Tempo304.logicx"
+    it.pinned_document = str(it.copy)
+    points = ["wrong-project", "precision", "stale-generation", "single", "single-inverse", "stale-peer",
+              "multiple", "multiple-inverse", "first", "first-inverse", "single-settle", "multiple-settle", "cleanup"]
+    passed, errors = set(), []
+
+    def stop(*_):
+        raise TimeoutError("probe time limit")
+
+    signal.signal(signal.SIGALRM, stop)
+    signal.alarm(390)
+    try:
+        require(not it.read_logic_running() or it.osa("get count of documents") == "0", "open documents")
+        shutil.copytree(FIXTURE, it.copy)
+        subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(it.copy)], check=True, timeout=30)
+        it.bring(it.L.LOGIC_BUNDLE)
+        it.ready()
+        require(it.read_document_count() == 1 and owned(it, it.window()), "fixture ownership")
+        (out / "run.json").write_text(json.dumps(dict(locale=it.locale(), binary=str(args.binary),
+            sha256=hashlib.sha256(args.binary.read_bytes()).hexdigest(), fixture=str(FIXTURE))))
+        it.start()
+        run(it, passed)
+    except Exception as exc:
+        errors.append(diagnostic(exc))
+        if it.server and not isinstance(exc, TimeoutError):
+            try:
+                windows = window_evidence(it)
+                print("AX windows", json.dumps(windows, ensure_ascii=False, default=str))
+                it.note(failure=errors[-1], windows=windows)
+            except Exception as observation:
+                errors.append(diagnostic(observation))
+    finally:
+        signal.alarm(90)
+        try:
+            if it.server:
+                it.server.terminate()
+                it.server.wait(10)
+            it.record.close()
+            if it.copy.exists():
+                if it.read_logic_running():
+                    require(it.osa("get path of every document").rstrip("/") == str(it.copy), "lost ownership")
+                    it.osa(f'close (every document whose path is {json.dumps(str(it.copy))}) saving no')
+                    time.sleep(2)
+                    require(it.osa("get count of documents") == "0", "copy still open")
+                shutil.rmtree(it.copy)
+            passed.add("cleanup")
+        except Exception as exc:
+            errors.append(diagnostic(exc))
+        signal.alarm(0)
+    for name in points:
+        print("PASS " + name if name in passed else f"FAIL {name} {' '.join(errors)[:400]}")
+    print(f"RESULT {len(passed)}/{len(points)}")
+    return int(len(passed) != len(points))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

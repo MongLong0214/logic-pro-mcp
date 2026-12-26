@@ -291,8 +291,11 @@ extension AccessibilityChannel {
                   try quantizeBool(item, kAXEnabledAttribute as String, runtime.ax, stage: "item_enabled") else {
                 _ = cleanup(); return await refusal(.elementNotFound, "grid_item_changed_or_disabled")
             }
-            guard !Task.isCancelled else {
-                _ = cleanup(); return await refusal(.readbackUnavailable, "cancelled")
+            guard OperationTraceContext.admitMenuChoice() else {
+                _ = cleanup()
+                written = false
+                let error = OperationTraceContext.menuChoiceError
+                return await refusal(error, error.rawValue)
             }
             extras["item_press_returned"] = AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax)
             let closeDeadline = Date().addingTimeInterval(Double(timing.menuCloseTimeoutMs) / 1000)

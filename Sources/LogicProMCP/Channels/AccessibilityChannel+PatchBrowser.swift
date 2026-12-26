@@ -83,6 +83,11 @@ extension AccessibilityChannel {
         seconds: Double = 10
     ) async -> ChannelResult {
         let operation = "track.set_instrument"
+        let started = ProcessInfo.processInfo.systemUptime
+        func mark(_ phase: String) {
+            let ms = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
+            Log.info("patch_browser ms=\(ms) \(phase)", subsystem: "ax")
+        }
         var path = params["path"] ?? ""
         if path.isEmpty {
             guard let category = params["category"], !category.isEmpty, let preset = params["preset"], !preset.isEmpty else {
@@ -129,6 +134,7 @@ extension AccessibilityChannel {
         case nil: return refuse(.readbackUnavailable, "\"\(track)\" could not be read as a software instrument track in the inspector")
         }
 
+        mark("target_verified")
         // The Browser, opened if it was closed.
         // Its item is looked up for every press: once its menu was opened, Logic changes the title with each press.
         func menuItem() -> AXUIElement? {
@@ -176,44 +182,90 @@ extension AccessibilityChannel {
         }
         let foreignFilter = browser.isFiltered
 
+        mark("confirm_filter")
         // Search, exact row, last look at the track, one write.
         _ = AXHelpers.setAttribute(browser.field, kAXValueAttribute as String, patch as CFString, runtime: runtime.ax)
         _ = AXHelpers.performAction(browser.field, kAXConfirmAction as String, runtime: runtime.ax)
         func restore() async -> Bool {
+            mark("restore_start")
             for filter in browser.filterButtons(patch) { _ = AXHelpers.performAction(filter, kAXPressAction as String, runtime: runtime.ax) }
             let removed = await waitForEffect(2) { browser.filterButtons(patch).isEmpty }
             if (browser.searchText ?? "") != typed { _ = AXHelpers.setAttribute(browser.field, kAXValueAttribute as String, typed as CFString, runtime: runtime.ax) }
             let text = (browser.searchText ?? "") == typed
             let closed = await close()
+            mark("restore_end")
             return removed && text && closed
         }
-        var hits: [AXUIElement] = []
-        _ = await waitForEffect(2) {
-            guard !browser.filterButtons(patch).isEmpty else { return false }
-            hits = browser.rows.prefix(100).filter { browser.name(of: $0) == patch }
-            return !hits.isEmpty
+        // A filter chip can appear before Logic replaces the previous results.
+        // Both attempts share one budget. Never confirm the chip or select twice.
+        let limit = ContinuousClock.now + .seconds(2)
+        func searching() -> Bool {
+            !Task.isCancelled && !AXHelpers.requestDeadlineReached && ContinuousClock.now < limit
         }
-        if hits.isEmpty, !browser.filterButtons(patch).isEmpty { hits = browser.rows.dropFirst(100).filter { browser.name(of: $0) == patch } }
-        guard !AXHelpers.requestDeadlineReached else {
-            return refuse(.readbackUnavailable, "Patch search was interrupted", ["browser_restored": await restore()])
+        let old = before.names[index]
+        var shownBefore: Bool?
+        var candidate: AXUIElement?
+        var hitCount = 0
+        for attempt in 1...2 {
+            var rows: [AXUIElement] = []
+            var previous = 0
+            let ready = await waitForEffect(2) {
+                guard searching() else { return true }
+                guard browser.filterButtons(patch).count == 1 else { previous = 0; return false }
+                rows = browser.rows
+                defer { previous = rows.count }
+                return !rows.isEmpty && rows.count <= 1000 && rows.count == previous
+            }
+            mark("attempt=\(attempt) rows=\(rows.count) ready=\(ready && searching())")
+            guard ready, searching() else { break }
+            var hits: [Int] = []
+            var scanned = 0
+            for position in rows.indices {
+                if position == 100 && !hits.isEmpty { break }
+                guard searching() else { break }
+                if browser.name(of: rows[position]) == patch { hits.append(position) }
+                scanned += 1
+            }
+            hitCount = hits.count
+            mark("scanned=\(scanned) hits=\(hits.count) first=\(hits.first ?? -1)")
+            guard searching(), hits.count <= 1 else { break }
+            guard let position = hits.first else { continue }
+            func currentRow() -> AXUIElement? {
+                guard searching(), browser.filterButtons(patch).count == 1, browser.replaces == true else { return nil }
+                let current = browser.rows
+                let name = current.indices.contains(position) ? browser.name(of: current[position]) : nil
+                mark("rows=\(current.count) index=\(position) name=\(name ?? "<missing>")")
+                guard current.count == rows.count, name == patch,
+                      AXHelpers.getRole(current[position], runtime: runtime.ax) == kAXRowRole as String else { return nil }
+                return current[position]
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+            guard currentRow() != nil else { continue }
+            guard let last = TrackRows(in: window, runtime: runtime), last.names == before.names,
+                  last.refusal(for: track, at: index) == nil else {
+                let restored = await restore()
+                return refuse(.targetIdentityMismatch, "the tracks or the selection changed while the Browser was read", ["browser_restored": restored])
+            }
+            shownBefore = stripButtons(old)?.contains(patch)
+            mark("strip_read")
+            if let fresh = currentRow(), searching() {
+                candidate = fresh
+                break
+            }
         }
-        guard hits.count == 1 else {
+        guard let row = candidate else {
+            let interrupted = !searching()
             let restored = await restore()
-            return refuse(hits.isEmpty ? .elementNotFound : .ambiguousTargetName,
-                          hits.isEmpty ? "the Browser's search for \"\(patch)\" shows no row with exactly that name; Logic cuts its hits off at about 1000" + (foreignFilter ? "; a filter of yours is active in it" : "")
-                              : "the Browser shows \(hits.count) rows named \"\(patch)\", and not which folder they are from",
-                          ["browser_restored": restored, "patches_with_this_name": hits.count])
-        }
-        guard let last = TrackRows(in: window, runtime: runtime), last.names == before.names, last.refusal(for: track, at: index) == nil else {
-            let restored = await restore()
-            return refuse(.targetIdentityMismatch, "the tracks or the selection changed while the Browser was read", ["browser_restored": restored])
-        }
-        let old = before.names[index], shownBefore = stripButtons(old)?.contains(patch)
-        // Logic rebuilds the list while it sorts the hits; a row from before that has no role any more.
-        let isRow = AXHelpers.getRole(hits[0], runtime: runtime.ax) == kAXRowRole as String
-        guard let row = isRow ? hits[0] : browser.rows.first(where: { browser.name(of: $0) == patch }) else {
-            let restored = await restore()
-            return refuse(.elementNotFound, "the row named \"\(patch)\" was gone before it could be selected", ["browser_restored": restored])
+            if interrupted {
+                return refuse(.readbackUnavailable, "Patch search was interrupted", ["browser_restored": restored])
+            }
+            if hitCount == 1 {
+                return refuse(.elementNotFound, "the row named \"\(patch)\" was gone before it could be selected", ["browser_restored": restored])
+            }
+            return refuse(hitCount == 0 ? .elementNotFound : .ambiguousTargetName,
+                          hitCount == 0 ? "the Browser's search for \"\(patch)\" shows no row with exactly that name; Logic cuts its hits off at about 1000" + (foreignFilter ? "; a filter of yours is active in it" : "")
+                              : "the Browser shows \(hitCount) rows named \"\(patch)\", and not which folder they are from",
+                          ["browser_restored": restored, "patches_with_this_name": hitCount])
         }
         // Selection belongs to the Browser, not the track. Reselecting can acknowledge
         // without loading. A detour would add an undo step and could strand the wrong patch.

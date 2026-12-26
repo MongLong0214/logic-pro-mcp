@@ -807,6 +807,23 @@ enum SemanticOracleFixtures {
                 ),
             ]
         ),
+        .midiReadRegionEvents: {
+            let body = """
+            {"state":"B","success":true,"verified":false,"reason":"timing_and_traversal_unproven",
+            "scope":"selected_region_event_list_observation","region_ref_scope":"session_project",
+            "region_ref":"rgn_00000000-0000-0000-0000-000000000001",
+            "selected_region_observation":{"name":"Take","track_index":2,"start_bar":1,"end_bar":2,"kind":"midi"},
+            "raw_rows":[],"live_header_titles":["L","M","Position","Status","Ch","Num","Val","Length/Info"],
+            "event_list_item_count_text":"0 Events","event_list_region_path":"Take",
+            "observed_rows_content_stable":true,"event_list_owner_proven":true,"canonical_notes_complete":false,
+            "row_selection_write_attempted":false,"row_selection_restored":true,"write_attempted":false}
+            """
+            return SemanticOracleFixture(response: body, readback: "{}", customMutants: [
+                .init(.malformed, "{}"),
+                .init(.wellFormedButWrong, body.replacingOccurrences(of: "session_project", with: "observation_only")),
+                .init(.wellFormedButWrong, body.replacingOccurrences(of: "rgn_", with: "trk_"))
+            ])
+        }(),
         .midiReadSelectedRegionEvents: {
             let stabilityToken = ",\"observed_rows_content_stable\":true"
             let response = """
@@ -1476,6 +1493,18 @@ enum SemanticOracleFixtures {
                 "write_attempted":false,"project":{"channels":[],"midi_regions":[]}}
                 """,
             readback: "{}"
+        ),
+        .projectSetTempoEvent: SemanticOracleFixture(
+            response: """
+                {"success":true,"verified":true,"state":"A","write_attempted":true,"initial":120,"requested":119,"observed":119,
+                "position":"5 1 1 1 ","inverse":{"path":"/tmp/T.logicx","generation":"g1","confirmed":true,"position":"5 1 1 1 ","bpm":120,"events":[
+                {"position":"1 1 1 1 ","tempo":120,"smpte":"01:00:00:00.00"},{"position":"5 1 1 1 ","tempo":119,"smpte":"01:00:08:00.00"}]}}
+                """,
+            readback: """
+                {"path":"/tmp/T.logicx","generation":"g1","position":"5 1 1 1 ","initial":120,"observed":119,
+                "after":[{"position":"1 1 1 1 ","tempo":120,"smpte":"01:00:00:00.00"},{"position":"5 1 1 1 ","tempo":119,"smpte":"01:00:08:00.00"}],
+                "expected":[{"position":"1 1 1 1 ","tempo":120,"smpte":"01:00:00:00.00"},{"position":"5 1 1 1 ","tempo":119,"smpte":"01:00:08:00.00"}]}
+                """
         ),
         .projectOfflineEdit: SemanticOracleFixture(
             response: """

@@ -1,17 +1,953 @@
-"""docs/ui-flows.json: how the Python pipeline finds the Logic controls it drives (#1921 seed)."""
+"""Shared Logic UI flows. Regenerate with python3 -m Scripts.ui_flows.
+
+Selectors and routes are plans. Only probe_1921's independent observations
+can qualify a path; AXEnabled and a successful dispatch are not evidence.
+"""
+import ast
+from datetime import datetime
 import json
+import re
+import sys
 from functools import lru_cache
+from operator import eq
 from pathlib import Path
 
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-@lru_cache(maxsize=None)
-def flows():
-    return json.loads((Path(__file__).resolve().parent.parent / "docs" / "ui-flows.json").read_text())["controls"]
+from Scripts.locale_release import declared_logic
+
+ROOT = Path(__file__).resolve().parents[1]
+FILE = ROOT / "docs/ui-flows.json"
+SWIFT = ROOT / "Sources/LogicProMCP"
+LOCALES = ("ko-KR", "en-US")
+LOGIC = declared_logic(SWIFT / "Accessibility/AXLocalePolicy.swift")
+GUARDS = ("frontmost", "raised", "full_frame_in_window", "full_frame_in_scroll_areas",
+          "logic_hit_is_target", "system_hit_is_target")
 
 
-def find(control):
-    return flows()[control]["find"]
+def census_host(host):
+    return {"measured_host": "{app} {version} ({build})".format(**host)}
 
 
-def menu(control):
-    return tuple(find(control)["menu"])
+def changed(previous, current):
+    return sorted(k for k in previous.keys() | current.keys()
+                  if k not in previous or k not in current or previous[k] != current[k])
+
+
+def inside(rect, clip):
+    return bool(rect and clip and clip[0] <= rect[0] < rect[2] <= clip[2]
+                and clip[1] <= rect[1] < rect[3] <= clip[3])
+
+
+def target_hit(status, hit, target, same=eq):
+    return status == 0 and hit is not None and target is not None and same(hit, target)
+
+
+def needs_focus_click(value):
+    if value not in (0, 1):
+        raise RuntimeError("track focus unreadable")
+    return value == 0
+
+
+def apply_evidence(data, samples):
+    """Publish a measured copy with this run. Never infer an individual channel
+    from end-to-end success, or discard an unsuccessful attempt on a path."""
+    grouped = {}
+    for sample in samples:
+        key = sample["locale"], sample["control"], sample["path"]
+        grouped.setdefault(key, []).append(sample)
+    for (locale, name, path), attempts in grouped.items():
+        row = data["locales"][locale][name]
+        for plan in row["preferred"] + ([row["fallback"]] if row["fallback"] else []):
+            if plan["path"] == path and all(a["verified"] is True for a in attempts):
+                plan.update(state="measured", evidence=attempts[-1])
+    validate(data)
+
+
+def validate(data):
+    if not LOGIC or data["schema"] != 2 or data["logic"] != census_host(LOGIC) or set(data["locales"]) != set(LOCALES):
+        raise ValueError("unsupported Logic UI registry")
+    for locale, rows in data["locales"].items():
+        if rows.keys() != data["locales"][LOCALES[0]].keys():
+            raise ValueError("locale coverage differs")
+        for file, sites in data["sites"].items():
+            for site in sites:
+                actions = data["bindings"][file].get(site)
+                if not actions or not set(actions) <= rows.keys():
+                    raise ValueError(f"no action for {file} {site}")
+        for name, row in rows.items():
+            spec = row["find"]
+            if any(p["path"] == "Accessibility" for p in row["preferred"]) and not (
+                    spec.keys() & {"controls", "selectors", "policy", "menu"}):
+                raise ValueError(f"unbound AX route {name}")
+            if not all(row.get(k) for k in ("find", "preferred", "readback", "preconditions")):
+                raise ValueError(name)
+            fallback = row["fallback"]
+            if fallback is not None and (fallback["path"] != "coordinate_click"
+                                         or fallback["requires"] != list(GUARDS)):
+                raise ValueError(f"unsafe fallback {name}")
+            for path in row["preferred"] + ([fallback] if fallback else []):
+                evidence = path["evidence"]
+                if path["state"] == "unmeasured" and evidence is None:
+                    continue
+                if (path["state"] != "measured" or not evidence or evidence.get("locale") != locale
+                        or evidence.get("logic") != LOGIC or not evidence.get("date")
+                        or evidence.get("path") != path["path"] or evidence.get("control") != name
+                        or evidence.get("verified") is not True or evidence.get("before") is None
+                        or evidence.get("observed") is None or evidence["before"] == evidence["observed"]
+                        or ("read" not in evidence and evidence["observed"] != evidence.get("expected"))):
+                    raise ValueError(f"unsupported evidence {name}")
+                if datetime.fromisoformat(evidence["date"]).tzinfo is None:
+                    raise ValueError(f"unsupported evidence {name}")
+
+
+@lru_cache(maxsize=1)
+def registry():
+    data = json.loads(FILE.read_text())
+    validate(data)
+    return data
+
+
+def flows(locale="ko-KR"):
+    if locale not in LOCALES:
+        raise ValueError(f"unsupported Logic locale {locale}")
+    return registry()["locales"][locale]
+
+
+def find(control, locale="ko-KR"):
+    return flows(locale)[control]["find"]
+
+
+def menu(control, locale="ko-KR"):
+    return tuple(find(control, locale)["menu"])
+
+
+def flow(selector, paths, readback, *, click=False, document=True, state=None):
+    def plan(path):
+        return dict(path=path, state="unmeasured", evidence=None)
+
+    pre = dict(document=document, window="owned project" if document else "application",
+               frontmost="required for keys and clicks", unique=True)
+    if state:
+        pre["recipe_state"] = state
+    return dict(find=selector, preferred=[plan(p) for p in paths],
+                fallback=dict(plan("coordinate_click"), requires=list(GUARDS)) if click else None,
+                preconditions=pre, readback=readback)
+
+
+def swift_tables():
+    channels = (SWIFT / "Channels/Channel.swift").read_text().split("enum ChannelID:")[1].split("}")[0]
+    cases = dict(re.findall(r'case (\w+) = "([^"]+)"', channels))
+    routes = {}
+    for name, paths in re.findall(r'^\s*"([^"]+)":\s*\[([^\]]+)\]',
+                                  (SWIFT / "Channels/RoutingTable.swift").read_text(), re.M):
+        routes[name] = [cases[key] for key in re.findall(r'\.(\w+)', paths)]
+    operations = (SWIFT / "Server/OperationRegistry.swift").read_text().split("}")[0]
+    ids = dict(re.findall(r'case (\w+) = "([^"]+)"', operations))
+    drift = (SWIFT / "SelectorAtlas/UIDriftReport.swift").read_text()
+    selectors = {key: [ids[k] for k in re.findall(r'\.(\w+)', values)]
+                 for key, values in re.findall(r'^\s*\.(\w+): \[([^\]]*)\]', drift, re.M)}
+    return routes, selectors, ids
+
+
+def source_selectors(labels):
+    """Collect used policy keys, including those outside the adopted drift set."""
+    used = set()
+    identifiers = set()
+    for path in SWIFT.rglob("*.swift"):
+        if path == NATIVE or path.name == "AXLocalePolicy.swift" or "Qualification" in path.parts:
+            continue
+        source = re.sub(r"//[^\n]*|/\*.*?\*/", " ", path.read_text(), flags=re.S)
+        used.update(re.findall(r"\bAXLocalePolicy\s*\.\s*(\w+)", source))
+        identifiers.update(re.findall(r'"(controlBar/\w+)"', source))
+        identifiers.update(re.findall(
+            r'(?:\bidentifier:\s*"([^"]+)"(?=,\s*(?:role|inMenuBar|runtime|outsideContentTables):))', source))
+        identifiers.update(re.findall(
+            r'(?:\b(?:getIdentifier|identifier)\([^)]*\)|\bidentifier|'
+            r'\bstring\((?:"AXIdentifier"|kAXIdentifierAttribute)[^)]*\))\s*==\s*"([^"]+)"', source))
+        identifiers.update(re.findall(r'static let \w+Identifier\s*=\s*"([^"]+)"', source))
+        for block in re.findall(r'enum Identifier \{([^}]+)\}', source):
+            identifiers.update(re.findall(r'static let \w+ = "([^"]+)"', block))
+    policy = (SWIFT / "Accessibility/AXLocalePolicy.swift").read_text()
+    for name, args in re.findall(r"static let (\w+) = MenuPath\(([^)]+)\)", policy):
+        if name in used:
+            used.update(re.findall(r"(?:bar|item): (\w+)", args))
+    return sorted(used & labels.keys()), sorted(identifiers)
+
+
+def localized(row, locale, observed):
+    names = [row["canonical"], *row["variants"]]
+    measured = [s for s, info in row.get("provenance", {}).items() if info["locale"] == locale]
+    derived = row.get("coverage_derived", {}).get(locale)
+    if derived:
+        measured.extend(s for s in names if derived.casefold().endswith(":" + s.casefold()))
+    # Do not treat every Latin-script variant as English. Include the policy's
+    # English headword, plus aliases actually present on this language's surfaces.
+    if locale == "en-US":
+        measured.extend([next(s for s in names if not re.search("[가-힣]", s))])
+    else:
+        measured.extend(s for s in names if re.search("[가-힣]", s))
+    measured.extend(s for s in names if s.casefold() in observed)
+    return list(dict.fromkeys(measured))
+
+
+def menu_path(root, keys, labels):
+    from Scripts.livekit.recipe_runner import label_matches, everything_below
+    path = []
+    for key in keys:
+        if key.startswith("id:"):
+            candidates = [item for item in everything_below(root) if item.identifier == key[3:]]
+        else:
+            candidates = [item for item in root.kids if label_matches(item.title, labels[key])]
+        if len(candidates) != 1:
+            raise ValueError(f"{key} below {path}: {len(candidates)}")
+        root, = candidates
+        path.append(root.title)
+    return path
+
+
+def slider_id(plugin, name):
+    return (plugin + " " + name).lower().replace(" ", "_")
+
+
+def slider(plugin, name, tolerance, locale="ko-KR"):
+    row = flows(locale)[slider_id(plugin, name)]
+    spec = row["find"]
+    if (spec["scope"], spec["description"], row["readback"]["tolerance"]) != (plugin, name, tolerance):
+        raise ValueError(f"stale slider contract {plugin} {name}")
+    return spec["description"]
+
+
+def release_keys(names, locale="ko-KR"):
+    spec = find("sampler_release", locale)
+    matches = [name for name in names if spec["contains"] in name.casefold()]
+    preferred = [name for name in matches if re.search(spec["description_regex"], name, re.I)]
+    # Preserve ambiguous names for the caller's diagnostic. A lone unrelated
+    # release (for example Filter Release) must never become the amp target.
+    return preferred or (matches if len(matches) > 1 else [])
+
+
+def fx_controls():
+    """Follow insert()'s parameter functions and inline lambdas without running the driver."""
+    tree = ast.parse((ROOT / "Scripts/song_rebuild/live_fx.py").read_text())
+    functions = {node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+    room, = [ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
+             and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "ROOM"]
+    yield "chromaverb_room_type", room, dict(attribute="AXValue", expected=room["option"])
+    sliders = {}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Name) and node.func.id == "insert":
+            _, plugin, params = node.args[:3]
+            if isinstance(params, ast.Call):
+                params = functions[params.func.id]
+            for item in ast.walk(params):
+                if isinstance(item, ast.Tuple) and len(item.elts) == 3:
+                    label, _, tolerance = item.elts
+                    sliders[plugin.value, label.value] = ast.literal_eval(tolerance)
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "slider" and isinstance(node.args[0], ast.Constant):
+            plugin, name, tolerance = map(ast.literal_eval, node.args[:3])
+            sliders[plugin, name] = tolerance
+    for (plugin, name), tolerance in sorted(sliders.items()):
+        yield slider_id(plugin, name), dict(scope=plugin, role="AXSlider", description=name), dict(
+            attribute="AXValueDescription", expected="requested", tolerance=tolerance)
+    if "sampler_release" in functions:
+        yield "sampler_release", dict(scope="Sampler", role="AXSlider", description_regex=r"amp|env ?1|^release$",
+                                      contains="release"), "AXValueDescription in ms within 25% + 5 ms"
+
+
+def pipeline(rows, census, menus, labels):
+    def unique(role, predicate):
+        result, = {r["description"] for r in census if r["role"] == role and r.get("description") and predicate(r)}
+        return result
+
+    def matches(key, row):
+        return row["description"].casefold() in {s.casefold() for s in
+                                                  [labels[key]["canonical"], *labels[key]["variants"]]}
+
+    def header(r):
+        return "/AXLayoutItem[" in r["path"] and "/AXLayoutArea[" not in r["path"]
+
+    focus = unique("AXRadioButton", header)
+    mute = unique("AXCheckBox", lambda r: header(r) and matches("trackMuteButton", r))
+    bypass = unique("AXCheckBox", lambda r: matches("pluginEditorBypassControl", r))
+    fader = unique("AXSlider", lambda r: "/AXLayoutArea[" in r["path"] and any(
+        part.casefold() in r["description"].casefold() for part in labels["sliderVolumeHint"]["variants"] + ["volume"]))
+    rows["track_focus"] = flow(dict(role="RadioButton", title=focus, scope="track header row"),
+                               ["AXPress"], "AXValue == 1 on the requested row", click=True)
+    rows["track_mute"] = flow(dict(role="CheckBox", title=mute, scope="track header row"),
+                              ["AXPress"], "AXValue and muted region description agree with request", click=True)
+    rows["eq_bypass"] = flow(dict(role="CheckBox", title=bypass, scope="Channel EQ"),
+                             ["AXPress"], "AXValue == 1 when bypassed", click=True)
+    rows["mixer_mute"] = flow(dict(role="AXButton", description=unique("AXButton", lambda r: matches("trackMuteButton", r)),
+                                   scope="mixer strip"), ["AXPress"], "AXValue matches requested mute state")
+    rows["mixer_fader"] = flow(dict(role="AXSlider", description=fader, scope="mixer strip"),
+                               ["AXValue"], "displayed dB matches requested fader step")
+    cycle, = {r["identifier"] for r in census if r["role"] == "AXCheckBox" and r.get("description")
+              and matches("transportCycleControl", r) and r.get("identifier")}
+    rows["cycle"] = flow(dict(role="CheckBox", identifier=cycle, scope="control bar"),
+                         ["AXPress", "AXValue"], "AXValue equals requested state (0 before bounce)", click=True)
+    rows["sampler_choose_path"] = flow(dict(scope="GoToWindow", role="AXTextField", identifier="PathTextField",
+                                            click_target="last path component of the selected AXRow"),
+                                       ["AXValue"], "sheet closed and folder equals requested path", click=True)
+    for name, selector, readback in fx_controls():
+        rows[name] = flow(selector, ["AXPress" if selector["role"] == "AXPopUpButton" else "AXValue"], readback)
+    for name, keys, expected in [
+        ("new_project", ["fileMenuBar", "newProjectMenuItem"], "new document window exists"),
+        ("import_midi", ["fileMenuBar", "importMenuItem", "midiFileMenuItem"], "panel closes and imported regions exist"),
+        ("bounce_project", ["fileMenuBar", "bounceMenuItem", "projectOrSectionMenuItem"], "panel closes and output exists"),
+    ]:
+        path = menu_path(menus, keys, labels)
+        selector = dict(menu=path)
+        if len(path) > 2:
+            selector["panel_caption"] = path[1]
+        rows[name] = flow(selector, ["AXPress"], expected, document=name != "new_project")
+    app, = [k for k in menus.kids if k.title.replace("\xa0", " ") == labels["applicationMenuBarItem"]["canonical"]]
+    settings, = [k for k in app.kids if k.title in [s.rstrip("…") for s in [
+        labels["controlSurfaceSettingsMenuItem"]["canonical"], *labels["controlSurfaceSettingsMenuItem"]["variants"]]]]
+    general, = [k.title for k in settings.kids if k.title in ("General…", "일반…")]
+    rows["settings_general"] = flow(dict(menu=[app.title.replace("\xa0", " "), settings.title, general],
+                                         window_title=settings.title), ["AXPress"],
+                                    "new front window title equals window_title", document=False)
+
+
+def public_name(route):
+    family, action = route.split(".", 1)
+    family = {"track": "tracks", "plugin": "plugins", "nav": "navigate"}.get(family, family)
+    if family == "tracks" and action in ("set_mute", "set_solo", "set_arm"):
+        action = action[4:]
+    return {"library.list": "tracks.list_library", "library.resolve_path": "tracks.resolve_path",
+            "plugin.scan_presets": "tracks.scan_plugin_presets",
+            "region.rename": "edit.rename_region", "region.create": "edit.create_region",
+            "region.move_to_playhead": "edit.move_to_playhead", "nav.set_zoom_level": "navigate.set_zoom",
+            "chord.write": "edit.write_chord", "chord.read": "edit.read_chords",
+            "plugin.remove": "mixer.remove_plugin", "plugin.insert": "mixer.insert_plugin"}.get(
+                route, family + "." + action)
+
+
+def transport_controls(ids):
+    source = (SWIFT / "SelectorAtlas/UIFlow.swift").read_text()
+    buttons = re.findall(r"Button\(\.(\w+), [^,]+, AXLocalePolicy\.(\w+), (nil|true)", source)
+    if len(buttons) != source.count("Button(."):
+        raise ValueError("cannot project control bar buttons")
+    return [(ids[op], key, target) for op, key, target in buttons]
+
+
+PIPELINE = [*(ROOT / "Scripts/score_rebuild" / name for name in ("logic.py", "locales.py", "exchange.py")),
+            ROOT / "Scripts/song_rebuild/live_fx.py"]
+
+
+def label(value, english, locale):
+    return registry()["values"][locale][value + "|" + english]
+
+
+def detect_locale(titles):
+    titles = set(titles)
+    matches = [locale for locale in LOCALES if set(registry()["menu_bar"][locale]) <= titles]
+    if len(matches) != 1:
+        raise RuntimeError("unknown or ambiguous Logic locale")
+    return matches[0]
+
+
+def pipeline_menu(path, locale="ko-KR"):
+    """Resolve a Korean pipeline menu path only through a unique census pairing."""
+    names = [key for key, row in flows().items() if key.startswith("menu.")
+             and tuple(row["find"]["menu"]) == tuple(path)]
+    if len(names) != 1:
+        raise ValueError(f"no unique menu path {path}")
+    return menu(names[0], locale)
+
+
+def paired_menu(korean, other, path):
+    """Use the same menu coordinates as recipe_runner.follow, never a live ordinal."""
+    result = []
+    for title in path:
+        if [x.identifier for x in korean.kids] != [x.identifier for x in other.kids]:
+            raise ValueError(f"menu hierarchy differs for {path}")
+        i, = [i for i, child in enumerate(korean.kids) if child.title == title]
+        if sum(k.title == other.kids[i].title for k in other.kids) != 1:
+            raise ValueError(f"ambiguous localized menu for {path}")
+        korean, other = korean.kids[i], other.kids[i]
+        if not other.title:
+            raise ValueError(f"missing localized menu for {path}")
+        result.append(other.title)
+    return result
+
+
+def pipeline_sites(rows, atlases, menus):
+    for path in (("보기", "브라우저"), ("탐색", "기타", "리전/마키의 선택 범위에 대한 마커 생성")):
+        english = paired_menu(menus["ko-KR"], menus["en-US"], path)
+        for loc in LOCALES:
+            rows[loc]["menu." + english[-1].lower().replace(" ", "_")] = flow(
+                dict(menu=list(path) if loc == "ko-KR" else english), ["AXPress"], "verify pane or marker list")
+    for path in PIPELINE:
+        tree = ast.parse(path.read_text())
+        constants = {node.targets[0].id: node.value for node in tree.body
+                     if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)}
+        for call in ast.walk(tree):
+            if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute):
+                continue
+            if call.func.attr in ("get", "find") and len(call.args) >= 2 and isinstance(call.args[1], ast.Constant):
+                for kw in call.keywords:
+                    if kw.arg == "ident" and isinstance(kw.value, ast.Constant):
+                        ident = kw.value.value
+                        for atlas in atlases.values():
+                            atlas[ident] = dict(identifier=ident, roles=["AX" + call.args[1].value])
+            if call.func.attr not in ("menu", "pipeline_menu") or not call.args:
+                continue
+            if call.func.attr == "pipeline_menu":
+                value = call.args[0]
+                if isinstance(value, ast.Name):
+                    if value.id == "path" and path.name == "logic.py":
+                        continue
+                    value = constants[value.id]
+                titles = ast.literal_eval(value)
+            elif len(call.args) >= 2 and all(isinstance(a, ast.Constant) for a in call.args):
+                titles = tuple(a.value for a in call.args)
+            else:
+                continue
+            english = paired_menu(menus["ko-KR"], menus["en-US"], titles)
+            name = "menu." + ".".join(re.sub("[^a-z0-9]+", "_", step.lower()).strip("_") for step in english)
+            for locale in LOCALES:
+                selector = dict(menu=list(titles) if locale == "ko-KR" else english)
+                rows[locale][name] = flow(selector, ["AXPress"], "menu closes and caller verifies resulting state")
+        if path.name == "logic.py":
+            configure, = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "configure"]
+            required, = [node.value for node in configure.body if isinstance(node, ast.Assign)
+                         and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "required"]
+            for item in required.keys:
+                key = item.value
+                for locale in LOCALES:
+                    rows[locale]["bounce." + key] = flow(
+                        dict(scope="bounce", role="AXPopUpButton", identifier="_NS:" + key),
+                        ["AXPress"], "AXValue equals the requested or journaled option")
+
+
+# A call to a generic primitive has no operation ID. Resolve its receiver in the
+# enclosing implementation. The targets are closed sets: regeneration cannot
+# silently admit a new target in a known channel.
+SWIFT_DRIVES = """
+ClientDialog system.dialog_respond button.element
+InputAssignment mixer.set_input_bus_verified heldInput.control root item
+InsertBypass plugin.set_bypass_verified element
+MarkerNaming nav.rename_marker control
+Markers nav.open_marker_list retained
+ModalReconcile system.dialog_respond createButton deleteButton classifiedButton.element cancel
+OutputAssignment mixer.set_output_verified native.root
+OutputRead mixer.set_send_bypass_verified before.control.bypass
+OutputRead mixer.set_send_output_verified,mixer.set_send_mode_verified slot root item
+Project project.save_as element
+DisplayMode transport.get_state beats[0].element originals[0].element popup menu checkedItem
+Markers nav.open_marker_list bar close main focusedWindow focusedElement original.control item window
+Tracks track.select railNow header child mixer originalFocus saved.scrollbar scroll.scrollbar rail headers[index] trackHeaders tracksGroup window
+Tracks track.rename field editor
+Tracks track.set_arm record
+Tracks track.set_mute,track.set_solo,track.set_arm control
+Tracks track.sort_verified item leaf undo
+Transport transport.play,transport.record,transport.toggle_cycle,transport.toggle_metronome,transport.toggle_count_in,transport.toggle_autopunch element
+Transport transport.set_tempo slider digit
+Transport transport.goto_position now.sliders[i]
+TempoMapAX project.set_tempo_event boundControl
+VerifiedPlugins plugin.set_param_verified slider
+MCUChannel plugin.set_param_verified current.mixer
+Transport transport.set_cycle_range s e
+AXValueExtractors transport.get_state element
+ArmKeyCommandSetup system.setup_arm_key searchField learn cur el closeButton decline
+ControlSurfaceSetup system.setup_control_surface item newMenu install row add popup connect button
+LibraryAccessor library.list at:_point parent targetEl scrollBar
+MIDIKeyCommandCheckSession system.setup_midi_key_commands search button
+MIDIKeyCommandLearnSession system.setup_midi_key_commands target.learn target.outline
+PluginInspector plugin.get_inventory node chosen
+AutomationMode automation.set_mode owned
+AuxBus mixer.ensure_aux_bus_verified item
+AuxBusRemoval mixer.remove_aux_bus_verified item deletes[0] whole.mixer
+ChordTrack chord.write owner.element own at:_point menu
+EditCommands edit.normalize,edit.toggle_step_input entry.item group title menu mainWindow item cancels[0]
+Editing edit.split,edit.join,edit.delete menuItem
+InputMonitoring track.set_input_monitoring checkbox
+Library library.list target.popup menu
+MarkerDelete nav.delete_marker inventory.table targetRow control entry menu
+MarkerListRestoration nav.release_marker_list main focusedWindow focusedElement button
+MarkerNaming nav.rename_marker editor button bar mainBefore item field
+Mixer mixer.get_state arrangeWindow
+MixerName mixer.get_channel_strip editor
+MixerPopup mixer.set_send_output_verified,mixer.set_input_bus_verified,mixer.set_send_mode_verified control menu found[0] item current.mixer
+ModalReconcile system.dialog_respond menu
+OutputAssignment mixer.set_output_verified slotButton item
+PatchBrowser track.set_instrument item browser.field filter row
+PluginRemove plugin.remove button acquired item
+Plugins plugin.insert targetSlot.element acquired leaf edit entry
+Project project.new fileItem newItem chooseButton
+Project project.open held button fields[0] goToFolder item
+Project project.save_as filenameField saveButton
+Quantize edit.quantize menu control target.value item button
+RegionCreate region.create held.element menu item
+RegionRename region.rename editor focused
+RegionRender edit.bounce_in_place child button target menu
+RegionSelectionRestore edit.select_all $0 item
+Regions region.select_last item element
+SelectionAssociation track.select actionBoundary.child selected root view leaf before.control rail mixer control originalFocus
+SideChain mixer.set_side_chain_verified button close first.items[chosen[0]] saved had fields[0] editor
+SliderSteps mixer.set_volume,mixer.set_pan,mixer.set_send_level_verified slider
+TrackCommands track.create_audio,track.create_instrument,track.duplicate,track.delete window item
+VerifiedPlugins plugin.set_param_verified,plugin.insert_verified,plugin.set_bypass_verified item initial.control pair.strip.strip binding.mixer focus menu element original slot.element rootMenu pane.window window main leaf cancel close
+Views nav.set_zoom_level sliders[index]
+Views navigate.toggle_view element
+ControlSelection track.select mixer.owner
+TrackStacks track.stack mixer.mixer
+ControlsViewBooleanParameterWriter plugin.set_param_verified switcher target checkbox
+MIDITrackExportPanel midi.export_track_midi filename path button cancel element
+EventListReadbackCollector midi.read_track_notes,midi.read_selected_region_events eventTab tab table button acquisition.menu
+OSCEditorWindowWatch view.toggle_plugin_windows button
+BouncePanel project.bounce confirm save popup items[0] menu box
+ExportPanel project.export_run app window menu list control filename field confirm button
+StemExport project.export_run window
+OwnedAuxLifecycle mixer.remove_aux_bus_verified ownedMenu.menu bindings[0].mixer options edit finalDelete
+"""
+
+PIPELINE_DRIVES = {
+    "settings": "settings_general", "panel": "project.save_as import_midi bounce_project",
+    "import_clock_or_score": "import_midi", "create": "new_project", "close": "project.close", "popup": "settings_general bounce_project",
+    "close_aux": "settings_general", "focus": "track_focus", "select_all": "edit.select_all",
+    "advance_end": "bounce_project", "bounce": "bounce_project", "restore_output": "bounce_project",
+    "select": "edit.select_all", "positions": "nav.open_marker_list", "cut_lead": "track_focus",
+    "menu_any": "nav.create_marker", "choose_tracks": "track.select", "create_submix": "track.stack",
+    "toggle": "track.stack", "browser": "view.toggle_library", "make": "track.set_instrument",
+    "prepare": "sampler_release", "preset_menu": "plugin.scan_presets", "load_sample": "track.set_instrument",
+    "close_loaded": "track.set_instrument", "alternate": "track.set_instrument", "resolve_here": "track.set_instrument",
+    "complete_panel": "track.set_instrument", "folder_select": "track.set_instrument", "correct": "track.set_instrument",
+    "write_level": "mixer_fader", "band": "eq_bypass", "controls": "plugin.get_parameters_verified",
+    "insert": "plugin.insert", "sampler_release": "sampler_release", "readback": "plugin.get_parameters_verified",
+}
+
+
+def python_target(call):
+    target = call.args[int(call.func.attr in ("click", "tap"))]
+    if isinstance(target, ast.Call):
+        if isinstance(target.func, ast.Attribute) and target.func.attr == "get":
+            if len(target.args) > 2 and isinstance(target.args[2], ast.Constant):
+                raise ValueError("unbound drive label " + str(target.args[2].value))
+            return ast.literal_eval(target.args[1])
+        return ast.unparse(target.func).split(".")[-1]
+    if isinstance(target, ast.Lambda):
+        return "mapping" if "self.mapping()" in ast.unparse(target.body) else ""
+    return ast.unparse(target)
+
+
+PIPELINE_TARGETS = {
+    "press": "e", "set": "e first", "click": "e", "menu": "root", "popup": "MenuItem e",
+    "close_aux": "el", "panel": "Button f field ck", "import_clock_or_score": "Button", "create": "Button rb", "advance_end": "reveal",
+    "bounce": "Button", "write": "e", "raise_window": "w", "close": "Button", "fit_window": "w",
+    "scroll": "bar", "reveal": "target", "drive_toggle": "element resolve", "settings": "RadioButton",
+    "focus": "mapping", "restore_output": "Button", "select_all": "mapping", "cut_lead": "radio region",
+    "choose_tracks": "command", "create_submix": "radio field button Button", "positions": "el",
+    "select": "region", "toggle": "arrow", "make": "search", "prepare": "Button", "load_sample": "f load",
+    "close_loaded": "Button", "alternate": "browser_one row", "complete_panel": "Button", "preset_menu": "pop",
+    "correct": "row", "folder_select": "row", "resolve_here": "Button", "write_level": "element",
+    "band": "el Button", "insert": "one pop focus slot el", "sampler_release": "Button el",
+    "drive": "e", "setraw": "e", "controls": "btn items[0]", "readback": "el Button",
+}
+
+
+def site_name(node):
+    # Python 3.9 inserts an extra space before a parameterless lambda's colon.
+    return ast.unparse(node).replace("lambda :", "lambda:")
+
+
+def bindings(data):
+    rows = data["locales"]["ko-KR"]
+    result = {}
+    native_targets = {}
+    for line in SWIFT_DRIVES.strip().splitlines():
+        channel, names, *targets = line.split()
+        for target in targets:
+            native_targets[channel, target] = names.split(",")
+    for file, sites in data["sites"].items():
+        bound = result[file] = {}
+        channel = Path(file).stem.split("+")[-1]
+        if file.startswith("Scripts/"):
+            tree = ast.parse((ROOT / file).read_text())
+            owners = {site_name(n): f.name for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)
+                      for n in ast.walk(f) if isinstance(n, ast.Call)}
+        for site in sites:
+            if not file.startswith("Scripts/"):
+                target = site.split("(", 1)[1].split(",")[0].strip().rstrip(")").replace(" ", "_")
+                if channel in ("AXHelpers", "Press"):
+                    names = [key for key, row in rows.items() if "Accessibility" in [p["path"] for p in row["preferred"]]]
+                else:
+                    names = native_targets.get((channel, target))
+            else:
+                owner = owners[site]
+                call = ast.parse(site, mode="eval").body
+                if call.func.attr == "CGEventPost" and owner in ("tap", "choose_pathrow", "CGEventPost"):
+                    bound[site] = (["sampler_choose_path"] if owner == "choose_pathrow" else
+                                   [k for k, row in rows.items() if row["fallback"]])
+                    continue
+                if (call.func.attr not in ("menu", "drive_toggle")
+                        and python_target(call) not in PIPELINE_TARGETS.get(owner, "").split()):
+                    raise ValueError(f"unbound drive {owner} {site}")
+                if call.func.attr == "drive_toggle":
+                    names = [ast.literal_eval(call.args[0])]
+                elif call.func.attr == "menu" and all(isinstance(a, ast.Constant) for a in call.args):
+                    names = [k for k in rows if k.startswith("menu.") and
+                             rows[k]["find"]["menu"] == [a.value for a in call.args]]
+                elif call.func.attr == "menu" and isinstance(call.args[0], ast.Starred) and isinstance(call.args[0].value, ast.Call):
+                    menu_call = call.args[0].value
+                    names = ([ast.literal_eval(menu_call.args[0])] if menu_call.func.attr == "menu"
+                             else ["menu.edit.cut_insert_time.cut_section_between_locators"])
+                elif owner in ("drive", "setraw"):
+                    names = [k for k in rows if rows[k]["find"].get("role") == "AXSlider" and k != "mixer_fader"]
+                elif owner == "insert" and ("press(pop," in site or "chromaverb_room_type" in site):
+                    names = ["chromaverb_room_type"]
+                elif owner == "drive_toggle":
+                    names = [k for k, row in rows.items() if row["fallback"] and k != "sampler_choose_path"]
+                elif owner in ("write", "press", "set", "click", "menu", "fit_window", "raise_window", "scroll", "reveal"):
+                    names = [k for k, row in rows.items() if "operation" not in row["find"]]
+                else:
+                    names = PIPELINE_DRIVES.get(owner, "").split()
+            if not names or not set(names) <= rows.keys():
+                raise ValueError(f"unbound drive {file} {site}: {names}")
+            bound[site] = names
+    return result
+
+
+def drive_sites():
+    """Keep individual writes visible even when two actions use the same label or no label."""
+    sites = {}
+    for path in sorted(SWIFT.rglob("*.swift")):
+        if "Qualification" in path.parts:
+            continue
+        source = re.sub(r"//[^\n]*", "", path.read_text())
+        # Preserve the receiver and attribute: AXFocused on a field and AXValue on its
+        # editor are different actions. Line numbers alone drift with unrelated edits.
+        for match in re.finditer(
+            r"\b(\w+\.(?:performAction|performActionResult|setAttribute|setAttributeValue|press|click)|"
+            r"AXUIElement(?:PerformAction|SetAttributeValue))\s*\(([^)\n]*(?:\n\s*[^)\n]*)?)", source
+        ):
+            method, args = match.groups()
+            if method in ("held.press", "Rung.press"):
+                continue
+            target = re.split(r",\s*(?:runtime|value):", args)[0].split(",")[:2]
+            sites.setdefault(str(path.relative_to(SWIFT)), []).append(
+                " ".join((method + "(" + ",".join(target) + ")").split()))
+    for path in PIPELINE:
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            if node.func.attr == "CGEventPost":
+                sites.setdefault(str(path.relative_to(ROOT)), []).append(site_name(node))
+                continue
+            if isinstance(node.func.value, ast.Name) and node.func.value.id not in ("self", "s"):
+                continue
+            if node.func.attr in ("drive_toggle", "press", "click", "menu", "tap", "set", "write", "perform",
+                                  "AXUIElementSetAttributeValue", "AXUIElementPerformAction"):
+                sites.setdefault(str(path.relative_to(ROOT)), []).append(site_name(node))
+    return sites
+
+
+NATIVE = SWIFT / "SelectorAtlas/GeneratedUIFlows.swift"
+
+
+def patch_flow(row):
+    source = (SWIFT / "Channels/AccessibilityChannel+PatchBrowser.swift").read_text()
+    replace, = re.findall(r'static let replaceIdentifier = "([^"]+)"', source)
+    field, table = re.findall(r'let (?:field|table) = .*?== k(AX\w+)Role', source)
+    (role,) = re.findall(r'getRole\(current\[position\], .*?== k(AX\w+)Role', source)
+    ordered = re.search(r'guard browser.replaces == true.*?setAttribute\(browser.field, k(AX\w+)Attribute as String, patch'
+                        r'.*?performAction\(browser.field, k(AX\w+)Action.*?browser.name\(of: rows\[position\]\) == patch'
+                        r'.*?guard searching\(\), hits.count <= 1 else.*?guard let position = hits.first else'
+                        r'.*?guard current.count == rows.count, name == patch,.*?last.names == before.names.*?last.refusal'
+                        r'.*?getAttribute\(row, kAXSelectedAttribute.*?setAttribute\(row, k(AX\w+)Attribute as String, kCFBooleanTrue',
+                        source, re.S)
+    if not ordered:
+        raise ValueError("unrecognized patch browser workflow")
+    write, confirm, select = ordered.groups()
+    row["find"]["controls"].append(replace)
+    row["preconditions"].update({replace: True, "track": "unchanged exclusive selection", "existing_filter": False})
+    row["find"]["steps"] = [
+        dict(role=field, scope="parent of " + replace, path=write, value="$patch"),
+        dict(role=field, path=confirm, readback="filter equals $patch"),
+        dict(role=role, scope=table, name="$patch", unique=True, selected=False, path=select, value=True)]
+    row["readback"] = "target name or strip shows patch, neighbors unchanged, filter, text and Browser restored"
+
+
+def native(data):
+    """Compile locale-independent channel choices and references to the shipped label policies."""
+    rows = data["locales"][LOCALES[0]]
+    lines = ["// Generated by python3 -m Scripts.ui_flows", "extension UIFlow {",
+             "    enum Rung: Sendable { case press, keyboard }"]
+    for key, row in rows.items():
+        if "native" not in row:
+            continue
+        for locale in LOCALES:
+            other = data["locales"][locale][key]
+            if (other["native"], other["find"]["controls"]) != (row["native"], row["find"]["controls"]):
+                raise ValueError("inconsistent native plan " + key)
+        prop = row["native"]["property"]
+        policy = row["find"]["controls"][0]
+        lines.append(f"    static let {prop} = AXLocalePolicy.{policy}")
+        paths = row["native"]["paths"]
+        if paths:
+            rungs = ", ".join({"AXPress": ".press", "keyboard": ".keyboard"}[p] for p in paths)
+            lines.append(f"    static let {prop}Paths: [Rung] = [{rungs}]")
+    channels = (SWIFT / "Channels/Channel.swift").read_text().split("enum ChannelID:")[1].split("}")[0]
+    cases = {raw: case for case, raw in re.findall(r'case (\w+) = "([^"]+)"', channels)}
+    lines.append("    static let channels: [String: [ChannelID]] = [")
+    table = (SWIFT / "Channels/RoutingTable.swift").read_text()
+    for key in re.findall(r'^\s*"([^"]+)":\s*\[\]', table, re.M):
+        lines.append(f'        "{key}": [],')
+    for key, route in swift_tables()[0].items():
+        names = [p["path"] for p in rows[key]["preferred"]] if route else []
+        values = ", ".join("." + cases[name] for name in names)
+        lines.append(f'        "{key}": [{values}],')
+    lines.extend(["    ]", "}", ""])
+    return "\n".join(lines)
+
+
+def bind_controls(rows, atlas):
+    # Relationships only. All spellings, channel orders, menu paths and observers
+    # come from the product, live recipes and measured menu censuses.
+    def bind(pattern, *keys):
+        for route, row in rows.items():
+            if re.fullmatch(pattern, route):
+                row["find"]["controls"] = list(keys)
+                for key in keys:
+                    if key not in atlas:
+                        raise ValueError(f"{route} has no policy for {key}")
+
+    bind(r"transport\.(rewind|fast_forward|goto_position)", "barSliderLabel", "goToPositionMenuItem")
+    bind(r"transport\.(get|set)_tempo", "tempoSliderLabel", "tempoFieldLabel")
+    bind(r"transport\.stop", "controlBar/stopButton", "transportPlayControl")
+    bind(r"transport\.get_state", "controlBarGroupLabel")
+    bind(r"transport\.set_cycle_range", "cycleRangeStart", "cycleRangeEnd")
+    bind(r"track\.(get_tracks|get_selected|select|set_color)", "trackHeadersDescription")
+    bind(r"track\.rename", "renameTrackMenuItem")
+    bind(r"track\.sort_verified", "sortTracksByMenuItem")
+    bind(r"track\.set_mute", "trackMuteButton")
+    bind(r"track\.set_solo", "trackSoloButton")
+    bind(r"track\.set_arm|tracks\.arm_only", "trackRecordEnableCheckbox")
+    bind(r"track\.set_input_monitoring", "trackInputMonitoringButton")
+    bind(r"track\.set_automation|automation\.set_mode", "automationModeContext")
+    bind(r"track\.set_instrument|library\..*|view\.toggle_library", "controlBar/libraryButton", "browserMenuItem")
+    patch_flow(rows["track.set_instrument"])
+    for route, prop in [("track.set_mute", "mute"), ("track.set_solo", "solo"), ("track.set_arm", "arm"),
+                        ("track.set_input_monitoring", "monitor")]:
+        rows[route]["native"] = dict(property=prop, paths=["AXPress", "keyboard"] if prop != "monitor" else [])
+    bind(r"mixer\.(get_state|get_channel_strip)|project\.inspect_session", "mixerStripNameField")
+    bind(r"mixer\.set_(master_)?volume", "sliderVolumeHint")
+    bind(r"mixer\.set_pan", "sliderPanHint")
+    bind(r"mixer\..*output_verified", "outputSlotHelpKeyword", "outputPopupBusSubmenuTitle")
+    bind(r"mixer\..*input_bus_verified", "inputSlotHelpKeyword")
+    bind(r"mixer\..*send.*", "sendSlotHelpKeyword", "mixerSendButton", "mixerSendKnob")
+    bind(r"mixer\..*aux_bus_verified", "mixerCreateAuxiliaryChannelStrip", "mixerTypeFilterAux")
+    bind(r"mixer\..*side_chain_verified", "sideChainPopupHelp")
+    bind(r"plugin\..*", "audioPluginSlotLabel", "pluginSlotOpenControl")
+    bind(r"plugin\.remove", "pluginSlotNoPluginMenuItem")
+    bind(r"plugin\.set_bypass_verified", "pluginBypassControl", "pluginEditorBypassControl")
+    bind(r"nav\..*marker.*", "openMarkerListMenuItem", "markerContainerKeywords")
+    bind(r"nav\.rename_marker", "renameMarkerMenuItem")
+    bind(r"nav\.delete_marker", "markerListDeleteMenuItem")
+    bind(r"nav\..*zoom.*", "verticalZoomSlider", "horizontalZoomSlider")
+    bind(r"edit\.move_to_focused_track", "toFocusedTrackMenuItem")
+    bind(r"edit\.quantize", "quantizeModePopupValue")
+    bind(r"edit\.normalize", "tracksFunctionsControl", "normalizeRegionGainMenuItem")
+    bind(r"edit\.toggle_step_input", "showStepInputKeyboardMenuItem")
+    bind(r"navigate\.toggle_view", "controlBar/mixerButton", "controlBar/inspectorButton", "controlBar/editorsButton")
+    bind(r"system\.dialog_(state|respond)", "okButton", "cancelButton")
+    bind(r"tracks\.record_sequence", "transportRecordControl", "transportPlayControl", "regionHelpKeyword")
+    bind(r"project\.save(_as)?", "savePanelWindowTitle", "saveConfirmationButton")
+    bind(r"project\.(get_info|close|quit|open)", "arrangeWindowTitleSuffix")
+    bind(r"project\.(get_tempo_map|set_tempo_event)", "tempoListNumberOfItemsLabel")
+    bind(r"project\.export_(run|resume)", "exportMenuItem", "allTracksAsAudioFilesMenuItem")
+    bind(r"view\..*mixer.*", "controlBar/mixerButton")
+    bind(r"view\.toggle_inspector", "controlBar/inspectorButton")
+    bind(r"view\.toggle_score_editor", "scoreEditorTab")
+    bind(r"view\.toggle_piano_roll", "pianoRollEditorTab")
+    bind(r"view\.toggle_step_editor", "openStepEditorMenuItem")
+    bind(r"automation\.toggle_view|view\.toggle_automation", "tracksAutomationButtonHelp")
+    bind(r"region\..*|project\.get_regions", "regionHelpKeyword")
+    bind(r"region\.create", "createMIDIRegionMenuItem")
+    bind(r"chord\..*", "chordTrackLane", "chordTrackChordGroupFormat")
+    bind(r"midi\.export_track_midi", "allMIDITracksAsMIDIFileMenuItem")
+    bind(r"midi\.read_.*", "eventListTab")
+    for route, key in (("project.new", "new_project"), ("project.bounce", "bounce_project"),
+                       ("midi.import_file", "import_midi")):
+        rows[route]["find"].update(rows[key]["find"])
+
+
+def observer(route):
+    """Postconditions for routes without a fixture recipe. Never infer success from dispatch."""
+    family, action = route.split(".", 1)
+    if family == "transport":
+        return {
+            "stop": "Play and Record AXValue both off",
+            "pause": "Play on, two stationary playhead readings",
+            "resume": "Play on and playhead advances",
+            "stop_wind": "playhead stationary after Stop",
+            "set_tempo": "tempo display equals requested BPM, check tempo events separately",
+            "get_tempo": "readable numeric tempo",
+            "get_state": "readable Play and Record AXValues",
+            "goto_position": "playhead bar, beat, division and tick equal requested position",
+            "set_cycle_range": "left and right locators equal requested range",
+            "capture_recording": "new recorded region on target track",
+        }.get(action, "control bar AXValue changes to target")
+    if family == "track":
+        if action in ("set_mute", "set_solo", "set_arm"):
+            return "AXValue on the same named header equals requested flag"
+        return {"rename": "header text equals requested name", "get_selected": "AXSelected header indices",
+                "get_tracks": "ordered named track headers", "set_color": "target track color equals requested color",
+                "create_stack": "new stack header contains selected tracks",
+                "set_instrument": "loaded instrument matches requested patch"}[action]
+    if family == "mixer":
+        return {"set_volume": "fader level display equals requested dB step",
+                "set_pan": "pan position equals requested step",
+                "set_input_bus_verified": "input slot names requested bus",
+                "get_side_chain_verified": "unique marked side chain menu item",
+                "set_side_chain_verified": "marked side chain menu item equals request"}.get(
+                    action, "named strip controls agree with requested state")
+    if family == "view" or route == "automation.toggle_view":
+        return "pane visibility and selected tab match requested state or invert prior state"
+    if family == "nav":
+        return {"open_marker_list": "Marker List table present", "release_marker_list": "owned list closed",
+                "get_markers": "ordered marker table rows with readable positions"}[action]
+    if family == "region":
+        return "requested row alone AXSelected" if action == "select_last" else "region names, positions and lengths"
+    if route == "plugin.scan_presets":
+        return "settings menu lists the requested plug-in’s presets"
+    if family == "plugin":
+        return "selected insert identity and parameter display values match requested settings"
+    if family == "library":
+        return "Browser table rows and selected path match the requested patch"
+    if route == "project.set_tempo_event":
+        return "requested BPM at the exact position and unchanged tempos at every other position"
+    if family == "project":
+        return "readable tempo events" if action == "get_tempo_map" else "AXDocument matches front project"
+    if route == "edit.move_to_focused_track":
+        return "region on focused track with unchanged position and length"
+    return "unqualified without independent channel feedback"
+
+
+def generate():
+    from Scripts.livekit.recipe_runner import CENSUS, LEDGER, census_menus, read_table
+    ledger = json.loads(LEDGER.read_text())
+    if ledger["logic"] != LOGIC:
+        raise ValueError("recrawl required for this Logic build")
+    labels = ledger["labels"]
+    routes, selectors, ids = swift_tables()
+    keys, identifiers = source_selectors(labels)
+    recipes = {row["op"]: row for row in read_table()["recipes"]}
+    data = dict(schema=2, logic=None, selectors=selectors, sites=drive_sites(), menu_bar={}, locales={}, atlas={})
+    trees = {locale: census_menus(locale) for locale in LOCALES}
+    for locale in LOCALES:
+        with open(CENSUS % locale) as handle:
+            header = json.loads(next(handle))
+            host = header["host"]
+            data["menu_bar"][locale] = header["menu_bar"][2:6]
+            if host["locale"] != locale or any(host[k] != v for k, v in LOGIC.items()):
+                raise ValueError("wrong census")
+            data["logic"] = census_host(host)
+            census = [json.loads(line) for line in handle]
+        menus = trees[locale]
+        observed = {r[attr].casefold() for r in census for attr in ("title", "description", "identifier")
+                    if r.get(attr)}
+        atlas = {k: dict(labels=localized(labels[k], locale, observed) or [labels[k]["canonical"]],
+                         roles=labels[k].get("roles", []), reads=labels[k].get("reads", []),
+                         match=labels[k].get("match", "exact"),
+                         coverage=labels[k]["coverage"][locale]) for k in keys}
+        data["atlas"][locale] = atlas
+        rows = data["locales"][locale] = {}
+        pipeline(rows, census, menus, labels)
+        for identifier in sorted(set(identifiers) | {
+                step[3:] for recipe in recipes.values() for step in recipe.get("path", []) if step.startswith("id:")}):
+            atlas[identifier] = dict(identifier=identifier)
+        for route, paths in routes.items():
+            op = public_name(route)
+            recipe = recipes.get(op, {})
+            selector = dict(operation=op)
+            affected = [key for key, ops in selectors.items() if op in ops]
+            if affected:
+                selector["selectors"] = affected
+            if "path" in recipe:
+                selector["menu"] = menu_path(menus, recipe["path"], labels)
+                selector["steps"] = recipe["path"]
+            if recipe:
+                read = dict(read=recipe["read"], expect=recipe["expect"])
+            else:
+                read = observer(route)
+            rows[route] = flow(selector, paths, read, state=recipe.get("state"),
+                               document=route not in ("project.open", "project.new", "project.launch"))
+        for route, key, target in transport_controls(ids):
+            spec = rows[route]["find"]
+            spec.update(scope="control bar", role="AXCheckBox", policy=key)
+            names = {s.casefold() for s in atlas[key]["labels"]}
+            candidates = {r["identifier"] for r in census if r["role"] == "AXCheckBox"
+                          and r.get("identifier", "").startswith("controlBar/")
+                          and r.get("description", "").casefold() in names}
+            if candidates:
+                spec["identifier"], = candidates
+            rows[route]["readback"] = dict(attribute="AXValue", expected="inverted" if target == "nil" else True)
+        # Keep the public recipes which bypass ChannelRouter (for example, project export).
+        routed = {public_name(r) for r in routes}
+        for op, recipe in recipes.items():
+            if op not in routed and not op.startswith(("audio.", "system.saga_", "system.get_", "system.list_", "system.clear_", "midi.mmc_")):
+                rows[op] = flow(dict(operation=op), ["dispatcher"], dict(read=recipe["read"], expect=recipe["expect"]),
+                                state=recipe.get("state"))
+        for identifier, pattern, expected in (
+            ("systemSetupArmKey", "ArmKeyCommandSetup.swift", "record-arm assignment reads the requested key"),
+            ("systemSetupMIDIKeyCommands", "MIDIKeyCommand*.swift", "controller assignment column matches requested binding"),
+            ("systemSetupControlSurface", "ControlSurfaceSetup.swift", "surface model and input and output ports match"),
+        ):
+            op = ids[identifier]
+            controls = set()
+            for source in (SWIFT / "Accessibility").glob(pattern):
+                controls.update(re.findall(r"AXLocalePolicy\.(\w+)", source.read_text()))
+            rows[op] = flow(dict(operation=op, controls=sorted(controls & atlas.keys())),
+                            ["Accessibility"], expected, document=False)
+            rows[op]["preconditions"]["consent"] = True
+        rows[ids["navigateGotoBar"]] = flow(dict(operation=ids["navigateGotoBar"], controls=["barSliderLabel"]),
+                                             routes["transport.goto_position"], "bar display equals requested bar")
+        bind_controls(rows, atlas)
+        # PrefsGlobal (27.label and FAh-CO-ZL6.title), Logic 13.0 (7801).
+        tab, keep = {"ko-KR": ("프로젝트 제반", "현재 프로젝트를 계속 열어두기"),
+                     "en-US": ("Project Handling", "Keep current Project open")}[locale]
+        settings = rows["settings_general"]["find"]
+        settings.update(tab=tab, keep=keep, popup="_NS:844")
+        atlas[settings["popup"]] = dict(identifier=settings["popup"], roles=["AXPopUpButton"])
+        settings["controls"] = [settings["popup"]]
+        settings["steps"] = [dict(role="AXRadioButton", title=tab, path="AXPress", when="popup absent"),
+                             dict(role="AXPopUpButton", identifier=settings["popup"], paths=["AXValue", "AXPress"],
+                                  expected=keep)]
+        rows["track_mute"]["find"]["region"] = "음소거" if locale == "ko-KR" else "muted"
+        for view in ("mixer", "inspector"):
+            identifier = "controlBar/" + view + "Button"
+            desc, = {r["description"] for r in census if r.get("identifier") == identifier}
+            rows["view.toggle_" + view]["find"]["pane"] = desc
+    pipeline_sites(data["locales"], data["atlas"], trees)
+    values = {loc: {} for loc in LOCALES}
+    for path in PIPELINE:
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "label":
+                ko, en = map(ast.literal_eval, node.args[:2])
+                for locale, value in zip(LOCALES, (ko, en)):
+                    values[locale][ko + "|" + en] = value
+    data["values"] = values
+    data["bindings"] = bindings(data)
+    validate(data)
+    return data
+
+
+if __name__ == "__main__":
+    # Keep one action per line so a single changed route has a local diff.
+    def compact(value, depth=0):
+        if not isinstance(value, dict) or depth == 3:
+            return json.dumps(value, ensure_ascii=False)
+        indent = "  " * depth
+        fields = [f"{indent}  {json.dumps(k)}: {compact(v, depth + 1)}" for k, v in value.items()]
+        return "{\n" + ",\n".join(fields) + "\n" + indent + "}"
+
+    data = generate()
+    NATIVE.write_text(native(data))
+    FILE.write_text(compact(data) + "\n")

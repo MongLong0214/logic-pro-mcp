@@ -31,6 +31,13 @@ extension AuxBus {
             return live.elementsEqual(elements, by: { CFEqual($0, $1) })
         }
 
+        func retainsReceiver(_ old: Drawing, at index: Int) -> Bool {
+            guard elements.indices.contains(index), old.elements.indices.contains(index) else { return false }
+            if CFEqual(old.elements[index], elements[index]) { return true }
+            guard let id = old.routes[index].identifier, !id.isEmpty, routes[index].identifier == id else { return false }
+            return old.routes.filter { $0.identifier == id }.count == 1 && routes.filter { $0.identifier == id }.count == 1
+        }
+
         func follows(_ old: Drawing, inserted: Int? = nil, deleted: Int? = nil) -> Bool {
             let prior = old.elements.indices.filter { $0 != deleted }
             let next = elements.indices.filter { $0 != inserted }
@@ -76,6 +83,16 @@ extension AuxBus {
 struct AuxFace: Equatable, Sendable {
     let routing: AuxBus.Strip
     let controls: [String]
+    let format: String
+    let volumeRaw: Double
+    let panRaw: Double
+
+    var hasDirectOutput: Bool {
+        switch routing.outputAssignment {
+        case .stereoOutput?, .physical?: return true
+        default: return false
+        }
+    }
 
     /// What differs, in words for the caller.
     func changes(to now: AuxFace) -> [String] {
@@ -156,7 +173,22 @@ extension AccessibilityChannel {
                classification.kind(node.element, runtime: ax) == .send { continue }
             controls.append(control)
         }
-        return AuxFace(routing: routing(of: strip, runtime: ax), controls: controls)
+        let formats = tree.filter { node in
+            guard node.fields[kAXRoleAttribute] == .text(kAXButtonRole as String),
+                  case .text(let label)? = node.fields[kAXDescriptionAttribute] else { return false }
+            return AXLocalePolicy.mixerChannelModeControl.matches(label, mode: .exactStrict)
+        }
+        guard formats.count == 1, case .text(let format)? = formats[0].fields[kAXValueAttribute],
+              !format.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let fader = AXLogicProElements.findVolumeFader(in: strip, runtime: ax, requireUnique: true),
+              let pan = AXLogicProElements.findPanControl(in: strip, runtime: ax, requireUnique: true),
+              !CFEqual(fader, pan),
+              let level: AnyObject = AXHelpers.getAttribute(fader, kAXValueAttribute as String, runtime: ax),
+              let position: AnyObject = AXHelpers.getAttribute(pan, kAXValueAttribute as String, runtime: ax),
+              let volumeRaw = AXLogicProElements.finiteCFNumber(level),
+              let panRaw = AXLogicProElements.finiteCFNumber(position) else { return nil }
+        return AuxFace(routing: routing(of: strip, runtime: ax), controls: controls,
+            format: format, volumeRaw: volumeRaw, panRaw: panRaw)
     }
 
     private static let auxMeters = [AXLocalePolicy.mixerGainReductionMeterControl, AXLocalePolicy.mixerPeakLevelMeter]
@@ -388,6 +420,13 @@ extension AccessibilityChannel {
                 }
             }
 
+            if ApprovedSessionRepair.current != nil, let bus {
+                guard await sideChainsExclude(bus, in: original, whole: whole, document: project,
+                    runtime: runtime, timing: timing), unchanged() else {
+                    return refuse(.routingDependencyUnknown, "A sidechain uses this bus or could not be checked.")
+                }
+            }
+
             // The slot menu shows which busses Logic itself gives a strip's name to, so the free one is chosen with it open.
             let slot: AXUIElement?
             switch via {
@@ -496,6 +535,19 @@ extension AccessibilityChannel {
             guard popup.isOpen(runtime: ax) else {
                 return await leave(.staleSnapshot, "The original slot menu is no longer open.")
             }
+            if let repair = ApprovedSessionRepair.current {
+                var namespace: [Int]?
+                var available: [Int]?
+                let checked = currentOutputMenuAssignment(in: popup.menu, runtime: ax,
+                    observingAllocationCandidates: { available = $0 }, observingBusNumbers: { namespace = $0 })
+                guard creating, available?.contains(bus) == true,
+                      repair.allocationHeld(elements, inserted: nil, original: true),
+                      popup.isOpen(runtime: ax), alone(strip, whole.mixer),
+                      checked == before[source].outputAssignment, let namespace,
+                      await repair.permitsAuxCreation(bus: bus, key: execution.key, offered: namespace) else {
+                    return await leave(.staleSnapshot, "The approved creation was cancelled or its source changed.")
+                }
+            }
             guard OperationTraceContext.admitMenuChoice() else {
                 return await leave(OperationTraceContext.menuChoiceError, "Stopped before connecting the bus.")
             }
@@ -580,6 +632,10 @@ extension AccessibilityChannel {
                   drawing.follows(original, inserted: landed.created), let connected = whole.rebound() else {
                 return unsure(.readbackMismatch, "The landed Mixer population is ambiguous, incomplete or only partly replaced.")
             }
+            if let repair = ApprovedSessionRepair.current,
+               !repair.allocationHeld(drawing.elements, inserted: landed.created, original: false) {
+                return unsure(.readbackMismatch, "Protected Mixer settings changed during allocation.")
+            }
             if via == .send {
                 extras["send_ordinal"] = after[landed.source].occupiedSends.first { $0.destinationDisplay.flatMap(AuxBus.sendNumber) == bus }?.ordinal
             }
@@ -589,10 +645,14 @@ extension AccessibilityChannel {
                                          "output": after[index].outputAssignment?.json as Any]
                 extras["initial_aux"] = extras["created_aux"]
                 extras["initial_controls"] = face?.controls
+                if let face {
+                    extras["initial_settings"] = ["format": face.format, "volume_raw": face.volumeRaw,
+                        "pan_raw": face.panRaw] as [String: Any]
+                }
             }
             guard currentTracks == tracks, await journal.owns(claim), current(),
                   drawing.held(in: connected, runtime: ax),
-                  !creating || (face != nil && face?.routing.occupiedSends.isEmpty == true
+                  !creating || (face?.hasDirectOutput == true && face?.routing.occupiedSends.isEmpty == true
                       && face?.routing == landed.created.map({ after[$0] })) else {
                 return unsure(.readbackUnavailable, "Inspect the source, Aux and Arrange tracks. No further configuration or deletion is authorized.")
             }
@@ -621,6 +681,7 @@ extension AccessibilityChannel {
                     var stop: String?
                     var moves = 0
                     func knobHeld() -> Bool {
+                        guard OperationTraceContext.canPrepareMenu else { stop = OperationTraceContext.menuChoiceError.rawValue; return false }
                         do { try SessionPopulationObservation.requireOwnedAcquisition() }
                         catch { stop = "session_" + String(describing: error); return false }
                         guard alone(linked, connected.mixer), let position, let parent: AXUIElement = AXHelpers.getAttribute(knob, kAXParentAttribute as String, runtime: ax),
@@ -689,7 +750,8 @@ extension AccessibilityChannel {
                       next.routes.indices.allSatisfy({ $0 == landed.source || $0 == landed.created || next.routes[$0] == drawing.routes[$0] })
                 else { return false }
                 if let index = landed.created {
-                    guard let old = face, let live = auxFace(of: next.elements[index], runtime: runtime),
+                    guard next.retainsReceiver(drawing, at: index),
+                          let old = face, let live = auxFace(of: next.elements[index], runtime: runtime),
                           live.routing == next.routes[index], old.controls == live.controls,
                           live.routing.input == old.routing.input, live.routing.sameSends(as: old.routing),
                           live.routing.name == old.routing.name || (name != nil && live.routing.name == name),
@@ -723,7 +785,7 @@ extension AccessibilityChannel {
                     guard let active = whole.rebound() else { return unsure(.readbackUnavailable, "The Mixer disappeared.") }
                     if let failure = await renameStrip(
                         drawing.elements[created], at: created, to: wantedName, in: active, timing: timing,
-                        beforePopups: beforePopups, runtime: runtime, isCurrent: { current() && drawing.held(in: whole, runtime: ax) && alone(drawing.elements[landed.source], active.mixer) }
+                        beforePopups: beforePopups, runtime: runtime, isCurrent: { OperationTraceContext.canPrepareMenu && current() && drawing.held(in: whole, runtime: ax) && alone(drawing.elements[landed.source], active.mixer) }
                     ) {
                         missed += ["name", failure.rawValue]
                         extras["not_done"] = missed
@@ -744,7 +806,7 @@ extension AccessibilityChannel {
                                                && auxFace(of: aux, runtime: runtime) == live })) {
                         missed.append("output")
                         extras["not_done"] = missed
-                        if !OperationTraceContext.admitMenuChoice() {
+                        if !OperationTraceContext.canPrepareMenu {
                             return unsure(.readbackUnavailable, "The Aux was created. Its output was not verified.")
                         }
                     }
@@ -851,5 +913,86 @@ extension AccessibilityChannel {
         _ = AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime)
         _ = await popup.close(chosen: true, timing: timing, runtime: runtime)
         return await poll(timing.landing, every: timing.poll) { reads() ? true : nil } == true
+    }
+}
+
+extension AuxBus {
+    static func restored(_ fields: [String: Any]) -> Bool {
+        fields["mixer_view_restored"] as? Bool == true && fields["selection_restored"] as? Bool == true
+            && fields["region_selection_before_unreadable"] as? Bool != true
+            && fields["region_selection_restored"] as? Bool != false
+    }
+
+    static func creationHash(_ result: ChannelResult, bus: Int, before: OutputAssignment) -> String? {
+        guard result.isSuccess, let fields = SagaWire.jsonObject(result.message) as? [String: Any],
+              restored(fields), fields["write_attempted"] as? Bool == false,
+              fields["state"] as? String == "A", fields["outcome"] as? String == "preview",
+              fields["will_create_aux"] as? Bool == true, fields["reused"] as? Bool == false,
+              fields["menu_closed"] as? Bool == true, fields["bus"] as? Int == bus,
+              fields["via"] as? String == "output",
+              let prior = fields["source_output_before"] as? NSDictionary, prior.isEqual(to: before.json),
+              let hash = fields["confirmed_plan_hash"] as? String, hash.utf8.count == 64 else { return nil }
+        return hash
+    }
+}
+
+extension AccessibilityChannel {
+    /// Reread the whole ordered population and the source menu after the
+    /// lifecycle adapter has returned and restored the original view.
+    static func verifyAuxOutput(_ receipt: AuxBus.Receipt, removed: Bool, repair: ApprovedSessionRepair? = nil,
+                                runtime: AXLogicProElements.Runtime) async -> Bool {
+        guard let aux = receipt.auxIndex, let face = receipt.created,
+              face.routing.inputBus == receipt.bus, face.routing.occupiedSends.isEmpty,
+              let before = receipt.outputBefore, auxStopped(runtime) else { return false }
+        guard face.hasDirectOutput else { return false }
+        let ax = runtime.ax
+        let reading = await WholeMixer.withView(runtime: runtime, timing: .live,
+            refusing: { hint, _ in .error(hint) }, body: { whole in
+                var expected = receipt.drawing.routes
+                var index = receipt.sourceIndex
+                if removed {
+                    expected[index] = receipt.original
+                    expected.remove(at: aux)
+                    if index > aux { index -= 1 }
+                }
+                func current() -> Bool {
+                    (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
+                        && CFEqual(whole.window, receipt.window)
+                        && document(of: whole.window, runtime: runtime) == receipt.document
+                        && AXLogicProElements.trackNames(runtime: runtime) == receipt.tracks
+                        && AXLogicProElements.allTrackHeaders(runtime: runtime).elementsEqual(receipt.headers, by: { CFEqual($0, $1) })
+                        && auxStopped(runtime)
+                }
+                guard current(), let drawing = auxDrawing(whole, runtime: ax),
+                      repair?.allocationHeld(drawing.elements, inserted: removed ? nil : aux, original: false) != false,
+                      drawing.routes == expected, drawing.follows(receipt.drawing, deleted: removed ? aux : nil),
+                      removed || drawing.retainsReceiver(receipt.drawing, at: aux),
+                      removed || auxFace(of: drawing.elements[aux], runtime: runtime) == face,
+                      let slot = AXLogicProElements.outputSlotButton(in: drawing.elements[index], runtime: ax),
+                      let popup = await MixerPopup.open(slot, in: [whole.mixer], timing: .live, runtime: ax)
+                else { return .error("Aux population changed") }
+                let assignment = currentOutputMenuAssignment(in: popup.menu, runtime: ax)
+                guard await popup.close(timing: .live, runtime: ax),
+                      assignment == (removed ? before : .bus(receipt.bus)), current(),
+                      drawing.held(in: whole, runtime: ax), whole.routing(runtime: ax) == expected,
+                      removed || auxFace(of: drawing.elements[aux], runtime: runtime) == face
+                else { return .error("Aux routing changed") }
+                guard repair?.allocationHeld(drawing.elements, inserted: removed ? nil : aux, original: false) != false
+                else { return .error("Protected Mixer controls changed") }
+                if let bus = repair?.allocationSendBus {
+                    guard let slot = auxConnectionSlot(.send, bus: bus, strip: drawing.elements[index],
+                              route: expected[index], runtime: ax),
+                          let send = await MixerPopup.open(slot, in: [whole.mixer], timing: .live, runtime: ax)
+                    else { return .error("Send unavailable") }
+                    let checks = auxConnectionChecks(.send, bus: bus, menu: send.menu, runtime: ax)
+                    guard await send.close(timing: .live, runtime: ax), AXLocalePolicy.isOnlyPostFader(checks),
+                          current(), drawing.held(in: whole, runtime: ax), whole.routing(runtime: ax) == expected,
+                          repair?.allocationHeld(drawing.elements, inserted: removed ? nil : aux, original: false) == true
+                    else { return .error("Send changed") }
+                }
+                return .success(HonestContract.encodeStateA(extras: ["verified_output": true]))
+            })
+        guard reading.isSuccess, let fields = SagaWire.jsonObject(reading.message) as? [String: Any] else { return false }
+        return AuxBus.restored(fields) && fields["verified_output"] as? Bool == true
     }
 }

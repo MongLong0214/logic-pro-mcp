@@ -1,6 +1,46 @@
 @preconcurrency import ApplicationServices
 import Foundation
 
+// A receipt can only narrow a fresh resolution. Never serialize native AX handles.
+private struct SideChainReceipt: @unchecked Sendable {
+    let document: String
+    let elements: [AXUIElement]
+    let current: SideChainSource
+    let restore: SideChainSource
+    let checkedTitle: String
+    let restoreTitle: String
+
+    func matches(_ other: Self) -> Bool {
+        document.utf8.elementsEqual(other.document.utf8) && current == other.current && restore == other.restore
+            && checkedTitle.utf8.elementsEqual(other.checkedTitle.utf8)
+            && restoreTitle.utf8.elementsEqual(other.restoreTitle.utf8)
+            && elements.count == other.elements.count && zip(elements, other.elements).allSatisfy { CFEqual($0, $1) }
+    }
+}
+
+private let sideChainReceipts = RoutingReceipts<SideChainReceipt>()
+
+final class RoutingReceipts<Receipt: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: [(String, Receipt)] = []
+
+    func issue(_ receipt: Receipt) -> String {
+        lock.withLock {
+            let id = UUID().uuidString
+            if held.count == 64 { held.removeFirst() }
+            held.append((id, receipt))
+            return id
+        }
+    }
+
+    func take(_ id: String) -> Receipt? {
+        lock.withLock {
+            guard let index = held.firstIndex(where: { $0.0 == id }) else { return nil }
+            return held.remove(at: index).1
+        }
+    }
+}
+
 extension AccessibilityChannel {
     /// `get_side_chain_verified` and `set_side_chain_verified` (#291 R4): the Side Chain pop-up in the header of the
     /// plug-in's window. The pop-up's own text stays on the old source after a choice (LB-158), so the source is the
@@ -42,20 +82,46 @@ extension AccessibilityChannel {
                 return refuse(.targetPluginMismatch, "Slot \(slotIndex) of this strip does not hold '\(plugin)'. Nothing was opened.")
             }
 
+            func namedTrack(_ title: String) -> AXPluginTrackBinding.Binding? {
+                guard case .found(let project) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
+                      case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: project, runtime: runtime) else { return nil }
+                for (index, header) in headers.enumerated() {
+                    guard case .success(let label?) = AXValueExtractors.extractTrackNameResult(from: header, runtime: ax) else { return nil }
+                    if label.utf8.elementsEqual(title.utf8) {
+                        guard let held = AXPluginTrackBinding.resolve(track: index, mixer: mixer, runtime: runtime),
+                              CFEqual(held.window, project), CFEqual(held.header, header),
+                              held.trackName.utf8.elementsEqual(title.utf8) else { return nil }
+                        return held
+                    }
+                }
+                return nil
+            }
+            func ownsExistingEditor() -> Bool {
+                guard allReceiverTypesVisible(mixer, runtime: runtime),
+                      let target = namedTrack(name), !target.ambiguousEditorTitle,
+                      CFEqual(target.strip, strip) else { return false }
+                return true
+            }
             // The window: one that is open already, or the slot's own Open. The first press can do nothing on a new project.
             func editor() -> AXLogicProElements.PluginWindowMatch {
                 AXLogicProElements.pluginWindowMatch(forTrackName: name, matchingPluginID: observed, matchingObservedPluginName: observed,
                                                      matchingSliderDescription: nil, requiringMatchingSlider: false, runtime: runtime)
             }
             func openWindow() -> AXUIElement? { if case .unique(let window) = editor() { return window } else { return nil } }
-            let twins = slots.filter { $0.name == observed }.count > 1
-            var window = openWindow()
+            let twins = slots.filter { $0.name.map { removeTargetMatches(expected: plugin, observed: $0) } == true }.count > 1
+            var window: AXUIElement?
+            switch editor() {
+            case .none: window = nil
+            case .unique(let existing): window = existing
+            default: return refuse(.readbackUnavailable, "The plug-in editor could not be identified uniquely.")
+            }
             let opened = window == nil
-            if window != nil, twins {
-                return refuse(.duplicatePluginEditorAlreadyOpen, "Two '\(observed)' are on this strip and a window of one is open, so it cannot be told whose it is. Close it first.")
+            if window != nil, twins || !ownsExistingEditor() {
+                return refuse(.duplicatePluginEditorAlreadyOpen, "The existing editor cannot be attributed to this insert. Close it first.")
             }
             if window == nil {
-                guard let button = rankedPluginSlotOpenControls(in: slots[slotIndex].element, runtime: ax).first(where: { $0.rank == 0 })?.element else {
+                let buttons = rankedPluginSlotOpenControls(in: slots[slotIndex].element, runtime: ax).filter { $0.rank == 0 }
+                guard buttons.count == 1, let button = buttons.first?.element else {
                     return refuse(.windowOpenFailed, "The slot shows no single control that opens the plug-in's window.")
                 }
                 for _ in 0..<2 where window == nil {
@@ -81,11 +147,23 @@ extension AccessibilityChannel {
                 }
                 return found.count == 1 ? found[0] : nil
             }
-            guard await poll(1, every: timing.poll, { popUp() }) != nil else {
+            guard let selector = await poll(1, every: timing.poll, { popUp() }) else {
                 return await done(refuse(.paramControlNotFound, "'\(observed)' shows no Side Chain pop-up in its window: this plug-in has none, or its header is hidden. Nothing was changed."))
             }
+            func receiverCurrent() -> Bool {
+                guard opened || ownsExistingEditor(), let current = openWindow(), CFEqual(current, window),
+                      let control = popUp(), CFEqual(control, selector),
+                      let (index, held) = AXPluginTrackBinding.requestedStrip(track: track ?? -1, mixer: mixer, runtime: runtime),
+                      index == position, CFEqual(held, strip),
+                      case .success(let label?) = AXPluginInstanceIdentity.stripNameResult(held, runtime: ax),
+                      label.utf8.elementsEqual(name.utf8),
+                      let now = verifiedInsertSlots(in: held, runtime: ax), now.indices.contains(slotIndex),
+                      now.count == slots.count, now.map(\.name) == slots.map(\.name),
+                      now[slotIndex].name == observed else { return false }
+                return CFEqual(now[slotIndex].element, slots[slotIndex].element)
+            }
             func menu() async -> (popup: MixerPopup, entries: [SideChainSource.Entry], items: [AXUIElement])? {
-                guard let control = popUp(), let popup = await MixerPopup.open(control, in: [control, window], timing: timing, runtime: ax) else { return nil }
+                guard receiverCurrent(), let popup = await MixerPopup.open(selector, in: [selector, window], timing: timing, runtime: ax) else { return nil }
                 guard let read = sideChainEntries(in: popup.menu, runtime: ax) else {
                     _ = await popup.close(timing: timing, runtime: ax)
                     return nil
@@ -95,14 +173,17 @@ extension AccessibilityChannel {
             guard let first = await menu() else {
                 return await done(refuse(.readbackUnavailable, "The Side Chain pop-up opened no menu that reads whole. Nothing was changed."))
             }
-            guard let before = SideChainSource.current(in: first.entries) else {
+            guard let before = SideChainSource.current(in: first.entries),
+                  receiverCurrent() else {
                 _ = await first.popup.close(timing: timing, runtime: ax)
                 return await done(refuse(.readbackUnavailable, "The Side Chain menu marks no single source. Nothing was changed."))
             }
             extras["before"] = before.source?.json ?? ["title": before.title]
             extras["verify_source"] = "ax_side_chain_menu_checkmark"
             guard writing, let wanted else {
-                _ = await first.popup.close(timing: timing, runtime: ax)
+                guard await first.popup.close(timing: timing, runtime: ax), receiverCurrent() else {
+                    return await done(refuse(.readbackUnavailable, "The selector did not survive menu cleanup."))
+                }
                 extras["source"] = extras.removeValue(forKey: "before")
                 extras["title"] = before.title
                 extras["offered"] = first.entries.filter(\.inSubmenu).map(\.title)
@@ -113,9 +194,18 @@ extension AccessibilityChannel {
                 _ = await first.popup.close(timing: timing, runtime: ax)
                 return await done(refuse(error, hint + " Nothing was changed.", ["offered": first.entries.filter(\.inSubmenu).map(\.title)]))
             }
+            guard let original = before.source, original.matches(in: first.entries).count == 1,
+                  SideChainSource.own.matches(in: first.entries).count == 1 else {
+                return await leave(.readbackUnavailable, "The checked source is not uniquely reversible.")
+            }
+            if params["inverse_id"] != nil, expected == nil || before.source == wanted {
+                return await leave(.staleSnapshot, "The inverse no longer has its expected source.")
+            }
             if let expected, before.source != expected { return await leave(.staleSnapshot, "The side chain does not stand at expected_current.") }
             if before.source == wanted {
-                _ = await first.popup.close(timing: timing, runtime: ax)
+                guard await first.popup.close(timing: timing, runtime: ax), receiverCurrent() else {
+                    return await done(refuse(.readbackUnavailable, "The selector did not survive menu cleanup."))
+                }
                 extras.merge(["changed": false, "after": wanted.json]) { $1 }
                 return await done(.success(HonestContract.encodeStateA(extras: extras)))
             }
@@ -123,27 +213,75 @@ extension AccessibilityChannel {
                 return await leave(chosen.isEmpty ? .elementNotFound : .ambiguousTargetName, chosen.isEmpty
                     ? "Logic does not offer this source here. It lists a bus only once a strip uses it." : "Logic offers \(chosen.count) sources of that name.")
             }
-            guard CFEqual(openWindow() ?? mixer, window), auxStopped(runtime), !Task.isCancelled,
-                  AXHelpers.getAttribute(first.items[chosen[0]], kAXEnabledAttribute as String, runtime: ax) as Bool? == true else {
+            let selectedTitle = first.entries[chosen[0]].title
+            func receipt(reversed: Bool) -> SideChainReceipt? {
+                guard case .found(let project) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
+                      case .success(let document?) = AXLogicProElements.projectPickerDocumentRead(project, runtime: runtime) else { return nil }
+                var elements = [project, mixer, strip, slots[slotIndex].element]
+                if AXMixerStripBinding.current == nil {
+                    guard let track, let receiver = AXPluginTrackBinding.resolve(track: track, mixer: mixer, runtime: runtime),
+                          CFEqual(receiver.window, project), CFEqual(receiver.strip, strip) else { return nil }
+                    elements.append(receiver.header)
+                }
+                let current = reversed ? wanted : original
+                let restore = reversed ? original : wanted
+                for source in [current, restore] {
+                    if case .track(let label) = source {
+                        guard let held = namedTrack(label), CFEqual(held.window, project) else { return nil }
+                        elements += [held.header, held.strip]
+                    }
+                }
+                return SideChainReceipt(document: document, elements: elements, current: current, restore: restore,
+                    checkedTitle: reversed ? selectedTitle : before.title, restoreTitle: reversed ? before.title : selectedTitle)
+            }
+            guard let inverseBinding = receipt(reversed: true) else {
+                return await leave(.readbackUnavailable, "The project or source track could not be bound.")
+            }
+            if let id = params["inverse_id"] {
+                guard let held = sideChainReceipts.take(id), let now = receipt(reversed: false), held.matches(now) else {
+                    return await leave(.staleSnapshot, "The original project, insert or side-chain source changed.")
+                }
+            }
+            guard receiverCurrent(), auxStopped(runtime), receipt(reversed: true).map(inverseBinding.matches) == true, first.popup.isOpen(runtime: ax),
+                  let live = sideChainEntries(in: first.popup.menu, runtime: ax),
+                  live.map(\.0) == first.entries, CFEqual(live[chosen[0]].1, first.items[chosen[0]]),
+                  AXHelpers.getAttribute(first.items[chosen[0]], kAXEnabledAttribute as String, runtime: ax) as Bool? == true,
+                  !Task.isCancelled else {
                 return await leave(.staleSnapshot, "The window changed while its menu was open.")
+            }
+            guard OperationTraceContext.admitMenuChoice() else {
+                return await leave(OperationTraceContext.menuChoiceError, "Stopped before choosing a side chain.")
             }
             extras["write_attempted"] = true
             _ = AXHelpers.performAction(first.items[chosen[0]], kAXPressAction as String, runtime: ax)
-            _ = await first.popup.close(chosen: true, timing: timing, runtime: ax)
-            guard let second = await menu(), let after = SideChainSource.current(in: second.entries) else {
-                extras["hint"] = "The source was chosen, but the menu did not read again."
+            func uncertain(_ hint: String) async -> ChannelResult {
+                extras["hint"] = hint
                 return await done(.success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras)))
             }
-            _ = await second.popup.close(timing: timing, runtime: ax)
-            extras.merge(["after": after.source?.json ?? ["title": after.title], "changed": after.title != before.title]) { $1 }
-            guard after.source == wanted else {
+            guard await first.popup.close(chosen: true, timing: timing, runtime: ax),
+                  !Task.isCancelled, let second = await menu() else {
+                return await uncertain("The source was chosen, but the menu did not read again.")
+            }
+            let restore = original.matches(in: second.entries)
+            let reversible = restore.count == 1 && second.entries[restore[0]].title.utf8.elementsEqual(before.title.utf8)
+                && AXHelpers.getAttribute(second.items[restore[0]], kAXEnabledAttribute as String, runtime: ax) as Bool? == true
+            guard await second.popup.close(timing: timing, runtime: ax), receiverCurrent(),
+                  let after = SideChainSource.current(in: second.entries),
+                  let actual = after.source, actual.matches(in: second.entries).count == 1 else {
+                return await uncertain("The original selector or its unique checked source was lost.")
+            }
+            extras.merge(["after": actual.json, "changed": actual != original]) { $1 }
+            guard actual == wanted, after.title.utf8.elementsEqual(selectedTitle.utf8) else {
                 extras["hint"] = "The source was chosen, but the menu marks another one."
                 return await done(.success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras)))
             }
-            if let source = before.source {
-                extras["inverse"] = ["tool": "logic_mixer", "command": "set_side_chain_verified",
-                    "params": ["slot": slotIndex, "plugin_name": plugin, "source": source.json, "expected_current": wanted.json] as [String: Any]]
-            }
+            guard reversible, receipt(reversed: true).map(inverseBinding.matches) == true else { return await uncertain("The original source is no longer uniquely selectable.") }
+            var inverse: [String: Any] = ["slot": slotIndex, "plugin_name": plugin,
+                "inverse_id": sideChainReceipts.issue(inverseBinding), "source": original.json, "expected_current": wanted.json]
+            if let ref = params["target_ref"] { inverse["target_ref"] = ref }
+            else if let track { inverse["track"] = track }
+            else { extras["inverse_requires_original_target_ref"] = true }
+            extras["inverse"] = ["tool": "logic_mixer", "command": "set_side_chain_verified", "params": inverse]
             return await done(.success(HonestContract.encodeStateA(extras: extras)))
         }
     }
@@ -157,15 +295,30 @@ extension AccessibilityChannel {
             guard let role = AXHelpers.getRole(item, runtime: runtime) else { return nil }
             guard role == kAXMenuItemRole as String else { continue }
             guard let inside = AXLogicProElements.childrenIfRead(item, runtime: runtime) else { return nil }
-            if let submenu = inside.first(where: { AXHelpers.getRole($0, runtime: runtime) == kAXMenuRole as String }) {
+            let roles = inside.compactMap { AXHelpers.getRole($0, runtime: runtime) }
+            guard roles.count == inside.count else { return nil }
+            let submenus = inside.indices.filter { roles[$0] == kAXMenuRole as String }
+            guard submenus.count <= 1 else { return nil }
+            if let index = submenus.first {
+                let submenu = inside[index]
                 guard let more = sideChainEntries(in: submenu, runtime: runtime, below: true, depth: depth + 1) else { return nil }
                 found += more
                 continue
             }
-            let title = AXHelpers.getTitle(item, runtime: runtime) ?? ""
+            guard let title = AXHelpers.getTitle(item, runtime: runtime) else { return nil }
             guard !title.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
-            let mark: String? = AXHelpers.getAttribute(item, "AXMenuItemMarkChar", runtime: runtime)
-            found.append((.init(title: title, inSubmenu: below, checked: mark?.isEmpty == false), item))
+            let mark: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                item, "AXMenuItemMarkChar", runtime: runtime)
+            let checked: Bool
+            switch mark {
+            case .success(nil): checked = false
+            case .success(let value?):
+                guard let text = value as? String, text.isEmpty || text == "✓" else { return nil }
+                checked = !text.isEmpty
+            case .failure(let error) where error.raw == -25212: checked = false
+            default: return nil
+            }
+            found.append((.init(title: title, inSubmenu: below, checked: checked), item))
         }
         return found
     }

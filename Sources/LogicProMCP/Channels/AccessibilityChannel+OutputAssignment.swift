@@ -201,6 +201,9 @@ extension AccessibilityChannel {
                 terminalPreconditionFields.merging(["observed_label": beforeLabel]) { _, new in new })
         }
         extras["before"] = before.json
+        guard RoutingInverse.permits(params, command: "set_output_verified", owner: physical, runtime: runtime.ax) else {
+            return refusal(.staleSnapshot, "The output inverse lost its original binding.")
+        }
         if let expected, expected != before {
             return refusal(.staleSnapshot, "expected_current does not match the strip's observed "
                 + "output; this request terminated without pressing anything.",
@@ -250,13 +253,22 @@ extension AccessibilityChannel {
                 terminalPreconditionFields.merging(["transport": state]) { _, new in new })
         }
 
+        var originalReceivers: [AXUIElement] = []
         if case .bus(let number) = destination {
             switch busCheck(into: number, from: index, strips: strips, runtime: runtime.ax) {
             case .receivers(let receivers):
+                originalReceivers = receivers.map { strips[$0] }
                 extras["bus_receivers"] = receivers
             case .refused(let error, let hint, let more):
                 return refusal(error, hint + "; nothing was pressed.", more)
             }
+        }
+
+        guard originalReceivers.isEmpty || allReceiverTypesVisible(mixer, runtime: runtime) else {
+            return refusal(.routingDependencyUnknown, "Bus routing needs visible hidden tracks, expanded stacks and the All Mixer with every type enabled.")
+        }
+        guard let formats = RouteFormats(strip, receivers: originalReceivers, runtime: runtime.ax) else {
+            return refusal(.routingDependencyUnknown, "The source and Bus receivers lack compatible channel formats.")
         }
 
         // A menu observed before this operation's opener is not owned by this
@@ -465,7 +477,11 @@ extension AccessibilityChannel {
                CFEqual(currentSlot, slotButton) {
                 if case .bus(let number) = destination {
                     switch busCheck(into: number, from: index, strips: fresh.strips, runtime: runtime.ax) {
-                    case .receivers(let receivers): extras["bus_receivers_at_press"] = receivers
+                    case .receivers(let receivers):
+                        extras["bus_receivers_at_press"] = receivers
+                        if !sameBusReceivers(originalReceivers, receivers.map({ fresh.strips[$0] })) {
+                            refused = (.staleSnapshot, "The Bus receiver population changed", [:])
+                        }
                     case .refused(let error, let hint, let more): refused = (error, hint, more)
                     }
                 }
@@ -491,14 +507,20 @@ extension AccessibilityChannel {
                 "The approved output's retained footprint changed; nothing was selected.", cleanup)
         }
 
-        if noOutputChange {
-            guard case .item(let currentItem, let currentPath) = outputMenuChoice(for: destination, in: root, runtime: runtime.ax, requiring: .output),
+        do {
+            guard originalReceivers.isEmpty || allReceiverTypesVisible(mixer, runtime: runtime),
+                  formats.matches(strip, runtime: runtime.ax),
+                  case .item(let currentItem, let currentPath) = outputMenuChoice(for: destination, in: root, runtime: runtime.ax, requiring: .output),
                   CFEqual(currentItem, item), currentPath == path,
-                  AXHelpers.getAttribute(currentItem, kAXEnabledAttribute, runtime: runtime.ax) as Bool? == true else {
+                  AXHelpers.getAttribute(currentItem, kAXEnabledAttribute, runtime: runtime.ax) as Bool? == true,
+                  AXLogicProElements.outputSlotDestination(in: strip, runtime: runtime.ax) == beforeLabel,
+                  currentOutputMenuAssignment(in: root, runtime: runtime.ax) == before,
+                  AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportPlayControl, runtime: runtime) == false,
+                  AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportRecordControl, runtime: runtime) == false else {
                 let cleanup = await closeOutputPopup(runtime: runtime, timing: timing, waitForSelfClose: false,
                                                      cleaner: acquiredPopupCleaner(), permittingCleanup: popupSourceStillCurrent)
                 return refusal(.staleTargetReference,
-                    "The original No Output destination entry changed during final acquisition reads; nothing was selected.", cleanup)
+                    "The original output, destination entry or stopped transport changed during final acquisition reads; nothing was selected.", cleanup)
             }
         }
 
@@ -517,7 +539,7 @@ extension AccessibilityChannel {
             }
         }
 
-        if physical == nil, !OperationTraceContext.admitMenuChoice() {
+        if !OperationTraceContext.admitMenuChoice() {
             let menu = MixerPopup(menu: root, hosts: [mixer])
             let closed = await menu.close(timing: .live, runtime: runtime.ax)
             return refusal(OperationTraceContext.menuChoiceError, "Stopped before selecting the output.",
@@ -574,7 +596,7 @@ extension AccessibilityChannel {
                     case .refused(let check, _):
                         extras["original_strip_check"] = check
                         if ["strip_not_in_mixer", "mixer_changed"].contains(check),
-                           outputChangeObserver == nil, !noOutputChange,
+                           outputChangeObserver == nil, outputAssociation == nil, !noOutputChange,
                            let name = sourceNames[index],
                            sourceNames.filter({ $0 == name }).count == 1,
                            enumeration.strips.map({ AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }) == sourceNames,
@@ -653,6 +675,22 @@ extension AccessibilityChannel {
                 + "destination. Stop dependent writes and re-read the strip."
             return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
         }
+        if case .bus(let number) = destination {
+            guard let populationAfter,
+                  case .receivers(let now) = busCheck(into: number, from: changedRenewal?.index ?? index,
+                    strips: populationAfter, runtime: runtime.ax),
+                  sameBusReceivers(originalReceivers, now.map({ populationAfter[$0] })) else {
+                extras["hint"] = "The output changed but the original Bus receivers could not be verified."
+                return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+            }
+        }
+        let finalIndex = changedRenewal?.index ?? index
+        guard let populationAfter, populationAfter.indices.contains(finalIndex),
+              originalReceivers.isEmpty || allReceiverTypesVisible(mixer, runtime: runtime),
+              formats.matches(populationAfter[finalIndex], runtime: runtime.ax) else {
+            extras["hint"] = "Receiver coverage or channel format changed after selection. Stop dependent writes."
+            return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+        }
         let currentPair = changedRenewal?.pair ?? outputAssociation
         let currentControl = currentPair.flatMap {
             AXLogicProElements.outputSlotButton(in: $0.strip.strip, runtime: runtime.ax)
@@ -662,6 +700,11 @@ extension AccessibilityChannel {
                   before: before, after: destination, label: afterLabel, runtime: runtime) else {
             extras["hint"] = "The output was verified, but its exact changed native source/control effect could not be retained for the owning Saga."
             return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+        }
+        if let owner = currentPair?.strip ?? physical, CFEqual(owner.strip, populationAfter[finalIndex]),
+           let control = AXLogicProElements.outputSlotButton(in: owner.strip, runtime: runtime.ax) {
+            extras["inverse"] = RoutingInverse(command: "set_output_verified", owner: owner,
+                before: before, after: destination, control: control).issue()
         }
         return .success(HonestContract.encodeStateA(extras: extras))
     }
@@ -1104,10 +1147,11 @@ extension AccessibilityChannel {
     /// This is an observation only: callers must separately prove popup/source custody.
     static func currentOutputMenuAssignment(
         in root: AXUIElement, runtime: AXHelpers.Runtime,
+        observingAllocationCandidates: (([Int]) -> Void)? = nil,
         observingBusNumbers: (([Int]) -> Void)? = nil
     ) -> OutputAssignment? {
         currentRoutingMenuAssignment(in: root, runtime: runtime, inputBusOnly: false,
-            observingBusNumbers: observingBusNumbers)
+            observingAllocationCandidates: observingAllocationCandidates, observingBusNumbers: observingBusNumbers)
     }
 
     enum SendMode: String, Sendable, CaseIterable {
@@ -1254,6 +1298,7 @@ extension AccessibilityChannel {
 
     private static func currentRoutingMenuAssignment(
         in root: AXUIElement, runtime: AXHelpers.Runtime, inputBusOnly: Bool,
+        observingAllocationCandidates: (([Int]) -> Void)? = nil,
         observingBusNumbers: (([Int]) -> Void)? = nil
     ) -> OutputAssignment? {
         if inputBusOnly {
@@ -1269,12 +1314,13 @@ extension AccessibilityChannel {
         }
         return checkedRoutingMenuAssignment(in: root, runtime: runtime, isInput: false, neutral: .noOutput,
             destination: destination, isBus: { if case .bus = $0 { return true }; return false },
-            observingBusNumbers: observingBusNumbers)
+            observingAllocationCandidates: observingAllocationCandidates, observingBusNumbers: observingBusNumbers)
     }
 
     private static func checkedRoutingMenuAssignment<Assignment: Equatable>(
         in root: AXUIElement, runtime: AXHelpers.Runtime, isInput: Bool, neutral: Assignment,
         destination: (String) -> Assignment?, isBus: (Assignment) -> Bool,
+        observingAllocationCandidates: (([Int]) -> Void)? = nil,
         observingBusNumbers: (([Int]) -> Void)? = nil
     ) -> Assignment? {
         let receiverArrow: Character = isInput ? "←" : "→"
@@ -1333,6 +1379,14 @@ extension AccessibilityChannel {
                 // withheld without erasing an independently checked assignment.
                 if !numbers.isEmpty, numbers.count == leaves.count, Set(numbers).count == numbers.count {
                     observedBusNumbers = numbers.sorted()
+                    if let observe = observingAllocationCandidates {
+                        observe(zip(leaves, numbers).compactMap { leaf, number in
+                            guard !leaf.title.contains(receiverArrow), mark(leaf.element) == "",
+                                  AXHelpers.getAttribute(leaf.element, kAXEnabledAttribute as String, runtime: runtime) as Bool? == true
+                            else { return nil }
+                            return number
+                        }.sorted())
+                    }
                 }
             }
             for item in leaves {
@@ -1520,6 +1574,14 @@ extension AccessibilityChannel {
         case refused(HonestContract.FailureError, String, [String: Any])
     }
 
+    /// Neither equal counts nor equal ordinals identify the original fanout.
+    static func sameBusReceivers(_ held: [AXUIElement], _ observed: [AXUIElement]) -> Bool {
+        held.count == observed.count && held.allSatisfy { receiver in
+            held.filter { CFEqual(receiver, $0) }.count == 1
+                && observed.filter { CFEqual(receiver, $0) }.count == 1
+        }
+    }
+
     static func busCheck(
         into number: Int,
         from index: Int,
@@ -1567,6 +1629,11 @@ extension AccessibilityChannel {
                 + "input. Logic creates an aux when a strip is sent to an unused bus; ensure_aux_bus_verified makes a "
                 + "return that way, or pass allow_create_aux:true on set_send_output_verified",
                 ["bus": number, "strips_with_input_not_read": ordinals.filter { inputs[$0] == .unreadable }])
+        }
+        let unread = ordinals.filter { inputs[$0] == .unreadable }
+        guard unread.isEmpty else {
+            return .refused(.routingDependencyUnknown, "The Bus has a receiver but its full visible fanout did not read",
+                ["bus": number, "strips_with_input_not_read": unread])
         }
         return .receivers(receivers)
     }

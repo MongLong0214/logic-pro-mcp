@@ -11,8 +11,7 @@ import Foundation
 // Mint discipline: the initializer is fileprivate to THIS file; there
 // is no Decodable conformance and no general-purpose factory. A caller therefore
 // cannot forge a proof that binds an arbitrary identity to an arbitrary region.
-// The selected-region bootstrap issues a fresh observation-local reference only.
-// It cannot resolve an input string or confer note completeness or write authority.
+// The server-scoped registry retains physical bindings separately from wire references.
 
 struct RegistryResolvedIdentityProof: Equatable, Sendable {
     let boundRegion: MIDIRegionReference
@@ -36,17 +35,175 @@ struct SelectedMIDIRegion {
     private let region: Reader.RegionIdentity
     private let ordinal: Int
     private var populationProven: Bool
+    private var savedOrderProven = false
+    private var liveOrigin: Int64?
 
     /// Keep both selections and the collector in one synchronous lifetime. No client of
     /// this type can construct a target, supply a region path or reuse a previous selection.
-    static func read(
-        runtime: AXLogicProElements.Runtime
-    ) throws -> (read: Reader.PartialRead, binding: RegistryResolvedIdentityProof?) {
+    static func read(runtime: AXLogicProElements.Runtime) throws
+        -> (read: Reader.PartialRead, binding: RegistryResolvedIdentityProof?) {
+        let attempt = try acquire(runtime: runtime, project: nil)
+        return (attempt.read, attempt.binding)
+    }
+
+    enum ReferenceFailure: String, Error {
+        case stale = "stale_region_ref"
+        case sequence = "wrong_sequence_region"
+    }
+
+    // AX handles are retained only for CFEqual. All mutations of the bounded store are locked.
+    struct RecordingBaseline: @unchecked Sendable {
+        let project: StateCache.ProjectIdentity
+        fileprivate let window: AXUIElement
+        fileprivate let entries: [(AXUIElement, RegionInfo)]
+    }
+
+    static func recordingBaseline(_ project: StateCache.ProjectIdentity) -> RecordingBaseline? {
+        let runtime = AXLogicProElements.Runtime.production
+        guard case .found(let window) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
+              case .success(let document?) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
+              let url = URL(string: document), url.isFileURL,
+              url.standardizedFileURL.path.utf8.elementsEqual(project.path.utf8),
+              let content = uniqueContent(window: window, runtime: runtime.ax),
+              case .success(let inventory) = AccessibilityChannel.enumerateRegionItems(
+                in: window, content: content, requiringCompleteTraversal: true, keepingOutOfView: true,
+                eventRows: EventListReadbackCollector.censusRows(in: window, runtime: runtime.ax),
+                insideTables: true, runtime: runtime),
+              inventory.readsWholeTree, inventory.layoutItemCount == inventory.regions.count
+        else { return nil }
+        return RecordingBaseline(project: project, window: window, entries: inventory.regions.map { ($0.item, $0.info) })
+    }
+
+    private final class References: @unchecked Sendable {
+        struct Entry {
+            weak var cache: StateCache?
+            let project: StateCache.ProjectIdentity
+            let deadline = ContinuousClock.now.advanced(by: .seconds(900))
+            let reference: MIDIRegionReference?
+            let target: SelectedMIDIRegion?
+            let recording: (RecordedMIDIIntent, AXUIElement, RegionInfo)?
+        }
+        private let lock = NSLock()
+        private var entries: [String: Entry] = [:]
+        func save(_ key: String, _ entry: Entry) {
+            lock.withLock {
+                entries = entries.filter { $0.value.cache != nil && $0.value.deadline > .now }
+                if entries.count >= 64, let oldest = entries.min(by: { $0.value.deadline < $1.value.deadline }) {
+                    entries.removeValue(forKey: oldest.key)
+                }
+                entries[key] = entry
+            }
+        }
+        func lookup(_ key: String, cache: StateCache, project: StateCache.ProjectIdentity?) -> Entry? {
+            lock.withLock {
+                guard let entry = entries[key], entry.cache === cache, entry.project == project,
+                      entry.deadline > .now else { return nil }
+                return entry
+            }
+        }
+    }
+    private static let references = References()
+
+    static func bindRecording(_ intent: RecordedMIDIIntent, cache: StateCache, region: RegionInfo) -> String? {
+        let before = intent.before
+        guard let after = recordingBaseline(before.project), CFEqual(before.window, after.window),
+              after.entries.count == before.entries.count + 1,
+              before.entries.allSatisfy({ old in after.entries.contains(where: { CFEqual(old.0, $0.0) }) }),
+              let (item, info) = after.entries.first(where: { entry in
+                  !before.entries.contains(where: { CFEqual($0.0, entry.0) })
+              }), AccessibilityChannel.observedRegionKind(info) == "midi", info.name.utf8.elementsEqual(region.name.utf8),
+              info.trackIndex == region.trackIndex, info.startBar == region.startBar, info.endBar == region.endBar
+        else { return nil }
+        references.save(intent.id, .init(cache: cache, project: before.project, reference: nil,
+                                         target: nil, recording: (intent, item, info)))
+        return intent.id
+    }
+
+    struct BoundIntent: Sendable {
+        let intent: RecordedMIDIIntent
+        let reference: MIDIRegionReference
+        fileprivate init(_ intent: RecordedMIDIIntent, _ reference: MIDIRegionReference) {
+            self.intent = intent
+            self.reference = reference
+        }
+    }
+
+    static func readCurrent(cache: StateCache, reference: String? = nil, sequence: String? = nil,
+                            runtime: AXLogicProElements.Runtime = .production) async throws -> Reader.PartialRead {
+        let before = await cache.currentProjectIdentity()
+        let previous = reference.flatMap { references.lookup($0, cache: cache, project: before) }
+        if reference != nil && previous?.target == nil { throw ReferenceFailure.stale }
+        var expected: IndependentExpectedProof = .unproven
+        if let sequence {
+            guard let target = previous?.target, let bound = previous?.reference,
+                  let (intent, item, info) = references.lookup(sequence, cache: cache, project: before)?.recording,
+                  CFEqual(target.window, intent.before.window), CFEqual(target.item, item),
+                  target.region.name.utf8.elementsEqual(info.name.utf8), target.region.trackIndex == info.trackIndex,
+                  target.region.startBar == info.startBar, target.region.endBar == info.endBar
+            else { throw ReferenceFailure.sequence }
+            expected = .recorded(BoundIntent(intent, bound))
+        }
+        let attempt = try acquire(runtime: runtime, project: before, previous: previous)
+        let after = await cache.currentProjectIdentity()
+        guard before == after, reference == nil || attempt.binding != nil else {
+            throw Reader.ReadAttemptFailure(refusal: reference == nil ? .selectionChanged : .staleReference,
+                rowSelectionWriteAttempted: attempt.read.rowSelectionWriteAttempted,
+                rowSelectionRestored: attempt.read.rowSelectionRestored)
+        }
+        var result = attempt.read
+        result.binding = attempt.binding
+        guard let after, let target = attempt.target, let binding = attempt.binding else { return result }
+        guard target.liveOrigin != nil, let url = URL(string: target.document), url.isFileURL,
+              url.standardizedFileURL.path.utf8.elementsEqual(after.path.utf8) else {
+            if reference != nil {
+                throw Reader.ReadAttemptFailure(refusal: .staleReference,
+                    rowSelectionWriteAttempted: result.rowSelectionWriteAttempted,
+                    rowSelectionRestored: result.rowSelectionRestored)
+            }
+            return result
+        }
+        if reference == nil {
+            references.save(binding.boundRegion.targetRef.rawValue, .init(cache: cache, project: after,
+                reference: binding.boundRegion, target: target, recording: nil))
+        }
+        result.reusable = true
+        if sequence != nil { result.comparison = .incompleteCannotVerify(reason: "incomplete observation") }
+        guard let saved = attempt.saved, let assemble = attempt.assemble,
+              let origin = binding.identity.startTick else { return result }
+        let evidence = assemble(after.epoch)
+        let snapshot = assessReadback(evidence)
+        guard snapshot.complete, case let .live(witness) = evidence.timing else { return result }
+        let qualified = QualifiedProviderRegistry().permitsEventList(version: saved.version, build: saved.build,
+                                                                     locale: saved.locale)
+        let read = Reader.CanonicalRead(snapshot: snapshot, origin: origin, divisions: witness.timing.divisions,
+                                        version: saved.version, build: saved.build, locale: saved.locale)
+        if qualified { result.canonical = read } else { result.candidate = read }
+        if sequence != nil {
+            result.comparison = verifyRegion(observed: snapshot, expected: expected)
+        }
+        return result
+    }
+
+    private static func acquire(runtime: AXLogicProElements.Runtime, project: StateCache.ProjectIdentity?,
+                                previous: References.Entry? = nil) throws
+        -> (read: Reader.PartialRead, binding: RegistryResolvedIdentityProof?,
+            assemble: ((UInt64) -> EventListReadbackEvidence)?, saved: SavedObservation?, target: Self?) {
+        var saved: SavedObservation?
+        var table: EventListReadbackCollector.ProbeObservation?
         var original: SelectedMIDIRegion?
         var renewed: SelectedMIDIRegion?
         let result = try Reader.read(
             selection: {
-                let (selection, target) = try observe(runtime: runtime)
+                let selection: Reader.SelectionObservation
+                let target: Self?
+                do { (selection, target) = try observe(runtime: runtime) }
+                catch {
+                    if previous != nil { throw Reader.Refusal.staleReference }
+                    throw error
+                }
+                if let prior = previous?.target {
+                    guard let target, prior.sameTarget(as: target) else { throw Reader.Refusal.staleReference }
+                }
                 if let original {
                     if let target, !original.sameTarget(as: target) { throw Reader.Refusal.selectionChanged }
                     renewed = target
@@ -55,18 +212,49 @@ struct SelectedMIDIRegion {
                 }
                 return selection
             },
-            collectAttempt: { Reader.collect(target: original, runtime: runtime) }
+            collectAttempt: {
+                saved = original?.savedObservation(project, runtime: runtime)
+                let attempt = Reader.collect(target: original, runtime: runtime)
+                table = try? attempt.result.get()
+                return attempt
+            }
         )
         guard let target = original, renewed != nil, target.populationProven,
               result.rawRegionPath.utf8.elementsEqual(target.region.name.utf8)
-        else { return (result, nil) }
+        else { return (result, nil, nil, nil, nil) }
         let proof = RegistryResolvedIdentityProof(
-            boundRegion: MIDIRegionReference(
+            boundRegion: previous?.reference ?? MIDIRegionReference(
                 targetRef: TargetReference(rawValue: "rgn_" + UUID().uuidString), regionIndex: target.ordinal
             ),
             identity: ResolvedRegionIdentity(name: target.region.name, ordinal: target.ordinal, startTick: nil)
         )
-        return (result, proof)
+        guard let saved, let renewed, renewed.savedObservation(project, runtime: runtime) == saved,
+              let table, let harvest = table.selectedHarvest, let filters = table.selectedFilters,
+              SavedEventTiming.eventCountMatches(table.rawItemCountText, total: table.rows.count, locale: saved.locale),
+              let placement = saved.placement(named: target.region.name, track: target.region.trackIndex),
+              let liveOrigin = renewed.liveOrigin, liveOrigin == target.liveOrigin,
+              liveOrigin == placement.origin,
+              placement.length > 0, placement.length % (4 * LogicProjectData.Regions.ppq) == 0,
+              target.region.endBar - target.region.startBar == placement.length / (4 * LogicProjectData.Regions.ppq),
+              let timing = SavedEventTiming.resolve(table.rows, notes: placement.notes,
+                                                    origin: placement.origin, locale: saved.locale)
+        else { return (result, proof, nil, nil, target) }
+
+        let bound = RegistryResolvedIdentityProof(boundRegion: proof.boundRegion, identity: .init(
+            name: target.region.name, ordinal: target.ordinal, startTick: placement.origin))
+        let witness = SelectedEventWitness(observed: .init(
+            name: table.rawRegionPath, ordinal: renewed.ordinal, startTick: liveOrigin), timing: timing)
+        return (result, bound, { epoch in
+            EventListReadbackEvidence(
+                variant: .desktop, logicBuild: .observed(version: saved.version, build: saved.build),
+                requestedRegion: bound.boundRegion, resolvedIdentity: bound, observedRegion: .live(witness),
+                projectEpochBefore: saved.project.epoch, projectEpochAfter: epoch,
+                ppq: LogicProjectData.Regions.ppq, columnBinding: .headerIdentity(.live(witness)), filter: filters,
+                itemCount: .init(rawCountText: table.rawItemCountText, semanticsProof: .live(witness)),
+                harvest: .init(orderedRowKeys: harvest.orderedRowKeys, passA: harvest.passA,
+                               passB: harvest.passB, exhaustion: .live(witness)),
+                timing: .live(witness), calibration: timing.calibration)
+        }, saved, target)
     }
 
     // One observation, three rules. Every list a claim rests on is read again after the last
@@ -178,6 +366,7 @@ struct SelectedMIDIRegion {
         // never a minted owner or row materialization on that evidence.
         let uniquePath = inventory.regions.filter { $0.info.name == target.region.name }.count == 1
         target.populationProven = uniquePath && populationProven
+        target.savedOrderProven = savedOrder
         return (selection, target)
     }
 
@@ -415,9 +604,20 @@ struct SelectedMIDIRegion {
 
         guard rail.filter({ $0 == title }).count == 1, rail[region.trackIndex] == title else { return nil }
         // The population proof is attached by `observe` after its closing lane read.
-        let target = Self(window: window, document: document, header: headers[region.trackIndex],
+        var target = Self(window: window, document: document, header: headers[region.trackIndex],
                           area: area, item: entry.item, region: region, ordinal: ordinal, populationProven: false)
+        target.liveOrigin = barOrigin(help: entry.info.rawHelp, start: region.startBar, end: region.endBar)
         return (target, children)
+    }
+
+    // Logic includes sub-bar units when a placement starts off the bar.
+    // Convert only in the explicit fixed 4/4 scope checked by placement().
+    static func barOrigin(help: String?, start: Int, end: Int) -> Int64? {
+        guard let help, start > 0, end > start,
+              AccessibilityChannel.parseRegionBars(from: help) == (start, end),
+              AccessibilityChannel.regionStartsOnBar(help: help) == true else { return nil }
+        let (tick, overflow) = Int64(start - 1).multipliedReportingOverflow(by: Int64(4 * LogicProjectData.Regions.ppq))
+        return overflow ? nil : tick
     }
 
     func matches(window current: AXUIElement, path: String, runtime: AXLogicProElements.Runtime) -> Bool {
@@ -431,12 +631,19 @@ struct SelectedMIDIRegion {
     private func sameTarget(as other: Self) -> Bool {
         CFEqual(window, other.window) && document.utf8.elementsEqual(other.document.utf8)
             && CFEqual(header, other.header) && CFEqual(area, other.area) && CFEqual(item, other.item)
-            && region == other.region && ordinal == other.ordinal && populationProven == other.populationProven
+            && liveOrigin == other.liveOrigin && region == other.region && ordinal == other.ordinal && populationProven == other.populationProven
     }
 }
 
 #if FAULT_TEST_SEAM
 enum RegionIdentityRegistrySeam {
+    static func recording(_ events: [SMFWriter.NoteEvent], region: MIDIRegionReference) throws -> IndependentExpectedProof {
+        let baseline = SelectedMIDIRegion.RecordingBaseline(project: .init(epoch: 1, path: "/fixture"),
+            window: AXUIElementCreateApplication(130001), entries: [])
+        let intent = try RecordedMIDIIntent.fixture(events, before: baseline)
+        return .recorded(.init(intent, region))
+    }
+
     /// Test-only mint. This is a test seam, NOT a security boundary: it is
     /// compiled solely for debug fixtures.
     static func mint(
@@ -447,3 +654,98 @@ enum RegionIdentityRegistrySeam {
     }
 }
 #endif
+
+/// Only issued after a matching clean save brackets the actual AX harvest.
+/// No constructor or saved-note array escapes the selected-region read.
+struct SelectedEventWitness: Sendable {
+    let observed: ResolvedRegionIdentity
+    let timing: SavedEventTiming
+    fileprivate init(observed: ResolvedRegionIdentity, timing: SavedEventTiming) {
+        self.observed = observed
+        self.timing = timing
+    }
+}
+
+extension SelectedMIDIRegion {
+    struct SavedObservation: Equatable, Sendable {
+        let project: StateCache.ProjectIdentity
+        let bytes: Data
+        let modified: Date
+        let locale: String
+        let version: String
+        let build: String
+
+        func placement(named name: String, track: Int) -> (origin: Int64, length: Int, notes: [LogicProjectData.Note])? {
+            guard let data = try? LogicProjectData(bytes: Array(bytes)),
+                  let names = SavedTrackRail.names(in: data), names.indices.contains(track),
+                  let run = try? data.arrangeRun() else { return nil }
+            // timeSignatures() has a display fallback. Require a real signature event.
+            let meters = data.sequences().prefix(6).flatMap { data.events(of: $0.events) }.filter { $0.type == 0x30 }
+            guard meters.count == 1, let meter = meters.first, meter.tick <= LogicProjectData.Regions.barOne,
+                  data.bytes[meter.head + 12] == 4, data.bytes[meter.head + 11] == 2,
+                  data.timeSignatures() == [.init(tick: meter.tick, numerator: 4, denominator: 4)] else { return nil }
+            // regions() deliberately omits empty MIDI sequences. Identify the song
+            // through its enclosing Arrange run, never through an empty name match.
+            guard let first = run.first, let last = run.last else { return nil }
+            let containers = data.sequences().filter {
+                $0.header.start < data.records[first].start && $0.events.start > data.records[last].start
+            }
+            guard containers.count == 1, let container = containers.first else { return nil }
+            let placements = data.events(of: container.events).filter { $0.type == LogicProjectData.Regions.midiEntry }
+            guard placements.allSatisfy({ $0.lines.count >= 4 }) else { return nil }
+            let named = placements.filter { event in
+                let slot = LogicProjectData.u32(data.bytes, event.head + LogicProjectData.Regions.slotAt)
+                return data.sequence(slot: slot).flatMap { data.sequenceName($0.header) } == name
+            }
+            guard named.count == 1, let event = named.first else { return nil }
+            let slot = LogicProjectData.u32(data.bytes, event.head + LogicProjectData.Regions.slotAt)
+            guard let seq = data.sequence(slot: slot),
+                  data.sequences().filter({ LogicProjectData.u16(data.bytes, $0.header.start + LogicProjectData.Markers.slotAt) == slot }).count == 1,
+                  data.sequenceName(seq.header)?.utf8.elementsEqual(name.utf8) == true,
+                  LogicProjectData.u16(data.bytes, event.head + 16) == data.arrangeRows(run)[track].objectID,
+                  data.bytes[event.head + 13] & LogicProjectData.Regions.loopBit == 0,
+                  data.nameEnd(seq.header) + 228 <= seq.header.end,
+                  LogicProjectData.u32(data.bytes, data.nameEnd(seq.header) + 4) == 0 else { return nil }
+            let origin = LogicProjectData.u32(data.bytes, event.head + 4) - LogicProjectData.Regions.entryBarOne
+            let length = LogicProjectData.u32(data.bytes, data.nameEnd(seq.header) + 60)
+            guard origin >= 0, length > 0,
+                  LogicProjectData.u32(data.bytes, data.nameEnd(seq.header) + 224) == origin else { return nil }
+            if seq.events.payloadSize == 16, LogicProjectData.u16(data.bytes, seq.events.payload) == 0xF1 {
+                return (Int64(origin), length, [])
+            }
+            let entries = data.regions().filter { $0.name == name }
+            guard entries.count == 1, let entry = entries.first, entry.name.utf8.elementsEqual(name.utf8),
+                  entry.trackObject == data.arrangeRows(run)[track].objectID, entry.kind == .midi,
+                  entry.aliases == 1, !entry.looped, !entry.keyEvent, entry.offset == 0,
+                  entry.start >= LogicProjectData.Regions.barOne, let sequence = entry.sequence,
+                  entry.entryHead == event.head, entry.slot == slot,
+                  let content = data.midiContent(sequence), !content.events.isEmpty,
+                  content.events.allSatisfy({ $0.type & 0xF0 == 0x90 }) else { return nil }
+            let regions = data.midiRegions().filter { $0.slot == entry.slot }
+            guard regions.count == 1, let saved = regions.first, saved.name.utf8.elementsEqual(name.utf8),
+                  saved.notes.count == content.events.count else { return nil }
+            return (Int64(origin), length, saved.notes)
+        }
+    }
+
+    private func savedObservation(_ project: StateCache.ProjectIdentity?,
+                                  runtime: AXLogicProElements.Runtime) -> SavedObservation? {
+        let reader = LogicProjectFileReader.Runtime.production
+        guard populationProven, savedOrderProven, let project, !Task.isCancelled,
+              let url = URL(string: document), url.standardizedFileURL.path.utf8.elementsEqual(project.path.utf8),
+              let path = LogicProjectFileReader.validatePath(url.path),
+              let file = try? OfflineProjectEditor.projectDataURL(path.bundle),
+              file.path == path.bundle.appendingPathComponent("Alternatives/000/ProjectData").path,
+              file.resolvingSymlinksInPath().path == file.path,
+              (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              SavedTrackRail.edited(window, runtime.ax) == false,
+              let stamp = reader.mtime(file), let bytes = reader.readPlistData(file),
+              bytes.count <= LogicProjectFileReader.maxPlistBytes, reader.mtime(file) == stamp,
+              LogicProTarget.current.variant == .desktop,
+              case .locale(let locale) = AXLogicProElements.logicUILocaleIdentifierRead(runtime: runtime),
+              let version = ProcessUtils.logicProVersion(), !version.isEmpty,
+              let build = ProcessUtils.logicProBuild(), !build.isEmpty else { return nil }
+        return SavedObservation(project: project, bytes: bytes, modified: stamp, locale: locale,
+                                version: version, build: build)
+    }
+}

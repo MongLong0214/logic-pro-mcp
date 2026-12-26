@@ -22,9 +22,19 @@ import Testing
             var children: [Node] = []
             weak var parent: Node?
             var muted = false
+            var bus = 1
             init(_ name: String, kind: TrackStackKind? = nil) { self.name = name; self.kind = kind }
         }
         let root = Node("root")
+        let folders = TrackFolderReceipts()
+        let ax = FakeAXRuntimeBuilder()
+        var ids: [ObjectIdentifier: Int] = [:]
+        var complete = true
+        var failMixerOnce = false
+        var onRoutes: ((FakeLogic) -> Void)?
+        func populationFailure(_ rows: [TrackStackRow]) -> TrackStackEngine.Failure? {
+            complete ? nil : .hiddenTracksUnreadable
+        }
         var selected: Set<ObjectIdentifier> = []
         var sheet: TrackStackKind?? = nil   // .some(nil) open, nothing chosen
         var stackCounter = 0
@@ -34,6 +44,8 @@ import Testing
         var createButtonWorks = true
         var createLeavesTheSheet = false // Create was pressed and nothing happened (#1991)
         var mixerSelects = true
+        var afterSelection: ((FakeLogic) -> Void)?
+        var afterFlatten: ((FakeLogic) -> Void)?
         var unknownHeader: String?       // this row's stack-header status does not read
         var unreadMute: String?          // this row's mute does not read
         var refuseToggleOf: String?      // the Mixer switch of this stack is not found
@@ -68,10 +80,33 @@ import Testing
                 var row = TrackStackRow(name: n.name, isStackHeader: n.name == unknownHeader ? nil : n.kind != nil, collapsed: n.kind == nil ? nil : n.collapsed,
                                      checkBoxes: controls.0, sliders: controls.1,
                                      selected: selected.contains(ObjectIdentifier(n)), muted: n.name == unreadMute ? nil : n.muted)
+                let key = ObjectIdentifier(n)
+                if ids[key] == nil { ids[key] = ids.count + 2 }
+                row.binding = .init(window: ax.element(1), document: "fixture", header: ax.element(ids[key]!))
+                if n.kind == .folder { row.pan = nil }
                 row.controlsReadable = n.name != unreadControls
                 return row
             }
         }
+        var unreadableRoutes = false
+        var misrouteAfterCreate = false
+        var differentOutput = false
+        func routes(for rail: [TrackStackRow]) -> [AuxBus.Strip]? {
+            onRoutes?(self)
+            guard !unreadableRoutes else { return nil }
+            return visible.map { node in
+                if node.kind == .folder {
+                    return AuxBus.Strip(name: node.name, input: .noSlot, output: .noSlot, sends: [])
+                }
+                var parent = node.parent
+                while parent?.kind == .folder { parent = parent?.parent }
+                let output = parent?.kind == .summing ? "Bus \(parent?.bus ?? 0)" : "Stereo Output"
+                let changed = (differentOutput || (misrouteAfterCreate && stackCounter > 0)) && node.name == "A"
+                return AuxBus.Strip(name: node.name, input: node.kind == .summing ? .source("Bus \(node.bus)") : .noSlot,
+                                    output: .destination(changed ? "Bus 27" : output), sends: [])
+            }
+        }
+
         var staleStripNames: Set<String> = []
         func toggleDisclosure(row: Int, restoring original: [TrackStackRow]?) -> Bool {
             let restoring = original != nil
@@ -95,6 +130,8 @@ import Testing
             guard mixerSelects, AXTrackStackSurface.actuate({ true }) else { return false }
             let v = visible
             selected = Set(rows.map { ObjectIdentifier(v[$0]) })
+            afterSelection?(self)
+            if failMixerOnce { failMixerOnce = false; return false }
             if cancelAfterSelect { withUnsafeCurrentTask { $0?.cancel() } }
             return true
         }
@@ -112,6 +149,7 @@ import Testing
             guard let first = chosen.first, let parent = first.parent, let at = parent.children.firstIndex(where: { $0 === first }) else { return false }
             stackCounter += 1
             let header = Node(createdName ?? (kind == .folder ? "Sub \(stackCounter)" : "Sum \(stackCounter)"), kind: kind)
+            header.bus = stackCounter
             header.collapsed = kind == .folder
             for n in chosen { n.parent?.children.removeAll { $0 === n } }
             add(header, to: parent, at: min(at, parent.children.count))
@@ -128,6 +166,7 @@ import Testing
                   let at = parent.children.firstIndex(where: { $0 === header }) else { return false }
             parent.children.remove(at: at)
             for (offset, child) in header.children.enumerated() { add(child, to: parent, at: at + offset) }
+            afterFlatten?(self)
             log.append("flattened \(header.name)")
             return true
         }
@@ -200,6 +239,250 @@ import Testing
     }
 
     // MARK: Create
+
+    @Test func relationshipScope() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        let creation = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let removal = TrackStackEngine.flatten(logic, index: 0)
+        for result in [creation, removal] {
+            let body = Self.json(result)
+            let preserved = try #require(body["preservation_verified"] as? Bool)
+            #expect(!preserved)
+            #expect(body["unverified_relationships"] as? [String] == ["sidechains", "automation"])
+        }
+    }
+
+    @Test func summingChecksMixerOnlyReceiver() {
+        let source = AuxBus.Strip(name: "A", input: .noSlot, output: .destination("Stereo Output"), sends: [])
+        let changed = AuxBus.Strip(name: "A", input: .noSlot, output: .destination("Bus 1"), sends: [])
+        let aux = AuxBus.Strip(name: "Sum", input: .source("Bus 1"), output: .destination("Stereo Output"), sends: [])
+        let other = AuxBus.Strip(name: "Other", input: .source("Bus 1"), output: .destination("Stereo Output"), sends: [])
+        #expect(AccessibilityChannel.stackReceiver(before: [source], after: [aux, changed],
+                                                    bus: 1, name: "Sum", sources: ["A"]) == 0)
+        #expect(AccessibilityChannel.stackReceiver(before: [source, other], after: [aux, changed, other],
+                                                    bus: 1, name: "Sum", sources: ["A"]) == nil)
+    }
+
+    @Test func selectionTimeoutRestoresOriginal() {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = logic.select(rows: [2])
+        let original = logic.selected
+        logic.failMixerOnce = true
+        let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]))
+        #expect(body["reason"] as? String == "selection_not_exact")
+        #expect(logic.selected == original && logic.log.isEmpty)
+    }
+
+    // The 13.0 rail snapshots redact the names. The adjacent legend's
+    // controls are from the en-US/ko-KR navigation-free censuses (2026-09-05).
+    @Test(arguments: ["en", "ko"], ["absent", "shown", "hidden", "unknown", "failed", "missingGlobal"])
+    func stackLegend(locale: String, state: String) throws {
+        let url = Issue290SnapshotRedactionTests.fixtureURL("logic-13.0-desktop-\(locale)-track-headers.json")
+        let capture = try JSONDecoder().decode(AXSnapshot.Document.self, from: Data(contentsOf: url))
+        let names = capture.root.children.indices.map { "Track \($0)" }
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 0, withMixer: false)
+        let b = f.b
+        let ko = locale == "ko"
+        b.setRole(f.rail, capture.root.role)
+        b.setAttribute(f.rail, kAXDescriptionAttribute, ko ? "트랙 헤더" : "Track Headers")
+        for (header, node) in zip(f.rows, capture.root.children) { b.setRole(header, node.role) }
+        func element(_ id: Int, _ role: String, _ description: String = "") -> AXUIElement {
+            let e = b.element(id)
+            b.setRole(e, role)
+            b.setAttribute(e, kAXDescriptionAttribute, description)
+            b.setAttribute(e, kAXWindowAttribute, f.window)
+            return e
+        }
+        let split = element(701, "AXSplitGroup"), headerSplit = element(702, "AXSplitGroup")
+        let scroll = element(703, "AXScrollArea"), legendSplit = element(704, "AXSplitGroup")
+        let group = element(705, "AXGroup", ko ? "트랙 범례" : "Tracks legend")
+        b.setChildren(f.window, [split])
+        b.setChildren(split, [legendSplit, headerSplit])
+        b.setChildren(headerSplit, [scroll])
+        b.setChildren(scroll, [f.rail])
+        b.setChildren(legendSplit, [group])
+        var controls = [element(706, "AXButton", ko ? "트랙 추가   ⌥⌘N" : "Add Tracks   ⌥⌘N"),
+                        element(707, "AXButton", ko ? "설정을 복제한 새로운 트랙   ⌘D" : "New Track with Duplicate Settings   ⌘D")]
+        if state != "missingGlobal" {
+            controls.append(element(708, "AXCheckBox", ko ? "글로벌 트랙 보기/가리기   G" : "Show/Hide Global Tracks   G"))
+        }
+        if state == "unknown" { controls.append(element(709, "AXCheckBox", "Other   H")) }
+        if state == "shown" || state == "hidden" {
+            let hide = element(710, "AXCheckBox", ko ? "가려진 트랙 보기/가리기   H" : "Show/Hide Hidden Tracks   H")
+            b.setAttribute(hide, kAXValueAttribute, state == "shown" ? 1 : 0)
+            controls.append(hide)
+        }
+        b.setChildren(group, controls)
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueResultHandler: { item, attribute in
+            if state == "failed", attribute == kAXDescriptionAttribute as String,
+               CFEqual(item, b.element(708)) { return .failure(.malformedAttribute) }
+            return nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let surface = AXTrackStackSurface(runtime: runtime)
+        let rows = try #require(surface.rows())
+        #expect(rows.count == 4)
+        if state == "shown" || state == "absent" {
+            #expect(surface.completePopulation(rows))
+        } else {
+            #expect(!surface.completePopulation(rows))
+            let body = Self.json(TrackStackEngine.create(surface, kind: .folder, indices: [2, 3]))
+            #expect(body["reason"] as? String == (state == "hidden" ? "hidden_tracks_out_of_sight" : "hidden_tracks_unreadable"))
+        }
+        let legacy = AXLogicProElements.hiddenTrackViewRead(headers: f.rows, in: f.window, runtime: runtime)
+        if state == "hidden" || state == "shown" {
+            let view = try #require(legacy)
+            if state == "shown" { #expect(view.shown) } else { #expect(!view.shown) }
+        } else {
+            #expect(legacy == nil)
+        }
+    }
+
+    @Test func refuseIncompleteRail() {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        logic.complete = false
+        #expect(!TrackStackEngine.flatten(logic, index: 0).isSuccess)
+        #expect(!TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]).isSuccess)
+        #expect(logic.stackCounter == 1)
+    }
+
+    @Test func replacedBeforeSelection() {
+        let logic = FakeLogic(["A", "B", "C"])
+        logic.onRoutes = { live in
+            live.onRoutes = nil
+            let old = live.root.children.removeFirst()
+            live.add(FakeLogic.Node(old.name), to: live.root, at: 0)
+        }
+        let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]))
+        #expect(body["reason"] as? String == "track_order_changed")
+        #expect(logic.log.isEmpty)
+    }
+
+    @Test func editedBeforeFlatten() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let folder = try #require(logic.node("Sub 1"))
+        logic.add(FakeLogic.Node("External"), to: folder)
+        #expect(!TrackStackEngine.flatten(logic, index: 0).isSuccess)
+        #expect(logic.root.children.first === folder)
+    }
+
+    @Test(arguments: [true, false])
+    func ownedInverse(contiguous: Bool) throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        let result = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, contiguous ? 1 : 2]))
+        let id = try #require(UUID(uuidString: result["folder_receipt"] as? String ?? ""))
+        #expect(!TrackStackEngine.flatten(logic, index: 0, compensating: UUID()).isSuccess)
+        let restored = TrackStackEngine.flatten(logic, index: 0, compensating: id)
+        if contiguous { #expect(restored.isSuccess) } else { #expect(!restored.isSuccess) }
+        if contiguous { #expect(logic.visible.map(\.name) == ["A", "B", "C"]) }
+    }
+
+    @Test(arguments: [true, false])
+    func nestedFolderWithoutPan(unreadable: Bool) throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        if unreadable { logic.unreadMute = "B" }
+        let result = TrackStackEngine.flatten(logic, index: 0)
+        if unreadable { #expect(!result.isSuccess) } else { #expect(result.isSuccess) }
+        if unreadable { #expect(!logic.log.contains("flattened Sub 2")) }
+    }
+
+    @Test func changedAfterRouteSample() {
+        let logic = FakeLogic(["A", "B", "C"])
+        logic.onRoutes = { live in
+            if live.stackCounter > 0 && live.visible.count == 4 {
+                live.onRoutes = { $0.differentOutput = true }
+            }
+        }
+        #expect(!TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]).isSuccess)
+    }
+
+    @Test("969: missing routes stop creation before selection")
+    func unavailableRouting() {
+        let logic = FakeLogic(["A", "B", "C"])
+        logic.unreadableRoutes = true
+        let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]))
+        #expect(body["reason"] as? String == "routing_unreadable")
+        #expect(logic.log.isEmpty && logic.selected.isEmpty)
+    }
+
+    @Test("969: membership alone cannot verify a changed output", arguments: [TrackStackKind.folder, .summing])
+    func wrongMemberRoute(_ kind: TrackStackKind) {
+        let logic = FakeLogic(["A", "B", "C"])
+        logic.misrouteAfterCreate = true
+        let body = Self.json(TrackStackEngine.create(logic, kind: kind, indices: [0, 1]))
+        #expect(body["reason"] as? String == "created_stack_mismatch")
+        #expect(logic.stackCounter == 1)
+    }
+
+    @Test("969: refuse mixed destinations before sending Create")
+    func mixedDestinations() {
+        let logic = FakeLogic(["A", "B", "C"])
+        logic.differentOutput = true
+        let body = Self.json(TrackStackEngine.create(logic, kind: .summing, indices: [0, 1]))
+        #expect(body["reason"] as? String == "no_common_output")
+        #expect(logic.log.isEmpty && logic.selected.isEmpty)
+    }
+
+    @Test("969: a summing receipt binds both outputs to the one host-created return")
+    func summingReceipt() {
+        let logic = FakeLogic(["A", "B", "C"])
+        let body = Self.json(TrackStackEngine.create(logic, kind: .summing, indices: [0, 1]))
+        #expect(body["summing_bus"] as? Int == 1)
+        #expect(body["summing_output"] as? String == "stereo_output")
+        #expect(logic.stackCounter == 1)
+    }
+
+    @Test("969: a concurrent reorder during selection stops Create")
+    func orderChanged() {
+        let logic = FakeLogic(["A", "B", "C"])
+        logic.afterSelection = { $0.root.children.swapAt(0, 1) }
+        let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 2]))
+        #expect(body["reason"] as? String == "selection_not_exact")
+        #expect(logic.log.isEmpty)
+    }
+
+    @Test("969: a user-filled folder is left intact")
+    func changedMembership() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let folder = try #require(logic.node("Sub 1"))
+        logic.afterSelection = { $0.add(FakeLogic.Node("External"), to: folder) }
+        let body = Self.json(TrackStackEngine.flatten(logic, index: 0))
+        #expect(body["state"] as? String == "C")
+        #expect(logic.root.children.first === folder)
+        #expect(folder.children.map(\.name) == ["A", "B", "External"])
+        #expect(folder.collapsed)
+    }
+
+    @Test("969: flatten must also preserve descendants of a folded child")
+    func hiddenDescendantChanged() throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let hidden = try #require(logic.node("B"))
+        logic.afterFlatten = { _ in hidden.name = "External" }
+        let body = Self.json(TrackStackEngine.flatten(logic, index: 0))
+        #expect(body["reason"] as? String == "flatten_readback_mismatch")
+        #expect(hidden.name == "External")
+    }
+
+    @Test("969: nonadjacent folder membership and inverse retain the physical siblings")
+    func folderRoundTrip() throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        let original = logic.visible
+        for order in [[0, 2, 1, 3], [0, 1, 2, 3]] {
+            let create = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 2]))
+            let reread = try #require(create["reread_required"] as? Bool)
+            #expect(reread)
+            let flatten = Self.json(TrackStackEngine.flatten(logic, index: 0))
+            #expect(flatten["state"] as? String == "A")
+            #expect(flatten["before"] != nil && flatten["after"] != nil)
+            #expect(logic.visible.elementsEqual(order.map { original[$0] }, by: { $0 === $1 }))
+        }
+    }
 
     @Test("create folder and summing: kind, name, exact members and order read back")
     func createBoth() throws {

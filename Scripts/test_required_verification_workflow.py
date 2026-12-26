@@ -1596,6 +1596,56 @@ echo REACHED_THE_END_OF_THE_TAIL
         self.assertIn("verify-host", runner)
         self.assertNotIn("grep", runner)
 
+    def test_a_live_result_is_written_where_the_score_driver_accepts_it_and_copied_to_the_evidence(self):
+        """v3.23.0 stopped at its tag: with LPM_NATIVE_RESULTS set, as release.sh sets it, the results went to the
+        evidence directory, and exclusive.py takes a parent test only with its results in .build/live-tests."""
+        gate = read("Scripts/release-qualify.sh")
+        lane = gate[gate.index("run_live_lane() {"):gate.index("run_live_lane release\n")]
+        stubs = {
+            "python3": """\
+                #!/bin/bash
+                case "$2" in
+                list-ids) echo "Tests.A/one()"; echo "Tests.A/two()" ;;
+                host-filter) echo filter ;;
+                verify-host) while [ $# -gt 1 ]; do shift; done; test -s "$1/results.xml" ;;
+                esac
+                """,
+            "swift": """\
+                #!/bin/bash
+                while [ $# -gt 0 ]; do [ "$1" = --xunit-output ] && out=$2; shift; done
+                echo "$out" >> "$CALLS"
+                echo "<testsuites/>" > "$out"
+                """,
+        }
+        for evidence in (True, False):
+            with self.subTest(evidence=evidence), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory).resolve()
+                (root / "bin").mkdir()
+                for name, body in stubs.items():
+                    path = root / "bin" / name
+                    path.write_text(textwrap.dedent(body), encoding="utf-8")
+                    path.chmod(0o755)
+                env = {"PATH": f"{root / 'bin'}:/usr/bin:/bin", "CALLS": str(root / "calls"),
+                       "HELPER": "helper", "NOT_RUN": "list"}
+                if evidence:
+                    (root / "evidence").mkdir()
+                    env["LPM_NATIVE_RESULTS"] = str(root / "evidence")
+                script = "set -euo pipefail\nverify_candidate_bytes() { :; }\n" + lane + "run_live_lane release\n"
+                done = subprocess.run(["/bin/bash", "-c", script], cwd=root, env=env, capture_output=True, text=True)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                calls = (root / "calls").read_text(encoding="utf-8").split()
+                self.assertEqual(len(calls), 2)
+                for call in calls:
+                    self.assertRegex(call, r"^\.build/live-tests/release\.[A-Za-z0-9]{6}/results\.xml$")
+                    copied = root / "evidence/release" / pathlib.Path(call).parent.name / "results.xml"
+                    self.assertEqual(copied.is_file(), evidence)
+
+    def test_the_tests_are_built_before_they_are_listed(self):
+        """On a tree without a build, `swift test list` printed the compiler's output into the inventory."""
+        gate = read("Scripts/release-qualify.sh")
+        build = gate.index("\nswift build --build-tests $LPM_SWIFT_TEST_BUILD_FLAGS >&2\n")
+        self.assertLess(build, gate.index('test_inventory="$(swift test list $LPM_SWIFT_TEST_BUILD_FLAGS)"'))
+
     def test_hosted_shards_and_the_merge_check_the_not_run_list(self):
         workflow = read(".github/workflows/ci.yml")
         for text, command in ((read(SHARD_SCRIPT), "verify-xunit"), (workflow, "verify-union")):

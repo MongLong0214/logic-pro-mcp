@@ -8,6 +8,7 @@ import Foundation
 actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     let id: ChannelID = .accessibility
     private let runtime: Runtime
+    private var tempoGeneration: TempoGeneration?
     nonisolated var guardsControlWrites: Bool { runtime.observesWriteEffects }
     /// Accessibility reads block their thread until Logic answers. On a queue of its own this actor never holds a
     /// Swift concurrency thread that the protocol handlers need (#1906).
@@ -623,6 +624,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     canPostEvents: runtime.canPostEvents,
                     referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop)
             }
+            var independentStripReadback = false
+            var independentBoundary: StateCache.CaptureBoundary?
             var sharedAcquisitionPerformed = false
             var sharedPairs: [HeldSelectionAssociation.Pair] = []
             var sharedSelected: [AXMixerStripBinding.Binding]?
@@ -679,11 +682,15 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     // reader bookends the excursion before any rows are published.
                     sharedAcquisitionPerformed = true
                     sharedPairs = await association.observe(referenceIsCurrent: navigationReferenceIsCurrent,
-                        stoppingWhen: stop, allHeldHeaders: true, populationReadDuration: firstReadDuration)
+                        stoppingWhen: stop, allHeldHeaders: true, challengePopulation: population,
+                        populationReadDuration: firstReadDuration)
                     if association.effects.reason == nil {
                         sharedSelected = await navigation.observeWholeStripSelection(readFocusScope: readFocusScope,
                             stoppingBeforeAXRead: stopBeforeAXRead ?? stop, stoppingWhen: stop)
                     }
+                }
+                if sharedAcquisitionPerformed, association?.effects.reason != nil {
+                    independentBoundary = await associationReadbackBoundary()
                 }
                 population = try finishBookend(sharedAcquisitionPerformed)
             }
@@ -693,7 +700,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     population.uiEffects = mergedEffects(population.uiEffects, effects)
                 }
                 if population.uiEffects.reason != nil || (population.uiEffects.navigationPerformed && population.uiEffects.restoration != "restored") {
-                    population.stable = false
+                    independentStripReadback = population.stable && sharedPairs.isEmpty
+                        && navigation?.effects.navigationPerformed != true
+                        && association?.permitsIndependentStripReadback() == true
+                    population.stable = independentStripReadback
                 }
                 if population.stable {
                     let pairs = sharedPairs.filter { pair in
@@ -708,7 +718,11 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                        await navigationReferenceIsCurrent(), !stop() {
                         population.selectionAssociations = pairs
                         population.ownedMixerSelectedPopulation = sharedSelected
-                        if !pairs.isEmpty { population.associationReadbackBoundary = await associationReadbackBoundary() }
+                        if independentStripReadback {
+                            population.associationReadbackBoundary = independentBoundary
+                        } else if !pairs.isEmpty {
+                            population.associationReadbackBoundary = await associationReadbackBoundary()
+                        }
                     } else { population.stable = false }
                 }
             }
@@ -760,6 +774,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 let inputRestorationGeometry = association?.observedMixerViewportGeometry()
                 var checked: [SessionPopulationObservation.HeldCheckedOutput] = []
                 var checkedInputs: [SessionPopulationObservation.HeldCheckedInput] = []
+                var formats: [RoutingFormat] = []
                 var renewals: [OriginalHeaderSourceRenewal] = []
                 var renewedSlots: [AXMixerInputSlotBinding] = []
                 // Only the selected capture's actual association may supply
@@ -797,6 +812,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     guard let originalOwner = strip.physicalBinding,
                           population.strips?.filter({ $0.physicalBinding?.matches(originalOwner) == true }).count == 1 else { continue }
                     let pairs = population.selectionAssociations.filter { $0.strip.matches(originalOwner) }
+                    if request.scope != .selection || pairs.count == 1,
+                       let format = RoutingFormat(originalOwner, runtime: runtime.logicRuntime.ax) {
+                        formats.append(format)
+                    }
                     var heldOwner = originalOwner
                     var heldPair = pairs.count == 1 && population.selectionAssociations.filter { candidatePair in
                         pairs.first.map { candidatePair.track.matches($0.track) } ?? false
@@ -817,8 +836,16 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         // not the unselected challenge or other raw physical rows.
                         // Whole-project outputs retain their broader observation;
                         // an unpaired input still cannot renew through a header.
-                        if request.domains.contains(.associations), pair == nil,
-                           request.scope == .selection || candidate.input { continue }
+                        if request.domains.contains(.associations), pair == nil {
+                            if request.scope == .selection { continue }
+                            // A Mixer-only Aux has no Arrange header. Read its held input
+                            // directly, with no header renewal or positional fallback.
+                            if candidate.input {
+                                guard let type = strip.typeLabelBinding, type.owner.matches(owner),
+                                      let label = strip.typeLabelObservation, label.observesAux,
+                                      type.label.utf8.elementsEqual(label.label.utf8) else { continue }
+                            }
+                        }
                         // Neutral output acquisition is limited to this capture's
                         // actual unique header/source pair, including whole-project
                         // requests. A No Output caption grants no recovery custody.
@@ -918,7 +945,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         } else if let assignment = read.assignment {
                             checked.append(.init(source: owner, assignment: assignment, sendOrdinal: candidate.ordinal,
                                 sendNonRoutingChecks: read.sendNonRoutingChecks, sendMode: read.sendMode,
-                                observedBusNumbers: read.observedBusNumbers, sendControl: read.sendControl))
+                                observedBusNumbers: read.observedBusNumbers, allocationCandidates: read.allocationCandidates,
+                                sendControl: read.sendControl))
                         }
                     }
                 }
@@ -995,12 +1023,17 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         // the new row; a still-current owner's changed slot refuses.
                         return renewals.contains { $0.pair.strip.matches(slot.owner) }
                     }
+                    let survivingFormats = formats.filter { format in
+                        !stop() && current.strips?.filter { $0.physicalBinding?.matches(format.owner) == true }.count == 1
+                            && format.stillMatches(runtime: runtime.logicRuntime.ax)
+                    }
                     if current.stable, valuesAgree, ownersAgree, slotsAgree,
                        survivingRenewals.allSatisfy({ $0.permits(runtime: runtime.logicRuntime) }),
                        current.project?.filePath == population.project?.filePath,
                        await navigationReferenceIsCurrent(), !stop() {
                         var restored = current
                         restored.uiEffects = population.uiEffects
+                        restored.routingFormats = survivingFormats
                         restored.checkedOutputs = checked.filter { reading in
                             current.strips?.filter { $0.physicalBinding?.matches(reading.source) == true }.count == 1
                         }
@@ -1054,13 +1087,21 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     challengePopulation: population,
                     populationReadDuration: populationReadDuration)
                 population.uiEffects = association.effects
-                if association.effects.reason != nil { population.stable = false }
-                // A refused association is already unstable and cannot publish
-                // any rows. Its own cleanup has run; reacquire a population only
-                // to reconcile a successful pair, not to consume the remaining
-                // deadline after a verified refusal.
+                if association.effects.reason != nil {
+                    // A failed optional probe or scroll inverse supplies no
+                    // associations. Only an unchanged, independently re-read
+                    // All population can still supply physical strip refs.
+                    independentStripReadback = request.scope == .wholeProject
+                        && population.mixerPresentation?.mode == "all"
+                        && !stackNavigationPerformed && !mixerNavigationPerformed
+                        && association.permitsIndependentStripReadback()
+                    population.stable = independentStripReadback
+                    population.selectionAssociations = []
+                }
+                // Reacquire after navigation before publishing any physical reference.
                 if association.effects.navigationPerformed, population.stable {
-                    let boundary = association.effects.restoration == "restored" && association.effects.reason == nil
+                    let boundary = independentStripReadback
+                        || (association.effects.restoration == "restored" && association.effects.reason == nil)
                         ? await associationReadbackBoundary() : nil
                     let current = try? await readExposedSessionPopulation(request: request, fileReader: fileReader,
                         exposure: associationCapturedAfterStackExposure ? stackNavigation?.exposure : nil,
@@ -1072,8 +1113,9 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     }
                     func difference() -> String? {
                         guard let current, current.stable else { return "restored_read" }
-                        if association.hasPassiveMixerGroup {
-                            return association.restoredIdentityDifference(population, current)
+                        if association.hasPassiveMixerGroup || population.mixerPresentation?.mode == "all" {
+                            if let field = association.restoredIdentityDifference(population, current) { return field }
+                            if association.hasPassiveMixerGroup && !independentStripReadback { return nil }
                         }
                         guard sameValues(population.project, current.project) else { return "project" }
                         guard sameValues(population.tracks, current.tracks) else { return "track_values" }
@@ -1088,7 +1130,9 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         population.selectionAssociations = []
                         population.stable = false
                         population.uiEffects.reason = "association_population_moved"
-                    } else if population.stable, association.permitsRead(), await navigationReferenceIsCurrent(), !stop(),
+                    } else if population.stable, association.permitsRead(),
+                              !independentStripReadback || association.permitsIndependentStripReadback(),
+                              await navigationReferenceIsCurrent(), !stop(),
                               var restoredPopulation = current {
                         // Return the new native rows, not the earlier observation
                         // accepted against a later cache boundary. All physical
@@ -1176,7 +1220,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             // Compose only after the original selection observation has restored
             // and reconciled its rows. No pair is inferred for an unobserved strip.
             var selectedMixerPopulation: [AXMixerStripBinding.Binding]?
-            if !sharedAcquisitionPerformed, request.allowUINavigation, request.scope == .wholeProject,
+            if !sharedAcquisitionPerformed, !independentStripReadback, request.allowUINavigation, request.scope == .wholeProject,
                request.needsTracks, request.domains.contains(.strips), population.stable {
                 if associationCapturedAfterStackExposure, let heldFocus = exposedHeaderFocus, let association,
                    association.effects.restoration == "restored", association.effects.reason == nil,
@@ -1232,13 +1276,14 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     population.ownedMixerSelectedPopulation = selected
                 } else { population.stable = false }
             }
-            population = try await collectRouting(population)
+            if !independentStripReadback { population = try await collectRouting(population) }
             let disclosureExposures = request.domains.contains(.hierarchy) && population.stable
                 ? stackNavigation?.capturedDisclosureExposures(in: population.tracks) ?? [] : []
             let stackEffects = await stackNavigation?.restore(stoppingWhen: stop) ?? .init()
             if let navigation {
                 population.uiEffects = mergedEffects(population.uiEffects, await navigation.restore(stoppingWhen: stop))
-                if population.uiEffects.navigationPerformed && population.uiEffects.restoration != "restored" {
+                if population.uiEffects.navigationPerformed && population.uiEffects.restoration != "restored",
+                   !independentStripReadback || navigation.effects.navigationPerformed {
                     population.stable = false
                 }
                 // A temporary reveal is not the state the user approves. Bookend the
@@ -2236,7 +2281,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         let matches = controls.filter {
             guard AXHelpers.getRole($0, runtime: ax) == kAXCheckBoxRole as String,
                   let description = AXHelpers.getDescription($0, runtime: ax) else { return false }
-            return AXLocalePolicy.trackRecordEnableCheckbox.matches(description, mode: .exact)
+            return UIFlow.arm.matches(description, mode: .exact)
                 || AXLocalePolicy.trackRecordEnableRecording.matches(description, mode: .exact)
                 || AXLocalePolicy.trackRecordButton.matches(description, mode: .exact)
         }
@@ -2317,8 +2362,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     static func performTrackWrite(operation: String, params: [String: String], runtime: Runtime) async -> ChannelResult {
         func write() async -> ChannelResult {
             switch operation {
-            case "track.set_mute": return runtime.setTrackToggle(params, AXLocalePolicy.trackMuteButton.canonical)
-            case "track.set_solo": return runtime.setTrackToggle(params, AXLocalePolicy.trackSoloButton.canonical)
+            case "track.set_mute": return runtime.setTrackToggle(params, UIFlow.mute.canonical)
+            case "track.set_solo": return runtime.setTrackToggle(params, UIFlow.solo.canonical)
             case "track.set_arm": return runtime.setTrackToggle(params, AXLocalePolicy.trackRecordButton.canonical)
             case "track.set_automation":
                 if ControlSelection.covered == .automation {
@@ -2807,8 +2852,17 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             return await runtime.deleteMarker(["index": String(index)])
 
         // MARK: - Project
+        case "project.set_tempo_event":
+            guard let json = params["edit"],
+                  let edit = try? JSONDecoder().decode(TempoMapAX.Edit.self, from: Data(json.utf8)),
+                  edit.index != nil else {
+                return .error(HonestContract.encodeStateC(error: .invalidParams, hint: "Invalid Tempo List edit.",
+                    extras: ["verified": false, "write_attempted": false]))
+            }
+            return Self.accessTempoMap(runtime: runtime.logicRuntime, retained: &tempoGeneration, edit: edit,
+                permittingRead: { runtime.isTrusted() && runtime.isLogicProRunning() })
         case "project.get_tempo_map":
-            return Self.defaultGetTempoMap(runtime: runtime.logicRuntime,
+            return Self.accessTempoMap(runtime: runtime.logicRuntime, retained: &tempoGeneration, edit: nil,
                 permittingRead: { !Task.isCancelled && runtime.isTrusted() && runtime.isLogicProRunning() })
         case "project.get_info":
             // v3.1.8 (Issue #7) — AppleScript-primary fallback removed

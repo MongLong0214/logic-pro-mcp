@@ -1,3 +1,4 @@
+import ApplicationServices
 import Foundation
 import MCP
 import Testing
@@ -205,5 +206,188 @@ struct MCUBankPublicPathTests {
         let sent = await rig.surface.sentBytes
         #expect(sent.isEmpty)
         #expect(await rig.sleeper.requested.isEmpty)
+    }
+}
+
+private actor PluginSurface862: MCUTransportProtocol {
+    enum Fault: CaseIterable, Sendable {
+        case changedValue, wrongDocument, switched, split, replacedSlot, lostSlotAfterWrite, restoreFailed
+        case nonadjacent, cancelAfterPan, reordered, emptyStart
+        case none, duplicate, offscreen, wrongCell, missing, partial, staleInsert, rebank, wrongTrack
+        case wrongMixer, stalePage, lostAfterPush, ignoredWrite, assignmentRebank, partialPage
+    }
+    let fault: Fault
+    var selection = 18
+    var channel: MCUChannel?
+    var parameterMessages = [[UInt8]]()
+    var pushed = false
+    var bank = 0
+    var raw = 240.0
+    var commands = [[UInt8]]()
+    var restoreCalls = 0
+    func front() -> Bool { fault != .wrongDocument && !(fault == .switched && pushed) }
+    func originalSelected() -> Bool {
+        selection == 18 && fault != .split && !(fault == .restoreFailed && pushed)
+            && !(fault == .reordered && pushed)
+    }
+    func restore() async -> Bool {
+        restoreCalls += 1
+        guard fault != .reordered && fault != .restoreFailed else { return false }
+        return await select(18)
+    }
+    func reading() -> Double? {
+        if fault == .lostSlotAfterWrite && !parameterMessages.isEmpty { return nil }
+        if fault == .nonadjacent { return 230 }
+        return raw
+    }
+
+    init(_ fault: Fault) { self.fault = fault }
+    func start(onReceive: @escaping @Sendable (MIDIFeedback.Event) -> Void) async throws {}
+    func stop() {}
+    func attach(_ channel: MCUChannel) async {
+        self.channel = channel
+        await draw(bank2Row)
+    }
+    func selected() -> Bool {
+        selection == 18 && fault != .wrongMixer && fault != .replacedSlot && !(fault == .reordered && pushed) && !(pushed && fault == .lostAfterPush)
+    }
+    func select(_ track: Int) async -> Bool {
+        selection = track
+        bank = track / 8
+        await draw(fault == .emptyStart ? String(repeating: " ", count: 56) : (bank == 0 ? bank0Row : bank2Row))
+        return true
+    }
+    func draw(_ row: String, offset: UInt8 = 0) async {
+        let bytes = MCUProtocol.sysExHeader + [0x12, offset] + Array(row.utf8) + [0xF7]
+        await channel?.handleFeedback(.sysEx(bytes))
+    }
+    func send(_ bytes: [UInt8]) async {
+        commands.append(bytes)
+        if bytes.first == 0xB0 {
+            parameterMessages.append(bytes)
+            if fault != .ignoredWrite { raw += 1 }
+        } else if bytes == bankRightPress {
+            bank += 1
+            if fault == .changedValue { raw = 241 }
+            if bank == 1 { await draw(bank1Row); return }
+            var names = bank2Names
+            names[2] = "PianoA"
+            switch fault {
+            case .missing: return
+            case .partial: await draw("Choir  "); return
+            case .duplicate: names[3] = "PianoA"
+            case .wrongCell: names.swapAt(1, 2)
+            default: break
+            }
+            await draw(lcdRow(names))
+        } else if bytes == MCUProtocol.encodeButton(.assignPlugin, on: true) {
+            if fault == .assignmentRebank { await draw(bank1Row) }
+            if fault != .staleInsert { await draw("Cha EQ ", offset: 70) }
+        } else if bytes == MCUProtocol.encodeButton(.select, strip: 2, on: true) {
+            selection = fault == .wrongTrack ? 10 : 18
+            if fault == .rebank { await draw(bank1Row) }
+        } else if bytes == [0x90, 0x22, 127] {
+            pushed = true
+            if fault == .partialPage { await draw("Pea1Ga ", offset: 14) }
+            else if fault != .stalePage { await draw(lcdRow(MCUChannel.eqPage)) }
+        }
+    }
+}
+
+extension MCUBankPublicPathTests {
+    @Test func selectionMayRebuildOnlyTheMixerRow() {
+        func binding(row: pid_t, header: pid_t = 60001, window: pid_t = 60002,
+                     index: Int = 18) -> AXPluginTrackBinding.Binding {
+            .init(trackIndex: index, trackName: "PianoA", mixerStripIndex: 18, ambiguousEditorTitle: false,
+                  window: AXUIElementCreateApplication(window), header: AXUIElementCreateApplication(header),
+                  mixer: AXUIElementCreateApplication(60003), strip: AXUIElementCreateApplication(row))
+        }
+        let held = binding(row: 60004)
+        #expect(MCUChannel.PluginTarget.sameChannel(held, binding(row: 60005)))
+        #expect(!MCUChannel.PluginTarget.sameChannel(held, binding(row: 60005, header: 60006)))
+        #expect(!MCUChannel.PluginTarget.sameChannel(held, binding(row: 60005, window: 60007)))
+        #expect(!MCUChannel.PluginTarget.sameChannel(held, binding(row: 60005, index: 17)))
+    }
+
+    @Test func mackieUnitIsExclusiveAndOrdinaryRawWritesKeepTheirRoute() async {
+        let router = ChannelRouter()
+        let mcu = MockChannel(id: .mcu, notSent: "unbound strip")
+        let osc = MockChannel(id: .osc, notSent: "no surface")
+        let ax = MockChannel(id: .accessibility)
+        await router.register(mcu)
+        await router.register(osc)
+        await router.register(ax)
+        let operation = "plugin.set_param_verified"
+        let refused = await router.route(operation: operation, params: ["unit": "mcu_raw_ax_value"])
+        #expect(!refused.isSuccess)
+        #expect(await mcu.executedOps.count == 1)
+        #expect(await osc.executedOps.isEmpty)
+        #expect(await ax.executedOps.isEmpty)
+        let normal = await router.route(operation: operation, params: ["unit": "raw_ax_value"])
+        #expect(normal.isSuccess)
+        #expect(await mcu.executedOps.count == 1)
+        #expect(await osc.executedOps.count == 1)
+        #expect(await ax.executedOps.count == 1)
+    }
+
+    @Test func pluginEditRequiresFreshOrderedWindowsAndPhysicalSelection() async throws {
+        for fault in PluginSurface862.Fault.allCases {
+            let surface = PluginSurface862(fault)
+            let cache = StateCache()
+            let channel = MCUChannel(transport: surface, cache: cache, axReadback: .init(
+                readSelectedTrack: { await surface.selection }, selectTrack: { await surface.select($0) }
+            ), pluginTarget: { _, _, _ in
+                .init(name: "PianoA", otherNames: fault == .offscreen ? ["PianoA Two"] : [],
+                      selected: { await surface.selected() }, read: { await surface.reading() },
+                      front: { await surface.front() }, originalSelected: { await surface.originalSelected() },
+                      restore: { await surface.restore() })
+            }, sleep: { _ in
+                if fault == .cancelAfterPan { withUnsafeCurrentTask { $0?.cancel() } }
+            })
+            await surface.attach(channel)
+            let router = ChannelRouter()
+            await router.register(channel)
+            let request = Task { await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: "set_param_verified",
+                params: ["track": .int(18), "insert": .int(0),
+                         "plugin": .string("Channel EQ"), "param": .string("peak_1_gain"),
+                         "value": .int(241), "unit": .string("mcu_raw_ax_value"), "mode": .string("duplicate_applyback"),
+                         "project_expected_path": .string("/tmp/862.logicx")], router: router, cache: cache) }
+            let result = await request.value
+            let body = try envelope(result)
+            let sent = await surface.parameterMessages
+            #expect(await surface.selection == 18)
+            if fault == .wrongDocument || fault == .split {
+                #expect(await surface.commands.isEmpty)
+                #expect(body["state"] as? String == "C")
+                continue
+            }
+            let restored = ![PluginSurface862.Fault.switched, .restoreFailed, .reordered].contains(fault)
+            let bodySelectionRestored = try #require(body["selection_restored"] as? Bool)
+            #expect(restored ? bodySelectionRestored : !bodySelectionRestored)
+            if fault == .nonadjacent {
+                #expect(!(await channel.bankPositionUntrusted))
+                #expect(await surface.commands.isEmpty)
+                #expect(await surface.restoreCalls == 0)
+            }
+            if fault == .switched { #expect(await surface.restoreCalls == 0) }
+            if fault == .cancelAfterPan {
+                #expect(await surface.commands == [MCUProtocol.encodeButton(.assignPan, on: true),
+                                                   MCUProtocol.encodeButton(.assignPan, on: false)])
+            }
+            if fault == .none || fault == .ignoredWrite || fault == .restoreFailed || fault == .lostSlotAfterWrite {
+                #expect(sent == [[0xB0, 0x12, 1]], "\(body)")
+                #expect(body["requested_step_windows"] as? [String] == [bank1Row, bank2Row.replacingOccurrences(of: "Piano  ", with: "PianoA ")])
+                #expect(body["state"] as? String == (fault == .none ? "A" : "B"))
+            } else {
+                #expect(sent.isEmpty, "\(fault)")
+                if ![PluginSurface862.Fault.stalePage, .partialPage, .lostAfterPush, .changedValue, .switched, .reordered].contains(fault) {
+                    let pushed = await surface.pushed
+                    #expect(!pushed, "\(fault)")
+                }
+                #expect(body["state"] as? String == "C", "\(fault): \(body)")
+                let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
+                #expect(!bodyWriteAttempted)
+            }
+        }
     }
 }

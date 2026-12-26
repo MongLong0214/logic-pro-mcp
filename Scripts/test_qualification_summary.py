@@ -5,6 +5,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import qualification_summary as q
+from locale_release import SWIFT_RELATIVE, declared_logic
+
+LOGIC = declared_logic(q.ROOT / SWIFT_RELATIVE)
+LOGIC_VERSION = "{version} ({build})".format(**LOGIC)
 
 
 class QualificationSummaryTests(unittest.TestCase):
@@ -34,24 +38,54 @@ class QualificationSummaryTests(unittest.TestCase):
                 tool = line.split("`")[1][6:]
             elif line.startswith("| `"):
                 self.gate.setdefault(tool + "." + line.split("`")[1], "exercised")
-        self.row = {"op": "tracks.mute", "gate": False}
+        self.row = {"op": "mixer.set_pan", "gate": False}
         table = patch.object(q.recipe_runner, "read_table", return_value={"recipes": [self.row]})
         table.start()
         self.addCleanup(table.stop)
-        self.gate["tracks.mute"] = "recipe_refused"
-        (self.dir / "gate.json").write_text(json.dumps(self.gate))
+        self.gate["mixer.set_pan"] = "recipe_refused"
+        self.write_gate()
         self.path = self.dir / "recipes/results.json"
         self.path.parent.mkdir()
-        self.recipe = dict(sha256=q.sha256(self.binary), locale="en-US", selected=["tracks.mute"],
-                           results={"tracks.mute": "pass"}, complete=True)
+        self.recipe = dict(sha256=q.sha256(self.binary), locale="en-US", selected=["mixer.set_pan"],
+                           results={"mixer.set_pan": "pass"}, complete=True)
         self.path.write_text(json.dumps(self.recipe))
 
+    def write_gate(self, *extra):
+        data = dict(verdicts=self.gate, claimed=sorted(["tracks.mute", "tracks.solo", *extra]))
+        (self.dir / "gate.json").write_text(json.dumps(data))
+
     def build(self):
-        return q.build(self.binary, self.commit, "13.0 (7801)", self.dir)
+        return q.build(self.binary, self.commit, LOGIC_VERSION, self.dir)
+
+    def test_claim_needs_native_verdict_even_when_recipe_and_volume_pass(self):
+        with patch.dict("os.environ", LPM_CLAIMED_OPERATIONS="mixer.set_pan"):
+            self.write_gate("mixer.set_pan")
+            with self.assertRaisesRegex(ValueError, "mixer.set_pan"):
+                self.build()
+            self.gate["mixer.set_pan"] = "exercised"
+            self.write_gate("mixer.set_pan")
+            summary = self.build()
+            self.assertEqual(summary["claimed"], ["mixer.set_pan", "tracks.mute", "tracks.solo"])
+            summary["gate"]["mixer.set_pan"] = "recipe_refused"
+            with self.assertRaises(ValueError):
+                q.validate(summary, q.sha256(self.binary), self.commit)
+        with self.assertRaisesRegex(ValueError, "sweep claims"):
+            self.build()
+        for bad in ("", "unknown", "tracks.solo,", "tracks.solo,tracks.solo"):
+            with patch.dict("os.environ", LPM_CLAIMED_OPERATIONS=bad), self.assertRaises(ValueError):
+                self.build()
+
+    def test_committed_promise_cannot_be_delegated_to_recipe(self):
+        self.gate.update({"tracks.mute": "recipe_refused", "mixer.set_pan": "exercised"})
+        self.write_gate()
+        self.row["op"] = "tracks.mute"
+        self.path.write_text(json.dumps(dict(self.recipe, selected=["tracks.mute"], results={"tracks.mute": "pass"})))
+        with self.assertRaisesRegex(ValueError, "tracks.mute"):
+            self.build()
 
     def test_only_observed_operations_and_separate_test_lanes(self):
         summary = self.build()
-        for op in ("tracks.mute", "tracks.select", "edit.redo", "tracks.list_library"):
+        for op in ("tracks.mute", "mixer.set_pan", "tracks.select", "edit.redo", "tracks.list_library"):
             self.assertIn(op, summary["exercised"])
         self.assertEqual(set(summary["not_qualified"]), self.gate.keys() - set(summary["exercised"]))
         self.assertEqual(set(summary["tests_passed"]), {"release", "debug", "host-tests"})
@@ -60,7 +94,7 @@ class QualificationSummaryTests(unittest.TestCase):
 
     def test_no_results_cannot_build_from_inventory(self):
         with self.assertRaises(TypeError):
-            q.build(self.binary, self.commit, "13.0 (7801)")
+            q.build(self.binary, self.commit, LOGIC_VERSION)
         self.complete.unlink()
         with self.assertRaises(OSError):
             self.build()
@@ -81,8 +115,8 @@ class QualificationSummaryTests(unittest.TestCase):
     def test_partial_wrong_or_unobserved_recipes(self):
         for difference in [dict(complete=False), dict(error="interrupted"), dict(sha256="f"*64),
                            dict(locale=None), dict(selected=[]), dict(results={}),
-                           dict(selected=["tracks.mute"] * 2), dict(results={"tracks.solo": "pass"}),
-                           *(dict(results={"tracks.mute": status})
+                           dict(selected=["mixer.set_pan"] * 2), dict(results={"tracks.solo": "pass"}),
+                           *(dict(results={"mixer.set_pan": status})
                              for status in ["not run", "no reader", "parser only", "fail", True])]:
             self.path.write_text(json.dumps({**self.recipe, **difference}))
             with self.subTest(difference=difference), self.assertRaises(ValueError):
@@ -97,8 +131,8 @@ class QualificationSummaryTests(unittest.TestCase):
         with patch.object(q.recipe_runner, "read_table", return_value={"recipes": []}):
             with self.assertRaises(ValueError):
                 self.build()
-            self.gate["tracks.mute"] = "exercised"
-            (self.dir / "gate.json").write_text(json.dumps(self.gate))
+            self.gate["mixer.set_pan"] = "exercised"
+            self.write_gate()
             self.assertIsNone(self.build()["recipes"])
 
     def test_missing_gate_row_and_changed_candidate(self):
@@ -107,7 +141,7 @@ class QualificationSummaryTests(unittest.TestCase):
             self.build()
         self.binary.write_bytes(b"binary")
         del self.gate["tracks.solo"]
-        (self.dir / "gate.json").write_text(json.dumps(self.gate))
+        self.write_gate()
         with self.assertRaises(ValueError):
             self.build()
 
@@ -117,13 +151,221 @@ class QualificationSummaryTests(unittest.TestCase):
         path.write_bytes(q.encode(summary))
         args = ["summary", "check", "--summary", str(path), "--binary", str(self.binary),
                 "--commit", self.commit, "--results", str(self.dir)]
-        with patch("sys.argv", args), patch.object(q, "logic_version", return_value="13.0 (7801)"):
+        with patch("sys.argv", args), patch.object(q, "logic_version", return_value=LOGIC_VERSION), \
+                patch.object(q, "attach_projections", side_effect=lambda observed, binary, results, save: observed):
             q.main()
             for change in [dict(exercised=["invented"]), dict(not_qualified=["invented"]),
                            dict(source_commit="b"*40), dict(recipes=None), dict(schema=1)]:
                 path.write_bytes(q.encode({**summary, **change}))
                 with self.assertRaises(SystemExit):
                     q.main()
+
+
+class PublicEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        import test_release_verify_candidate as candidate
+        self.fixture = candidate.CandidateVerifierTests()
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+        self.version = "v3.24.0-rc.1"
+        version = patch.object(candidate, "VERSION", self.version)
+        version.start()
+        self.addCleanup(version.stop)
+        self.directory = self.fixture.make_package()
+        self.files = {k: q.sha256(self.directory / k) for k in ("LogicProMCP", *q.ARCHIVES)}
+        self.binary = self.files["LogicProMCP"]
+        self.commit = candidate.SOURCE
+        self.root = self.fixture.temp
+        (self.root / "CHANGELOG.md").write_text("## [3.24.0-rc.1]\n- Fixed `logic_tracks mute` and `solo`.\n")
+        self.gate = {"tracks.mute": "exercised", "tracks.solo": "exercised", "tracks.arm": "exercised"}
+        self.summary = dict(schema=3, source_commit=self.commit, release_version=self.version,
+                            binary_sha256=self.binary, logic_version=LOGIC_VERSION, artifacts=self.files,
+                            tests_passed={"release": ["a"], "debug": ["b"], "host-tests": ["c"]},
+                            not_qualified_platform=LOGIC["app"] + " " + LOGIC_VERSION, recipes=None,
+                            claimed=["tracks.mute", "tracks.solo"], gate=self.gate, projections={})
+        for i, loc in enumerate(q.LOCALES):
+            axis = {k: self.summary[k] for k in ("release_version", "source_commit", "logic_version",
+                    "binary_sha256", "claimed", "tests_passed", "artifacts")}
+            axis.update(locale=loc, started=123+i, completed=124+i, evidence_sha256=str(i)*64,
+                        verdicts=dict(self.gate), cycles={"tracks.mute": "d"*64, "tracks.solo": "e"*64},
+                        recipes=None, waivers=[], waivers_sha256=q.swift_digest([]), atlas_sha256=str(i+4)*64)
+            self.summary["projections"][loc] = axis
+        self.ko = self.summary["projections"]["ko-KR"]
+        self.refresh()
+
+    def refresh(self):
+        self.summary["accepted_manifests"] = {k: q.axis_digest(v) for k, v in self.summary["projections"].items()}
+        self.summary.update(q.matrix(self.summary))
+
+    def verify(self):
+        return q.validate(self.summary, self.binary, self.commit, self.version, self.files)
+
+    def test_release_notes_require_mappings_without_environment_claims(self):
+        with patch.object(q, "registry_ops", return_value=set(self.gate)):
+            self.assertEqual(q.declared_claims(self.version, self.root), {"tracks.mute", "tracks.solo"})
+            notes = self.root / "CHANGELOG.md"
+            notes.write_text(notes.read_text() + "- Fixed arm. <!-- claims: tracks.arm -->\n")
+            self.assertIn("tracks.arm", q.declared_claims(self.version, self.root))
+            for line in ["Another fix", "Fixed `tracks.unknown`", "Fix <!-- claims: tracks.unknown -->"]:
+                notes.write_text("## [3.24.0-rc.1]\n- " + line)
+                with self.assertRaises(ValueError):
+                    q.declared_claims(self.version, self.root)
+
+    def test_matrix_replays_every_operation_and_build(self):
+        self.verify()
+        self.ko["verdicts"]["tracks.arm"] = "recipe_refused"
+        self.summary["accepted_manifests"]["ko-KR"] = q.axis_digest(self.ko)
+        with self.assertRaisesRegex(ValueError, "locale dispositions"):
+            self.verify()
+        self.refresh()
+        self.verify()
+        self.assertNotIn("tracks.arm", self.summary["exercised"])
+        self.assertEqual(self.summary["locale_exceptions"]["ko-KR"], {"tracks.arm": "recipe_refused"})
+        for change in [dict(logic_version=f"{LOGIC['version']} ({int(LOGIC['build']) + 1})"), dict(source_commit="f"*40), dict(locale="en-US"),
+                       dict(evidence_sha256="0"*64), dict(cycles={}), dict(raw="/Users/private"),
+                       dict(verdicts={"tracks.mute": "exercised"}), dict(release_version="v3.23.0")]:
+            with patch.dict(self.ko, change), self.assertRaises(ValueError):
+                self.refresh()
+        with patch.dict(self.files, {q.ARCHIVES[0]: "wrong"}), self.assertRaises(ValueError):
+            self.verify()
+        del self.summary["projections"]["ko-KR"]
+        with self.assertRaises(ValueError):
+            self.refresh()
+
+    def test_waiver_only_covers_its_exact_case_and_must_be_current(self):
+        self.ko["verdicts"]["tracks.arm"] = "recipe_refused"
+        private = dict(caseID="in-process/tracks.arm", reasonCode="known-limitation", owningIssue="#373",
+                       affectedCapability="operation:tracks.arm", userImpact="private description",
+                       affectsDefaultProfile=True, expiryVersion="3.24.0", releaseNoteVisible=True)
+        self.ko.update(waivers=q.project_waivers([private]), waivers_sha256=q.swift_digest([private]))
+        self.refresh()
+        self.verify()
+        self.assertNotIn("private description", json.dumps(self.summary))
+        w = self.ko["waivers"][0]
+        for change in [dict(owningIssue="#234"), dict(userImpactHash="e"*64), dict(expiryVersion="3.25.0")]:
+            with patch.dict(w, change), self.assertRaises(ValueError):
+                self.verify()
+        for change in [dict(owningIssue="none"), dict(expiryVersion=self.version), dict(operation="tracks.mute"),
+                       dict(reasonCode="other"), dict(capabilityHash="1"*64), dict(expiryVersion="3.24.0-rc.01")]:
+            with patch.dict(w, change), self.assertRaises(ValueError):
+                self.refresh()
+        self.assertLess(q.release_number("v3.24.0-rc.2"), q.release_number("3.24.0-rc.10+abc"))
+        self.assertLess(q.release_number(self.version), q.release_number("v3.24.0"))
+
+    def test_candidate_public_round_trip_and_substituted_summary(self):
+        path = self.directory / q.NAME
+        path.write_bytes(q.encode(self.summary))
+        args = self.fixture.public_args(self.directory, f"Qualification-summary-sha256: {q.sha256(path)}\n")
+        result = self.fixture.invoke(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual(receipt["accepted_manifests"], self.summary["accepted_manifests"])
+        self.assertEqual(receipt["axes"], ["desktop/en-US/core/cold/empty", "desktop/ko-KR/core/cold/empty"])
+        self.assertIn("memory_plateau", receipt["not_qualified_by_matrix"])
+        path.write_bytes(path.read_bytes() + b" ")
+        self.fixture.assert_rejected(args, "differs from pinned tag")
+
+    def test_publish_requires_separate_accepted_evidence_before_creation(self):
+        workflow = (q.ROOT / ".github/workflows/release.yml").read_text().split("\n  publish:", 1)[1]
+        self.assertLess(workflow.index("--accepted-summary-sha"), workflow.index("gh release create"))
+        self.assertIn("vars[format('LPM_QUALIFIED_", workflow)
+        manifest = q.sha256(self.directory / "release-artifacts.sha256")
+        data = q.encode(self.summary)
+        digest = q.hashlib.sha256(data).hexdigest()
+        args = self.fixture.package_args(self.directory, manifest) + ["--accepted-summary-sha", digest]
+        with patch.dict("os.environ", NATIVE_SUMMARY=""):
+            self.fixture.assert_rejected(args, "missing accepted")
+        with patch.dict("os.environ", NATIVE_SUMMARY=q.pack(data, digest)):
+            self.fixture.assert_rejected(args[:-1]+["b"*64], "differs from pinned tag")
+            self.fixture.assert_rejected(args, "incomplete release census")
+        self.assertEqual(q.unpack(q.pack(data, digest)), data)
+
+    def test_publish_command_accepts_complete_native_inventory_and_rejects_unmapped_fix(self):
+        import shutil
+        import test_release_verify_candidate as candidate
+        for item in ("Scripts/qualification_summary.py", "Scripts/release-verify-candidate.py",
+                     "Scripts/ci-test-shard-manifest.py", "Scripts/livekit/recipe_runner.py",
+                     "Sources/LogicProMCP/Server/OperationRegistry.swift",
+                     "Sources/LogicProMCP/Qualification/QualificationRecipes.swift",
+                     "Tests/not-run-on-hosted.json", "docs/qualification/not-qualified-logic13.json"):
+            target = self.root / item
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(q.ROOT / item, target)
+        gaps = q.read_object(self.root / "docs/qualification/not-qualified-logic13.json")
+        listed = {r["operation"]: r["reason"] for r in gaps["entries"]}
+        gate = dict.fromkeys(q.registry_ops(self.root), "exercised")
+        gate.update(listed)
+        self.summary["gate"] = gate
+        inventory = self.root / "Tests/not-run-on-hosted.json"
+        tests = self.summary["tests_passed"]
+        for lane in tests:
+            host = lane == "host-tests"
+            tests[lane] = q.manifest.listed_ids(inventory, "logic_host" if host else "live", None if host else lane)
+        selected = [r["op"] for r in q.recipe_runner.read_table()["recipes"]
+                    if q.recipe_runner.released(r) and r["op"] not in listed]
+        for loc, axis in self.summary["projections"].items():
+            axis.update(verdicts=gate, recipes=dict(selected=selected, sha256=self.binary, locale=loc, complete=True,
+                        results=dict.fromkeys(selected, "pass")) if selected else None)
+        self.summary["recipes"] = self.ko["recipes"]
+        self.refresh()
+        data = q.encode(self.summary)
+        digest = q.hashlib.sha256(data).hexdigest()
+        manifest = q.sha256(self.directory / "release-artifacts.sha256")
+        args = self.fixture.package_args(self.directory, manifest) + ["--accepted-summary-sha", digest]
+        with patch.object(candidate, "VERIFIER", self.root / "Scripts/release-verify-candidate.py"), \
+                patch.dict("os.environ", NATIVE_SUMMARY=q.pack(data, digest)):
+            output = self.root / q.NAME
+            result = self.fixture.invoke(*args, "--summary-out", output)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(output.read_bytes(), data)
+            notes = self.root / "CHANGELOG.md"
+            notes.write_text(notes.read_text() + "- Fixed `mixer.set_pan`.\n")
+            self.fixture.assert_rejected(args, "missing declared release claims")
+            notes.write_text(notes.read_text() + "- Another unnamed fix.\n")
+            self.fixture.assert_rejected(args, "operation mapping")
+
+    def test_private_cycles_atlas_and_waivers_cannot_be_substituted(self):
+        path = self.root / "evidence.json"
+        gate = self.ko.copy()
+        for key in ["tests_passed", "artifacts", "waivers", "recipes"]:
+            del gate[key]
+        def pair(scope):
+            doc = dict(scope=scope, logicVersion=LOGIC["version"], capturedFrom="ax", locale="ko-KR",
+                       root=dict(children=[{"role": "AXButton"}]))
+            return dict(scope=scope, current=doc, baseline=doc)
+        comparison = dict(schema="qualification-atlas-comparison/v1", binary_sha256=self.binary,
+                          axis=dict(variant="desktop", locale="ko-KR", profile="core", cache="cold", fixture="empty"),
+                          pairs=[pair(s) for s in ("Control Bar", "Track Headers")],
+                          dropped=[])
+        records = [dict(operation_id=op, pre_state="before", mutation="write", readback="after",
+                        restore="restore", restore_readback="before") for op in gate["cycles"]]
+        gate["cycles"] = {r["operation_id"]: q.swift_digest(r) for r in records}
+        private = dict(comparison=comparison, records=records, waivers=[])
+        def save():
+            path.write_bytes(q.encode(private))
+            gate["evidence_sha256"] = q.sha256(path)
+            (self.root / "gate.json").write_bytes(q.encode(gate))
+        def read():
+            return q.native_axis(self.root, self.summary, self.version, self.files)
+        save()
+        self.assertEqual(read()["cycles"], gate["cycles"])
+        saved = path.with_suffix(".saved")
+        path.rename(saved)
+        with self.assertRaises(ValueError):
+            read()
+        path.symlink_to(saved)
+        with self.assertRaises(ValueError):
+            read()
+        path.unlink()
+        saved.rename(path)
+        path.write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError, "changed private"):
+            read()
+        for change in [dict(records=[]), dict(waivers=[{}]), dict(comparison=dict(comparison, dropped=["missing"])),
+                       dict(comparison=dict(comparison, pairs=[])), dict(records=records + records)]:
+            with patch.dict(private, change), self.assertRaises(ValueError):
+                save()
+                read()
 
 
 if __name__ == "__main__":

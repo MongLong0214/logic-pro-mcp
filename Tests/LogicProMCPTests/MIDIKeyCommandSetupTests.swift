@@ -746,7 +746,7 @@ func midiSetupApplyFunctionalReadback(check: SystemDispatcher.MetronomeFunctiona
         == .unavailable("accessibility_unavailable"))
 }
 
-private actor MetronomeReadback: Channel {
+actor MetronomeReadback: Channel {
     nonisolated let id = ChannelID.accessibility
     private var readings = [false, true, false]
     func start() async throws {}

@@ -792,6 +792,49 @@ struct SemanticOracleCensusTests {
         }
     }
 
+    @Test func mcuPluginRequiresOrderedBindingAndExactReadback() throws {
+        let oracle = try #require(SemanticOracleTable.byOperationID[.pluginsSetParamVerified])
+        let first = String(repeating: "First  ", count: 8)
+        let middle = String(repeating: "Middle ", count: 8)
+        let last = "Piano  " + String(repeating: "Last   ", count: 7)
+        let receipt: [String: Any] = [
+            "state": "A", "verified": true, "success": true, "hc_schema": 2, "operation": "logic_plugins.set_param_verified",
+            "write_source": "mcu_plugin_edit", "verify_source": "ax_plugin_window", "channel": "MCU",
+            "target_identity": ["track_index": 16, "track_name": "Piano", "insert_index": 0, "plugin_id": "logic.stock.effect.channel_eq"],
+            "param": "peak_1_gain", "unit": "mcu_raw_ax_value", "requested_raw": 241, "before_raw": 240, "observed_raw": 241,
+            "selection_restored": true, "strip": 0, "selection_probe_observed": 16, "window_before": first, "write_attempted": true,
+            "requested_step_windows": [middle, last], "window_after": last,
+            "bank_presses_sent": 2, "upper_row_writes_observed": 2,
+        ]
+        let ax: [String: Any] = [
+            "target_identity": ["track_index": 16, "track_name": "Piano", "insert_index": 0, "plugin_id": "logic.stock.effect.channel_eq"],
+            "param": "peak_1_gain", "observed_raw": 241,
+        ]
+        func accepts(_ fields: [String: Any], _ independent: [String: Any]) throws -> Bool {
+            let data = try JSONSerialization.data(withJSONObject: fields)
+            let reading = try JSONSerialization.data(withJSONObject: independent)
+            return oracle.evaluate(responseData: data, readbackData: reading) == true
+        }
+        #expect(try accepts(receipt, ax))
+        #expect(try !accepts(receipt, [:]))
+        for change: [String: Any] in [["observed_raw": 240], ["target_identity": ["track_index": 8]]] {
+            let other = ax.merging(change, uniquingKeysWith: { _, new in new })
+            #expect(try !accepts(receipt, other))
+        }
+        let duplicate = "Piano  Piano  " + String(repeating: "Last   ", count: 6)
+        for change: [String: Any] in [
+            ["selection_restored": false], ["window_before": ""], ["window_before": String(repeating: " ", count: 56)],
+            ["requested_step_windows": [String(repeating: "\n", count: 56), last]],
+            ["strip": 1], ["selection_probe_observed": 8], ["observed_raw": 240],
+            ["upper_row_writes_observed": 1], ["bank_presses_sent": 3],
+            ["requested_step_windows": [first, last]], ["requested_step_windows": [last, middle]],
+            ["window_after": duplicate, "requested_step_windows": [middle, duplicate]],
+        ] {
+            let altered = receipt.merging(change, uniquingKeysWith: { _, new in new })
+            #expect(try !accepts(altered, ax))
+        }
+    }
+
     /// #862 — the ten-locale 2026-09-27 native records include a real one-step
     /// State-A `mixer.bank` response whose independent witness is the freshly
     /// redrawn MCU LCD upper row. Keep that bounded profile on the covered side,
@@ -1856,7 +1899,7 @@ struct SemanticOracleMutationTests {
     func validatorRoutesEachOracleOperationToItsOracle(operationID: OperationID) throws {
         let marked = Set(SemanticOracleTable.all
             .filter { $0.independentReadbackDeferral != nil }.map(\.operationID))
-        #expect(marked == Set<OperationID>([.midiListPorts, .tracksListLibrary, .midiReadSelectedRegionEvents, .mixerGetOutputVerified, .mixerGetSendDestinationVerified,
+        #expect(marked == Set<OperationID>([.midiListPorts, .tracksListLibrary, .midiReadSelectedRegionEvents, .midiReadRegionEvents, .mixerGetOutputVerified, .mixerGetSendDestinationVerified,
             .mixerGetInputBusVerified, .mixerGetSendBypassVerified, .pluginsPlanParameterChanges, .pluginsGetParametersVerified,
             .pluginsGetHostParameterManifest, .pluginsGetParamVerified, .pluginsGetChannelEQStateVerified,
             .systemDialogState, .projectOrganizePlan, .projectOfflineRead]))
@@ -2187,6 +2230,8 @@ enum JSONMutator {
                     ]))
                 }
             }
+        case .mcuPluginBinding(let key):
+            mutants.append(contentsOf: replacements(root, key, [("wrong strip", String(repeating: " ", count: 56))]))
         case .bankRequestedWindowWitness(
             _, _, _, let disambiguatedCountKey, let pressesKey, let writesKey, let finalKey
         ):

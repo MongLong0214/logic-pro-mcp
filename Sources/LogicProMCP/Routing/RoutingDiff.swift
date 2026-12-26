@@ -12,6 +12,8 @@ struct RoutingDiff: Equatable, Sendable {
     let addedSends: [SendEdge]
     let removedSends: [SendEdge]
     let changedSends: [SendChange]
+    let observedSendChanges: [RoutingEdgeChange]
+    let ambiguousSendSources: [String]
     let inputChanges: [RoutingEdgeChange]
     let outputChanges: [RoutingEdgeChange]
 }
@@ -37,10 +39,32 @@ func routingDiff(before: RoutingGraph, after: RoutingGraph) -> RoutingDiff {
         }
     }
 
+    let old = before.edges.filter { $0.kind == .send && $0.send == nil }
+    let new = after.edges.filter { $0.kind == .send && $0.send == nil }
+    var observed: [RoutingEdgeChange] = []
+    var ambiguous = Set<String>()
+    for (index, edge) in (old + new).enumerated() {
+        guard let project = before.projectReference, project == after.projectReference,
+              before.projectEpoch == after.projectEpoch,
+              let witness = edge.sendWitness else {
+            ambiguous.insert(edge.source)
+            continue
+        }
+        let previous = old.filter { $0.source == edge.source && $0.sendWitness == witness }
+        let current = new.filter { $0.source == edge.source && $0.sendWitness == witness }
+        guard previous.count == 1, current.count == 1 else {
+            ambiguous.insert(edge.source)
+            continue
+        }
+        if index < old.count, previous[0].destination != current[0].destination {
+            observed.append(.init(before: previous[0], after: current[0]))
+        }
+    }
     return RoutingDiff(
         addedSends: addedSends,
         removedSends: removedSends,
         changedSends: changedSends,
+        observedSendChanges: observed, ambiguousSendSources: ambiguous.sorted(),
         inputChanges: assignmentChanges(kind: .inputAssignment, before: before, after: after),
         outputChanges: assignmentChanges(kind: .mainOutput, before: before, after: after)
     )

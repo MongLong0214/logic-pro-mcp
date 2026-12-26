@@ -3,11 +3,17 @@ from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 import wave
 
 import mido
 import numpy as np
+
+# The song worker uses both directories for its command-line imports.
+for folder in (Path(__file__).resolve().parent, Path(__file__).resolve().parent/"song_rebuild"):
+    if str(folder) not in sys.path:
+        sys.path.append(str(folder))
 
 from .score_bounces.plan import jobs, render, recover, RenderError
 from .score_bounces.verify import measure, compare_runs
@@ -133,6 +139,39 @@ class Bounces(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.plan = revision()
+
+    def test_logic_files_reject_float_and_even_one_missing_frame(self):
+        import soundfile as sf
+        from .song_rebuild import renders
+        live = renders.bounced(dict(bars=[0, 10], names=dict(mix="Mix", silence="Silence",
+                                empty="No Notes", parts={}, without={})))
+        for frames, subtype, error in [(10, "FLOAT", "format"), (9, "PCM_24", "truncated")]:
+            sf.write(self.root/"Mix.wav", np.zeros((frames, 2)), 44100, subtype=subtype)
+            self.assertIn(error + ":Mix", renders.judge(self.root, live, slack=7))
+
+    def test_two_reopens_include_controller_only_score_and_restore_on_failure(self):
+        from contextlib import contextmanager
+        from .song_rebuild.renders import capture_pair
+        opened = []
+
+        @contextmanager
+        def reopen():
+            host = Host("bypass" if len(opened) == 3 else "")
+            opened.append(host)
+            try:
+                yield host
+            finally:
+                self.assertEqual(host.state, host.original)
+
+        result = capture_pair(reopen, self.plan, self.root, deterministic=True)
+        self.assertTrue(result["repeat"]["identical"])
+        self.assertEqual([h.count for h in opened], [7, 7])
+        for take in result["runs"]:
+            self.assertEqual(take["files"]["no_notes"]["score"], self.plan["empty_score"])
+        other = self.root / "bad"
+        other.mkdir()
+        with self.assertRaisesRegex(RenderError, "target_changed"):
+            capture_pair(reopen, self.plan, other, deterministic=True)
 
     def test_deterministic_mix_isolates_removals_and_both_silence_cases(self):
         host = Host()

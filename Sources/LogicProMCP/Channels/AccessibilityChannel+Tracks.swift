@@ -2941,8 +2941,8 @@ extension AccessibilityChannel {
             return .error("Missing or invalid 'index' parameter")
         }
         let operation = switch buttonName {
-        case AXLocalePolicy.trackMuteButton.canonical: "track.set_mute"
-        case AXLocalePolicy.trackSoloButton.canonical: "track.set_solo"
+        case UIFlow.mute.canonical: "track.set_mute"
+        case UIFlow.solo.canonical: "track.set_solo"
         default: "track.set_arm"
         }
         guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted(operation) }
@@ -2974,8 +2974,8 @@ extension AccessibilityChannel {
             ))
         }
         let finder: (Int) -> AXUIElement? = switch buttonName {
-        case AXLocalePolicy.trackMuteButton.canonical: { AXLogicProElements.findTrackMuteButton(trackIndex: $0, runtime: runtime) }
-        case AXLocalePolicy.trackSoloButton.canonical: { AXLogicProElements.findTrackSoloButton(trackIndex: $0, runtime: runtime) }
+        case UIFlow.mute.canonical: { AXLogicProElements.findTrackMuteButton(trackIndex: $0, runtime: runtime) }
+        case UIFlow.solo.canonical: { AXLogicProElements.findTrackSoloButton(trackIndex: $0, runtime: runtime) }
         case AXLocalePolicy.trackRecordButton.canonical: { AXLogicProElements.findTrackArmButton(trackIndex: $0, runtime: runtime) }
         default: { _ in nil }
         }
@@ -4058,20 +4058,30 @@ extension AccessibilityChannel {
         }
 
         switch buttonName {
-        case AXLocalePolicy.trackSoloButton.canonical:
+        case UIFlow.solo.canonical:
             let keyRung: TrackToggleRung = ("keyboard-solo", syntheticKeyRetryPollMs, { poll in
                 retryingKeyOutcome(keyCode: trackSoloKeyCode, flags: [], pollMatched: poll) {
                     _ = keyRuntime.postKeyEvent(trackSoloKeyCode)
                 }
             })
-            return includePress ? [pressRung, keyRung] : [keyRung]
-        case AXLocalePolicy.trackMuteButton.canonical:
+            return UIFlow.soloPaths.compactMap { rung -> TrackToggleRung? in
+                switch rung {
+                case .press: return includePress ? pressRung : nil
+                case .keyboard: return keyRung
+                }
+            }
+        case UIFlow.mute.canonical:
             let keyRung: TrackToggleRung = ("keyboard-mute", syntheticKeyRetryPollMs, { poll in
                 retryingKeyOutcome(keyCode: trackMuteKeyCode, flags: [], pollMatched: poll) {
                     _ = keyRuntime.postKeyEvent(trackMuteKeyCode)
                 }
             })
-            return includePress ? [pressRung, keyRung] : [keyRung]
+            return UIFlow.mutePaths.compactMap { rung -> TrackToggleRung? in
+                switch rung {
+                case .press: return includePress ? pressRung : nil
+                case .keyboard: return keyRung
+                }
+            }
         case AXLocalePolicy.trackRecordButton.canonical:
             let keyRung: TrackToggleRung = ("keyboard-arm", syntheticKeyRetryPollMs, { poll in
                 // #7 configurable chord — a present-but-invalid override is a
@@ -4105,7 +4115,12 @@ extension AccessibilityChannel {
                     _ = keyRuntime.postFlaggedKeyEvent(code, flags)
                 }
             })
-            return includePress ? [pressRung, keyRung] : [keyRung]
+            return UIFlow.armPaths.compactMap { rung -> TrackToggleRung? in
+                switch rung {
+                case .press: return includePress ? pressRung : nil
+                case .keyboard: return keyRung
+                }
+            }
         default:
             return [pressRung]
         }
@@ -4615,10 +4630,10 @@ extension AccessibilityChannel {
         case AXLocalePolicy.trackRecordButton.canonical:
             return "record-arm readback never matched after the configured key chord; the invocation "
                 + "terminated without posting another key and no verified arm change is claimed."
-        case AXLocalePolicy.trackMuteButton.canonical:
+        case UIFlow.mute.canonical:
             return "track \(index) Mute=\(desired): read-back never matched after AXPress + "
                 + "exclusive-select then key 'm' (coordinate-free actuators only)."
-        case AXLocalePolicy.trackSoloButton.canonical:
+        case UIFlow.solo.canonical:
             return "track \(index) Solo=\(desired): read-back never matched after AXPress + "
                 + "exclusive-select then key 's' (coordinate-free actuators only)."
         default:

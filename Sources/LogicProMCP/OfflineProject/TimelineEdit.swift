@@ -117,6 +117,9 @@ enum TimelineEdit: Equatable {
     static func parse(field: String, _ e: [String: Any], project: String? = nil) throws -> TimelineEdit? {
         guard fields.contains(field) else { return nil }
         func fail(_ s: String) -> Failure { .outOfRange("\(field) \(s)") }
+        if field.hasPrefix("flex_"), e.keys.contains(where: { $0.hasSuffix("_ref") }) {
+            throw fail("unresolved Flex reference")
+        }
         func number(_ d: [String: Any], _ k: String) throws -> Double? {
             guard let v = d[k] else { return nil }
             if let i = v as? Int { return Double(i) }
