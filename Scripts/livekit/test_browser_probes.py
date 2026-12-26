@@ -133,8 +133,8 @@ class BrowserProbes(unittest.TestCase):
                 it.ax.perform.assert_not_called()
                 self.assertEqual(names, ["Deluxe Classic", "Studio Grand"])
 
-    def test_browser_proof_does_not_need_a_server_selection_flag(self):
-        for failure in ("smart", "chip", "wrong_strip", "hidden", None):
+    def test_retained_patch_refuses_without_changing_the_fixture(self):
+        for failure in ("smart", "chip", "wrong_strip", "hidden", "unexpected_load", None):
             with self.subTest(failure=failure):
                 it = Mock()
                 names = ["Deluxe Classic", "Studio Grand"]
@@ -175,12 +175,15 @@ class BrowserProbes(unittest.TestCase):
                     elif op == "tracks.select":
                         state.update(selected=[args["index"]], strip=args["index"])
                     elif op == "tracks.set_instrument":
-                        state["settings"][args["index"]] = args["path"].split("/")[-1]
+                        if args["index"] == 0 or failure == "unexpected_load":
+                            state["settings"][args["index"]] = args["path"].split("/")[-1]
                         state["rows"] = [] if failure == "hidden" else ["Vintage Upright"]
                         if args["index"] == 1 and failure == "chip":
                             state["filters"].pop()
                         if args["index"] == 1 and failure == "wrong_strip":
                             state["settings"][0] = "Wrong"
+                        if args["index"] == 1:
+                            return dict(state="C", row_already_selected=True, write_attempted=False, safe_to_retry=False), True
                     return {"state": "A"}, False
 
                 it.call.side_effect = call
@@ -200,16 +203,16 @@ class BrowserProbes(unittest.TestCase):
                 if failure == "hidden":
                     self.assertTrue(results["load_only_A"])
                     self.assertFalse(results["retained_on_B"])
-                    self.assertNotIn("load_only_B", results)
+                    self.assertNotIn("retained_refused_without_load", results)
                 elif failure != "smart":
                     self.assertTrue(results["retained_on_B"])
-                    self.assertEqual(results["load_only_B"], failure is None)
+                    self.assertEqual(results["retained_refused_without_load"], failure is None)
 
-    def test_retained_samples_exclude_transient_loads_elsewhere(self):
-        before, middle, final = ["A", "Old"], ["A", "Other"], ["A", "A"]
-        for readings, ok in (([before, middle, final], True), ([before, final], False),
-                             ([["Wrong", "Old"], middle, final], False), ([middle, before, final], False)):
-            self.assertEqual(patches.only_target_changed(readings, before, 1, "Other", "A"), ok)
+    def test_retained_samples_exclude_transient_loads_on_any_strip(self):
+        before = dict(settings=["A", "Old"])
+        reply = dict(state="C", row_already_selected=True, write_attempted=False, safe_to_retry=False)
+        for sample, ok in ((["A", "Old"], True), (["A", "Other"], False), (["Wrong", "Old"], False)):
+            self.assertEqual(patches.retained_refusal(before, before, [sample], reply), ok)
 
     def test_load_phases_report_elapsed_seconds_including_transport(self):
         log = "[ax] patch_browser ms=250 target_verified (src)\nnoise\n[ax] patch_browser ms=875 found index=3 (src)"
@@ -230,22 +233,14 @@ class BrowserProbes(unittest.TestCase):
             measurement.trial(it, start, dict(table="table", row="row"), "c_neighbour")
             select.assert_called_once_with(it, 1, "Neighbour")
 
-    def test_retained_refusal_measures_only_on_unchanged_fixture(self):
-        it = Mock()
-        start = dict(selected=[3], strip=3, rows=["Vintage Upright"], filters=[], search="warm pad",
-                     tracks=["one", "two", "Probe A", "Probe B"],
-                     settings=["setting", "setting", "Vintage Upright", "Studio Grand"])
-        it.ax.set.return_value = 0
-        reply = dict(state="C", row_already_selected=True, write_attempted=False)
-        with patch.object(patches, "browser", return_value=("panel", "field", "table")), \
-             patch.object(patches, "snapshot", return_value=dict(start, search="")), \
-             patch.object(measurement, "targets", return_value="elements"), \
-             patch.object(measurement, "trial") as trial:
-            patches.measure_refusal(it, start, dict(start, strip=2), reply)
-            patches.measure_refusal(it, start, start, dict(reply, write_attempted=True))
-            it.ax.set.assert_not_called()
-            patches.measure_refusal(it, start, start, reply)
-            trial.assert_called_once_with(it, dict(start, search=""), "elements", "c_neighbour")
+    def test_retained_refusal_requires_no_write_and_no_retry(self):
+        before = dict(settings=["A", "Old"])
+        reply = dict(state="C", row_already_selected=True, write_attempted=False, safe_to_retry=False)
+        for key in reply:
+            partial = reply.copy()
+            del partial[key]
+            self.assertFalse(patches.retained_refusal(before, before, [], partial))
+        self.assertFalse(patches.retained_refusal(before, before, [], dict(reply, write_attempted=True)))
 
     def test_failed_pair_reads_the_restored_table_independently(self):
         it = Mock()

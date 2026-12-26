@@ -1086,6 +1086,7 @@ extension AXLogicProElements {
         var hasMenu = false
         let modeLabels = [AXLocalePolicy.mixerPresentationSingle, AXLocalePolicy.mixerPresentationTracks,
                           AXLocalePolicy.mixerPresentationAll]
+        var otherRadioGroups = 0
         var modeGroups: [[AXUIElement]] = []
         var filterGroups: [[AXUIElement]] = []
         for control in controls {
@@ -1100,7 +1101,10 @@ extension AXLogicProElements {
                 guard members.count == 3 || members.contains(where: { member in
                     let label = string(member, kAXDescriptionAttribute as String)
                     return modeLabels.contains(where: { $0.containsNormalized(label) })
-                }) else { continue }
+                }) else {
+                    otherRadioGroups += 1
+                    continue
+                }
                 guard members.count == 3, roles.allSatisfy({ $0 == kAXRadioButtonRole as String }) else { return "mixer_view_unread" }
                 modeGroups.append(members)
             }
@@ -1115,7 +1119,9 @@ extension AXLogicProElements {
         // the Browser. Check every visible group and require unique names if either folds.
         let folded = modeGroups.isEmpty || filterGroups.isEmpty
         if modeGroups.isEmpty {
-            guard hasMenu else { return "mixer_view_unread" }
+            // LB-162: one unnamed width pair can remain beside the folded
+            // menu. A second group could be an incomplete view selector.
+            guard hasMenu, otherRadioGroups <= 1 else { return "mixer_view_unread" }
         } else {
             guard modeGroups.count == 1, let modes = modeGroups.first else { return "mixer_view_unread" }
             let selected = modes.map(flag)

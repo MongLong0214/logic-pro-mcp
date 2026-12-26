@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Load the same retained Browser row on two named tracks of a disposable project."""
+"""Verify patch loads and safe refusal of a retained row on another track."""
 import time
 import re
 from pathlib import Path
 
-from probe_2001 import diagnose, run
+from probe_2001 import run
 
 
 def phases(log, total):
@@ -16,14 +16,10 @@ def phases(log, total):
     return result + [("reply", round(total - previous / 1000, 3))]
 
 
-def only_target_changed(readings, before, index, intermediate, wanted):
-    changes = []
-    for values in readings:
-        if values[:index] + values[index+1:] != before[:index] + before[index+1:]:
-            return False
-        if not changes or changes[-1] != values[index]:
-            changes.append(values[index])
-    return bool(intermediate) and changes == [before[index], intermediate, wanted]
+def retained_refusal(before, after, readings, reply):
+    return (before == after and all(values == before["settings"] for values in readings)
+            and reply.get("state") == "C" and reply.get("row_already_selected") is True
+            and reply.get("write_attempted") is False and reply.get("safe_to_retry") is False)
 
 
 def timed_load(it, params, before=None, readings=None):
@@ -275,25 +271,6 @@ def patches(it, check):
                 raise RuntimeError("could not clear probe text")
 
 
-def measure_refusal(it, before, after, reply):
-    # Diagnostic only, after scoring the command. The runner discards the
-    # whole fixture without saving, including both experimental loads.
-    if (reply.get("state") != "C" or reply.get("row_already_selected") is not True
-            or reply.get("write_attempted") is not False or before != after or after["filters"]):
-        return
-    from measure_2000 import A, B, PATCH, targets, trial
-    if (after["tracks"][A:B+1] != ["Probe A", "Probe B"] or after["selected"] != [B]
-            or after["strip"] != B or after["rows"] != [PATCH]
-            or after["settings"][A:B+1] != [PATCH, "Studio Grand"]):
-        return
-    if it.ax.set(browser(it)[1], "AXValue", ""):
-        raise RuntimeError("could not clear probe text for neighbour measurement")
-    start = snapshot(it)
-    if start != dict(after, search=""):
-        raise RuntimeError(f"changed before neighbour measurement: {start}")
-    trial(it, start, targets(it), "c_neighbour")
-
-
 def verify_loads(it, check, targets, chip, typed, seeded):
     patch = "Vintage Upright"
     restored = True
@@ -324,18 +301,12 @@ def verify_loads(it, check, targets, chip, typed, seeded):
         expected["settings"][index] = patch
         restored &= all(before[k] == after[k] for k in ("search", "filters", "selected", "strip"))
         ok = after["rows"] in ([], [patch]) and after == expected and not refused and reply.get("state") == "A"
-        if readings:
-            readings.append(after["settings"])
-            ok &= only_target_changed(readings, before["settings"], index, reply.get("intermediate_patch"), patch)
-        check("load_only_" + name[-1], ok, (after, reply.get("state"), reply.get("error"), readings))
         if name == targets[1]:
+            check("retained_refused_without_load", refused and retained_refusal(before, after, readings, reply),
+                  (after, reply, readings))
             check("browser_and_selection", restored, after)
-            if refused and not seeded["chip"]:
-                try:
-                    measure_refusal(it, before, after, reply)
-                except (RuntimeError, ValueError, IndexError, TypeError, StopIteration) as error:
-                    diagnose(it, error)
-                    print("c_neighbour UNMEASURED", str(error), flush=True)
+            return
+        check("load_only_A", ok, (after, reply.get("state"), reply.get("error")))
         if not ok:
             return
         if name == targets[0] and not after["rows"]:
@@ -345,4 +316,4 @@ def verify_loads(it, check, targets, chip, typed, seeded):
 
 
 if __name__ == "__main__":
-    run(patches, "toggle_library_only", "unfiltered_pairs", "load_only_A", "retained_on_B", "load_only_B", "browser_and_selection")
+    run(patches, "toggle_library_only", "unfiltered_pairs", "load_only_A", "retained_on_B", "retained_refused_without_load", "browser_and_selection")

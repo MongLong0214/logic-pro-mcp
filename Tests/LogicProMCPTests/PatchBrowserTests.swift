@@ -20,6 +20,8 @@ struct PatchBrowserTests {
         var nameReads = 0
         var countSamples: [ContinuousClock.Instant] = []
         var sortMenuAppears: ContinuousClock.Instant?
+        var settingReads = 0
+        var settingReady: ContinuousClock.Instant?
         var sortedMode: String?
         var sortWrites: [String] = []
         var priorChip = false
@@ -96,7 +98,7 @@ struct PatchBrowserTests {
             }, setAttributeHandler: { [self] element, attribute, value in
                 if attribute == kAXSelectedAttribute as String, let i = patches.indices.first(where: { CFEqual(element, b.element(200 + $0 * 3)) }) {
                     selections += 1
-                    if (sortedMode == "recover" && selections == 2) || (sortedMode == "stranded" && selections >= 2) { return true }
+                    if sortedMode == "slow" { settingReady = ContinuousClock.now + .seconds(2) }
                     if loads { strip[0] = patches[i]; if !userNamed { tracks[selected] = patches[i] }; drawTracks() }
                     return true
                 }
@@ -129,7 +131,13 @@ struct PatchBrowserTests {
                     onStripRead?(self)
                     return name == tracks[selected] ? strip : nil
                 }, ranges: PatchBrowser.Rows(count: { _ in self.patches.count }, row: { _, i in self.b.element(200 + i * 3) }),
-                readSetting: { _ in self.strip.first }, seconds: 0.1)
+                readSetting: { _ in
+                    self.settingReads += 1
+                    if self.sortedMode == "changedSetting", self.settingReads > 1 { return "Other" }
+                    if self.sortedMode == "noSetting" { return nil }
+                    if let ready = self.settingReady, ContinuousClock.now < ready { return "Studio Grand" }
+                    return self.strip.first
+                }, seconds: sortedMode == "slow" ? 3 : 0.1)
             return sharedJSONObject(result.message) ?? [:]
         }
     }
@@ -381,11 +389,11 @@ struct PatchBrowserTests {
         #expect(logic.fieldText == "pending" && !logic.filtered && logic.shown)
     }
 
-    @Test(arguments: ["ordinary", "retained", "recover", "stranded", "duplicate", "descending", "windowMenu", "lateMenu", "duplicateMenu", "changedTrack"])
+    @Test(arguments: ["ordinary", "retained", "noSetting", "slow", "duplicate", "descending", "windowMenu", "lateMenu", "duplicateMenu", "changedTrack", "changedSetting"])
     func sortedBrowserUsesRangesAndAccountsForEveryLoad(_ mode: String) async throws {
         let logic = Logic()
         logic.shown = true
-        logic.userNamed = true
+        logic.userNamed = mode != "noSetting"
         logic.patches = ["", "7th Player", "8-Bit Grit", "Studio Grand", "Sub Bass", "Warm Pad", ""]
         if mode == "changedTrack" { logic.tracks[1] = "Báss" }
         if mode == "descending" { logic.patches.reverse() }
@@ -393,7 +401,7 @@ struct PatchBrowserTests {
         logic.draw(filter: nil)
         let b = logic.b
         func e(_ n: Int) -> AXUIElement { b.element(n) }
-        b.setAttribute(e(mode == "descending" ? 206 : 212), kAXSelectedAttribute, mode != "ordinary" && mode != "descending")
+        b.setAttribute(e(mode == "descending" ? 206 : 212), kAXSelectedAttribute, mode == "retained")
         b.setAttribute(logic.field, kAXValueAttribute, "pending")
         b.setAttribute(e(30), kAXRoleAttribute, "AXButton")
         b.setAttribute(e(30), kAXDescriptionAttribute, "More")
@@ -454,23 +462,22 @@ struct PatchBrowserTests {
         #expect(restored)
         #expect(logic.sortWrites == (mode == "descending" ? [] : ["Name", "Relevance"]))
         switch mode {
-        case "duplicate", "changedTrack":
+        case "duplicate", "changedTrack", "changedSetting":
             #expect(answer["state"] as? String == "C")
             #expect(logic.selections == 0)
-        case "recover", "stranded":
-            #expect(logic.selections == 3)
-            #expect(answer["state"] as? String == "B")
-            let recovered = try #require(answer["original_patch_restored"] as? Bool)
-            if mode == "recover" { #expect(recovered) } else { #expect(!recovered) }
-            #expect(logic.strip[0] == (mode == "recover" ? "Studio Grand" : "Warm Pad"))
-            if mode == "stranded" { #expect(answer["remaining_patch"] as? String == "Warm Pad") }
+        case "retained":
+            #expect(answer["state"] as? String == "C")
+            let retained = try #require(answer["row_already_selected"] as? Bool)
+            let attempted = try #require(answer["write_attempted"] as? Bool)
+            let retry = try #require(answer["safe_to_retry"] as? Bool)
+            #expect(retained && !attempted && !retry)
+            #expect(logic.selections == 0 && logic.strip[0] == "Studio Grand")
         default:
             #expect(answer["state"] as? String == "A")
-            #expect(logic.selections == (mode == "ordinary" || mode == "descending" ? 1 : 2))
+            #expect(logic.selections == 1)
             #expect(logic.strip[0] == "Sub Bass")
-        }
-        if ["retained", "recover", "stranded"].contains(mode) {
-            #expect(answer["intermediate_patch"] as? String == "Warm Pad")
+            if mode == "noSetting" { _ = try #require(answer["setting_unread"] as? String) }
+            #expect(answer["verify_source"] as? String == (mode == "noSetting" ? "track_name" : "channel_strip_setting"))
         }
     }
 

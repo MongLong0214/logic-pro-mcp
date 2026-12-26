@@ -567,80 +567,56 @@ extension AccessibilityChannel {
                 guard settings.count == 1 else { return nil }
                 return AXHelpers.getDescription(settings[0], runtime: ax)
             }
-            guard let item = currentRow(hit, patch), target() == old, let original = setting(old), !original.isEmpty,
+            // The Setting can corroborate a load, but does not identify the
+            // destination. The exclusive track and exact row do that.
+            let initial = setting(old).flatMap { $0.isEmpty ? nil : $0 }
+            guard unique(hit, patch) else { return await stop("Patch neighbours changed before selection", .ambiguousTargetName) }
+            let original = setting(old).flatMap { $0.isEmpty ? nil : $0 }
+            if let initial, let original, initial != original {
+                return await stop("The strip Setting changed before selection", .targetIdentityMismatch)
+            }
+            if initial == nil || original == nil { extras["setting_unread"] = "The strip Setting was unavailable before selection." }
+            guard let liveName = target(), liveName.utf8.elementsEqual(old.utf8),
+                  let item = currentRow(hit, patch),
                   let retained: Bool = AXHelpers.getAttribute(item, "AXSelected", runtime: ax) else {
-                return await stop("Track, strip or patch changed before selection")
+                return await stop("Track or patch changed before selection")
             }
-            var expectedName = old
-            var expectedSetting = original
-            var attempted = false
-            func load(_ i: Int, _ wanted: String) async -> Bool {
-                guard setting(expectedName) == expectedSetting, let item = currentRow(i, wanted),
-                      unique(i, wanted), let liveName = target(), liveName.utf8.elementsEqual(expectedName.utf8),
-                      permitted() else { return false }
-                if !attempted {
-                    guard OperationTraceContext.claimDeadlineEffect("set_instrument", rejectTaskCancellationWithoutContext: true) else { return false }
-                }
-                attempted = true
-                let answered = AXHelpers.setAttribute(item, "AXSelected", kCFBooleanTrue, runtime: ax)
-                extras["select_returned"] = answered
-                mark("selected index=\(i)")
-                return await waitForEffect(min(seconds, 1.2)) {
-                    guard let now = target(), now.utf8.elementsEqual(expectedName.utf8) || now.utf8.elementsEqual(wanted.utf8),
-                          setting(now) == wanted, expectedSetting != wanted else { return false }
-                    expectedName = now
-                    expectedSetting = wanted
-                    return true
-                }
-            }
-            var intermediate: String?
             if retained {
-                var possibilities: [String] = []
-                func collectSettings(_ node: LibraryNode) {
-                    if node.kind == .leaf && original == node.name { possibilities.append(node.name) }
-                    node.children.forEach(collectSettings)
-                }
-                collectSettings(root.root)
-                guard possibilities.count == 1, original != patch,
-                      let neighbour = [hit+1, hit-1].first(where: { j in
-                          guard j > 0, j < count-1, let value = name(j) else { return false }
-                          return original != value && value != patch && unique(j, value)
-                      }), let other = name(neighbour) else { return await stop("No distinct, verifiable neighbour or original patch") }
-                extras["attempted_intermediate_patch"] = other
-                if await load(neighbour, other) {
-                    intermediate = other
-                    extras["intermediate_patch"] = other
-                    mark("intermediate_verified")
-                }
+                extras["row_already_selected"] = true
+                extras["safe_to_retry"] = false
+                return await stop("The Browser already selects this row, even across track changes. No patch load was attempted.", .unsupportedState)
             }
-            let landed: Bool
-            if !retained || intermediate != nil { landed = await load(hit, patch) } else { landed = false }
-            if !attempted { return await stop("Selection changed before the load") }
+            guard permitted(), OperationTraceContext.claimDeadlineEffect("set_instrument", rejectTaskCancellationWithoutContext: true) else {
+                return await stop("The request ended before the patch was selected", .cancelled)
+            }
             extras["write_attempted"] = true
             extras["via"] = "browser_row"
-            if !landed {
-                extras["safe_to_retry"] = false
-                if let intermediate {
-                    let prior = original
-                    if let i = locate(prior), unique(i, prior), await load(i, prior) { extras["original_patch_restored"] = true }
-                    else {
-                        extras["original_patch_restored"] = false
-                        if let now = target(), setting(now) == intermediate {
-                            extras["remaining_patch"] = intermediate
-                        } else { extras["remaining_patch"] = "unknown" }
-                    }
+            extras["select_returned"] = AXHelpers.setAttribute(item, "AXSelected", kCFBooleanTrue, runtime: ax)
+            mark("selected index=\(hit)")
+            var proof: String?
+            var observed: String?
+            let landed = await waitForEffect(seconds) {
+                observed = target()
+                guard let now = observed else { return false }
+                if old != patch && now.utf8.elementsEqual(patch.utf8) {
+                    proof = "track_name"
+                } else if now.utf8.elementsEqual(old.utf8), let original, original != patch, setting(now) == patch {
+                    proof = "channel_strip_setting"
                 }
+                return proof != nil
             }
             mark("verified landed=\(landed)")
             let restored = await restoreSorted()
             extras.merge(restored) { _, value in value }
+            extras["observed_track_name"] = (observed as Any?) ?? NSNull()
             if landed {
-                extras["verify_source"] = "channel_strip_setting"
+                extras["verify_source"] = proof
                 extras["observed_patch_name"] = patch
-                extras["observed_track_name"] = expectedName
                 return .success(HonestContract.encodeStateA(extras: extras))
             }
-            return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
+            extras["safe_to_retry"] = false
+            return .success(HonestContract.encodeStateB(reason: observed == nil || original == nil ? .readbackUnavailable :
+                original == patch ? .noopUnobservable : .readbackMismatch, extras: extras))
         }
         extras["lookup_method"] = "browser_search"
         let originalCount = browser.rows.count
