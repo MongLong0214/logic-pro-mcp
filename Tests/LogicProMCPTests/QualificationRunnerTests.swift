@@ -5038,7 +5038,7 @@ struct QualificationRunnerTests {
                 failureReason: nil
             )
             let countsAsUnmetInput = missingRegion.liveGateDisposition == .notExercisableWithoutPreconditions
-            #expect(countsAsUnmetInput == expected)
+            if expected { #expect(countsAsUnmetInput) } else { #expect(!countsAsUnmetInput) }
         }
         let missingPluginWindow = QualificationOperationResult(
             operationID: OperationID.tracksScanPluginPresets.rawValue,
