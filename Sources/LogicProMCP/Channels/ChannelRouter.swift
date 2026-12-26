@@ -83,7 +83,7 @@ actor ChannelRouter {
 
     /// Active routing table (v2). `internal` so test-targets can introspect
     /// the table for invariant checks (T4: bypassReadinessOps ⇄ routingTable).
-    internal static let routingTable = v2RoutingTable
+    internal static let routingTable = UIFlow.channels
 
     /// Operations that are exempt from the runtime-readiness gate
     /// (`health.ready`). These raw-MIDI bypass ops live on the KeyCmd channel,
@@ -697,6 +697,12 @@ actor ChannelRouter {
                     result = await channel.execute(operation: operation, params: params)
                 }
             }
+            #if DEBUG
+            if case .only(let restricted) = Self.debugOnlyChannel, restricted == channelID {
+                let line = "atlas-channel \(operation) \(channelID.rawValue)\n"
+                FileHandle.standardError.write(Data(line.utf8))
+            }
+            #endif
             executedChannelCount += 1
             var completedAttributes = [
                 "channel": channelID.rawValue,

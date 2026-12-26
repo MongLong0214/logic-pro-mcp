@@ -41,7 +41,7 @@ def draft(s):
         and not s.package.exists()
         and not s.opening
         and not s.output
-        and re.fullmatch(r"무제(?: \d+)? - 트랙", s.v(w, "Title") or ""),
+        and re.fullmatch(ui_flows.label('무제(?: \\d+)? - 트랙', 'Untitled(?: \\d+)? - Tracks', s.locale), s.v(w, "Title") or ""),
         "not_owned_draft",
     )
     require(len(s.windows()) == 1, "unexpected_window")
@@ -73,7 +73,7 @@ def positions(s):
             w
             and s.fresh(w)
             and not any(s.same(w, v) for v in previous)
-            and "마커 목록" in (s.v(w, "Title") or "")
+            and ui_flows.label('마커 목록', 'Marker List', s.locale) in (s.v(w, "Title") or "")
         ):
             return w
 
@@ -81,7 +81,7 @@ def positions(s):
     try:
         s.at(w)
         time.sleep(0.45)
-        table = s.get(s.get(w, "Group", "마커", depth=1), "Table")
+        table = s.get(s.get(w, "Group", ui_flows.label('마커', 'Marker', s.locale), depth=1), "Table")
 
         def values(e, depth=5):
             if not depth:
@@ -136,7 +136,10 @@ def markers(s):
     # Closing the marker list can leave the command disabled until a track has focus.
     s.focus(labels[0])
     select(s, labels)
-    menu_any(s, ("탐색", "기타"), MARKERS_FROM_SELECTION)
+    if s.locale == "en-US":
+        menu_any(s, ("탐색", "기타"), MARKERS_FROM_SELECTION[1:])
+    else:
+        menu_any(s, ("탐색", "기타"), MARKERS_FROM_SELECTION)
     time.sleep(0.7)
     rows = positions(s)
     require(
@@ -173,10 +176,10 @@ def cut_lead(s):
     first = next(row for row in s.rows()[0] if s.v(row, "Description") == next(
         s.v(area, "Description") for area in s.rows()[1] if any(
             (s.v(e, "Description") or "").split(",")[0].strip() == LEAD for e in s.find(area, "LayoutItem", depth=1))))
-    radio = s.get(first, "RadioButton", "포커스 있음")
+    radio = s.get(first, "RadioButton", ui_flows.find("track_focus", s.locale)["title"])
     s.press(radio, w)
     time.sleep(0.4)
-    if s.v(radio, "Value") != 1:
+    if ui_flows.needs_focus_click(s.v(radio, "Value")):
         s.click(w, radio)
     require(s.v(radio, "Value") == 1, "track_not_focused")
     for name, region in regions():
@@ -185,14 +188,15 @@ def cut_lead(s):
     require([name for name, region in regions() if s.v(region, "Selected")] == [LEAD], "region_selection_changed")
     s.menu("탐색", "선택 범위로 로케이터 설정 및 사이클 활성화")
     time.sleep(0.6)
-    edit = s.get(s.get(s.el(s.ax.app, "MenuBar"), "MenuBarItem", CUT_SECTION[0], depth=1), "Menu", depth=1)
+    cut = ui_flows.pipeline_menu(CUT_SECTION, s.locale)
+    edit = s.get(s.get(s.el(s.ax.app, "MenuBar"), "MenuBarItem", cut[0], depth=1), "Menu", depth=1)
     for _ in range(8):
         titles = [s.v(item, "Title") for item in s.kids(edit)]
-        if CUT_SECTION[1] in titles:
+        if cut[1] in titles:
             break
         time.sleep(0.5)
     s.log("edit menu", titles)
-    s.menu(*CUT_SECTION)
+    s.menu(*ui_flows.pipeline_menu(CUT_SECTION, s.locale))
     del s.meta["lanes"][LEAD]
     wait(lambda: sorted(name for name, _ in regions()) == sorted(s.meta["lanes"]), "bar before the pickup removed")
     s.select_all()          # also turns the cycle off that setting the locators turned on
@@ -240,14 +244,14 @@ def choose_tracks(s, members):
         # A slow Logic may not have enabled the menu command yet: re-select and re-read, bounded.
         select(s, members)
         bar = s.el(s.ax.app, "MenuBar")
-        edit = s.get(bar, "MenuBarItem", "편집", depth=1)
+        edit = s.get(bar, "MenuBarItem", ui_flows.label('편집', 'Edit', s.locale), depth=1)
         root = s.get(edit, "Menu", depth=1)
-        permitted = {"선택한 리전/셀/폴더의 트랙 선택", "선택한 리전/폴더의 트랙 선택"}
+        permitted = {ui_flows.label('선택한 리전/셀/폴더의 트랙 선택', 'Select Tracks of Selected Regions/Cells/Folders', s.locale), ui_flows.label('선택한 리전/폴더의 트랙 선택', 'Select Tracks of Selected Regions/Folders', s.locale)}
         choices = []
         for item in s.kids(root):
             if s.v(item, "Title") in permitted:
                 choices.append(item)
-            if s.v(item, "Title") in ("선택", "선택 항목"):
+            if s.v(item, "Title") in (ui_flows.label('선택', 'Select', s.locale), ui_flows.label('선택 항목', 'Selection', s.locale)):
                 for menu in s.find(item, "Menu", depth=1):
                     choices.extend(e for e in s.kids(menu) if s.v(e, "Title") in permitted)
         enabled = [e for e in choices if s.v(e, "Enabled")]
@@ -273,11 +277,11 @@ def create_submix(s, name, members):
 
     def options():
         front = s.front()
-        if front and not s.same(front, w) and s.fresh(front) and s.v(front, "Title") == "새로운 Track Stack":
+        if front and not s.same(front, w) and s.fresh(front) and s.v(front, "Title") == ui_flows.label('새로운 Track Stack', 'New Track Stack', s.locale):
             return front, front
         if s.same(front, w):
             sheets = s.find(w, "Sheet", depth=1)
-            if len(sheets) == 1 and s.find(sheets[0], "Button", "생성"):
+            if len(sheets) == 1 and s.find(sheets[0], "Button", ui_flows.label('생성', 'Create', s.locale)):
                 return w, sheets[0]
 
     owner, sheet = wait(options, "summing stack sheet", 12)
@@ -286,16 +290,16 @@ def create_submix(s, name, members):
             [
                 r
                 for r in s.find(sheet, "RadioButton")
-                if s.v(r, "Title") in ("서밍 스택", "서밍") or s.v(r, "Description") in ("서밍 스택", "서밍")
+                if s.v(r, "Title") in (ui_flows.label('서밍 스택', 'Summing Stack', s.locale), ui_flows.label('서밍', 'Summing', s.locale)) or s.v(r, "Description") in (ui_flows.label('서밍 스택', 'Summing Stack', s.locale), ui_flows.label('서밍', 'Summing', s.locale))
             ],
             "summing mode",
         )
         if s.v(radio, "Value") == 0:
             s.press(radio, owner)
         require(s.v(radio, "Value") == 1 and s.same(s.own, w), "unconfirmed_summing_mode")
-        button = s.get(sheet, "Button", "생성")
+        button = s.get(sheet, "Button", ui_flows.label('생성', 'Create', s.locale))
     except Exception:
-        s.press(s.get(sheet, "Button", "취소"), owner)
+        s.press(s.get(sheet, "Button", ui_flows.label('취소', 'Cancel', s.locale)), owner)
         raise
     s.press(button, owner)
     wait(s.in_project, "return to arrangement")
@@ -303,7 +307,7 @@ def create_submix(s, name, members):
     after = read_headers(s)
     require(after[first][1] and after[:first] + after[first + 1 :] == before, "stack_children_changed")
     main = s.rows()[0][first]
-    require(s.v(s.get(main, "RadioButton", ui_flows.find("track_focus")["title"]), "Value") == 1, "stack_focus_changed")
+    require(s.v(s.get(main, "RadioButton", ui_flows.find("track_focus", s.locale)["title"]), "Value") == 1, "stack_focus_changed")
     s.menu("트랙", "트랙 이름 변경")
 
     def rename_field():

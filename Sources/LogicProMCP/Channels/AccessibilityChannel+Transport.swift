@@ -146,25 +146,6 @@ extension AccessibilityChannel {
         return encodeResult(["tempo": tempo])
     }
 
-    /// A control bar control by the name its operation uses: how it is found, what the receipt calls
-    /// it (an API contract since #255), and the state asked for. Nil asks for the other state.
-    private static func controlBarControl(
-        _ name: String
-    ) -> (labels: AXLocalePolicy.LabelSet, reportAs: String, desired: Bool?)? {
-        switch name {
-        case AXLocalePolicy.cycleRangeLabel.canonical: return (AXLocalePolicy.transportCycleControl, name, nil)
-        case "Metronome": return (AXLocalePolicy.transportMetronomeControl, name, nil)
-        case "CountIn":
-            return (AXLocalePolicy.transportCountInControl, AXLocalePolicy.transportCountInControl.canonical, nil)
-        case "AutoPunch":
-            return (AXLocalePolicy.transportAutopunchControl, AXLocalePolicy.transportAutopunchControl.canonical, nil)
-        case "Play": return (AXLocalePolicy.transportPlayControl, name, true)
-        case AXLocalePolicy.transportRecordControl.canonical:
-            return (AXLocalePolicy.transportRecordControl, name, true)
-        default: return nil
-        }
-    }
-
     static func defaultToggleTransportButton(
         named name: String,
         runtime: AXLogicProElements.Runtime = .production
@@ -195,7 +176,7 @@ extension AccessibilityChannel {
                 return playing || recording
             }
         } else {
-            guard let control = controlBarControl(name) else {
+            guard let control = UIFlow.controlBarControl(name) else {
                 return .notSent("Unsupported transport control: \(name)")
             }
             // Autopunch: the bar's direct mode control, never the nested Customize Control Bar option.
