@@ -502,6 +502,7 @@ struct TrackRungOrderTests {
         let result = rig.toggle("Mute", false, runtime: logic)
         #expect(result["state"] as? String == "C")
         #expect(result["error"] as? String == "selection_not_exclusive")
+        #expect(result["selection_check"] as? String == "exclusive_selection_confirmation")
         #expect(rig.presses == ["Mute"], "a press followed a selection write")
     }
 

@@ -3,14 +3,71 @@
 import argparse
 import json
 import os
+import queue
 import shutil
 import signal
 import subprocess
 import time
+import traceback
 from contextlib import contextmanager
 from pathlib import Path
 
 from recipe_runner import FIXTURE, Live
+
+
+def describe(error):
+    frame = traceback.extract_tb(error.__traceback__)[-1]
+    return f"{Path(frame.filename).name}:{frame.lineno} {type(error).__name__} {error}"
+
+
+def observe(it, phase):
+    """Read both selection surfaces as found. Never reveal a pane to diagnose a failed toggle."""
+    def read(fn):
+        try:
+            return fn()
+        except TimeoutError:
+            raise
+        except Exception as error:
+            return "unread: " + describe(error)
+
+    def element(e):
+        return [it.get(e, attr) for attr in ("AXRole", "AXTitle", "AXDescription")] if e is not None else None
+
+    def mixer():
+        areas = []
+        for area in it.project_mixers(it.window()):
+            strips = [e for e in it.ax.children(area) if it.get(e, "AXRole") == "AXLayoutItem"]
+            selected = it.get(area, "AXSelectedChildren")
+            areas.append(dict(count=len(strips), selected=None if selected is None else [
+                dict(index=strips.index(e) if e in strips else None, name=it.strip(e)["name"]) for e in selected],
+                row_flags=[it.get(e, "AXSelected") for e in strips]))
+        return areas
+
+    state = dict(windows=read(lambda: [element(w) for w in it.get(it.app(), "AXWindows")]),
+                 focused_window=read(lambda: element(it.get(it.app(), "AXFocusedWindow"))),
+                 focus=read(lambda: element(it.get(it.app(), "AXFocusedUIElement"))),
+                 tracks=read(it.read_tracks), selected=read(it.read_tracks_selected), mutes=read(it.read_mutes),
+                 visible=read(it.read_mixer_visible), mixers=read(mixer))
+    it.note(phase=phase, window=state)
+    return state
+
+
+class Results(set):
+    def __init__(self):
+        super().__init__()
+        self.failures = {}
+
+    @contextmanager
+    def point(self, it, label):
+        try:
+            yield
+        except TimeoutError:
+            raise
+        except Exception as error:
+            state = observe(it, label + "-failed")
+            self.failures[label] = f"{describe(error)} window={state}"
+        else:
+            self.add(label)
 
 
 @contextmanager
@@ -35,6 +92,10 @@ def fixture(binary, out):
         it.bring(it.L.LOGIC_BUNDLE)
         it.ready()
         yield it
+    except TimeoutError:
+        raise
+    except Exception as error:
+        raise RuntimeError(f"{describe(error)} window={observe(it, 'setup-failed')}") from error
     finally:
         signal.alarm(75)
         try:
@@ -62,7 +123,7 @@ def run(points, measure):
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     out = args.out.resolve()
-    passed = set()
+    passed = Results()
     reason = "not observed"
 
     def timeout(*_):
@@ -74,21 +135,29 @@ def run(points, measure):
     try:
         out.mkdir(parents=True)
         with fixture(args.binary.resolve(strict=True), out) as it:
-            measure(it, passed)
+            try:
+                measure(it, passed)
+            except (Exception, KeyboardInterrupt) as error:
+                reason = describe(error)
+                if not isinstance(error, (TimeoutError, KeyboardInterrupt)):
+                    reason += f" window={observe(it, 'unexpected-error')}"
         passed.add("cleanup")
     except (Exception, KeyboardInterrupt) as error:
-        reason = " ".join(str(error).split()) or type(error).__name__
+        reason = describe(error)
     finally:
         signal.alarm(0)
     points = [*points, "cleanup"]
     for point in points:
-        print(f"PASS {point}" if point in passed else f"FAIL {point} {reason}")
+        detail = passed.failures.get(point, reason)
+        if detail == "not observed" and passed.failures:
+            detail = f"blocked by {next(iter(passed.failures))}"
+        detail = " ".join(detail.split())
+        print(f"PASS {point}" if point in passed else f"FAIL {point} {detail}")
     print(f"RESULT {len(passed)}/{len(points)}")
     return int(set(points) != passed)
 
 
-def measure(it, passed):
-    it.start()
+def toggle_cycle(it, passed):
     names = it.read_tracks()
     index, = it.read_tracks_selected()
     if not all(names) or len(set(names)) != len(names):
@@ -116,18 +185,40 @@ def measure(it, passed):
 
     check(before)
     passed.add("fresh-tracks")
-    for label, expected in [("tracks.mute", changed), ("restore", before)]:
+
+    def write(label, initial, expected):
+        state = observe(it, label + "-before")
+        if state["tracks"] != names or state["selected"] != [index]:
+            raise RuntimeError("track identity or selection changed before write")
+        if state["mutes"] != sorted(initial):
+            raise RuntimeError(f"cannot establish pre-write mutes {initial}")
         reply, refused = it.call("tracks.mute", {"index": index, "enabled": index in expected})
-        check(expected)
+        observe(it, label + "-after")
+        try:
+            check(expected)
+        except RuntimeError as error:
+            raise RuntimeError(f"{error}; reply={reply}") from error
         if refused or reply.get("state") != "A":
             raise RuntimeError(f"unverified call {reply}")
-        passed.add(label)
-    check(before)
-    passed.add("following-read")
+
+    with passed.point(it, "tracks.mute"):
+        write("tracks.mute", before, changed)
+    with passed.point(it, "restore"):
+        actual = set(it.read_mutes())
+        if actual != changed:
+            raise RuntimeError(f"no proven mutation to restore, AX mutes {actual}, baseline {before}")
+        write("restore", changed, before)
+    with passed.point(it, "following-read"):
+        check(before)
 
 
-def caller(it, passed):
-    measure(it, passed)
+def measure(it, passed):
+    it.start()
+    with passed.point(it, "fresh-tracks"):
+        toggle_cycle(it, passed)
+
+
+def reveal(it):
     index, = it.read_tracks_selected()
     names = it.read_tracks()
     # Only the probe's disposable document is touched. Test the hidden path even if it opened visible.
@@ -150,24 +241,40 @@ def caller(it, passed):
         front, started = it.front(), time.monotonic()
         request = it.submit("tools/call", {"name": "logic_project", "arguments": {
             "command": "inspect_session", "params": params}})
-        while not it.read_mixer_visible():
-            if not it.lines.empty() or time.monotonic() - started > 90:
-                raise RuntimeError("AX never observed the server reveal the Mixer")
-            time.sleep(0.01)
-        result = it.receive(request, 90).get("result", {})
+        revealed = False
+        while request not in it.pending and time.monotonic() - started < 90:
+            if it.read_mixer_visible():
+                revealed = True
+                break
+            try:
+                message = json.loads(it.lines.get_nowait())
+            except queue.Empty:
+                time.sleep(0.01)
+                continue
+            if "id" in message:
+                it.pending[message["id"]] = message
+        result = it.receive(request, 90 - (time.monotonic() - started)).get("result", {})
         hidden, refused = it.record_reply("project.inspect_session", params, front, started, result)
+        if not revealed:
+            raise RuntimeError("AX never observed the server reveal the Mixer, see records.jsonl")
         if (it.read_mixer_visible() or it.get(it.app(), "AXFocusedUIElement") != focus
                 or it.read_tracks_selected() != [index] or it.read_tracks() != names or it.read_mutes() != mutes):
             raise RuntimeError("hidden Mixer, focus, selection or tracks not restored by inspect_session")
         if (refused or hidden.get("sources", {}).get("strips") != "ax_request_read"
                 or expected not in [r["name"] for r in hidden["strips"]["rows"]]):
             raise RuntimeError("inspect_session did not read the independently observed hidden strip")
-        passed.add("inspect-session-reveal")
+
     finally:
         if visible and not it.read_mixer_visible():
             it.ax.perform(it.pane("mixer"), "AXPress")
             if not it.settle("mixer_visible", bool):
                 raise RuntimeError("original visible Mixer not restored")
+
+
+def associations(it, passed):
+    index, = it.read_tracks_selected()
+    names = it.read_tracks()
+    visible = it.read_mixer_visible()
     # Associations are available only on an already exposed Mixer (docs/API.md).
     with it.mixer_for_read():
         def selection():
@@ -181,22 +288,29 @@ def caller(it, passed):
         if before[0] != [index] or before[2] != names[index] or before[4] is None:
             raise RuntimeError("no single selected AX track and strip with readable focus")
         report, refused = it.call("project.inspect_session", {"allow_ui_navigation": True})
-        if refused or report.get("sources", {}).get("tracks") != "ax_request_read":
-            raise RuntimeError(f"fresh inspect_session unavailable {report.get('error')}")
-        row, = [r for r in report["tracks"]["rows"] if r["track_index"] == index]
-        strip, = [r for r in report["strips"]["rows"] if r["strip_index"] == before[1]]
-        link, = [a for a in report["associations"]["rows"] if a["track_index"] == index]
-        if (report["sources"]["strips"] != "ax_request_read" or row["name"] != before[2]
-                or strip["name"] != before[2] or not row.get("track_ref") or not strip.get("mixer_strip_ref")
-                or link["track_ref"] != row["track_ref"] or link["mixer_strip_ref"] != strip["mixer_strip_ref"]
-                or link["source"] != "held_exclusive_selection_focus"):
-            raise RuntimeError(f"selected AX pair disagrees with {link}")
-        passed.add("inspect-session-association")
+        with passed.point(it, "inspect-session-association"):
+            if refused or report.get("sources", {}).get("tracks") != "ax_request_read":
+                raise RuntimeError(f"fresh inspect_session unavailable {report.get('error')}")
+            row, = [r for r in report["tracks"]["rows"] if r["track_index"] == index]
+            strip, = [r for r in report["strips"]["rows"] if r["strip_index"] == before[1]]
+            link, = [a for a in report["associations"]["rows"] if a["track_index"] == index]
+            if (report["sources"]["strips"] != "ax_request_read" or row["name"] != before[2]
+                    or strip["name"] != before[2] or not row.get("track_ref") or not strip.get("mixer_strip_ref")
+                    or link["track_ref"] != row["track_ref"] or link["mixer_strip_ref"] != strip["mixer_strip_ref"]
+                    or link["source"] != "held_exclusive_selection_focus"):
+                raise RuntimeError(f"selected AX pair disagrees with {link}")
         if selection() != before or it.read_tracks() != names:
             raise RuntimeError("AX focus, mutes, selection or inventory changed")
     if it.read_mixer_visible() != visible:
         raise RuntimeError("Mixer visibility changed")
-    passed.add("inspect-session-restore")
+
+
+def caller(it, passed):
+    measure(it, passed)
+    with passed.point(it, "inspect-session-reveal"):
+        reveal(it)
+    with passed.point(it, "inspect-session-restore"):
+        associations(it, passed)
 
 
 if __name__ == "__main__":

@@ -156,11 +156,20 @@ enum ControlSelection {
         !headerOnly && AccessibilityChannel.selectionIsExclusive(index: index, runtime: runtime)
     }
 
-    static func mixerTargets(_ index: Int, runtime: AXLogicProElements.Runtime) -> Bool {
-        guard let mixer = Mixer.read(runtime), mixer.selected == [index] else { return false }
-        return AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips,
+    static func mixerTargets(_ index: Int, runtime: AXLogicProElements.Runtime, beforeKey: Bool = false) -> Bool {
+        guard let mixer = Mixer.read(runtime) else {
+            if beforeKey { Log.info("Toggle key refused: no readable Mixer selection", subsystem: "ax") }
+            return false
+        }
+        guard mixer.selected == [index] else {
+            if beforeKey { Log.info("Toggle key refused: Mixer selected \(mixer.selected), expected [\(index)]", subsystem: "ax") }
+            return false
+        }
+        let mapped = AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips,
             runtime: runtime, requireUniqueMapping: true, allowAll: true) == nil ||
             AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips, runtime: runtime) == nil
+        if beforeKey && !mapped { Log.info("Toggle key refused: Mixer layout", subsystem: "ax") }
+        return mapped
     }
 
     // A key cannot address a track outside the selection. Use its own native button
