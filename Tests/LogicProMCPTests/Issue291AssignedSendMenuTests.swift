@@ -819,15 +819,6 @@ struct Issue291AssignedSendMenuTests {
             f.b.setChildren(f.b.element(291_982), [probe.bus, duplicate])
         }
         let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1").message))
-        // An unread input elsewhere is reported. A receiver on the path whose output does not read could lead back here.
-        if fault == "late_unreadable_input" {
-            #expect(probe.busLookupFaultReached)
-            #expect(body["state"] as? String == "A", "\(body)")
-            #expect(body["dependency_check"] as? String == "unverified")
-            #expect(body["dependency_unread"] as? String == "input")
-            #expect(probe.pressed == ["Bus 1 → Aux 1"])
-            return
-        }
         #expect(body["state"] as? String == "C", "Actual Bus guard response: \(body)")
         let attempted = try #require(body["write_attempted"] as? Bool)
         #expect(!attempted)
@@ -837,7 +828,7 @@ struct Issue291AssignedSendMenuTests {
         switch fault {
         case "no_receiver", "late_receiver": expectedError = "bus_has_no_receiver"
         case "loop", "late_loop": expectedError = "routing_cycle"
-        case "dependency", "late_dependency": expectedError = "routing_dependency_unknown"
+        case "dependency", "late_dependency", "late_unreadable_input": expectedError = "routing_dependency_unknown"
         default: expectedError = "stale_target_reference"
         }
         #expect(body["error"] as? String == expectedError)
