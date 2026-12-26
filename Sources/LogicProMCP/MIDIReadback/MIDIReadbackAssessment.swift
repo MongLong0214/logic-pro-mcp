@@ -506,15 +506,22 @@ struct SavedEventTiming: Sendable {
         let digits = value.prefix { ($0.isASCII && $0.isNumber) || $0 == "," }
         guard !digits.isEmpty, parseCount(value) == total else { return false }
         let unit = value.dropFirst(digits.count)
+<<<<<<< HEAD
         guard let suffix = AXLocalePolicy.eventCountSuffix(locale: locale, total: total) else { return false }
         return unit == suffix
+=======
+        return AXLocalePolicy.matchesEventListCountUnit(unit, total: total, locale: locale)
+>>>>>>> 7687ed4ac6796316fe79da3429af152ca3925a43
     }
 
     static func resolve(_ rows: [RawEventRow], notes: [LogicProjectData.Note], origin: Int64,
                         locale: String) -> Self? {
         let ppq = LogicProjectData.Regions.ppq
         guard origin >= 0,
+<<<<<<< HEAD
               ["en-US", "ko-KR"].contains(locale),
+=======
+>>>>>>> 7687ed4ac6796316fe79da3429af152ca3925a43
               let noteStatus = AXLocalePolicy.eventListNoteStatus(locale: locale),
               rows.allSatisfy({ row in
                   row.count == 8 && row[.init(id: AXLocalePolicy.eventListColumnStatus.canonical)]?.valueDescription

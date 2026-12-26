@@ -934,9 +934,8 @@ extension TrackDispatcher {
             payload["cleanup_hint"] = "Track \(gmLane) (\"\(laneName)\") is empty now. Remove it with logic_tracks delete and "
                 + (laneName != gmLaneName || renewed.filter { $0.name == gmLaneName }.count == 1 ? "{ index: \(gmLane), expected_name: \"\(laneName)\" }." : "a name of its own first: logic_tracks rename { index: \(gmLane), name: ... }; another track has the same name.")
         }
-        if let intent, await cache.currentProjectIdentity() == intent.before.project {
-            payload["sequence_ref"] = SelectedMIDIRegion.bindRecording(intent, cache: cache, region: moved)
-        }
+        payload.merge(RecordedMIDIIntent.referenceFields(intent, project: await cache.currentProjectIdentity(),
+                                                        cache: cache, region: moved)) { _, new in new }
         return jsonToolTextResult(payload)
     }
 
@@ -1198,11 +1197,10 @@ extension TrackDispatcher {
                     verifySource: verifySource
                 ) {
                 case .verified(var payload):
-                    if let intent, await cache.currentProjectIdentity() == intent.before.project,
-                       let name = payload["region_name"] as? String,
-                       let region = regions.first(where: { $0.trackIndex == createdTrack && $0.name == name }) {
-                        payload["sequence_ref"] = SelectedMIDIRegion.bindRecording(intent, cache: cache, region: region)
-                    }
+                    let name = payload["region_name"] as? String
+                    let region = regions.first(where: { $0.trackIndex == createdTrack && $0.name == name })
+                    payload.merge(RecordedMIDIIntent.referenceFields(intent, project: await cache.currentProjectIdentity(),
+                                                                    cache: cache, region: region)) { _, new in new }
                     return jsonToolTextResult(payload)
                 case .failed(let payload):
                     if (complete || !sawComplete), shouldPreferRecordSequenceFailure(candidate: payload, over: bestFailure) {
@@ -1434,6 +1432,20 @@ struct RecordedMIDIIntent: Sendable {
     let artifactDigest: Data
     let before: SelectedMIDIRegion.RecordingBaseline
 
+    // The Arrange result is independent of the optional note-comparison reference.
+    static func referenceFields(_ intent: Self?, project: StateCache.ProjectIdentity?, cache: StateCache,
+                                region: RegionInfo?) -> [String: Any] {
+        guard let intent else { return ["sequence_ref_unavailable": "pre_write_identity_or_inventory_unavailable"] }
+        guard let project else { return ["sequence_ref_unavailable": "post_write_project_identity_unread"] }
+        guard !SelectedMIDIRegion.projectChanged(intent.before.project, project) else {
+            return ["sequence_ref_unavailable": "project_changed"]
+        }
+        guard let region, let token = SelectedMIDIRegion.bindRecording(intent, cache: cache, region: region) else {
+            return ["sequence_ref_unavailable": "unique_physical_region_delta_unproven"]
+        }
+        return ["sequence_ref": token]
+    }
+
     static func notes(_ events: [SMFWriter.NoteEvent], bar: Int) -> [MIDINoteEvent] {
         events.map { event in
             MIDINoteEvent(pitch: event.pitch, startTicks: (Int64(bar) - 1) * 1920 + Int64(event.offsetTicks),
@@ -1442,7 +1454,11 @@ struct RecordedMIDIIntent: Sendable {
     }
 
     fileprivate init?(events: [SMFWriter.NoteEvent], bar: Int, data: Data, project: StateCache.ProjectIdentity?) {
-        guard let project, let baseline = SelectedMIDIRegion.recordingBaseline(project) else { return nil }
+        guard let project else {
+            Log.info("MIDI recording missing pre-write project identity", subsystem: "midi")
+            return nil
+        }
+        guard let baseline = SelectedMIDIRegion.recordingBaseline(project) else { return nil }
         self.init(events: events, bar: bar, data: data, before: baseline)
     }
 

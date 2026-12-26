@@ -3217,7 +3217,16 @@ struct QualificationTransport: Sendable {
         field: String,
         phase: String
     ) throws -> (value: RestorableValue, raw: String, trackRef: String) {
+<<<<<<< HEAD
         let data = try refreshedTracks(session, id: id, phase: phase)
+=======
+        // Use the refresh operation's budget, keeping the independent track read
+        // authoritative even when the optional refresh cannot be observed.
+        _ = try? invoke(
+            session, id: id, tool: "logic_system", command: "refresh_cache",
+            params: [:], phase: "\(phase).refresh", timeout: try Self.readProbeRefreshTimeout())
+        let data = try resourceReadback(session, id: id + 1, uri: "logic://tracks", phase: phase)
+>>>>>>> 7687ed4ac6796316fe79da3429af152ca3925a43
         let raw = String(decoding: data, as: UTF8.self)
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rows = object["data"] as? [[String: Any]],

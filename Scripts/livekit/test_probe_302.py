@@ -8,6 +8,26 @@ import probe_302 as probe
 
 
 class Probe302Tests(unittest.TestCase):
+    def test_control_track_uses_region_parent_not_selected_track(self):
+        it = Mock()
+        it.read_tracks.return_value = ["A", "B", "Deluxe Classic", "Studio Grand"]
+        it.headers.return_value = ["A", "B", "Target", "Owner"]
+        it.regions.return_value = ["Lane302Test"]
+        it.get.side_effect = lambda node, attr: "Owner" if attr == "AXParent" else node
+        it.call.return_value = ({}, False)
+        it.settle.return_value = ["A", "B", "Deluxe Classic", "Lane302Owner"]
+        probe.distinguish_owner(it)
+        it.call.assert_called_once_with("tracks.rename", {"index": 3, "name": "Lane302Owner"})
+        it.save_rail.assert_called_once_with(force=True)
+
+    def test_empty_selection_uses_project_zoom_minimum(self):
+        it = Mock()
+        it.get.side_effect = [.05, .05]
+        it.ax.set.return_value = 0
+        with patch.object(probe.time, "sleep"):
+            probe.fit_empty_selection(it)
+        it.ax.set.assert_called_once_with(it.arrange_control.return_value, "AXValue", .05)
+
     def test_existing_document_is_never_removed(self):
         with tempfile.TemporaryDirectory() as folder:
             existing = Path(folder) / "Observation.logicx"
@@ -35,6 +55,7 @@ class Probe302Tests(unittest.TestCase):
     def test_wrong_table_has_window_evidence_and_failure_location(self):
         it = Mock()
         it.window.return_value = "win"
+        it.headers.return_value = []
         it.regions.return_value = ["region"]
         it.ax.children.side_effect = lambda node: {"win": ["pane"], "pane": ["table"]}.get(node, [])
         it.L.matches.side_effect = lambda text, key: text == "Event"
