@@ -511,6 +511,22 @@ extension AccessibilityChannel {
                 "The approved output's retained footprint changed; nothing was selected.", cleanup)
         }
 
+        // A physical output popup can offer destinations without echoing the
+        // current route. Only a fully read, unmarked menu permits relying on
+        // the bound slot and expected_current alone. A partial echo conflicts.
+        func currentRouteAgrees() -> Bool {
+            var unmarked = false
+            if let checked = currentRoutingMenuAssignment(in: root, runtime: runtime.ax,
+                inputBusOnly: false, observingUnmarkedMenu: { unmarked = true }) {
+                return checked == before
+            }
+            guard unmarked, physical != nil, expected == before, !noOutputChange else { return false }
+            if case .bus = before { return false }
+            if case .bus = destination { return false }
+            unverified("Output menu omitted the current route. The bound slot matched expected_current.", &extras)
+            return true
+        }
+
         do {
             guard formats.matches(strip, runtime: runtime.ax, extras: &extras),
                   case .item(let current, let currentPath) = outputMenuChoice(
@@ -518,7 +534,7 @@ extension AccessibilityChannel {
                   CFEqual(current, item), currentPath == path,
                   AXHelpers.getAttribute(current, kAXEnabledAttribute, runtime: runtime.ax) as Bool? == true,
                   AXLogicProElements.outputSlotDestination(in: strip, runtime: runtime.ax) == beforeLabel,
-                  currentOutputMenuAssignment(in: root, runtime: runtime.ax) == before,
+                  currentRouteAgrees(),
                   agrees(AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportPlayControl, runtime: runtime), false, "Play reread unavailable", &extras),
                   agrees(AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportRecordControl, runtime: runtime), false, "Record reread unavailable", &extras) else {
                 let cleanup = await closeOutputPopup(runtime: runtime, timing: timing, waitForSelfClose: false,
@@ -1335,6 +1351,7 @@ extension AccessibilityChannel {
 
     private static func currentRoutingMenuAssignment(
         in root: AXUIElement, runtime: AXHelpers.Runtime, inputBusOnly: Bool,
+        observingUnmarkedMenu: (() -> Void)? = nil,
         observingAllocationCandidates: (([Int]) -> Void)? = nil,
         observingBusNumbers: (([Int]) -> Void)? = nil
     ) -> OutputAssignment? {
@@ -1351,12 +1368,14 @@ extension AccessibilityChannel {
         }
         return checkedRoutingMenuAssignment(in: root, runtime: runtime, isInput: false, neutral: .noOutput,
             destination: destination, isBus: { if case .bus = $0 { return true }; return false },
+            observingUnmarkedMenu: observingUnmarkedMenu,
             observingAllocationCandidates: observingAllocationCandidates, observingBusNumbers: observingBusNumbers)
     }
 
     private static func checkedRoutingMenuAssignment<Assignment: Equatable>(
         in root: AXUIElement, runtime: AXHelpers.Runtime, isInput: Bool, neutral: Assignment,
         destination: (String) -> Assignment?, isBus: (Assignment) -> Bool,
+        observingUnmarkedMenu: (() -> Void)? = nil,
         observingAllocationCandidates: (([Int]) -> Void)? = nil,
         observingBusNumbers: (([Int]) -> Void)? = nil
     ) -> Assignment? {
@@ -1373,6 +1392,7 @@ extension AccessibilityChannel {
         }
         guard let roots = titledMenuItems(of: root, runtime: runtime) else { return nil }
         var echo: [Assignment] = []
+        var hasRouteEntry = false
         for item in roots where !item.hasSubmenu {
             guard let assignment = destination(item.title) else {
                 if isInput || OutputAssignment.isBusMenuItemTitle(item.title, receiverArrow: receiverArrow) {
@@ -1380,13 +1400,15 @@ extension AccessibilityChannel {
                 }
                 continue
             }
+            if assignment != neutral { hasRouteEntry = true }
             guard let checked = mark(item.element), checked == "" || checked == "✓" else { return nil }
             if checked == "✓" { echo.append(assignment) }
         }
-        guard echo.count == 1, let current = echo.first else { return nil }
+        guard echo.count == 1 || (echo.isEmpty && !hasRouteEntry && observingUnmarkedMenu != nil) else { return nil }
         var checkedLeaves: [Assignment] = []
         var branches: [(String,AXUIElement)] = []
         if isInput {
+            guard let current = echo.first else { return nil }
             guard case .found = submenu(titled: AXLocalePolicy.outputPopupBusSubmenuTitle, among: roots, runtime: runtime) else { return nil }
             if current != neutral, !isBus(current) {
                 guard case .found = submenu(titled: AXLocalePolicy.unassignedInputSlotLabel, among: roots, runtime: runtime) else { return nil }
@@ -1441,6 +1463,13 @@ extension AccessibilityChannel {
                 }
             }
             if busNumbers != nil { observingAllocationCandidates?(candidates.sorted()) }
+        }
+        guard let current = echo.first else {
+            if checkedLeaves.isEmpty, menuKind(roots) == .output,
+               branches.contains(where: { AXLocalePolicy.outputPopupOutputSubmenuTitle.matches($0.0, mode: .exact) }) {
+                observingUnmarkedMenu?()
+            }
+            return nil
         }
         let agrees = current == neutral ? checkedLeaves.isEmpty : checkedLeaves.count == 1 && checkedLeaves.first == current
         guard agrees else { return nil }

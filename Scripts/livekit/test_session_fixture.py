@@ -34,6 +34,54 @@ class SessionFixtureTests(unittest.TestCase):
         self.assertEqual((data["unnamed"], data["outside"], data["scroll"]), ([1], [1], [.5]))
         self.assertTrue(data["folded"])
 
+    def test_mixer_exposure_keeps_narrower_strips_and_records_raw_routes(self):
+        for first in (0, 1):
+            live = Mock()
+            state = [first]
+            tree = {"pane": ["toolbar", "area"], "toolbar": ["width"], "width": ["small", "large"],
+                    "area": ["a", "b"], "a": ["out"], "b": ["out"]}
+            roles = dict(toolbar="AXGroup", width="AXRadioGroup", small="AXRadioButton", large="AXRadioButton",
+                         a="AXLayoutItem", b="AXLayoutItem", out="AXButton")
+            def get(e, k):
+                if k == "AXRole":
+                    return roles.get(e)
+                if k == "AXValue" and e in ("small", "large"):
+                    return int(e == ("small", "large")[state[0]])
+                return {("area", "AXParent"): "pane", ("toolbar", "AXDescription"): "Mixer",
+                        ("out", "AXDescription"): "output" if state[0] else "Stereo Out"}.get((e, k))
+            live.get.side_effect = get
+            live.project_mixers.return_value = ["area"]
+            live.pane.return_value = None
+            live.ax.children.side_effect = lambda e: tree.get(e, [])
+            live.ax.perform.side_effect = lambda e, action: state.__setitem__(0, ("small", "large").index(e))
+            live.ax.frame.side_effect = lambda e: (0, 0, 40 + 30*state[0] if e in ("a","b") else 75, 100)
+            live.front.return_value = "com.apple.logic10"
+            with patch.object(fixture, "owned"), patch.object(fixture, "select_mode"), patch("time.sleep"), patch("builtins.print"):
+                fixture.prepare_mixer(live)
+            self.assertEqual(state[0], 0)
+            self.assertIn("Stereo Out", str(live.note.call_args))
+            self.assertIn("output", str(live.note.call_args_list))
+
+    def test_clipped_bank_scrolls_only_the_owned_horizontal_bar(self):
+        for owner in ("pane", "other"):
+            live = Mock()
+            live.project_mixers.return_value = ["area"]
+            live.ax.frame.side_effect = lambda e: {"area": (0, 0, 100, 100), "last": (120, 0, 20, 80),
+                                                   "bar": (0, 85, 100, 15)}[e]
+            attrs = {("area", "AXParent"): "pane", ("bar", "AXParent"): owner,
+                     ("bar", "AXRole"): "AXScrollBar", ("bar", "AXWindow"): "window",
+                     ("bar", "AXOrientation"): "AXHorizontalOrientation", ("bar", "AXValue"): .5}
+            live.get.side_effect = lambda e, k: attrs.get((e,k))
+            live.front.return_value = "com.apple.logic10"
+            live.ax.set.return_value = 0
+            with patch.object(fixture, "owned", return_value="window"), patch.object(fixture, "_route_sample"), \
+                    patch.object(fixture, "_strips", return_value=["last"]), patch("time.sleep"):
+                fixture._expose_tail(live, lambda x, y: "bar")
+            if owner == "pane":
+                live.ax.set.assert_called_once_with("bar", "AXValue", 1.0)
+            else:
+                live.ax.set.assert_not_called()
+
     def test_filter_menu_observation_cancels_without_choosing(self):
         live = Mock()
         children = {"owner": ["toolbar", "area"], "toolbar": ["button"],

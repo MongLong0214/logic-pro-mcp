@@ -611,6 +611,31 @@ struct Issue1600TrackSelectLogic13Tests {
         if command == "rename" { #expect(f.events.contains("rename:2")) } else { #expect(!f.events.contains("rename:2")) }
     }
 
+    @Test(arguments: ["filters", "wide", "partial", "named"])
+    func stripWidthRadiosCannotBeMistakenForTheModeGroup(layout: String) {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 1)
+        f.foldMixerToolbar(showMode: layout != "partial", showFilters: layout == "wide")
+        let toolbar = f.b.element(1_600_006), widths = f.b.element(1_600_071)
+        f.b.setRole(widths, kAXRadioGroupRole as String)
+        let buttons = [1, 0].map { value -> AXUIElement in
+            let button = f.b.element(1_600_072 + value)
+            f.b.setRole(button, kAXRadioButtonRole as String)
+            f.b.setAttribute(button, kAXValueAttribute as String, value)
+            return button
+        }
+        if layout == "named" { f.b.setAttribute(buttons[0], kAXDescriptionAttribute as String, "Tracks") }
+        f.b.setChildren(widths, buttons)
+        f.b.setChildren(toolbar, f.b.makeAXRuntime().children(toolbar) + [widths])
+        if layout == "partial" || layout == "named" {
+            let result = AXLogicProElements.selectTrackOutcome(at: 3, runtime: f.runtime, requireMixer: true)
+            #expect(result == .mixerRefused("mixer_view_unread"))
+            #expect(f.events.isEmpty)
+        } else {
+            #expect(f.outcome(3) == .selected)
+            #expect(f.mixerSelectedStrip == 3)
+        }
+    }
+
     @Test func partiallyFoldedMixerReportsTheLayoutEvenOnTheSelectedRow() {
         func check(_ f: Logic13SelectFixture, _ reason: String, target: Int = 2) {
             let outcome = AXLogicProElements.selectTrackOutcome(at: target, runtime: f.runtime, requireMixer: true)
