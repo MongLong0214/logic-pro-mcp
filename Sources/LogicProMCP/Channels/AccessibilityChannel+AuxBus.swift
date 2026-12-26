@@ -284,6 +284,7 @@ extension AccessibilityChannel {
     struct AuxPeers {
         var rows: [Int: (element: AXUIElement, baseline: AuxBus.Strip)] = [:]
         var valid = true
+        var unread = Set<Int>()
 
         static func placeholder(_ row: AuxBus.Strip) -> Bool {
             guard row.input == .unreadable, case .destination(let label) = row.output,
@@ -311,7 +312,7 @@ extension AccessibilityChannel {
     }
 
     static func exposeRedrawnAuxPeers(_ whole: WholeMixer, expected: [AuxBus.Strip], source: Int,
-                                      bus: Int, inserting: Bool = false, extras: inout [String: Any],
+                                      bus: Int, inserting: Bool = false, outputEdge: CGFloat? = nil, extras: inout [String: Any],
                                       runtime: AXLogicProElements.Runtime, timing: MixerPopupTiming,
                                       current: () -> Bool) async -> AuxPeers {
         let ax = runtime.ax
@@ -322,9 +323,20 @@ extension AccessibilityChannel {
               let frame = AXLogicProElements.elementFrame(first, runtime: ax),
               rows.count == expected.count + (inserting ? 1 : 0),
               let project = document(of: whole.window, runtime: runtime) else { return peers }
+        // Logic can temporarily scroll to the source during a redraw. Scroll To
+        // Outputs restores the pre-write trailing edge, even across an insertion.
+        let leftClipped = frame.maxX <= viewport.minX
+        let lastFrame = rows.last.flatMap { AXLogicProElements.elementFrame($0, runtime: ax) }
+        let shift: CGFloat
+        if leftClipped, let outputEdge, let lastFrame {
+            shift = outputEdge - lastFrame.maxX
+        } else { shift = 0 }
+        var newlyClipped = Set<Int>()
         let clipped = rows.indices.filter { i in
             guard let rect = AXLogicProElements.elementFrame(rows[i], runtime: ax) else { return false }
-            return rect.maxX <= viewport.minX || rect.minX >= viewport.maxX
+            if rect.maxX <= viewport.minX || rect.minX >= viewport.maxX { return true }
+            if rect.maxX + shift <= viewport.minX { newlyClipped.insert(i) }
+            return false
         }
         guard !clipped.isEmpty else { return peers }
         var inserted: Int?
@@ -347,6 +359,20 @@ extension AccessibilityChannel {
               let selected: [AXUIElement] = AXHelpers.getAttribute(active.mixer, kAXSelectedChildrenAttribute as String, runtime: ax)
         else { return AuxPeers() }
 
+        // Retain live evidence for drawn strips that the return trip will hide.
+        // Never substitute a receipt for a strip that differed while visible.
+        for i in newlyClipped where i != inserted {
+            let old = i - (inserted.map { $0 < i } == true ? 1 : 0)
+            guard old != source, expected[old].inputBus != bus else { continue }
+            let read = routing(of: rows[i], runtime: ax)
+            guard read == expected[old] else {
+                peers.valid = false
+                extras["changed_peer"] = i
+                return peers
+            }
+            peers.rows[i] = (rows[i], read)
+        }
+
         func item(_ label: AXLocalePolicy.LabelSet, in menu: AXUIElement) -> AXUIElement? {
             guard case .success(let children) = AXHelpers.childrenResult(menu, runtime: ax) else { return nil }
             var match: AXUIElement?
@@ -368,7 +394,7 @@ extension AccessibilityChannel {
                   document(of: whole.window, runtime: runtime) == project else { return false }
             return (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
         }
-        var unread = Set(peers.rows.keys)
+        var unread = Set(peers.rows.keys).subtracting(newlyClipped)
         var moved = false
         func visit() async -> Bool {
             var stage = "initial"
@@ -377,7 +403,6 @@ extension AccessibilityChannel {
             }
             let audio = AXLocalePolicy.mixerTypeFilterAudio
             let outputs = AXLocalePolicy.mixerScrollToOutputsMenuItem
-            let leftClipped = frame.maxX <= viewport.minX
             let stops = leftClipped ? [audio, outputs] : [outputs, audio]
             for (step, label) in stops.enumerated() {
                 stage = label.canonical + " view"
@@ -412,6 +437,7 @@ extension AccessibilityChannel {
                                 extras["changed_peer"] = i
                                 return false
                             }
+                            peers.rows[i] = (peer.element, read)
                             unread.remove(i)
                         }
                         return unread.isEmpty ? true : nil
@@ -422,7 +448,9 @@ extension AccessibilityChannel {
             guard held(), current() else { return false }
             var attempted = false
             let restored = await poll(timing.popup, every: timing.poll) { () -> Bool? in
-                guard let rect = AXLogicProElements.elementFrame(first, runtime: ax), rect.origin == frame.origin,
+                guard let rect = AXLogicProElements.elementFrame(first, runtime: ax),
+                      rect.minY == frame.minY, rect.minX == frame.minX + shift,
+                      shift == 0 || rows.last.flatMap({ AXLogicProElements.elementFrame($0, runtime: ax) })?.maxX == outputEdge,
                       let now: [AXUIElement] = AXHelpers.getAttribute(active.mixer, kAXSelectedChildrenAttribute as String, runtime: ax)
                 else { return nil }
                 if now.elementsEqual(selected, by: { CFEqual($0, $1) }) { return true }
@@ -444,6 +472,7 @@ extension AccessibilityChannel {
                 extras["mixer_origin_after"] = [Double(end.minX), Double(end.minY)]
             }
         }
+        peers.unread = unread
         if !unread.isEmpty {
             let prior = extras["unread_peers"] as? [Int] ?? []
             extras["unread_peers"] = unread.union(prior).sorted()
@@ -522,6 +551,7 @@ extension AccessibilityChannel {
             guard let project = document(of: whole.window, runtime: runtime),
                   let elements = whole.strips(runtime: ax), let before = whole.routing(runtime: ax), elements.count == before.count
             else { return refuse(.readbackUnavailable, "The Mixer or document did not read.") }
+            let outputEdge = elements.last.flatMap { AXLogicProElements.elementFrame($0, runtime: ax) }?.maxX
             let original = AuxBus.Drawing(elements: elements, routes: before)
             let source: Int
             if let reference, let visible, let visibleIndex {
@@ -757,7 +787,7 @@ extension AccessibilityChannel {
             extras["menu_closed"] = await popup.close(chosen: true, timing: timing, runtime: ax)
 
             var peers = await exposeRedrawnAuxPeers(whole, expected: before, source: source, bus: bus, inserting: creating,
-                extras: &extras, runtime: runtime, timing: timing, current: { current() })
+                outputEdge: outputEdge, extras: &extras, runtime: runtime, timing: timing, current: { current() })
 
             // Two equal readings: Logic rebuilds the strips when it makes one.
             var last: [AuxBus.Strip]?
@@ -775,7 +805,7 @@ extension AccessibilityChannel {
             func unsure(_ reason: HonestContract.UncertainReason, _ hint: String) -> ChannelResult {
                 // Keep the actual failed poll. For later failures show the configuration as it now reads.
                 let live = landed == nil ? lastElements : whole.strips(runtime: ax)
-                let routes = landed == nil ? last : live?.map { routing(of: $0, runtime: ax) }
+                let routes = landed == nil && peers.valid ? last : live?.map { routing(of: $0, runtime: ax) }
                 var inserted = live?.count == elements.count + 1 ? landed?.created : nil
                 var replaced = Set<Int>()
                 if let live {
@@ -805,7 +835,10 @@ extension AccessibilityChannel {
                     extras["landing_samples"] = samples
                     let stable = last != nil && last == previous
                     extras["landing_stable"] = stable
-                    if let last {
+                    if !peers.valid {
+                        extras["landing_failure"] = extras["mixer_scroll_restored"] as? Bool == false
+                            ? "mixer_scroll_not_restored" : "source_or_peer_mismatch"
+                    } else if let last {
                         if !stable { extras["landing_failure"] = "no_two_equal_reads" }
                         else if last.count != before.count + (creating ? 1 : 0) { extras["landing_failure"] = "strip_count" }
                         else if creating && AuxBus.receivers(of: bus, in: last).count != 1 {
@@ -1009,7 +1042,7 @@ extension AccessibilityChannel {
                     // AXConfirm can redraw the Mixer. Reprove the complete drawing
                     // here instead of requiring the pre-confirmation elements to live.
                     peers = await exposeRedrawnAuxPeers(whole, expected: after, source: landed.source, bus: bus,
-                        extras: &extras, runtime: runtime, timing: timing, current: { current() })
+                        outputEdge: outputEdge, extras: &extras, runtime: runtime, timing: timing, current: { current() })
                     guard await journal.owns(claim), refresh(name: wantedName) else {
                         return unsure(.readbackMismatch, "The Mixer changed outside the approved rename.")
                     }
@@ -1032,7 +1065,7 @@ extension AccessibilityChannel {
                         }
                     }
                     peers = await exposeRedrawnAuxPeers(whole, expected: after, source: landed.source, bus: bus,
-                        extras: &extras, runtime: runtime, timing: timing, current: { current() })
+                        outputEdge: outputEdge, extras: &extras, runtime: runtime, timing: timing, current: { current() })
                     guard await journal.owns(claim), refresh(output: output) else {
                         return unsure(.readbackMismatch, "The Mixer changed outside the approved output assignment.")
                     }

@@ -2,32 +2,37 @@
 import Foundation
 
 extension AccessibilityChannel {
+    static func sideChainScanDeadline(_ deadline: ContinuousClock.Instant) -> ContinuousClock.Instant {
+        // Leave two landing intervals for unlink, deletion and their readbacks.
+        deadline - .seconds(2 * MixerPopupTiming.live.landing)
+    }
+
     // An unread insert is neither a consumer nor proof of absence. Scan past
     // it so a later checked bus still protects the connection.
     static func sideChainConsumers(_ bus: Int, in drawing: AuxBus.Drawing, whole: WholeMixer,
                                    document: String, runtime: AXLogicProElements.Runtime,
-                                   timing: MixerPopupTiming) async -> (consumer: String?, unread: [String]) {
+                                   timing: MixerPopupTiming) async -> (consumer: String?, unread: [String], uninspected: Bool, stock: Int) {
         var unread: [String] = []
-        // Share one budget across all inserts. Leave two landing intervals
-        // for the connection and receiver changes and their readbacks.
-        let reserve = Duration.seconds(2 * MixerPopupTiming.live.landing)
-        let limit = ContinuousClock.now.advanced(by: reserve)
-        let end = min(limit, OperationTraceContext.current?.deadline.map { $0 - reserve } ?? limit)
+        var uninspected = false
+        var stock = 0
+        let end = sideChainScanDeadline(OperationTraceContext.current?.deadline ?? ContinuousClock.now + .seconds(90))
         func stopped() -> String? {
             if !OperationTraceContext.canPrepareMenu { return "interrupted" }
             return ContinuousClock.now >= end ? "budget exhausted" : nil
         }
         for (index, element) in drawing.elements.enumerated() {
-            if let reason = stopped() {
-                return (nil, unread + ["strip \(index) onward uninspected: \(reason)"])
+            if !OperationTraceContext.canPrepareMenu {
+                return (nil, unread + ["strip \(index) onward uninspected: interrupted"], true, stock)
             }
             guard let slots = AXLogicProElements.audioPluginInsertSlots(in: element, runtime: runtime.ax) else {
+                uninspected = true
                 unread.append("strip \(index) insert slots unavailable")
                 continue
             }
             for slot in slots where slot.occupied {
                 let location = "strip \(index) slot \(slot.index)"
                 guard let plugin = slot.name else {
+                    uninspected = true
                     unread.append(location + " plug-in name unavailable")
                     continue
                 }
@@ -35,11 +40,12 @@ extension AccessibilityChannel {
                 // These stock editors have no Side Chain selector. A display
                 // name alone cannot certify absence, so disclose the skip.
                 if ["Gain", "Channel EQ", "ChromaVerb"].contains(plugin) {
+                    stock += 1
                     unread.append(label + " not inspected (no stock Side Chain selector)")
                     continue
                 }
                 if let reason = stopped() {
-                    return (nil, unread + [label + " onward uninspected: " + reason])
+                    return (nil, unread + [label + " onward uninspected: " + reason], true, stock)
                 }
                 let owner = AXMixerStripBinding.Binding(window: whole.window, mixer: whole.mixer,
                     strip: element, document: document)
@@ -50,10 +56,15 @@ extension AccessibilityChannel {
                 let body = SagaWire.jsonObject(result.message) as? [String: Any]
                 guard result.isSuccess, body?["state"] as? String == "A",
                       let source = body?["source"] as? [String: Any], let kind = source["kind"] as? String else {
+                    // An inspected editor with no visible selector is an ancillary
+                    // unread. A skipped or interrupted inspection cannot clear a feeder.
+                    if stopped() != nil || body?["error"] as? String != HonestContract.FailureError.paramControlNotFound.rawValue {
+                        uninspected = true
+                    }
                     unread.append(label + " " + (body?["error"] as? String ?? "source unavailable"))
                     continue
                 }
-                if kind == "bus", source["number"] as? Int == bus { return (label, unread) }
+                if kind == "bus", source["number"] as? Int == bus { return (label, unread, uninspected, stock) }
                 if let reasons = body?["dependency_reasons"] as? [String] {
                     unread += reasons.map { label + " " + $0 }
                 }
@@ -65,7 +76,7 @@ extension AccessibilityChannel {
                 }
             }
         }
-        return (nil, unread)
+        return (nil, unread, uninspected, stock)
     }
 
     /// `remove_aux_bus_verified` (#967): takes back what one `ensure_aux_bus_verified` made, the connection first and then
@@ -128,6 +139,7 @@ extension AccessibilityChannel {
             }
 
             let before = start.routes, elements = start.elements
+            let outputEdge = elements.last.flatMap { AXLogicProElements.elementFrame($0, runtime: ax) }?.maxX
             if let failure = differences(before) { return failure }
             guard start.follows(receipt.drawing) else { return changed(["identity"]) }
             // auxDrawing rules out duplicate routes. The live source at this
@@ -151,7 +163,8 @@ extension AccessibilityChannel {
                 }
                 guard face.routing == created.routing, face.controls == created.controls,
                       created.matchesSettings(face, strict: compensatingRepair, extras: &extras) else { return changed(created.changes(to: face), at: readers[0]) }
-                let unread = before.indices.filter { $0 != source && !before[$0].unknown.isEmpty }
+                // A receipt can support comparison, never absence of a live feeder.
+                let unread = before.indices.filter { $0 != source && (peers.unread.contains($0) || !before[$0].unknown.isEmpty) }
                 let others = before.indices.filter { $0 != source && before[$0].feeds(receipt.bus) }
                 guard others.isEmpty, unread.isEmpty else {
                     return refuse(.staleSnapshot, others.isEmpty ? "Some strips do not say which bus they feed. What was made stays."
@@ -174,7 +187,9 @@ extension AccessibilityChannel {
                     extras["side_chain_consumer"] = consumer
                     return changed(["side_chain_consumer"])
                 }
-                if compensatingRepair && !scan.unread.isEmpty { return changed(["side_chain_unread"]) }
+                if scan.uninspected || (compensatingRepair && scan.unread.count > scan.stock) {
+                    return changed(["side_chain_unread"])
+                }
                 aux = readers[0]
             }
 
@@ -198,6 +213,7 @@ extension AccessibilityChannel {
                 guard peers.routingIn(whole, ax) == drawing.routes else { return "routes" }
                 guard drawing.held(in: whole, runtime: ax) else { return "identity" }
                 guard let aux else { return nil }
+                guard peers.unread.isEmpty else { return "routes" }
                 guard drawing.retainsReceiver(receipt.drawing, at: aux) else { return "aux_identity" }
                 guard let face = auxFace(of: drawing.elements[aux], runtime: runtime),
                       let created = receipt.created else { return "aux_controls_or_plugin_slots" }
@@ -305,7 +321,7 @@ extension AccessibilityChannel {
                 return .success(HonestContract.encodeStateB(reason: reason, extras: extras))
             }
             peers = await exposeRedrawnAuxPeers(whole, expected: before, source: source, bus: receipt.bus,
-                extras: &extras, runtime: runtime, timing: timing, current: current)
+                outputEdge: outputEdge, extras: &extras, runtime: runtime, timing: timing, current: current)
             let unlinked = await poll(timing.landing, every: timing.poll) { () -> [AuxBus.Strip]? in
                 sample()
                 guard let now = last, now == previous,
@@ -375,7 +391,7 @@ extension AccessibilityChannel {
             last = nil
             live = nil
             peers = await exposeRedrawnAuxPeers(whole, expected: rest, source: source > aux ? source - 1 : source, bus: receipt.bus,
-                extras: &extras, runtime: runtime, timing: timing, current: current)
+                outputEdge: outputEdge, extras: &extras, runtime: runtime, timing: timing, current: current)
             let gone = await poll(timing.landing, every: timing.poll) { () -> Bool? in
                 guard !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked,
                       document(of: whole.window, runtime: runtime) == receipt.document,

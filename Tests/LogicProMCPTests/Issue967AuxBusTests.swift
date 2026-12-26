@@ -86,8 +86,18 @@ private final class FakeMixer: @unchecked Sendable {
     private var clipped: [(item: AXUIElement, input: AXUIElement, output: AXUIElement)] = []
     private var redrawProfile: String?
 
+    private var anchored: Bool { redrawProfile?.hasPrefix("anchor") == true }
+
+    private func positionBank(_ left: Int) {
+        for (i, element) in elements.enumerated() {
+            b.setAttribute(element, kAXPositionAttribute as String, axPoint(CGFloat(left + i * 73), 300))
+            b.setAttribute(element, kAXSizeAttribute as String, axSize(73, 700))
+        }
+    }
+
     func simulateClippedRedraw(_ profile: String) {
         redrawProfile = profile
+        if anchored { positionBank(-450) }
         b.setAttribute(area, kAXPositionAttribute as String, axPoint(0, 300))
         b.setAttribute(area, kAXSizeAttribute as String, axSize(1903, 700))
         let view = make(kAXMenuButtonRole as String, "View")
@@ -97,10 +107,17 @@ private final class FakeMixer: @unchecked Sendable {
         on(view) { [unowned self] _ in
             openMenu(under: view, [("Scroll To", ["Audio", "Outputs"])]) { title in
                 let audio = title == "Audio"
+                if self.anchored {
+                    let origin = self.strips.count == 34 ? -523 : -450
+                    self.positionBank(audio ? 0 : origin - (profile == "anchor_change" ? 1 : 0))
+                }
                 for (i, row) in self.clipped.enumerated() {
                     let visible = audio && profile != "unread"
+                        && !(profile == "unread_after_unlink" && self.routingSelections.count > 1)
                     let output = profile == "exposed_change" && i == 3 ? "Bus 5" : "스테레오 출력"
-                    self.b.setAttribute(row.item, kAXPositionAttribute as String, axPoint(CGFloat((i - (audio ? 0 : 5)) * 73), 300))
+                    if !self.anchored {
+                        self.b.setAttribute(row.item, kAXPositionAttribute as String, axPoint(CGFloat((i - (audio ? 0 : 5)) * 73), 300))
+                    }
                     self.b.setAttribute(row.input, kAXDescriptionAttribute as String, visible ? "입력 1" : "")
                     self.b.setAttribute(row.output, kAXDescriptionAttribute as String, visible ? output : "output")
                 }
@@ -347,12 +364,14 @@ private final class FakeMixer: @unchecked Sendable {
                 }
                 if let input = strip.input {
                     let slot = make(kAXButtonRole as String, input)
-                    if clipping, index < 5, let output = children.last {
+                    if clipping, index < (anchored ? (strips.count == 34 ? 7 : 6) : 5), let output = children.last {
                         clipped.append((item, slot, output))
                         b.setAttribute(item, kAXPositionAttribute as String, axPoint(CGFloat((index - 5) * 73), 300))
                         b.setAttribute(item, kAXSizeAttribute as String, axSize(73, 700))
-                        b.setAttribute(slot, kAXDescriptionAttribute as String, "")
-                        b.setAttribute(output, kAXDescriptionAttribute as String, "output")
+                        if index < 5 {
+                            b.setAttribute(slot, kAXDescriptionAttribute as String, "")
+                            b.setAttribute(output, kAXDescriptionAttribute as String, "output")
+                        }
                     }
                     b.setAttribute(slot, kAXHelpAttribute as String, "입력 슬롯. 선택합니다.")
                     children.append(slot)
@@ -411,6 +430,7 @@ private final class FakeMixer: @unchecked Sendable {
             b.setChildren(item, children)
             return item
         }
+        if clipping && anchored { positionBank(-431) }
         b.setChildren(area, redrawOnViewChange && mode == "트랙" ? Array(elements.dropFirst()) : elements)
         // Redraw replaces handles, not the user's selection.
         let held = strips.indices.filter { selectedOwners.contains(strips[$0].identity) }
@@ -1034,7 +1054,7 @@ struct Issue967AuxBusTests {
         }
     }
 
-    @Test(arguments: ["restored", "unread", "drawn_change", "exposed_change"])
+    @Test(arguments: ["restored", "anchor", "anchor_change", "unread", "unread_after_unlink", "drawn_change", "exposed_change"])
     func creationRereadsClippedPeerAfterRedraw(profile: String) async throws {
         let names = (1...32).map { "오디오 \($0)" }
         let rows = names.map { FakeMixer.Strip(name: $0, input: "입력 1", output: "스테레오 출력") }
@@ -1042,8 +1062,16 @@ struct Issue967AuxBusTests {
         let journal = SagaJournal()
         f.select(24)
         f.simulateClippedRedraw(profile)
-        let made = try await ensure(f, journal, ["track": "24", "name": "Session Room", "level_db": "-6.0"])
+        let made = try await ensure(f, journal, ["track": "24", "bus": "7", "name": "Session Room", "level_db": "-6.0"])
         let changed = profile.hasSuffix("_change")
+        if profile == "anchor_change" {
+            #expect(made["landing_failure"] as? String == "mixer_scroll_not_restored")
+            #expect(made["strip_count_after"] as? Int == 34)
+        }
+        if profile == "anchor" {
+            let restored = try #require(made["mixer_scroll_restored"] as? Bool)
+            #expect(restored)
+        }
         let visits = f.pressed.filter { ["Audio", "Outputs"].contains($0) }
         #expect(visits == (changed ? ["Audio", "Outputs"] : ["Audio", "Outputs", "Audio", "Outputs"]))
         #expect(made["state"] as? String == (changed ? "B" : "A"))
@@ -1054,11 +1082,21 @@ struct Issue967AuxBusTests {
         } else {
             #expect(f.strips.contains(where: { $0.name == "Session Room" }))
             #expect(made["send_level_db"] as? String == "-6.0")
-            if profile == "unread" { #expect(made["unread_peers"] as? [Int] == Array(0..<5)) }
+            if profile == "unread" {
+                #expect(made["unread_peers"] as? [Int] == Array(0..<5))
+                f.strips[3].output = "버스 7"
+            }
             let removed = try await remove(f, journal, made)
-            #expect(removed["state"] as? String == "A")
-            if profile == "unread" { #expect(removed["unread_peers"] as? [Int] == Array(0..<5)) }
-            #expect(f.strips.count == 33)
+            if profile.hasPrefix("unread") {
+                #expect(removed["unread_peers"] as? [Int] == Array(0..<5))
+                #expect(removed["state"] as? String == (profile == "unread" ? "C" : "B"))
+                #expect(f.routingSelections.count == (profile == "unread" ? 1 : 2))
+                #expect(!f.pressed.contains("삭제"))
+                #expect(f.strips.count == 34)
+            } else {
+                #expect(removed["state"] as? String == "A")
+                #expect(f.strips.count == 33)
+            }
             #expect(f.selection == [24])
         }
     }
@@ -1089,16 +1127,35 @@ struct Issue967AuxBusTests {
         #expect(unread.count == 3)
     }
 
-    @Test func removalReservesTimeForUnlinkAndReportsUninspectedSlots() async throws {
+    @Test func scanUsesTheRemainingRequestBeyondTwelveSeconds() {
+        let start = ContinuousClock.now
+        let end = AccessibilityChannel.sideChainScanDeadline(start + .seconds(90))
+        #expect(end == start + .seconds(78))
+    }
+
+    @Test(arguments: ["Compressor", "Gain"])
+    func removalReservesTimeForUnlinkAndReportsUninspectedSlots(plugin: String) async throws {
         let f = FakeMixer(), journal = SagaJournal()
+        f.strips[0].plugins = [plugin]
         let made = try await ensure(f, journal, ["bus": "7", "via": "output"])
         let id = try #require(made["receipt"] as? String)
+        f.sideChain = "Bus 7  (버스 7)"
+        let pressed = f.pressed
         let result = try await request(f, journal, ["receipt": .string(id), "confirmed": .bool(true)],
                                        removing: true, deadline: ContinuousClock.now.advanced(by: .seconds(4)))
         #expect(f.insertPresses == 0)
-        #expect(result["state"] as? String == "A")
         let unread = try #require(result["side_chain_unread"] as? [String])
-        #expect(unread.contains(where: { $0.contains("budget") }))
+        if plugin == "Compressor" {
+            #expect(result["state"] as? String == "C")
+            #expect(unread.contains(where: { $0.contains("budget") }))
+            #expect(f.pressed == pressed)
+            #expect(f.strips[0].output == "버스 7")
+            #expect(f.strips.count == 4)
+        } else {
+            #expect(result["state"] as? String == "A")
+            #expect(unread.contains(where: { $0.contains("Gain") }))
+            #expect(f.strips.count == 3)
+        }
     }
 
     @Test func detachedRemovalStopsBeforeRetryAndNextEditorOnCancellation() async throws {
