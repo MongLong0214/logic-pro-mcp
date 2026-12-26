@@ -780,6 +780,10 @@ extension AccessibilityChannel {
             guard mouse.postMouseEvent(.mouseMoved, point, 0) else { return refused("mouse_move_not_sent") }
             mouse.sleepMicros(80_000)
             if let reason = changed() { return reason }
+            // A double click only opens the existing chord. Create and toggle
+            // clicks change the lane even before the next note menu appears.
+            guard count == 2 ? OperationTraceContext.canPrepareMenu : OperationTraceContext.admitMenuChoice()
+            else { return refused(OperationTraceContext.menuChoiceError.rawValue) }
             extras["write_attempted"] = true
             guard AXMouseHelper.click(at: point, runtime: mouse) else { return refused("click_not_sent") }
             clicked = true
@@ -977,6 +981,7 @@ extension AccessibilityChannel {
             defer {
                 if let watch { _ = watch.finishing(.success("{}"), runtime: runtime) }
             }
+            guard OperationTraceContext.canPrepareMenu else { return false }
             Press.once(button, runtime: runtime.ax)
             await sleep(500_000_000)
             let menus = AXHelpers.findAllDescendants(of: window, role: kAXMenuRole as String,
@@ -991,7 +996,11 @@ extension AccessibilityChannel {
             let item = items[index]
             guard AXHelpers.getRole(item, runtime: runtime.ax) == kAXMenuItemRole as String,
                   let title = AXHelpers.getTitle(item, runtime: runtime.ax), !title.isEmpty,
-                  drive.frontmost(), !Task.isCancelled else { return false }
+                  drive.frontmost() else { return false }
+            guard OperationTraceContext.admitMenuChoice() else {
+                _ = AXHelpers.performAction(menu, kAXCancelAction, runtime: runtime.ax)
+                return false
+            }
             // The chord read from the lane at the end decides whether the note was taken (#1991).
             Press.once(item, runtime: runtime.ax)
             await sleep(500_000_000)

@@ -657,7 +657,7 @@ actor ChannelRouter {
                     await OperationTraceContext.record(.channelStarted, attributes: [
                         "channel": channelID.rawValue,
                     ])
-                    guard await OperationTraceWriteBoundaryArm.commitIfArmed() else { return false }
+                    guard await OperationTraceWriteBoundaryArm.commitIfArmed(route: (operation, channel)) else { return false }
                     return true
                 }
                 switch claimed {
@@ -680,7 +680,7 @@ actor ChannelRouter {
                 // #389: an armed write boundary commits HERE — the first channel
                 // that actually executes — and never on a route that resolved no
                 // channel. Reads route without an arm, so this is a no-op for them.
-                guard await OperationTraceWriteBoundaryArm.commitIfArmed() else {
+                guard await OperationTraceWriteBoundaryArm.commitIfArmed(route: (operation, channel)) else {
                     return .error(HonestContract.encodeStateC(
                         error: .cancelled,
                         hint: "The request deadline won before this write channel started.",

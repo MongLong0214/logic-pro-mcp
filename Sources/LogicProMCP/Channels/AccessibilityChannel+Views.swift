@@ -83,7 +83,9 @@ extension AccessibilityChannel {
 
     private static func togglePane(_ pane: MainWindowPane, _ operation: String, _ runtime: AXLogicProElements.Runtime, desired: Bool? = nil) -> ChannelResult {
         guard let box = paneBox(pane, runtime: runtime),
-              let press = reachPane(box, to: desired, runtime: runtime) else {
+              let press = reachPane(box, to: desired, runtime: runtime, permittingPress: {
+                  operation != "view.toggle_mixer" || OperationTraceContext.admitMenuChoice()
+              }) else {
             return viewRefusal(operation, .elementNotFound, customizedBar)
         }
         return viewResult(operation, before: press.before, target: press.target, after: press.after,

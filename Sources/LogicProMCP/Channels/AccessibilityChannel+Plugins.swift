@@ -338,6 +338,10 @@ extension AccessibilityChannel {
                 extras: ["track": track, "expected_input_bus": expectedBus, "write_attempted": false]
             ))
         }
+        guard findAudioPluginRootMenu(in: app, runtime: runtime.ax) == nil else {
+            return .error(HonestContract.encodeStateC(error: .unsupportedState,
+                hint: "A plug-in menu is already open.", extras: ["write_attempted": false]))
+        }
         guard let fresh = currentSlot(), fresh.isEmpty, CFEqual(fresh.element, targetSlot.element),
               ownsMixer(), pluginOperationIsCurrent() else {
             var details: [String: Any] = ["track": track, "slot": slotIndex, "write_attempted": false]
@@ -348,9 +352,9 @@ extension AccessibilityChannel {
             ))
         }
         _ = AXHelpers.performAction(targetSlot.element, kAXPressAction, runtime: runtime.ax)
-        guard ownsMixer(), pluginOperationIsCurrent() else {
+        guard ownsMixer() else {
             return .error(HonestContract.encodeStateC(
-                error: .elementNotFound, hint: "Lost the Mixer document or operation before plug-in selection",
+                error: .elementNotFound, hint: "Lost the Mixer document before plug-in selection",
                 extras: ["track": track, "slot": slotIndex, "write_attempted": false]
             ))
         }
@@ -364,18 +368,28 @@ extension AccessibilityChannel {
             }
             return pluginOperationIsCurrent()
         }
+        var acquired: AXUIElement?
         let selection: MenuSelectionOutcome
-        if !maySelect() {
-            selection = .noPathWalked([])
-        } else if let selectPlugin {
-            selection = await selectPlugin(spec, app, configuration, runtime.ax)
+        if let selectPlugin {
+            selection = maySelect() && OperationTraceContext.admitMenuChoice()
+                ? await selectPlugin(spec, app, configuration, runtime.ax) : .noPathWalked([])
         } else {
             selection = await selectLivePluginFromOpenMenu(
                 spec: spec, app: app, configuration: configuration, runtime: runtime.ax,
-                beforeSelection: maySelect)
+                acquired: { acquired = $0 }, beforeSelection: maySelect)
         }
         if selection.succeeded { selectionPressed = true }
         guard selection.succeeded else {
+            if !OperationTraceContext.canPrepareMenu {
+                // A global popup sweep could dismiss a replacement opened by the user.
+                if let acquired, ownsMixer(), let live = findAudioPluginRootMenu(in: app, runtime: runtime.ax),
+                   CFEqual(live, acquired) {
+                    _ = AXHelpers.performAction(acquired, kAXCancelAction, runtime: runtime.ax)
+                }
+                return .error(HonestContract.encodeStateC(error: OperationTraceContext.menuChoiceError,
+                    hint: "Stopped before selecting the plug-in.",
+                    extras: ["track": track, "slot": slotIndex, "write_attempted": false]))
+            }
             // #1016 — the slot press opened a menu, and this refusal leaves it on screen unless it
             // is closed here. A blind Escape said nothing about whether it worked, and an open Logic
             // popup menu stops Logic answering AppleEvents, so the next call failed for a reason
@@ -829,11 +843,13 @@ extension AccessibilityChannel {
         app: AXUIElement,
         configuration: String?,
         runtime: AXHelpers.Runtime,
+        acquired: (AXUIElement) -> Void,
         beforeSelection: () -> Bool
     ) async -> MenuSelectionOutcome {
         guard let rootMenu = await pollMenu({ findAudioPluginRootMenu(in: app, runtime: runtime) }) else {
             return .rootMenuNotFound
         }
+        acquired(rootMenu)
         var attempts: [MenuPathOutcome] = []
         for path in spec.menuPaths {
             let outcome = await pressMenuPath(
@@ -944,7 +960,9 @@ extension AccessibilityChannel {
               let leaf = menuItem(named: wanted, in: menu, runtime: runtime) else {
             return .leafMissing(wanted: preferred, offered: offered)
         }
-        guard beforeSelection(), pluginOperationIsCurrent() else { return .pressRefused(leaf: wanted) }
+        guard beforeSelection(), pluginOperationIsCurrent(), OperationTraceContext.admitMenuChoice() else {
+            return .pressRefused(leaf: wanted)
+        }
         // AX can answer an error to a press Logic carried out. The strip says what happened.
         _ = AXHelpers.performAction(leaf, kAXPressAction, runtime: runtime)
         return .pressed(leaf: wanted)

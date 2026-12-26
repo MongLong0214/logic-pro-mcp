@@ -648,6 +648,9 @@ class World:
         self.on_native = None
         self.first_parent = None  # what the merge commit's first parent turns out to be (None: the qualified base)
         self.tree_of_merge = "tree"
+        self.qualified = None
+        self.paths = ["Sources/Server.swift"]
+        self.checks = [{"name": "build", "conclusion": "SUCCESS"}]
         self.detail = None  # a callable returning the `run view` document, to change what the run looks like
         stack = contextlib.ExitStack()
         test.addCleanup(stack.close)
@@ -668,13 +671,17 @@ class World:
         merged = self.merged_oid is not None
         return {"state": "MERGED" if merged else "OPEN", "headRefOid": self.head, "headRefName": "release/v1.3.0",
                 "mergeCommit": {"oid": self.merged_oid} if merged else None,
-                "statusCheckRollup": [{"name": "build", "conclusion": "SUCCESS"}]}
+                "statusCheckRollup": self.checks}
 
     def gh_json(self, args):
         if args[:2] == ["run", "view"]:
             if self.detail:
-                return self.detail(self)
-            return {"status": "in_progress", "conclusion": None, "jobs": [
+                return {"headSha": self.head, **self.detail(self)}
+            if self.qualified == self.head:
+                self.qualified = None
+                return {"headSha": self.head, "status": "completed", "conclusion": "success", "jobs": [
+                    {"name": "native-logic-e2e", "status": "completed", "conclusion": "success"}]}
+            return {"headSha": self.head, "status": "in_progress", "conclusion": None, "jobs": [
                 {"name": "release-build", "conclusion": "success"},
                 {"name": "native-logic-e2e", "status": "in_progress", "conclusion": None,
                  "steps": [{"name": "Require successful exact-artifact native Logic qualification", "conclusion": None}]}]}
@@ -694,6 +701,8 @@ class World:
         raise AssertionError(args)
 
     def git(self, args, cwd, check=True):
+        if args[0] == "diff":
+            return cp(0, "\0".join(self.paths) + "\0")
         joined = " ".join(args)
         if "^2" in joined:
             return cp(0, self.head + "\n")
@@ -706,10 +715,12 @@ class World:
         return cp(0, "x\n")
 
     def run_native(self, ctx_, merged, run_id, trusted, candidate):
+        head = self.head
         self.native_calls.append(merged)
         if self.on_native:
             self.on_native(self)
         code, out = self.natives.pop(0)
+        self.qualified = head if code == 0 else None
         return code, out
 
     def merges(self):
@@ -753,6 +764,7 @@ class LandTests(unittest.TestCase):
                                     IMAGE if change != "image" else [*IMAGE[:-1], 99])
                     except ValueError as exc:
                         return 76, str(exc)
+                    world.qualified = world.head
                     return 0, "reissued"
                 with mock.patch.object(P, "run_native", qualify):
                     self.assertEqual(P.land(ctx(), 7)[0], "done")
@@ -864,50 +876,89 @@ class LandTests(unittest.TestCase):
 
     def test_a_run_that_finishes_during_the_wait_requires_verification(self):
         world = World(self, [])
-        world.detail = lambda w: {"status": "completed", "conclusion": "success", "jobs": []}
+        world.detail = lambda w: {"status": "completed", "conclusion": "success", "jobs": [
+            {"name": "native-logic-e2e", "status": "completed", "conclusion": "success"}]}
         with mock.patch.object(P, "run_native", return_value=(0, "")) as verify:
             self.assertEqual(P.land(ctx(), 7)[0], "done")
             self.assertEqual(verify.call_args.kwargs, {"verify_attempt": 1})
 
-    def test_completed_source_smoke_skips_native_verification(self):
-        for native in ([], [{"name": "native-logic-e2e", "status": "completed", "conclusion": "skipped"}]):
-            with self.subTest(native=native):
+    def test_product_requires_a_native_pass_for_this_head(self):
+        for path, result, reason in (
+            ("Sources/Server.swift", "skipped", "skipped"),
+            ("Package.swift", None, "missing"),
+            ("Scripts/install.sh", "failure", "failure"),
+            ("docs/SETUP.md", "success", "belongs to"),
+            ("Package.resolved", "success", "step skipped"),
+        ):
+            with self.subTest(path=path):
                 world = World(self, [], ci_status="completed", ci_conclusion="success")
-                world.detail = lambda w: {"status": "completed", "conclusion": "success", "jobs": native + [
-                    {"name": "source-smoke", "status": "completed", "conclusion": "success"}]}
-                with mock.patch.object(P, "run_native", return_value=(0, "")) as verify:
-                    self.assertEqual(P.land(ctx(), 7)[0], "done")
-                    verify.assert_not_called()
+                world.paths = ["README.md", path]
+                jobs = [{"name": "source-smoke", "conclusion": "success"}]
+                if result:
+                    jobs.append({"name": "native-logic-e2e", "status": "completed", "conclusion": result,
+                                 "steps": [{"name": "Require successful exact-artifact", "conclusion": "skipped"}]})
+                world.detail = lambda w: {"status": "completed", "conclusion": "success", "jobs": jobs,
+                                          "headSha": "b" * 40 if reason == "belongs to" else w.head}
+                with self.assertRaises(P.Stop) as caught:
+                    P.land(ctx(), 7)
+                self.assertIn(reason, caught.exception.detail)
+                self.assertIn(world.head, caught.exception.detail)
+                self.assertEqual(world.merges(), [])
 
-    def test_whole_job_exemption_requires_successful_smoke_verdict(self):
-        skipped = {"name": "native-logic-e2e", "status": "completed", "conclusion": "skipped",
-                   "steps": [{"name": "Require successful exact-artifact", "conclusion": "skipped"}]}
-        for verdict in ({"name": "build", "conclusion": "success"},
-                        {"name": "source-smoke", "conclusion": "skipped"}):
-            for native in ([], [skipped]):
-                detail = {"status": "completed", "conclusion": "success", "jobs": native + [verdict]}
-                with self.subTest(detail=detail):
-                    self.assertNotEqual(P.native_state(detail), "exempt")
+    def test_failed_native_is_not_retried_as_an_unrelated_ci_failure(self):
+        world = World(self, [], ci_status="completed", ci_conclusion="failure")
+        world.detail = lambda w: {"status": "completed", "conclusion": "failure", "jobs": [
+            {"name": "native-logic-e2e", "conclusion": "failure"}]}
+        with self.assertRaisesRegex(P.Stop, world.head + ".*failure"):
+            P.land(ctx(), 7)
+        self.assertEqual(world.gh_calls, [])
 
-    def test_post_publish_metadata_run_is_exempt_only_with_release_build_skipped(self):
-        skipped = {"name": "native-logic-e2e", "status": "completed", "conclusion": "skipped"}
-        verdict = {"name": "build", "conclusion": "success"}
-        for release, expected in (("skipped", True), ("success", False), (None, False)):
-            jobs = [skipped, verdict] + ([{"name": "release-build", "conclusion": release}] if release else [])
-            with self.subTest(release=release):
-                state = P.native_state({"status": "completed", "conclusion": "success", "jobs": jobs})
-                self.assertEqual(state == "exempt", expected)
-        jobs = [skipped, verdict, {"name": "release-build", "conclusion": "skipped"}]
-        self.assertNotEqual(P.native_state({"status": "in_progress", "conclusion": None, "jobs": jobs}), "exempt")
+    def test_live_pass_still_needs_the_hosted_native_job_to_pass(self):
+        world = World(self, [(0, "ok")])
+        world.on_native = lambda w: setattr(w, "detail", lambda _: {
+            "status": "completed", "conclusion": "success",
+            "jobs": [{"name": "native-logic-e2e", "conclusion": "skipped"}]})
+        with self.assertRaisesRegex(P.Stop, world.head + ".*skipped"):
+            P.land(ctx(), 7)
+        self.assertEqual(world.merges(), [])
 
-    def test_a_run_exempt_from_native_by_affirmative_evidence_does_not_call_the_wrapper(self):
+    def test_green_build_without_smoke_verdict_does_not_exempt_product(self):
+        for paths, reason in ((["Sources/Server.swift"], None), (list(P.DOCS_FILES), "release documentation only"),
+                              (list(P.METADATA_FILES), "post-publish release metadata")):
+            with self.subTest(paths=paths):
+                world = World(self, [], ci_status="completed", ci_conclusion="success")
+                world.paths = paths
+                world.checks.extend({"name": name, "conclusion": "SKIPPED"} for name in
+                                    ("native-logic-e2e", "release-build", "test-build", "linux-listing", "product-validation"))
+                world.detail = lambda w: {"status": "completed", "conclusion": "success", "jobs": [
+                    {"name": check["name"], "conclusion": check["conclusion"].lower()} for check in w.checks]}
+                if reason:
+                    with contextlib.redirect_stdout(io.StringIO()) as log:
+                        self.assertEqual(P.land(ctx(), 7)[0], "done")
+                    self.assertIn("native exempt: " + reason, log.getvalue())
+                else:
+                    with self.assertRaisesRegex(P.Stop, world.head + ".*skipped"):
+                        P.land(ctx(), 7)
+                    self.assertEqual(world.merges(), [])
+                self.assertEqual(world.native_calls, [])
+
+    def test_release_pins_do_not_exempt_other_edits(self):
+        for path, line in ((P.VERSION_TEST, '    #expect(publishedVersion == "1.0.0")'),
+                           ("Formula/logic-pro-mcp.rb", '  version "1.0.0"')):
+            for extra in ("", "\n  run_something()"):
+                with self.subTest(path=path, extra=extra), mock.patch.object(P, "git", side_effect=[
+                        cp(0, path + "\0"), cp(0, line), cp(0, line.replace("1.0.0", "1.0.1") + extra)]):
+                    self.assertEqual(bool(P.native_exemption(ctx(), "base", "head")[0]), not extra)
+
+    def test_skipped_checks_require_a_file_exemption_and_a_conditional_job(self):
+        view = {"statusCheckRollup": [{"name": name, "conclusion": "SKIPPED"}
+                                      for name in ("native-logic-e2e", "release-build", "build")]}
+        self.assertEqual(len(P.checks_state(view)[1]), 3)
         world = World(self, [])
-        world.detail = lambda w: {"status": "in_progress", "conclusion": None, "jobs": [
-            {"name": "release-build", "conclusion": "success"},
-            {"name": "native-logic-e2e", "status": "completed", "conclusion": "success", "steps": [
-                {"name": "Require successful exact-artifact native Logic qualification", "conclusion": "skipped"}]}]}
-        self.assertEqual(P.land(ctx(), 7)[0], "done")
-        self.assertEqual(world.native_calls, [])
+        world.paths = ["docs/guide.md"]
+        reason, optional = P.native_exemption(ctx(), world.main, world.head)
+        self.assertEqual(reason, "documentation only")
+        self.assertEqual(P.checks_state(view, optional)[1], ["build skipped"])
 
     def test_a_job_list_without_the_native_job_is_not_known_yet_never_exempt(self):
         world = World(self, [(0, "ok")])
@@ -916,6 +967,9 @@ class LandTests(unittest.TestCase):
         def detail(w):
             seen["n"] += 1
             jobs = [{"name": "release-build", "conclusion": "success"}]
+            if w.native_calls:
+                return {"status": "completed", "conclusion": "success", "jobs": [
+                    {"name": "native-logic-e2e", "conclusion": "success"}]}
             if seen["n"] >= 4:  # the native job appears later, and its step will run
                 jobs.append({"name": "native-logic-e2e", "status": "in_progress", "conclusion": None, "steps": [
                     {"name": "Require successful exact-artifact native Logic qualification", "conclusion": None}]})
@@ -1862,7 +1916,7 @@ class LandPrWaitTests(unittest.TestCase):
     def run_land_pr(self, jobs, status="in_progress"):
         detail = {"id": 7, "status": status, "jobs": jobs}
         calls = []
-        with mock.patch.object(P, "pr_view", return_value={"state": "OPEN", "headRefOid": "a" * 40}), \
+        with mock.patch.object(P, "pr_view", return_value={"state": "OPEN", "headRefOid": "a" * 40, "headRefName": "feature"}), \
              mock.patch.object(P, "gh", side_effect=lambda args, **k: calls.append(args) or ""), \
              mock.patch.object(P, "newest_pr_run", return_value={"id": 7}), \
              mock.patch.object(P, "run_detail", return_value=detail), \
@@ -1885,6 +1939,12 @@ class LandPrWaitTests(unittest.TestCase):
         land.assert_called_once()
         self.assertFalse(any(args[:2] == ["run", "rerun"] for args in calls))
 
+    def test_skipped_release_and_native_without_smoke_verdict_are_rerun(self):
+        calls, _ = self.run_land_pr([
+            {"name": name, "status": "completed", "conclusion": "skipped"}
+            for name in ("release-build", "native-logic-e2e")], status="completed")
+        self.assertTrue(any(args[:2] == ["run", "rerun"] for args in calls))
+
     def test_finished_smoke_run_is_rerun(self):
         calls, land = self.run_land_pr([
             {"name": "source-smoke", "status": "completed", "conclusion": "success"}], status="completed")
@@ -1900,7 +1960,7 @@ class LandPrWaitTests(unittest.TestCase):
             {"name": "build", "status": "queued", "conclusion": None},
             {"name": "native-logic-e2e", "status": "in_progress", "conclusion": None}]}
         calls = []
-        with mock.patch.object(P, "pr_view", return_value={"state": "OPEN", "headRefOid": "a" * 40}), \
+        with mock.patch.object(P, "pr_view", return_value={"state": "OPEN", "headRefOid": "a" * 40, "headRefName": "feature"}), \
              mock.patch.object(P, "gh", side_effect=lambda args, **k: calls.append(args) or ""), \
              mock.patch.object(P, "newest_pr_run", return_value={"id": 7}), \
              mock.patch.object(P, "run_detail", side_effect=[smoke_running, rerun_full]), \

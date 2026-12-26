@@ -611,7 +611,7 @@ extension AccessibilityChannel {
             maxEnabledRetries: 2,
             focusBetweenAttempts: false,
             actuators: actuators,
-            permittingActuation: { windowCurrent() && OperationTraceContext.admitMenuChoice() }
+            permittingActuation: { windowCurrent() && OperationTraceContext.canPrepareMenu }
         )
         var itemFound = menuAttempt.itemFound
         var menuClicked = menuAttempt.clicked
@@ -650,7 +650,7 @@ extension AccessibilityChannel {
 
         // Strategy 2 (fallback): cgevent key-7 (View > Show Mixer default key).
         var keySent = false
-        if windowCurrent(), OperationTraceContext.admitMenuChoice(), let pid = runtime.logicProPID() {
+        if windowCurrent(), OperationTraceContext.canPrepareMenu, let pid = runtime.logicProPID() {
             // X is a plain letter: it goes out through the shared layout switch, and the window is
             // read again inside it, directly in front of the post (2026-12-08 review IME-01).
             switch actuators.keyInputSource.withKeyCommandLayout(keyCode: 7, flags: [], settleAfter: { $0 }, {
@@ -704,7 +704,7 @@ extension AccessibilityChannel {
             maxEnabledRetries: 1,
             focusBetweenAttempts: true,
             actuators: actuators,
-            permittingActuation: { windowCurrent() && OperationTraceContext.admitMenuChoice() }
+            permittingActuation: { windowCurrent() && OperationTraceContext.canPrepareMenu }
         )
         itemFound = itemFound || menuRetry.itemFound
         if menuRetry.menuLeftOpen { return leftOpen(keySent: keySent) }
@@ -1030,6 +1030,7 @@ extension AccessibilityChannel {
                 guard await stillOwned(stoppingWhen: stop), sameFocus(), await permittingActuation?() ?? true,
                       let press = AccessibilityChannel.reachPane(box, to: desired, runtime: runtime, permittingPress: {
                           self.sameFocus() && self.originalNativeScopeIsOwned(stoppingWhen: stop)
+                              && (desiredVisibility == nil || OperationTraceContext.admitMenuChoice())
                       }), press.pressed else { return false }
                 effects.navigationPerformed = true
                 effects.restoration = "not_restored"
@@ -1100,7 +1101,7 @@ extension AccessibilityChannel {
             guard await permittingActuation?() ?? true,
                   !stop(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return false }
             if !effects.attempted.contains("mixer_visibility") { effects.attempted.append("mixer_visibility") }
-            guard
+            guard desiredVisibility == nil || OperationTraceContext.admitMenuChoice(),
                   AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax) else { return false }
             menuOpen = AXHelpers.getAttribute(view, kAXSelectedAttribute as String, runtime: runtime.ax) as Bool? != false
             return true
@@ -2139,7 +2140,7 @@ extension AccessibilityChannel {
             if before != desired {
                 guard isOn(box, runtime: runtime) == before,
                       AXHelpers.getAttribute(box, kAXEnabledAttribute, runtime: runtime.ax) as Bool? != false,
-                      let press = reachPane(box, to: desired, runtime: runtime, permittingPress: owned),
+                      let press = reachPane(box, to: desired, runtime: runtime, permittingPress: { owned() && OperationTraceContext.admitMenuChoice() }),
                       press.pressed else { return refused("mixer_button_unavailable") }
                 attempted = true
             }
@@ -6308,7 +6309,10 @@ extension AccessibilityChannel {
             // Quantize already attempted AXCancel on its retained menu. A later
             // user popup must never inherit the earlier empty-window baseline.
             func held() -> Bool {
-                (!quantize || number != nil) && self.held(runtime, popupNumber: number)
+                // A stopped choice already used its own retained menu. An empty
+                // baseline alone does not identify a popup that is visible now.
+                (quantize ? number != nil : !OperationTraceContext.menuInterrupted)
+                    && self.held(runtime, popupNumber: number)
             }
             var action = "none"
             if !quantize, held(), AccessibilityChannel.cancelVisibleLogicPopupMenusViaAX(runtime: runtime) > 0 {
@@ -7757,10 +7761,10 @@ extension AccessibilityChannel {
                 let alreadyOpen = menuIsShown(of: barItem, runtime: runtime)
                 func leftOpen() async -> Bool {
                     if menuIsGone(of: barItem, runtime: runtime) { return false }
-                    if alreadyOpen && !OperationTraceContext.admitMenuChoice() { return true }
+                    if alreadyOpen { return true }
                     return await !closeMenu(of: barItem, runtime: runtime)
                 }
-                let accepted = openMenuBarItem(barItem, runtime: runtime.ax)
+                let accepted = alreadyOpen || openMenuBarItem(barItem, runtime: runtime.ax)
                 let shown = await waitForEffect(1) { !menuIsGone(of: barItem, runtime: runtime) }
                 guard accepted || shown else { continue }
                 try? await Task.sleep(for: .milliseconds(120))
@@ -7782,7 +7786,7 @@ extension AccessibilityChannel {
                 // the non-coordinate cgevent key-7 channel, and the
                 // hide-plugin-windows consumer is explicitly best-effort — so no
                 // feature is degraded.
-                if let item, enabled != false,
+                if let item, enabled != false, OperationTraceContext.admitMenuChoice(),
                    AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax) {
                     // The item ends the menu itself. One that stays open took no press.
                     let ended = await waitForEffect(1) { !menuIsShown(of: barItem, runtime: runtime) }

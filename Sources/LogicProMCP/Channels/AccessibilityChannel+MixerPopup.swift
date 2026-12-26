@@ -208,7 +208,7 @@ extension AccessibilityChannel {
                 let role = isMode ? kAXRadioButtonRole as String : kAXCheckBoxRole as String
                 let found = wide.elements.filter { AXHelpers.getRole($0, runtime: ax) == role
                     && label.containsNormalized(AXHelpers.getDescription($0, runtime: ax)) }
-                guard found.count == 1 else { return nil }
+                guard found.count == 1, restoring || OperationTraceContext.canPrepareMenu else { return nil }
                 _ = AXHelpers.performAction(found[0], kAXPressAction as String, runtime: ax)
                 return await poll(timing.popup, every: timing.poll) {
                     self.binding().flatMap { self.buttons($0) }.flatMap { took($0.state, wide.state) ? $0.state : nil }
@@ -217,7 +217,7 @@ extension AccessibilityChannel {
             guard let folded = foldedButton(binding),
                   let popup = await MixerPopup.open(folded.button, in: folded.hosts, timing: timing, runtime: ax) else { return nil }
             guard let (old, items) = read(popup.menu), let item = items[key],
-                  restoring || OperationTraceContext.admitMenuChoice() else {
+                  restoring || OperationTraceContext.canPrepareMenu else {
                 _ = await popup.close(timing: timing, runtime: ax)
                 return nil
             }
