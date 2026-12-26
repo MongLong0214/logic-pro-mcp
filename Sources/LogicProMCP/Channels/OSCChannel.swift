@@ -1701,13 +1701,20 @@ actor OSCChannel: Channel {
         }
 
         closestReading = nil
-        let progress = OSAllocatedUnfairLock(initialState: (lostBinding: false, attempted: false))
+        let original = binding.flatMap { send in send.slots.first(where: { $0.ordinal == send.ordinal }) }
+        let progress = OSAllocatedUnfairLock(initialState: (lostBinding: false, attempted: false, slot: original, norm: startNorm))
         func probe(_ norm: Double) async -> Probe {
             // A lost binding also disallows diagnostic probes and rollback on that slot.
             if progress.withLock({ $0.lostBinding }) { return .unconfirmed }
-            if let binding, await heldSend(binding) == nil {
-                progress.withLock { $0.lostBinding = true }
-                return .unconfirmed
+            if let binding {
+                let expected = progress.withLock { $0 }
+                guard let slot = expected.slot, await heldSend(binding) == slot,
+                      await latestNumber(control) == expected.norm,
+                      let level = slot.levelDescription.flatMap(AccessibilityChannel.level),
+                      await latestNumber(display) == level else {
+                    progress.withLock { $0.lostBinding = true }
+                    return .unconfirmed
+                }
             }
             let sent = Self.landing(control, min(1, max(0, norm)))
             if Self.steppedControls[control] != nil, let held = await latestNumber(control),
@@ -1717,7 +1724,8 @@ actor OSCChannel: Channel {
                 return .reading(text: text, value: value, echoed: await isFresh(display, since: trackMark))
             }
             let before = await link.sequence()
-            progress.withLock { $0.attempted = true }
+            // No retry or inverse until this send is confirmed by both OSC and the held strip.
+            progress.withLock { $0.attempted = true; $0.slot = nil }
             _ = await link.send(control, [.float(Float(sent))])
             lastWriteAt = await link.milliseconds()
             // This write's own echo: the control value it sent, received after it.
@@ -1740,6 +1748,13 @@ actor OSCChannel: Channel {
             guard let now = await latestNumber(control) else { return .unconfirmed }
             guard abs(now - sent) <= Self.controlEchoTolerance else { return .conflict(now) }
             guard let text = await latestText(display), let value = OSCDisplayValue.number(text) else { return .unconfirmed }
+            if let binding {
+                guard now == Double(Float(sent)), let slot = await heldSend(binding),
+                      slot.levelRaw?.isFinite == true,
+                      slot.levelDescription.flatMap(AccessibilityChannel.level) == value,
+                      await latestNumber(control) == now, await latestNumber(display) == value else { return .unconfirmed }
+                progress.withLock { $0.slot = slot; $0.norm = now }
+            }
             let fresh = await isFresh(display, since: before)
             if fresh { closestReading = text }
             return .reading(text: text, value: value, echoed: fresh)
