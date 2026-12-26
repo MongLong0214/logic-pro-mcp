@@ -485,6 +485,10 @@ def record_take(it):
         try:
             prepare_mixer(it)
             distinguish_owner(it)
+            # Saving proves the document on disk. Refresh the server's project
+            # identity before it commits the recording intent on a cold start.
+            it.call("system.refresh_cache")
+            it.window()
             recording, failed = observed_call(it, "tracks.record_sequence", {
                 "bar": 1, "tempo": 120, "target_track": 2, "target_expected_name": it.read_tracks()[2],
                 "notes": "83,0,250,91;86,500,250,92"})
