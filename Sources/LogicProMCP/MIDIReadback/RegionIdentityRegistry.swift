@@ -330,7 +330,8 @@ struct SelectedMIDIRegion {
     // sample of its members. The selection is the exact set of elements, and the closing lane read
     // must name the same elements the opening inventory read. A positive
     // selection has an AX item. Proving absence requires broader coverage.
-    private static func observe(runtime: AXLogicProElements.Runtime) throws -> (Reader.SelectionObservation, Self?) {
+    private static func observe(runtime: AXLogicProElements.Runtime, renewing: Bool = false) throws
+        -> (Reader.SelectionObservation, Self?) {
         let ax = runtime.ax
         guard case .found(let window) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
               let content = uniqueContent(window: window, runtime: ax)
@@ -342,9 +343,13 @@ struct SelectedMIDIRegion {
                 Log.info("MIDI region census took \(elapsed)", subsystem: "midi")
             }
         }
-        let eventRows = EventListReadbackCollector.censusRows(in: window, runtime: ax)
+        // The opening and closing inventory include the full Event cell census.
+        // During paging renew the physical Arrange target with the verified rail
+        // reader. The collector separately renews the Event table and row order.
+        let eventRows = renewing ? nil : EventListReadbackCollector.censusRows(in: window, runtime: ax)
         guard case .success(let inventory) = AccessibilityChannel.enumerateRegionItems(
-                in: window, content: content, requiringCompleteTraversal: true, keepingOutOfView: true, eventRows: eventRows, insideTables: true, runtime: runtime
+                in: window, content: content, requiringCompleteTraversal: true, keepingOutOfView: true,
+                eventRows: eventRows, insideTables: !renewing, runtime: runtime
               ),
               let selected = AccessibilityChannel.selectedRegionEntries(from: inventory, runtime: ax)
         else { throw Reader.Refusal.selectionUnreadable }
@@ -361,7 +366,7 @@ struct SelectedMIDIRegion {
         }
         guard selection.scopeComplete else { throw Reader.Refusal.selectionScopeIncomplete }
         guard case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(
-                in: window, runtime: runtime, eventRows: eventRows, insideTables: true),
+                in: window, runtime: runtime),
               case .success(let lanes) = AXHelpers.childrenResult(content, runtime: ax)
         else { throw Reader.Refusal.selectionUnreadable }
         var sampled = [SampledList(content, kAXChildrenAttribute, lanes)]
@@ -390,7 +395,7 @@ struct SelectedMIDIRegion {
         } else { savedOrder = false }
         var timelineScrollable = false
         let completeWorkspace = workspaceCoverage(content: content, headers: headers, window: window, runtime: runtime,
-            eventRows: eventRows, savedOrder: savedOrder, hasSelection: !selected.isEmpty,
+            savedOrder: savedOrder, hasSelection: !selected.isEmpty,
             timelineScrollable: &timelineScrollable, sampled: &sampled)
         func scopeFailure() -> Reader.Refusal {
             if savedOrder && timelineScrollable { return .selectionGap(.timeline) }
@@ -581,7 +586,7 @@ struct SelectedMIDIRegion {
     // still omit a region sharing the displayed path on another horizontal page.
     private static func workspaceCoverage(
         content: AXUIElement, headers: [AXUIElement], window: AXUIElement, runtime: AXLogicProElements.Runtime,
-        eventRows: EventListReadbackCollector.CensusRows?, savedOrder: Bool, hasSelection: Bool,
+        savedOrder: Bool, hasSelection: Bool,
         timelineScrollable: inout Bool, sampled: inout [SampledList]
     ) -> Bool {
         let ax = runtime.ax
@@ -592,7 +597,7 @@ struct SelectedMIDIRegion {
             guard let enabled: NSNumber = AXHelpers.getAttribute(bar, kAXEnabledAttribute, runtime: ax) else { return false }
             return CFGetTypeID(enabled) == CFBooleanGetTypeID() && !enabled.boolValue
         }
-        guard let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime, eventRows: eventRows, insideTables: true),
+        guard let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime),
               case .success(let rows) = AXHelpers.childrenResult(rail, runtime: ax),
               rows.count == headers.count, zip(rows, headers).allSatisfy({ CFEqual($0, $1) }),
               let left = parent(rail), let right = parent(content), !CFEqual(left, right),
@@ -709,7 +714,7 @@ struct SelectedMIDIRegion {
 
     func matches(window current: AXUIElement, path: String, runtime: AXLogicProElements.Runtime) -> Bool {
         guard CFEqual(window, current), path.utf8.elementsEqual(region.name.utf8),
-              let observation = try? Self.observe(runtime: runtime), let target = observation.1 else { return false }
+              let observation = try? Self.observe(runtime: runtime, renewing: true), let target = observation.1 else { return false }
         return (!requiresExactOrigin || liveOrigin == target.liveOrigin) && sameTarget(as: target)
     }
 

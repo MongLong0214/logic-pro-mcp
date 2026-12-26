@@ -8,6 +8,34 @@ import probe_302 as probe
 
 
 class Probe302Tests(unittest.TestCase):
+    def test_import_observes_panel_while_waiting_without_resubmitting(self):
+        it = Mock()
+        it.submit.return_value = 17
+        it.receive.side_effect = [probe.queue.Empty(), {"result": {"isError": True}}]
+        it.front.return_value = "logic"
+        it.app.return_value = "app"
+        it.ax.children.return_value = ["sheet"]
+        values = {"app": {"AXWindows": ["main"]}, "sheet": {"AXRole": "AXSheet",
+                  "AXIdentifier": "open-panel", "AXTitle": "Import"}}
+        it.get.side_effect = lambda node, key: values.get(node, {}).get(key)
+        probe.observed_call(it, "tracks.record_sequence", {"bar": 1})
+        it.submit.assert_called_once()
+        self.assertEqual([a.args[0] for a in it.receive.call_args_list], [17, 17])
+        sheet = it.note.call_args.kwargs["window"]["windows"][0]["sheets"][0]
+        self.assertEqual((sheet["AXIdentifier"], sheet["AXTitle"]), ("open-panel", "Import"))
+        it.record_reply.assert_called_once()
+
+    def test_unanswered_read_identifies_request_and_exit(self):
+        it = Mock()
+        it.submit.return_value = 5
+        it.receive.side_effect = probe.queue.Empty()
+        it.server.poll.return_value = 1
+        with patch.object(probe.time, "monotonic", side_effect=[0, 1, 121, 121]):
+            with self.assertRaisesRegex(RuntimeError, "read_selected_region_events request 5.*server_exit=1"):
+                probe.observed_call(it, "midi.read_selected_region_events")
+        self.assertGreater(it.receive.call_args.kwargs["limit"], 90)
+        it.submit.assert_called_once()
+
     def test_control_track_uses_region_parent_not_selected_track(self):
         it = Mock()
         it.read_tracks.return_value = ["A", "B", "Deluxe Classic", "Studio Grand"]
