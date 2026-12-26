@@ -2958,11 +2958,33 @@ extension AccessibilityChannel {
                 if let data = after.result.message.data(using: .utf8), let receipt = try? JSONSerialization.jsonObject(with: data) {
                     extras["after_acquisition"] = receipt
                 }
-                guard after.assignment == request.destination, protectedChecksAfter(after),
-                      let final = soleAssignedSend(in: renewedOwner.strip, runtime: runtime.ax),
-                      renewed.control.matches(final.control), normalized(final.slots) == normalized(singleton.slots),
-                      receiversHeld(renewedOwner), populationPreserved(), source.permits(runtime: runtime) else {
-                    return uncertain("Fresh checked destination, unique occupied slot or protected source facts did not survive renewal and the deciding read.")
+                guard after.assignment == request.destination else {
+                    return uncertain("The fresh checked destination did not match.", checkpoint: "deciding_destination")
+                }
+                guard protectedChecksAfter(after) else {
+                    extras["send_checks_before"] = sendChecks
+                    extras["send_checks_after"] = after.sendNonRoutingChecks as Any? ?? NSNull()
+                    return uncertain("Protected Send menu checks changed or became unreadable.", checkpoint: "deciding_menu")
+                }
+                guard let final = soleAssignedSend(in: renewedOwner.strip, runtime: runtime.ax) else {
+                    return uncertain("The final occupied Send was not unique and readable.", checkpoint: "deciding_singleton")
+                }
+                guard renewed.control.matches(final.control) else {
+                    return uncertain("The renewed Send control changed.", checkpoint: "deciding_control")
+                }
+                guard normalized(final.slots) == normalized(singleton.slots) else {
+                    extras["send_slots_before"] = String(describing: normalized(singleton.slots))
+                    extras["send_slots_after"] = String(describing: normalized(final.slots))
+                    return uncertain("Protected Send slot facts changed.", checkpoint: "deciding_footprint")
+                }
+                guard receiversHeld(renewedOwner) else {
+                    return uncertain("Receiver or channel format custody changed.", checkpoint: "deciding_receivers")
+                }
+                guard populationPreserved() else {
+                    return uncertain("The ordered Mixer population or protected peers changed.", checkpoint: "deciding_population")
+                }
+                guard source.permits(runtime: runtime) else {
+                    return uncertain("The renewed source lost custody after readback.", checkpoint: "deciding_source")
                 }
                 if auxExpected {
                     guard let before = sendMixerGeometry, let aux = createdAux,

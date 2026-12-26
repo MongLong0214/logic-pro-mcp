@@ -161,6 +161,10 @@ class FastRunTests(unittest.TestCase):
             self.assertEqual(it.reference.call_args.args[0], 2)
         self.assertEqual(it.read(row["read"]), {"kind":"stereo_output"})
         it.read_strip.assert_called_once_with(2,"output")
+        modes["k"] = None
+        it.bind_bus_output("Aux")
+        self.assertEqual(it.names["bus_source"], 0)
+        it.note.assert_called_with(source_index=0, source_mode="pluginFormatMono", receiver_mode="pluginFormatStereo")
         modes["r"] = None
         with self.assertRaises(RuntimeError):
             it.bind_bus_output("Aux")

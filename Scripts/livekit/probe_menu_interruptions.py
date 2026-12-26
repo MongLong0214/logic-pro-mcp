@@ -5,6 +5,7 @@ One serial request per observation interval. The server records receipt, not
 the client's send time. Never infer placement from a tool result or a delay.
 """
 import argparse
+import ast
 import hashlib
 from contextlib import nullcontext
 import json
@@ -22,7 +23,7 @@ import time
 import traceback
 
 from probe_automation_interruptions import Probe, logic
-from recipe_runner import FIXTURE, LEDGER, added, chord_rows, fill, label_matches, read_table
+from recipe_runner import FIXTURE, LEDGER, added, canonical, chord_rows, fill, fixture_files, label_matches, read_table, sha256
 
 
 TABLE = read_table()
@@ -298,7 +299,8 @@ def judge(op, side, result):
 def stale_reference_setup(result):
     return (not result.get("fired") and not result.get("events")
             and "no uniquely associated strip" in (result.get("error") or "")
-            and result.get("setup_track_reasons") == ["target_snapshot_stale"]
+            and (result.get("setup_track_reasons") == ["target_snapshot_stale"]
+                 or result.get("setup_path_changed") is True)
             and not result.get("foreign_document") and "cleanup:" not in result["error"])
 
 
@@ -312,7 +314,8 @@ def run_case(op, side, attempt):
             result = dict(placed=False, error=failure(exc))
             status = "failed"
         if stale_reference_setup(result) and len(missed) < RETRIES:
-            missed.append(dict(events=[], reason=result["error"], setup_track_reasons=result["setup_track_reasons"]))
+            missed.append(dict(events=[], reason=result["error"], setup_track_reasons=result["setup_track_reasons"],
+                               setup_path_changed=result.get("setup_path_changed")))
             continue
         # Replaying an unchanged, refused precondition cannot place an
         # interruption. Preserve its actual receipt instead of waiting twice.
@@ -715,8 +718,6 @@ class LiveMenu(Probe):
             self.steps([{"use": row["state"]}], TABLE["states"])
         if not prepared and op == "mixer.set_output_verified":
             self.show_bus_receivers()
-            if self.record_probe:
-                self.match_bus_format(self.names["bus_source"], row["params"]["destination"])
         if op == "plugins.get_inventory":
             self.set_pane("mixer", False)
         if op == "navigate.delete_marker":
@@ -908,6 +909,10 @@ class MenuRun(LiveMenu):
             if result["error"] and "before" not in result:
                 report = self.last.get("project.inspect_session", {})
                 result["setup_track_reasons"] = (report.get("tracks") or {}).get("reasons")
+                result["setup_path_changed"] = (report.get("retention_failure") == "pathChanged"
+                                                and report.get("error") == "stale_snapshot"
+                                                and report.get("state") == "C"
+                                                and report.get("write_attempted") is False)
         finally:
             self.ax = original_ax
             os.environ.pop("LOGIC_MCP_MENU_PROBE_DEADLINE", None)
@@ -987,15 +992,69 @@ PRIVATE = {
 }
 
 
+# Hash shared observation code for every command, but keep private
+# readers and setup helpers with the cases that actually call them.
+PROBE_PRIVATE = {
+    "mixer.set_output_verified": "bind_bus_output read_bus_output show_bus_receivers",
+    "mixer.set_input_bus_verified": "read_input_setup",
+    "edit.create_region": "playhead playhead_sample",
+    "edit.quantize": "grid",
+    "edit.write_chord": "chord_lane show_chords read_chords chord_rows chord_track toggle_chords",
+    "navigate.delete_marker": "marker_windows marker_edit_controls",
+    "tracks.list_library": "patches patch_prefix",
+    "mixer.set_send_mode_verified": "read_send0_mode checked_send_mode",
+}
+
+
+def probe_signatures():
+    here = Path(__file__).parent
+    shared = [fixture_files(FIXTURE), sha256(LEDGER), sha256(here / "logic_live_ax.py")]
+    owners = {name: {op} for op, names in PROBE_PRIVATE.items() for name in names.split()}
+    owners["prepare_bus_input"] = owners["input_bus_leaf"] = {"mixer.set_output_verified", "mixer.set_input_bus_verified"}
+    owners["read_aux_setup"] = {"mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified"}
+    private = {op: [] for op in OPS}
+    for filename in ("recipe_runner.py", "probe_menu_interruptions.py", "probe_automation_interruptions.py", "probe_slot_kinds.py"):
+        tree = ast.parse((here / filename).read_text())
+        if filename == "recipe_runner.py":
+            # The standalone qualification CLI and promotion logic do not
+            # execute in this probe. Keep Live and its shared helpers.
+            tree.body = [node for node in tree.body if not (
+                isinstance(node, ast.FunctionDef) and node.name in {
+                    "recipe_fingerprints", "current_results", "remaining_rows", "run_rows",
+                    "live", "session", "eligible", "promote", "menus", "release_fixture"})]
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef) and node.name in owners:
+                for op in owners[node.name]:
+                    private[op].append(ast.dump(node))
+                node.body = []
+        shared.append(hashlib.sha256(ast.dump(tree).encode()).hexdigest())
+    signatures = {}
+    for op in OPS:
+        row = ROWS.get(op, {})
+        pending = [row["state"]] if "state" in row else []
+        used = {}
+        while pending:
+            name = pending.pop()
+            if name not in used:
+                used[name] = TABLE["states"][name]
+                pending.extend(step["use"] for step in used[name] if "use" in step)
+        signatures[op] = hashlib.sha256(canonical([shared, private[op], row, used]).encode()).hexdigest()
+    return signatures
+
+
 def reusable_pass(op, old, new, mode, changes):
     if not all(old.get(k) and old[k] == new.get(k) for k in ("build", "language")):
+        return False
+    if old.get("probe") != new.get("probe"):
         return False
     if old.get("sha256") and old["sha256"] == new.get("sha256"):
         return True
     if mode == "exact" or changes is None or not old.get("commit") or not new.get("commit"):
         return False
     for path in changes:
-        if path.startswith(("Tests/", "docs/")):
+        if path.startswith(("Tests/", "docs/", "Sources/LogicProMCP/Qualification/")):
+            continue
+        if path == "Sources/LogicProMCP/Dispatchers/TrackDispatcher+RecordSequence.swift":
             continue
         match = re.fullmatch(r"Sources/LogicProMCP/Channels/AccessibilityChannel[+]([A-Za-z]+)[.]swift", path)
         if not match or op in PRIVATE.get(match[1], OPS):
@@ -1018,6 +1077,8 @@ def resumed_cases(path, identity, mode="work"):
     diffs = {}
     saved = set()
     for case, prior in pass_records(path).items():
+        if case[0] not in OPS:
+            continue
         pair = prior.get("commit"), identity.get("commit")
         if (mode == "work" and prior.get("sha256") != identity["sha256"]
                 and all(re.fullmatch("[a-f0-9]{40}", str(c)) for c in pair) and pair not in diffs):
@@ -1026,14 +1087,21 @@ def resumed_cases(path, identity, mode="work"):
                                   "Sources", "Package.swift", "Package.resolved", "Plugins").splitlines()
             except (OSError, subprocess.SubprocessError):
                 diffs[pair] = None
-        if reusable_pass(case[0], prior, identity, mode, diffs.get(pair)):
+        if reusable_pass(case[0], prior, case_identity(identity, case[0]), mode, diffs.get(pair)):
             saved.add(case)
     return saved
 
 
+def case_identity(identity, op):
+    result = identity.copy()
+    if "probes" in result:
+        result["probe"] = result.pop("probes")[op]
+    return result
+
+
 def save_cases(path, identity, passed):
     records = pass_records(path)
-    records.update(dict.fromkeys(passed, identity))
+    records.update({case: case_identity(identity, case[0]) for case in passed})
     rows = [dict(op=op, side=side, identity=value) for (op, side), value in sorted(records.items())]
     temp = path.with_name(path.name + ".tmp")
     temp.write_text(json.dumps(dict(passes=rows)) + "\n")
@@ -1333,6 +1401,9 @@ def check_edges():
     assert len(cases) == len(set(cases)) == 74
     stale = dict(events=[], fired=False, error="no uniquely associated strip", setup_track_reasons=["target_snapshot_stale"])
     assert stale_reference_setup(stale)
+    moved = dict(stale, setup_track_reasons=None, setup_path_changed=True)
+    assert stale_reference_setup(moved)
+    assert not stale_reference_setup(dict(moved, fired=True))
     assert not stale_reference_setup(dict(stale, events=[(1, "route")]))
     assert not stale_reference_setup(dict(stale, setup_track_reasons=["other"]))
     assert not stale_reference_setup(dict(stale, foreign_document=True))
@@ -1486,6 +1557,24 @@ def check_edges():
         passed = {(op, "before"), (op, "eof")}
         save_cases(cache, identity, passed)
         assert resumed_cases(cache, identity) == passed
+        signatures = probe_signatures()
+        assert len(signatures) == 16
+        from unittest.mock import patch
+        read_text = Path.read_text
+        def change_bus_reader(path, *args, **kwargs):
+            text = read_text(path, *args, **kwargs)
+            if path.name == "recipe_runner.py":
+                return text.replace("def bind_bus_output(self, receiver_name):",
+                                    "def bind_bus_output(self, receiver_name):\n        pass")
+            return text
+        with patch.object(Path, "read_text", change_bus_reader):
+            changed = probe_signatures()
+        assert {key for key in signatures if signatures[key] != changed[key]} == {"mixer.set_output_verified"}
+        stamped = dict(identity, probes=signatures)
+        save_cases(cache, stamped, passed)
+        assert resumed_cases(cache, stamped) == passed
+        assert not resumed_cases(cache, dict(stamped, probes={**signatures, op: "changed"}))
+        save_cases(cache, identity, passed)
         old = dict(identity, commit="a"*40)
         new = dict(old, commit="b"*40, sha256="different")
         assert not reusable_pass(op, old, new, "exact", [])
@@ -1575,8 +1664,9 @@ def main():
             identity["commit"] = build_commit(image)
             host.note(identity=identity)
             cache = args.out.resolve().with_name(args.out.resolve().name + ".resume.json")
+            identity["probes"] = probe_signatures()
             saved = resumed_cases(cache, identity, args.resume)
-            print(f"Resume file {cache} {identity}", file=sys.stderr)
+            print(f"Resume file {cache}, running {len(set(cases) - saved)}/{len(cases)} cases", file=sys.stderr)
             attempt = host.attempt
         except (Exception, BudgetExpired) as exc:
             blocked = failure(exc)
