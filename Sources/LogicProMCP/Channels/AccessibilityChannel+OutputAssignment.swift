@@ -1369,6 +1369,8 @@ extension AccessibilityChannel {
         var observedBusNumbers: [Int]?
         for (title,menu) in branches {
             guard let leaves = leafItems(under: menu, path: [title], depth: 0, runtime: runtime) else { return nil }
+            var busNumbers: [Int]?
+            var candidates: [Int] = []
             if observingBusNumbers != nil, !isInput,
                AXLocalePolicy.outputPopupBusSubmenuTitle.matches(title, mode: .exact) {
                 let numbers = leaves.compactMap {
@@ -1379,18 +1381,16 @@ extension AccessibilityChannel {
                 // withheld without erasing an independently checked assignment.
                 if !numbers.isEmpty, numbers.count == leaves.count, Set(numbers).count == numbers.count {
                     observedBusNumbers = numbers.sorted()
-                    if let observe = observingAllocationCandidates {
-                        observe(zip(leaves, numbers).compactMap { leaf, number in
-                            guard !leaf.title.contains(receiverArrow), mark(leaf.element) == "",
-                                  AXHelpers.getAttribute(leaf.element, kAXEnabledAttribute as String, runtime: runtime) as Bool? == true
-                            else { return nil }
-                            return number
-                        }.sorted())
-                    }
+                    busNumbers = numbers
                 }
             }
-            for item in leaves {
+            for (index, item) in leaves.enumerated() {
                 guard let checked = mark(item.element), checked == "" || checked == "✓" else { return nil }
+                if observingAllocationCandidates != nil, let busNumbers, checked.isEmpty,
+                   !item.title.contains(receiverArrow),
+                   AXHelpers.getAttribute(item.element, kAXEnabledAttribute as String, runtime: runtime) as Bool? == true {
+                    candidates.append(busNumbers[index])
+                }
                 if checked == "✓" {
                     guard let assignment = destination(item.title) else { return nil }
                     // Bus numbers only have authority under Bus, never a panner/Output branch.
@@ -1403,6 +1403,7 @@ extension AccessibilityChannel {
                     checkedLeaves.append(assignment)
                 }
             }
+            if busNumbers != nil { observingAllocationCandidates?(candidates.sorted()) }
         }
         let agrees = current == neutral ? checkedLeaves.isEmpty : checkedLeaves.count == 1 && checkedLeaves.first == current
         guard agrees else { return nil }

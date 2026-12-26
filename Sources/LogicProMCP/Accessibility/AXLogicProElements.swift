@@ -26,7 +26,8 @@ enum AXLogicProElements {
         /// the window reading to answer alone. Unlike the two seams above, the default does not
         /// read the live system: a test runtime that does not set it must not depend on whichever
         /// application the machine running the test has focused. `.production` sets it.
-        let focusedApplicationPID: @Sendable () -> pid_t?
+        let focusedPIDReader: (@Sendable () -> pid_t?)?
+        var focusedApplicationPID: @Sendable () -> pid_t? { focusedPIDReader ?? { nil } }
         /// #1084: nil in ordinary fake runtimes; production explicitly supplies its live probe.
         let observeFrontmost: (@Sendable () -> ProcessUtils.KeyboardOwnershipObservation)?
         /// Capture metadata for the exact observed PID; fake runtimes remain unknown by default.
@@ -46,7 +47,7 @@ enum AXLogicProElements {
             executeAppleScriptWithTimeout: (@Sendable (String, TimeInterval) async -> ChannelResult)? = nil,
             onScreenWindowList: @escaping @Sendable () -> [[String: Any]]? = Runtime.liveOnScreenWindowList,
             postPopupMenuEscape: @escaping @Sendable () -> Void = Runtime.livePostPopupMenuEscape,
-            focusedApplicationPID: @escaping @Sendable () -> pid_t? = { nil },
+            focusedApplicationPID: (@Sendable () -> pid_t?)? = nil,
             observeFrontmost: (@Sendable () -> ProcessUtils.KeyboardOwnershipObservation)? = nil,
             observeHost: @escaping @Sendable (pid_t) -> ProcessUtils.LogicHostObservation? = { _ in nil },
             rungMemory: TrackRungMemory = TrackRungMemory()
@@ -59,7 +60,7 @@ enum AXLogicProElements {
             }
             self.onScreenWindowList = onScreenWindowList
             self.postPopupMenuEscape = postPopupMenuEscape
-            self.focusedApplicationPID = focusedApplicationPID
+            self.focusedPIDReader = focusedApplicationPID
             self.observeFrontmost = observeFrontmost
             self.observeHost = observeHost
             self.rungMemory = rungMemory
@@ -77,7 +78,7 @@ enum AXLogicProElements {
                 executeAppleScript: executeAppleScript,
                 executeAppleScriptWithTimeout: executeAppleScriptWithTimeout,
                 onScreenWindowList: onScreenWindowList, postPopupMenuEscape: postPopupMenuEscape,
-                focusedApplicationPID: focusedApplicationPID, observeFrontmost: observeFrontmost,
+                focusedApplicationPID: focusedPIDReader, observeFrontmost: observeFrontmost,
                 observeHost: observeHost, rungMemory: rungMemory)
             copy.modifiersDown = modifiersDown
             return copy

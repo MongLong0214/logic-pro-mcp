@@ -565,6 +565,12 @@ enum AXLocalePolicy {
     /// The Browser column uses the same ten spellings from Logic.framework's Name row.
     /// Only the column's AXSortDirection establishes ordering.
     static let browserNameColumn = eventListColumnName
+    static let browserSortByNameItem = browserNameColumn
+
+    /// QuickHelp INS_007_SettingButton. AXHelp separates the title and body with a period.
+    static func matchesBrowserSettingHelp(_ help: String) -> Bool {
+        ["Setting button", "설정 버튼"].contains { help.hasPrefix($0 + ".") }
+    }
 
     /// Mixer name-field label, not the strip's own description or the field's value.
     /// The Korean census reads AXTextField description `이름`, value `Audio 1`, and name-field

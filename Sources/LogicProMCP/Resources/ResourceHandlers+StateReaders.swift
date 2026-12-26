@@ -319,11 +319,13 @@ extension ResourceHandlers {
         let complete = false
         var extras: [String: Any] = [
             "source": source,
-            "acquisition": liveTracks.isEmpty ? source : "cache",
             "readable": observedLive,
             "complete": complete,
             "verified_empty": observedLive && complete && tracksOut.isEmpty,
         ]
+        if source != "default" || FeatureFlags.adr006VersionedCache {
+            extras["acquisition"] = liveTracks.isEmpty ? source : "cache"
+        }
         if observedLive {
             extras["observed_at_unix"] = cacheFetchedAt.timeIntervalSince1970
             if !collapsedStacks.isEmpty {

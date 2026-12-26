@@ -171,7 +171,7 @@ struct SelectedMIDIRegion {
         guard let saved = attempt.saved, let assemble = attempt.assemble,
               let origin = binding.identity.startTick else { return result }
         let evidence = assemble(after.epoch)
-        let snapshot = assessReadback(evidence)
+        let snapshot = EventListMIDINoteReadbackProvider.snapshot(from: evidence)
         guard snapshot.complete, case let .live(witness) = evidence.timing else { return result }
         let qualified = QualifiedProviderRegistry().permitsEventList(version: saved.version, build: saved.build,
                                                                      locale: saved.locale)

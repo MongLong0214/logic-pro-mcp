@@ -460,7 +460,8 @@ struct Issue955ParameterListTests {
             #expect(await fake.writes == ["P3"])
             #expect(await fake.text("P19") == "2.0 dB")
         } else {
-            #expect(fields["hint"]?.stringValue?.contains("cancelled") == true)
+            let cancellationHint = try #require(fields["hint"]?.stringValue)
+            #expect(cancellationHint.contains("cancelled"))
             #expect(fields["restoration"]?.objectValue?["outcome"]?.stringValue == "fully_restored")
             #expect(await fake.writes == ["P3", "P3"])
             #expect(await fake.text("P19") == "5.0 dB")

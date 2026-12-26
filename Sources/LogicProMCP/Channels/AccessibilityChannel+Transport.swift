@@ -1093,7 +1093,9 @@ extension AccessibilityChannel {
 
         let logicPID = runtime.logicProPID()
         let focusedPID = runtime.focusedApplicationPID()
-        if runtime.observeFrontmost != nil && (logicPID == nil || focusedPID == nil) {
+        // A failed focus read must stop the seek. Without a PID reader the explicit
+        // ownership gate below is the only source of frontmost evidence.
+        if runtime.focusedPIDReader != nil && (logicPID == nil || focusedPID == nil) {
             return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
                 hint: "Cannot establish focus before seeking.", extras: ["write_attempted": false]))
         }

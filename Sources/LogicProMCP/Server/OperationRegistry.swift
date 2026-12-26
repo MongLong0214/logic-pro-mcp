@@ -655,12 +655,12 @@ enum OperationRegistry {
             "set_output_verified",
             .none,
             .acceptsStableTarget,
-            ["destination", "expected_current", "index", "track"]
+            ["destination", "expected_current", "index", "track", "inverse_id"]
         ),
         (.mixerGetOutputVerified, "get_output_verified", .none, .acceptsStableTarget, []),
         (.mixerGetInputBusVerified, "get_input_bus_verified", .none, .acceptsStableTarget, []),
-        (.mixerSetInputBusVerified, "set_input_bus_verified", .none, .acceptsStableTarget, ["destination", "expected_current", "replace_existing"]),
-        (.mixerSetSendOutputVerified, "set_send_output_verified", .none, .acceptsStableTarget, ["ordinal", "destination", "expected_current", "replace_existing", "allow_create_aux"]),
+        (.mixerSetInputBusVerified, "set_input_bus_verified", .none, .acceptsStableTarget, ["destination", "expected_current", "replace_existing", "inverse_id"]),
+        (.mixerSetSendOutputVerified, "set_send_output_verified", .none, .acceptsStableTarget, ["ordinal", "destination", "expected_current", "replace_existing", "allow_create_aux", "inverse_id"]),
         (.mixerGetSendDestinationVerified, "get_send_destination_verified", .none, .acceptsStableTarget, ["ordinal"]),
         (.mixerGetSendBypassVerified, "get_send_bypass_verified", .none, .acceptsStableTarget, ["ordinal"]),
         (.mixerSetSendBypassVerified, "set_send_bypass_verified", .none, .acceptsStableTarget, ["ordinal", "bypassed", "expected_current"]),
@@ -672,7 +672,7 @@ enum OperationRegistry {
         // #291 R4: the Side Chain pop-up in the header of a plug-in window. The read opens and closes that window,
         // so it is not a read-only operation, like edit.read_chords.
         (.mixerGetSideChainVerified, "get_side_chain_verified", .none, .acceptsStableTarget, ["track", "slot", "plugin_name"]),
-        (.mixerSetSideChainVerified, "set_side_chain_verified", .none, .acceptsStableTarget, ["track", "slot", "plugin_name", "source", "expected_current"]),
+        (.mixerSetSideChainVerified, "set_side_chain_verified", .none, .acceptsStableTarget, ["track", "slot", "plugin_name", "source", "expected_current", "inverse_id"]),
     ] as [(OperationID, String, ConfirmationPolicy, TargetPolicy, Set<String>)]).map { entry in
         OperationSpec(
             id: entry.0,

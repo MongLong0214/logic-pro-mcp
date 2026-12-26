@@ -107,7 +107,7 @@ struct PatchBrowser {
                     if let sort = children(menu).first(where: { title($0) == "Sort By" }) {
                         root = menu
                         items = children(sort).flatMap { children($0) }
-                        if items.contains(where: { title($0) == "Name" }) { return true }
+                        if items.contains(where: { AXLocalePolicy.browserSortByNameItem.labels.contains(title($0)) }) { return true }
                     }
                 }
                 return false
@@ -120,9 +120,14 @@ struct PatchBrowser {
             Log.info("Browser Sort By marked=\(checked) items=\(items.count)", subsystem: "ax")
             if keys.count == 1, order.count <= 1 {
                 let current = Sort(key: keys[0], direction: order.first)
-                let target = desired ?? Sort(key: "Name", direction: nil)
+                let nameItems = items.map(title).filter { AXLocalePolicy.browserSortByNameItem.labels.contains($0) }
+                guard nameItems.count == 1 else {
+                    _ = AXHelpers.performAction(root, "AXCancel", runtime: runtime)
+                    return nil
+                }
+                let target = desired ?? Sort(key: nameItems[0], direction: nil)
                 let next = current.key != target.key ? target.key : target.direction
-                if next == nil || current == target || (desired == nil && current.key == "Name") {
+                if next == nil || current == target || (desired == nil && current.key == nameItems[0]) {
                     guard AXHelpers.performAction(root, "AXCancel", runtime: runtime) else { return nil }
                     return current
                 }
@@ -363,7 +368,7 @@ extension AccessibilityChannel {
                 mark("restore_start")
                 var failed: [String] = []
                 if let saved {
-                    if saved.key != "Name", await browser.sort(more, app: app, to: saved) != saved { failed.append("sort_or_direction") }
+                    if !AXLocalePolicy.browserSortByNameItem.labels.contains(saved.key), await browser.sort(more, app: app, to: saved) != saved { failed.append("sort_or_direction") }
                 } else { failed.append("sort_unverified") }
                 if switched && PatchBrowser.number(category, runtime: ax) != 1 {
                     _ = browser.press(category)
@@ -417,7 +422,7 @@ extension AccessibilityChannel {
                 guard permitted(), count >= 4, count == previous,
                       let first = name(1), let last = name(count - 2) else { return false }
                 ascending = first.localizedStandardCompare(last) == .orderedAscending
-                if saved.key == "Name", let direction = saved.direction, ascending != (direction == "Ascending") { return false }
+                if AXLocalePolicy.browserSortByNameItem.labels.contains(saved.key), let direction = saved.direction, ascending != (direction == "Ascending") { return false }
                 guard let mid = name(count / 2) else { return false }
                 return ascending ? first.localizedStandardCompare(mid) != .orderedDescending && mid.localizedStandardCompare(last) != .orderedDescending :
                     first.localizedStandardCompare(mid) != .orderedAscending && mid.localizedStandardCompare(last) != .orderedAscending
@@ -481,7 +486,7 @@ extension AccessibilityChannel {
                 let settings = AXHelpers.getChildren(strip, runtime: ax).filter { button in
                     guard AXHelpers.getRole(button, runtime: ax) == "AXButton",
                           let help: String = AXHelpers.getAttribute(button, "AXHelp", runtime: ax) else { return false }
-                    return help.hasPrefix("Setting button.") || help.hasPrefix("설정 버튼.")
+                    return AXLocalePolicy.matchesBrowserSettingHelp(help)
                 }
                 guard settings.count == 1 else { return nil }
                 return AXHelpers.getDescription(settings[0], runtime: ax)

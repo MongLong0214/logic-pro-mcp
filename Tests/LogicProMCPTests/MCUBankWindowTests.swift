@@ -836,7 +836,8 @@ struct MCUStripIdentityTests {
         #expect(body["ax_refusal"] as? String == "AX selection refused")
         #expect(body["observed_selected_track"] as? Int == 28)
         #expect(body["selection_before"] as? Int == 1)
-        #expect(body["selection_restored"] as? Bool == true)
+        let selectionRestored = try #require(body["selection_restored"] as? Bool)
+        #expect(selectionRestored)
         #expect(await surface.buttonPresses.map(\.track) == [28, 1])
     }
 

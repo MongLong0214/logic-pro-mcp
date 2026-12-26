@@ -346,7 +346,7 @@ struct PatchBrowserTests {
     }
 
     @Test(arguments: ["ordinary", "retained", "recover", "stranded", "duplicate", "descending"])
-    func sortedBrowserUsesRangesAndAccountsForEveryLoad(_ mode: String) async {
+    func sortedBrowserUsesRangesAndAccountsForEveryLoad(_ mode: String) async throws {
         let logic = Logic()
         logic.shown = true
         logic.userNamed = true
@@ -389,7 +389,8 @@ struct PatchBrowserTests {
         #expect(logic.confirmations == 0)
         #expect(logic.rowReads == 0)
         #expect(logic.fieldText == "pending")
-        #expect(answer["browser_restored"] as? Bool == true)
+        let browserRestored = try #require(answer["browser_restored"] as? Bool)
+        #expect(browserRestored)
         #expect(logic.sortWrites == (mode == "descending" ? [] : ["Name", "Relevance"]))
         switch mode {
         case "duplicate":
@@ -398,7 +399,12 @@ struct PatchBrowserTests {
         case "recover", "stranded":
             #expect(logic.selections == 3)
             #expect(answer["state"] as? String == "B")
-            #expect(answer["original_patch_restored"] as? Bool == (mode == "recover"))
+            let originalPatchRestored = try #require(answer["original_patch_restored"] as? Bool)
+            if mode == "recover" {
+                #expect(originalPatchRestored)
+            } else {
+                #expect(!originalPatchRestored)
+            }
             #expect(logic.strip[0] == (mode == "recover" ? "Studio Grand" : "Warm Pad"))
             if mode == "stranded" { #expect(answer["remaining_patch"] as? String == "Warm Pad") }
         default:

@@ -105,6 +105,10 @@ struct MixerDispatcher: OperationTraceDispatching {
         liveTrackNames: (@Sendable () -> [Int: String]?)? = nil,
         verifiedGate: VerifiedOpGate = .shared
     ) async -> CallTool.Result {
+        if ["set_output_verified", "set_send_output_verified", "set_input_bus_verified", "set_side_chain_verified"].contains(command),
+           let receipt = params["inverse_id"], receipt.stringValue?.isEmpty != false {
+            return toolInvalidParamsResult("inverse_id must be a nonempty string")
+        }
         // Refuse before target resolution or Aux journal replay, even alongside a valid level_db.
         if levelExamples[command] != nil,
            let key = ["value", "volume", "level"].first(where: { params[$0] != nil }) {
