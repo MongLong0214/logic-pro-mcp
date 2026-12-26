@@ -223,13 +223,7 @@ extension FlexPitchAnalysisTests {
     @Test func wrongRegionLengthIsPartial() throws {
         let fixture = try Fixture.flexed()
         let region = try fixture.regionEntry("#1")
-        var payload = [UInt8](repeating: 0, count: 160)
-        LogicProjectData.put32(&payload, LogicProjectData.Audio.regionFramesAt, 88200)
-        let slot = LogicProjectData.u32(fixture.bytes, region.entryHead + 44)
-        let owner = LogicProjectData.u16(fixture.bytes, region.entryHead + 40)
-        var bytes = fixture.bytes + Issue1906OfflineRegionsTests.record("gRuA", slot: slot, owner: owner, payload)
-        LogicProjectData.put32(&bytes, 16, bytes.count - 24)
-        var d = try LogicProjectData(bytes: bytes)
+        var d = fixture
         let snapshotSavedAnalysisComplete = try #require(d.flexSnapshot(region).first?["saved_analysis_complete"] as? Bool)
         #expect(snapshotSavedAnalysisComplete)
         let anchor = try Fixture.flex(d)[2].at + 80
@@ -314,5 +308,49 @@ extension FlexPitchAnalysisTests {
         let stopped = await OfflineProjectEditor.run(pending, session: logic.session())
         #expect(!stopped.success)
         #expect(!FileManager.default.fileExists(atPath: other.path))
+    }
+}
+
+extension FlexPitchAnalysisTests {
+    @Test func missingAudioRegionCannotAuthorizeNotes() throws {
+        var data = try Fixture.flexed()
+        let r = try data.regionEntry("#1")
+        LogicProjectData.put32(&data.bytes, r.entryHead + LogicProjectData.Audio.entryOrdinalAt, 12345)
+        let notes = try Fixture.flex(data)
+        #expect(data.flexAnalysisIssue(r, notes: notes) == "missing_audio_region")
+        let before = data.bytes
+        #expect(throws: LogicProjectData.Failure.self) {
+            try Fixture.apply(["field":"flex_notes","region":"#1","note":1,"change":["pitch_by":1]], to: &data)
+        }
+        #expect(data.bytes == before)
+    }
+
+    @Test func splitThenShiftNewOrdinal() async throws {
+        typealias Base = Issue1906OfflineEditorTests
+        typealias Audio = Issue1906OfflineRegionsTests
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let data = try Fixture.installing([(Fixture.one, 57), (Fixture.two, 61), (Fixture.three, 64),
+                                           (Fixture.end, 0)], in: LogicProjectData(bytes: Audio.audioProjectBytes()))
+        let source = try Base.makeProject(in: dir, bytes: data.bytes)
+        let media = source.appendingPathComponent("Media/Audio Files")
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+        var wav = Audio.wav(frames: 88200)
+        for i in 0..<88200 {
+            let word = Int16(8000 * sin(2 * Double.pi * 329.63 * Double(i) / 44100))
+            wav[44 + 2*i] = UInt8(truncatingIfNeeded: word)
+            wav[45 + 2*i] = UInt8(truncatingIfNeeded: word >> 8)
+        }
+        try Data(wav).write(to: media.appendingPathComponent("tone.wav"))
+        let dst = dir.appendingPathComponent("Split.logicx")
+        let edits = [Fixture.timing("flex_split", 3, ["tick":41500]),
+                     Fixture.timing("flex_notes", 4, ["change":["pitch_by":2]])]
+        _ = OfflineProjectEditor.read(path: source.path)
+        let req = try OfflineProjectEditor.parse(["confirmed":true, "source":source.path, "destination":dst.path, "edits":edits])
+        let result = await OfflineProjectEditor.run(req, session: Base.FakeLogic().session())
+        #expect(result.success, "\(result.json)")
+        let notes = try Fixture.flex(OfflineProjectEditor.load(dst))
+        #expect(notes.count == 4)
+        #expect(notes.last?.shift == 2)
     }
 }

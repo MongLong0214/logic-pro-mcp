@@ -1039,6 +1039,15 @@ func outputAssignmentRechecksTheBusAtThePress(_ change: R2ReceiverChange) async 
     #expect(fixture.strips.count == 3)
 }
 
+@Test func outputRequiresCurrentReceiverWhenInputGoesBlank() async throws {
+    let fixture = R2Fixture(.init(auxInputWhilePopupOpen: ""))
+    let body = try await runChannel(fixture, destination: .bus(1), byStripReference: true)
+    #expect(body["error"] as? String == "bus_has_no_receiver")
+    #expect(body["strips_with_input_not_read"] as? [Int] == [1])
+    #expect(fixture.presses == [fixture.id(fixture.outputButton)])
+    #expect(fixture.cancelCount == 1)
+}
+
 /// Kills M33: rechecking the bus without comparing the strip count. A strip added while the popup is
 /// open can shift what an ordinal names, so the strips are not checked again by ordinal: it refuses.
 @Test("a strip count that moved while the popup is open refuses, nothing selected")
@@ -1242,6 +1251,33 @@ func outputAssignmentAllowsAChainThatDoesNotLoop() async throws {
     #expect(envelope["bus_receivers"] as? [Int] == [1])
 }
 
+@Test(arguments: ["Bus 1 → Return", "Bus 3 → Other", "Stereo Output", "unread"])
+func outputFollowsReachableSend(_ display: String) async throws {
+    let fixture = R2Fixture(.init(sourceInput: "Bus 1", thirdInput: "", auxInput: "Bus 2", auxSend: .occupied))
+    let b = fixture.b, receiver = fixture.strips[1]
+    let group = b.element(8292111), bypass = b.element(8292112), list = b.element(8292113)
+    b.setRole(group, kAXGroupRole as String)
+    b.setAttribute(group, kAXDescriptionAttribute as String, display)
+    b.setRole(bypass, kAXCheckBoxRole as String)
+    b.setAttribute(bypass, kAXValueAttribute as String, 0)
+    b.setRole(list, kAXButtonRole as String)
+    b.setAttribute(list, kAXDescriptionAttribute as String, "list")
+    b.setChildren(list, [])
+    b.setChildren(bypass, [])
+    b.setChildren(group, [bypass, list])
+    var controls = b.makeAXRuntime().children(receiver)
+    controls.insert(group, at: 2) // Input, empty Send anchor, assigned group, level.
+    b.setChildren(receiver, controls)
+    let body = try await runChannel(fixture, destination: .bus(2), byStripReference: true)
+    if display == "Bus 1 → Return" || display == "unread" {
+        #expect(body["error"] as? String == (display == "unread" ? "routing_dependency_unknown" : "routing_cycle"))
+        #expect(fixture.presses.isEmpty)
+    } else {
+        #expect(body["state"] as? String == "A")
+        #expect(dictionary(body["after"]) == json(.bus(2)))
+    }
+}
+
 enum R2Dependency: String, CaseIterable, Sendable { case ownInput, otherInput, receiverOutput, occupiedSend }
 
 @Test("Unread dependencies are reported while an unread source control still blocks the press",
@@ -1269,6 +1305,13 @@ func outputAssignmentReportsAnUnfollowableDependency(_ dependency: R2Dependency)
         #expect(envelope["error"] as? String == "readback_unavailable")
         #expect(envelope["dependency_strip"] == nil)
         #expect(envelope["dependency_unread"] == nil)
+    } else if dependency == .receiverOutput || dependency == .occupiedSend {
+        // A2: “refuse where v3.23.0 refused (a reachable return path that cannot be excluded)”
+        #expect(envelope["state"] as? String == "C")
+        #expect(envelope["error"] as? String == "routing_dependency_unknown")
+        #expect(envelope["dependency_strip"] as? Int == strip)
+        #expect(envelope["dependency_unread"] as? String == part)
+        #expect(fixture.presses.isEmpty)
     } else {
         #expect(envelope["state"] as? String == "A")
         #expect(envelope["dependency_check"] as? String == "unverified")

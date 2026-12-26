@@ -112,7 +112,7 @@ extension OSCChannel {
     }
 
     /// Every parameter once, in Logic's order. Nil when a page could not be proved.
-    private func readSurface(_ plugin: FocusedPlugin) async -> (values: [SurfaceValue], endProven: Bool)? {
+    private func readSurface(_ plugin: FocusedPlugin, readOnly: Bool = false) async -> (values: [SurfaceValue], endProven: Bool)? {
         guard let walk = await walkAllPages(pluginName: plugin.surfaceName) else { return nil }
         // Blank slots can occur inside a page. Only measured layouts or a
         // positively observed clamped last page establish the end of a walk.
@@ -131,12 +131,13 @@ extension OSCChannel {
                           values[index].name == name else { return nil }
                     let first = values[index]
                     if let control = first.control, let display = first.display, let reading {
-                        guard control == reading.control, display == reading.display else { return nil }
-                    } else {
-                        // Do not use an earlier observation as the missing overlap value.
-                        values[index] = .init(position: position, name: name, location: first.location,
-                                              control: nil, display: nil)
+                        if control == reading.control, display == reading.display { continue }
+                        // A moving value cannot establish a baseline for a mutation.
+                        guard readOnly else { return nil }
                     }
+                    // Keep the proven layout, never either sample of an uncertain value.
+                    values[index] = .init(position: position, name: name, location: first.location,
+                                          control: nil, display: nil)
                     continue
                 }
                 values.append(.init(position: position, name: name, location: location,
@@ -204,7 +205,7 @@ extension OSCChannel {
         case .refused(let result): return result
         case .focused(let focused): plugin = focused
         }
-        guard let (values, endProven) = await readSurface(plugin) else {
+        guard let (values, endProven) = await readSurface(plugin, readOnly: true) else {
             return refuse(operation, "the plug-in's parameter pages could not be read in full")
         }
         guard !values.isEmpty else { return refuse(operation, "Logic shows no parameter of this plug-in on its surface") }
@@ -221,7 +222,7 @@ extension OSCChannel {
             "not_on_surface": OSCParameterTable.notOnSurface[plugin.target.identity] ?? [],
         ]
         if !endProven { extras["unread_reason"] = "last parameter page not confirmed" }
-        else if !unread.isEmpty { extras["unread_reason"] = "missing OSC slot, control or display feedback" }
+        else if !unread.isEmpty { extras["unread_reason"] = "missing or inconsistent OSC slot, control or display feedback" }
         if let earlier { extras["comparison"] = Self.compare(earlier, values, plugin: plugin.target.identity) }
         return .success(endProven && unread.isEmpty ? HonestContract.encodeV2StateA(extras: extras)
             : HonestContract.encodeV2StateB(reason: .readbackUnavailable, extras: extras))
@@ -413,6 +414,7 @@ extension OSCChannel {
     // MARK: - Write one slot
 
     enum SlotWrite: Equatable {
+        case notSent(String)
         case shown(control: Double, display: String)
         /// Logic did not answer, or something else moved the control: what it holds is not known.
         case unknown(String)
@@ -446,19 +448,35 @@ extension OSCChannel {
 
     /// Sends one control value and waits until Logic's own answer to it has held.
     func writeSlot(_ slot: Int, _ wanted: WantedValue,
-                   retryIfUnchanged previous: (plugin: FocusedPlugin, value: SurfaceValue)? = nil, repeated: Bool = false,
+                   retryIfUnchanged previous: (plugin: FocusedPlugin, value: SurfaceValue), repeated: Bool = false,
                    cleanup: Bool = false) async -> SlotWrite {
         let control = wanted.control
-        let address = "/3/par\(slot)", mark = await link.sequence()
+        let address = "/3/par\(slot)"
+        let (plugin, value) = previous
+        func unchanged() async -> Bool {
+            // The front-document read can suspend while Logic changes pages.
+            guard await stillFocused(plugin),
+                  await latestNumber("/3/page#") == Double(value.location.page),
+                  await latestText("/3/parname\(slot)") == value.name,
+                  let control = await latestNumber(address), control == value.control,
+                  let display = await latestText("/3/value\(slot)"), display == value.display else { return false }
+            return true
+        }
         // A physical setting was already placed on a measured step. A different
         // step and different text are not evidence that we own this value.
         func foreignStep(_ held: Double, _ text: String) -> Bool {
-            guard wanted.number != nil || wanted.display != nil, let previous else { return false }
+            guard wanted.number != nil || wanted.display != nil else { return false }
             if held == previous.value.control && text == previous.value.display { return false }
             return !wanted.holds(held, text) || abs(held - control) > 0.000051
         }
-        if let previous, !(await stillFocused(previous.plugin)) { return .unknown("lost the target before sending") }
-        if !cleanup && listStopped { return .unknown("the call was cancelled") }
+        guard await unchanged() else {
+            let reason = "The target or its value changed before sending to \(address)"
+            return repeated ? .unknown(reason) : .notSent(reason)
+        }
+        let mark = await link.sequence()
+        if !cleanup && (listStopped || Task.isCancelled) {
+            return repeated ? .unknown("the call was cancelled") : .notSent("the call was cancelled")
+        }
         _ = await link.send(address, [.float(Float(control))])
         let sentAt = await link.milliseconds()
         lastWriteAt = sentAt
@@ -474,7 +492,7 @@ extension OSCChannel {
             }
             // A nearby step can be Logic rounding the sent Float. Record the actual
             // step so rollback still requires it to be held. A distant edit stays put.
-            guard let (plugin, value) = previous, read.display == value.display, read.control == value.control else {
+            guard read.display == value.display, read.control == value.control else {
                 let roundingRange = Float(control - 0.05)...Float(control + 0.05)
                 if roundingRange.contains(Float(read.control)) {
                     return .shown(control: read.control, display: read.display)
@@ -483,18 +501,12 @@ extension OSCChannel {
             }
             // Sent twice and still the value from before: Logic does not take it, and nothing was changed.
             if repeated { return .shown(control: read.control, display: read.display) }
-            func unchanged() async -> Bool {
-                guard await stillFocused(plugin),
-                      await latestNumber("/3/page#") == Double(value.location.page),
-                      await latestText("/3/parname\(slot)") == value.name,
-                      await latestNumber(address) == read.control, await latestText("/3/value\(slot)") == read.display,
-                      cleanup || (!listStopped && !Task.isCancelled) else { return false }
-                return true
-            }
             // Logic can drop a first zero (LB-171). Send only the freshly confirmed
             // present value before repeating, and check again after waiting for its echo.
+            guard await unchanged(), cleanup || (!listStopped && !Task.isCancelled) else {
+                return .unknown("The target changed before retrying \(address)")
+            }
             let resent = await link.sequence()
-            guard await unchanged() else { return .unknown("The target changed before retrying \(address)") }
             _ = await link.send(address, [.float(Float(read.control))])
             _ = await link.echo(address, after: resent, timeoutMs: writeAnswerMs)
             await quiet(after: resent)
@@ -536,6 +548,7 @@ extension OSCChannel {
         if wanted.holds(before.control, before.display) { return done(before.control, before.display, wrote: false) }
         let start = SurfaceValue(position: 0, name: name, location: location, control: before.control, display: before.display)
         switch await writeSlot(location.slot, wanted, retryIfUnchanged: (plugin, start)) {
+        case .notSent(let why): return refuse(operation, why)
         case .unknown(let why): return unconfirmed(operation, identity: identity, detail: why, extras: base)
         case .shown(let control, let display):
             if wanted.holds(control, display) {
@@ -551,11 +564,12 @@ extension OSCChannel {
             base["observed_display"] = display
             let detail = "Logic shows \(display) for \(entry.surfaceName) after \(requested) \(entry.unit) was written"
             let back = WantedValue(control: before.control, display: before.display)
+            let appliedValue = SurfaceValue(position: 0, name: name, location: location, control: control, display: display)
             if await stillFocused(plugin), let current = await valueAfterSilentWrite(location.slot),
                current.control == control, current.display == display, await stillFocused(plugin),
                await latestText("/3/parname\(location.slot)") == name,
                await stillFocused(plugin),
-               case .shown(let held, let text) = await writeSlot(location.slot, back, retryIfUnchanged: (plugin, start), repeated: true),
+               case .shown(let held, let text) = await writeSlot(location.slot, back, retryIfUnchanged: (plugin, appliedValue), repeated: true),
                back.holds(held, text),
                let restored = await valueAfterSilentWrite(location.slot), await stillFocused(plugin),
                await latestText("/3/parname\(location.slot)") == name,
@@ -708,6 +722,10 @@ extension OSCChannel {
                                         before: .init(control: control, display: display), after: wanted, relinquished: true))
             applied[key] = record
             switch await writeSlot(current.location.slot, wanted, retryIfUnchanged: (plugin, current)) {
+            case .notSent(let why):
+                record.written.removeLast()
+                applied[key] = record
+                failure = why; rows[index]["status"] = "not_attempted"; rows[index]["write_attempted"] = false
             case .unknown(let why):
                 failure = why; unknownOutcome = true; rows[index]["status"] = "unknown"
             case .shown(let held, let text):
@@ -910,6 +928,8 @@ extension OSCChannel {
             if explicit && listStopped { row["status"] = "not_attempted"; continue }
             row["write_attempted"] = true
             switch await writeSlot(value.location.slot, item.before, retryIfUnchanged: (plugin, value), cleanup: !explicit) {
+            case .notSent(let why):
+                row["write_attempted"] = false; row["status"] = "unknown"; row["detail"] = why; unknown += 1
             case .shown(let held, let text):
                 row["observed"] = text
                 if item.before.control == held, item.before.display == text { row["status"] = "restored"; undone += 1 } else { row["status"] = "failed" }

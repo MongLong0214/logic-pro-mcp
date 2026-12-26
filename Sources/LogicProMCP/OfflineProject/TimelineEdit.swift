@@ -129,7 +129,7 @@ enum TimelineEdit: Equatable {
         }
         func integer(_ d: [String: Any], _ k: String) throws -> Int? {
             guard let x = try number(d, k) else { return nil }
-            guard let i = Int(exactly: x), abs(i) <= Data.Regions.maxTick else { throw fail("needs a whole number for \(k)") }
+            guard let i = Int(exactly: x), i >= -Data.Regions.maxTick, i <= Data.Regions.maxTick else { throw fail("needs a whole number for \(k)") }
             return i
         }
         func place(_ d: [String: Any], _ prefix: String = "") throws -> Place? {
@@ -452,7 +452,11 @@ enum TimelineEdit: Equatable {
         case .notes(let region, _, _): return ["region:\(try d.regionEntry(region).slot)"]
         case .tempoDelete: return ["tempo_map"]
         case .flexNotes(let region, _, _, _), .flexTiming(let region, _, _): return [d.flexKey(try d.regionEntry(region))]
-        default: return lane.map { ["automation:\($0.channel)"] } ?? []
+        default:
+            guard let lane else { return [] }
+            var keys = ["automation:\(lane.channel)"]
+            if lane.slot != nil { keys.append("plugins:\(lane.channel)#0") }
+            return keys
         }
     }
 

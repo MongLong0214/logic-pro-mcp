@@ -664,16 +664,17 @@ enum SemanticOracleFixtures {
             response: """
                 {"schema":"logic_pro_mcp_audio_analysis.v1",\
                 "path":"/Users/qualification/bounce.wav","exists":true,\
-                "format":"wav","duration_seconds":12.5,"sample_rate":48000,\
-                "channel_count":2,"frame_count":600000,"file_size_bytes":2400044,\
-                "rms_dbfs":-18.2,"peak_dbfs":-1.0,"true_peak_dbfs":-0.9,\
-                "loudness_estimate_lufs":-14.2,"loudness_method":"rms_estimate",\
-                "silence_ratio":0.02,"non_silent_duration_seconds":12.25,\
-                "spectral_centroid_hz":2200.0,\
-                "frequency_peaks":[{"frequencyHz":440.0,"magnitude":0.8}],\
+                "format":"wav","duration_seconds":8.0,"sample_rate":48000,\
+                "channel_count":1,"frame_count":384000,"file_size_bytes":768044,\
+                "rms_dbfs":-11.63,"peak_dbfs":-7.27,"true_peak_dbfs":-6.02,\
+                "loudness_estimate_lufs":-11.63,"loudness_method":"rms_estimate",\
+                "loudness":{"integrated_lufs":-8.32,"loudness_range_lu":10,"true_peak_dbtp":-6.02},\
+                "silence_ratio":0.02,"non_silent_duration_seconds":7.84,\
+                "spectral_centroid_hz":8000.0,\
+                "frequency_peaks":[{"frequencyHz":8000.0,"magnitude":0.8}],\
                 "verification":{"status":"pass","reasons":[]}}
             """,
-            readback: health
+            readback: #"{"file_size_bytes":768044,"frame_count":384000}"#
         ),
         .audioAnalyzeSpectrum: SemanticOracleFixture(
             response: """

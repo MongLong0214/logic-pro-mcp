@@ -1919,6 +1919,8 @@ struct QualificationTransport: Sendable {
                 let browserCycle = spec.id == .tracksListLibrary
                     && healthBefore.value.logicProVersion.hasPrefix("13.")
                 var browserEvidence: Data?
+                var reference: URL?
+                defer { if let reference { try? FileManager.default.removeItem(at: reference) } }
                 var response: (text: String, isError: Bool)?
                 var responseRequestID: String?
                 var responseFailure: String? = readProbePreparationFailures[spec.id]
@@ -2296,6 +2298,11 @@ struct QualificationTransport: Sendable {
                         let probeTimeout: TimeInterval? = faultActive && spec.id == .transportPlay
                             ? spec.deadline.seconds + 5
                             : nil
+                        if spec.id == .audioAnalyzeFile {
+                            let file = try Self.loudnessReference()
+                            reference = file
+                            preparedReadParams[spec.id] = ["path": file.path]
+                        }
                         response = try operation(
                             session,
                             id: responseID,
@@ -2339,6 +2346,13 @@ struct QualificationTransport: Sendable {
                         readbackRequestID = "operation-readback-\(nextID)"
                         nextID += 1
                         readbackData = Data(phaseBRecord.readback.utf8)
+                    } else if spec.id == .audioAnalyzeFile {
+                        guard let reference else {
+                            throw QualificationTransportError.protocolViolation("missing loudness fixture")
+                        }
+                        readbackRequestID = "operation-readback-\(nextID)"
+                        nextID += 1
+                        readbackData = try Self.loudnessReadback(reference)
                     } else if spec.id == .midiListPorts {
                         // The resource endpoint dispatches the same server handler as the tool,
                         // so equality there is circular. Enumerate CoreMIDI from this separate
@@ -2837,6 +2851,32 @@ struct QualificationTransport: Sendable {
         check("open cleanup", before, visible: false)
         if let abort { throw abort }
         return (closed, evidence, failures.isEmpty ? nil : failures.joined(separator: " | "))
+    }
+
+    /// Two four-second mono 8 kHz sinusoids, 10 dB apart. At 48 kHz the
+    /// sample maxima miss the sine peaks by 1.25 dB. Ramp the joins over 5 ms.
+    static func loudnessReference() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        let frames = 4 * 48_000
+        let bytes = UInt32(4 * frames)
+        let header: [UInt32] = [0x46464952, bytes + 36, 0x45564157, 0x20746d66, 16,
+                                0x00010001, 48_000, 96_000, 0x00100002, 0x61746164, bytes]
+        var data = header.map(\.littleEndian).withUnsafeBytes { Data($0) }
+        for amplitude in [14_189, 4_487] {
+            let period = [0, amplitude, amplitude, 0, -amplitude, -amplitude]
+            for i in 0..<frames {
+                let sample = period[i % 6] * min(240, i, frames - i) / 240
+                data.append(UInt8(truncatingIfNeeded: sample))
+                data.append(UInt8(truncatingIfNeeded: sample >> 8))
+            }
+        }
+        try data.write(to: url, options: .withoutOverwriting)
+        return url
+    }
+
+    static func loudnessReadback(_ url: URL) throws -> Data {
+        let size = try Data(contentsOf: url).count
+        return try JSONSerialization.data(withJSONObject: ["file_size_bytes": size, "frame_count": (size - 44) / 2])
     }
 
     private func operation(
@@ -6903,22 +6943,11 @@ struct QualificationTransport: Sendable {
             // covering it needs a fixture library rather than a different string.
             return ["path": "__qualification_probe__/definitely-absent"]
         case .audioAnalyzeFile:
-            // The oracle requires `verification.status ∈ {pass, warn}` -- a `fail` arrives with
-            // isError and is classified before the oracle runs, so accepting it could only launder
-            // a failed analysis into a semantic pass. That means a REAL, analysable file.
-            //
-            // A macOS system sound rather than a committed fixture, and the trade is deliberate:
-            // a repo fixture is repo-controlled but the binary has no way to locate it at run time,
-            // which would need a new option threaded through the transport. This file is externally
-            // owned, which is the weaker guarantee -- but if it ever disappears, `analyze_file`
-            // returns its typed refusal and the case defers exactly as it does today. The downside
-            // is the current state, so this cannot regress anything.
-            //
-            // Measured: 1.502 s, 48 kHz, `verification.status == "pass"`.
+            // The live sweep supplies its own two-level WAV through preparedReadParams.
             return ["path": Self.qualificationAudioProbePath]
         case .audioAnalyzeSpectrum:
             // The spectral commands share the same documented non-empty audio path precondition
-            // as `analyze_file`. Reusing the measured system sound exercises the real analysis
+            // as `analyze_file`. Using the measured system sound exercises the real analysis
             // path; omitting it merely tests that the dispatcher refuses missing input.
             return ["path": Self.qualificationAudioProbePath]
         case .audioCompareSpectra:
@@ -7065,6 +7094,7 @@ struct QualificationTransport: Sendable {
                 return "logic://tracks"
             }
         case .logicAudio:
+            if spec.id == .audioAnalyzeFile { return "host://filesystem/loudness-reference" }
             return "logic://system/health"
         case .logicSystem:
             switch spec.id {

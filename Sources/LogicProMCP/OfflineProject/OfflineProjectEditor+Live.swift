@@ -64,7 +64,22 @@ extension OfflineProjectEditor.Session {
                     end tell
                     """).flatMap { $0.isEmpty ? nil : $0 }
             },
-            saveFront: { script("tell \(app()) to save front document") != nil },
+            save: { path in
+                guard running().count == 1 else { return false }
+                return script("""
+                    tell \(app())
+                        considering case
+                            set wantedPath to "\(AppleScriptSafety.escapeForScript(path))"
+                            set matchingDocs to every document whose path is wantedPath
+                            if (count of matchingDocs) is not 1 then return "refused"
+                            set targetDoc to item 1 of matchingDocs
+                            if (path of targetDoc as text) is not wantedPath then return "refused"
+                            save targetDoc
+                            return "saved"
+                        end considering
+                    end tell
+                    """) == "saved"
+            },
             // The product's own close: by path, once, and never while Logic bounces or has a dialog open.
             close: { path in
                 let result = await AccessibilityChannel.closeProject(path: path, saving: false, runtime: .production)

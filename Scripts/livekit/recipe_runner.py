@@ -699,6 +699,7 @@ class Live:
         self.page_hid_mixer = False
         self.owned_mixer = False
         self.created_document = None
+        self.owned_documents = set()
         self.owned_lists, self.previous_list_tab = False, None
         self.pinned_document = None
 
@@ -1023,7 +1024,7 @@ class Live:
             seen["unreadable"] = str(error)
         return seen
 
-    def read_population(self):
+    def read_population(self, *, retain_elements=False):
         # Prove the association by moving exclusive header selection on the
         # disposable project and observing the actual Mixer selected child.
         original = self.whole()
@@ -1100,7 +1101,10 @@ class Live:
                 raise RuntimeError("population observation did not restore selection")
         if len(set(pairs)) != len(headers):
             raise ValueError("ambiguous associations")
-        return dict(names=names, selected=[selected], strips=[name for name, _ in strips], pairs=pairs)
+        population = dict(names=names, selected=[selected], strips=[name for name, _ in strips], pairs=pairs)
+        if retain_elements:
+            population["elements"] = [element for _, element in strips]
+        return population
 
     def read_tracks_selected(self):
         selected = [self.get(h, "AXSelected") for h in self.headers()]
@@ -1258,7 +1262,7 @@ class Live:
                 paths = self.osa("get path of every document").split(", ")
                 if (sorted(Path(path).resolve() for path in paths) == sorted([self.copy.resolve(), second.resolve()])
                         and self.read_documents() == both):
-                    self.osa('close document "Second.logicx" saving no')
+                    self.osa("close (first document whose path is " + json.dumps(str(second), ensure_ascii=False) + ") saving no")
                 if self.settle("documents", lambda v: v == original) != original:
                     raise RuntimeError("native comparison did not close Second")
             closed = self.read_mixer_visible()
@@ -1396,10 +1400,17 @@ RunLoop.main.run()
 
     @timed
     def mixer_area(self):
-        area = next((e for w in self.get(self.app(), "AXWindows") or [] for e in self.project_mixers(w)), None)
-        if area is None:
-            raise RuntimeError("no Mixer to read")
-        return area
+        from urllib.parse import unquote, urlparse
+        window = self.window()
+        document = urlparse(self.get(window, "AXDocument") or "")
+        if (document.scheme != "file" or document.netloc not in ("", "localhost")
+                or Path(unquote(document.path)).resolve() != self.copy.resolve()
+                or window not in (self.get(self.app(), "AXWindows") or [])):
+            raise RuntimeError("Mixer window is not the disposable fixture")
+        areas = list(self.project_mixers(window))
+        if len(areas) != 1:
+            raise RuntimeError(f"expected one fixture Mixer, found {len(areas)}")
+        return areas[0]
 
     @timed
     def strips(self):
@@ -1666,8 +1677,21 @@ RunLoop.main.run()
     @timed
     def prepare_bus_input(self, *, send=False):
         # A Mixer-only return has no Arrange header. Use the fixture's first audio track.
+        if (self.read_document_count() != 1
+                or Path(self.osa("get path of front document")).resolve() != self.copy.resolve()):
+            raise RuntimeError("Bus setup requires the disposable project alone")
+        window = self.window()
         area = self.mixer_area()
+        if (self.front() != "com.apple.logic10" or self.get(self.app(), "AXMainWindow") != window
+                or self.overlays()):
+            raise RuntimeError("fixture must be frontmost without an existing popup")
+        population = self.read_population(retain_elements=True)
+        entries = list(self.named_strips(area))
         strip, fields, names = self.target_strip(0, area)
+        if (population["names"][0] != self.names["track0"] or population["strips"] != names
+                or population["elements"] != [e for _, e in entries]
+                or entries[population["pairs"][0]][1] != strip):
+            raise RuntimeError("Bus setup strip is not physically paired with track 0")
         wanted = "send" if send else "input"
         children = self.ax.children(strip)
         buttons = [k for k, kind in zip(children, self.slot_kinds(children))
@@ -1683,24 +1707,51 @@ RunLoop.main.run()
             button, = buttons
             if fields["input"] == bus:
                 raise RuntimeError("fixture already uses Bus 5")
-        self.ax.perform(button, "AXPress")
-        menu = None
+        def menus():
+            return [e for e in self.ax.children(area) if self.get(e, "AXRole") == "AXMenu"]
+
+        def held():
+            return (self.front() == "com.apple.logic10" and self.get(self.app(), "AXMainWindow") == window
+                    and self.window() == window and self.mixer_area() == area
+                    and list(self.named_strips(area)) == entries
+                    and self.get(strip, "AXParent") == area and self.get(button, "AXParent") == strip
+                    and button in self.ax.children(strip))
+
+        if self.overlays() or menus() or not held():
+            raise RuntimeError("unowned popup or changed Mixer before Bus setup")
+        frame = self.ax.frame(button)
+        if not frame or self.ax.perform(button, "AXPress") != 0:
+            raise RuntimeError("cannot open the held Bus control")
+        roots = wait_for(menus, bool, 5)
+        if len(roots) != 1:
+            raise RuntimeError(f"expected one new Bus popup, found {len(roots)}")
+        menu = roots[0]
+
+        def attached():
+            if (not held() or menus() != [menu] or self.get(menu, "AXParent") != area
+                    or self.ax.frame(button) != frame):
+                return False
+            rect = self.ax.frame(menu)
+            if not rect:
+                return False
+            x, y, w, h = frame
+            left, top, width, height = rect
+            return (min(w, h, width, height) > 0 and left <= x + w and x <= left + width
+                    and top <= y + h and y <= top + height)
+
+        if not attached():
+            raise RuntimeError(f"new menu not anchored to held Bus control: {frame}, {self.ax.frame(menu)}")
         try:
-            end = time.monotonic() + 5
-            while time.monotonic() < end:
-                menus = [e for e in self.ax.children(area) if self.get(e, "AXRole") == "AXMenu"]
-                if len(menus) == 1:
-                    menu = menus[0]
-                    break
-                time.sleep(0.1)
-            if menu is None:
-                raise RuntimeError("input menu did not open")
             parent, = [e for e in self.ax.children(menu) if self.L.matches(self.get(e, "AXTitle") or "", "outputPopupBusSubmenuTitle")]
-            item, = [e for e, _ in self.ax.walk(parent, 4) if self.get(e, "AXRole") == "AXMenuItem"
-                     and self.input_bus_leaf(self.get(e, "AXTitle") or "", 5)]
+            def leaves():
+                return [e for e, _ in self.ax.walk(parent, 4) if self.get(e, "AXRole") == "AXMenuItem"
+                        and self.input_bus_leaf(self.get(e, "AXTitle") or "", 5)]
+            item, = leaves()
+            if parent not in self.ax.children(menu) or leaves() != [item] or not attached():
+                raise RuntimeError("Bus menu changed before selection")
             self.ax.perform(item, "AXPress")
         finally:
-            if menu is not None and menu in self.ax.children(area):
+            if menu in self.ax.children(area) and attached():
                 self.ax.perform(menu, "AXCancel")
         if send:
             expected = [[bus, False]]
@@ -2309,16 +2360,22 @@ RunLoop.main.run()
             self.created_document = path
 
     def close_own(self):
-        """Close every document unsaved: only copies this run made, and new ones that were never saved."""
-        paths = list(filter(None, self.osa("get path of every document").split(", ")))
+        """Validate the full inventory before closing any specific project."""
+        paths = self.osa("get path of every document").split(", ")
+        if paths == [""]:
+            paths = []
+        count = self.read_document_count()
+        owned = set(vars(self).get("owned_documents", ()))
+        # Standalone probes assign their disposable copy directly, outside session().
+        copy = vars(self).get("copy")
+        if isinstance(copy, Path) and copy.is_absolute() and copy.suffix == ".logicx":
+            owned.add(str(copy))
+        if count == 1 and self.created_document:
+            owned.add(self.created_document)
+        if count != len(paths) or len(set(paths)) != count or not set(paths) <= owned:
+            raise RuntimeError(f"cannot establish document ownership: {paths}")
         for path in paths:
-            if paths == [getattr(self, "created_document", None)] and self.read_document_count() == 1:
-                continue
-            if path != "missing value" and self.out.resolve() not in Path(path).resolve().parents:
-                raise RuntimeError(f"a document that is not this run's is open: {path}")
-        if self.read_document_count() != len(paths):
-            raise RuntimeError("cannot establish document ownership")
-        self.osa("close every document saving no")
+            self.osa("close (first document whose path is " + json.dumps(path, ensure_ascii=False) + ") saving no")
         if wait_for(self.read_document_count, lambda n: n == 0, 2) != 0:
             raise RuntimeError("owned documents did not close")
         self.created_document = None
@@ -2873,6 +2930,10 @@ RunLoop.main.run()
                                        if self.typing else self.cancel_running_saga(params))
         else:
             reply, refused = self.type_while(lambda: self.recipe_call(r["op"], params)) if self.typing else self.recipe_call(r["op"], params)
+        if (r["op"] == "project.save_as" and not refused and "Saved.logicx" not in before
+                and (self.out / "Saved.logicx").is_dir()
+                and self.osa("get path of every document") == self.names["saved"]):
+            self.owned_documents.add(self.names["saved"])
         if r["op"] == "project.new" and before == 0:
             self.remember_created_document(reply, refused)
         stayed = not self.behind or self.stayed()
@@ -3228,33 +3289,46 @@ def valid_run_metadata(report):
             and all(isinstance(key, str) and re.fullmatch("[0-9a-f]{64}", key) for key in keys.values()))
 
 
-def remaining_rows(directory, locale, digest, mode, rows, fingerprints):
-    if locale not in LOCALES or not Path(directory).is_dir():
-        raise ValueError("resume requires a results directory and a known locale")
-    done, failed = set(), set()
-    expected = {r["op"]: "parser only" if parser_only(r) else "pass" for r in rows}
+def current_results(directory, digest, mode, expected, fingerprints, locale=None):
+    """A completed retry replaces only failures it actually saw at resume."""
+    passed, failures, replaced = set(), {}, {}
     for path in Path(directory).rglob("results.json"):
         report = read_result(path)
-        if (report["sha256"] != digest or report["locale"] != locale
-                or report.get("mode") != mode or "fingerprints" not in report):
+        if (report["sha256"] != digest or report.get("mode") != mode
+                or (locale is not None and report["locale"] != locale)):
             continue
-        selected, results = report["selected"], report["results"]
+        selected, results, language = report["selected"], report["results"], report["locale"]
         if (not isinstance(selected, list) or not selected or not isinstance(results, dict)
-                or sorted(selected) != sorted(results)):
+                or sorted(selected) != sorted(results) or (locale is None and not set(selected) <= expected.keys())):
             raise ValueError(f"inconsistent selection in {path}")
-        if (not valid_run_metadata(report)
-                or not set(results.values()) <= {"pass", "fail", "no reader", "parser only"}):
-            failed.update(selected)
+        keys = report.get("fingerprints")
+        if not isinstance(keys, dict):
             continue
+        identity = hashlib.sha256(json.dumps(report, sort_keys=True).encode()).hexdigest()
+        valid = (report["complete"] is True and language in LOCALES and "error" not in report
+                 and valid_run_metadata(report)
+                 and set(results.values()) <= {"pass", "fail", "no reader", "parser only"})
         for op in expected.keys() & results.keys():
-            if report["fingerprints"].get(op) != fingerprints[op]:
+            if keys.get(op) != fingerprints[op]:
                 continue
-            if report["complete"] is True and "error" not in report and results[op] == expected[op]:
-                done.add(op)
+            key = (language, op)
+            if valid and results[op] == expected[op]:
+                passed.add(key)
+                replaced.setdefault(key, set()).update(report.get("supersedes", {}).get(op, []))
             else:
-                failed.add(op)
-    reusable = done - failed
-    return [r for r in rows if r["op"] not in reusable]
+                failures.setdefault(key, set()).add(identity)
+    unresolved = {key: ids for key, ids in failures.items() if ids - replaced.get(key, set())}
+    return passed - unresolved.keys(), unresolved
+
+
+def remaining_rows(directory, locale, digest, mode, rows, fingerprints, supersedes=None):
+    if locale not in LOCALES or not Path(directory).is_dir():
+        raise ValueError("resume requires a results directory and a known locale")
+    expected = {r["op"]: "parser only" if parser_only(r) else "pass" for r in rows}
+    reusable, failed = current_results(directory, digest, mode, expected, fingerprints, locale)
+    if supersedes is not None:
+        supersedes.update({op: sorted(ids) for (_, op), ids in failed.items()})
+    return [r for r in rows if (locale, r["op"]) not in reusable]
 
 
 def run_rows(it, rows, states, results):
@@ -3354,8 +3428,9 @@ def live(args):
         if not args.release:
             fingerprints = recipe_fingerprints(rows, table["states"])
             mode = "typing" if getattr(args, "typing", False) else "behind" if getattr(args, "behind", False) else "front"
+            supersedes = {}
             if resume is not None:
-                pending = remaining_rows(resume, args.locale, digest, mode, rows, fingerprints)
+                pending = remaining_rows(resume, args.locale, digest, mode, rows, fingerprints, supersedes)
                 if not pending:
                     print(f"{args.locale}: no missing or changed rows, no new evidence")
                     return int(any(parser_only(r) for r in rows))
@@ -3369,7 +3444,9 @@ def live(args):
     results = {r["op"]: "not run" for r in rows}
     report = dict(sha256=digest, locale=None, selected=list(results), results=results, complete=False)
     if not args.release:
-        report.update(mode=mode, fingerprints={op: fingerprints[op] for op in results})
+        report.update(mode=mode, fingerprints={op: fingerprints[op] for op in results}, run_id=os.urandom(16).hex())
+        if supersedes:
+            report["supersedes"] = supersedes
     if path.exists():
         raise SystemExit(f"results already exist in {out}; choose a fresh directory")
     with path.open("x") as handle:
@@ -3429,6 +3506,7 @@ def session(args, out, rows, states, report):
             raise SystemExit("a document is open already")
         shutil.copytree(fixture, copy)
         shutil.copytree(fixture, out / "Second.logicx")
+        it.owned_documents.add(str(out / "Second.logicx"))
         if not args.release:
             original = fixture_files(fixture)
             if (fixture_files(copy) != original or fixture_files(out / "Second.logicx") != original
@@ -3478,41 +3556,17 @@ def session(args, out, rows, states, report):
             if child:
                 child.terminate()
         if opened:
-            paths = [copy, out / "Saved.logicx", out / "Second.logicx"]
-            if it.created_document and it.read_document_count() == 1 and it.osa("get path of every document") == it.created_document:
-                paths.append(Path(it.created_document))
-            for path in paths:
-                subprocess.run(["osascript", "-e", f'tell application "Logic Pro" to close (every document whose path is {json.dumps(str(path))}) saving no'], timeout=30)
+            it.close_own()
 
 
 def eligible(directory, digest):
     table = read_table()
     rows = {r["op"]: r for r in table["recipes"]}
     fingerprints = recipe_fingerprints(table["recipes"], table["states"])
-    passes, blocked = {}, set()
-    for path in Path(directory).rglob("results.json"):
-        report = read_result(path)
-        if report["sha256"] != digest:
-            continue
-        selected, results, locale = report["selected"], report["results"], report["locale"]
-        if (not isinstance(selected, list) or not selected or not isinstance(results, dict)
-                or sorted(selected) != sorted(results) or not set(selected) <= rows.keys()):
-            raise ValueError(f"inconsistent selection in {path}")
-        if (report["complete"] is not True or locale not in LOCALES or "error" in report
-                or not valid_run_metadata(report)
-                or not set(results.values()) <= {"pass", "fail", "no reader", "parser only"}):
-            blocked.update(selected)
-            continue
-        for op, status in results.items():
-            if status != "pass" or parser_only(rows[op]) or missing_reader(rows[op]):
-                blocked.add(op)
-            else:
-                if report.get("mode") != "front" or "fingerprints" not in report:
-                    continue
-                if report["fingerprints"].get(op) != fingerprints[op]:
-                    continue
-                passes.setdefault(op, set()).add(locale)
-    return {op for op, locales in passes.items() if locales == set(LOCALES)} - blocked
+    passed, failed = current_results(directory, digest, "front", dict.fromkeys(rows, "pass"), fingerprints)
+    blocked = {op for _, op in failed}
+    return {op for op, row in rows.items() if op not in blocked and not parser_only(row)
+            and not missing_reader(row) and all((language, op) in passed for language in LOCALES)}
 
 
 def promote(directory, binary):

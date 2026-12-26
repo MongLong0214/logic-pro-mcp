@@ -207,6 +207,8 @@ def parse_tag(text, version, peeled_sha, *, historical=False):
     }
     if not historical or any(line.startswith("Qualification-summary-sha256:") for line in lines):
         fields["Qualification-summary-sha256"] = SHA256
+    if any(line.startswith("Qualification-summary-data:") for line in lines):
+        fields["Qualification-summary-data"] = re.compile(r"[A-Za-z0-9+/]+=*")
     values = {}
     for line in lines[1:]:
         if not line:
@@ -220,6 +222,14 @@ def parse_tag(text, version, peeled_sha, *, historical=False):
             require(matcher.fullmatch(value) is not None, f"malformed tag binding: {key}")
         values[key] = value
     require(set(values) == set(fields), "tag is missing one or more canonical bindings")
+    if "Qualification-summary-data" in values:
+        from qualification_summary import unpack
+        try:
+            raw = unpack(values["Qualification-summary-data"])
+        except ValueError as error:
+            raise VerificationError("invalid embedded summary") from error
+        require(hashlib.sha256(raw).hexdigest() == values.get("Qualification-summary-sha256"),
+                "embedded summary differs from pinned tag")
     run_id = canonical_decimal(values["Candidate-run-id"], "candidate run id")
     attempt = canonical_decimal(values["Candidate-run-attempt"], "candidate run attempt")
     artifact_id = canonical_decimal(values["Candidate-artifact-id"], "candidate artifact id")

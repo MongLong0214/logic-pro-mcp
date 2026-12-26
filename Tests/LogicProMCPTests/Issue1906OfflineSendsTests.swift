@@ -19,10 +19,10 @@ struct Issue1906OfflineSendsTests {
         var body = Edit.record("nCuA", ver: 1, Edit.countRecord(inputs: 8))
         body += Edit.record("OCuA", owner: 1, ver: 7, audio)
         body += Edit.record("UCuA", owner: 1, key: 0, ver: 5, Edit.send(bus: 1, base: 7, dest: 583))
-        body += Edit.record("OCuA", owner: 583, ver: 7, Edit.channel("Bus 1", own: 583))
-        body += Edit.record("OCuA", owner: 584, ver: 7, Edit.channel("Bus 2", own: 584))
-        body += Edit.record("OCuA", owner: 288, ver: 7, Edit.channel("Aux 1", own: 288, dest: 551, input: 583))
-        body += Edit.record("OCuA", owner: 551, ver: 7, Edit.channel("Output 1-2", own: 551))
+        body += Edit.record("OCuA", owner: 583, ver: 7, Edit.channel("Bus 1", own: 583, size: 201))
+        body += Edit.record("OCuA", owner: 584, ver: 7, Edit.channel("Bus 2", own: 584, size: 201))
+        body += Edit.record("OCuA", owner: 288, ver: 7, Edit.channel("Aux 1", own: 288, dest: 551, input: 583, size: 201))
+        body += Edit.record("OCuA", owner: 551, ver: 7, Edit.channel("Output 1-2", own: 551, size: 201))
         var head = [UInt8](repeating: 0, count: 24)
         head.replaceSubrange(0..<4, with: LogicProjectData.signature)
         head[4] = UInt8(2514 & 0xFF); head[5] = UInt8(2514 >> 8)
@@ -257,13 +257,12 @@ extension Issue1906OfflineSendsTests {
         #expect(OfflineProjectEditor.observe([key], in: original)[key] != expected[key])
     }
 
-    @Test("third send moves the insert and count record together, a conflicting count refuses atomically")
-    func thirdSend() throws {
+    private func twoSends(insert: Bool) throws -> LogicProjectData {
         var bytes = Self.flaggedProjectBytes()
-        bytes += Edit.record("OCuA", owner: 289, ver: 7, Edit.channel("Aux 2", own: 289, input: 584))
-        bytes += Edit.record("OCuA", owner: 585, ver: 7, Edit.channel("Bus 3", own: 585))
-        bytes += Edit.record("OCuA", owner: 290, ver: 7, Edit.channel("Aux 3", own: 290, input: 585))
-        bytes += Edit.record("UCuA", owner: 1, key: 2, ver: 5, [UInt8](repeating: 7, count: 432))
+        bytes += Edit.record("OCuA", owner: 289, ver: 7, Edit.channel("Aux 2", own: 289, input: 584, size: 201))
+        bytes += Edit.record("OCuA", owner: 585, ver: 7, Edit.channel("Bus 3", own: 585, size: 201))
+        bytes += Edit.record("OCuA", owner: 290, ver: 7, Edit.channel("Aux 3", own: 290, input: 585, size: 201))
+        if insert { bytes += Edit.record("UCuA", owner: 1, key: 2, ver: 5, [UInt8](repeating: 7, count: 432)) }
         LogicProjectData.put32(&bytes, 0x10, bytes.count - 24)
         var d = try LogicProjectData(bytes: bytes)
         for r in d.records where d.isMixerRecord(r) {
@@ -272,6 +271,23 @@ extension Issue1906OfflineSendsTests {
         let count = try #require(d.records.first(where: { d.isChannelCountRecord($0) }))
         d.bytes[count.payload + 60] = 2
         try d.addSend("Audio 1", bus: 2)
+        return d
+    }
+
+    @Test("Third send refuses a broken flag count even without inserts")
+    func sendOnlyRebase() throws {
+        var d = try twoSends(insert: false)
+        let audio = try #require(d.records.first(where: { d.isMixerRecord($0) && $0.owner == 1 }))
+        d.bytes[audio.payload + 26] = 1
+        let prior = d.bytes
+        #expect(throws: LogicProjectData.Failure.self) { try d.addSend("Audio 1", bus: 3) }
+        #expect(d.bytes == prior)
+    }
+
+    @Test("third send moves the insert and count record together, a conflicting count refuses atomically")
+    func thirdSend() throws {
+        var d = try twoSends(insert: true)
+        let count = try #require(d.records.first(where: { d.isChannelCountRecord($0) }))
         var bad = d
         bad.bytes[count.payload + 60] = 3
         let prior = bad.bytes

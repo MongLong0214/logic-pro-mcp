@@ -540,8 +540,78 @@ struct Issue1600TrackSelectLogic13Tests {
         if hidden { #expect(!f.mixerIsShown) }
     }
 
+    private func importedTakeFixture() throws -> Logic13SelectFixture {
+        let tracks = ["오디오 1", "오디오 2", "Deluxe Classic", "Studio Grand", "Studio Grand"]
+        let f = Logic13SelectFixture(headers: tracks, strips: inOrder(tracks) + [.init("Stereo Out", nil)], selected: 2)
+        let mixer = try #require(f.mixer)
+        f.b.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [f.strips[2], f.strips[3]])
+        return f
+    }
+
+    @Test(arguments: [2, 4])
+    func importedTakeDuplicateRequiresOnlyTheWrittenStripToBeUnique(_ target: Int) throws {
+        let f = try importedTakeFixture()
+        let mixer = try #require(f.mixer)
+        #expect(AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer, census: f.strips,
+            runtime: f.runtime, requireUniqueMapping: true) == "mixer_names_not_unique")
+        var detoured = false
+        let outcome = AXLogicProElements.selectTrackOutcome(at: target, runtime: f.runtime,
+            requireMixer: true, onFocusDetour: { detoured = true })
+        #expect(outcome == .selected)
+        #expect(f.events == (target == 2 ? ["mixer_write:2"] : ["mixer_write:0", "mixer_write:4"]))
+        if target == 4 { #expect(detoured) } else { #expect(!detoured) }
+        #expect(f.selectedRow == target && f.mixerSelectedStrip == target)
+    }
+
+    @Test(arguments: [false, true])
+    func importedTakeRequiresMatchingPeersBeforeAndAfterDetour(_ after: Bool) throws {
+        let f = try importedTakeFixture()
+        f.onAttributeRead = { [weak f] _, _ in
+            guard let f, !after || f.events.contains("mixer_write:0") else { return }
+            f.b.setAttribute(f.b.element(1_600_401), kAXValueAttribute, "Wrong")
+        }
+        var restore: String?
+        let outcome = AXLogicProElements.selectTrackOutcome(at: 4, runtime: f.runtime,
+            requireMixer: true, onRestore: { restore = $0 })
+        if after {
+            #expect(outcome == .mixerUnsettled)
+            #expect(f.events == ["mixer_write:0"])
+            #expect(restore == "mixer_strips_differ_from_track_headers")
+        } else {
+            #expect(outcome == .mixerRefused("mixer_strips_differ_from_track_headers"))
+            #expect(f.events.isEmpty)
+        }
+    }
+
+    @Test func importedTakeCannotAdvanceOnRailAlone() throws {
+        let f = try importedTakeFixture()
+        let mixer = try #require(f.mixer)
+        f.onAttributeRead = { [weak f] element, key in
+            guard let f, CFEqual(element, mixer), key == kAXSelectedChildrenAttribute as String,
+                  f.events.last == "mixer_write:0" else { return }
+            f.b.setAttribute(mixer, key, [f.strips[2], f.strips[3]])
+        }
+        var restore: String?
+        let outcome = AXLogicProElements.selectTrackOutcome(at: 4, runtime: f.runtime,
+            requireMixer: true, onRestore: { restore = $0 })
+        #expect(outcome == .mixerUnsettled)
+        #expect(f.events == ["mixer_write:0", "mixer_write:2"])
+        #expect(restore == "restored")
+        #expect(f.selectedRow == 2 && f.mixerSelectedStrip == 2)
+    }
+
+    @Test func staleMixerWithNoUniqueRowCannotDetour() throws {
+        let tracks = ["Keys", "Keys", "Bass", "Bass"]
+        let f = Logic13SelectFixture(headers: tracks, strips: inOrder(tracks), selected: 2)
+        let mixer = try #require(f.mixer)
+        f.b.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [f.strips[2], f.strips[3]])
+        let outcome = AXLogicProElements.selectTrackOutcome(at: 3, runtime: f.runtime, requireMixer: true)
+        #expect(outcome == .mixerRefused("mixer_names_not_unique"))
+        #expect(f.events.isEmpty)
+    }
+
     @Test func staleMixerChildCannotBindDuplicateNamesOrIncompleteLists() throws {
-        let repeated = ["Keys", "Keys", "Bass", "Drums"]
+        let repeated = ["Keys", "Keys", "Bass", "Bass"]
         for f in [
             Logic13SelectFixture(headers: repeated, strips: inOrder(repeated), selected: 3),
             Logic13SelectFixture(headers: names, strips: inOrder(Array(names.prefix(3))), selected: 1),

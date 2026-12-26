@@ -518,6 +518,28 @@ struct QualificationLiveGateVerdictTests {
         }
     }
 
+    @Test func loudnessNeedsTheReferenceLevelsAndIntersamplePeak() throws {
+        let url = try QualificationTransport.loudnessReference()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let data = try JSONEncoder().encode(AudioAnalyzer.analyzeFile(path: url.path))
+        let original = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let readback = try QualificationTransport.loudnessReadback(url)
+        func verdict(_ response: Data) -> QualificationOperationVerdict {
+            QualificationLiveGateVerdict.evaluate(spec: Self.spec(.audioAnalyzeFile),
+                result: Self.read(.audioAnalyzeFile, response: response, readback: readback), fixture: nil).verdict
+        }
+        #expect(verdict(data) == .exercised)
+        for field in ["integrated_lufs", "loudness_range_lu", "true_peak_dbtp", "true_peak_dbfs"] {
+            var body = original
+            var levels = try #require(body["loudness"] as? [String: Any])
+            if field == "true_peak_dbfs" { body[field] = body["peak_dbfs"] }
+            else { levels[field] = body["peak_dbfs"] }
+            body["loudness"] = levels
+            let substituted = try JSONSerialization.data(withJSONObject: body)
+            #expect(verdict(substituted) == .notQualified(.valueCheckFailed))
+        }
+    }
+
     @Test func theFixtureValueChecksDecideTheMidiAndInventoryVerdicts() {
         let id = OperationID.midiReadSelectedRegionEvents
         let good = Self.read(id, response: Self.midiBody(pitches: [60, 62, 64, 67]))

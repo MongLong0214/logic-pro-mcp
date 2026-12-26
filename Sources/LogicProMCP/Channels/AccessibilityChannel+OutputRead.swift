@@ -2970,11 +2970,11 @@ extension AccessibilityChannel {
                 if auxExpected {
                     // Independent of the Send's own menu: the strip Logic added must itself read this Bus as its input.
                     guard case .bus(let busNumber)? = request.destination, let aux = createdAux,
-                          formats?.value.map({ agrees(RouteFormats.known(aux.strip, runtime: runtime.ax), $0, "New Aux format unavailable", &extras) }) ?? true,
                           Self.busNumber(feeding: AXLogicProElements.inputSlotReading(in: aux.strip, runtime: runtime.ax)) == busNumber else {
                         return uncertain("The strip Logic added does not read the destination Bus as its input.",
                             checkpoint: "created_aux_input")
                     }
+                    RouteFormats(renewedOwner.strip, receivers: [aux.strip], runtime: runtime.ax).report(&extras)
                     extras["created_aux"] = ["strip_index": aux.index, "input": request.destination?.json as Any]
                 }
                 if request.modeChange != nil {

@@ -542,12 +542,25 @@ extension AccessibilityChannel {
             }
         }
 
+        func stopNativeChoice(_ native: NativeOutputReadPopup) async -> ChannelResult {
+            let cleaner = acquiredPopupCleaner()
+            // As for interrupted Send reads, run only cleanup in an uncancelled task.
+            // The live project and native popup must still pass every custody check.
+            let cleanup = await Task { @Sendable in
+                let fields = await closeOutputPopup(runtime: runtime, timing: timing, waitForSelfClose: false,
+                    cleaner: cleaner, permittingCleanup: { sourceStillCurrent(root: native.root, native: native) })
+                return fields.compactMapValues { $0 as? String }
+            }.value
+            return refusal(OperationTraceContext.menuChoiceError, "Stopped before selecting the output.", cleanup)
+        }
+
         if physical != nil {
             // Source-slot and bus deciding reads can coincide with a project
             // transition after currentIndex's earlier Document sample. Renew
             // the original source/control/menu, then read the main Document
             // last, with no further AX read before the destination action.
             guard popupSourceStillCurrent() else {
+                if Task.isCancelled, let native = heldNativePopup { return await stopNativeChoice(native) }
                 // Lost scope also revokes popup cleanup authority. A generic
                 // Cancel/Escape could affect the newly active project.
                 return refusal(.staleTargetReference,
@@ -558,6 +571,7 @@ extension AccessibilityChannel {
         }
 
         if !OperationTraceContext.admitMenuChoice() {
+            if let native = heldNativePopup { return await stopNativeChoice(native) }
             let menu = MixerPopup(menu: root, hosts: [mixer])
             let closed = await menu.close(timing: .live, runtime: runtime.ax)
             return refusal(OperationTraceContext.menuChoiceError, "Stopped before selecting the output.",
@@ -1728,7 +1742,8 @@ extension AccessibilityChannel {
                 : "This strip reads a bus as its input, and the strip at index \(ordinal), which the "
                     + "check had to follow from Bus \(number), did not say where its signal goes (\(part))"
             let facts: [String: Any] = ["dependency_strip": ordinal, "dependency_unread": part]
-            guard report != nil else { return .refused(.routingDependencyUnknown, unread, facts) }
+            // A reachable receiver with an unresolved output or Send could return to the source.
+            guard part == "input", report != nil else { return .refused(.routingDependencyUnknown, unread, facts) }
             diagnostics.merge(facts) { _, new in new }
             unverified(unread, &diagnostics)
         }
@@ -1736,17 +1751,15 @@ extension AccessibilityChannel {
         // this operation has no creation authority (#967). An input that did not read is listed,
         // never counted as "not a receiver" — the refusal stands either way.
         let ordinals = inputs.keys.sorted()
-        var receivers = ordinals.filter { busNumber(feeding: inputs[$0]) == number }
+        let receivers = ordinals.filter { busNumber(feeding: inputs[$0]) == number }
         let unread = ordinals.filter { inputs[$0] == .unreadable }
         if !unread.isEmpty, report != nil {
             diagnostics["strips_with_input_not_read"] = unread
             unverified("Mixer inputs unread at indices \(unread)", &diagnostics)
-            // Preserve the earlier positive binding only on the same native strip.
+            // A prior receiver is diagnostic only.
             // An unread peer never authorizes creating a new Aux.
             let retained = unread.filter { i in previous.contains { CFEqual($0, strips[i]) } }
             if !retained.isEmpty { diagnostics["receivers_from_prior_read"] = retained }
-            receivers += retained
-            receivers.sort()
         }
         // `creatingAux` is the caller's explicit opt-in for the Aux strip Logic creates itself when a Send is
         // pointed at an unused bus (measured on Logic Pro 13.0: Bus 1 gave "Aux 1", one strip more).
@@ -1779,8 +1792,7 @@ extension AccessibilityChannel {
     /// a strip with no input slot, or one fed by anything else, closes nothing. Otherwise every bus
     /// reached from `bus` is followed through the strips that read it, by each one's output and
     /// sends, and reaching the strip's own input bus is a loop. A strip that cannot be followed
-    /// leaves it unverified while other readable paths are followed: an input that did not read could be any bus's receiver, and an occupied
-    /// send goes to a destination R1's reader does not read. `inputs` holds every other strip.
+    /// leaves a possible return path. Keep following readable branches to identify definite cycles.
     static func busLoop(
         into bus: Int,
         from index: Int,
@@ -1792,7 +1804,8 @@ extension AccessibilityChannel {
         if own == .unreadable { return .unknown(ordinal: index, part: "input") }
         guard let feed = busNumber(feeding: own) else { return .clear }
         let ordinals = inputs.keys.sorted()
-        var unknown = ordinals.first(where: { inputs[$0] == .unreadable }).map { BusLoop.unknown(ordinal: $0, part: "input") }
+        let unreadInput = ordinals.first(where: { inputs[$0] == .unreadable }).map { BusLoop.unknown(ordinal: $0, part: "input") }
+        var unknown: BusLoop?
         var reached: Set<Int> = [bus]
         var queue = [bus]
         while !queue.isEmpty {
@@ -1800,24 +1813,29 @@ extension AccessibilityChannel {
             if current == feed { return .closes(feed: feed) }
             for ordinal in ordinals where busNumber(feeding: inputs[ordinal]) == current {
                 let receiver = strips[ordinal]
-                guard let label = AXLogicProElements.outputSlotDestination(in: receiver, runtime: runtime),
-                      let output = OutputAssignment.observed(slotLabel: label) else {
+                if let label = AXLogicProElements.outputSlotDestination(in: receiver, runtime: runtime),
+                   let output = OutputAssignment.observed(slotLabel: label) {
+                    if case .bus(let next) = output, reached.insert(next).inserted { queue.append(next) }
+                } else {
                     unknown = unknown ?? .unknown(ordinal: ordinal, part: "output")
+                }
+                guard let sends = AXLogicProElements.sendSlotObservations(in: receiver, runtime: runtime) else {
+                    unknown = unknown ?? .unknown(ordinal: ordinal, part: "sends")
                     continue
                 }
-                if case .bus(let next) = output, reached.insert(next).inserted {
-                    queue.append(next)
-                }
-                if unknown == nil {
-                    if let sends = AXLogicProElements.sendSlotObservations(in: receiver, runtime: runtime) {
-                        if sends.contains(where: { $0.state != .observedEmpty }) {
-                            unknown = .unknown(ordinal: ordinal, part: "send")
-                        }
-                    } else { unknown = .unknown(ordinal: ordinal, part: "sends") }
+                for send in sends where send.state != .observedEmpty {
+                    // Use the same qualified group display as the Aux dependency census.
+                    guard send.state != .unreadable, let label = send.destinationDisplay,
+                          let route = AuxBus.sendNumber(label).map(OutputAssignment.bus)
+                            ?? OutputAssignment.observed(slotLabel: label) else {
+                        unknown = unknown ?? .unknown(ordinal: ordinal, part: "send")
+                        continue
+                    }
+                    if case .bus(let next) = route, reached.insert(next).inserted { queue.append(next) }
                 }
             }
         }
-        return unknown ?? .clear
+        return unknown ?? unreadInput ?? .clear
     }
 
     private static func popupMenus(in mixer: AXUIElement, runtime: AXHelpers.Runtime) -> [AXUIElement] {

@@ -35,7 +35,12 @@ struct Issue1984OfflineEditionTests {
         #expect(await session.openDocuments() == ["/x/Song.logicx"])
         _ = await session.open("/x/Song.logicx")
         _ = await session.frontDocument()
-        _ = await session.saveFront()
+        _ = await session.save("/x/Song.logicx")
+        let save = scripts.all.last ?? ""
+        #expect(save.contains("/x/Song.logicx"))
+        #expect(save.contains("count of matchingDocs"))
+        #expect(save.contains("save targetDoc"))
+        #expect(!save.contains("save front document"))
         #expect(scripts.all.count == 4)
         let other = edition == Self.desktop ? Self.studio : Self.desktop
         #expect(scripts.all.allSatisfy { $0.contains("\"\(edition)\"") && !$0.contains(other) })

@@ -128,7 +128,7 @@ extension LogicProjectData {
               run.count > 2, rows.filter({ $0.objectID == id }).count == 1,
               let pos = rows.firstIndex(where: { $0.label == label && $0.objectID == id }),
               pos < rows.count - 1, flat.filter({ rowObject(records[$0]) == id }).count == 1,
-              rows[pos + 1].depth <= rows[pos].depth, !regions().contains(where: { $0.trackObject == id }),
+              rows[pos + 1].depth <= rows[pos].depth,
               trackObjects().filter({ $0.objectID == id }).count == 1,
               routedChannels().filter({ $0.own == channel.own }).count == 1,
               records.filter({ $0.tag == Registry.tag }).count == 1,
@@ -137,6 +137,7 @@ extension LogicProjectData {
               records[song.start].payloadSize >= TrackAdd.rowCountFromEnd,
               Self.u32(bytes, records[song.start].end - TrackAdd.rowCountFromEnd) == TrackAdd.rowUnit * run.count
         else { throw refusal }
+        try requireEmptyTrack(id, song: records[song.end], objects: rows.map(\.objectID))
         if rows[pos].depth != 0 {
             guard audio, rows[pos].depth == 1,
                   Self.trackStacks(rows).contains(where: { $0.summing && $0.members.count > 1 && $0.members.contains(rows[pos].key) })
