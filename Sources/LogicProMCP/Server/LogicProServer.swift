@@ -1483,6 +1483,7 @@ actor LogicProServer {
                     allowRouteAfterDeadlineEffect: deadlineRoutePermission,
                     menuChoiceRefusal: { race.choiceRefusal(before: $0 ?? operationDeadline, committing: $1) },
                     menuRoute: menuRoute,
+                    reserveMenuCleanup: { race.reserveMenuCleanup() },
                     menuReadbackDeadline: menuReadbackDeadline,
                     admitPhysicalEffect: physicalEffectAdmission
                 )
@@ -1745,7 +1746,8 @@ actor LogicProServer {
 
         private let automation: Bool
         private let menu: Bool
-        private let menuReadbackEnd: ContinuousClock.Instant?
+        private var menuReadbackEnd: ContinuousClock.Instant?
+        private var cleanupReserved = false
         private var menuChoiceStarted = false
         private var menuExpired = false
         private let ownsGate: @Sendable () -> Bool
@@ -1781,6 +1783,18 @@ actor LogicProServer {
             return true
         }
 
+        // Moving the playhead and probing input routing borrow UI before the
+        // choice. Their inverses can outlast the ordinary menu readback window.
+        // Bound them once from admission. No forward action gets extra time.
+        func reserveMenuCleanup() {
+            lock.withLock {
+                guard menu, !resumed, !cleanupReserved, let admissionDeadline,
+                      now() < admissionDeadline else { return }
+                cleanupReserved = true
+                menuReadbackEnd = admissionDeadline.advanced(by: .seconds(8))
+            }
+        }
+
         func readbackDeadline(dismissing: Bool) -> ContinuousClock.Instant? {
             lock.withLock { (menuChoiceStarted || dismissing) ? menuReadbackEnd : nil }
         }
@@ -1792,7 +1806,7 @@ actor LogicProServer {
                 if effect.menuCancelled { return .cancelled }
                 // Nested traces may have copied the longer readback deadline.
                 let limit = min(deadline, admissionDeadline ?? deadline)
-                guard !resumed, now() < limit else {
+                guard !resumed, !menuExpired, now() < limit else {
                     if menu { menuExpired = true }
                     return .operationTimeout
                 }
@@ -1887,9 +1901,10 @@ actor LogicProServer {
             #if FAULT_TEST_SEAM
             if menu { OperationTraceContext.traceMenuProbe("deadline") }
             #endif
-            if let end = menuReadbackEnd, menuChoiceStarted {
+            if let end = menuReadbackEnd, menuChoiceStarted || cleanupReserved {
+                menuExpired = true
                 if instant < end, now() < end { return .readback(end) }
-                effect.menuReadbackTimedOut = true
+                effect.menuReadbackTimedOut = menuChoiceStarted
             }
             resumed = true
             return .reply(effect)

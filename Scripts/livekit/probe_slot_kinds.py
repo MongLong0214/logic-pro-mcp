@@ -10,6 +10,7 @@ import argparse
 import json
 import re
 import shutil
+import sys
 import subprocess
 import tempfile
 import time
@@ -186,7 +187,21 @@ def capture(path):
     return [s["children"] for s in data if norm(s.get("in")) in words("mixerNamedElement") and s["item"]["Role"] == "AXLayoutItem"]
 
 
+def unchanged_stack_refusal(reply, before, after):
+    return (reply.get("state") == "C" and reply.get("write_attempted") is False
+            and reply.get("safe_to_retry") is True and before == after and bool(before)
+            and all(h["selected"] is not None and h["children"] and all(c[0] for c in h["children"])
+                    for h in before))
+
+
 def check(directory):
+    rail = [dict(selected=True, children=[["AXTextField", "Probe track 1", None]])]
+    refusal = dict(state="C", write_attempted=False, safe_to_retry=True)
+    assert unchanged_stack_refusal(refusal, rail, rail)
+    assert not unchanged_stack_refusal(dict(refusal, write_attempted=True), rail, rail)
+    assert not unchanged_stack_refusal(dict(refusal, safe_to_retry=False), rail, rail)
+    assert not unchanged_stack_refusal(refusal, rail, [])
+    assert not unchanged_stack_refusal(refusal, [], [])
     baseline = None
     for locale in ("en-US", "it-IT"):
         compact = capture(ROOT / f"Tests/Fixtures/AX/logic-13-strip-{locale}.json")
@@ -272,12 +287,28 @@ def setup(it, *, add_tracks=("audio", "instrument")):
                 "need a fresh allocation preview")
         call(op, **params, confirmed=True, allow_create_aux=True, idempotency_key=plan["idempotency_key"],
              confirmed_plan_hash=plan["confirmed_plan_hash"])
-    count = len(it.read_tracks())
-    call("tracks.stack", action="create", kind="folder", indices=[2, 3])
-    require(len(it.read_tracks()) in (count-1, count+1), "no stack membership change")
+    def rail(stage):
+        owned(it)
+        headers = [dict(selected=it.get(h, "AXSelected"),
+                        children=[[it.get(c, key) for key in ("AXRole", "AXDescription", "AXValue")]
+                                  for c in it.ax.children(h)]) for h in it.headers()]
+        it.note(stack_rail=stage, headers=headers)
+        return headers
+
+    before = rail("before")
+    stack, failed = it.call("tracks.stack", dict(action="create", kind="folder", indices=[2, 3]))
+    after = rail("after")
+    stack_ok = not failed and stack.get("success") is not False
+    if stack_ok:
+        require(len(it.read_tracks()) in (len(names)-1, len(names)+1), "no stack membership change")
+    else:
+        require(unchanged_stack_refusal(stack, before, after) and it.read_tracks() == names
+                and not it.overlays(), f"unsafe stack refusal: {stack}")
+        print("Stack refusal", stack, file=sys.stderr, flush=True)
     count = len(it.read_tracks())
     call("tracks.create_external_midi")
     require(len(it.read_tracks()) == count + 1, "missing external MIDI track")
+    return stack_ok
 
 
 def area(it):
@@ -448,9 +479,15 @@ def live(args):
         if not args.dump_only:
             require(locale == "en-US", "use --dump-only outside en-US")
             it.start()
-            setup(it)
+            stack_ok = setup(it)
         with it.mixer_for_read():
-            return sweep(it, args.dump_only)
+            result = sweep(it, args.dump_only)
+            return result or int(not args.dump_only and not stack_ok)
+    except Exception as exc:
+        from probe_menu_interruptions import failure, window_reading
+        it.apart = False
+        print(failure(exc), json.dumps(window_reading(it), default=str), file=sys.stderr)
+        raise
     finally:
         if it.server:
             it.server.stdin.close()

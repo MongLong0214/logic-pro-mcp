@@ -195,6 +195,33 @@ final class LateMenuClock: @unchecked Sendable {
         }
     }
 
+    @Test(arguments: [false, true])
+    func regionDeadlineWaitsForOwnedRestoration(chosen: Bool) async throws {
+        let (timer, scheduled) = AsyncStream<MutableBox<DispatchWorkItem>>.makeStream()
+        let clock = LateMenuClock()
+        let deadline = LogicProServer.DeadlineClock(now: clock.clock.now, schedule: { _, item in
+            scheduled.yield(MutableBox(item))
+        })
+        let admission = clock.clock.now() + .seconds(10)
+        let reply = await LogicProServer.runWithDeadline(tool: "logic_edit", command: "create_region",
+            deadlineOverride: 10, mutationGate: LogicMutationGate(), deadlineClock: deadline) {
+            OperationTraceContext.current?.reserveMenuCleanup?()
+            if chosen { #expect(OperationTraceContext.admitMenuChoice()) }
+            clock.advance(to: admission + .seconds(3))
+            for await item in timer { item.value.perform(); break }
+            #expect(!OperationTraceContext.admitMenuChoice())
+            if chosen {
+                return toolTextResult(HonestContract.encodeStateB(reason: .readbackMismatch,
+                    extras: ["name": "Deluxe Classic", "name_applied": false, "playhead_restored": true]))
+            }
+            return toolStateCResult(.operationTimeout, extras: ["playhead_restored": true])
+        }
+        let body = try #require(sharedJSONObject(sharedToolText(reply)))
+        #expect(body["playhead_restored"] as? Bool == true)
+        #expect(body["state"] as? String == (chosen ? "B" : "C"))
+        if chosen { #expect(body["name"] as? String == "Deluxe Classic") }
+    }
+
     @Test func deadlineAfterChoiceLeavesReadbackToWorker() async throws {
         let (timer, scheduled) = AsyncStream<MutableBox<DispatchWorkItem>>.makeStream()
         let clock = LateMenuClock()

@@ -20,6 +20,9 @@ struct Issue291InputAssignmentTests {
         var noEffect = false
         var conflictAfterWrite = false
         var failedWriterOpenAcknowledgement = false
+        var interruptClock: LateMenuClock?
+        var interruptOpen = 1
+        var lingeringWindow = false
         var inputOpens = 0
         var popupReads: [String] = []
         var writerFocusFault: String?
@@ -83,6 +86,7 @@ struct Issue291InputAssignmentTests {
         }
         func action(_ node: AXUIElement, _ action: String) -> Bool {
             if action == kAXCancelAction as String, let open, CFEqual(node, open) {
+                lingeringWindow = interruptClock != nil && inputOpens == 2
                 self.open = nil; f.b.setChildren(f.mixer, f.strips)
                 f.b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.window); return true
             }
@@ -93,6 +97,7 @@ struct Issue291InputAssignmentTests {
                     refreshInputMarks(); f.b.setChildren(f.mixer, f.strips + [open!])
                     if CFEqual(node, input) {
                         inputOpens += 1
+                        if inputOpens == interruptOpen { interruptClock?.expire() }
                         if inputOpens == 2, let writerFocusFault {
                             let search = f.b.element(291_992)
                             f.b.setRole(search, kAXTextFieldRole as String); f.b.setChildren(search, [])
@@ -155,7 +160,8 @@ struct Issue291InputAssignmentTests {
                 onScreenWindowList: { [self] in
                     var windows: [[String: Any]] = [[kCGWindowOwnerPID as String: f.pid,
                         kCGWindowNumber as String: 291_999, kCGWindowLayer as String: 0]]
-                    if open != nil { windows.append([kCGWindowOwnerPID as String: f.pid,
+                    defer { lingeringWindow = false }
+                    if open != nil || lingeringWindow { windows.append([kCGWindowOwnerPID as String: f.pid,
                         kCGWindowNumber as String: 291_998, kCGWindowLayer as String: LogicOnScreenWindows.popupMenuLevel]) }
                     return windows
                 }, postPopupMenuEscape: { Issue.record("Escape forbidden") },
@@ -180,6 +186,23 @@ struct Issue291InputAssignmentTests {
             }
         }
     }
+    @Test(arguments: [1, 2])
+    func interruptedInputReadClosesWithoutOpeningAnotherMenu(open: Int) async throws {
+        let fixture = try Fixture()
+        let clock = LateMenuClock()
+        fixture.interruptClock = clock
+        fixture.interruptOpen = open
+        let reply = await OperationTraceContext.$current.withValue(clock.context) {
+            await fixture.write(1)
+        }
+        let body = try #require(sharedJSONObject(reply.message))
+        #expect(body["error"] as? String == "operation_timeout")
+        #expect(fixture.popupReads == (open == 1 ? ["input"] : ["input", "output", "input"]))
+        if open == 2 { #expect(body["popup_menu_state"] as? String == "closed") }
+        #expect(fixture.leafPresses.isEmpty)
+        #expect(fixture.open == nil)
+    }
+
     @Test("Actual checked input changes and explicitly requested inverse", arguments: [1, 256])
     func writesOnlyTheExactOfferedInput(_ destination: Int) async throws {
         let f = try Fixture()
