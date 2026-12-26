@@ -212,7 +212,7 @@ enum MIDIKeyCommandCheckSession {
         runtime: Runtime,
         send: @escaping MIDIKeyCommandLearnSession.Sender
     ) async -> MIDIKeyCommandSetup.LearnResult {
-        guard entry.operation == "transport.toggle_metronome", let locale = runtime.uiLocale(),
+        guard MIDIKeyCommandBindingCatalog.learnable.contains(entry), let locale = runtime.uiLocale(),
               let query = MIDIKeyCommandBindingCatalog.searchQuery(for: entry, locale: locale) else {
             return .failed(stage: "command_name_unknown_for_locale", cleanupConfirmed: true, writeAttempted: false)
         }

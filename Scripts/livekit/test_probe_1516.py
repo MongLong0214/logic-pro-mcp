@@ -1,0 +1,137 @@
+"""Offline regressions for the #1516 observer. No native application is needed."""
+from concurrent.futures import ThreadPoolExecutor
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+import logic_live_ax as L
+import probe_1516 as probe
+
+
+class ObserverTests(TestCase):
+    def setUp(self):
+        self.it = Mock(L=L)
+        self.it.window.return_value = "window"
+        self.it.app.return_value = "app"
+        self.tree = {"window": ["bar"], "bar": ["play", "group"], "group": ["click"]}
+        self.fields = {
+            "app": {"AXWindows": ["window"]},
+            "window": {"AXRole": "AXWindow", "AXTitle": "Split - Tracks"},
+            "bar": {"AXRole": "AXGroup", "AXDescription": "Control Bar"},
+            "play": {"AXRole": "AXCheckBox", "AXDescription": "Play", "AXValue": 0},
+            "group": {"AXRole": "AXGroup"},
+            "click": {"AXRole": "AXCheckBox", "AXDescription": "Metronome",
+                      "AXIdentifier": "controlBar/metronomeButton", "AXValue": 1},
+        }
+        self.it.get = lambda node, key: self.fields[node].get(key)
+        ax = self.it.ax
+        ax.children = lambda node: self.tree.get(node, [])
+        ax.value = self.it.get
+        ax.walk = lambda node, depth, level=0: L.AX.walk(ax, node, depth, level)
+        ax.f = {"AXUIElementCopyAttributeValue": lambda node, key, _: (0, self.it.get(node, key))}
+
+    def test_nested_button_when_first_group_only_has_play(self):
+        self.assertEqual(probe.click(self.it), 1)
+        reading = self.it.note.call_args.kwargs["metronome"]
+        self.assertIsNone(reading["legacy"])
+        self.assertEqual(reading["direct_boxes"], [("Play", "0")])
+        self.fields["click"]["AXValue"] = 0
+        self.assertEqual(probe.click(self.it), 0)
+
+    @patch.object(probe.time, "sleep")
+    def test_no_inferred_bit(self, _sleep):
+        for children, status, raw in [([], 0, 0), (["click", "click"], 0, 1),
+                                      (["click"], -25204, None), (["click"], 0, 2)]:
+            self.tree["group"] = children
+            self.it.ax.f["AXUIElementCopyAttributeValue"] = lambda *_: (status, raw)
+            with self.assertRaisesRegex(RuntimeError, "Split - Tracks"):
+                probe.click(self.it)
+        self.assertEqual(self.it.send.call_count, 4)
+
+    @patch.object(probe, "packets", return_value=[])
+    def test_consent_needs_no_metronome(self, _packets):
+        self.it.call.return_value = (dict(error="consent_required", write_attempted=False), True)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            probe.setup(self.it, pool, "apply", False)
+        self.it.call.assert_called_once_with("system.setup_midi_key_commands",
+                                             {"mode": "apply"})
+        self.it.window.assert_not_called()
+
+    @patch.object(probe.time, "sleep")
+    def test_focus_stops_at_inner_group(self, _sleep):
+        self.it.inside.return_value = "content"
+        for node, parent, role in [("content", "scroll", "AXGroup"), ("scroll", "a", "AXScrollArea"),
+                                   ("a", "b", "AXSplitGroup"), ("b", "inner", "AXSplitGroup"),
+                                   ("inner", "outer", "AXGroup")]:
+            self.fields[node] = dict(AXParent=parent, AXRole=role)
+        self.fields["app"]["AXFocusedUIElement"] = "inner"
+        probe.focus(self.it)
+        self.it.ax.set.assert_called_once_with("inner", "AXFocused", True)
+
+    @patch.object(probe.time, "sleep")
+    def test_combined_apply_requires_flip_and_restore(self, _sleep):
+        reply = dict(bound_operations=["transport.toggle_metronome"], source_unverified_operations=["edit.split"])
+        sent = ["BF627F", "BF627F", "BF6200", "BF627F", "BF6200", "BF237F"]
+        for flip in (False, True):
+            pool = Mock()
+            def sample():
+                self.fields["app"]["AXWindows"] = ["window", "setup"]
+                self.fields["click"]["AXValue"] = int(not flip)
+                return False
+            def finish():
+                self.fields["app"]["AXWindows"] = ["window"]
+                self.fields["click"]["AXValue"] = 1
+                return True
+            steps = iter([sample, finish])
+            pool.submit.return_value.done.side_effect = lambda: next(steps)()
+            pool.submit.return_value.result.return_value = (reply, False)
+            with patch.object(probe, "packets", side_effect=[[], sent]):
+                if flip:
+                    probe.setup(self.it, pool, "apply")
+                else:
+                    with self.assertRaises(RuntimeError):
+                        probe.setup(self.it, pool, "apply")
+
+    def test_wrong_focus_must_stay_in_the_same_window_and_field(self):
+        self.fields["app"].update(AXFocusedWindow="window", AXFocusedUIElement="field")
+        self.fields["field"] = dict(AXRole="AXTextField")
+        probe.verify_internal_focus(self.it, "window", "field")
+        with self.assertRaises(RuntimeError):
+            probe.verify_internal_focus(self.it, "other", "field")
+        with self.assertRaises(RuntimeError):
+            probe.verify_internal_focus(self.it, "window", "editor")
+
+    @patch.object(probe, "click", return_value=0)
+    @patch.object(probe, "background")
+    @patch.object(probe, "focus")
+    @patch.object(probe, "regions")
+    def test_repeat_split_preserves_first_pieces(self, regions, _focus, background, _click):
+        def row(start, end):
+            return (0, "verse", f"Region starts at {start} bars and ends at {end} bars, MIDI region.")
+        before = [row(1, 2), row(2, 3), row(3, 5)]
+        after = before[:2] + [row(3, 4), row(4, 5)]
+        self.it.read_regions_selected.return_value = 1
+        self.it.regions.return_value = ["first", "second", "target"]
+        self.fields["target"] = dict(AXSelected=1)
+        regions.side_effect = [before, before, after, before, before, after[1:]]
+        self.assertEqual(probe.split_once(self.it, None, before, before[-1], 0, move=True), after)
+        background.assert_called_once_with(self.it, None, "edit.split", {}, ["BF237F", "BF2300"])
+        with self.assertRaisesRegex(RuntimeError, "unrelated region changed"):
+            probe.split_once(self.it, None, before, before[-1], 0, move=True)
+
+    def test_server_configuration_is_scoped_to_each_launch(self):
+        seen = []
+        key = probe.SPLIT_PROJECT
+        with patch.dict(probe.os.environ, {key: "/tmp/Inherited.logicx"}):
+            self.it.start.side_effect = lambda: seen.append(probe.os.environ.get(key))
+            probe.start_server(self.it)
+            probe.start_server(self.it, "/tmp/Split.logicx")
+            self.assertEqual(seen, [None, "/tmp/Split.logicx"])
+            self.assertEqual(probe.os.environ[key], "/tmp/Inherited.logicx")
+
+    def test_diagnostic_includes_origin_and_window(self):
+        self.it.front.return_value = "com.apple.logic10"
+        try:
+            raise ValueError("sample")
+        except ValueError as error:
+            detail = probe.failure(self.it, error)
+        self.assertRegex(detail, r"test_probe_1516.py:\d+ .*sample.*Split - Tracks")
