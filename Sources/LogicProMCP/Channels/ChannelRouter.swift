@@ -430,7 +430,7 @@ actor ChannelRouter {
         if operation == "plugin.set_param_verified", params["unit"] == MCUChannel.pluginUnit {
             configuredChain = [.mcu]
         } else if (operation == "mixer.set_volume" || operation == "mixer.set_pan"),
-                  !(channels[.mcu] is MCUChannel) {
+                  AXMixerStripBinding.current != nil || !(channels[.mcu] is MCUChannel) {
             // Only MCUChannel binds a selected strip by LCD name and motor feedback.
             // A channel ID alone cannot authorize an indexed level write.
             configuredChain = defaultChain.filter { $0 != .mcu }

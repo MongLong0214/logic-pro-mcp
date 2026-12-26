@@ -214,6 +214,19 @@ struct Issue1906OfflineSendsTests {
 }
 
 extension Issue1906OfflineSendsTests {
+    @Test("an existing return does not need a free-Aux inventory")
+    func alreadyFedBus() throws {
+        var project = try LogicProjectData(bytes: Self.flaggedProjectBytes())
+        let bus = try #require(project.records.first(where: { project.isMixerRecord($0) && $0.owner == 583 }))
+        let aux = try #require(project.records.first(where: { project.isMixerRecord($0) && $0.owner == 288 }))
+        let id: [UInt8] = [238, 0, 0, 0, 0, 0, 128, 0, 128, 5, 0, 0, 0, 0, 0, 0]
+        project.bytes.replaceSubrange((bus.end - 48)..<(bus.end - 32), with: id)
+        project.bytes.replaceSubrange((aux.end - 16)..<aux.end, with: id)
+        let original = project.bytes
+        try project.prepareReturn(for: "Bus 1")
+        #expect(project.bytes == original)
+    }
+
     @Test("an incomplete bus placeholder never licenses an Aux or changes the source")
     func ambiguousReturn() throws {
         var project = try LogicProjectData(bytes: Self.flaggedProjectBytes())

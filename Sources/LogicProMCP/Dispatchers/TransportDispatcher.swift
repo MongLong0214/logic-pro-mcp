@@ -1050,7 +1050,7 @@ struct TransportDispatcher: OperationTraceDispatching {
         cache: StateCache,
         traceID: TraceID?
     ) async -> CallTool.Result {
-        let beforeTransport = await liveTransportState(router: router, cache: cache)
+        let beforeTransport = await liveTransportState(router: router, cache: cache, retrySeekBaseline: true)
         if let unchanged = gotoPositionUnchangedResult(
             requestedPosition: requestedPosition,
             beforeTransport: beforeTransport
@@ -1300,6 +1300,8 @@ struct TransportDispatcher: OperationTraceDispatching {
         if let beforePositionReadback = beforeTransport?.positionReadback {
             extras["observed_before"] = beforePositionReadback.value
             extras["observed_before_position_components"] = beforePositionReadback.observedComponents.map(\.rawValue)
+        } else {
+            extras["pre_write_readback"] = beforeTransport == nil ? "transport_unavailable" : "position_unavailable"
         }
 
         // A matching playhead cannot independently verify this request when the dialog channel
@@ -1445,7 +1447,8 @@ struct TransportDispatcher: OperationTraceDispatching {
 
     static func liveTransportState(
         router: ChannelRouter,
-        cache: StateCache
+        cache: StateCache,
+        retrySeekBaseline: Bool = false
     ) async -> TransportState? {
         let version = await cache.currentVersion(for: .transport)
         let readback = await router.route(operation: "transport.get_state")
@@ -1453,8 +1456,13 @@ struct TransportDispatcher: OperationTraceDispatching {
               let transport = decodeJSONValue(TransportState.self, from: readback.message) else {
             return nil
         }
-        guard await cache.updateTransport(transport, ifCurrent: version) else { return nil }
-        return transport
+        let current = await cache.updateTransport(transport, ifCurrent: version)
+        // Immediately after winding the first LCD sample can be incomplete
+        // or superseded. Only another live read can establish the baseline.
+        if retrySeekBaseline, !Task.isCancelled, !current || transport.positionReadback == nil {
+            return await liveTransportState(router: router, cache: cache)
+        }
+        return current ? transport : nil
     }
 
     private enum VerifiedTransportAction: String {
