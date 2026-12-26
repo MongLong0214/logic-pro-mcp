@@ -21,7 +21,7 @@ struct ExportPanel: @unchecked Sendable {
     /// How to tell the windows this run opened from the user's: one rule per press that opens a window.
     private final class Opened {
         var rules: [(AXUIElement) -> Bool] = []
-        var folder: (panel: AXUIElement, sheet: AXUIElement, field: AXUIElement, path: String)?
+        var folder: (panel: AXUIElement, sheet: AXUIElement, field: AXUIElement, path: String, verifiedInFront: Bool)?
     }
     private let opened = Opened()
 
@@ -215,19 +215,21 @@ struct ExportPanel: @unchecked Sendable {
         guard requested else {
             throw Refusal(stage: "folder_sheet_unconfirmed", hint: "Could not confirm opening the folder sheet.")
         }
-        opened.folder = (panel, sheets[0], field, wanted)
+        opened.folder = (panel, sheets[0], field, wanted, false)
         AXHelpers.setAttribute(field, kAXFocusedAttribute as String, kCFBooleanTrue, runtime: runtime.ax)
         AXHelpers.setAttribute(field, kAXValueAttribute as String, wanted as CFString, runtime: runtime.ax)
         guard wait(2, { text(field) == wanted }) else {
             throw Refusal(stage: "folder_not_written", hint: "The Go to Folder sheet did not take \(folder).")
         }
-        try requireAlone(panel)
         // AppKit can clear the original editor on deactivation. Stop waiting
         // immediately so cleanup can still verify the exact path we wrote.
         func logicInFront() -> Bool {
             guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return false }
             return AXHelpers.getAttribute(app, kAXFrontmostAttribute as String, runtime: runtime.ax) == true
         }
+        opened.folder?.verifiedInFront = logicInFront() && text(field) == wanted &&
+            AXHelpers.getAttribute(field, kAXFocusedAttribute as String, runtime: runtime.ax) == true
+        try requireAlone(panel)
         var lostFront = false
         guard wait(1, {
             lostFront = !logicInFront()
@@ -368,7 +370,17 @@ struct ExportPanel: @unchecked Sendable {
                         return leftOpen(sameEditor ? "The path was unreadable." : "The replacement path was unreadable.")
                     }
                     if sameEditor {
-                        guard value == folder.path else {
+                        // Logic 13 clears its focused GoToWindow editor on deactivation.
+                        // Only the observed foreground-to-background transition qualifies.
+                        func resetOnBlur() -> Bool {
+                            guard value.isEmpty, folder.verifiedInFront, identifier(sheet) == "GoToWindow",
+                                  let app = AXLogicProElements.appRoot(runtime: runtime),
+                                  AXHelpers.getAttribute(editor, kAXFocusedAttribute as String, runtime: runtime.ax) == true,
+                                  AXHelpers.getAttribute(app, kAXFrontmostAttribute as String, runtime: runtime.ax) == false
+                            else { return false }
+                            return text(editor) == ""
+                        }
+                        guard value == folder.path || resetOnBlur() else {
                             return leftOpen(value.isEmpty ? "The original path was cleared." : "The original path changed.")
                         }
                     } else {
