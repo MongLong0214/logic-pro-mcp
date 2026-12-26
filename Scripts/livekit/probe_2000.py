@@ -70,10 +70,23 @@ def snapshot(it):
                       it.get(e, "AXTitle") or "") for e, _ in it.ax.walk(panel, 12)
                      if it.get(e, "AXRole") == "AXButton")
     filters = buttons if any(key == "xmark.circle.fill" for key, _, _ in buttons) else []
-    row_names = [next((it.get(k, "AXValue") for c in it.ax.children(r) for k in it.ax.children(c)
-                       if it.get(k, "AXRole") == "AXStaticText" and it.get(k, "AXValue")), None) for r in rows]
+    row_names = [row_text(it, row) for row in rows]
     return dict(names=names, settings=settings, tracks=tracks, selected=it.read_tracks_selected(),
                 strip=strips.index(selected), search=search, filters=filters, rows=row_names)
+
+
+def row_text(it, row):
+    return next((value for cell in it.ax.children(row) for child in it.ax.children(cell)
+                 if it.get(child, "AXRole") == "AXStaticText" and (value := it.get(child, "AXValue"))), None)
+
+
+def restored_rows(it, wanted):
+    rows = it.get(browser(it)[2], "AXRows")
+    if rows is None:
+        return dict(error="AXRows unreadable")
+    names = [row_text(it, row) for row in rows[:100]]
+    return dict(total=len(rows), checked=len(names), matches=[i for i, name in enumerate(names) if name == wanted],
+                unreadable=[i for i, name in enumerate(names) if name is None])
 
 
 def prepare_tracks(it):
@@ -155,6 +168,9 @@ def unfiltered_loads(it, index, state, sequence):
         expected = dict(state, settings=state["settings"].copy(), rows=observed["rows"])
         expected["settings"][index] = wanted
         if refused or reply.get("state") != "A" or observed != expected:
+            evidence = restored_rows(it, wanted)
+            it.note(wanted=wanted, restored_table=evidence)
+            print("RESTORED TABLE", wanted, evidence, flush=True)
             raise RuntimeError(f"unconfirmed {wanted} on A: {reply}, observed {observed}")
         state = observed
     return state
@@ -183,11 +199,7 @@ def patches(it, check):
     it.call("tracks.select", dict(index=index))
     time.sleep(.6)
     state = snapshot(it)
-    try:
-        unfiltered_loads(it, index, state, ("Vintage Upright", "Studio Grand") * 3)
-    except Exception as exc:
-        check("unfiltered_pairs", False, repr(exc))
-        raise
+    unfiltered_loads(it, index, state, ("Vintage Upright", "Studio Grand") * 3)
     check("unfiltered_pairs", True, "")
     field = browser(it)[1]
     if it.ax.set(field, "AXValue", chip) or it.ax.perform(field, "AXConfirm"):

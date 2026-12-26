@@ -204,6 +204,20 @@ class BrowserProbes(unittest.TestCase):
                     self.assertTrue(results["retained_on_B"])
                     self.assertEqual(results["load_only_B"], failure is None)
 
+    def test_failed_pair_reads_the_restored_table_independently(self):
+        it = Mock()
+        it.ax.children.side_effect = lambda row: [row]
+        def read(row, key):
+            if key == "AXRows":
+                return list(range(5833))
+            if key == "AXRole":
+                return "AXStaticText"
+            return "Studio Grand" if row == 9 else None if row == 17 else "Other"
+        it.get.side_effect = read
+        with patch.object(patches, "browser", return_value=("panel", "field", "table")):
+            evidence = patches.restored_rows(it, "Studio Grand")
+        self.assertEqual(evidence, dict(total=5833, checked=100, matches=[9], unreadable=[17]))
+
     def test_cancel_waits_for_panel_to_leave_the_window_list(self):
         with patch.object(bounce.time, "sleep"):
             self.assertTrue(bounce.panel_gone(Mock(side_effect=[["panel"], ["panel"], []])))
