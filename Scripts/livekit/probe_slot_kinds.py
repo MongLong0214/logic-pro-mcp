@@ -284,14 +284,52 @@ def owned(it):
     return it.window()
 
 
+def mixer_evidence(it):
+    mixer = area(it)
+    items = [e for e in it.ax.children(mixer) if it.get(e, "AXRole") == "AXLayoutItem"]
+    selected = it.get(mixer, "AXSelectedChildren")
+
+    # Preserve the AX error. The ordinary children() helper maps both an
+    # empty group and a failed AXChildren read to [].
+    def describe(e, depth):
+        role = it.get(e, "AXRole")
+        row = dict(role=role)
+        if depth == 0:
+            row.update(description=it.get(e, "AXDescription"), value=it.get(e, "AXValue"))
+        elif role in ("AXGroup", "AXRadioGroup"):
+            status, children = it.ax.f["AXUIElementCopyAttributeValue"](e, "AXChildren", None)
+            row.update(status=status, children=[describe(c, depth-1) for c in children or []])
+        return row
+
+    siblings = it.ax.children(it.get(mixer, "AXParent"))
+    toolbar = [describe(e, 2) for e in siblings if e != mixer]
+    return dict(toolbar=toolbar, owner_verified=mixer in siblings,
+                headers=it.read_tracks_selected(), strips=it.read_strip_names(),
+                selected=None if selected is None else [items.index(e) if e in items else -1 for e in selected])
+
+
+def select_fixture_track(it, index):
+    from probe_2012_all_view import selection_reader
+    select_mode(it, "mixerPresentationTracks")
+    tracks = it.read_tracks()
+    names = it.read_strip_names()
+    require(names[:len(tracks)] == tracks and tracks[index],
+            f"ambiguous setup selection {index}: {tracks} / {names}")
+    choose = selection_reader(it, "Tracks", names, tracks)
+    require(choose(index) == [index], f"setup selection failed {index}")
+
+
 def setup(it, *, add_tracks=("audio", "instrument")):
     def call(op, **params):
         owned(it)
         if op == "tracks.rename":
-            it.note(rename_target=params, rail=it.read_tracks(), selected=it.read_tracks_selected())
+            select_fixture_track(it, params["index"])
+            it.note(rename_target=params, rail=it.read_tracks(), mixer=mixer_evidence(it))
         reply, failed = it.call(op, params)
         if failed or reply.get("success") is False:
             it.note(failed_setup=op, rail=it.read_tracks(), selected=it.read_tracks_selected())
+            if op == "tracks.rename":
+                it.note(rename_refusal=mixer_evidence(it))
             raise RuntimeError(f"{op} {params} failed: {reply}")
         return reply
 
@@ -299,9 +337,12 @@ def setup(it, *, add_tracks=("audio", "instrument")):
         count = len(it.read_tracks())
         call("tracks.create_" + kind)
         require(len(it.read_tracks()) == count + 1, "missing new track")
-    # A new instrument track takes the name of its patch, which the fixture may have already.
-    for n in range(len(it.read_tracks())):
-        call("tracks.rename", index=n, name=f"Probe track {n+1}")
+    # A new instrument can inherit an existing label. Require the physical
+    # strip and its header to land together before asking Logic to rename.
+    with it.mixer_for_read():
+        it.note(before_renames=mixer_evidence(it))
+        for n in range(len(it.read_tracks())):
+            call("tracks.rename", index=n, name=f"Probe track {n+1}")
     names = it.read_tracks()
     require(len(names) >= 4 and all(names) and len(set(names)) == len(names), f"need unique track names: {names}")
     for n, track in enumerate((0, 0, 1)):
