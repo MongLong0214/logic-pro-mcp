@@ -82,6 +82,47 @@ class Populated(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "ambiguous_strip"):
                 observed(host, root/"source.logicx", copy, raw, dict.fromkeys(host.mapping(), "tonal"))
 
+    def test_clock_import_has_a_silent_region_and_requires_both_transitions_before_cleanup(self):
+        from .score_project.populated import clock_import, verify_clock_import, CLOCK_REGION
+        from .score_performance.wire import inspect_song
+        from hashlib import sha256
+
+        def dump(doc):
+            out = io.BytesIO()
+            doc.save(file=out)
+            return out.getvalue()
+
+        before = (Path(__file__).parent/"fixtures/logic13-1752.mid").read_bytes()
+        doc = mido.MidiFile(file=io.BytesIO(before))
+        titles = {t.name: "Studio Grand" for t in doc.tracks[1:]}
+        doc.tracks[0].insert(-1, mido.MetaMessage("set_tempo", tempo=600000))
+        doc.tracks[0].insert(-1, mido.MetaMessage("time_signature", numerator=6, denominator=8))
+        aligned = dump(doc)
+        plan = dict(complete=True, diagnostics=[], baseline=sha256(before).hexdigest(),
+                    sha256=sha256(aligned).hexdigest())
+        payload = clock_import(aligned, plan, before)
+        clock, carrier = inspect_song(payload)["tracks"]
+        self.assertEqual([e["bytes"] for e in clock if e["tick"] == 3840],
+                         [[255,81,3,9,39,192], [255,88,4,6,3,24,8]])
+        self.assertEqual([(e["tick"], e["bytes"]) for e in carrier if e["bytes"][0] != 255],
+                         [(0,[176,11,127]), (9599,[176,11,127])])
+        track = mido.MidiFile(file=io.BytesIO(payload)).tracks[1]
+        self.assertEqual(track.name, CLOCK_REGION)
+        track.insert(0, mido.MetaMessage("channel_prefix", channel=0))
+        track.insert(2, mido.MetaMessage("instrument_name", name="Studio Grand"))
+        doc.tracks.insert(2, track)
+        verify_clock_import(aligned, dump(doc), titles)
+        with self.assertRaisesRegex(ValueError, "missing_clock_region"):
+            verify_clock_import(aligned, before, titles)
+        for i in (-2, -3):
+            event = doc.tracks[0].pop(i)
+            with self.assertRaisesRegex(ValueError, "track=0"):
+                verify_clock_import(aligned, dump(doc), titles)
+            doc.tracks[0].insert(i+1, event)
+        track.insert(3, mido.Message("note_on", note=60))
+        with self.assertRaisesRegex(ValueError, "unexpected_clock_region"):
+            verify_clock_import(aligned, dump(doc), titles)
+
     def test_logic13_import_requires_every_measured_controller_and_wheel_step(self):
         from dataclasses import replace
         from .livekit.probe_1752 import check_import

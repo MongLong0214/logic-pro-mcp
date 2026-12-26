@@ -297,3 +297,88 @@ def conductor(aligned, plan, baseline):
     buf = io.BytesIO()
     clock.save(file=buf)
     return buf.getvalue()
+
+
+CLOCK_REGION = "LPM Clock"
+
+
+def clock_import(aligned, plan, baseline):
+    """Logic ignores a metadata-only SMF. Give the clock one silent, named MIDI region."""
+    import io
+    import mido
+
+    clock, _ = read_song(conductor(aligned, plan, baseline))
+    score, wire = read_song(baseline)
+    require(all(t.name != CLOCK_REGION for t in score.tracks), "clock_region_collision")
+    # The project end (FF2F in track zero) can be hundreds of bars past the performance.
+    end = max(t[-1]["tick"] for t in wire["tracks"][1:])
+    lane = clock.tracks[0]
+    last = sum(m.time for m in lane[:-1])
+    require(end > 1 and last < end and lane[-1].type == "end_of_track", "clock_out_of_range")
+    lane[-1].time = end-last
+    cc = mido.Message("control_change", channel=0, control=11, value=127)
+    clock.tracks.append(mido.MidiTrack([
+        mido.MetaMessage("track_name", name=CLOCK_REGION), cc, cc.copy(time=end-1),
+        mido.MetaMessage("end_of_track", time=1)]))
+    buf = io.BytesIO()
+    clock.save(file=buf)
+    return buf.getvalue()
+
+
+def verify_clock_import(aligned, exported, titles):
+    """Verify the entire open score before authorizing deletion of the one new region."""
+    from ..score_rebuild_roundtrip import _logic_tracks, checked_export
+    from ..score_performance.wire import inspect_song
+
+    expected = inspect_song(aligned)
+    song, observed = read_song(exported)
+    require(song.type == 1 and song.ticks_per_beat == expected["ticksPerQuarter"] == 480, "wrong_ppq")
+    hits = [i for i,t in enumerate(song.tracks) if i and t.name == CLOCK_REGION]
+    require(len(hits) == 1 and len(song.tracks) == len(titles)+2, "missing_clock_region")
+    helper = observed["tracks"].pop(hits[0])
+    end = max(t[-1]["tick"] for t in expected["tracks"][1:])
+    controls = [(e["tick"], e["bytes"]) for e in helper if e["bytes"][:2] not in
+                ([255,3], [255,4], [255,32], [255,47])]
+    require(controls == [(0,[176,11,127]), (end-1,[176,11,127])] and
+            sum(m.type == "track_name" for m in song.tracks[hits[0]]) == 1, "unexpected_clock_region")
+    _logic_tracks(expected, titles, False)
+    _logic_tracks(observed, titles, True)
+    checked_export(expected, observed, exact=True)
+
+
+def apply_clock(session, aligned, plan, before, titles):
+    from ..score_rebuild.logic import wait
+    from ..score_rebuild.storage import publish
+    from ..score_rebuild_roundtrip import aligned_export
+
+    require(not session.created and writable(session) and session.doc(session.project()) == session.path
+            and plan["project"] == str(session.path), "wrong_reopen")
+    lanes = session.meta["lanes"]
+    count = len(session.rows()[0])
+    require(count == len(titles)+len(session.meta.get("isolated", ())) and
+            list(lanes) == list(titles) and CLOCK_REGION not in session.meta.get("isolated", ()),
+            "unexpected_tracks")
+    path = session.root/"Clock Import.mid"
+    digest = publish(path, clock_import(aligned, plan, before))
+    session.focus(next(reversed(titles)))
+    session.import_clock_or_score(path, digest)
+    # Keep this read even when the host silently ignores the import.
+    marked = session.export_bytes("clock-with-region")
+    verify_clock_import(aligned, marked, titles)
+    session.meta["lanes"] = dict(lanes, **{CLOCK_REGION: None})
+    try:
+        require(len(session.rows()[0]) == count+1 and not any(session.mute_state().values()),
+                "unexpected_tracks")
+        session.focus(CLOCK_REGION)  # verifies exclusive selection of the new region
+        require(writable(session) and session.doc(session.project()) == session.path, "copy_changed")
+        session.menu("편집", "삭제")
+        wait(lambda: set(session.mapping(False)) == set(titles), "clock region removed")
+    finally:
+        session.meta["lanes"] = lanes
+    if len(session.rows()[0]) == count+1:
+        session.focus(next(iter(titles)))
+        require(writable(session) and list(session.mapping()) == list(titles), "changed_layout")
+        session.menu("트랙", "사용하지 않는 트랙 삭제")
+        wait(lambda: len(session.rows()[0]) == count, "clock track removed")
+    require(len(session.rows()[0]) == count and list(session.mapping()) == list(titles), "changed_layout")
+    aligned_export(aligned, plan, export(session, "clock-applied"), titles=titles)

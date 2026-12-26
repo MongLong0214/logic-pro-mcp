@@ -1255,6 +1255,7 @@ class UI:
         self.menu(*ui_flows.menu("import_midi", self.locale))
         self.panel(src, ui_flows.find("import_midi", self.locale)["panel_caption"], opening=True)
         time.sleep(0.8)
+        tempo_pressed = False
         if self.front() and not self.same(self.front(), w):
             alert = self.dialog(title=ui_flows.label('경고', 'Alert', self.locale))
             ensure(
@@ -1265,6 +1266,8 @@ class UI:
                 "unexpected alert",
             )
             self.press(self.get(alert, "Button", ui_flows.label('템포 가져오기', 'Import Tempo', self.locale)), alert, closes=True)
+            tempo_pressed = True
+        self.log("MIDI import", dict(file=src.name, importTempoPressed=tempo_pressed))
         wait(self.in_project, "imported", 45)
         time.sleep(3)
         ensure(sha(src) == digest, "input changed")
