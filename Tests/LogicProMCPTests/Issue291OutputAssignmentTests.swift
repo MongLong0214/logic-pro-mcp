@@ -573,9 +573,11 @@ func outputRequiresCurrentMenuCoverageAndFormat(_ fault: String) async throws {
     }
     let result = try await runChannel(fixture, destination: .bus(1))
     #expect(result["state"] as? String == (fault == "after" ? "B" : "C"))
-    #expect(result["write_attempted"] as? Bool == (fault == "after"))
+    let attempted = try #require(result["write_attempted"] as? Bool)
+    #expect(fault == "after" ? attempted : !attempted)
     #expect(result["inverse"] == nil)
-    #expect(fixture.presses.contains(fixture.id(fixture.busOne)) == (fault == "after"))
+    let pressed = fixture.presses.contains(fixture.id(fixture.busOne))
+    #expect(fault == "after" ? pressed : !pressed)
 }
 
 private func json(_ assignment: OutputAssignment) -> NSDictionary {

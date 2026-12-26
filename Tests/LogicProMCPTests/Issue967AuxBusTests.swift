@@ -1731,7 +1731,8 @@ struct Issue291SideChainTests {
             try await run(f, ["source": "bus:7"])
         }
         #expect(result["state"] as? String == "C")
-        #expect(result["write_attempted"] as? Bool == false)
+        let resultAttempted = try #require(result["write_attempted"] as? Bool)
+        #expect(!resultAttempted)
         #expect(f.editorIsOpen)
         #expect(f.sideChain == "내부")
     }
@@ -1765,9 +1766,11 @@ struct Issue291SideChainTests {
         f.sideChainEntries.append(("Other", [f.sideChain]))
         let read = try await run(f, writing: false)
         #expect(read["title"] as? String == f.sideChain)
-        #expect((read["offered"] as? [String])?.contains(f.sideChain) == true)
+        let offered = try #require(read["offered"] as? [String])
+        #expect(offered.contains(f.sideChain))
         let write = try await run(f, ["source": "bus:7"])
-        #expect(write["write_attempted"] as? Bool == false)
+        let writeAttempted = try #require(write["write_attempted"] as? Bool)
+        #expect(!writeAttempted)
         #expect(f.sideChain == "External CV")
     }
 
