@@ -127,22 +127,56 @@ def menu_any(s, path, labels):
     raise last
 
 
-def markers(s):
+def missing_markers(labels, rows):
+    require(labels and len(labels) == len(set(labels)), "ambiguous_sections")
+    present = []
+    for row in rows:
+        matches = [name for name in labels if any(name in cell for cell in row)]
+        require(len(matches) == 1 and matches[0] not in present, "unexpected_initial_markers")
+        present.append(matches[0])
+    require(present == [name for name in labels if name in present], "marker_order")
+    return [name for name in labels if name not in present]
+
+
+def convert_markers(s, retry):
+    from .storage import Refuse
+    try:
+        markers(s, verify_cleanup=True)
+    except Refuse as error:
+        if str(error) != "native_markers_changed":
+            raise
+        retry()
+        markers(s, verify_cleanup=True, retain=True)
+
+
+def markers(s, *, verify_cleanup=False, retain=False):
     from .logic import wait
+    from ..score_project.exchange import _markers, _read
+    from ..score_project.populated import check_cleanup
 
     draft(s)
     labels = [name for _, name in s.score.markers]
-    require(labels and not positions(s), "unexpected_initial_markers")
-    # Closing the marker list can leave the command disabled until a track has focus.
-    s.focus(labels[0])
-    select(s, labels)
-    menu_any(s, ("탐색", "기타"), MARKERS_FROM_SELECTION)
-    time.sleep(0.7)
+    missing = missing_markers(labels, positions(s))
+    if missing:
+        s.focus(missing[0])
+        select(s, missing)
+        menu_any(s, ("탐색", "기타"), MARKERS_FROM_SELECTION)
+        time.sleep(0.7)
     rows = positions(s)
-    require(
-        len(rows) == len(labels) and all(label in str(row) for label, row in zip(labels, rows)),
-        "incomplete_marker_conversion",
-    )
+    require(not missing_markers(labels, rows), "incomplete_marker_conversion")
+    if verify_cleanup:
+        before = s.export_bytes("with-helpers")
+        require(tuple((2*t,n) for t,n in _markers(_read(before))) == tuple(s.score.markers),
+                "wrong_native_markers")
+    if retain:
+        require(verify_cleanup and list(s.mapping()) == [*s.titles, *labels], "helper_order")
+        s.set_mutes({name: name in labels for name in s.mapping()})
+        s.meta["isolated"] = tuple(labels)
+        s.meta["lanes"] = dict(s.titles)
+        require(positions(s) == rows, "native_markers_changed")
+        s.mapping()
+        check_cleanup(before, s.export_bytes("isolated"), s.score.markers)
+        return
     # Before deleting anything, re-read every selected region, including the
     # negative controls (all instrumental regions must be deselected).
     select(s, labels)
@@ -150,6 +184,11 @@ def markers(s):
     wait(lambda: set(s.mapping(False)) == set(s.titles), "temporary regions removed")
     s.meta["lanes"] = dict(s.titles)
     s.mapping()
+    if verify_cleanup:
+        after = s.export_bytes("without-helpers")
+        require(positions(s) == rows and _markers(_read(after)) == _markers(_read(before)),
+                "native_markers_changed")
+        check_cleanup(before, after, s.score.markers)
 
 
 # Edit > Cut/Insert Time > "Cut Section Between Locators", read from Logic 13's menu.
@@ -173,7 +212,7 @@ def cut_lead(s):
     first = next(row for row in s.rows()[0] if s.v(row, "Description") == next(
         s.v(area, "Description") for area in s.rows()[1] if any(
             (s.v(e, "Description") or "").split(",")[0].strip() == LEAD for e in s.find(area, "LayoutItem", depth=1))))
-    radio = s.get(first, "RadioButton", "포커스 있음")
+    radio = s.get(first, "RadioButton", ui_flows.find("track_focus")["title"])
     s.press(radio, w)
     time.sleep(0.4)
     if s.v(radio, "Value") != 1:
@@ -198,17 +237,18 @@ def cut_lead(s):
     s.select_all()          # also turns the cycle off that setting the locators turned on
 
 
-def remove_empty(s):
+def remove_empty(s, *, isolated=()):
     from .logic import wait
 
     draft(s)
     require(list(s.mapping()) == list(s.titles), "missing_music")
-    if len(s.rows()[0]) > len(s.titles):
+    count = len(s.titles) + len(isolated)
+    if len(s.rows()[0]) > count:
         # Logic preserves the focused track even if its region was removed.
         s.focus(next(iter(s.titles)))
         s.menu("트랙", "사용하지 않는 트랙 삭제")
-        wait(lambda: len(s.rows()[0]) == len(s.titles), "empty tracks removed")
-    require(len(s.rows()[0]) == len(s.titles) and list(s.mapping()) == list(s.titles), "unaccounted_tracks")
+        wait(lambda: len(s.rows()[0]) == count, "empty tracks removed")
+    require(len(s.rows()[0]) == count and list(s.mapping()) == list(s.titles), "unaccounted_tracks")
 
 
 def read_headers(s):
@@ -221,6 +261,12 @@ def read_headers(s):
         match = re.search("‘([^’]+)’", title)
         require(match, "unreadable_track_header")
         headers.append((match.group(1), bool(arrows)))
+    isolated = s.meta.get("isolated", ())
+    if isolated:
+        s.mapping()
+        require(len(headers) == len(s.titles)+len(isolated) and
+                not any(group for _,group in headers[-len(isolated):]), "helper_headers")
+        headers = headers[:-len(isolated)]
     return headers
 
 

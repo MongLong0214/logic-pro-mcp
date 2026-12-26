@@ -140,9 +140,11 @@ class LogicRun(Case):
             root = Path(folder) / 'Host' / kind / attempt; score = edits.unattended.read_score(folder); count.append(root)
             sound = {l.name: renders.part(folder, score, l)[0] for l in score.lines}; mix = sum(sound.values())
             files = dict(sound, Mix=mix, Silence=mix * 0, **{'Without ' + n: mix - x for n, x in sound.items()})
+            files['No Notes'] = mix if fault == 'audible' else mix * 0
             if fault == 'reopen' and len(count) == 2:files['Keys'] = files['Keys'] * .999
             if fault == 'spill' and len(count) == 3:files['Drums (Kit)'] = files['Drums (Kit)'] * .5
             for n in renders.every(renders.bounced(dict(names=renders.names(score)))['names']):sf.write(str(root / (n + '.wav')), (np.floor(files[n] * 2 ** 23) * 256).astype('int32'), 44100, subtype='PCM_24')
+            if fault == 'missing':(root/'No Notes.wav').unlink(missing_ok=True)
         with mock.patch.object(L.u, 'one_session', session), mock.patch.object(L, 'restart'):
             runs = dict(build=L.session(self.build), again=L.session(self.build, L.again(None)), edited=L.session(revision))
         return L.judge(self.build, revision, out, runs)
@@ -152,6 +154,10 @@ class LogicRun(Case):
         self.assertEqual({n for n, (all_, _) in good['edit'].items() if all_}, {bass}); self.assertLess(good['build']['Mix'][0], -130)
         self.assertEqual(self.play('reopen')['failures'][-1:], ['reopened:Keys'])
         self.assertIn('changed_outside_the_edit:Drums (Kit)', self.play('spill')['failures'])
+
+    def test_logic_requires_silent_deleted_score(self):
+        self.assertIn('build:not_silent:No Notes', self.play('audible')['failures'])
+        self.assertIn('build:missing:No Notes', self.play('missing')['failures'])
 
     def test_only_unit_tests_without_midi_ports_run_beside(self):
         import live_revisions as L

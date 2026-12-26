@@ -38,6 +38,12 @@ class Project(unittest.TestCase):
         self.assertNotEqual(fingerprint(owned),self.original)
         self.assertEqual(fingerprint(self.source),self.original)
 
+    def test_replaced_owned_package_even_with_identical_bytes(self):
+        with self.assertRaisesRegex(Incomplete, "copy_changed"):
+            with revision(self.source, self.target, self.original) as work:
+                moved = work.rename(work.with_name("Moved.logicx"))
+                shutil.copytree(moved, work)
+
     def test_no_nested_destination_alias_or_changed_original(self):
         for target in (self.source, self.source/"inside"):
             with self.assertRaises(Incomplete), revision(self.source,target,self.original):
@@ -220,6 +226,37 @@ class Project(unittest.TestCase):
             x[part, side] = 0 if side == 0 else 0.12
             with self.subTest(channel=side), self.assertRaises(Incomplete):
                 check_zones(x, 44100, stereo=True)
+
+    def test_package_and_native_readback_must_describe_one_reopened_export(self):
+        from .test_score_exchange import observation, score
+        from .score_project.binding import verify_package
+        take = observation(False, ppq=480)
+        expected = dict(project="owned", score=sha256(take.midi).hexdigest(), controls="expression",
+                        clock="meter", tracks=["one", "two"], instruments="kit", markers=take.native_markers)
+        seen = dict(expected, complete=True, staging_available=False, exported_markers=take.native_markers,
+                    missing_media=[], external_midi=[], audio_regions=[], frozen=[], hidden=[])
+        with revision(self.source, self.target, self.original) as work:
+            sample = work / "Media/Samples/Kit/hit.wav"
+            sample.parent.mkdir(parents=True)
+            sample.write_bytes(b"generated")
+            allowed = {"Kit/hit.wav": sha256(sample.read_bytes()).hexdigest()}
+            sealed = fingerprint(work)
+
+            def check():
+                return verify_package(work, sealed, allowed, expected, seen, score(helpers=False),
+                                      score(), (3,), observation(), observation(False), take)
+
+            with self.assertRaisesRegex(Incomplete, "project_identity"):
+                check()
+            seen["project"] = expected["project"] = str(work.resolve())
+            self.assertEqual(check()["parts"], 2)
+            seen["score"] = expected["score"] = "another export"
+            with self.assertRaisesRegex(Incomplete, "score_changed"):
+                check()
+            seen["score"] = expected["score"] = sha256(take.midi).hexdigest()
+            (work/self.project).write_bytes(b"other")
+            with self.assertRaisesRegex(Incomplete, "package_changed"):
+                check()
 
     def test_empty_reopen_expectations_never_prove_complete_playback(self):
         full = dict(project="owned", score="notes", controls="controls", clock="transport",
