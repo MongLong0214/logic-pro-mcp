@@ -9,6 +9,7 @@ import Testing
         var optionKPosts = 0
         var typed: [String] = []
         var postedUnits = 0
+        var failedTitles = 0
         var closePresses = 0
         var searchWrites = 0
         var ownsGate = true
@@ -32,6 +33,7 @@ import Testing
         closeSucceeds: Bool = true,
         loseOwnershipAfterTyping: Bool = false,
         titleReadFails: Bool = false,
+        unreadableAfterOpen: Int = 0,
         titleIsMalformed: Bool = false,
         windowAppearsDuringActivation: Bool = false,
         ambiguousWindowsAfterPost: Bool = false,
@@ -119,9 +121,10 @@ import Testing
             attributeValueResultHandler: { element, attribute in
                 if replaceAfterFirstReading, CFEqual(element, assignment),
                    attribute == (kAXValueAttribute as String) { replaceWindow() }
-                guard titleReadFails,
-                      CFEqual(element, window),
-                      attribute == (kAXTitleAttribute as String) else { return nil }
+                guard CFEqual(element, window), attribute == (kAXTitleAttribute as String),
+                      titleReadFails || (probe.optionKPosts > 0 && probe.failedTitles < unreadableAfterOpen)
+                else { return nil }
+                probe.failedTitles += 1
                 return .failure(.init(raw: AXError.cannotComplete.rawValue))
             },
             setAttributeHandler: { element, attribute, value in
@@ -312,6 +315,22 @@ import Testing
         #expect(fixture.probe.optionKPosts == 1)
         #expect(fixture.probe.typed == ["Toggle Metronome Click"])
         #expect(fixture.probe.closePresses == 1)
+    }
+
+    @Test(arguments: [1, 100])
+    func openingWaitsForReadableIdentityWithoutReposting(failures: Int) throws {
+        let fixture = fixture(unreadableAfterOpen: failures)
+        let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: fixture.runtime)
+        #expect(fixture.probe.optionKPosts == 1)
+        if failures == 1 {
+            #expect(outcome == .inspected([.matchingLabelUnverifiedSource]))
+            #expect(fixture.probe.closePresses == 1)
+        } else {
+            #expect(outcome == .failed(stage: "key_commands_window_unreadable_title", cleanupConfirmed: false))
+            #expect(fixture.probe.searchWrites == 0)
+            #expect(fixture.probe.closePresses == 0)
+        }
     }
 
     @Test func preExistingKeyCommandsWindowIsNeverFilteredOrClosed() throws {

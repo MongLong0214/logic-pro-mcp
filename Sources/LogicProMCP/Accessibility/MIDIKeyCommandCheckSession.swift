@@ -51,7 +51,7 @@ enum MIDIKeyCommandCheckSession {
 
     private enum WindowCensusResult {
         case observed(WindowCensus)
-        case undetermined
+        case undetermined(String)
     }
 
     private enum OpenedWindowResult {
@@ -296,14 +296,14 @@ enum MIDIKeyCommandCheckSession {
 
     private static func keyCommandsWindowCensus(runtime: Runtime) -> WindowCensusResult {
         guard let app = AXLogicProElements.appRoot(runtime: runtime.elements) else {
-            return .undetermined
+            return .undetermined("app")
         }
         let read: Result<[AXUIElement]?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
             app,
             kAXWindowsAttribute,
             runtime: runtime.ax
         )
-        guard case .success(let maybeWindows) = read else { return .undetermined }
+        guard case .success(let maybeWindows) = read else { return .undetermined("windows") }
         let windows = maybeWindows ?? []
         var candidates: [AXUIElement] = []
         for window in windows {
@@ -317,12 +317,12 @@ enum MIDIKeyCommandCheckSession {
             case .success(nil):
                 title = nil
             case .success(let value):
-                guard let text = value as? String else { return .undetermined }
+                guard let text = value as? String else { return .undetermined("title_type") }
                 title = text
             case .failure(let error) where error.isDefinitiveAbsence:
                 title = nil
             case .failure:
-                return .undetermined
+                return .undetermined("title")
             }
             guard AXLocalePolicy.keyCommandsWindowTitle.matches(title, mode: .contains) else {
                 continue
@@ -340,7 +340,7 @@ enum MIDIKeyCommandCheckSession {
             case .success:
                 continue
             case .failure:
-                return .undetermined
+                return .undetermined("document")
             }
         }
         return .observed(.init(
@@ -356,11 +356,16 @@ enum MIDIKeyCommandCheckSession {
     ) -> OpenedWindowResult {
         let step = 0.2
         var elapsed = 0.0
+        // Option-K can expose a partially constructed window. Poll the full
+        // census again without reposting, typing into or closing an unknown window.
+        var failureStage = "open_key_commands"
         while elapsed <= deadline {
+            guard runtime.ownsGate(), !runtime.isCancelled() else { return .failed(stage: "ownership_lost") }
             switch keyCommandsWindowCensus(runtime: runtime) {
-            case .undetermined:
-                return .failed(stage: "key_commands_window_unreadable")
+            case .undetermined(let attribute):
+                failureStage = "key_commands_window_unreadable_\(attribute)"
             case .observed(let census):
+                failureStage = "open_key_commands"
                 if census.candidates.count > 1 {
                     return .failed(stage: "key_commands_window_ambiguous")
                 }
@@ -377,7 +382,7 @@ enum MIDIKeyCommandCheckSession {
             runtime.sleep(step)
             elapsed += step
         }
-        return .failed(stage: "open_key_commands")
+        return .failed(stage: failureStage)
     }
 
     private static func searchField(in root: AXUIElement, runtime: Runtime) -> AXUIElement? {
