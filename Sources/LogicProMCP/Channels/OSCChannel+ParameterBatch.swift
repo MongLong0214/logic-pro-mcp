@@ -112,7 +112,7 @@ extension OSCChannel {
     }
 
     /// Every parameter once, in Logic's order. Nil when a page could not be proved.
-    private func readSurface(_ plugin: FocusedPlugin, readOnly: Bool = false) async -> (values: [SurfaceValue], endProven: Bool)? {
+    private func readSurface(_ plugin: FocusedPlugin) async -> (values: [SurfaceValue], endProven: Bool)? {
         guard let walk = await walkAllPages(pluginName: plugin.surfaceName) else { return nil }
         // Blank slots can occur inside a page. Only measured layouts or a
         // positively observed clamped last page establish the end of a walk.
@@ -130,11 +130,7 @@ extension OSCChannel {
                     guard let index = values.firstIndex(where: { $0.position == position }),
                           values[index].name == name else { return nil }
                     let first = values[index]
-                    if let control = first.control, let display = first.display, let reading {
-                        if control == reading.control, display == reading.display { continue }
-                        // A moving value cannot establish a baseline for a mutation.
-                        guard readOnly else { return nil }
-                    }
+                    if let control = first.control, let reading, control == reading.control, first.display == reading.display { continue }
                     // Keep the proven layout, never either sample of an uncertain value.
                     values[index] = .init(position: position, name: name, location: first.location,
                                           control: nil, display: nil)
@@ -205,7 +201,7 @@ extension OSCChannel {
         case .refused(let result): return result
         case .focused(let focused): plugin = focused
         }
-        guard let (values, endProven) = await readSurface(plugin, readOnly: true) else {
+        guard let (values, endProven) = await readSurface(plugin) else {
             return refuse(operation, "the plug-in's parameter pages could not be read in full")
         }
         guard !values.isEmpty else { return refuse(operation, "Logic shows no parameter of this plug-in on its surface") }
