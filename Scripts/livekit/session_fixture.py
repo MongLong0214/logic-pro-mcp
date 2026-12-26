@@ -73,14 +73,22 @@ def _expose_tail(live, hit_test=None):
 
     x, y = frame[0]+frame[2]/2, frame[1]+frame[3]-7
     hit = hit_test(x, y)
-    if hit is None:
-        return
-    bar = hit if live.get(hit, "AXRole") == "AXScrollBar" else live.get(hit, "AXParent")
+    bar = hit
+    path = []
+    for _ in range(5):
+        if bar is None or bar == window:
+            break
+        path.append(live.get(bar, "AXRole"))
+        if path[-1] == "AXScrollBar":
+            break
+        bar = live.get(bar, "AXParent")
     parent = live.get(area, "AXParent")
-    if (bar is None or parent is None or live.get(bar, "AXRole") != "AXScrollBar"
+    live.note(mixer_hit=dict(point=[x, y], roles=path, tail=tail, viewport=frame,
+                             bar_frame=live.ax.frame(bar) if path and path[-1] == "AXScrollBar" else None))
+    if (not path or path[-1] != "AXScrollBar" or bar is None or parent is None
             or live.get(bar, "AXOrientation") != "AXHorizontalOrientation"
             or live.get(bar, "AXWindow") != window or live.get(bar, "AXParent") != parent):
-        return
+        return _scroll_outputs(live, window, area, parent)
     rect, value = live.ax.frame(bar), live.get(bar, "AXValue")
     if (rect and rect[0] <= x < rect[0]+rect[2] and rect[1] <= y < rect[1]+rect[3]
             and value is not None and 0 <= value < 1 and live.front() == "com.apple.logic10"
@@ -89,6 +97,83 @@ def _expose_tail(live, hit_test=None):
         time.sleep(.5)
         live.note(mixer_scroll=dict(before=value, status=status, after=live.get(bar, "AXValue")))
         _route_sample(live, "right_edge")
+        if live.get(bar, "AXValue") == 1:
+            return
+    _scroll_outputs(live, window, area, parent)
+
+
+def _scroll_outputs(live, window, area, parent):
+    """Use the embedded Mixer's View menu when Logic hides the native bar."""
+    siblings = live.ax.children(parent) if parent is not None else None
+    if not isinstance(siblings, list) or area not in siblings:
+        return
+
+    def children(e, role):
+        return [c for c in live.ax.children(e) if live.get(c, "AXRole") == role]
+
+    def buttons(group, depth):
+        for child in live.ax.children(group):
+            role = live.get(child, "AXRole")
+            if role == "AXMenuButton":
+                yield child
+            elif depth and child != area and role not in ("AXLayoutItem", "AXMenu"):
+                yield from buttons(child, depth-1)
+
+    def labels(e):
+        return [live.get(e, k) for k in ("AXTitle", "AXDescription", "AXHelp")]
+
+    def held():
+        # Avoid Apple Events while Logic is tracking a native menu.
+        return (live.front() == "com.apple.logic10" and live.get(view, "AXWindow") == window
+                and live.get(area, "AXParent") == parent and area in live.ax.children(parent)
+                and view in buttons(parent, 6))
+
+    controls = list(buttons(parent, 6))
+    views = [b for b in controls if any(live.L.matches(t, "viewMenuBar") for t in labels(b))]
+    evidence = [dict(labels=labels(b), enabled=live.get(b, "AXEnabled"),
+                     same_window=live.get(b, "AXWindow") == window) for b in controls]
+    live.note(mixer_view_buttons=evidence)
+    print("DIAG mixer_view_buttons", evidence, flush=True)
+    if len(views) != 1:
+        return
+    view, = views
+    if owned(live) != window or not held() or not live.get(view, "AXEnabled") or children(view, "AXMenu"):
+        return
+    opened = live.ax.perform(view, "AXPress")
+    for _ in range(20):
+        if children(view, "AXMenu"):
+            break
+        time.sleep(.05)
+    roots = children(view, "AXMenu")
+    live.note(mixer_scroll_open=dict(status=opened, roots=len(roots)))
+    if len(roots) != 1:
+        return
+    root, = roots
+
+    def items(menu, key):
+        rows = children(menu, "AXMenuItem")
+        live.note(mixer_scroll_menu=dict(key=key, titles=[live.get(r, "AXTitle") for r in rows]))
+        return [r for r in rows if live.L.matches(live.get(r, "AXTitle"), key)]
+
+    try:
+        branches = items(root, "mixerScrollToMenuItem")
+        sub = children(branches[0], "AXMenu") if len(branches) == 1 else []
+        leaves = items(sub[0], "mixerScrollToOutputsMenuItem") if len(sub) == 1 else []
+        if (len(leaves) != 1 or not live.get(leaves[0], "AXEnabled") or not held()
+                or children(view, "AXMenu") != [root]):
+            return
+        status = live.ax.perform(leaves[0], "AXPress")
+        live.note(mixer_scroll_outputs=dict(status=status))
+        time.sleep(.6)
+    finally:
+        if children(view, "AXMenu") == [root] and held():
+            live.ax.perform(root, "AXCancel")
+            time.sleep(.25)
+        if children(view, "AXMenu"):
+            raise RuntimeError("Mixer View menu did not close")
+    owned(live)
+    count = len(_strips(live, area))
+    _route_sample(live, "scroll_outputs", sorted(set(range(8)) | set(range(count-10, count))))
 
 
 def _fit_strips(live):
