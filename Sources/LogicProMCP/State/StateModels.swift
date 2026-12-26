@@ -227,6 +227,8 @@ struct ChannelStripState: Sendable, Codable {
     /// the destination, but that was read for one bus in two languages and is not read here, so
     /// this is occupancy and not a send list, and `sends` above stays absent.
     var sendSlots: [SendSlotObservation]?
+    // Request-only physical evidence, never inferred from decoded send slots.
+    var sendEvidence: AccessibilityChannel.SendEvidence? = nil
     var input: String?
     /// The existing input-slot reader's result. Nil means not read (including legacy/MCU data),
     /// not absence. A source is the slot's display bytes, never a bus/port/aux identity.

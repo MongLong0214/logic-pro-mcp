@@ -243,6 +243,7 @@ extension AccessibilityChannel {
         /// Two agreeing complete Bus menu inventories on this retained source.
         /// Not namespace availability, consumer completeness, or write authority.
         var observedBusNumbers: [Int]? = nil
+        var allocationCandidates: [Int]? = nil
         /// Process-local original control, retained only after owned cleanup and fresh custody.
         var sendControl: AXLogicProElements.AssignedSendMenuControl? = nil
     }
@@ -2091,6 +2092,7 @@ extension AccessibilityChannel {
             return current.count == 1 && CFEqual(current[0], root) && ownerBoundaryStillCurrent(ownedPopup: root)
         }
         // Two agreeing reads bracketed by the same source/menu, not an atomic graph snapshot.
+        var candidates: [[Int]] = []
         func checkedChoice(observingBusNumbers: (([Int]) -> Void)? = nil) -> OutputAssignment? {
             if let mixerChildPopup,
                capturedMixerChildPopupState(mixerChildPopup).map({
@@ -2098,6 +2100,7 @@ extension AccessibilityChannel {
                }) != true { return nil }
             if inputBusOnly { return currentInputMenuBusAssignment(in: root, runtime: runtime.ax).map(OutputAssignment.bus) }
             return currentOutputMenuAssignment(in: root, runtime: runtime.ax,
+                observingAllocationCandidates: { candidates.append($0) },
                 observingBusNumbers: sendOrdinal == nil ? observingBusNumbers : nil)
         }
         var firstBusNumbers: [Int]?
@@ -3366,6 +3369,8 @@ extension AccessibilityChannel {
             inputAssignment: checkedInputFact, inputRenewal: inputRenewal, inputSlot: inputSlot,
             renewalEffects: renewalEffects,
             sendNonRoutingChecks: sendChecks, sendMode: modeEvidence, observedBusNumbers: observedBusNumbers,
+            allocationCandidates: observedBusNumbers != nil && candidates.count == 2 && candidates[0] == candidates[1]
+                ? candidates[0] : nil,
             sendControl: sendOrdinal != nil && closed && sourceAfter ? assigned : nil)
     }
 

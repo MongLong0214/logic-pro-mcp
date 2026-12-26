@@ -1104,10 +1104,11 @@ extension AccessibilityChannel {
     /// This is an observation only: callers must separately prove popup/source custody.
     static func currentOutputMenuAssignment(
         in root: AXUIElement, runtime: AXHelpers.Runtime,
+        observingAllocationCandidates: (([Int]) -> Void)? = nil,
         observingBusNumbers: (([Int]) -> Void)? = nil
     ) -> OutputAssignment? {
         currentRoutingMenuAssignment(in: root, runtime: runtime, inputBusOnly: false,
-            observingBusNumbers: observingBusNumbers)
+            observingAllocationCandidates: observingAllocationCandidates, observingBusNumbers: observingBusNumbers)
     }
 
     enum SendMode: String, Sendable, CaseIterable {
@@ -1254,6 +1255,7 @@ extension AccessibilityChannel {
 
     private static func currentRoutingMenuAssignment(
         in root: AXUIElement, runtime: AXHelpers.Runtime, inputBusOnly: Bool,
+        observingAllocationCandidates: (([Int]) -> Void)? = nil,
         observingBusNumbers: (([Int]) -> Void)? = nil
     ) -> OutputAssignment? {
         if inputBusOnly {
@@ -1269,12 +1271,13 @@ extension AccessibilityChannel {
         }
         return checkedRoutingMenuAssignment(in: root, runtime: runtime, isInput: false, neutral: .noOutput,
             destination: destination, isBus: { if case .bus = $0 { return true }; return false },
-            observingBusNumbers: observingBusNumbers)
+            observingAllocationCandidates: observingAllocationCandidates, observingBusNumbers: observingBusNumbers)
     }
 
     private static func checkedRoutingMenuAssignment<Assignment: Equatable>(
         in root: AXUIElement, runtime: AXHelpers.Runtime, isInput: Bool, neutral: Assignment,
         destination: (String) -> Assignment?, isBus: (Assignment) -> Bool,
+        observingAllocationCandidates: (([Int]) -> Void)? = nil,
         observingBusNumbers: (([Int]) -> Void)? = nil
     ) -> Assignment? {
         let receiverArrow: Character = isInput ? "←" : "→"
@@ -1333,6 +1336,14 @@ extension AccessibilityChannel {
                 // withheld without erasing an independently checked assignment.
                 if !numbers.isEmpty, numbers.count == leaves.count, Set(numbers).count == numbers.count {
                     observedBusNumbers = numbers.sorted()
+                    if let observe = observingAllocationCandidates {
+                        observe(zip(leaves, numbers).compactMap { leaf, number in
+                            guard !leaf.title.contains(receiverArrow), mark(leaf.element) == "",
+                                  AXHelpers.getAttribute(leaf.element, kAXEnabledAttribute as String, runtime: runtime) as Bool? == true
+                            else { return nil }
+                            return number
+                        }.sorted())
+                    }
                 }
             }
             for item in leaves {

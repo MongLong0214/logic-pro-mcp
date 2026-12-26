@@ -318,7 +318,8 @@ final class SendRemovalSagaAdapter: @unchecked Sendable {
                 guard !self.inverseConsumed else { return nil }
                 let checked = await AccessibilityChannel.readChangedSendObservation(changed,
                     runtime: changed.source.pair.track.runtime)
-                guard let assignment = checked.assignment else { return nil }
+                guard let assignment = checked.assignment,
+                      self.approved?.retainSendBeforeAllocation(changed) != false else { return nil }
                 if self.approved?.requiresCombinedOutputSendHandoff == true {
                     guard await self.approved?.retainCombinedSendRead(source: changed.source,
                             control: changed.control, ownedChange: changed) == true else { return nil }

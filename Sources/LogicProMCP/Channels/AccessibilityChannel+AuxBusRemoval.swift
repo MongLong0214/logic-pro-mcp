@@ -2,11 +2,39 @@
 import Foundation
 
 extension AccessibilityChannel {
+    static func sideChainsExclude(_ bus: Int, in drawing: AuxBus.Drawing, whole: WholeMixer,
+                                  document: String, runtime: AXLogicProElements.Runtime,
+                                  timing: MixerPopupTiming) async -> Bool {
+        let elements = drawing.elements
+        let ax = runtime.ax
+        for element in elements {
+            guard let slots = AXLogicProElements.audioPluginInsertSlots(in: element, runtime: ax) else {
+                return false
+            }
+            for slot in slots where slot.occupied {
+                guard let plugin = slot.name else { return false }
+                let owner = AXMixerStripBinding.Binding(window: whole.window, mixer: whole.mixer,
+                    strip: element, document: document)
+                let result = await AXMixerStripBinding.$current.withValue(owner) {
+                    await sideChain(params: ["slot": String(slot.index), "plugin_name": plugin],
+                        writing: false, runtime: runtime, timing: timing)
+                }
+                guard result.isSuccess, let body = SagaWire.jsonObject(result.message) as? [String: Any],
+                      body["state"] as? String == "A", body["mixer_view_restored"] as? Bool == true,
+                      body["window_closed"] as? Bool != false,
+                      let source = body["source"] as? [String: Any], let kind = source["kind"] as? String,
+                      ["none", "input"].contains(kind) || (kind == "bus" && source["number"] as? Int != nil
+                          && source["number"] as? Int != bus) else { return false }
+            }
+        }
+        return drawing.held(in: whole, runtime: ax) && whole.routing(runtime: ax) == drawing.routes
+    }
+
     /// `remove_aux_bus_verified` (#967): takes back what one `ensure_aux_bus_verified` made, the connection first and then
     /// the Aux. Anything the user changed on either since, or another strip that uses the bus, and nothing is touched.
     static func removeAuxBus(
         params: [String: String], runtime: AXLogicProElements.Runtime = .production,
-        timing: MixerPopupTiming = .live
+        timing: MixerPopupTiming = .live, compensatingRepair: Bool = false
     ) async -> ChannelResult {
         let ax = runtime.ax
         var extras: [String: Any] = ["operation": "mixer.remove_aux_bus_verified", "write_attempted": false]
@@ -19,6 +47,7 @@ extension AccessibilityChannel {
               let receipt = outcome.auxReceipt, receipt.id == id, receipt.session == execution.session else {
             return refuse(.staleSnapshot, "No retained creation outcome in this session. Inspect the Mixer. Nothing was removed.")
         }
+        if compensatingRepair { extras["repair_compensation"] = true }
         extras["idempotency_key"] = execution.key
         extras.merge(["receipt": id, "bus": receipt.bus, "via": receipt.via.rawValue]) { $1 }
         guard auxStopped(runtime) else {
@@ -74,6 +103,7 @@ extension AccessibilityChannel {
                     return refuse(.staleSnapshot, "Bus \(receipt.bus) is no longer read by just the Aux that was made. What was made stays.",
                                   ["left": "everything", "receivers": readers])
                 }
+                guard start.retainsReceiver(receipt.drawing, at: readers[0]) else { return changed(["aux_identity"]) }
                 guard let face = auxFace(of: elements[readers[0]], runtime: runtime) else {
                     return changed(["aux_controls_or_plugin_slots"], at: readers[0])
                 }
@@ -93,6 +123,10 @@ extension AccessibilityChannel {
                 guard !tracks.values.contains(where: { $0 == face.routing.name }) else {
                     return refuse(.staleSnapshot, "A track has the name of the Aux and can hold automation. What was made stays.",
                                   ["left": "everything", "changed_since": ["aux_track"]])
+                }
+                guard await sideChainsExclude(receipt.bus, in: start, whole: whole,
+                    document: receipt.document, runtime: runtime, timing: timing) else {
+                    return changed(["side_chain_consumer_or_unreadable"])
                 }
                 aux = readers[0]
             }
@@ -117,6 +151,7 @@ extension AccessibilityChannel {
                 guard whole.routing(runtime: ax) == drawing.routes else { return "routes" }
                 guard drawing.held(in: whole, runtime: ax) else { return "identity" }
                 guard let aux else { return nil }
+                guard drawing.retainsReceiver(receipt.drawing, at: aux) else { return "aux_identity" }
                 guard let face = auxFace(of: drawing.elements[aux], runtime: runtime),
                       let created = receipt.created else { return "aux_controls_or_plugin_slots" }
                 guard face.routing == drawing.routes[aux] else { return "aux_routing" }
