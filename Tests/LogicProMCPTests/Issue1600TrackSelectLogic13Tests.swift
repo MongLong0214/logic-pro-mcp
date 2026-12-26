@@ -583,6 +583,31 @@ struct Issue1600TrackSelectLogic13Tests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func foldedNamesakeRefusesBeforeDetourOrRestore(_ foldAfterWrite: Bool) throws {
+        let f = try importedTakeFixture()
+        if foldAfterWrite {
+            f.onAttributeRead = { [weak f] _, _ in
+                guard let f, f.events.last == "mixer_write:0" else { return }
+                f.onAttributeRead = nil
+                f.foldMixerToolbar()
+            }
+        } else {
+            f.foldMixerToolbar()
+        }
+        var restore: String?
+        let outcome = AXLogicProElements.selectTrackOutcome(at: 4, runtime: f.runtime,
+            requireMixer: true, onRestore: { restore = $0 })
+        if foldAfterWrite {
+            #expect(outcome == .mixerUnsettled)
+            #expect(restore == "mixer_view_folded_and_names_not_unique")
+            #expect(f.events == ["mixer_write:0"])
+        } else {
+            #expect(outcome == .mixerRefused("mixer_view_folded_and_names_not_unique"))
+            #expect(f.events.isEmpty)
+        }
+    }
+
     @Test func importedTakeCannotAdvanceOnRailAlone() throws {
         let f = try importedTakeFixture()
         let mixer = try #require(f.mixer)
@@ -596,7 +621,7 @@ struct Issue1600TrackSelectLogic13Tests {
             requireMixer: true, onRestore: { restore = $0 })
         #expect(outcome == .mixerUnsettled)
         #expect(f.events == ["mixer_write:0", "mixer_write:2"])
-        #expect(restore == "restored")
+        #expect(restore == "rail_restored_mixer_changed")
         #expect(f.selectedRow == 2 && f.mixerSelectedStrip == 2)
     }
 
