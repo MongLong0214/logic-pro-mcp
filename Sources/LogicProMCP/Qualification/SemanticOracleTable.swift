@@ -2406,6 +2406,21 @@ enum SemanticOracleTable {
             .valueEquals(key: "operation", expected: .string("logic_plugins.set_param_verified")),
             .anyOf([
                 [
+                    .valueEquals(key: "channel", expected: .string("MCU")),
+                    .valueEquals(key: "write_source", expected: .string("mcu_plugin_edit")),
+                    .valueEquals(key: "verify_source", expected: .string("ax_plugin_window")),
+                    .valueEquals(key: "write_attempted", expected: .bool(true)),
+                    .valueEquals(key: "target_identity.insert_index", expected: .number(0)),
+                    .valueEquals(key: "target_identity.plugin_id", expected: .string("logic.stock.effect.channel_eq")),
+                    .valueEquals(key: "param", expected: .string("peak_1_gain")),
+                    .valueEquals(key: "unit", expected: .string(MCUChannel.pluginUnit)),
+                    .valueEquals(key: "selection_restored", expected: .bool(true)),
+                    .crossCheck(responseKey: "target_identity", readbackKey: "target_identity"),
+                    .crossCheck(responseKey: "param", readbackKey: "param"),
+                    .crossCheck(responseKey: "observed_raw", readbackKey: "observed_raw"),
+                    .mcuPluginBinding(key: "window_after"),
+                ],
+                [
                     .valueEquals(key: "write_source", expected: .string("ax_plugin_window")),
                     .valueEquals(key: "verify_source", expected: .string("ax_plugin_window")),
                     .valueEquals(key: "display_unit", expected: .string("%")),

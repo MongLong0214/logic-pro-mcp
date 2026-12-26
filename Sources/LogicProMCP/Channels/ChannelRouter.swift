@@ -421,9 +421,13 @@ actor ChannelRouter {
         debugRestriction: DebugOnlyChannel = ChannelRouter.debugOnlyChannel,
         debugPassOperations: Set<String> = ChannelRouter.debugPassOperations
     ) async -> ChannelResult {
-        guard let configuredChain = Self.routingTable[operation] else {
+        guard let defaultChain = Self.routingTable[operation] else {
             return .error("Unknown operation: \(operation)")
         }
+
+        // An explicit Mackie request must never fall through to a different writer (#862).
+        let configuredChain: [ChannelID] = operation == "plugin.set_param_verified" && params["unit"] == MCUChannel.pluginUnit
+            ? [.mcu] : defaultChain
 
         // MCU submission has no delivery acknowledgement. Exclude it before readiness,
         // deferred startup and debug routing for direct writes and saga steps alike.
