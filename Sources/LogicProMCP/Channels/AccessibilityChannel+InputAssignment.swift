@@ -2,6 +2,16 @@
 import Foundation
 
 extension AccessibilityChannel {
+    // The input read restores the user's selected header, which may be
+    // different from the receiver. Reprove the held pair and its inverse.
+    static func renewInputWriterSource(_ pair: HeldSelectionAssociation.Pair,
+        original: AXMixerStripBinding.Binding, runtime: AXLogicProElements.Runtime,
+        sourceDisposition: OriginalHeaderSourceDisposition = .retiredOriginal
+    ) async -> (source: OriginalHeaderSourceRenewal?, effects: SessionPopulationObservation.UIEffects) {
+        await renewSourceThroughOriginalHeader(pair, original: original, runtime: runtime,
+            selectedHeaderRequired: false, sourceDisposition: sourceDisposition, observingPeerHeaders: [])
+    }
+
     /// Bounded bus-to-bus input replacement on an exact physical-output sink
     /// with no occupied sends. This grants no general partial-graph write,
     /// physical-input, aux creation, or input-format conversion authority.
@@ -102,7 +112,9 @@ extension AccessibilityChannel {
             }
             OperationTraceContext.current?.reserveMenuCleanup?()
         }
-        let regions = direct && OperationTraceContext.current?.menuRoute == operation
+        let standalone = direct && OperationTraceContext.current?.menuRoute == operation
+            && InputBusSagaAdapter.sourceRenewalObserver == nil
+        let regions = standalone
             ? InspectionRegionSelection(runtime: runtime, strict: true) : nil
         func interruptedInput() -> ChannelResult? {
             guard direct, !OperationTraceContext.canPrepareMenu else { return nil }
@@ -137,9 +149,13 @@ extension AccessibilityChannel {
             before = checked
             recordRead(before, key: "retained_before_acquisition")
         } else {
+            #if FAULT_TEST_SEAM
+            OperationTraceContext.traceMenuProbe("input_read")
+            #endif
             before = await OperationTraceContext.$checkingInputBeforeWrite.withValue(true) {
                 await getInputBusObservation(runtime: runtime, timing: timing,
-                    requiringOriginalInputControl: InputBusSagaAdapter.requiredInputControl)
+                    requiringOriginalInputControl: InputBusSagaAdapter.requiredInputControl,
+                    observingPeerHeaders: standalone ? [] : nil)
             }
             recordRead(before, key: "before_acquisition")
         }
@@ -192,6 +208,9 @@ extension AccessibilityChannel {
             }
         }
         if let stopped = interruptedInput() { return stopped }
+        #if FAULT_TEST_SEAM
+        OperationTraceContext.traceMenuProbe("sink_read")
+        #endif
         let renewedOutput = await OperationTraceContext.$checkingInputBeforeWrite.withValue(direct) {
             await checkedSink(owner)
         }
@@ -277,6 +296,9 @@ extension AccessibilityChannel {
               // renewed by ownerStillCurrent; default scalar focus is unchanged.
               ownerStillCurrent() else { return refusal(.staleTargetReference, "Original input custody changed before its popup opened.") }
         if let stopped = interruptedInput() { return stopped }
+        #if FAULT_TEST_SEAM
+        OperationTraceContext.traceMenuProbe("input_popup")
+        #endif
         let press = AXHelpers.performActionResult(heldInput.control, kAXPressAction as String, runtime: runtime.ax)
         let pressSucceeded: Bool
         if case .success = press { pressSucceeded = true } else { pressSucceeded = false }
@@ -385,6 +407,9 @@ extension AccessibilityChannel {
               popupOwned(), currentInputMenuAssignment(in: root, runtime: runtime.ax) == expected else {
             return await refuseAndClose(.staleSnapshot, "Checked current input changed with the popup open; nothing was selected.")
         }
+        #if FAULT_TEST_SEAM
+        OperationTraceContext.traceMenuProbe("input_destination")
+        #endif
         let choice = outputMenuChoice(for: .bus(destination), in: root, runtime: runtime.ax, requiring: .input)
         guard case .item(let item, let path) = choice else {
             extras["destination_choice_failure"] = choice.failureLabel
@@ -410,6 +435,9 @@ extension AccessibilityChannel {
         }
         extras["write_attempted"] = true; extras["menu_path"] = path
         _ = AXHelpers.performActionResult(item, kAXPressAction as String, runtime: runtime.ax)
+        #if FAULT_TEST_SEAM
+        OperationTraceContext.traceMenuProbe("input_close")
+        #endif
         let cleanup = await closeOwnedPopup(waitForSelfClose: true)
         extras.merge(cleanup) { _, new in new }
         guard cleanup["popup_menu_state"] as? String == "closed" || cleanup["popup_menu_state"] as? String == "dismissed" else {
@@ -422,7 +450,12 @@ extension AccessibilityChannel {
             guard let pair, pair.strip.matches(owner) else {
                 return uncertain(.readbackUnavailable, "The physical source retired without an original held header pair; reread before any inverse.")
             }
-            let renewal = await renewSourceThroughOriginalHeader(pair, original: owner, runtime: runtime)
+            let renewal: (source: OriginalHeaderSourceRenewal?, effects: SessionPopulationObservation.UIEffects)
+            if standalone {
+                renewal = await renewInputWriterSource(pair, original: owner, runtime: runtime)
+            } else {
+                renewal = await renewSourceThroughOriginalHeader(pair, original: owner, runtime: runtime)
+            }
             extras["ui_effects"] = ["navigation_performed": renewal.effects.navigationPerformed,
                 "attempted": renewal.effects.attempted, "changed": renewal.effects.changed,
                 "restoration": renewal.effects.restoration]
@@ -440,13 +473,19 @@ extension AccessibilityChannel {
         // Finish output popup acquisition before the input's final original-header
         // witness: another popup can invalidate that request-local relationship.
         // The final same-owner output/send/control checks below still bookend it.
+        #if FAULT_TEST_SEAM
+        OperationTraceContext.traceMenuProbe("sink_after")
+        #endif
         let finalOutput = await checkedSink(afterOwner)
         recordRead(finalOutput, key: "output_after_write")
         let after = await AXMixerStripBinding.$current.withValue(afterOwner) {
             await AXMixerStripBinding.$outputAssociation.withValue(afterPair) {
-                await getInputBusObservation(runtime: runtime, timing: timing)
+                await getInputBusObservation(runtime: runtime, timing: timing, observingPeerHeaders: standalone ? [] : nil)
             }
         }
+        #if FAULT_TEST_SEAM
+        OperationTraceContext.traceMenuProbe("input_after")
+        #endif
         recordRead(after, key: "after_acquisition")
         let finalOwner = after.inputRenewal?.pair.strip ?? afterOwner
         if let source = after.inputRenewal, let observer = InputBusSagaAdapter.sourceRenewalObserver,

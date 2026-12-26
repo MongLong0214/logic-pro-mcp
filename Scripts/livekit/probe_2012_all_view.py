@@ -13,7 +13,7 @@ from pathlib import Path
 
 from recipe_runner import FIXTURE
 from probe_menu_interruptions import LiveMenu, failure, logic, window_reading
-from probe_slot_kinds import modes, owned, require, select_mode, setup
+from probe_slot_kinds import modes, owned, require, select_mode, setup, stack_routes
 
 
 def verify(reply, names, pairs):
@@ -307,12 +307,11 @@ def require_expansion(after, expected):
     require(after["status"] == 0 and after["headers"] == expected, f"folder expansion failed: {after}")
 
 
-def verify_folder(it):
-    it.set_pane("mixer", True)
+def verify_folder(it, prior_routes=None):
     select_mode(it, "mixerPresentationTracks")
     tracks = it.read_tracks()
     members = ["Probe track 3", "Probe track 4"]
-    require(len(tracks) == 6 and tracks[:2] == ["Probe track 1", "Probe track 2"]
+    require(len(tracks) == (5 if prior_routes is not None else 6) and tracks[:2] == ["Probe track 1", "Probe track 2"]
             and not set(members).intersection(tracks), f"unexpected folded rail {tracks}")
     expected = tracks[:3] + members + tracks[3:]
 
@@ -348,6 +347,12 @@ def verify_folder(it):
     require_expansion(after, expected)
     # Two ordinary strips stay in All even with the folder folded. Return
     # to the original six headers before measuring either presentation.
+    if prior_routes is not None:
+        now = stack_routes(it, "expanded")
+        require(len(now) == len(prior_routes)+1 and now[2]["name"] == tracks[2]
+                and not now[2]["sends"] and now[:2]+now[3:] == prior_routes,
+                f"residual folder changed routing: {prior_routes} -> {now}")
+        after, switches = snapshot("before_refold")
     require_switch(after, expected)
     status = it.ax.perform(switches[0][1], "AXPress")
     end = time.monotonic() + 3
@@ -388,7 +393,10 @@ def live(args, report, errors):
         require(len(it.read_tracks()) == 4, "expected the four-track R11 fixture")
         stack = setup(it)
         with point(it, "folder"):
+            if getattr(it, "stack_mismatch", None):
+                raise RuntimeError("stack creation returned created_stack_mismatch, residual folder verified independently")
             require(stack, "stack creation refused, see records.jsonl")
+            it.set_pane("mixer", True)
             verify_folder(it)
             report("folder", it.read_tracks())
         tracks = it.read_tracks()
