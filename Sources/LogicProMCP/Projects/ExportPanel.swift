@@ -21,7 +21,7 @@ struct ExportPanel: @unchecked Sendable {
     /// How to tell the windows this run opened from the user's: one rule per press that opens a window.
     private final class Opened {
         var rules: [(AXUIElement) -> Bool] = []
-        var folder: (field: AXUIElement, path: String)?
+        var folder: (panel: AXUIElement, sheet: AXUIElement, field: AXUIElement, path: String)?
     }
     private let opened = Opened()
 
@@ -191,34 +191,50 @@ struct ExportPanel: @unchecked Sendable {
     /// folder, and a path written into the name field becomes the file's name.
     func go(to folder: String, in panel: AXUIElement) throws {
         try requireAlone(panel)
-        guard !children(panel).contains(where: { role($0) == kAXSheetRole as String }) else {
+        guard sheets(in: panel)?.isEmpty == true else {
             throw Refusal(stage: "dialog_beside", hint: "A sheet was already open on the panel.")
         }
         let name = title(panel)
         // Save panels accept the same AX edit as save_as. The stem folder
         // chooser has no filename field. Never follow an uncertain edit with a key.
+        let requested: Bool
         if let filename = element(Identifier.name, in: panel) {
-            AXHelpers.setAttribute(filename, kAXSelectedTextAttribute, "/" as CFString, runtime: runtime.ax)
+            requested = AXHelpers.setAttribute(filename, kAXSelectedTextAttribute, "/" as CFString, runtime: runtime.ax)
         } else {
             guard identifier(panel) == "open-panel", key(.goToFolder, name) else {
                 throw Refusal(stage: "folder_key_withheld", hint: "Could not open Go to Folder on the front panel.")
             }
+            requested = true
         }
-        guard wait(4, { folderField(in: panel) != nil }), let field = folderField(in: panel) else {
+        guard wait(4, { folderField(in: panel) != nil }), let sheets = sheets(in: panel), sheets.count == 1,
+              let field = descendants(of: sheets[0], depth: 4).first(where: { identifier($0) == Identifier.folderPath }) else {
             throw Refusal(stage: "folder_sheet_missing", hint: "The panel did not open its Go to Folder sheet.")
         }
         try requireAlone(panel)
         let wanted = folder.hasSuffix("/") ? folder : folder + "/"
-        opened.folder = (field, wanted)
+        guard requested else {
+            throw Refusal(stage: "folder_sheet_unconfirmed", hint: "Could not confirm opening the folder sheet.")
+        }
+        opened.folder = (panel, sheets[0], field, wanted)
         AXHelpers.setAttribute(field, kAXFocusedAttribute as String, kCFBooleanTrue, runtime: runtime.ax)
         AXHelpers.setAttribute(field, kAXValueAttribute as String, wanted as CFString, runtime: runtime.ax)
         guard wait(2, { text(field) == wanted }) else {
             throw Refusal(stage: "folder_not_written", hint: "The Go to Folder sheet did not take \(folder).")
         }
         try requireAlone(panel)
-        guard wait(1, { PanelKey.hasFocus(field, runtime: runtime) }),
+        // AppKit can clear the original editor on deactivation. Stop waiting
+        // immediately so cleanup can still verify the exact path we wrote.
+        func logicInFront() -> Bool {
+            guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return false }
+            return AXHelpers.getAttribute(app, kAXFrontmostAttribute as String, runtime: runtime.ax) == true
+        }
+        var lostFront = false
+        guard wait(1, {
+            lostFront = !logicInFront()
+            return lostFront || PanelKey.hasFocus(field, runtime: runtime)
+        }), !lostFront,
               let current = folderField(in: panel), CFEqual(current, field), text(current) == wanted,
-              PanelKey.hasFocus(current, runtime: runtime), key(.confirm, name) else {
+              logicInFront(), PanelKey.hasFocus(current, runtime: runtime), key(.confirm, name) else {
             throw Refusal(stage: "folder_key_withheld", hint: "Return was not sent: the Go to Folder sheet did not have the focus.")
         }
         guard wait(4, { folderField(in: panel) == nil }) else {
@@ -309,8 +325,19 @@ struct ExportPanel: @unchecked Sendable {
 
     private func openDialogs() -> [AXUIElement]? { AccessibilityChannel.readDialogs(beside: [], runtime: runtime)?.open }
 
+    private func sheets(in panel: AXUIElement) -> [AXUIElement]? {
+        guard case .success(let children) = AXHelpers.childrenResult(panel, runtime: runtime.ax) else { return nil }
+        var result: [AXUIElement] = []
+        for child in children {
+            guard let kind = role(child) else { return nil }
+            if kind == kAXSheetRole as String { result.append(child) }
+        }
+        return result
+    }
+
     /// Nil once no dialog is left, else what is still open.
     private func closeOpened() -> String? {
+        var triedSheet = false
         for _ in 0..<4 {
             guard let open = openDialogs() else {
                 pause(0.5)
@@ -324,16 +351,39 @@ struct ExportPanel: @unchecked Sendable {
                     : AccessibilityChannel.leftSideBySide(names)
             }
             for window in ours {
-                let sheets = children(window).filter { role($0) == kAXSheetRole as String }
+                guard let sheets = sheets(in: window) else { return "The panel’s sheets could not be read. It was left open." }
                 let sheet = sheets.first
                 if let sheet {
-                    guard sheets.count == 1, let folder = opened.folder,
-                          let field = folderField(in: window), CFEqual(field, folder.field), text(field) == folder.path else {
+                    func leftOpen(_ why: String) -> String {
                         let label = title(sheet).isEmpty ? (identifier(sheet) ?? "unidentified sheet") : title(sheet)
-                        return "Logic’s \(label) was left open on the export panel."
+                        return "Logic’s \(label) was left open on the export panel. \(why)"
+                    }
+                    guard sheets.count == 1 else { return leftOpen("Multiple sheets were present.") }
+                    guard let folder = opened.folder else { return leftOpen("No folder sheet was recorded.") }
+                    guard CFEqual(window, folder.panel) else { return leftOpen("The panel changed.") }
+                    guard CFEqual(sheet, folder.sheet) else { return leftOpen("The sheet changed.") }
+                    guard let editor = folderField(in: window) else { return leftOpen("No path field was found.") }
+                    let sameEditor = CFEqual(editor, folder.field)
+                    guard let value = text(editor) else {
+                        return leftOpen(sameEditor ? "The path was unreadable." : "The replacement path was unreadable.")
+                    }
+                    if sameEditor {
+                        guard value == folder.path else {
+                            return leftOpen(value.isEmpty ? "The original path was cleared." : "The original path changed.")
+                        }
+                    } else {
+                        guard identifier(sheet) == "GoToWindow" else { return leftOpen("The replacement editor’s sheet was not identified.") }
+                        guard value.isEmpty || value == folder.path else { return leftOpen("The replacement path changed.") }
                     }
                 }
-                if let button = sheet.flatMap(closeButton) ?? cancelButton(in: window) {
+                if let sheet, !triedSheet, let button = closeButton(of: sheet) {
+                    triedSheet = true
+                    AXHelpers.performAction(button, kAXPressAction as String, runtime: runtime.ax)
+                    _ = wait(1) { self.sheets(in: window)?.isEmpty == true }
+                    continue
+                }
+                // Recheck ownership on each pass before falling back to the panel's Cancel.
+                if let button = cancelButton(in: window) {
                     AXHelpers.performAction(button, kAXPressAction as String, runtime: runtime.ax)
                 }
             }
@@ -347,7 +397,9 @@ struct ExportPanel: @unchecked Sendable {
     }
 
     private func cancelButton(in window: AXUIElement) -> AXUIElement? {
-        element(Identifier.cancel, in: window) ?? descendants(of: window, depth: 2).first {
+        let cancel: AXUIElement? = AXHelpers.getAttribute(window, kAXCancelButtonAttribute, runtime: runtime.ax)
+        if let cancel, role(cancel) == kAXButtonRole as String { return cancel }
+        return element(Identifier.cancel, in: window) ?? descendants(of: window, depth: 2).first {
             role($0) == kAXButtonRole as String && AXLocalePolicy.elementMatches($0, AXLocalePolicy.cancelButton, runtime: runtime.ax)
         }
     }

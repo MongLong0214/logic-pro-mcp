@@ -1,0 +1,217 @@
+"""Offline regressions for the Browser and bounce live probes."""
+from contextlib import nullcontext
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import probe_1999 as timing
+import probe_2000 as patches
+import probe_2001 as bounce
+
+
+class BrowserProbes(unittest.TestCase):
+    def test_timeout_cannot_hide_a_blocked_search_or_late_completion(self):
+        for suffix in ("+ 2 R 26000000000", "+ 2 S 24000000000\n- 2 S 26000000000", ""):
+            with self.subTest(suffix=suffix):
+                it = Mock()
+                it.environment = dict(locale="en-US", version="13.0", build="7801")
+                it.read_tracks.side_effect = lambda: ["old", "new"] if it.created else ["old"]
+                it.read_region_names.return_value = ["take"]
+                it.created = False
+                it.get.return_value = range(500)
+                it.slow.touch.side_effect = lambda: setattr(it, "slow_read", True)
+                it.slow_read = False
+
+                def call(op):
+                    it.created = op == "tracks.create_audio"
+                    it.received = 25000000000 if it.slow_read else 1000000000
+                    kind = "S" if it.created else "R"
+                    it.log.read_text.return_value = f"+ 1 {kind} 1\n- 1 {kind} {it.received-10}\n" + (suffix if it.slow_read else "")
+                    return dict(regions=[dict(name="take")], returned_count=1, state="A",
+                                error="operation_timeout" if it.slow_read else None), it.slow_read
+
+                it.call.side_effect = call
+                results = {}
+                with patch.object(timing, "skip_tables"), patch.object(timing, "pane"), \
+                     patch.object(timing, "browser", return_value=(1, 2, 3)), patch.object(timing, "added_audio", return_value=True), \
+                     patch.object(timing.time, "sleep"), patch.object(timing, "uptime_ns", return_value=0), \
+                     patch.object(timing.subprocess, "check_output", return_value="1"):
+                    with (self.assertRaises(RuntimeError) if suffix else nullcontext()):
+                        timing.measure(it, lambda name, ok, detail: results.update({name: ok}))
+                self.assertFalse(results["reporter_environment"])
+                self.assertEqual(results["timeout_search_end"], not suffix)
+
+    def test_async_poller_roots_are_distinct_from_command_searches(self):
+        for symbol in ("15readTrackStates12stoppingWhen", "15readMixerStates12stoppingWhen",
+                       "17defaultGetMarkers7runtime", "24defaultGetTransportState7runtime"):
+            self.assertTrue(timing.poller_root("_$s11LogicProMCP20AccessibilityChannelC" + symbol))
+        for symbol in ("15readTrackStates4from", "17defaultGetRegions7runtime", "trackHeader"):
+            self.assertFalse(timing.poller_root("_$s11LogicProMCP20AccessibilityChannelC" + symbol))
+
+    def test_child_and_parent_use_the_same_clock_origin(self):
+        # The December trace had ~1.5e15 ns in the child but ~6e9 ns in
+        # Python. This exercises seconds since boot even in a fresh process.
+        with patch.object(timing.ctypes, "CDLL") as lib:
+            clock = lib.return_value.clock_gettime_nsec_np
+            clock.return_value = 1512538172338291
+            self.assertEqual(timing.uptime_ns(), 1512538172338291)
+            clock.assert_called_once_with(8)
+
+    def test_gate_runs_with_original_name_and_can_refuse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            it = object.__new__(timing.Timed)
+            it.out = Path(tmp)
+            gate = it.out / "mock gate"
+            it.binary = str(gate)
+            gate.write_text('#!/bin/bash\n[ -n "$DYLD_INSERT_LIBRARIES" ] && echo "$0"\nexit 75\n')
+            Path(str(gate) + "-gated").write_bytes(b"symbol source")
+            it.note = Mock()
+
+            def start(obj):
+                with timing.subprocess.Popen([obj.binary], env={}, stdout=-1, text=True) as proc:
+                    self.assertEqual(proc.communicate(timeout=3)[0].strip(), obj.binary)
+                    self.assertEqual(proc.returncode, 75)
+                obj.log.touch()
+
+            with patch.object(timing.Live, "start", start), patch.object(timing.subprocess, "run"), \
+                 patch.object(timing.subprocess, "check_output", return_value="100 T trackContent\n200 T end") as nm:
+                it.start()
+                self.assertEqual(nm.call_args.args[0][-1], str(gate) + "-gated")
+
+    def test_audio_requires_an_input_slot_and_no_midi_effect_slot(self):
+        it = Mock()
+        it.read_tracks_selected.return_value = [0]
+        it.mixer_for_read.return_value = nullcontext()
+        it.project_mixers.return_value = ["mixer"]
+        it.ax.children.side_effect = lambda e: ["strip"] if e == "mixer" else ["control"]
+        it.strip.return_value = {"name": "added"}
+        it.L.matches.side_effect = lambda tip, key: key in tip
+        for slots, expected in [(["inputSlotHelpKeyword"], True), (["midiEffectSlotHelpKeyword"], False)]:
+            it.get.side_effect = lambda e, key: {"AXSelectedChildren": ["strip"], "AXRole": "AXLayoutItem",
+                                               "AXHelp": slots}[key]
+            self.assertEqual(timing.added_audio(it, [], ["added"]), expected)
+
+    def test_fixture_rename_refusal_never_falls_back_to_an_editor(self):
+        for wrong_editor in (True, False):
+            it = Mock()
+            names = ["Deluxe Classic", "Studio Grand"]
+            it.read_tracks.side_effect = names.copy
+            it.project_mixers.return_value = ["mixer"]
+            it.ax.children.side_effect = lambda e: [0, 1] if e == "mixer" else ["name" + str(e)]
+            it.window.return_value = "project"
+            it.read_tracks_selected.side_effect = lambda: [it.selected]
+
+            def read(e, key):
+                if key == "AXRole":
+                    return "AXLayoutItem" if isinstance(e, int) else "AXTextField"
+                if key == "AXValue":
+                    return "other" if e == "editor" and wrong_editor else names[it.selected]
+                return {"AXSelectedChildren": [it.selected], "AXMainWindow": "project",
+                        "AXFocusedUIElement": "editor"}.get(key)
+
+            def call(op, params):
+                it.selected = params["index"]
+                return dict(error="track_selection_failed", write_attempted=False), True
+
+            it.get.side_effect = read
+            it.call.side_effect = call
+            with patch.object(patches, "pane"), patch.object(patches.time, "sleep"):
+                with self.assertRaisesRegex(RuntimeError, "fixture rename"):
+                    patches.prepare_tracks(it)
+                it.ax.set.assert_not_called()
+                it.ax.perform.assert_not_called()
+                self.assertEqual(names, ["Deluxe Classic", "Studio Grand"])
+
+    def test_browser_proof_does_not_need_a_server_selection_flag(self):
+        for failure in ("smart", "chip", "wrong_strip", "hidden", None):
+            with self.subTest(failure=failure):
+                it = Mock()
+                names = ["Deluxe Classic", "Studio Grand"]
+                it.read_tracks.side_effect = lambda: names.copy()
+                it.pane.return_value = "smart"
+                it.read_library_visible.return_value = True
+                it.ax.set.return_value = it.ax.perform.return_value = 0
+                it.project_mixers.return_value = ["mixer"]
+                it.ax.children.side_effect = lambda e: [0, 1] if e == "mixer" else ["name" + str(e)]
+                it.read_tracks_selected.side_effect = lambda: state["selected"]
+
+                def read(e, key):
+                    if key == "AXSelectedChildren":
+                        return state["selected"]
+                    if key == "AXRole":
+                        return "AXLayoutItem" if isinstance(e, int) else "AXTextField"
+                    if key == "AXValue" and str(e).startswith("name"):
+                        return names[int(e[-1])]
+                    return [1] if key == "AXRows" else int(it.opened and failure == "smart")
+                it.get.side_effect = read
+                it.opened = False
+                state = dict(settings=names.copy(), rows=[], search="", filters=[])
+
+                def seed(field, key, value):
+                    state["search"] = value
+                    if value == "Vintage":
+                        state["filters"] = [("", "Vintage", ""), ("", "Other", "")]
+                    return 0
+
+                it.ax.set.side_effect = seed
+
+                def call(op, args):
+                    if op == "navigate.toggle_view":
+                        self.assertEqual(args, {"view": "library"})
+                        it.opened = True
+                    elif op == "tracks.rename":
+                        names[args["index"]] = args["name"]
+                    elif op == "tracks.select":
+                        state.update(selected=[args["index"]], strip=args["index"])
+                    elif op == "tracks.set_instrument":
+                        state["settings"][args["index"]] = args["path"].split("/")[-1]
+                        state["rows"] = [] if failure == "hidden" else ["Vintage Upright"]
+                        if args["index"] == 1 and failure == "chip":
+                            state["filters"].pop()
+                        if args["index"] == 1 and failure == "wrong_strip":
+                            state["settings"][0] = "Wrong"
+                    return {"state": "A"}, False
+
+                it.call.side_effect = call
+                results = {}
+                with patch.object(patches, "skip_tables"), patch.object(patches, "pane"), \
+                     patch.object(patches, "browser", return_value=("panel", "field", "table")), \
+                     patch.object(patches, "remove_seed", side_effect=lambda *a: state.update(filters=[], search="")), \
+                     patch.object(patches.time, "sleep"), patch.object(patches, "snapshot", side_effect=lambda it: dict(
+                         state, settings=state["settings"].copy(), filters=state["filters"].copy())):
+                    patches.patches(it, lambda name, ok, detail: results.update({name: ok}))
+                self.assertEqual(results["toggle_library_only"], failure != "smart")
+                if failure == "hidden":
+                    self.assertTrue(results["load_only_A"])
+                    self.assertFalse(results["retained_on_B"])
+                    self.assertNotIn("load_only_B", results)
+                elif failure != "smart":
+                    self.assertTrue(results["retained_on_B"])
+                    self.assertEqual(results["load_only_B"], failure is None)
+
+    def test_adjacent_dialog_or_missing_role_forbids_panel_cancel(self):
+        for extra in ("bounce", "unknown", "split", None):
+            it = Mock()
+            attrs = {"app": {"AXWindows": ["panel"] + ([extra] if extra else [])},
+                     "panel": {"AXRole": "AXWindow", "AXIdentifier": "save-panel", "AXCancelButton": "cancel",
+                               "AXChildren": ["sheet"]},
+                     "sheet": {"AXRole": "AXSheet", "AXIdentifier": "GoToWindow"},
+                     "field": {"AXValue": "/owned/", "AXIdentifier": "PathTextField"},
+                     "bounce": {"AXRole": "AXWindow", "AXModal": True, "AXChildren": []}, "unknown": {}}
+            if extra == "split":
+                attrs["app"]["AXWindows"] = ["panel"]
+                del attrs["panel"]["AXCancelButton"]
+                attrs["panel"]["AXChildren"].append("group")
+                attrs["group"] = {"AXRole": "AXSplitGroup", "AXChildren": ["cancel"]}
+                attrs["cancel"] = {"AXRole": "AXButton", "AXIdentifier": "CancelButton"}
+            it.get.side_effect = lambda e, key: attrs[e].get(key)
+            it.ax.walk.return_value = [("field", 1)]
+            it.ax.f = {"AXUIElementCopyAttributeValue": lambda *a: (-25205, None)}
+            it.ax.perform.return_value = 0
+            self.assertEqual(bounce.safe_cancel(it, "app", [], "panel", "sheet", "field", ["/owned/"]), extra in (None, "split"))
+            self.assertEqual(it.ax.perform.called, extra in (None, "split"))
+
+
+if __name__ == "__main__":
+    unittest.main()
