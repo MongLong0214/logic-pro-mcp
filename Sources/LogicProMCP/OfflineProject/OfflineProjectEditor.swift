@@ -52,7 +52,7 @@ enum OfflineProjectEditor {
         case instrument(channel: String, name: String, donor: PluginDonor?)
         case timeline(TimelineEdit)
 
-        func apply(to data: inout LogicProjectData) throws {
+        func apply(to data: inout LogicProjectData, addedPoint: ([String: Any]) -> Void = { _ in }) throws {
             switch self {
             case let .fader(c, db): try data.setFader(c, decibels: db)
             case let .pan(c, v): try data.setPan(c, v)
@@ -117,7 +117,7 @@ enum OfflineProjectEditor {
             case let .trackDuplicate(c, n): try data.duplicateTrack(c, name: n)
             case let .trackStack(n, m, summing): try data.createTrackStack(name: n, members: m, summing: summing)
             case let .instrument(c, n, d): try data.setInstrument(channel: c, instrument: n, from: try d?.source() ?? .bundled)
-            case let .timeline(e): try e.apply(to: &data)
+            case let .timeline(e): try e.apply(to: &data, addedPoint: addedPoint)
             }
         }
     }
@@ -950,6 +950,7 @@ enum OfflineProjectEditor {
 
         // Plan the edit on the source bytes before touching any file.
         var inverse: [[String: Any]] = []
+        var addedPoints: [[String: Any]] = []
         var edited: LogicProjectData
         let original: LogicProjectData
         do {
@@ -989,7 +990,7 @@ enum OfflineProjectEditor {
                     inverse.append(try lane.restoreEdit(in: edited))
                 default: break
                 }
-                try op.apply(to: &edited)
+                try op.apply(to: &edited, addedPoint: { addedPoints.append($0) })
             }
             _ = try LogicProjectData(bytes: edited.bytes)
         } catch {
@@ -1277,6 +1278,7 @@ enum OfflineProjectEditor {
                     "tempo_mismatch": bpm.flatMap { b in project.map { abs($0 - b) >= 0.01 } } ?? false]
         }
         if !imports.isEmpty { json["imports"] = imports }
+        if failure == nil, !addedPoints.isEmpty { json["added_points"] = addedPoints }
         if let backup { json["backup"] = backup.path }
         if failure == nil, inverse.count == request.operations.count, !inverse.isEmpty {
             let refs = verified?.automationRefs() ?? [:]
