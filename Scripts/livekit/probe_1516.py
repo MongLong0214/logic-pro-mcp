@@ -219,7 +219,10 @@ def setup(it, pool, mode, consent=True, results=None):
     time.sleep(.2)
     sent = packets(it)[start:]
     it.note(mode=mode, opened=opened, observed=sorted(observed), sent=sent, metronome_bits=changes)
-    wait_for_windows(it, initial, baseline)
+    try:
+        wait_for_windows(it, initial, baseline)
+    except RuntimeError as error:
+        raise RuntimeError(("setup", reply.get("stage"), reply.get("cleanup_confirmed"), str(error))) from error
     if not consent:
         require(refused and reply.get("error") == "consent_required" and reply.get("write_attempted") is False
                 and not opened and not sent, (opened, sent, reply))
@@ -563,17 +566,24 @@ def wrong_focus(it, pool, before, point):
         require(any(e == internal for e, _ in it.ax.walk(pane, 10)), "Piano Roll lacks focus")
     else:
         require(it.read_tracks_selected() == [before[0][0]], "target track not exclusively selected")
+        # A full Tracks walk can end inline rename. Pin the regions first,
+        # then recheck their selected bits directly while the field is active.
+        _, pinned, flags = selection(it, point, before)
+        require(flags == [True, False], (point, "selection changed", flags))
         track_menu(it, "Rename Track")
         time.sleep(.3)
         internal = it.get(it.app(), "AXFocusedUIElement")
         require(internal is not None and text_entry(it, internal), "track name is not in text entry")
     verify_internal_focus(it, it.window(), internal)
     it.note(case=point, **window_state(it))
-    _, _, flags = selection(it, point, before)
-    require(flags == [True, False], (point, "selection changed", flags))
     if point == "text_entry":
+        bits = [it.ax.f["AXUIElementCopyAttributeValue"](item, "AXSelected", None) for item in pinned]
+        it.note(rename_selection=bits, **window_state(it))
+        require(bits == [(0, True), (0, False)], ("selection changed during rename", bits))
         text_refusal(it, pool, internal)
     else:
+        _, _, flags = selection(it, point, before)
+        require(flags == [True, False], (point, "selection changed", flags))
         background(it, pool, "edit.split", {}, [], internal)
     require(regions(it) == before, (point, "arrangement changed"))
     it.bring(it.L.LOGIC_BUNDLE)
@@ -596,6 +606,20 @@ def position_fields(it):
 
 
 def display_menu(it, popup):
+    # The checked item affects popup placement. Hit tests only locate
+    # candidates; every candidate must still prove the exact popup parent.
+    for offset in (20, 5, 40, 60) * 4:
+        menus = display_candidates(it, popup, offset)
+        parent = it.get(menus[0], "AXParent") if len(menus) == 1 else None
+        it.note(display_menus=len(menus), parent_read=parent is not None, owned=parent == popup)
+        if len(menus) > 1 or parent is not None:
+            require(parent == popup, "Display Mode menu not owned")
+            return menus[0]
+        time.sleep(.1)
+    raise RuntimeError("Display Mode menu not owned")
+
+
+def display_candidates(it, popup, offset):
     menus = [e for e in it.ax.children(popup) if it.get(e, "AXRole") == "AXMenu"]
     if not menus:
         # Logic 13 can omit the menu from AXChildren. Follow ControlBarDisplayMode.unlistedMenu.
@@ -604,8 +628,10 @@ def display_menu(it, popup):
         api = {}
         objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), api,
                                  [("AXUIElementCopyElementAtPosition", b"i@ffo^@")])
-        x, y, _, h = it.ax.frame(popup)
-        status, hit = api["AXUIElementCopyElementAtPosition"](it.app(), x+20, y+h+20, None)
+        x, y, w, h = it.ax.frame(popup)
+        point = (x + min(20, w/2), y + h + offset)
+        status, hit = api["AXUIElementCopyElementAtPosition"](it.app(), *point, None)
+        it.note(display_hit=point, status=status, role=it.get(hit, "AXRole") if hit is not None else None)
         for _ in range(4):
             if status or hit is None:
                 break
@@ -613,8 +639,7 @@ def display_menu(it, popup):
                 menus.append(hit)
                 break
             hit = it.get(hit, "AXParent")
-    require(len(menus) == 1 and it.get(menus[0], "AXParent") == popup, "Display Mode menu not owned")
-    return menus[0]
+    return menus
 
 
 def set_display(it, title):
@@ -622,12 +647,12 @@ def set_display(it, title):
     popup = display_popup(it)
     if it.get(popup, "AXValue") == title:
         return
-    it.ax.perform(popup, "AXShowMenu")
+    it.note(display_show_status=it.ax.perform(popup, "AXShowMenu"), requested=title)
     time.sleep(.35)
     try:
         menu = display_menu(it, popup)
     except Exception:
-        it.ax.perform(popup, "AXCancel")
+        it.note(display_cancel_status=it.ax.perform(popup, "AXCancel"))
         raise
     items = [e for e, _ in it.ax.walk(menu, 2) if it.get(e, "AXRole") == "AXMenuItem"]
     names = [it.get(e, "AXTitle") for e in items]
@@ -867,7 +892,7 @@ def main():
             if "cleanup" not in errors:
                 passed.add("cleanup")
         except Exception as error:
-            errors["cleanup"] = failure(it, error)
+            errors["cleanup"] = " | ".join(filter(None, (errors.get("cleanup"), failure(it, error))))
         it.record.close()
     for point in POINTS:
         if point in passed:

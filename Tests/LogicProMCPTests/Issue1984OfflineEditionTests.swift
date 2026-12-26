@@ -15,9 +15,38 @@ struct Issue1984OfflineEditionTests {
     }
     private static let desktop = LogicProTarget.desktop.bundleID, studio = LogicProTarget.creatorStudio.bundleID
 
+    @Test func lostFrontDocumentIsReportedBeforeSave() async throws {
+        let logic = Issue1906OfflineEditorTests.FakeLogic()
+        let reads = Scripts()
+        var session = logic.session()
+        session.frontDocument = {
+            let first = reads.all.isEmpty
+            _ = reads.answer("front")
+            return first ? logic.front : nil
+        }
+        var verified: LogicProjectData?
+        let result = await OfflineProjectEditor.roundTrip(target: URL(fileURLWithPath: "/x/Song.logicx"),
+            ops: [], expected: [:], session: session, verified: &verified)
+        #expect(result.failure == "Front document unreadable before save")
+        #expect(logic.log == ["open", "close"])
+    }
+
     private func session(running: [String], installed: String, _ scripts: Scripts) -> OfflineProjectEditor.Session {
         .live(router: ChannelRouter(), running: { running }, target: { installed }, script: { scripts.answer($0) },
               launch: { scripts.open($0, $1) })
+    }
+
+    @Test func saveReportsTheFailingAppleEventWithoutRetrying() async throws {
+        let scripts = Scripts()
+        let live = session(running: [Self.desktop], installed: Self.desktop, scripts)
+        let saved = await live.save("/x/Song.logicx")
+        #expect(!saved)
+        let source = try #require(scripts.all.first)
+        #expect(source.contains("match_count="))
+        #expect(source.contains("path_mismatch"))
+        #expect(source.contains("on error number"))
+        #expect(source.components(separatedBy: "save targetDoc").count == 2)
+        #expect(scripts.all.count == 1)
     }
 
     @Test("no Logic runs: no document is open, and nothing is asked", arguments: [desktop, studio])

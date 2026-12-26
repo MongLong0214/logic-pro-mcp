@@ -7914,11 +7914,13 @@ final class QualificationSubprocessSession: @unchecked Sendable {
         // 6.0 s with a saturated one. On threads it returned after 3.0 s in both.
         let output = outputPipe.fileHandleForReading
         let outputDescriptor = output.fileDescriptor
+        let stdoutReady = DispatchSemaphore(value: 0)
         readers.enter()
         startReaderThread(named: "stdout", qualityOfService: .userInitiated) { [frames, readers, output, stop] in
             defer { readers.leave() }
             defer { withExtendedLifetime(output) {} }
             var pending = Data()
+            stdoutReady.signal()
             do {
                 while true {
                     let chunk = try readAvailable(outputDescriptor, stop: stop.descriptor)
@@ -7966,6 +7968,12 @@ final class QualificationSubprocessSession: @unchecked Sendable {
                 stderr.append(Data(
                     "\n[qualification-transport] stderr capture ended early: \(error)\n".utf8))
             }
+        }
+        // Start the response reader before sending initialize. Thread.start() only schedules it.
+        // Bound the rendezvous even if the OS cannot start a thread. The request still gets
+        // its original deadline and a late frame is never accepted.
+        if stdoutReady.wait(timeout: .now() + shutdownGrace) == .timedOut {
+            Log.warn("Qualification stdout reader not scheduled before initialize", subsystem: "qualification")
         }
     }
 

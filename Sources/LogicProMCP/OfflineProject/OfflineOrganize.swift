@@ -556,10 +556,23 @@ enum OfflineOrganize {
         return out
     }
 
+    // Resolve only the outer bundle for the editor's package checks. Keep the
+    // caller's path in the plan so a redirected link cannot authorize a copy.
+    private static func loadPlan(_ path: String, options: Options) throws -> (LogicProjectData, Plan) {
+        let bundle = OfflineProjectEditor.canonical(URL(fileURLWithPath: path))
+        let before = try identity(bundle.path)
+        let data = try OfflineProjectEditor.load(bundle)
+        let result = try plan(data, options: options, source: path)
+        guard result.json["bundle_identity"] == before else {
+            throw Stale(description: "the project changed while planning; run organize_plan again. Nothing was written")
+        }
+        return (data, result)
+    }
+
     /// `organize_plan { path }`: the dry run, with the object `offline_edit` takes to apply it.
     static func dryRun(path: String, params: [String: Value]) throws -> [String: Value] {
         let options = try parseOptions(params)
-        let plan = try plan(try OfflineProjectEditor.load(URL(fileURLWithPath: path)), options: options, source: path)
+        let (_, plan) = try loadPlan(path, options: options)
         var json = plan.json
         var apply = params.filter { optionKeys.contains($0.key) }
         apply["digest"] = .string(plan.digest)
@@ -577,8 +590,8 @@ enum OfflineOrganize {
               Set(object.keys).isSubset(of: optionKeys.union(["digest"])) else {
             throw failure("organize_plan must be the object organize_plan returned as apply.organize_plan: digest and the options it was made with")
         }
-        let original = try OfflineProjectEditor.load(URL(fileURLWithPath: source))
-        var plan = try plan(original, options: try parseOptions(object), source: source)
+        let (original, preview) = try loadPlan(source, options: parseOptions(object))
+        var plan = preview
         guard plan.digest == digest else {
             throw Stale(description: "the project file or the options are not the ones this plan was made from; run organize_plan again. Nothing was written")
         }

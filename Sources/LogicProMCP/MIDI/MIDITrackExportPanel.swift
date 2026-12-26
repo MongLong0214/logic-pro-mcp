@@ -122,12 +122,20 @@ final class MIDITrackExportPanel {
         do {
             // A descendant census of AXMenuBar visits unrelated commands and
             // their dynamic submenus. Read only the three sibling lists.
-            let leaf: AXUIElement
-            switch AXLogicProElements.menuItemRead(labelPath: [AXLocalePolicy.fileMenuBar,
-                    AXLocalePolicy.exportMenuItem, AXLocalePolicy.allMIDITracksAsMIDIFileMenuItem], runtime: runtime) {
-            case .found(let item): leaf = item
-            case .absent: throw Failure.unavailable("file_export_all_midi_missing")
-            case .unreadable(let key, let status): throw Failure.unavailable("file_export_all_midi:\(key):\(status)")
+            func exportItem() throws -> AXUIElement {
+                switch AXLogicProElements.menuItemRead(labelPath: [AXLocalePolicy.fileMenuBar,
+                        AXLocalePolicy.exportMenuItem, AXLocalePolicy.allMIDITracksAsMIDIFileMenuItem], runtime: runtime) {
+                case .found(let item): return item
+                case .absent: throw Failure.unavailable("file_export_all_midi_missing")
+                case .unreadable(let key, let status): throw Failure.unavailable("file_export_all_midi:\(key):\(status)")
+                }
+            }
+            var leaf = try exportItem()
+            // LB-82: a closed menu can still show the item disabled, as in a project just opened. Opening the menu
+            // brings the mark up to date and can replace the submenu's items (LB-149), so the item is looked up again.
+            if AccessibilityChannel.menuItemShownEnabled(leaf, runtime: runtime) == false {
+                guard await AccessibilityChannel.refreshMenu(of: leaf, runtime) else { throw Failure.unavailable("file_menu_stayed_open") }
+                leaf = try exportItem()
             }
             try act(leaf, action: kAXPressAction as String, beforeAction: {
                 guard AXLocalePolicy.allMIDITracksAsMIDIFileMenuItem.matches(

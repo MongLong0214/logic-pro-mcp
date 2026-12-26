@@ -3143,10 +3143,16 @@ extension AccessibilityChannel {
                 proposals = allViewCandidates(population)
                 if !proposals.isEmpty, preferredIndex == nil, let tracks = population.tracks {
                     // Try a known candidate first in case the rail is inert.
-                    // An expanded parent can end Mixer exploration.
+                    // Keep expanded parents ahead of possible members. In All,
+                    // selecting a member can add it to the preceding selection,
+                    // losing the singleton required for the inverse. An inert
+                    // rail already ends exploration on the expanded parent.
                     let hinted = eligibleChallenges.filter { proposals[$0] != nil }
-                    eligibleChallenges = hinted.filter { tracks[$0].isStackHeader != true }
-                        + hinted.filter { tracks[$0].isStackHeader == true }
+                    let deferred = Set(hinted.filter {
+                        tracks[$0].isStackHeader == true && tracks[$0].stackCollapsed != false
+                    })
+                    eligibleChallenges = hinted.filter { !deferred.contains($0) }
+                        + hinted.filter { deferred.contains($0) }
                         + eligibleChallenges.filter { proposals[$0] == nil }
                 }
             }

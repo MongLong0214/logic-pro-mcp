@@ -178,6 +178,16 @@ class ObserverTests(TestCase):
         pool.submit.return_value.result.assert_called_once()
 
     @patch.object(probe.time, "sleep")
+    def test_display_menu_waits_for_owner_but_rejects_another_popup(self, _sleep):
+        self.tree["mode"] = ["menu"]
+        self.fields["menu"] = dict(AXRole="AXMenu")
+        _sleep.side_effect = lambda _: self.fields["menu"].update(AXParent="mode")
+        self.assertEqual(probe.display_menu(self.it, "mode"), "menu")
+        self.fields["menu"]["AXParent"] = "other"
+        with self.assertRaisesRegex(RuntimeError, "menu not owned"):
+            probe.display_menu(self.it, "mode")
+
+    @patch.object(probe.time, "sleep")
     def test_fixture_beats_display_and_restore(self, _sleep):
         it = self.it
         self.fields["app"]["AXFocusedWindow"] = "window"
@@ -204,6 +214,26 @@ class ObserverTests(TestCase):
         self.assertEqual(self.fields["mode"]["AXValue"], "Beats")
         probe.restore_display(it)
         self.assertEqual(self.fields["mode"]["AXValue"], "Beats & Project")
+
+    @patch.object(probe.time, "sleep")
+    @patch.object(probe, "focus")
+    @patch.object(probe, "regions", return_value=[(3,), (3,)])
+    @patch.object(probe, "text_refusal")
+    def test_selection_scan_precedes_inline_rename(self, refusal, *_):
+        it = self.it
+        it.read_tracks_selected.return_value = [3]
+        refusal.side_effect = lambda live, pool, field: probe.verify_internal_focus(live, "window", field)
+        self.fields["app"].update(AXFocusedWindow="window", AXFocusedUIElement="play")
+        self.fields["field"] = dict(AXRole="AXTextField", AXFocused=True, AXSelectedTextRange="range")
+        self.fields.update(a=dict(AXSelected=True), b=dict(AXSelected=False))
+        def scan(*args):
+            self.fields["app"]["AXFocusedUIElement"] = "play"
+            return [], ["a", "b"], [True, False]
+        def rename(*args):
+            self.fields["app"]["AXFocusedUIElement"] = "field"
+        with patch.object(probe, "selection", side_effect=scan), patch.object(probe, "track_menu", side_effect=rename):
+            probe.wrong_focus(it, None, [(3,), (3,)], "text_entry")
+        refusal.assert_called_once_with(it, None, "field")
 
     def test_text_entry_needs_actual_focused_editor(self):
         self.fields["app"]["AXFocusedUIElement"] = "editor"

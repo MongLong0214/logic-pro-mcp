@@ -23,6 +23,7 @@ struct PatchBrowserTests {
         var settingReads = 0
         var settingReady: ContinuousClock.Instant?
         var sortedMode: String?
+        var chipRedrawPending = false
         var sortWrites: [String] = []
         var priorChip = false
         var transientCounts: [Int] = []
@@ -60,6 +61,13 @@ struct PatchBrowserTests {
             b.setAttribute(clear, kAXIdentifierAttribute, PatchBrowser.clearFiltersIdentifier)
             let prior = priorChip ? [userChip, clear] : []
             b.setChildren(panel, [toggle, field] + prior + (filter == nil ? [] : [chip]) + [table])
+            if sortedMode == "chipRedraw" {
+                let cancel = b.element(15)
+                b.setAttribute(cancel, kAXRoleAttribute, kAXButtonRole)
+                b.setAttribute(cancel, kAXDescriptionAttribute, AXLocalePolicy.patchBrowserCancel.canonical)
+                let filters = priorChip ? prior + [cancel] : []
+                b.setChildren(panel, [toggle, field, b.element(30), b.element(31)] + filters + [table])
+            }
             if let filter { b.setAttribute(chip, kAXDescriptionAttribute, filter) }
             b.setAttribute(table, kAXRowsAttribute, patches.enumerated().map { i, name in
                 let row = b.element(200 + i * 3), cell = b.element(201 + i * 3), text = b.element(202 + i * 3)
@@ -130,7 +138,14 @@ struct PatchBrowserTests {
                 runtime: runtime, instrument: { _ in instrument }, stripButtons: { [self] name in
                     onStripRead?(self)
                     return name == tracks[selected] ? strip : nil
-                }, ranges: PatchBrowser.Rows(count: { _ in self.patches.count }, row: { _, i in self.b.element(200 + i * 3) }),
+                }, ranges: PatchBrowser.Rows(count: { _ in
+                    // AXConfirm exposes the chip before its results clear the editor.
+                    if self.chipRedrawPending {
+                        self.chipRedrawPending = false
+                        self.b.setAttribute(self.field, kAXValueAttribute, "")
+                    }
+                    return self.patches.count
+                }, row: { _, i in self.b.element(200 + i * 3) }),
                 readSetting: { _ in
                     self.settingReads += 1
                     if self.sortedMode == "changedSetting", self.settingReads > 1 { return "Other" }
@@ -389,7 +404,7 @@ struct PatchBrowserTests {
         #expect(logic.fieldText == "pending" && !logic.filtered && logic.shown)
     }
 
-    @Test(arguments: ["ordinary", "retained", "noSetting", "slow", "duplicate", "descending", "windowMenu", "lateMenu", "duplicateMenu", "changedTrack", "changedSetting"])
+    @Test(arguments: ["ordinary", "chipRedraw", "retained", "noSetting", "slow", "duplicate", "descending", "windowMenu", "lateMenu", "duplicateMenu", "changedTrack", "changedSetting"])
     func sortedBrowserUsesRangesAndAccountsForEveryLoad(_ mode: String) async throws {
         let logic = Logic()
         logic.shown = true
@@ -447,9 +462,23 @@ struct PatchBrowserTests {
         b.setAttribute(e(37), "AXVerticalScrollBar", e(38))
         b.setAttribute(e(38), kAXValueAttribute, 0.3)
         logic.sortedMode = mode
+        if mode == "chipRedraw" {
+            logic.priorChip = true
+            logic.draw(filter: nil)
+            logic.onSearch = { model in
+                model.priorChip = model.b.attributeValue(model.chip, kAXDescriptionAttribute as String) as? String == "Vintage"
+                model.draw(filter: nil)
+                model.chipRedrawPending = true
+            }
+        }
         let path = "Bass/Sub Bass"
         let answer = await logic.load(path, name: logic.tracks[1], disk: [path, "Piano/Studio Grand"])
-        #expect(logic.confirmations == 0)
+        if mode == "chipRedraw" {
+            #expect(logic.confirmations == 1 && logic.priorChip)
+            #expect(!logic.chipRedrawPending)
+        } else {
+            #expect(logic.confirmations == 0)
+        }
         #expect(logic.rowReads == 0)
         #expect(answer["lookup_method"] as? String == "sorted_name")
         #expect(logic.fieldText == "pending")

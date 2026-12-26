@@ -107,6 +107,11 @@ private struct MIDIExportPanelFixture {
             else { b.setChildren(list, []) }
             b.setChildren(b.element(37), [name, save, cancel, popup, browser])
         }
+        let renewed = b.element(47)
+        b.setRole(renewed, "AXMenuItem")
+        b.setAttribute(renewed, kAXTitleAttribute as String, "모든 MIDI 트랙을 MIDI 파일로…")
+        b.setAttribute(renewed, "AXIdentifier", "globalMenuItemCall:")
+        if fault == "stale_mark" || fault == "really_disabled" { b.setAttribute(leaf, "AXEnabled", false) }
         b.setAttribute(name, kAXValueAttribute as String, "initial.mid")
         b.setAttribute(path, kAXValueAttribute as String, "")
         runtime = b.makeLogicRuntime(appElement: app, attributeValueHandler: { element, attribute in
@@ -175,7 +180,17 @@ private struct MIDIExportPanelFixture {
             }
             return true
         }, performActionHandler: { element, action in
-            if CFEqual(element, leaf), action == kAXPressAction as String {
+            if fault == "stale_mark" || fault == "really_disabled" {
+                // Logic brings the marks up to date, with new submenu items, when the File menu opens.
+                if CFEqual(element, file), action == kAXPressAction as String {
+                    b.setAttribute(file, "AXSelected", true)
+                    b.setAttribute(renewed, "AXEnabled", fault == "stale_mark")
+                    b.setChildren(submenu, [selection, renewed])
+                    return true
+                }
+                if CFEqual(element, menu), action == kAXCancelAction as String { b.setAttribute(file, "AXSelected", false); return true }
+            }
+            if CFEqual(element, leaf) || CFEqual(element, renewed), action == kAXPressAction as String {
                 if fault == "foreign_window" {
                     let other = b.element(46)
                     b.setRole(other, "AXWindow")
@@ -363,6 +378,24 @@ func midiExportCancelsOnlyOwnedSurfaces(fault: String) async throws {
         #expect(ui.panel == (fault == "duplicate" ? "not_opened" : "closed"))
         let actions = f.pressed
         #expect(actions == (fault == "duplicate" ? [] : fault == "replace" ? [7, 10, 35, 11] : [7, 33, 11]))
+    }
+}
+
+// Live 12-27: the first export after a project opened was refused, because the closed File menu still showed the item disabled.
+@MainActor @Test(arguments: ["stale_mark", "really_disabled"])
+func midiExportRefreshesAStaleDisabledMenuItem(fault: String) async throws {
+    let temporary = try ExportTemporaryFiles.temporaryExportFile()
+    defer { ExportTemporaryFiles.cleanupTemporaryExportFile(temporary) }
+    let f = MIDIExportPanelFixture(destination: temporary.fileURL, fault: fault)
+    if fault == "stale_mark" {
+        try await f.driver().exportAll(to: temporary.fileURL)
+        #expect(f.savePresses == 1 && f.cancelPresses == 0)
+    } else {
+        do {
+            try await f.driver().exportAll(to: temporary.fileURL)
+            Issue.record("A disabled command was pressed")
+        } catch { #expect(String(describing: error).contains("control_disabled_or_unreadable")) }
+        #expect(f.savePresses == 0)
     }
 }
 
