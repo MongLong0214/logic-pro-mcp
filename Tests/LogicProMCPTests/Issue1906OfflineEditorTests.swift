@@ -325,7 +325,8 @@ struct Issue1906OfflineEditorTests {
                 openDocuments: { self.open + (self.front.map { [$0] } ?? []) },
                 open: { p in self.log.append("open"); self.front = p; return true },
                 frontDocument: { self.frontNeverArrives ? nil : self.front },
-                saveFront: {
+                save: { path in
+                    guard self.front == path else { return false }
                     self.log.append("save")
                     if self.saveFails { return false }
                     guard let f = self.front, let url = try? OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: f)),
@@ -915,5 +916,108 @@ struct Issue1906OfflineEditorTests {
         #expect(try d.marker("#2").name == "2nd")
         let rec = try #require(d.textRecord(slot: 24))
         #expect(String(decoding: d.bytes[rec.payload..<rec.end], as: UTF8.self).contains("\\uc0 2nd}"))
+    }
+}
+
+extension Issue1906OfflineEditorTests {
+    @Test func linkedAlternativeCannotRedirectCopy() async throws {
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
+        let source = try Self.makeProject(in: dir)
+        let alt = source.appendingPathComponent("Alternatives/000")
+        let original = dir.appendingPathComponent("Original")
+        try FileManager.default.moveItem(at: alt, to: original)
+        try FileManager.default.createSymbolicLink(at: alt, withDestinationURL: original)
+        let target = dir.appendingPathComponent("Copy.logicx")
+        let logic = FakeLogic()
+        let result = await OfflineProjectEditor.run(request(source, target, [.tempo(bpm: 135)]), session: logic.session())
+        #expect(!result.success)
+        #expect(logic.log.isEmpty)
+        #expect(try Data(contentsOf: original.appendingPathComponent("ProjectData")) == Data(Self.projectBytes()))
+        #expect(!FileManager.default.fileExists(atPath: target.path))
+    }
+
+    @Test func ownedReplacementDuringInventoryIsNeverEdited() async throws {
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
+        let source = try Self.makeProject(in: dir)
+        let logic = FakeLogic()
+        #expect(OfflineProjectEditor.recordOwned(source, ledger: logic.ledger))
+        var session = logic.session()
+        session.openDocuments = {
+            do {
+                try FileManager.default.moveItem(at: source, to: dir.appendingPathComponent("Prior.logicx"))
+                _ = try Self.makeProject(in: dir)
+                return []
+            } catch { return nil }
+        }
+        let result = await OfflineProjectEditor.run(request(source, nil, [.tempo(bpm: 135)]), session: session)
+        #expect(!result.success)
+        #expect(logic.log.isEmpty)
+        #expect(try OfflineProjectEditor.load(source).bytes == Self.projectBytes())
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).count == 2)
+    }
+
+    @Test func conflictingSecondImportLeavesOwnedMediaAlone() async throws {
+        typealias Audio = Issue1906OfflineRegionsTests
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
+        let source = try Self.makeProject(in: dir, bytes: Audio.audioProjectBytes())
+        let media = source.appendingPathComponent("Media/Audio Files")
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+        try Data([42]).write(to: media.appendingPathComponent("Two.wav"))
+        let logic = FakeLogic()
+        #expect(OfflineProjectEditor.recordOwned(source, ledger: logic.ledger))
+        let edits = try ["One.wav", "Two.wav"].enumerated().map { i, name -> [String: Any] in
+            let wav = dir.appendingPathComponent(name)
+            try Data(Audio.wav()).write(to: wav)
+            return ["field":"import_wav", "region":"#1", "tick":80000 + i * 4000, "value":wav.path]
+        }
+        let req = try OfflineProjectEditor.parse(["source":source.path, "owned":true, "edits":edits])
+        let result = await OfflineProjectEditor.run(req, session: logic.session())
+        #expect(!result.success)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: media.path) == ["Two.wav"])
+        #expect(try Data(contentsOf: media.appendingPathComponent("Two.wav")) == Data([42]))
+        let attempted = try #require(result.json["write_attempted"] as? Bool)
+        #expect(!attempted)
+        #expect(result.json["backup"] == nil)
+        #expect(logic.log.isEmpty)
+    }
+
+    @Test func minimumSignedIntegerIsRefused() {
+        #expect(throws: LogicProjectData.Failure.self) {
+            _ = try OfflineProjectEditor.parse(["source":"/tmp/A.logicx", "owned":true,
+                "edits":[["field":"track_color", "channel":"Audio 1", "value":Int.min]]])
+        }
+        #expect(throws: LogicProjectData.Failure.self) {
+            _ = try TimelineEdit.parse(field: "flex_move", ["region":"#1", "note":1, "by_ticks":Int.min])
+        }
+    }
+}
+
+extension Issue1906OfflineEditorTests {
+    @Test func failedOwnedCommitRemovesNewWAVAndReportsBackup() async throws {
+        typealias Audio = Issue1906OfflineRegionsTests
+        let (dir, scratch) = try Self.tempDir()
+        defer { scratch.remove() }
+        let source = try Self.makeProject(in: dir, bytes: Audio.audioProjectBytes())
+        let logic = FakeLogic()
+        #expect(OfflineProjectEditor.recordOwned(source, ledger: logic.ledger))
+        let wav = dir.appendingPathComponent("New.wav")
+        try Data(Audio.wav()).write(to: wav)
+        let req = try OfflineProjectEditor.parse(["source":source.path, "owned":true, "edits":[
+            ["field":"import_wav", "region":"#1", "tick":80000, "value":wav.path] as [String: Any]]])
+        let alt = source.appendingPathComponent("Alternatives/000")
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: alt.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: alt.path) }
+        let result = await OfflineProjectEditor.run(req, session: logic.session())
+        #expect(!result.success)
+        let attempted = try #require(result.json["write_attempted"] as? Bool)
+        #expect(attempted)
+        let backup = try #require(result.json["backup"] as? String)
+        #expect(FileManager.default.fileExists(atPath: backup))
+        #expect(!FileManager.default.fileExists(atPath: source.appendingPathComponent("Media").path))
+        #expect(result.json["media_residuals"] == nil)
+        #expect(logic.log.isEmpty)
     }
 }

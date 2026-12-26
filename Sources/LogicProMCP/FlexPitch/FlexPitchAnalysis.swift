@@ -30,9 +30,9 @@ extension LogicProjectData {
                 && $0.owner == Self.u16(bytes, region.entryHead + Audio.entryPieceAt)
         }
         guard recordsForEntry.count <= 1 else { return "ambiguous_audio_region" }
-        let audio = recordsForEntry.first
-        if let audio, audio.payloadSize < Audio.regionFramesAt + 4 { return "truncated_audio_region" }
-        let length = audio.map { Self.u32(bytes, $0.payload + Audio.regionFramesAt) }
+        guard let audio = recordsForEntry.first else { return "missing_audio_region" }
+        guard audio.payloadSize >= Audio.regionFramesAt + 4 else { return "truncated_audio_region" }
+        let length = Self.u32(bytes, audio.payload + Audio.regionFramesAt)
         guard let limit = records.first(where: {
             $0.tag == "qSvE" && $0.payload <= region.entryHead && region.entryHead < $0.end
         })?.end else { return "missing_song" }
@@ -64,7 +64,7 @@ extension LogicProjectData {
                 guard kind == 3 || kind == 0, seen == notes.count,
                       Self.u32(bytes, at + F.length) == 0,
                       next + 8 <= limit, bytes[next + 7] != F.mark else { return "unsupported_flex_marker" }
-                if let length, length != frame { return "flex_end_outside_region" }
+                if length != frame { return "flex_end_outside_region" }
                 return nil
             }
             previousFrame = frame
