@@ -122,6 +122,23 @@ struct OfflineOrganizeTests {
         return params
     }
 
+    @Test func ambiguousPeerDoesNotBlockBoundRename() throws {
+        var data = try LogicProjectData(bytes: Self.projectBytes(["Kick_01.wav", "Bass", "Pad"]))
+        let second = try data.trackObject(forChannel: "Audio 2")
+        let third = try data.trackObject(forChannel: "Audio 3")
+        LogicProjectData.put32(&data.bytes, third.record.payload + 16, second.objectID)
+        let plan = try OfflineOrganize.plan(data, options: .init(steps: [.name]))
+        #expect(plan.steps.map(\.channels) == [["Audio 1"]])
+        #expect(plan.result[1].channel == nil)
+        #expect(plan.result[1].color == nil)
+        let reasons = plan.json["left_alone"]?.arrayValue?.compactMap { $0.objectValue?["reason"]?.stringValue } ?? []
+        #expect(reasons.contains("track object unread: multiple Environment records for one arrange row"))
+        let override = OfflineOrganize.Override(channel: "Audio 3", group: nil, name: "Lead", color: nil)
+        #expect(throws: LogicProjectData.Failure.self) {
+            try OfflineOrganize.plan(data, options: .init(overrides: [override], steps: [.name]))
+        }
+    }
+
     @Test func explicitOtherStillCleansName() throws {
         let data = try LogicProjectData(bytes: Self.projectBytes(["Kick_01.wav", "Take_02.wav"]))
         let options = OfflineOrganize.Options(overrides: [
@@ -321,6 +338,7 @@ struct OfflineOrganizeTests {
         #expect(tracks.compactMap { $0.objectValue?["signal"]?.stringValue } == ["instrument", "none", "none"])
         #expect(tracks[1].objectValue?["instrument_component"]?.objectValue?["manufacturer"] == .string("Fake"))
         #expect(tracks[2].objectValue?["instrument_component"] == .null)
+        #expect(tracks[2].objectValue?["instrument_component_unread"]?.stringValue != nil)
         #expect(plan.steps.map(\.channels) == [["Inst 1"]])
     }
 
@@ -501,6 +519,24 @@ struct OfflineOrganizeTests {
         #expect(plan.json["unclassified_ratio"] == .double(0.2))
         #expect(try OfflineOrganize.plan(data, options: .init(overrides: [.init(channel: "Audio 4", group: nil, name: "Hard", color: nil)], steps: [.name]))
             .result.map(\.name)[3] == "Hard")
+    }
+
+    @Test("A summing stack names the existing exclusive Aux without replacing its object")
+    func reusedAuxName() throws {
+        var data = try LogicProjectData(bytes: Self.projectBytes(["Lead Vox", "Vox 2"], aux: true))
+        let stub = try #require(data.records.first { $0.tag == "OCuA" && $0.owner == 700 })
+        // A never-used return has a bare 201-byte channel with its routing UUIDs at the end.
+        let bare = Array(data.bytes[stub.payload..<(stub.payload + 153)]) + Array(data.bytes[(stub.end - 48)..<stub.end])
+        data = try data.replacingPayload(of: stub, with: bare)
+        try data.prepareReturn(for: "Bus 1")
+        let members = ["Audio 1", "Audio 2"]
+        for member in members { try data.setOutput(member, to: "Bus 1") }
+        let original = try data.trackObject(forChannel: "Aux 1").objectID
+        try data.createTrackStack(name: "Vocals", members: members, summing: true)
+        #expect(try data.trackObject(forChannel: "Aux 1").objectID == original)
+        let rows = try OfflineOrganize.rows(data)
+        #expect(rows.first { $0.channel == "Aux 1" }?.name == "Vocals")
+        #expect(rows.filter { $0.depth == 1 }.compactMap(\.channel) == members)
     }
 
     @Test("summing stacks when asked for: the members feed the stack's strip, the first takes the free Aux, the next a new one")

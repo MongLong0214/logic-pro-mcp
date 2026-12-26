@@ -56,7 +56,7 @@ extension LogicProjectData {
                 let onBus = Set(chans.filter { $0.inUse && $0.destination == shared.own }.map(\.owner))
                 let fed = chans.filter { $0.inUse && $0.label.hasPrefix("Aux ") && $0.input == shared.own }
                 if onBus == Set(feeders.map(\.owner)), fed.count == 1 {
-                    return try makeMainTrack(ofAux: fed[0], bus: shared.label, members: ordered, rows: rows)
+                    return try makeMainTrack(ofAux: fed[0], name: name, bus: shared.label, members: ordered, rows: rows)
                 }
             }
         }
@@ -322,7 +322,7 @@ extension LogicProjectData {
 
     /// `stack_reuse`: the aux only the members feed becomes the main track; no channel, route or
     /// sequence changes. Measured with the aux's own track, if any, at the top level and holding nothing.
-    private mutating func makeMainTrack(ofAux aux: RoutedChannel, bus: String, members: [Int], rows: [ArrangeRow]) throws {
+    private mutating func makeMainTrack(ofAux aux: RoutedChannel, name: String, bus: String, members: [Int], rows: [ArrangeRow]) throws {
         let hdr = Self.recordHeader, header = try trackObject(forChannel: aux.label).objectID
         let table = records[try indexTable()]
         guard Self.tableEntries(Array(bytes[table.payload..<table.end])).contains(where: { $0.id == header }) else {
@@ -354,6 +354,7 @@ extension LogicProjectData {
         next.renumberTrackRuns()
         try next.syncSongRowCount()
         try next.syncRegionTracks()
+        try next.renameTrack(aux.label, to: name)
         try next.selectTrack(header, flagged: true)
         self = next
     }

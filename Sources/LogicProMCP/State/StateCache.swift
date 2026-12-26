@@ -52,29 +52,48 @@ actor StateCache {
                              capture: SessionPopulationObservation.Capture? = nil,
                              request: SessionPopulationObservation.Request? = nil,
                              stoppingWhen stop: @Sendable () -> Bool = { false }) -> Bool {
-        guard !Task.isCancelled, !stop() else { return false }
+        storeSessionReport(id: id, json: json, capturedEpoch: capturedEpoch, capturedPath: capturedPath,
+                           capture: capture, request: request, stoppingWhen: stop) == .retained
+    }
+
+    enum ReportStorage: String, Sendable {
+        case retained, cancelled, ownershipLost, unboundPath, reportTooLarge, epochChanged, pathChanged
+        case captureIDMismatch, captureEpochMismatch, capturePathMismatch, contentEncodingFailed, combinedSizeExceeded
+    }
+
+    func storeSessionReport(id: String, json: String, capturedEpoch: UInt64, capturedPath: String?,
+                            capture: SessionPopulationObservation.Capture? = nil,
+                            request: SessionPopulationObservation.Request? = nil,
+                            stoppingWhen stop: @Sendable () -> Bool = { false }) -> ReportStorage {
+        guard !Task.isCancelled else { return .cancelled }
+        guard !stop() else { return .ownershipLost }
         let now = sessionCaptureNow()
         sessionReports.removeAll { $0.expiresAt <= now || $0.projectEpoch != projectEpoch }
-        guard Self.sessionReportHasBoundPath(capturedPath),
-              json.utf8.count <= Self.sessionCaptureByteLimit,
-              capturedEpoch == projectEpoch, capturedPath == project.filePath else { return false }
-        // Native values preserve provenance fields deliberately omitted by Codable (for
-        // example TrackState.liveIdentityBacked). Encoding here only measures bounded storage.
+        guard Self.sessionReportHasBoundPath(capturedPath) else { return .unboundPath }
+        let reportBytes = json.utf8.count
+        guard reportBytes <= Self.sessionCaptureByteLimit else { return .reportTooLarge }
+        guard capturedEpoch == projectEpoch else { return .epochChanged }
+        guard capturedPath == project.filePath else { return .pathChanged }
+        // Encoding only measures bounded storage. Keep the original native provenance.
         if let capture {
-            guard capture.captureID == id, capture.projectEpoch == capturedEpoch,
-                  capture.project.filePath == capturedPath,
-                  let data = try? JSONEncoder().encode(InspectionContent(
-                    project: capture.project, tracks: capture.tracks, strips: capture.channelStrips)),
-                  data.count + json.utf8.count <= Self.sessionCaptureByteLimit else { return false }
+            guard capture.captureID == id else { return .captureIDMismatch }
+            guard capture.projectEpoch == capturedEpoch else { return .captureEpochMismatch }
+            guard capture.project.filePath == capturedPath else { return .capturePathMismatch }
+            guard let data = try? JSONEncoder().encode(InspectionContent(
+                project: capture.project, tracks: capture.tracks, strips: capture.channelStrips)) else {
+                return .contentEncodingFailed
+            }
+            guard data.count + reportBytes <= Self.sessionCaptureByteLimit else { return .combinedSizeExceeded }
         }
-        guard !Task.isCancelled, !stop() else { return false }
+        guard !Task.isCancelled else { return .cancelled }
+        guard !stop() else { return .ownershipLost }
         if sessionReports.count == Self.sessionCaptureLimit { sessionReports.removeFirst() }
         sessionReports.append(RetainedSessionReport(
             id: id, json: json, projectEpoch: capturedEpoch, projectPath: capturedPath,
             hasDocument: hasDocument, capture: capture, request: request,
             expiresAt: now.advanced(by: Self.sessionCaptureLifetime)
         ))
-        return true
+        return .retained
     }
 
     func retainedSessionReport(id: String) -> String? {

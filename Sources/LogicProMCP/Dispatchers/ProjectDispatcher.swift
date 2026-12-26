@@ -577,7 +577,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 }
                 // Keep incomplete/cold reads available, but do not create a name-bound handle.
                 if !bound { return toolTextResult(json) }
-                guard await cache.retainSessionReport(
+                let storage = await cache.storeSessionReport(
                     id: report.snapshotId, json: json,
                     capturedEpoch: capture.projectEpoch, capturedPath: capture.project.filePath,
                     capture: capture, request: request,
@@ -585,16 +585,19 @@ struct ProjectDispatcher: OperationTraceDispatching {
                         acquireSessionPopulation != nil &&
                             (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil
                     }
-                ) else {
-                    if acquireSessionPopulation != nil {
-                        do { try SessionPopulationObservation.requireOwnedAcquisition() }
-                        catch { return acquisitionFailure(error) }
-                    }
-                    return toolStateCResult(.staleSnapshot,
-                        hint: "capture could not be retained (project changed, document closed, or report exceeds 2 MiB); no reusable snapshot was issued",
-                        extras: uiEffectExtras(capturedUIEffects))
+                )
+                guard storage != .retained else { return toolTextResult(json) }
+                if acquireSessionPopulation != nil {
+                    do { try SessionPopulationObservation.requireOwnedAcquisition() }
+                    catch { return acquisitionFailure(error) }
                 }
-                return toolTextResult(json)
+                var extras = uiEffectExtras(capturedUIEffects)
+                extras["retention_failure"] = storage.rawValue
+                extras["report_bytes"] = json.utf8.count
+                extras["retention_limit_bytes"] = StateCache.sessionCaptureByteLimit
+                return toolStateCResult(.staleSnapshot,
+                    hint: "capture could not be retained (\(storage.rawValue)). No reusable snapshot was issued.",
+                    extras: extras)
             } catch {
                 // Honest Contract: a serialization failure must NOT be returned
                 // as a success-shaped body. Fail loud with isError=true.

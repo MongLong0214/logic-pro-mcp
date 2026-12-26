@@ -148,24 +148,31 @@ extension LogicProjectData {
     }
 
     /// Logic stores a byte count and an even-padded title before a 279-byte tail.
-    /// TrackAdd offsets use a 12-byte title. Extended headers in the track
-    /// fixtures keep their size when renamed. Only the unnamed 345-byte
-    /// layout reserves the reference offsets despite its zero count.
+    /// Region automation only reads the object. Index entries also need a known
+    /// layout for the kind, index and fresh word. An unnamed 345-byte header
+    /// reserves the same space as a 12-byte title.
+    static func sequenceObjectOffset(size: Int, nameLength: Int, indexEntry: Bool) -> Int? {
+        let padded = nameLength + (nameLength & 1)
+        let end = Regions.nameAt + 2 + padded
+        switch (size, padded) {
+        case (345, 0): return TrackAdd.seqObjectAt
+        case (345, 12), (345, 16), (320, 12): break
+        default:
+            if indexEntry && size - end != 279 { return nil }
+        }
+        let offset = end + AutomationFormat.objectAfterName
+        return offset + 4 <= size ? offset : nil
+    }
+
     func sequenceShift(_ q: Record) throws -> Int {
         guard q.tag == "qeSM", q.payloadSize >= Regions.nameAt + 2 else {
             throw Failure.outOfRange("invalid sequence header")
         }
-        let end = nameEnd(q)
-        let padded = end - q.payload - Regions.nameAt - 2
-        switch (q.payloadSize, padded) {
-        case (345, 0): return 0
-        case (345, 12), (345, 16), (320, 12): break
-        default:
-            guard q.end - end == 279 else {
-                throw Failure.outOfRange("unknown sequence layout for index-table entry")
-            }
+        let length = Self.u16(bytes, q.payload + Regions.nameAt)
+        guard let offset = Self.sequenceObjectOffset(size: q.payloadSize, nameLength: length, indexEntry: true) else {
+            throw Failure.outOfRange("unknown sequence layout for index-table entry")
         }
-        return end + AutomationFormat.objectAfterName - q.payload - TrackAdd.seqObjectAt
+        return offset - TrackAdd.seqObjectAt
     }
 
     /// Whether `id`'s table entry leads to a track triple carrying `id` (`_sound_entry`).
