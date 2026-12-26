@@ -2263,7 +2263,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         let matches = controls.filter {
             guard AXHelpers.getRole($0, runtime: ax) == kAXCheckBoxRole as String,
                   let description = AXHelpers.getDescription($0, runtime: ax) else { return false }
-            return AXLocalePolicy.trackRecordEnableCheckbox.matches(description, mode: .exact)
+            return UIFlow.arm.matches(description, mode: .exact)
                 || AXLocalePolicy.trackRecordEnableRecording.matches(description, mode: .exact)
                 || AXLocalePolicy.trackRecordButton.matches(description, mode: .exact)
         }
@@ -2344,8 +2344,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     static func performTrackWrite(operation: String, params: [String: String], runtime: Runtime) async -> ChannelResult {
         func write() async -> ChannelResult {
             switch operation {
-            case "track.set_mute": return runtime.setTrackToggle(params, AXLocalePolicy.trackMuteButton.canonical)
-            case "track.set_solo": return runtime.setTrackToggle(params, AXLocalePolicy.trackSoloButton.canonical)
+            case "track.set_mute": return runtime.setTrackToggle(params, UIFlow.mute.canonical)
+            case "track.set_solo": return runtime.setTrackToggle(params, UIFlow.solo.canonical)
             case "track.set_arm": return runtime.setTrackToggle(params, AXLocalePolicy.trackRecordButton.canonical)
             case "track.set_automation":
                 if ControlSelection.covered == .automation {

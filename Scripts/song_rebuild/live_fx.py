@@ -1,9 +1,13 @@
 """Pipeline live stage: apply a per-part stock FX plan to a private copy of the certified arrangement project, save, reopen, AX readback, bounce. argv: folder plan.json"""
 import importlib.util, json, os, shutil, sys, time
 from pathlib import Path
+from Scripts import ui_flows
 from Scripts.score_rebuild import unattended as u,logic,proof,locales,exchange as ex
 from Scripts.score_rebuild.storage import private_dir,read_json,digest
 from Scripts.score_rebuild.logic import ensure,one
+
+ROOM = {"scope": "ChromaVerb", "role": "AXPopUpButton", "label": "Room Type:", "option": "Concert Hall"}
+
 
 def native_format(root,name):
     """<name>.wav becomes the 24-bit bounce; the float one is kept as '<name> float.wav'. Refuses unless both are the same sound."""
@@ -99,13 +103,13 @@ def work(s,folder,kind,score,path,hashes):
             need=bool(shelf or master)
             s.focus(k)
             def plug():return strip_plugs(k)[1]['Channel EQ']
-            def bypass():return s.get(plug(),'CheckBox','바이패스')
+            def bypass():return s.get(plug(),'CheckBox',ui_flows.find('eq_bypass', s.locale)['title'])
             if write and need and s.v(bypass(),'Value'):
-                s.click(s.project(),bypass());time.sleep(.5)
+                s.drive_toggle('eq_bypass',s.project(),bypass,0);time.sleep(.5)
             ensure(bool(s.v(bypass(),'Value'))==(not need),'EQ bypass state')
             if not need:
                 print('eq',line.role,'bypassed',flush=True);return
-            s.click(s.project(),s.get(plug(),'Button','열기'))
+            s.click(s.project(),s.get(plug(),'Button',ui_flows.label('열기', 'open', s.locale)))
             w=plugwin('Channel EQ')
             try:
                 descs={}
@@ -113,7 +117,9 @@ def work(s,folder,kind,score,path,hashes):
                     if r=='AXSlider':
                         try:descs[s.v(e,'Description')]=e
                         except RuntimeError:pass
-                g=descs['Gain'];hg=descs['High Shelf Gain'];hf=descs['High Shelf Frequency']
+                g=descs[ui_flows.slider('Channel EQ','Gain',0.05, s.locale)]
+                hg=descs[ui_flows.slider('Channel EQ','High Shelf Gain',0.05, s.locale)]
+                hf=descs[ui_flows.slider('Channel EQ','High Shelf Frequency',0.5, s.locale)]
                 if write:
                     if shelf:drive(w,hf,3200,0.5,line.role+' shelf freq');drive(w,hg,shelf,0.05,line.role+' shelf gain')
                     drive(w,g,master,0.05,line.role+' EQ master')
@@ -140,7 +146,7 @@ def work(s,folder,kind,score,path,hashes):
             details=list(ex.deep(s,ex.inspector(s)))
             items=[e for e,r in details if r=='AXLayoutItem']
             strip=one([e for e in items if s.titles[k] in s.desc(e)],'strip')
-            return strip,{s.v(e,'Description') or s.v(e,'Title'):e for e,r in ex.deep(s,strip) if r=='AXGroup' and s.find(e,'Button','열기',depth=1)}
+            return strip,{s.v(e,'Description') or s.v(e,'Title'):e for e,r in ex.deep(s,strip) if r=='AXGroup' and s.find(e,'Button',ui_flows.label('열기', 'open', s.locale),depth=1)}
         def plugwin(name):
             time.sleep(1.2)
             v=s.front(); s.at(v)
@@ -156,7 +162,7 @@ def work(s,folder,kind,score,path,hashes):
             for row in walk(v):
                 if s.v(row,'Role')!='AXRow':continue
                 cells=list(walk(row,4))
-                if any(s.v(c,'Role')=='AXStaticText' and s.v(c,'Value')=='Room Type:' for c in cells):
+                if any(s.v(c,'Role')=='AXStaticText' and s.v(c,'Value')==ui_flows.find('chromaverb_room_type', s.locale)['label'] for c in cells):
                     return [s.v(c,'Value') for c in cells if s.v(c,'Role')=='AXPopUpButton']
         def controls(v):
             def walk(n,d=10):
@@ -180,12 +186,12 @@ def work(s,folder,kind,score,path,hashes):
                 return out
             sl=sliders()
             if len(sl)<3:
-                btn=one([e for e,r in ex.deep(s,v) if r=='AXMenuButton' and s.v(e,'Description')=='보기'],'view button')
+                btn=one([e for e,r in ex.deep(s,v) if r=='AXMenuButton' and s.v(e,'Description')==ui_flows.label('보기', 'View', s.locale)],'view button')
                 s.press(btn,v); time.sleep(.6)
-                items=[e for e,r in ex.deep(s,v,depth=14) if r=='AXMenuItem' and s.v(e,'Title')=='컨트롤']
+                items=[e for e,r in ex.deep(s,v,depth=14) if r=='AXMenuItem' and s.v(e,'Title')==ui_flows.label('컨트롤', 'Controls', s.locale)]
                 if not items:
                     menu=s.find(btn,'Menu',depth=2)
-                    items=[i for i in s.kids(s.get(btn,'Menu',depth=2)) if s.v(i,'Title')=='컨트롤'] if menu else []
+                    items=[i for i in s.kids(s.get(btn,'Menu',depth=2)) if s.v(i,'Title')==ui_flows.label('컨트롤', 'Controls', s.locale)] if menu else []
                 ensure(items,'no Controls item')
                 s.press(items[0],v); time.sleep(1.0)
                 sl=sliders()
@@ -231,7 +237,7 @@ def work(s,folder,kind,score,path,hashes):
         def insert(line,name,params,where=None):
             k=line.region
             strip,_=strip_plugs(k) if where is None else where()
-            slots=[e for e,r in ex.deep(s,strip) if r=='AXButton' and s.v(e,'Description')=='오디오 플러그인']
+            slots=[e for e,r in ex.deep(s,strip) if r=='AXButton' and s.v(e,'Description')==ui_flows.label('오디오 플러그인', 'audio plug-in', s.locale)]
             # 2026-12-19 01:24: the master output strip showed 4 empty audio-plugin slots ('audio slot observed 4');
             # an insert goes into the first empty slot, so take the topmost and log what was seen.
             ensure(slots,'audio slot observed 0')
@@ -251,7 +257,7 @@ def work(s,folder,kind,score,path,hashes):
             hits=[e for e,r in ex.deep(s,top) if r=='AXMenuItem' and s.v(e,'Title')==name]
             ensure(hits,'no hit '+name)
             m=s.get(hits[0],'Menu',depth=1)
-            s.press(one([i for i in s.kids(m) if s.v(i,'Title')=='스테레오'],'stereo'),w)
+            s.press(one([i for i in s.kids(m) if s.v(i,'Title')==ui_flows.label('스테레오', 'Stereo', s.locale)],'stereo'),w)
             v=plugwin(name)
             try:
                 sl=controls(v)
@@ -261,20 +267,20 @@ def work(s,folder,kind,score,path,hashes):
                     for row in walk(v):
                         if s.v(row,'Role')!='AXRow':continue
                         cells=list(walk(row,4))
-                        if any(s.v(c,'Role')=='AXStaticText' and s.v(c,'Value')=='Room Type:' for c in cells):
+                        if any(s.v(c,'Role')=='AXStaticText' and s.v(c,'Value')==ui_flows.find('chromaverb_room_type', s.locale)['label'] for c in cells):
                             pop=one([c for c in cells if s.v(c,'Role')=='AXPopUpButton'],'room popup')
                     ensure(pop,'room type row')
-                    if s.v(pop,'Value')!='Concert Hall':
+                    if s.v(pop,'Value')!=ui_flows.find('chromaverb_room_type', s.locale)['option']:
                         s.press(pop,v);time.sleep(.6)
                         items=[c for c in walk(pop,4) if s.v(c,'Role')=='AXMenuItem']
                         print('room types',[s.v(c,'Title') for c in items],flush=True)
-                        s.press(one([c for c in items if s.v(c,'Title')=='Concert Hall'],'Concert Hall'),v);time.sleep(.8)
+                        s.press(one([c for c in items if s.v(c,'Title')==ui_flows.find('chromaverb_room_type', s.locale)['option']],ui_flows.find('chromaverb_room_type', s.locale)['option']),v);time.sleep(.8)
                     rt=roomtype(v)
-                    ensure(rt==['Concert Hall'],'room type '+str(rt))
+                    ensure(rt==[ui_flows.find('chromaverb_room_type', s.locale)['option']],'room type '+str(rt))
                     print('room',line.role,rt,flush=True)
                     sl=controls(v)
                 for label,target,tol in params(sl):
-                    drive(v,sl[label],target,tol,line.role+' '+name+' '+label)
+                    drive(v,sl[ui_flows.slider(name,label,tol, s.locale)],target,tol,line.role+' '+name+' '+label)
             finally:
                 s.press(s.el(v,'CloseButton'),v,closes=True)
                 logic.wait(lambda:s.done(v),'closed')
@@ -283,12 +289,12 @@ def work(s,folder,kind,score,path,hashes):
             strip,groups=strip_plugs(line.region)
             names=[n for n in groups if n and 'Sampler' in str(n)]
             ensure(len(names)==1,'sampler slot '+str(list(groups)))
-            s.click(s.project(),s.get(groups[names[0]],'Button','열기'))
+            s.click(s.project(),s.get(groups[names[0]],'Button',ui_flows.label('열기', 'open', s.locale)))
             v=plugwin(names[0])
             try:
                 sl=controls(v)
                 print(line.role,'Sampler controls',{d:s.v(e,'ValueDescription') for d,e in sl.items()},flush=True)
-                keys=[k for k in sl if re.search(r'release',k,re.I) and re.search(r'amp|env ?1|^release$',k,re.I)] or [k for k in sl if re.search(r'release',k,re.I)]
+                keys=ui_flows.release_keys(sl, s.locale)
                 ensure(len(keys)==1,'release control ambiguous '+str([k for k in sl if 'elease' in k]))
                 SEC_TO_MS[0]=True
                 try:
@@ -328,16 +334,16 @@ def work(s,folder,kind,score,path,hashes):
         def readback(line):
             k=line.region
             strip,_=strip_plugs(k)
-            groups=[(s.v(e,'Description') or s.v(e,'Title'),e) for e,r in ex.deep(s,strip) if r=='AXGroup' and s.find(e,'Button','열기',depth=1)]
+            groups=[(s.v(e,'Description') or s.v(e,'Title'),e) for e,r in ex.deep(s,strip) if r=='AXGroup' and s.find(e,'Button',ui_flows.label('열기', 'open', s.locale),depth=1)]
             names=[n for n,_ in groups]
             out={}
             for idx,(name,_) in enumerate(groups):
                 if name not in ('Compressor','ChromaVerb','Limiter','Gain') and not (PLAN[line.role].get('release') is not None and 'Sampler' in str(name)):continue
                 strip,_=strip_plugs(k)
-                g=[e for e,r in ex.deep(s,strip) if r=='AXGroup' and s.find(e,'Button','열기',depth=1)][idx]
+                g=[e for e,r in ex.deep(s,strip) if r=='AXGroup' and s.find(e,'Button',ui_flows.label('열기', 'open', s.locale),depth=1)][idx]
                 ensure((s.v(g,'Description') or s.v(g,'Title'))==name,'slot moved')
-                ensure(s.v(s.get(g,'CheckBox','바이패스'),'Value')==False,'bypassed '+name)
-                s.click(s.project(),s.get(g,'Button','열기'))
+                ensure(s.v(s.get(g,'CheckBox',ui_flows.find('eq_bypass', s.locale)['title']),'Value')==False,'bypassed '+name)
+                s.click(s.project(),s.get(g,'Button',ui_flows.label('열기', 'open', s.locale)))
                 v=plugwin(name)
                 key=f'{idx}:{name}'
                 try:

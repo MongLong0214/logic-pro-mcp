@@ -172,7 +172,7 @@ enum ControlSelection {
               AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips,
                   runtime: runtime, requireUniqueMapping: true, allowAll: true) == nil,
               case .success(let controls) = AXHelpers.childrenResult(mixer.strips[index], runtime: runtime.ax),
-              let label = [AXLocalePolicy.trackMuteButton, AXLocalePolicy.trackSoloButton,
+              let label = [UIFlow.mute, UIFlow.solo,
                            AXLocalePolicy.trackRecordButton].first(where: { $0.canonical == name }) else { return nil }
         let matches = controls.filter {
             AXHelpers.getRole($0, runtime: runtime.ax) == kAXButtonRole as String &&
@@ -554,9 +554,9 @@ enum ControlSelection {
             }
             let (button, label): (AXUIElement?, String) = switch field {
             case .mute: (AXLogicProElements.findTrackMuteButton(trackIndex: ordinal, runtime: runtime),
-                         AXLocalePolicy.trackMuteButton.canonical)
+                         UIFlow.mute.canonical)
             case .solo: (AXLogicProElements.findTrackSoloButton(trackIndex: ordinal, runtime: runtime),
-                         AXLocalePolicy.trackSoloButton.canonical)
+                         UIFlow.solo.canonical)
             default: (AXLogicProElements.findTrackArmButton(trackIndex: ordinal, runtime: runtime),
                       AXLocalePolicy.trackRecordButton.canonical)
             }

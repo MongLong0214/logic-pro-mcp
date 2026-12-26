@@ -1734,11 +1734,11 @@ extension AXLogicProElements {
         // and record-arm, and vice versa. Derived from the policy sets rather than passed in, so a
         // caller cannot pair a label set with the wrong identity.
         let id: SelectorID
-        if labels == AXLocalePolicy.trackSoloButton.labels {
+        if labels == UIFlow.solo.labels {
             id = .trackHeaderSoloToggle
-        } else if labels == AXLocalePolicy.trackRecordEnableCheckbox.labels {
+        } else if labels == UIFlow.arm.labels {
             id = .trackHeaderArmToggle
-        } else if labels == AXLocalePolicy.trackInputMonitoringButton.labels {
+        } else if labels == UIFlow.monitor.labels {
             id = .trackHeaderInputMonitoringToggle
         } else {
             id = .trackHeaderMuteToggle
@@ -1835,7 +1835,7 @@ extension AXLogicProElements {
         in header: AXUIElement, ax: AXHelpers.Runtime, observingExposure: AXTrackBinding.Exposure? = nil
     ) -> AXUIElement? {
         findTrackToggleControl(
-            in: header, labels: AXLocalePolicy.trackRecordEnableCheckbox.labels, legacyTitle: "R", ax: ax,
+            in: header, labels: UIFlow.arm.labels, legacyTitle: "R", ax: ax,
             observingExposure: observingExposure
         )
     }
@@ -1844,7 +1844,7 @@ extension AXLogicProElements {
     static func findTrackMuteButton(trackIndex: Int, runtime: Runtime = .production) -> AXUIElement? {
         guard let header = findTrackHeader(at: trackIndex, runtime: runtime) else { return nil }
         return findTrackToggleControl(
-            in: header, labels: AXLocalePolicy.trackMuteButton.labels, legacyTitle: AXLocalePolicy.legacyMuteTitle, runtime: runtime
+            in: header, labels: UIFlow.mute.labels, legacyTitle: AXLocalePolicy.legacyMuteTitle, runtime: runtime
         )
     }
 
@@ -1852,7 +1852,7 @@ extension AXLogicProElements {
     static func findTrackSoloButton(trackIndex: Int, runtime: Runtime = .production) -> AXUIElement? {
         guard let header = findTrackHeader(at: trackIndex, runtime: runtime) else { return nil }
         return findTrackToggleControl(
-            in: header, labels: AXLocalePolicy.trackSoloButton.labels, legacyTitle: AXLocalePolicy.legacySoloTitle, runtime: runtime
+            in: header, labels: UIFlow.solo.labels, legacyTitle: AXLocalePolicy.legacySoloTitle, runtime: runtime
         )
     }
 
@@ -1891,7 +1891,7 @@ extension AXLogicProElements {
             switch AXHelpers.getAttributeResult(checkbox, kAXDescriptionAttribute as String, runtime: ax)
                 as Result<String?, AXHelpers.AXStatusError> {
             case .success(let description):
-                if AXLocalePolicy.trackInputMonitoringButton.matches(description, mode: .exact) {
+                if UIFlow.monitor.matches(description, mode: .exact) {
                     candidates.append(checkbox)
                 }
             case .failure(let error) where error.isDefinitiveAbsence:
