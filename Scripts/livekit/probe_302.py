@@ -7,6 +7,7 @@ import traceback
 from collections import Counter
 import json
 import re
+import queue
 from pathlib import Path
 import shutil
 import signal
@@ -165,7 +166,7 @@ def compare_take(it, results, name, recording, other, before):
                            f"{recording.get('sequence_ref_unavailable')} {other.get('canonical_notes_unavailable')}")
     params = {"region_ref": ref, "sequence_ref": seq}
     def check(key, live, velocity, verdict):
-        answer, refused = it.call("midi.read_region_events", params)
+        answer, refused = observed_call(it, "midi.read_region_events", params)
         expected = Counter([(0, 480, 83, velocity, 1), (960, 480, 86, 92, 1)])
         field = "sequence_comparison" if answer.get("canonical_notes_complete") else "qualification_comparison"
         results[key] = (not refused and answer.get("region_ref") == ref and raw_events(answer) == live
@@ -200,7 +201,8 @@ def compare_take(it, results, name, recording, other, before):
 
 
 def location(exc):
-    frame = traceback.extract_tb(exc.__traceback__)[-1]
+    frames = traceback.extract_tb(exc.__traceback__)
+    frame = next((f for f in reversed(frames) if f.filename == __file__), frames[-1])
     return f"{Path(frame.filename).name}:{frame.lineno} {type(exc).__name__} {exc}"
 
 
@@ -340,6 +342,57 @@ def prepare_mixer(it):
     mixer_snapshot(it, "tracks")
 
 
+def import_windows(it):
+    # Match the chooser observations used by currentImportChooser while it is polling.
+    app = it.app()
+    focused = it.get(app, "AXFocusedWindow")
+    def describe(node):
+        return {key: it.get(node, key) for key in ("AXRole", "AXSubrole", "AXIdentifier", "AXTitle",
+                                                   "AXDescription", "AXModal", "AXMain")}
+    windows = []
+    for window in it.get(app, "AXWindows") or []:
+        sheets = list(it.get(window, "AXSheets") or [])
+        sheets.extend(c for c in it.ax.children(window) if it.get(c, "AXRole") == "AXSheet" and c not in sheets)
+        windows.append(dict(describe(window), focused=window == focused, sheets=[describe(x) for x in sheets]))
+    return dict(front=it.front(), windows=windows)
+
+
+def observed_call(it, op, params=None):
+    tool, command = op.split(".")
+    front, start = it.front(), time.monotonic()
+    request = it.submit("tools/call", {"name": "logic_" + tool,
+                                      "arguments": {"command": command, "params": params or {}}})
+    recording = op == "tracks.record_sequence"
+    # Permit delivery of a 90-second operation's timeout and restoration evidence.
+    end = start + (90 if recording else 120)
+    it.note(submitted=op, request=request)
+    last = None
+    while True:
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            it.note(unanswered=op, request=request, server_exit=it.server.poll(), last_window=last)
+            raise RuntimeError(f"{op} request {request} no reply after {time.monotonic()-start:.1f}s "
+                               f"server_exit={it.server.poll()} last_window={last}")
+        try:
+            message = it.receive(request, limit=min(.5, remaining) if recording else remaining)
+            break
+        except queue.Empty:
+            if recording:
+                try:
+                    current = import_windows(it)
+                except TimeoutError:
+                    raise
+                except Exception as exc:
+                    current = {"unreadable": location(exc)}
+                if current != last:
+                    it.note(during=op, seconds=round(time.monotonic()-start, 2), window=current)
+                    last = current
+    if "error" in message:
+        it.note(call=op, rpc_error=message["error"])
+        raise RuntimeError(f"{op} {message['error']}")
+    return it.record_reply(op, params, front, start, message["result"])
+
+
 def record_take(it):
     # fit_rail hides the Mixer. Both setup commands need the project strips
     # for exclusive selection, so keep the pane open until relocation ends.
@@ -347,11 +400,17 @@ def record_take(it):
         try:
             prepare_mixer(it)
             distinguish_owner(it)
-            recording, failed = it.call("tracks.record_sequence", {
+            recording, failed = observed_call(it, "tracks.record_sequence", {
                 "bar": 1, "tempo": 120, "target_track": 2, "target_expected_name": it.read_tracks()[2],
                 "notes": "83,0,250,91;86,500,250,92"})
             if failed or recording.get("verified") is not True:
-                raise RuntimeError(f"record_sequence {recording}")
+                detail = recording.get("detail", "")
+                try:
+                    detail = json.loads(detail)
+                except (TypeError, ValueError):
+                    detail = {}
+                raise RuntimeError(f"record_sequence {recording.get('error')} {detail.get('error')} "
+                                   f"missing={recording.get('missing_element')} see records.jsonl")
             return recording
         except TimeoutError:
             raise
@@ -389,7 +448,7 @@ def measure_take(it, results):
     second, = [n for n in it.read_region_names() if n != "Lane302Test"]
     open_events(it, second)
     second_live = live_events(it, 2)
-    other, refused = it.call("midi.read_selected_region_events")
+    other, refused = observed_call(it, "midi.read_selected_region_events")
     results["second-owner"] = (not refused and other.get("event_list_region_path") == second
                                and raw_events(other) == second_live, str(other.get("reason")))
     try:
@@ -435,7 +494,7 @@ def measure(it, expected, results):
     if not any(key[0] == "3 1 1 1" for key in live):
         raise RuntimeError("first live onset disagrees with Arrange")
     if results["wrong-owner"] is None:
-        wrong, failed = it.call("midi.read_region_events", {"region_ref": other.get("region_ref")})
+        wrong, failed = observed_call(it, "midi.read_region_events", {"region_ref": other.get("region_ref")})
         results["wrong-owner"] = (bool(other.get("region_ref")) and failed and wrong.get("reason") in
                                   ("wrong_region", "stale_region_ref"), str(wrong.get("reason")))
 
@@ -448,13 +507,13 @@ def measure(it, expected, results):
     if before[2] != 1 or len(before[1]) != region_count:
         raise RuntimeError("fixture selection not unique")
     name = "Lane302Test"
-    answer, error = it.call("midi.read_selected_region_events")
+    answer, error = observed_call(it, "midi.read_selected_region_events")
     after = view(it)
     detail = f"{answer.get('reason')} {answer.get('canonical_notes_unavailable', '')} {summary(window_reading(it)[1])}"
     consistent = not error and agrees(answer, expected, 7680)
     rows = answer.get("notes", [])
     if answer.get("region_ref") and recording.get("sequence_ref"):
-        foreign, failed = it.call("midi.read_region_events", {"region_ref": answer["region_ref"],
+        foreign, failed = observed_call(it, "midi.read_region_events", {"region_ref": answer["region_ref"],
                                                               "sequence_ref": recording["sequence_ref"]})
         results["wrong-sequence"] = (failed and foreign.get("reason") == "wrong_sequence_region",
                                      str(foreign.get("reason")))
@@ -481,7 +540,7 @@ def measure(it, expected, results):
     _, empty_view = window_reading(it)
     if it.read_regions_selected() != 0:
         raise RuntimeError("selection did not clear")
-    refused, failed = it.call("midi.read_selected_region_events")
+    refused, failed = observed_call(it, "midi.read_selected_region_events")
     results["empty-selection"] = (failed and refused.get("reason") == "no_region_selected"
                                   and it.read_regions_selected() == 0,
                                   f"{refused.get('reason')} {refused.get('selection_gap')} bars={empty_view['scrollbars']}")
