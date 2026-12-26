@@ -61,7 +61,7 @@ func testLoudnessStereoSine997HzMinus23Dbfs(sampleRate: Double) throws {
     #expect(abs(try #require(loudness.loudnessRangeLu)) < 0.1)
     #expect(abs(try #require(loudness.momentaryMaxLufs) - (-23.0)) < 0.2)
     #expect(abs(try #require(loudness.shortTermMaxLufs) - (-23.0)) < 0.2)
-    #expect(abs(loudness.truePeakDbtp - (-23.0)) < 0.2)
+    #expect(abs(try #require(loudness.truePeakDbtp) - (-23.0)) < 0.2)
     // Compatibility fields keep their meaning.
     #expect(result.loudnessMethod == "rms_estimate")
     #expect(result.loudnessEstimateLufs == result.rmsDbfs)
@@ -91,8 +91,8 @@ func testLoudnessStereoSine997HzMinus23Dbfs(sampleRate: Double) throws {
     let result = measure(url)
     let loudness = try #require(result.loudness)
     #expect(abs(result.peakDbfs - (-3.0103)) < 0.2)
-    #expect(abs(loudness.truePeakDbtp - 0.0) < 0.2)
-    #expect(loudness.truePeakDbtp >= result.peakDbfs)
+    #expect(abs(try #require(loudness.truePeakDbtp) - 0.0) < 0.2)
+    #expect(try #require(loudness.truePeakDbtp) >= result.peakDbfs)
     #expect(loudness.truePeakOversampling == 4)
     #expect(result.truePeakDbfs == loudness.truePeakDbtp)
 }
@@ -106,13 +106,22 @@ func testLoudnessStereoSine997HzMinus23Dbfs(sampleRate: Double) throws {
 
 @Test func testLoudnessSilenceHasNilIntegratedWithReason() throws {
     let url = try writeSignal(sampleRate: 48_000, seconds: 5) { _, _ in 0 }
-    let loudness = try #require(measure(url).loudness)
+    let result = measure(url)
+    let loudness = try #require(result.loudness)
     #expect(loudness.integratedLufs == nil)
     #expect(loudness.integratedUnavailableReason == "silent_below_absolute_gate_minus_70_lufs")
     #expect(loudness.loudnessRangeLu == nil)
     #expect(loudness.loudnessRangeUnavailableReason != nil)
     #expect(loudness.momentaryMaxLufs == nil)
-    #expect(loudness.truePeakDbtp.isFinite)
+    #expect(loudness.truePeakDbtp == nil)
+    #expect(loudness.truePeakUnavailableReason == "zero_amplitude")
+    #expect(result.peakDbfs == -120)
+    let data = try JSONEncoder().encode(result)
+    let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let nested = try #require(object["loudness"] as? [String: Any])
+    #expect(object["true_peak_dbfs"] is NSNull)
+    #expect(nested["true_peak_dbtp"] is NSNull)
+    #expect(nested["true_peak_unavailable_reason"] as? String == "zero_amplitude")
     #expect(!loudness.complete)
 }
 
@@ -125,7 +134,7 @@ func testLoudnessStereoSine997HzMinus23Dbfs(sampleRate: Double) throws {
     #expect(loudness.integratedUnavailableReason == "too_short_for_400ms_block")
     #expect(loudness.loudnessRangeUnavailableReason == "too_short_for_3s_window")
     #expect(loudness.blockCount == 0)
-    #expect(loudness.truePeakDbtp > -7.0)
+    #expect(try #require(loudness.truePeakDbtp) > -7.0)
 }
 
 @Test func testLoudnessRelativeGateIgnoresQuietPassage() throws {
@@ -179,6 +188,11 @@ func testLoudnessStereoSine997HzMinus23Dbfs(sampleRate: Double) throws {
     #expect(abs(c.b1 - (-2.69169618940638)) < 1e-9)
     #expect(abs(c.a1 - (-1.69065929318241)) < 1e-9)
     #expect(abs(c.a2 - 0.73248077421585) < 1e-9)
+    #expect(abs(c.b2 - 1.198392810853) < 1e-9)
+    let h = LoudnessMeter.highPassCoefficients(sampleRate: 48_000)
+    #expect(h.b0 == 1 && h.b1 == -2 && h.b2 == 1)
+    #expect(abs(h.a1 - (-1.990047454834)) < 1e-9)
+    #expect(abs(h.a2 - 0.990072250366) < 1e-9)
     let c96 = LoudnessMeter.shelfCoefficients(sampleRate: 96_000)
     #expect(abs(c96.a1 - c.a1) > 0.1)
 }
@@ -197,4 +211,75 @@ func testLoudnessStereoSine997HzMinus23Dbfs(sampleRate: Double) throws {
     var score = ScoreLoudness(count: count, boundaries: [0, count])
     score.consume([(0..<count).map { sample(0, $0) }, (0..<count).map { sample(1, $0) }])
     #expect(abs(integrated - (try score.result().integrated)) < 0.01)
+}
+
+private func measureSteps(_ levels: [Double], secondsPerStep: Int) throws -> AudioAnalyzer.Loudness {
+    let gains = levels.map(amplitude)
+    let period = (0..<48).map { sin(2 * Double.pi * Double($0) / 48) }
+    let url = try writeSignal(sampleRate: 48_000, seconds: Double(levels.count * secondsPerStep)) { _, n in
+        Float(gains[n / (48_000 * secondsPerStep)] * period[n % 48])
+    }
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    return try #require(measure(url).loudness)
+}
+
+@Test func testLoudnessEBU3341Case1() throws {
+    let reading = try measureSteps([-23], secondsPerStep: 20)
+    #expect(reading.blockCount == 197)
+    #expect(reading.gatedBlockCount == 197)
+    #expect(reading.integratedLufs == -22.993)
+    #expect(abs(try #require(reading.momentaryMaxLufs) + 23) < 0.1)
+    #expect(abs(try #require(reading.shortTermMaxLufs) + 23) < 0.1)
+}
+
+@Test func testLoudnessEBU3341Case4() throws {
+    let levels = [-72.0, -36] + Array(repeating: -23.0, count: 6) + [-36, -72]
+    let reading = try measureSteps(levels, secondsPerStep: 10)
+    #expect(reading.blockCount == 997)
+    #expect(reading.gatedBlockCount == 603)
+    #expect(abs(try #require(reading.integratedLufs) + 23) < 0.1)
+}
+
+@Test func testLoudnessEBU3342Case4() throws {
+    let reading = try measureSteps([-50, -35, -20, -35, -50], secondsPerStep: 20)
+    #expect(abs(try #require(reading.loudnessRangeLu) - 15) < 1)
+}
+
+@Test func testLoudnessRangeRejectsExtremePercentiles() throws {
+    // The first and last windows reach the extremes, but fewer than 5% do so.
+    let levels = [-34.0] + Array(repeating: -24.0, count: 24) + [-14]
+    let reading = try measureSteps(levels, secondsPerStep: 3)
+    #expect(abs(try #require(reading.loudnessRangeLu)) < 0.01)
+}
+
+@Test func testLoudnessEBU3341Case13() throws {
+    let gain = amplitude(-23)
+    let url = try writeSignal(sampleRate: 48_000, seconds: 1.44) { _, n in
+        guard (1920..<21120).contains(n) else { return 0 }
+        return Float(gain * sin(2 * Double.pi * Double(n) / 48))
+    }
+    let reading = try #require(measure(url).loudness)
+    #expect(abs(try #require(reading.momentaryMaxLufs) + 23) < 0.1)
+    #expect(reading.blockCount == 11)
+}
+
+@Test func testLoudnessEBU3341Case16() throws {
+    let url = try writeSignal(sampleRate: 48_000, seconds: 1) { _, n in
+        let taper = min(1.0, Double(min(n, 47_999 - n)) / 480)
+        return Float(0.5 * taper * sin(Double.pi * (Double(n) / 2 + 0.25)))
+    }
+    let result = measure(url)
+    #expect(abs(result.peakDbfs + 9.031) < 0.01)
+    #expect(abs(try #require(result.truePeakDbfs) + 6.021) < 0.1)
+}
+
+@Test func testLoudnessFiniteAbsoluteGateAndQuietPeak() throws {
+    let below = try measureSteps([-70.1], secondsPerStep: 1)
+    #expect(below.integratedUnavailableReason == "silent_below_absolute_gate_minus_70_lufs")
+    #expect(below.gatedBlockCount == 0)
+    let above = try measureSteps([-69.9], secondsPerStep: 1)
+    #expect(above.gatedBlockCount == 7)
+    let quiet = try measureSteps([-140], secondsPerStep: 1)
+    #expect(abs(try #require(quiet.truePeakDbtp) + 140) < 0.1)
+    #expect(quiet.truePeakUnavailableReason == nil)
 }
