@@ -207,6 +207,9 @@ extension AccessibilityChannel {
                 select: { current(runtime) && AXHelpers.setAttribute($0, kAXSelectedAttribute, kCFBooleanTrue, runtime: runtime.ax) },
                 settle: { usleep(350_000) })
             if result == .notRestored || result == .scopeIncomplete {
+                #if FAULT_TEST_SEAM
+                Log.info("inspection_region_restore result=\(result.rawValue) before_complete=\(before.scopeComplete) before_count=\(before.regions.count)", subsystem: "ax")
+                #endif
                 effects.restoration = "not_restored"
                 effects.reason = effects.reason ?? "region_selection_not_restored"
             }

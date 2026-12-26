@@ -183,8 +183,9 @@ def pair_walk(tracks, names, choose, require_duplicate=True, pairs=None):
     require(0 in pairs and 1 in pairs and (duplicate in pairs or (not require_duplicate and duplicate is None))
             and len(names) > len(pairs),
             f"incomplete Mixer observations {pairs}")
-    anchor = duplicate if duplicate is not None else 0
-    require(choose(pairs[anchor]) == [anchor], "final header not selected")
+    # The duplicate is R11's MIDI region owner. Finish on an ordinary
+    # audio track, away from that region and the scrolled right edge.
+    require(choose(pairs[0]) == [0] and choose(pairs[1]) == [1], "final header not selected")
     return pairs
 
 
@@ -286,7 +287,14 @@ def measure(it, view, report):
                 def emit(**fields):
                     print(json.dumps(dict(run=run, seconds=time.monotonic()-start, **fields)), file=log, flush=True)
 
-                emit(before=before, mode=mode, lists=lists)
+                def regions():
+                    items = it.regions()
+                    flags = [it.get(item, "AXSelected") for item in items]
+                    require(all(flag in (0, 1) for flag in flags), f"region selection unreadable {flags}")
+                    return list(zip(it.region_details(items), flags))
+
+                original_regions = regions()
+                emit(before=before, mode=mode, lists=lists, regions=original_regions)
                 call = pool.submit(it.call, "project.inspect_session", {"allow_ui_navigation": True})
                 try:
                     while not call.done():
@@ -306,7 +314,10 @@ def measure(it, view, report):
                 after = sample(final_controls, True)
                 restored = (controls == final_controls and before == after and mode == modes(it)[0] and lists == it.get(pane, "AXValue")
                             and focus == it.get(it.app(), "AXFocusedUIElement") and headers == it.headers())
-                emit(after=after, restored=restored, refused=refused, error=reply.get("error"))
+                final_regions = regions()
+                restored = restored and original_regions == final_regions
+                emit(after=after, restored=restored, refused=refused, error=reply.get("error"),
+                     regions=final_regions, effects=reply.get("ui_effects"))
                 require(layout(it, view) == (names, filters), "layout changed")
                 summary = verify(reply, names, pairs)
                 require(mode == "mixerPresentation"+view and restored and not refused,
@@ -523,6 +534,7 @@ def check(report):
 
     duplicate = "Probe return 3"
     assert pair_walk(["A", "B", duplicate], ["B", duplicate, "A", duplicate], choose) == {0: 2, 1: 0, 2: 3}
+    assert selected == [1]
     check_layout("Tracks", ["ordinary"] * 11, [1]*8)
     assert pair_walk(["A", "B", duplicate], ["B", duplicate, "A", duplicate, "Virtual Out"],
                      lambda j: None if j == 4 else choose(j)) == {0: 2, 1: 0, 2: 3}

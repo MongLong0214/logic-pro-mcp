@@ -630,6 +630,11 @@ class LiveMenu(Probe):
         owned = [w for w in screen if w.get(q.kCGWindowOwnerPID) == self.pid]
         if any(w.get(q.kCGWindowLayer) == 101 for w in owned):
             raise RuntimeError("Logic menu remains open")
+        if self.record_probe:
+            self.note(window_sample=time.monotonic(), op=self.op, side=self.side,
+                      ax=[{k: self.get(w, k) for k in ("AXRole", "AXSubrole", "AXTitle", "AXMain", "AXModal",
+                                                       "AXIdentifier", "AXDocument")} for w in windows],
+                      layers=[(w.get(q.kCGWindowNumber), w.get(q.kCGWindowLayer)) for w in owned])
         state = dict(ax_windows=len(windows), windows=sorted(int(w[q.kCGWindowNumber]) for w in owned
                                                             if w.get(q.kCGWindowLayer) == 0))
         if not self.apart:
@@ -677,6 +682,14 @@ class LiveMenu(Probe):
         if op == "project.new":
             return {}
         row = ROWS[op]
+        if not prepared and op == "navigate.delete_marker" and self.record_probe:
+            window = self.window()
+            self.ax.perform(window, "AXRaise")
+            end = time.monotonic() + 2
+            while self.get(self.app(), "AXFocusedWindow") != window or self.front() != "com.apple.logic10":
+                if time.monotonic() >= end:
+                    raise RuntimeError("marker setup lacks focused fixture window")
+                time.sleep(.08)
         if not prepared and op == "edit.quantize":
             self.set_pane("inspector", True)
             self.vertical_zoom(0.0)
@@ -750,6 +763,10 @@ class LiveMenu(Probe):
 
 
 def reusable(op, side, result):
+    # The creation receipt is held by the issuing server. EOF retires
+    # that session even when both the send and the return are unchanged.
+    if op == "mixer.remove_aux_bus_verified" and side.startswith("eof"):
+        return False
     return (judge(op, side, result) == "passed"
             and result["before"] == result["after"] and result["ui_before"] == result["ui_after"])
 
@@ -901,6 +918,8 @@ class MenuRun(LiveMenu):
                 self.recover()
                 result["recovered"] = True
             elif not reusable(op, side, result):
+                if result.get("error") and "window" not in result:
+                    result["window"] = window_reading(self)
                 self.discard()
         except Exception as exc:
             result["error"] = f"{result['error'] or ''} cleanup: {failure(exc)}"
@@ -1021,6 +1040,11 @@ def save_cases(path, identity, passed):
     temp.replace(path)
 
 
+def only_window_count_changed(before, after):
+    return ("ax_windows" in before and "ax_windows" in after and before != after
+            and dict(after, ax_windows=before["ax_windows"]) == before)
+
+
 def measure(host, op, side):
     result = dict(events=[], fired=False, error=None)
     try:
@@ -1029,6 +1053,19 @@ def measure(host, op, side):
         prepared = time.monotonic()
         result["before"] = host.observe(op)
         result["ui_before"] = host.ui()
+        if host.record_probe and result["ui_before"]["ax_windows"] > 1 and not host.apart:
+            # Setup can leave a short-lived extra AX window. Require a
+            # stable baseline before dispatching a command.
+            previous = result["ui_before"]
+            for _ in range(4):
+                time.sleep(.18)
+                current = host.ui()
+                if previous == current:
+                    result["ui_before"] = current
+                    break
+                previous = current
+            else:
+                raise RuntimeError(f"unstable pre-command UI: {previous}")
         sent = time.monotonic()
         result.update(exchange(host, op, params, side))
         received = time.monotonic()
@@ -1050,6 +1087,21 @@ def measure(host, op, side):
         host.wait_closed()
         stage("closed")
         result["ui_after"] = host.ui()
+        if side not in LATE and only_window_count_changed(result["ui_before"], result["ui_after"]):
+            # Allow a transient AX window to retire. Keep the first reading
+            # and require the entire baseline twice before accepting recovery.
+            samples = [result["ui_after"]]
+            result["window_settlement"] = samples
+            for _ in range(4):
+                time.sleep(.18)
+                current = host.ui()
+                samples.append(current)
+                if current == result["ui_before"] == samples[-2]:
+                    result["ui_after"] = current
+                    break
+                if current != result["ui_before"] and not only_window_count_changed(result["ui_before"], current):
+                    result["ui_after"] = current
+                    break
         stage("ui", ui=result["ui_after"])
         result["after"] = host.observe(op)
         stage("documents", documents=result["after"])
@@ -1262,6 +1314,10 @@ def check_edges():
     assert [e["AXRole"] for e, _ in ProjectAX(Rows()).walk(table, 4)] == ["AXTable", "AXRow", "AXMenu"]
     assert list(ProjectAX(Rows()).walk(dict(AXRole="AXTable", AXVisibleChildren=[]), 4))[0][1] == 0
     remove = "mixer.remove_aux_bus_verified"
+    assert not reusable(remove, "eof", fake_attempt(remove, "eof", True))
+    assert reusable(remove, "before", fake_attempt(remove, "before", True))
+    assert only_window_count_changed(dict(ax_windows=1), dict(ax_windows=2))
+    assert not only_window_count_changed(dict(ax_windows=1, windows=[1]), dict(ax_windows=2, windows=[2]))
     old, new, receipt = SAMPLES[remove]
     assert not agrees(remove, old, [*new[:2], STEREO], dict(receipt, cancel_received="after_change"))
     cases = case_order(set(OPS))
