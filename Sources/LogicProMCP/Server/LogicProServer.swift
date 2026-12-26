@@ -633,6 +633,17 @@ actor LogicProServer {
                 return AXValueExtractors.extractButtonState(button)
             },
             reconcileModal: AccessibilityChannel.automationModalReconciler(),
+            mixerReading: { [oscChannel] track, pan, since in
+                if let header = AXLogicProElements.findTrackHeader(at: track) {
+                    if pan, let value = AXValueExtractors.trackHeaderPanIfReadable(from: header, runtime: .production) {
+                        return value
+                    }
+                    if !pan, let value = AXValueExtractors.trackHeaderLevelDB(from: header, runtime: .production) {
+                        return AccessibilityChannel.level(value)
+                    }
+                }
+                return await oscChannel.selectedMixerReading(track: track, pan: pan, since: since)
+            },
             // #1906 WP1: the header name the MCU LCD cell of the strip is compared with.
             readTrackName: { track in AXLogicProElements.trackName(at: track) }
         )
@@ -1046,7 +1057,7 @@ actor LogicProServer {
     /// Mutations that make one bounded change and read it back. Their deadline admits effects
     /// rather than abandoning them: recording and saga lifecycles keep their own semantics.
     static let singleStepMutations: Set<OperationID> = [
-        .transportSetTempo, .mixerSetVolume, .mixerSetPan,
+        .transportSetTempo, .projectSetTempoEvent, .mixerSetVolume, .mixerSetPan,
         .tracksMute, .tracksSolo, .tracksArm, .tracksRename,
     ]
 
@@ -1367,7 +1378,7 @@ actor LogicProServer {
         let freshPopulationRead = tool == "logic_project" && command == "inspect_session"
             && commandParams["snapshot_id"] == nil
         let selectedRegionEventRead = tool == "logic_midi"
-            && command == "read_selected_region_events"
+            && (command == "read_selected_region_events" || command == "read_region_events")
         let mutatingCommand = isMutatingCommand(tool: tool, command: command)
         // #1688: organize resolves live track bindings, which an inspection's temporary
         // exposure would retire, so it waits for Logic the same way.
@@ -1389,7 +1400,9 @@ actor LogicProServer {
         let seek = OperationRegistry.spec(tool: tool, command: command).map {
             [OperationID.transportGotoPosition, .navigateGotoBar, .navigateGotoMarker, .midiMMCLocate].contains($0.id)
         } ?? false
-        let forwardsCallerCancellation = seek || ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
+        let organize = tool == "logic_project" && command == "offline_edit" && commandParams["organize_plan"] != nil
+        let forwardsCallerCancellation = organize || operationID == .projectSetTempoEvent
+            || seek || ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
             || (tool == "logic_midi" && ["send_note", "send_chord"].contains(command))
         if ownedObservationRead && Task.isCancelled {
             return toolStateCResult(.cancelled,

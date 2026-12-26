@@ -8,6 +8,7 @@ import Foundation
 actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     let id: ChannelID = .accessibility
     private let runtime: Runtime
+    private var tempoGeneration: TempoGeneration?
     nonisolated var guardsControlWrites: Bool { runtime.observesWriteEffects }
     /// Accessibility reads block their thread until Logic answers. On a queue of its own this actor never holds a
     /// Swift concurrency thread that the protocol handlers need (#1906).
@@ -773,6 +774,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 let inputRestorationGeometry = association?.observedMixerViewportGeometry()
                 var checked: [SessionPopulationObservation.HeldCheckedOutput] = []
                 var checkedInputs: [SessionPopulationObservation.HeldCheckedInput] = []
+                var formats: [RoutingFormat] = []
                 var renewals: [OriginalHeaderSourceRenewal] = []
                 var renewedSlots: [AXMixerInputSlotBinding] = []
                 // Only the selected capture's actual association may supply
@@ -810,6 +812,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     guard let originalOwner = strip.physicalBinding,
                           population.strips?.filter({ $0.physicalBinding?.matches(originalOwner) == true }).count == 1 else { continue }
                     let pairs = population.selectionAssociations.filter { $0.strip.matches(originalOwner) }
+                    if request.scope != .selection || pairs.count == 1,
+                       let format = RoutingFormat(originalOwner, runtime: runtime.logicRuntime.ax) {
+                        formats.append(format)
+                    }
                     var heldOwner = originalOwner
                     var heldPair = pairs.count == 1 && population.selectionAssociations.filter { candidatePair in
                         pairs.first.map { candidatePair.track.matches($0.track) } ?? false
@@ -830,8 +836,16 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         // not the unselected challenge or other raw physical rows.
                         // Whole-project outputs retain their broader observation;
                         // an unpaired input still cannot renew through a header.
-                        if request.domains.contains(.associations), pair == nil,
-                           request.scope == .selection || candidate.input { continue }
+                        if request.domains.contains(.associations), pair == nil {
+                            if request.scope == .selection { continue }
+                            // A Mixer-only Aux has no Arrange header. Read its held input
+                            // directly, with no header renewal or positional fallback.
+                            if candidate.input {
+                                guard let type = strip.typeLabelBinding, type.owner.matches(owner),
+                                      let label = strip.typeLabelObservation, label.observesAux,
+                                      type.label.utf8.elementsEqual(label.label.utf8) else { continue }
+                            }
+                        }
                         // Neutral output acquisition is limited to this capture's
                         // actual unique header/source pair, including whole-project
                         // requests. A No Output caption grants no recovery custody.
@@ -931,7 +945,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         } else if let assignment = read.assignment {
                             checked.append(.init(source: owner, assignment: assignment, sendOrdinal: candidate.ordinal,
                                 sendNonRoutingChecks: read.sendNonRoutingChecks, sendMode: read.sendMode,
-                                observedBusNumbers: read.observedBusNumbers, sendControl: read.sendControl))
+                                observedBusNumbers: read.observedBusNumbers, allocationCandidates: read.allocationCandidates,
+                                sendControl: read.sendControl))
                         }
                     }
                 }
@@ -1008,12 +1023,17 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         // the new row; a still-current owner's changed slot refuses.
                         return renewals.contains { $0.pair.strip.matches(slot.owner) }
                     }
+                    let survivingFormats = formats.filter { format in
+                        !stop() && current.strips?.filter { $0.physicalBinding?.matches(format.owner) == true }.count == 1
+                            && format.stillMatches(runtime: runtime.logicRuntime.ax)
+                    }
                     if current.stable, valuesAgree, ownersAgree, slotsAgree,
                        survivingRenewals.allSatisfy({ $0.permits(runtime: runtime.logicRuntime) }),
                        current.project?.filePath == population.project?.filePath,
                        await navigationReferenceIsCurrent(), !stop() {
                         var restored = current
                         restored.uiEffects = population.uiEffects
+                        restored.routingFormats = survivingFormats
                         restored.checkedOutputs = checked.filter { reading in
                             current.strips?.filter { $0.physicalBinding?.matches(reading.source) == true }.count == 1
                         }
@@ -2261,7 +2281,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         let matches = controls.filter {
             guard AXHelpers.getRole($0, runtime: ax) == kAXCheckBoxRole as String,
                   let description = AXHelpers.getDescription($0, runtime: ax) else { return false }
-            return AXLocalePolicy.trackRecordEnableCheckbox.matches(description, mode: .exact)
+            return UIFlow.arm.matches(description, mode: .exact)
                 || AXLocalePolicy.trackRecordEnableRecording.matches(description, mode: .exact)
                 || AXLocalePolicy.trackRecordButton.matches(description, mode: .exact)
         }
@@ -2342,8 +2362,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     static func performTrackWrite(operation: String, params: [String: String], runtime: Runtime) async -> ChannelResult {
         func write() async -> ChannelResult {
             switch operation {
-            case "track.set_mute": return runtime.setTrackToggle(params, AXLocalePolicy.trackMuteButton.canonical)
-            case "track.set_solo": return runtime.setTrackToggle(params, AXLocalePolicy.trackSoloButton.canonical)
+            case "track.set_mute": return runtime.setTrackToggle(params, UIFlow.mute.canonical)
+            case "track.set_solo": return runtime.setTrackToggle(params, UIFlow.solo.canonical)
             case "track.set_arm": return runtime.setTrackToggle(params, AXLocalePolicy.trackRecordButton.canonical)
             case "track.set_automation":
                 if ControlSelection.covered == .automation {
@@ -2832,8 +2852,17 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             return await runtime.deleteMarker(["index": String(index)])
 
         // MARK: - Project
+        case "project.set_tempo_event":
+            guard let json = params["edit"],
+                  let edit = try? JSONDecoder().decode(TempoMapAX.Edit.self, from: Data(json.utf8)),
+                  edit.index != nil else {
+                return .error(HonestContract.encodeStateC(error: .invalidParams, hint: "Invalid Tempo List edit.",
+                    extras: ["verified": false, "write_attempted": false]))
+            }
+            return Self.accessTempoMap(runtime: runtime.logicRuntime, retained: &tempoGeneration, edit: edit,
+                permittingRead: { runtime.isTrusted() && runtime.isLogicProRunning() })
         case "project.get_tempo_map":
-            return Self.defaultGetTempoMap(runtime: runtime.logicRuntime,
+            return Self.accessTempoMap(runtime: runtime.logicRuntime, retained: &tempoGeneration, edit: nil,
                 permittingRead: { !Task.isCancelled && runtime.isTrusted() && runtime.isLogicProRunning() })
         case "project.get_info":
             // v3.1.8 (Issue #7) — AppleScript-primary fallback removed

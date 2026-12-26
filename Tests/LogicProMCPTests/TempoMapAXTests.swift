@@ -1422,6 +1422,8 @@ private final class TempoListFixture: @unchecked Sendable {
     private(set) var groupWrites = 0
     private let segments: [Int]
     private var unitsSlider: AXUIElement?
+    private var digits: [AXUIElement] = []
+    private let digitMode: Bool
     private(set) var unitActions: [String] = []
     private var activeTempoGroup: AXUIElement?
     private var activeTempoCell: AXUIElement?
@@ -1491,8 +1493,10 @@ private final class TempoListFixture: @unchecked Sendable {
         peerDriftPhase: PeerDriftPhase? = nil,
         targetDriftPhase: TargetDriftPhase? = nil,
         cancelAfterAcceptedWriteCount: Int? = nil,
-        segments: [Int] = Array(0...6)
+        segments: [Int] = Array(0...6),
+        digitMode: Bool = false
     ) {
+        self.digitMode = digitMode
         self.segments = segments
         self.currentTempo = tempo
         self.steps = steps
@@ -1683,8 +1687,17 @@ private final class TempoListFixture: @unchecked Sendable {
             performActionHandler: nil,
             performActionResultHandler: { [self] element, action in
                 unitActions.append(action)
-                guard let unitsSlider, CFEqual(element, unitsSlider),
-                      action == kAXIncrementAction as String || action == kAXDecrementAction as String
+                let magnitude: Double
+                if digitMode, let offset = digits.firstIndex(where: { CFEqual($0, element) }) {
+                    let distance = digits.count - 1 - offset
+                    magnitude = [0.001, 0.01, 0.1, 1.0, 10.0, 10.0, 10.0][distance]
+                } else {
+                    guard let unitsSlider, CFEqual(element, unitsSlider) else {
+                        return .failure(.init(raw: AXError.invalidUIElement.rawValue))
+                    }
+                    magnitude = 1
+                }
+                guard action == kAXIncrementAction as String || action == kAXDecrementAction as String
                 else { return .failure(.init(raw: AXError.invalidUIElement.rawValue)) }
                 writeElementIDs.append(builder.elementID(element))
                 if rejectWrites { return .failure(.init(raw: AXError.actionUnsupported.rawValue)) }
@@ -1696,7 +1709,8 @@ private final class TempoListFixture: @unchecked Sendable {
                     renderCurrentRow()
                     return .failure(.init(raw: AXError.invalidUIElement.rawValue))
                 case .toward, .lostReply:
-                    currentTempo += !decreasingWrite ? 1 : -1
+                    currentTempo += decreasingWrite ? -magnitude : magnitude
+                    if digitMode { currentTempo = (currentTempo * 10_000).rounded() / 10_000 }
                 case .stuck:
                     break
                 case .away:
@@ -1721,7 +1735,7 @@ private final class TempoListFixture: @unchecked Sendable {
         )
     }
 
-    private func renderCurrentRow() {
+    fileprivate func renderCurrentRow() {
         if let activeTempoGroup {
             staleTempoGroupIDs.insert(builder.elementID(activeTempoGroup))
         }
@@ -1746,13 +1760,15 @@ private final class TempoListFixture: @unchecked Sendable {
         builder.setAttribute(tempoGroup, kAXDescriptionAttribute as String, String(format: "%.4f", currentTempo))
         builder.setAttribute(smpteGroup, kAXDescriptionAttribute as String, "01:00:00:00.00")
         builder.setChildren(positionCell, [positionGroup])
-        let available = dropControlsAfterStep && acceptedWriteCount > 0 ? [] : segments
+        let layout = digitMode ? Array(0..<(String(Int(currentTempo)).count + 4)) : segments
+        let available = dropControlsAfterStep && acceptedWriteCount > 0 ? [] : layout
         let controls = available.enumerated().map { offset, segment in
             let slider = builder.element(901_000 + generation * 10 + offset)
             builder.setRole(slider, kAXSliderRole as String)
             builder.setAttribute(slider, kAXDescriptionAttribute as String, "Segment \(segment)")
             return slider
         }
+        digits = controls
         unitsSlider = controls.indices.contains(3) ? controls[3] : nil
         builder.setChildren(tempoGroup, controls)
         builder.setChildren(tempoCell, [tempoGroup])
@@ -2078,5 +2094,253 @@ extension TempoMapAXTests {
         ))
         #expect(failure.description.contains("before 59.0 was confirmed"))
         #expect(fixture.unitActions.count == 1)
+    }
+}
+
+extension TempoMapAXTests {
+    private func request(_ fixture: TempoListFixture) throws -> TempoMapAX.Edit {
+        let rows = try TempoMapAX.read(in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()).events
+        return .init(path: "/tmp/Tempo.logicx", generation: "test", position: rows[0].position, events: rows, bpm: 119, confirmed: true)
+    }
+
+    @Test(arguments: [1, 2])
+    func eventReceiptIsItsOwnBoundInverse(count: Int) throws {
+        let fixture = TempoListFixture(tempo: 120, reportedCountText: "\(count)개의 이벤트",
+            postWriteRenderDelayAXRowsReads: 2, peerTempo: count == 2 ? 115 : nil)
+        let edit = try request(fixture)
+        func apply(_ request: TempoMapAX.Edit) throws -> ChannelResult {
+            try TempoMapAX.apply(request, in: fixture.window, runtime: fixture.runtime(),
+                localeIdentifier: "ko-KR", clock: fixture.clock(), clean: { true })
+        }
+        let result = try apply(edit)
+        #expect(result.isSuccess)
+        #expect(fixture.currentTempo == 119)
+        #expect(throws: TempoMapAX.ReadRefusal.eventContentChanged) { _ = try apply(edit) }
+        struct Receipt: Decodable { let inverse: TempoMapAX.Edit }
+        let receipt = try JSONDecoder().decode(Receipt.self, from: Data(result.message.utf8))
+        let restored = try apply(receipt.inverse)
+        #expect(restored.isSuccess)
+        #expect(try request(fixture).events == edit.events)
+        #expect(fixture.unitActions.count == 2)
+    }
+
+    @Test(arguments: [2, 3])
+    func lostCustodyDistinguishesBeforeAndAfterAction(check: Int) throws {
+        let fixture = TempoListFixture(tempo: 120)
+        var calls = 0
+        let result = try TempoMapAX.apply(request(fixture), in: fixture.window, runtime: fixture.runtime(),
+            localeIdentifier: "ko-KR", clock: fixture.clock(), clean: { calls += 1; return calls < check })
+        #expect(!result.isSuccess)
+        let body = try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect((check == 3) ? bodyWriteAttempted : !bodyWriteAttempted)
+        let bodySafeToRetry = try #require(body["safe_to_retry"] as? Bool)
+        #expect(!bodySafeToRetry)
+        #expect(fixture.unitActions.count == check - 2)
+    }
+
+    @Test(arguments: [true, false])
+    func cancellationRequiresCustodyForCompensation(held: Bool) async throws {
+        let fixture = TempoListFixture(tempo: 120, cancelAfterAcceptedWriteCount: 1)
+        let edit = try request(fixture)
+        let result = try await Task {
+            try TempoMapAX.apply(edit, in: fixture.window, runtime: fixture.runtime(),
+                localeIdentifier: "ko-KR", clock: fixture.clock(), clean: { held || fixture.unitActions.isEmpty })
+        }.value
+        let body = try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+        #expect(!result.isSuccess)
+        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect(bodyWriteAttempted)
+        #expect(body["rollback"] as? String == (held ? "restored" : "failed"))
+        #expect(fixture.currentTempo == (held ? 120 : 119))
+    }
+
+    @Test(arguments: ["rejection", "overshoot", "lost-reply", "timeout", "peer"])
+    func attemptedEventFailureNeverAuthorizesRetry(mode: String) throws {
+        let step: TempoListFixture.Step
+        switch mode {
+        case "rejection": step = .invalidSlider
+        case "overshoot": step = .crossing
+        case "lost-reply": step = .lostReply
+        case "timeout": step = .stuck
+        default: step = .toward
+        }
+        let fixture = TempoListFixture(tempo: 120, reportedCountText: "2개의 이벤트", steps: [step],
+            peerTempo: 115, peerDriftPhase: mode == "peer" ? .firstSettle : nil)
+        let result = try TempoMapAX.apply(request(fixture), in: fixture.window, runtime: fixture.runtime(),
+            localeIdentifier: "ko-KR", clock: fixture.clock(), clean: { true })
+        let body = try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+        #expect(!result.isSuccess)
+        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect(bodyWriteAttempted)
+        let bodySafeToRetry = try #require(body["safe_to_retry"] as? Bool)
+        #expect(!bodySafeToRetry)
+        #expect(body["rollback"] as? String != "restored")
+        #expect(body["inverse"] == nil)
+        #expect(fixture.unitActions.count == 1)
+    }
+
+    @Test func duplicatePeersRefuse() throws {
+        let fixture = TempoListFixture(tempo: 120, reportedCountText: "2개의 이벤트", peerTempo: 115)
+        let edit = try request(fixture)
+
+        #expect(TempoMapAX.Edit(path: edit.path, generation: edit.generation, position: edit.position, events: edit.events + [edit.events[1]],
+                                bpm: 119, confirmed: true).index == nil)
+    }
+
+    @Test(arguments: [(97.0, 117.1), (120.0, 141.123), (5.0, 25.0), (970.0, 990.0), (99.999, 100.0), (120.0004, 97.1234)])
+    func digitWalkAndInverse(pair: (Double, Double)) throws {
+        let fixture = TempoListFixture(tempo: pair.0, reportedCountText: "2개의 이벤트", peerTempo: 115, digitMode: true)
+        let base = try request(fixture)
+        let edit = TempoMapAX.Edit(path: base.path, generation: base.generation, position: base.position, events: base.events,
+                                   bpm: pair.1, confirmed: true)
+        func apply(_ edit: TempoMapAX.Edit) throws -> ChannelResult {
+            try TempoMapAX.apply(edit, in: fixture.window, runtime: fixture.runtime(),
+                localeIdentifier: "ko-KR", clock: fixture.clock(), clean: { true })
+        }
+        let result = try apply(edit)
+        #expect(result.isSuccess)
+        #expect(fixture.currentTempo == pair.1)
+        if pair.1 == 117.1 { #expect(fixture.unitActions.count == 3) }
+        struct Receipt: Decodable { let inverse: TempoMapAX.Edit }
+        let receipt = try JSONDecoder().decode(Receipt.self, from: Data(result.message.utf8))
+        let restored = try apply(receipt.inverse)
+        #expect(restored.isSuccess)
+        #expect(try request(fixture).events == base.events)
+    }
+
+    @Test(arguments: ["third_rejected", "custody", "final"])
+    func allConfirmedDigitsAreCompensated(mode: String) throws {
+        let fixture = TempoListFixture(tempo: 120, steps: mode == "third_rejected" ? [.toward, .toward, .invalidSlider] : [],
+                                       digitMode: true)
+        let base = try request(fixture)
+        let edit = TempoMapAX.Edit(path: base.path, generation: base.generation, position: base.position, events: base.events, bpm: 140.1, confirmed: true)
+        var checks = 0
+        let result = try TempoMapAX.apply(edit, in: fixture.window, runtime: fixture.runtime(),
+            localeIdentifier: "ko-KR", clock: fixture.clock(), clean: {
+                checks += 1
+                return checks != (mode == "custody" ? 4 : mode == "final" ? 5 : -1)
+            })
+        let body = try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+        #expect(!result.isSuccess)
+        #expect(body["rollback"] as? String == "restored")
+        #expect(fixture.unitActions.count >= 4)
+        #expect(fixture.currentTempo == 120)
+    }
+
+    @Test(arguments: [4.0, 120.0001, 120.0, 991.0])
+    func reportsReachableValuesWithoutWriting(target: Double) throws {
+        let fixture = TempoListFixture(tempo: 120)
+        let base = try request(fixture)
+        let edit = TempoMapAX.Edit(path: base.path, generation: base.generation, position: base.position, events: base.events, bpm: target, confirmed: true)
+        let result = try TempoMapAX.apply(edit, in: fixture.window, runtime: fixture.runtime(),
+            localeIdentifier: "ko-KR", clock: fixture.clock(), clean: { true })
+        let body = try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+        #expect((target == 120) ? result.isSuccess : !result.isSuccess)
+        if target != 120 {
+            let expected: [Double] = target < 5 ? [5] : target > 990 ? [990] : [120, 120.001]
+            #expect(body["reachable_neighbors"] as? [Double] == expected)
+        }
+        #expect(fixture.unitActions.isEmpty)
+    }
+}
+
+extension TempoMapAXTests {
+    @Test(arguments: ["external", "delayed"])
+    func lateFinalChangeCannotAuthorizeAnInverse(mode: String) throws {
+        let fixture = TempoListFixture(tempo: 120, steps: mode == "external" ? [.stuck] : [.toward],
+            postWriteRenderDelayAXRowsReads: mode == "external" ? 0 : 4,
+            targetDriftPhase: mode == "external" ? .beforeSecondFreshWrite : nil)
+        let base = try request(fixture)
+        let edit = TempoMapAX.Edit(path: base.path, generation: base.generation, position: base.position,
+                                   events: base.events, bpm: 121, confirmed: true)
+        var calls = 0
+        let result = try TempoMapAX.apply(edit, in: fixture.window, runtime: fixture.runtime(),
+            localeIdentifier: "ko-KR", clock: fixture.clock(), clean: { calls += 1; return calls != 3 })
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(!result.isSuccess)
+        #expect(body["inverse"] == nil)
+        #expect(body["rollback"] as? String == "unresolved")
+        #expect(fixture.currentTempo == 121)
+        #expect(fixture.unitActions.count == 1)
+    }
+
+    @Test func matchingDuplicateInventoryRefusesAtWriter() throws {
+        let fixture = TempoListFixture(tempo: 120, reportedCountText: "2개의 이벤트", duplicatePositionTempo: 115)
+        let edit = try request(fixture)
+        #expect(edit.events.count == 2)
+        #expect(edit.events[0].position == edit.events[1].position)
+        #expect(throws: TempoMapAX.ReadRefusal.eventContentChanged) {
+            _ = try TempoMapAX.apply(edit, in: fixture.window, runtime: fixture.runtime(),
+                localeIdentifier: "ko-KR", clock: fixture.clock(), clean: { true })
+        }
+        #expect(fixture.unitActions.isEmpty)
+    }
+
+    @Test(arguments: ["replacement", "deadline", "distance", "admission"])
+    func noDispatchOnChangedSliderOrBudgetRefusal(mode: String) throws {
+        let fixture = TempoListFixture(tempo: 120)
+        let base = try request(fixture)
+        let edit = TempoMapAX.Edit(path: base.path, generation: base.generation, position: base.position,
+                                   events: base.events, bpm: mode == "distance" ? 990 : 119, confirmed: true)
+        let context = OperationTraceContext(admitPhysicalEffect: { mode != "admission" })
+        let result = try OperationTraceContext.$current.withValue(context) {
+            var checks = 0
+            return try TempoMapAX.apply(edit, in: fixture.window, runtime: fixture.runtime(),
+                localeIdentifier: "ko-KR", clock: fixture.clock(), clean: {
+                    checks += 1
+                    if checks == 2 {
+                        if mode == "replacement" { fixture.renderCurrentRow() }
+                        if mode == "deadline" { fixture.clock().sleep(3_000_001) }
+                    }
+                    return true
+                })
+        }
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(!result.isSuccess)
+        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect(!bodyWriteAttempted)
+        #expect(fixture.unitActions.isEmpty)
+    }
+
+    @Test func independentMapMustMatchTheReceipt() throws {
+        let oracle = try #require(SemanticOracleTable.byOperationID[.projectSetTempoEvent])
+        let fixture = try #require(SemanticOracleFixtures.byOperationID[.projectSetTempoEvent])
+        let acceptedEmptyReadback = try #require(oracle.evaluate(responseData: fixture.responseData, readbackData: Data("{}".utf8)))
+        #expect(!acceptedEmptyReadback)
+        let drift = fixture.readback.replacingOccurrences(of: "\"tempo\":120", with: "\"tempo\":117")
+        let acceptedDrift = try #require(oracle.evaluate(responseData: fixture.responseData, readbackData: Data(drift.utf8)))
+        #expect(!acceptedDrift)
+    }
+}
+
+extension TempoMapAXTests {
+    @Test func fullRangeRoundTripUsesBoundedWalks() throws {
+        let fixture = TempoListFixture(tempo: 5, reportedCountText: "2개의 이벤트", peerTempo: 115, digitMode: true)
+        let original = try request(fixture)
+        struct Receipt: Decodable { let inverse: TempoMapAX.Edit }
+        var inverses: [TempoMapAX.Edit] = []
+        func apply(_ edit: TempoMapAX.Edit) throws -> TempoMapAX.Edit {
+            let result = try TempoMapAX.apply(edit, in: fixture.window, runtime: fixture.runtime(),
+                localeIdentifier: "ko-KR", clock: fixture.clock(), clean: { true })
+            #expect(result.isSuccess)
+            #expect(fixture.currentTempo == edit.bpm)
+            return try JSONDecoder().decode(Receipt.self, from: Data(result.message.utf8)).inverse
+        }
+        let overBudget = TempoMapAX.Edit(path: original.path, generation: original.generation,
+            position: original.position, events: original.events, bpm: 990, confirmed: true)
+        let refused = try TempoMapAX.apply(overBudget, in: fixture.window, runtime: fixture.runtime(),
+            localeIdentifier: "ko-KR", clock: fixture.clock(), clean: { true })
+        #expect(!refused.isSuccess)
+        #expect(fixture.unitActions.isEmpty)
+        for goal in [105.0, 205, 305, 405, 505, 605, 705, 805, 905, 990] {
+            let base = try request(fixture)
+            let edit = TempoMapAX.Edit(path: base.path, generation: base.generation, position: base.position,
+                                       events: base.events, bpm: goal, confirmed: true)
+            inverses.append(try apply(edit))
+        }
+        #expect(fixture.currentTempo == 990)
+        for inverse in inverses.reversed() { _ = try apply(inverse) }
+        #expect(try request(fixture).events == original.events)
     }
 }

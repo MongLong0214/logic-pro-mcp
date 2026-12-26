@@ -53,7 +53,8 @@ extension ChannelRouter {
         // read. transport.get_state cannot say so, because its tempo keeps the model's 120 default.
         // Pause and play size their stillness gap from this.
         "transport.get_tempo":        [.accessibility],
-        // Logic's own Go To Position dialog first. The MCU route searches with MMC locates, which
+        // Logic 13 behind another app uses the stopped control-bar sliders. In front AX uses
+        // the Go To Position dialog. The MCU route searches with MMC locates, which
         // Apple does not list among the MMC commands Logic obeys: where Logic ignores them, or no
         // locate time lands exactly, it has already sent something and must end the request. It
         // carries what the dialog route does not (SMPTE positions). navigate.goto_bar and
@@ -113,8 +114,8 @@ extension ChannelRouter {
         // and declares which surfaces may carry it; for these it declared a channel order for a
         // refusal. They come back when there is something behind them.
         "mixer.get_state":            [.accessibility],
-        "mixer.set_volume":           [.accessibility],
-        "mixer.set_pan":              [.accessibility],
+        "mixer.set_volume":           [.mcu, .accessibility],
+        "mixer.set_pan":              [.mcu, .accessibility],
         // #291 R2: the output popup and the slot it is read back from are AX only.
         "mixer.set_output_verified":  [.accessibility],
         "mixer.get_output_verified":  [.accessibility],
@@ -124,7 +125,7 @@ extension ChannelRouter {
         "mixer.set_send_output_verified": [.accessibility],
         "mixer.get_send_bypass_verified": [.accessibility],
         "mixer.set_send_bypass_verified": [.accessibility],
-        "mixer.set_send_level_verified": [.accessibility],
+        "mixer.set_send_level_verified": [.osc, .accessibility],
         "mixer.set_send_mode_verified": [.accessibility],
         "mixer.ensure_aux_bus_verified": [.accessibility],
         "mixer.remove_aux_bus_verified": [.accessibility],
@@ -279,6 +280,7 @@ extension ChannelRouter {
         "project.save_as":            [.accessibility],
         "project.close":              [.accessibility],
         "project.get_info":           [.accessibility],
+        "project.set_tempo_event":    [.accessibility],
         "project.get_tempo_map":      [.accessibility],
         // Accessibility only: a key would open the panel without the caller's settings, folder and name.
         "project.bounce":             [.accessibility],

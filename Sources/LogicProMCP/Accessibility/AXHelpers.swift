@@ -714,9 +714,11 @@ enum AXHelpers {
     static func performActionResult(
         _ element: AXUIElement,
         _ action: String,
-        runtime: Runtime = .production
+        runtime: Runtime = .production,
+        onAdmission: () -> Void = {}
     ) -> Result<Void, AXActionError> {
         guard OperationTraceContext.admitPhysicalEffect() else { return .failure(.statusUnavailable) }
+        onAdmission()
         if let perform = runtime.performActionResult {
             return perform(element, action).mapError(AXActionError.status)
         }

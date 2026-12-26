@@ -117,6 +117,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case projectApplySessionRepair = "project.apply_session_repair"
     case projectCleanupApply = "project.cleanup_apply"
     case projectOfflineRead = "project.offline_read"
+    case projectSetTempoEvent = "project.set_tempo_event"
     case projectOfflineEdit = "project.offline_edit"
     case midiSendNote = "midi.send_note"
     case midiSendChord = "midi.send_chord"
@@ -130,6 +131,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case midiExportTrackMIDI = "midi.export_track_midi"
     case midiReadTrackNotes = "midi.read_track_notes"
     case midiReadSelectedRegionEvents = "midi.read_selected_region_events"
+    case midiReadRegionEvents = "midi.read_region_events"
     case midiListPorts = "midi.list_ports"
     case midiCreateVirtualPort = "midi.create_virtual_port"
     case midiStepInput = "midi.step_input"
@@ -387,6 +389,7 @@ enum OperationRegistry {
             "project.get_regions", "project.export_plan", "project.export_run",
             "project.export_resume", "project.audit", "project.cleanup_plan",
             "project.inspect_session", "project.plan_session_repair", "project.apply_session_repair", "project.cleanup_apply",
+            "project.set_tempo_event",
             "project.organize_plan", "project.offline_read", "project.offline_edit",
         ],
         ToolID.logicMidi.rawValue: [
@@ -394,6 +397,7 @@ enum OperationRegistry {
             "midi.send_pitch_bend", "midi.send_aftertouch", "midi.send_sysex",
             "midi.play_sequence", "midi.import_file", "midi.list_ports",
             "midi.export_track_midi", "midi.read_track_notes", "midi.read_selected_region_events",
+            "midi.read_region_events",
             "midi.create_virtual_port", "midi.step_input", "midi.mmc_play", "midi.mmc_stop",
             "midi.mmc_record", "midi.mmc_locate",
         ],
@@ -450,12 +454,14 @@ enum OperationRegistry {
             "new", "open", "save", "save_as", "close", "bounce", "is_running", "launch",
             "quit", "get_regions", "export_plan", "export_run", "export_resume", "audit",
             "cleanup_plan", "inspect_session", "plan_session_repair", "apply_session_repair", "cleanup_apply",
+            "set_tempo_event",
             "organize_plan", "offline_read", "offline_edit",
         ],
         ToolID.logicMidi.rawValue: [
             "send_note", "send_chord", "send_cc", "send_program_change", "send_pitch_bend",
             "send_aftertouch", "send_sysex", "play_sequence", "import_file", "list_ports",
             "export_track_midi", "read_track_notes", "read_selected_region_events",
+            "read_region_events",
             "create_virtual_port", "step_input", "mmc_play", "mmc_stop", "mmc_record",
             "mmc_locate",
         ],
@@ -1034,6 +1040,8 @@ enum OperationRegistry {
             DeadlineClass.medium,
             ["confirmed", "name", "names", "new_name", "stepId", "step_id"]
         ),
+        (.projectSetTempoEvent, "set_tempo_event", Mutability.`mutating`, ConfirmationPolicy.l1,
+            VerificationPolicy.readbackRequired, DeadlineClass.long, ["bpm", "confirmed", "events", "generation", "path", "position"]),
         // #1906 phase 3: read and edit a closed project's file; an edit is proven by two Logic
         // open/save round trips before it reports success.
         (.projectOfflineRead, "offline_read", Mutability.readOnly, ConfirmationPolicy.none, VerificationPolicy.none, DeadlineClass.short, ["midi_destination", "midi_region", "path"]),
@@ -1068,6 +1076,7 @@ enum OperationRegistry {
         (.midiExportTrackMIDI, "export_track_midi", Mutability.`mutating`, DeadlineClass.long, VerificationPolicy.readbackRequired, ["project_ref", "target_ref", "path", "allow_temporary_track_rename"]),
         (.midiReadTrackNotes, "read_track_notes", Mutability.`mutating`, DeadlineClass.long, VerificationPolicy.readbackRequired, ["project_ref", "target_ref", "allow_temporary_track_rename"]),
         (.midiReadSelectedRegionEvents, "read_selected_region_events", Mutability.readOnly, DeadlineClass.medium, VerificationPolicy.none, []),
+        (.midiReadRegionEvents, "read_region_events", Mutability.readOnly, DeadlineClass.medium, VerificationPolicy.none, ["region_ref", "sequence_ref"]),
         (.midiListPorts, "list_ports", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, []),
         (.midiCreateVirtualPort, "create_virtual_port", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.none, ["name"]),
         (.midiStepInput, "step_input", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.none, ["duration", "note"]),

@@ -18,7 +18,7 @@ extension ResourceHandlers {
         }
         let body = wrapWithCacheEnvelope(bodyJSON: encodeJSON(observation.snapshot), fetchedAt: Date(),
             extras: ["source": "ax_live", "readable": true, "complete": false, "coverage": "partial",
-                "project_file_path": observation.projectFilePath,
+                "project_file_path": observation.projectFilePath, "generation": observation.generation,
                 "reason": "tempo_list_count_agreement_only",
                 "observation_source": "ax_tempo_list_two_pass_count_agreement"])
         return .init(contents: [.text(body, uri: uri, mimeType: "application/json")])

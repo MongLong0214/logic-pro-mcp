@@ -239,6 +239,7 @@ extension OperationRegistry {
                 "channel_configuration": .unconstrained("read as text and checked by the channel against the strip's menu"),
             ], required: [["track", "track_index", "index", "target_ref"], ["plugin_name", "plugin", "name"]]),
             "mixer.set_output_verified": .init(params: [
+                "inverse_id": .enforced(.string, .string("receipt")),
                 "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "destination": .enforced(.object, .object(["kind": "bus", "number": .int(1)])),
                 "expected_current": .enforced(.object, .object(["kind": "bus", "number": .int(2)])),
@@ -250,6 +251,7 @@ extension OperationRegistry {
                 "target_ref": .enforced(.string, .string("mix_lpm_contract_291")), "project_ref": projectRef,
             ], required: [["target_ref"]]),
             "mixer.set_input_bus_verified": .init(params: [
+                "inverse_id": .enforced(.string, .string("receipt")),
                 "target_ref": .enforced(.string, .string("mix_lpm_contract_291")), "project_ref": projectRef,
                 "destination": .enforced(.object, .object(["kind": "bus", "number": .int(1)])),
                 "expected_current": .enforced(.object, .object(["kind": "bus", "number": .int(256)])),
@@ -279,6 +281,7 @@ extension OperationRegistry {
                 "expected_current": .enforced(.string, .string("post_fader")),
             ], required: [["target_ref"], ["ordinal"], ["mode"], ["expected_current"]]),
             "mixer.set_send_output_verified": .init(params: [
+                "inverse_id": .enforced(.string, .string("receipt")),
                 "target_ref": .enforced(.string, .string("mix_lpm_contract_291")), "project_ref": projectRef,
                 "ordinal": .enforced(.integer, .int(1)),
                 "destination": .enforced(.object, .object(["kind": "physical", "ports": .array([.int(3), .int(4)])])),
@@ -309,6 +312,7 @@ extension OperationRegistry {
                 "slot": index(), "plugin_name": .enforced(.string, .string("Compressor")),
             ], required: [["track", "target_ref"], ["slot"], ["plugin_name"]]),
             "mixer.set_side_chain_verified": .init(params: [
+                "inverse_id": .enforced(.string, .string("receipt")),
                 "track": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "slot": index(), "plugin_name": .enforced(.string, .string("Compressor")),
                 "source": .enforced(.object, .object(["kind": "bus", "number": .int(1)])),
@@ -410,6 +414,10 @@ extension OperationRegistry {
                 "path": .enforced(.string, .string("/tmp/lpm-track.mid")),
                 "allow_temporary_track_rename": .enforced(.boolean, .bool(false)),
             ], required: [["project_ref"], ["target_ref"], ["path"]]),
+            "midi.read_region_events": .init(params: [
+                "region_ref": .enforced(.string, .string("rgn_00000000-0000-0000-0000-000000000001")),
+                "sequence_ref": .enforced(.string, .string("seq_00000000-0000-0000-0000-000000000002")),
+            ], required: [["region_ref"]]),
             "midi.read_track_notes": .init(params: [
                 "project_ref": .enforced(.string, .string("prj_00000000-0000-0000-0000-000000000001")),
                 "target_ref": .enforced(.string, .string("trk_00000000-0000-0000-0000-000000000002")),
@@ -683,6 +691,14 @@ extension OperationRegistry {
                 "midi_region": .unconstrained("a unique MIDI region name to export; needs midi_destination", sample: .string("Beat A")),
                 "midi_destination": .unconstrained("a new absolute .mid path; needs midi_region", sample: .string("/tmp/lpm-1906.mid")),
             ], required: [["path"]], dependentRequired: ["midi_region": ["midi_destination"], "midi_destination": ["midi_region"]]),
+            "project.set_tempo_event": .init(params: [
+                "generation": .enforced(.string, .string("tempo_probe")),
+                "path": .enforced(.string, .string("/tmp/Tempo.logicx")),
+                "position": .enforced(.string, .string("1 1 1 1 ")),
+                "events": .enforced(.array, .array([.object(["position": .string("1 1 1 1 "), "tempo": .int(120), "smpte": .string("01:00:00:00.00")])])),
+                "bpm": .enforced(.number, .double(140.1)),
+                "confirmed": .enforced(.boolean, .bool(true)),
+            ], required: [["generation"], ["path"], ["position"], ["events"], ["bpm"], ["confirmed"]]),
             "project.offline_edit": .init(params: [
                 "confirmed": .enforced(.boolean, .bool(true)),
                 "source": .unconstrained("an existing absolute .logicx path saved by the current Logic; for mode new, the template (a path or a name in the Project Templates folder)", sample: .string("/tmp/lpm-1906.logicx")),
