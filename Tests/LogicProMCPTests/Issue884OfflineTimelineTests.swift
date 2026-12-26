@@ -116,6 +116,31 @@ struct Issue884OfflineTimelineTests {
 
     // MARK: - Automation edits
 
+    @Test func delayedVolumePairStartsAtSavedLevel() throws {
+        var d = try Self.project()
+        try d.setFader("Audio 1", decibels: -6)
+        let pair: [[String: Any]] = [["tick": 76800, "value": "-inf"], ["tick": 67200, "value": 0]]
+        try Self.apply(Self.volume("automation_set", ["points": pair]), to: &d)
+        let events = try d.automationHome(channel: "Audio 1").events
+        let expected = Self.fader(38400, 64) + Self.fader(67200, 90) + Self.fader(76800, 0) + Regions.end
+        #expect(Array(d.bytes[events.payload..<events.end]) == expected)
+    }
+
+    @Test func delayedVolumePairReportsExistingStartLevel() async throws {
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let pair: [[String: Any]] = [["tick": 67200, "value": 0], ["tick": 76800, "value": "-inf"]]
+        let (out, dst) = try await run(in: dir, [Self.volume("automation_set", ["points": pair])],
+                                       Base.FakeLogic(), lanes: Self.fader(38400, 45))
+        #expect(out.success)
+        let added = try #require(out.json["added_points"] as? [[String: Any]])
+        try #require(added.count == 1)
+        #expect(added[0]["channel"] as? String == "Audio 1")
+        #expect(added[0]["tick"] as? Int == 38400)
+        #expect(added[0]["raw"] as? Double == 45)
+        #expect(try Self.points(OfflineProjectEditor.load(dst)).map(\.value) == [45, 90, 0])
+    }
+
     @Test("points are set, added, changed, deleted and cleared; every other lane and track keeps its bytes")
     func pointEdits() throws {
         let other = Self.fader(38400, 64, 10) + Self.fader(42240, 100, 10)

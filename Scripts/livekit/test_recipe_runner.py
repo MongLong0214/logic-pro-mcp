@@ -1797,6 +1797,29 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(result["flat_tail_pairs"], 199)
         self.assertIsNone(fade_reading([0] * 800, faded)["early_ratio"])
 
+    def test_fade_controls_keep_the_original_pair_separate(self):
+        import probe_884 as p
+        reference = [1000] * 800
+        initial = [(38400, 0, 90 << 24)]
+        pair = [(p.START, 0, 90 << 24), (p.END, 0, 0)]
+        finite = [pair[0], (p.END, 0, 64 << 24)]
+        dense = [(p.START + i*9600//90, (i*9600*65536//90) % 65536, (90-i) << 24) for i in range(91)]
+        lanes = {"NoAnchor": pair, "Finite": initial + finite, "Dense": dense}
+        def read(path):
+            return {p.TRACK: {p.VOLUME: lanes[path]}}
+        def edit(it, source, name, edits):
+            self.assertEqual(source, "source" if name == "Dense" else "pair")
+            return name, {}
+        with patch.object(p, "monitored_edit", edit), patch.object(p, "saved", read), \
+                patch.object(p, "check_source"), patch.object(p, "render", return_value=reference) as render:
+            got = p.fade_controls(Mock(), "source", "pair", reference)
+            self.assertEqual(set(got), set(lanes))
+            self.assertEqual(render.call_count, 3)
+            self.assertEqual(got["Finite"]["mid_ratio"], 1)
+            lanes["NoAnchor"] = initial + pair
+            with self.assertRaisesRegex(ValueError, "NoAnchor"):
+                p.fade_controls(Mock(), "source", "pair", reference)
+
     def test_quarter_second_plateaus(self):
         from probe_884 import envelope
         ref = [1000]*800
