@@ -267,8 +267,12 @@ extension SingleStepMutationDeadlineTests {
         gate.release()
         let response = await task.value
         let body = try #require(sharedJSONObject(sharedToolText(response)))
-        if mode == "cancel" { #expect(body["cancelled"] as? Bool == true) }
-        #expect(body["write_attempted"] as? Bool == (mode == "inverse"))
+        if mode == "cancel" {
+            let bodyCancelled = try #require(body["cancelled"] as? Bool)
+            #expect(bodyCancelled)
+        }
+        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect((mode == "inverse") ? bodyWriteAttempted : !bodyWriteAttempted)
         #expect(actions.count == (mode == "inverse" ? 1 : 0))
     }
 }

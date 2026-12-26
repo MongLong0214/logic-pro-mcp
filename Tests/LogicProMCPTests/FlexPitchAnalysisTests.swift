@@ -74,7 +74,8 @@ extension FlexPitchAnalysisTests {
         let refs = before.compactMap { $0["saved_note_ref"] as? String }
         #expect(Set(refs).count == 3)
         #expect(before[1]["source_frame"] as? Int == 31024)
-        #expect(before[1]["saved_analysis_complete"] as? Bool == true)
+        let beforeSavedAnalysisComplete = try #require(before[1]["saved_analysis_complete"] as? Bool)
+        #expect(beforeSavedAnalysisComplete)
         #expect(data.flexSnapshot(region).compactMap { $0["saved_note_ref"] as? String } == refs)
         let original = data.bytes
         try Fixture.apply(["field": "flex_notes", "region": "#1", "note": 2, "change": ["pitch_by": 2]], to: &data)
@@ -169,8 +170,10 @@ extension FlexPitchAnalysisTests {
         ])
         let result = await OfflineProjectEditor.run(request, session: logic.session())
         #expect(!result.success)
-        #expect(result.json["write_attempted"] as? Bool == true)
-        #expect(result.json["verified"] as? Bool == false)
+        let editWriteAttempted = try #require(result.json["write_attempted"] as? Bool)
+        #expect(editWriteAttempted)
+        let editVerified = try #require(result.json["verified"] as? Bool)
+        #expect(!editVerified)
         #expect(logic.log == ["open", "save", "close"])
         #expect(try OfflineProjectEditor.load(source).bytes == original.bytes)
     }
@@ -219,7 +222,8 @@ extension FlexPitchAnalysisTests {
         var bytes = fixture.bytes + Issue1906OfflineRegionsTests.record("gRuA", slot: slot, owner: owner, payload)
         LogicProjectData.put32(&bytes, 16, bytes.count - 24)
         var d = try LogicProjectData(bytes: bytes)
-        #expect(d.flexSnapshot(region).first?["saved_analysis_complete"] as? Bool == true)
+        let snapshotSavedAnalysisComplete = try #require(d.flexSnapshot(region).first?["saved_analysis_complete"] as? Bool)
+        #expect(snapshotSavedAnalysisComplete)
         let anchor = try Fixture.flex(d)[2].at + 80
         LogicProjectData.put32(&d.bytes, anchor, 882000)
         let row = try #require(d.flexSnapshot(region).first)

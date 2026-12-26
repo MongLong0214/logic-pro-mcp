@@ -158,23 +158,26 @@ func issue1906BackgroundSeekStopsOnUnexpectedMovement(drift: Bool) async throws 
     let result = await AccessibilityChannel.backgroundSeek("14.1.1.1", runtime: runtime, clear: { true })
     #expect(result.isSuccess == !drift)
     #expect(decode(result.message)["state"] as? String == "B")
-    #expect(decode(result.message)["verified"] as? Bool == false)
+    let seekVerified = try #require(decode(result.message)["verified"] as? Bool)
+    #expect(!seekVerified)
     #expect(decode(result.message)["observed"] as? String == (drift ? "13.1" : "14.1"))
     #expect(p.at.bar == (drift ? 13 : 14))
     #expect(p.writes == (drift ? 2 : 4))
-    #expect(decode(result.message)["write_attempted"] as? Bool == true)
+    let seekWriteAttempted = try #require(decode(result.message)["write_attempted"] as? Bool)
+    #expect(seekWriteAttempted)
 }
 
 @Test(arguments: ["3.1.2.1", "3.1.1.2", "3.1.1.1"])
-func issue1906BackgroundSeekRefusesUnknownOrPlaying(position: String) async {
+func issue1906BackgroundSeekRefusesUnknownOrPlaying(position: String) async throws {
     let p = Issue1516ViewTests.Position(1, 1, playing: position == "3.1.1.1")
     let runtime = p.b.makeLogicRuntime(appElement: p.app)
     let result = await AccessibilityChannel.backgroundSeek(position, runtime: runtime, clear: { true })
     #expect(!result.isSuccess)
-    #expect(decode(result.message)["write_attempted"] as? Bool == false)
+    let seekWriteAttempted = try #require(decode(result.message)["write_attempted"] as? Bool)
+    #expect(!seekWriteAttempted)
 }
 
-@Test func issue1906BackgroundSeekRefusesUnknownVersionBeforeActivation() async {
+@Test func issue1906BackgroundSeekRefusesUnknownVersionBeforeActivation() async throws {
     let p = Issue1516ViewTests.Position(1, 1)
     let fake = p.b.makeLogicRuntime(appElement: p.app)
     let runtime = AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: fake.ax, focusedApplicationPID: { 6000 })
@@ -183,7 +186,8 @@ func issue1906BackgroundSeekRefusesUnknownOrPlaying(position: String) async {
         activateLogic: { Issue.record("took focus for an unproved background seek"); return false },
         sleepMicros: { _ in })
     #expect(!result.isSuccess)
-    #expect(decode(result.message)["write_attempted"] as? Bool == false)
+    let seekWriteAttempted = try #require(decode(result.message)["write_attempted"] as? Bool)
+    #expect(!seekWriteAttempted)
 }
 
 @Test func issue1906BackgroundLongSeek() async {
@@ -215,7 +219,7 @@ func issue1906BackgroundSeekRefusesUnknownOrPlaying(position: String) async {
     #expect(decode(result.message)["observed"] as? String == "2.1")
 }
 
-@Test func issue1906UnknownFocusedAppCannotActivate() async {
+@Test func issue1906UnknownFocusedAppCannotActivate() async throws {
     let p = Issue1516ViewTests.Position(1, 1)
     let fake = p.b.makeLogicRuntime(appElement: p.app)
     let runtime = AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: fake.ax,
@@ -225,7 +229,8 @@ func issue1906BackgroundSeekRefusesUnknownOrPlaying(position: String) async {
         activateLogic: { Issue.record("activation without a focused PID"); return false },
         sleepMicros: { _ in })
     #expect(!result.isSuccess)
-    #expect(decode(result.message)["write_attempted"] as? Bool == false)
+    let seekWriteAttempted = try #require(decode(result.message)["write_attempted"] as? Bool)
+    #expect(!seekWriteAttempted)
 }
 
 private actor MixerEchoPort: MCUTransportProtocol {

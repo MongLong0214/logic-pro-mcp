@@ -135,11 +135,12 @@ import Testing
         }
         let body = try #require(sharedJSONObject(sharedToolText(result)))
         #expect(body["state"] as? String == "C")
-        #expect(body["write_attempted"] as? Bool == readable)
+        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect(readable ? bodyWriteAttempted : !bodyWriteAttempted)
         #expect(body["stage"] as? String == (readable ? "binding_conflict" : "binding_identity"))
         #expect(await transport.sendAttempts == (readable ? 5 : 0))
         let ready = await channel.isReady(operation: "transport.toggle_metronome")
-        #expect(ready == readable)
+        #expect(readable ? ready : !ready)
         #expect(!(await channel.isReady(operation: "edit.split")))
     }
 
@@ -163,7 +164,8 @@ import Testing
         #expect(!raw.isSuccess)
         #expect(await transport.sendAttempts == 0)
         let delivered = await channel.sendSplit(pid: 12, authorized: { true })
-        #expect(delivered?.isSuccess == true)
+        let deliveredSuccessfully = try #require(delivered?.isSuccess)
+        #expect(deliveredSuccessfully)
         current.value = .init(bundleID: "logic", logicVersion: "13", presetSHA256: "b")
         #expect(!(await channel.confirmSplit(pid: 12, authorized: { true })))
         #expect(history.operations.isEmpty)
@@ -192,8 +194,10 @@ import Testing
         await transport.setFailOnSendAttempts([2])
         let result = await channel.sendSplit(pid: 12, authorized: { true })
         let json = try #require(result.flatMap { try? JSONSerialization.jsonObject(with: Data($0.message.utf8)) as? [String: Any] })
-        #expect(json["write_attempted"] as? Bool == true)
-        #expect(json["safe_to_retry"] as? Bool == false)
+        let jsonWriteAttempted = try #require(json["write_attempted"] as? Bool)
+        #expect(jsonWriteAttempted)
+        let jsonSafeToRetry = try #require(json["safe_to_retry"] as? Bool)
+        #expect(!jsonSafeToRetry)
         #expect(json["phase"] as? String == "release")
         let retry = await channel.sendSplit(pid: 12, authorized: { true })
         #expect(retry == nil)
@@ -215,7 +219,8 @@ import Testing
         }
         #expect(await channel.rememberSplit(proof, pid: 12, identity: Self.preset))
         let sent = await channel.sendSplit(pid: 12, authorized: { true })
-        #expect(sent?.isSuccess == true)
+        let sentSuccessfully = try #require(sent?.isSuccess)
+        #expect(sentSuccessfully)
         #expect(await channel.confirmSplit(pid: 12, authorized: { true }))
         #expect(await channel.isReady(operation: entry.operation))
         #expect(history.operations == ["transport.toggle_metronome", entry.operation])
@@ -224,7 +229,8 @@ import Testing
         #expect(health.detail.contains("project-scoped Split"))
         #expect(!(await channel.isReady(operation: "transport.toggle_metronome")))
         let repeated = await channel.sendSplit(pid: 12, authorized: { true })
-        #expect(repeated?.isSuccess == true)
+        let repeatedSuccessfully = try #require(repeated?.isSuccess)
+        #expect(repeatedSuccessfully)
         #expect(await channel.confirmSplit(pid: 12, authorized: { true }))
         await channel.invalidateBinding(operation: entry.operation)
         let revoked = await channel.sendSplit(pid: 12, authorized: { true })
@@ -259,8 +265,10 @@ import Testing
         let result = await EditDispatcher.handle(command: "split", params: [:], router: router,
                                                  cache: StateCache(), midiSplitProject: "/tmp/Test.logicx")
         let body = try #require(sharedJSONObject(sharedToolText(result)))
-        #expect(body["write_attempted"] as? Bool == false)
-        #expect(body["fallback_unsafe"] as? Bool == true)
+        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect(!bodyWriteAttempted)
+        let bodyFallbackUnsafe = try #require(body["fallback_unsafe"] as? Bool)
+        #expect(bodyFallbackUnsafe)
         #expect(await menu.executedOps.isEmpty)
     }
 
@@ -295,9 +303,9 @@ import Testing
             let result = await Split.run(project: "/tmp/Test.logicx", router: router, observation: {
                 reads.value.isEmpty ? nil : (reads.value.removeFirst(), "2.1.1.1")
             })
-            #expect(result.isSuccess == (outcome == "verified"))
+            #expect((outcome == "verified") ? result.isSuccess : !result.isSuccess)
             let ready = await channel.isReady(operation: "edit.split")
-            #expect(ready == (outcome == "verified"))
+            #expect((outcome == "verified") ? ready : !ready)
             let expected: [[UInt8]] = outcome == "selection_changed"
                 ? [[0xBF, 35, 127]] : [[0xBF, 35, 127], [0xBF, 35, 127], [0xBF, 35, 0]]
             let press: [[UInt8]] = [[0xBF, 98, 127], [0xBF, 98, 0]]

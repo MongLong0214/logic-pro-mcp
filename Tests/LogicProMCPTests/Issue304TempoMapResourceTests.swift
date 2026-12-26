@@ -224,7 +224,8 @@ extension Issue304TempoMapResourceTests {
             "confirmed": .bool(mode != "unconfirmed"), "bpm": .int(119), "position": .string("1 1 1 1 "),
             "events": .array([.object(["position": .string("1 1 1 1 "), "tempo": .int(120), "smpte": .string("01:00:00:00.00")])])
         ], router: router, cache: StateCache())
-        #expect(result.isError == true)
+        let resultIsError = try #require(result.isError)
+        #expect(resultIsError)
         #expect(fixture.builder.actionCalls.isEmpty)
         #expect(fixture.builder.setCalls.isEmpty)
         #expect(fixture.rowReads == (mode == "late_pid" ? 2 : 0))
@@ -262,10 +263,12 @@ extension Issue304TempoMapResourceTests {
             "confirmed": .bool(true), "bpm": .double(140.1), "position": .string("1 1 1 1 "),
             "events": .array([.object(["position": .string("1 1 1 1 "), "tempo": .int(120), "smpte": .string("01:00:00:00.00")])])
         ], router: router, cache: StateCache())
-        #expect(result.isError == true)
+        let resultIsError = try #require(result.isError)
+        #expect(resultIsError)
         #expect(fixture.builder.actionCalls.isEmpty)
         let body = try #require(sharedJSONObject(sharedToolText(result)))
-        #expect(body["write_attempted"] as? Bool == false)
+        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect(!bodyWriteAttempted)
         #expect(body["error"] as? String == "readback_unavailable")
     }
 

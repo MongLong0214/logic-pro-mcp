@@ -553,7 +553,8 @@ struct Issue1688OrganizePlanTests {
         let steps = try #require(plan["steps"] as? [[String: Any]])
         let stack = try #require(steps.first { $0["kind"] as? String == "stack" })
         #expect(stack["members"] as? [String] == ["trk_0", "trk_1"])
-        #expect(stack["executable"] as? Bool == false)
+        let stackExecutable = try #require(stack["executable"] as? Bool)
+        #expect(!stackExecutable)
     }
 
     @Test func unknownNameRequiresExplicitRename() throws {
@@ -574,7 +575,8 @@ struct Issue1688OrganizePlanTests {
         let steps = try #require(plan["steps"] as? [[String: Any]])
         #expect(steps.count == 1)
         #expect(steps.first?["color"] as? String == "pink")
-        #expect(steps.first?["executable"] as? Bool == false)
+        let firstStepExecutable = try #require(steps.first?["executable"] as? Bool)
+        #expect(!firstStepExecutable)
         #expect(SessionOrganizePlanner.parseOverrides(.array([
             .object(["target_ref": .string("trk_0"), "color": .string("bogus")])
         ])) == nil)

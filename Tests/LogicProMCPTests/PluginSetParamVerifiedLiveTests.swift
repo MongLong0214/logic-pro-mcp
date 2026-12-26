@@ -9185,7 +9185,8 @@ func testIssue306RaumRefusesBeforeAnyAction(_ fault: String) async throws {
         #expect(object["error"] as? String == expected)
     }
     #expect(object["state"] as? String == "C")
-    #expect(object["write_attempted"] as? Bool == false)
+    let objectWriteAttempted = try #require(object["write_attempted"] as? Bool)
+    #expect(!objectWriteAttempted)
     #expect(fixture.axActions.value.isEmpty)
     #expect(fixture.targetOpenControlPressCount.value == 0)
     #expect(fixture.sliderWriteCount.value == 0)

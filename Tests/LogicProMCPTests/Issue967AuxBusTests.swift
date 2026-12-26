@@ -886,7 +886,7 @@ struct Issue967AuxBusTests {
         #expect(await ApprovedSessionRepair.parentAllowsChoice(journal, key: "parent"))
         _ = await journal.cancel(idempotencyKey: "parent")
         #expect(await journal.owns(child))
-        #expect(await ApprovedSessionRepair.parentAllowsChoice(journal, key: "parent") == false)
+        #expect(!(await ApprovedSessionRepair.parentAllowsChoice(journal, key: "parent")))
     }
 
     @Test func allocationProtectsScalarsInsertsAndOrderedParallelKnobs() throws {
@@ -925,7 +925,8 @@ struct Issue967AuxBusTests {
         let result = try await request(f, journal, approved)
         #expect(result["state"] as? String == "B")
         #expect(result["outcome"] as? String == "configuration_partial")
-        #expect(result["safe_to_retry"] as? Bool == false)
+        let resultSafeToRetry = try #require(result["safe_to_retry"] as? Bool)
+        #expect(!resultSafeToRetry)
         #expect(result["initial_aux"] != nil && result["receipt"] == nil)
         let replay = try await request(f, journal, approved)
         #expect(replay["outcome"] as? String == "configuration_partial")
@@ -955,7 +956,8 @@ struct Issue967AuxBusTests {
         let id = try #require(made["receipt"] as? String)
         let result = try await request(f, journal, ["receipt": .string(id), "confirmed": .bool(true)],
             removing: true, compensatingRepair: compensating)
-        #expect((result["repair_compensation"] as? Bool == true) == compensating)
+        let repairCompensation = result["repair_compensation"] as? Bool ?? false
+        #expect(compensating ? repairCompensation : !repairCompensation)
         #expect(result["state"] as? String == "B")
         let connectionRemoved = try #require(result["connection_removed"] as? Bool)
         #expect(connectionRemoved)
@@ -1229,7 +1231,7 @@ struct Issue967AuxBusTests {
         }
         let status = try #require(sharedJSONObject(stored.body))
         #expect(status["aux_lifecycle"] != nil)
-        #expect((status["aux_compensation"] != nil) == (removal == "repair"))
+        #expect((removal == "repair") ? (status["aux_compensation"] != nil) : !(status["aux_compensation"] != nil))
         let cache = StateCache()
         let dependencies = HandlerDependencies(router: ChannelRouter(), cache: cache, targetRegistry: TargetRegistry(),
             poller: StatePoller(axChannel: AccessibilityChannel(), cache: cache, runtime: .init(hasVisibleWindow: { false })),
@@ -1237,11 +1239,13 @@ struct Issue967AuxBusTests {
         let request = try #require(ApprovedSessionRepair.ApplyRequest.parse(["plan_id": .string("plan_test"),
             "digest": .string(digest), "confirmed": .bool(true), "idempotency_key": .string("repair")]))
         let replay = await ApprovedSessionRepair.apply(request: request, dependencies: dependencies)
-        #expect(replay.isError == true)
+        let replayIsError = try #require(replay.isError)
+        #expect(replayIsError)
         guard case .text(let text, _, _) = replay.content.first else { Issue.record("Missing receipt"); return }
         let body = try #require(sharedJSONObject(text))
         #expect(body["state"] as? String == "C")
-        #expect(body["duplicate"] as? Bool == true)
+        let bodyDuplicate = try #require(body["duplicate"] as? Bool)
+        #expect(bodyDuplicate)
         let evidence = try #require(body["aux_lifecycle"] as? [String: Any])
         if removal == "none" {
             #expect(evidence["outcome"] as? String == "configuration_partial")
@@ -1251,8 +1255,10 @@ struct Issue967AuxBusTests {
         }
         if removal == "repair" {
             let inverse = try #require(body["aux_compensation"] as? [String: Any])
-            #expect(inverse["connection_removed"] as? Bool == true)
-            #expect(inverse["aux_removed"] as? Bool == false)
+            let inverseConnectionRemoved = try #require(inverse["connection_removed"] as? Bool)
+            #expect(inverseConnectionRemoved)
+            let inverseAuxRemoved = try #require(inverse["aux_removed"] as? Bool)
+            #expect(!inverseAuxRemoved)
         } else {
             #expect(body["aux_compensation"] == nil)
         }
@@ -1297,11 +1303,11 @@ struct Issue967AuxBusTests {
         }
         #expect(await verified(false))
         f.hideCheck = true
-        #expect(await verified(false) == false)
+        #expect(!(await verified(false)))
         f.hideCheck = false
         if foreignConsumer {
             f.strips[1].sends = [.init(label: "버스 5")]
-            #expect(await verified(false) == false)
+            #expect(!(await verified(false)))
             #expect(try await remove(f, journal, made)["state"] as? String == "C")
             #expect(f.pressed.count == presses)
         } else {

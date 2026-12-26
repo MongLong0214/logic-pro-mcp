@@ -238,13 +238,14 @@ import Testing
 
     // MARK: Create
 
-    @Test func relationshipScope() {
+    @Test func relationshipScope() throws {
         let logic = FakeLogic(["A", "B", "C"])
         let creation = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
         let removal = TrackStackEngine.flatten(logic, index: 0)
         for result in [creation, removal] {
             let body = Self.json(result)
-            #expect(body["preservation_verified"] as? Bool == false)
+            let bodyPreservationVerified = try #require(body["preservation_verified"] as? Bool)
+            #expect(!bodyPreservationVerified)
             #expect(body["unverified_relationships"] as? [String] == ["sidechains", "automation"])
         }
     }
@@ -307,7 +308,7 @@ import Testing
         let id = try #require(UUID(uuidString: result["folder_receipt"] as? String ?? ""))
         #expect(!TrackStackEngine.flatten(logic, index: 0, compensating: UUID()).isSuccess)
         let restored = TrackStackEngine.flatten(logic, index: 0, compensating: id)
-        #expect(restored.isSuccess == contiguous)
+        #expect(contiguous ? restored.isSuccess : !restored.isSuccess)
         if contiguous { #expect(logic.visible.map(\.name) == ["A", "B", "C"]) }
     }
 
@@ -408,7 +409,8 @@ import Testing
         let original = logic.visible
         for order in [[0, 2, 1, 3], [0, 1, 2, 3]] {
             let create = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 2]))
-            #expect(create["reread_required"] as? Bool == true)
+            let createRereadRequired = try #require(create["reread_required"] as? Bool)
+            #expect(createRereadRequired)
             let flatten = Self.json(TrackStackEngine.flatten(logic, index: 0))
             #expect(flatten["state"] as? String == "A")
             #expect(flatten["before"] != nil && flatten["after"] != nil)

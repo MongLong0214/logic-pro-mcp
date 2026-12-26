@@ -608,7 +608,7 @@ struct Issue1600TrackSelectLogic13Tests {
         let body = try #require(decodedJSONObject(sharedToolText(answer)))
         #expect(body["state"] as? String == "A", "\(body)")
         #expect(f.events.filter { $0.hasPrefix("mixer_write:") } == (selected == 2 ? [] : ["mixer_write:2"]))
-        #expect(f.events.contains("rename:2") == (command == "rename"))
+        #expect((command == "rename") ? f.events.contains("rename:2") : !f.events.contains("rename:2"))
     }
 
     @Test func partiallyFoldedMixerReportsTheLayoutEvenOnTheSelectedRow() {

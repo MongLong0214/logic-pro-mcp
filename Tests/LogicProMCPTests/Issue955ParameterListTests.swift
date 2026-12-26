@@ -235,12 +235,13 @@ struct Issue955ParameterListTests {
     }
 
     @Test("A complete read does not replay a proved round trip to its original track or page")
-    func avoidReplayingNavigation() async {
+    func avoidReplayingNavigation() async throws {
         let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
         let channel = listChannel(fake)
         _ = await fake.send("/3", [])
         let read = await channel.execute(operation: "plugin.get_parameters_verified", params: request("Phat FX"))
-        #expect(body(read)["navigation_restored"] as? Bool == true)
+        let readNavigationRestored = try #require(body(read)["navigation_restored"] as? Bool)
+        #expect(readNavigationRestored)
         #expect(await fake.selected == 0)
         #expect(await fake.moves.filter({ $0.hasPrefix("/3/track") }).count == 2)
 
@@ -248,7 +249,8 @@ struct Issue955ParameterListTests {
         let second = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
         _ = await second.send("/3/page+", [])
         let result = await listChannel(second).execute(operation: "plugin.get_parameters_verified", params: request("Phat FX"))
-        #expect(body(result)["navigation_restored"] as? Bool == true)
+        let applyNavigationRestored = try #require(body(result)["navigation_restored"] as? Bool)
+        #expect(applyNavigationRestored)
         #expect(await second.page == 2)
         #expect(await second.moves == ["/3/page+", "/3/page-", "/3/page+"])
     }

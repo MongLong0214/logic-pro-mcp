@@ -92,7 +92,7 @@ struct LoudnessMeterGuardTests {
             let result = whole.finish(truncated: false)
             let chunked = split.finish(truncated: false)
             #expect(result == chunked)
-            #expect(result.complete == (count < 52_800))
+            #expect((count < 52_800) ? result.complete : !result.complete)
             if count == 52_800 {
                 #expect(result.momentaryMaxLufs == nil)
                 #expect(result.integratedUnavailableReason == "too_long_for_loudness")

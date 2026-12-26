@@ -6,12 +6,8 @@ from pathlib import Path
 import re
 import time
 from Scripts import ui_flows
-<<<<<<< HEAD
 from ..score_project.populated import writable
-from .logic import NSWorkspace, Q, axb, check_lock, ensure, one, wait, sha, note, private
-=======
-from .logic import Q, axb, check_lock, ensure, one, wait, sha, note, private
->>>>>>> 48e51f6b98b7435f5e8e9ddec1204c4899c12a4a
+from .logic import untitled_tracks, Q, axb, check_lock, ensure, one, wait, sha, note, private
 
 
 def bank_entry(s, k, bank):
@@ -130,6 +126,16 @@ def samwin(s):
     ensure(s.fresh(w) and not s.same(w, s.own) and s.v(w, "Subrole") == "AXDialog", "not a plug-in dialog")
     ensure(any(s.v(t, "Value") == "Sampler" for t in s.find(w, "StaticText", depth=5)), "not Sampler")
     return w
+
+
+def strip_muted(s, tree):
+    label = ui_flows.find("mixer_mute", s.locale)["description"]
+    mute = one([e for e, role in tree if role == "AXButton"
+                and label in (s.v(e, "Description"), s.v(e, "Title"))], "strip mute")
+    value = s.v(mute, "Value")
+    off, on = ui_flows.label("끔", "Off", s.locale), ui_flows.label("켬", "On", s.locale)
+    ensure(value in (off, on), "unknown strip mute")
+    return value == on
 
 
 def fader_readback(s, strip):
@@ -589,11 +595,7 @@ def check_take(s, w):
     ensure(s.same(w, s.project()) and s.fresh(w) and s.same(w, s.own), "not an owned project")
     ensure(writable(s) and s.path == s.doc(w) and s.v(w, "Document") not in s.prevdocs, "unowned draft")
     ensure(
-<<<<<<< HEAD
-        (not s.created or re.fullmatch(r"무제(?: \d+)? - 트랙", s.v(w, "Title") or "")) and s.meta["digest"] == sha(s.src),
-=======
-        re.fullmatch(ui_flows.label('무제(?: \\d+)? - 트랙', 'Untitled(?: \\d+)? - Tracks', s.locale), s.v(w, "Title") or "") and s.meta["digest"] == sha(s.src),
->>>>>>> 48e51f6b98b7435f5e8e9ddec1204c4899c12a4a
+        (not s.created or untitled_tracks(s, w)) and s.meta["digest"] == sha(s.src),
         "expected a fresh MIDI import",
     )
     ensure(
@@ -645,9 +647,8 @@ def readings(s, w, key, voice):
         fader = item("AXSlider", ui_flows.find("mixer_fader", s.locale)["description"])
         pan = item("AXSlider", ui_flows.label('패닝', 'pan', s.locale))
         solo = item("AXButton", ui_flows.label('솔로', 'solo', s.locale))
-        mute = item("AXButton", ui_flows.find("mixer_mute", s.locale)["description"])
         ensure(
-            s.v(pan, "Value") == 0.0 and s.v(solo, "Value") == ui_flows.label('끔', 'Off', s.locale) and s.v(mute, "Value") == ui_flows.label('끔', 'Off', s.locale),
+            s.v(pan, "Value") == 0.0 and s.v(solo, "Value") == ui_flows.label('끔', 'Off', s.locale) and not strip_muted(s, tree),
             "unexpected channel settings",
         )
         return fader, (s.v(fader, "Value"), s.v(fader, "ValueDescription"))

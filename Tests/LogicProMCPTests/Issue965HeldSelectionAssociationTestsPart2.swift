@@ -1304,17 +1304,19 @@ extension Issue965HeldSelectionAssociationTests {
                             names: [], capture: capture, request: retained.request, snapshotCurrent: true,
                             options: .init(allowCreateAux: allowed))
                         let blocked = try #require(sharedJSONObject(partial.json))
-                        #expect(blocked["executable"] as? Bool == false)
+                        let blockedExecutable = try #require(blocked["executable"] as? Bool)
+                        #expect(!blockedExecutable)
                         let plan = try ProjectSessionAudit.buildCanonicalRepairPlan(policy: intent, policyValue: .object(raw),
                             names: [], capture: all, request: request, snapshotCurrent: true,
                             options: .init(allowCreateAux: allowed))
                         let preview = try #require(sharedJSONObject(plan.json))
                         let eligible = allowed && bus == 3
-                        #expect(preview["executable"] as? Bool == eligible)
+                        let previewExecutable = try #require(preview["executable"] as? Bool)
+                        #expect(eligible ? previewExecutable : !previewExecutable)
                         #expect(await cache.retainRepairPlan(plan, snapshotID: all.captureID))
                         let approval = await ApprovedSessionRepair.retained(id: plan.id, digest: plan.digest,
                             key: "repair-allocation", cache: cache, registry: registry, journal: SagaJournal())
-                        #expect((approval != nil) == eligible)
+                        #expect(eligible ? (approval != nil) : !(approval != nil))
                         if eligible {
                             let steps = try #require(preview["steps"] as? [[String: Any]])
                             #expect(steps.compactMap { $0["kind"] as? String } == ["create_aux_by_output"])
@@ -1326,7 +1328,8 @@ extension Issue965HeldSelectionAssociationTests {
                                     capture: all, request: request, snapshotCurrent: true,
                                     options: .init(allowCreateAux: true))
                                 let report = try #require(sharedJSONObject(combined.json))
-                                #expect(report["executable"] as? Bool == true)
+                                let reportExecutable = try #require(report["executable"] as? Bool)
+                                #expect(reportExecutable)
                                 if goal != sourceName {
                                     let combinedSteps = try #require(report["steps"] as? [[String: Any]])
                                     #expect(combinedSteps.compactMap { $0["kind"] as? String } == ["name", "create_aux_by_output"])

@@ -125,8 +125,10 @@ import Testing
             identity: .init(name: "A", ordinal: 0, startTick: 8640))
         #expect(read.canonicalNotesComplete)
         let body = try #require(sharedJSONObject(Reader.responseJSON(read)))
-        #expect(body["canonical_notes_complete"] as? Bool == true)
-        #expect(body["verified"] as? Bool == false)
+        let bodyCanonicalNotesComplete = try #require(body["canonical_notes_complete"] as? Bool)
+        #expect(bodyCanonicalNotesComplete)
+        let bodyVerified = try #require(body["verified"] as? Bool)
+        #expect(!bodyVerified)
         #expect(body["state"] as? String == "B")
         #expect((body["notes"] as? [[String: Int]])?.first?["start_ticks"] == 240)
         let oracle = try #require(SemanticOracleTable.byOperationID[.midiReadSelectedRegionEvents])
@@ -140,8 +142,10 @@ import Testing
         unqualified.canonical = nil
         unqualified.comparison = .match
         let partial = try #require(sharedJSONObject(Reader.responseJSON(unqualified)))
-        #expect(partial["canonical_notes_complete"] as? Bool == false)
-        #expect(partial["verified"] as? Bool == false)
+        let partialCanonicalNotesComplete = try #require(partial["canonical_notes_complete"] as? Bool)
+        #expect(!partialCanonicalNotesComplete)
+        let partialVerified = try #require(partial["verified"] as? Bool)
+        #expect(!partialVerified)
         #expect(partial["notes"] == nil)
         #expect(partial["sequence_comparison"] == nil)
         #expect(partial["qualification_comparison"] as? String == "match")
@@ -173,9 +177,11 @@ extension Issue302SavedEventTests {
         let result = await MIDIDispatcher.handle(command: "read_region_events",
             params: ["region_ref": .string("rgn_" + UUID().uuidString)], router: ChannelRouter(), cache: StateCache())
         let body = try #require(sharedJSONObject(sharedToolText(result)))
-        #expect(result.isError == true)
+        let resultIsError = try #require(result.isError)
+        #expect(resultIsError)
         #expect(body["reason"] as? String == "stale_region_ref")
-        #expect(body["write_attempted"] as? Bool == false)
+        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect(!bodyWriteAttempted)
     }
 
     @Test func authoredTicksIncludePaddingAndConvertChannels() {

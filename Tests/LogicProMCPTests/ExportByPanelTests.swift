@@ -59,10 +59,12 @@ struct ExportByPanelTests {
         #expect(outcome.stage == "folder_key_withheld")
         #expect(model.keys.isEmpty && model.presses == 0)
         #expect(model.sheetCancels == (replaced ? 0 : 1))
-        #expect(model.panelIsOpen() == replaced)
+        #expect(replaced ? model.panelIsOpen() : !model.panelIsOpen())
         if replaced {
-            #expect(outcome.hint?.contains("left open") == true)
-            #expect(outcome.hint?.contains("The sheet changed.") == true)
+            let hintMentionsOpenPanel = try #require(outcome.hint?.contains("left open"))
+            #expect(hintMentionsOpenPanel)
+            let hintMentionsChangedSheet = try #require(outcome.hint?.contains("The sheet changed."))
+            #expect(hintMentionsChangedSheet)
         }
     }
 
@@ -85,9 +87,11 @@ struct ExportByPanelTests {
         model.editedPath = path
         let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
         #expect(outcome.stage == "folder_key_withheld")
-        #expect(outcome.hint?.contains("left open") == true)
+        let hintMentionsOpenPanel = try #require(outcome.hint?.contains("left open"))
+        #expect(hintMentionsOpenPanel)
         let detail = path.isEmpty ? "The original path was cleared." : "The original path changed."
-        #expect(outcome.hint?.contains(detail) == true)
+        let hintMentionsDetail = try #require(outcome.hint?.contains(detail))
+        #expect(hintMentionsDetail)
         #expect(model.panelIsOpen() && model.sheetCancels == 0)
         #expect(model.keys.isEmpty && model.presses == 0)
     }

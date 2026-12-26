@@ -173,7 +173,7 @@ struct OfflineOrganizeTests {
         #expect(!statuses.0)
         #expect(!statuses.1.isEmpty)
         #expect(Set(statuses.1) == [stage == "before" ? "not_run" : "residual"])
-        #expect(FileManager.default.fileExists(atPath: dest.path) == (stage != "before"))
+        #expect((stage != "before") ? FileManager.default.fileExists(atPath: dest.path) : !FileManager.default.fileExists(atPath: dest.path))
         if stage == "round" { #expect(logic.log == ["open", "save", "close"]) }
     }
 

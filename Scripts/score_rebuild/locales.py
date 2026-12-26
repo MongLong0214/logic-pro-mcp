@@ -29,7 +29,7 @@ def header_order(score):
 
 
 def draft(s):
-    from .logic import check_lock
+    from .logic import check_lock, untitled_tracks
 
     check_lock()
     w = s.project()
@@ -41,7 +41,7 @@ def draft(s):
         and not s.package.exists()
         and not s.opening
         and not s.output
-        and re.fullmatch(ui_flows.label('무제(?: \\d+)? - 트랙', 'Untitled(?: \\d+)? - Tracks', s.locale), s.v(w, "Title") or ""),
+        and untitled_tracks(s, w),
         "not_owned_draft",
     )
     require(len(s.windows()) == 1, "unexpected_window")
@@ -156,24 +156,13 @@ def markers(s, *, verify_cleanup=False, retain=False):
 
     draft(s)
     labels = [name for _, name in s.score.markers]
-<<<<<<< HEAD
     missing = missing_markers(labels, positions(s))
     if missing:
         s.focus(missing[0])
         select(s, missing)
-        menu_any(s, ("탐색", "기타"), MARKERS_FROM_SELECTION)
+        commands = MARKERS_FROM_SELECTION[1:] if s.locale == "en-US" else MARKERS_FROM_SELECTION
+        menu_any(s, ("탐색", "기타"), commands)
         time.sleep(0.7)
-=======
-    require(labels and not positions(s), "unexpected_initial_markers")
-    # Closing the marker list can leave the command disabled until a track has focus.
-    s.focus(labels[0])
-    select(s, labels)
-    if s.locale == "en-US":
-        menu_any(s, ("탐색", "기타"), MARKERS_FROM_SELECTION[1:])
-    else:
-        menu_any(s, ("탐색", "기타"), MARKERS_FROM_SELECTION)
-    time.sleep(0.7)
->>>>>>> 48e51f6b98b7435f5e8e9ddec1204c4899c12a4a
     rows = positions(s)
     require(not missing_markers(labels, rows), "incomplete_marker_conversion")
     if verify_cleanup:
@@ -224,11 +213,7 @@ def cut_lead(s):
     first = next(row for row in s.rows()[0] if s.v(row, "Description") == next(
         s.v(area, "Description") for area in s.rows()[1] if any(
             (s.v(e, "Description") or "").split(",")[0].strip() == LEAD for e in s.find(area, "LayoutItem", depth=1))))
-<<<<<<< HEAD
-    radio = s.get(first, "RadioButton", ui_flows.find("track_focus")["title"])
-=======
     radio = s.get(first, "RadioButton", ui_flows.find("track_focus", s.locale)["title"])
->>>>>>> 48e51f6b98b7435f5e8e9ddec1204c4899c12a4a
     s.press(radio, w)
     time.sleep(0.4)
     if ui_flows.needs_focus_click(s.v(radio, "Value")):

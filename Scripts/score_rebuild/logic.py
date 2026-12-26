@@ -62,6 +62,17 @@ def note(*args):
         _JOURNAL[0].log("note", [str(a) for a in args])
 
 
+def depth_labels(locale):
+    return {"8비트": ui_flows.label("8비트", "8-bit", locale),
+            "16비트": ui_flows.label("16비트", "16-bit", locale),
+            "24비트": ui_flows.label("24비트", "24-bit", locale),
+            "32비트 부동소수": ui_flows.label("32비트 부동소수", "32-bit float", locale)}
+
+
+def untitled_tracks(session, window):
+    return re.fullmatch(ui_flows.label('무제(?: \\d+)? - 트랙', 'Untitled(?: \\d+)? - Tracks', session.locale), session.v(window, "Title") or "")
+
+
 def ensure(cond, why):
     if not cond:
         raise RuntimeError(why)
@@ -1200,7 +1211,7 @@ class UI:
             wait(lambda: self.done(w), "template closed")
             w = wait(fresh, "new instrument", 30)
         ensure(
-            re.fullmatch(ui_flows.label('무제(?: \\d+)? - 트랙', 'Untitled(?: \\d+)? - Tracks', self.locale), self.v(w, "Title"))
+            untitled_tracks(self, w)
             and self.v(w, "Document") not in self.prevdocs,
             "new project identity",
         )
@@ -1233,7 +1244,6 @@ class UI:
         self.press(self.get(sheet, "Button", ui_flows.label('생성', 'Create', self.locale)), w, closes=True)
         wait(lambda: not self.find(w, "Sheet", depth=1), "track ready")
         time.sleep(1.3)
-<<<<<<< HEAD
         self.import_clock_or_score(src, self.meta["digest"])
         self.revert_policy()
         note("imported", src.name)
@@ -1242,12 +1252,8 @@ class UI:
     def import_clock_or_score(self, src, digest):
         w = self.project()
         ensure(sha(src) == digest, "input changed")
-        self.menu(*ui_flows.menu("import_midi"))
-        self.panel(src, "가져오기", opening=True)
-=======
         self.menu(*ui_flows.menu("import_midi", self.locale))
         self.panel(src, ui_flows.find("import_midi", self.locale)["panel_caption"], opening=True)
->>>>>>> 48e51f6b98b7435f5e8e9ddec1204c4899c12a4a
         time.sleep(0.8)
         if self.front() and not self.same(self.front(), w):
             alert = self.dialog(title=ui_flows.label('경고', 'Alert', self.locale))
@@ -1404,8 +1410,7 @@ class Session(UI):
                 ensure(self.v(self.get(row, "CheckBox", ui_flows.label('솔로', 'Solo', self.locale)), "Value") == 0, "solo active or not measured")
                 used.add(i)
                 if name in isolated:
-                    button = self.get(row, "CheckBox", ui_flows.find("track_mute")["title"])
-                    ensure(self.v(button, "Value") == 1 and "음소거" in desc, "helper_unmuted")
+                    ensure(self.header_muted(row, e, name), "helper_unmuted")
                     helpers.append((i, name))
                 else:
                     result[name] = (row, e)
@@ -1417,13 +1422,7 @@ class Session(UI):
             )
         return result
 
-<<<<<<< HEAD
     def export_bytes(self, label):
-=======
-    def export(self, label):
-        from . import midi
-
->>>>>>> 48e51f6b98b7435f5e8e9ddec1204c4899c12a4a
         path = private(self.root / (label + ".mid"))
         ensure(not os.path.lexists(path), "existing export")
         self.menu("파일", "내보내기", "모든 MIDI 트랙을 MIDI 파일로…")
@@ -1433,6 +1432,8 @@ class Session(UI):
         return data(path)
 
     def export(self, label):
+        from . import midi
+
         _, report = midi.verify(self.score, self.export_bytes(label))
         self.log("export", report)
         return report
@@ -1464,23 +1465,19 @@ class Session(UI):
             ensure(lane in labels and title in labels, "wrong inspector")
             strip = one([e for e, role in details if role == "AXLayoutItem" and title in self.desc(e)],
                         "instrument strip")
-            mute = one([e for e, role in exchange.deep(self, strip) if role == "AXButton"
-                        and "음소거" in (self.v(e, "Description"), self.v(e, "Title"))], "strip mute")
-            value = self.v(mute, "Value")
-            ensure(value in ("끔", "켬"), "unknown strip mute")
-            values[lane] = value == "켬"
+            values[lane] = exchange.strip_muted(self, exchange.deep(self, strip))
         return values
 
+    def header_muted(self, row, region, name):
+        control = ui_flows.find("track_mute", self.locale)
+        value = self.v(self.get(row, "CheckBox", control["title"]), "Value")
+        description = self.v(region, "Description") or ""
+        ensure(value in (0, 1) and description and (control["region"] in description.casefold()) == bool(value),
+               "header / MIDI disagree " + name)
+        return bool(value)
+
     def mute_state(self):
-        values = {}
-        for k, (row, e) in self.mapping().items():
-            val = self.v(self.get(row, "CheckBox", ui_flows.find("track_mute", self.locale)["title"]), "Value")
-            ensure(
-                val in (0, 1) and (ui_flows.find("track_mute", self.locale)["region"] in self.v(e, "Description").casefold()) == bool(val),
-                "header / MIDI disagree " + k,
-            )
-            values[k] = bool(val)
-        return values
+        return {k: self.header_muted(row, region, k) for k, (row, region) in self.mapping().items()}
 
     def set_mutes(self, targets):
         ensure(set(targets) == set(self.meta["lanes"]), "complete mute set")
@@ -1577,8 +1574,8 @@ class Session(UI):
             ensure(self.v(e("CheckBox", k), "Value") == x, "bounce option " + k)
         end = self.meta["clock"].get("bars", self.meta["clock"]["endtick"] // 3840) + 1
         positions = self.render_bounds(w, end)
-        depths = {"24비트": ui_flows.label("24비트", "24-bit", self.locale),
-                  "32비트 부동소수": ui_flows.label("32비트 부동소수", "32-bit float", self.locale)}
+        labels = depth_labels(self.locale)
+        depths = {key: labels[key] for key in DEPTHS}
         required = {
             "773": "WAVE",
             "812": depths[depth],
@@ -1637,10 +1634,7 @@ class Session(UI):
         self.output_committed = True
         self.depth = depth if mode == "render" else self.output["812"]
         if mode != "render" and locale == "en-US":
-            originals = {ui_flows.label("8비트", "8-bit", locale): "8비트",
-                         ui_flows.label("16비트", "16-bit", locale): "16비트",
-                         ui_flows.label("24비트", "24-bit", locale): "24비트",
-                         ui_flows.label("32비트 부동소수", "32-bit float", locale): "32비트 부동소수"}
+            originals = {label: key for key, label in depth_labels(locale).items()}
             self.depth = originals[self.depth]
         self.panel(path, ui_flows.find("bounce_project", locale)["panel_caption"])
         # Read with the depth Logic actually wrote: a restore bounce writes the original output depth (22:51: a

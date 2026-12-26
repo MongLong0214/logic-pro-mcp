@@ -367,7 +367,8 @@ struct Issue1906OfflineTrackCreateTests {
             LogicProjectData.put16(&d.bytes, p + 16, 65535)
         }
         let why = Self.reason { try d.createTrack(.audio, after: "Audio 1", name: "Vox") }
-        #expect(why?.contains("index-table entry") == true)
+        let mentionsIndexEntry = try #require(why?.contains("index-table entry"))
+        #expect(mentionsIndexEntry)
     }
 
     @Test("create audio: parse, add, reparse; object, rows, stub bound, sequence, registry, selection")

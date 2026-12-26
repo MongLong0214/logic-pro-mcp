@@ -425,6 +425,16 @@ def pipeline_sites(rows, atlases, menus):
 # enclosing implementation. The targets are closed sets: regeneration cannot
 # silently admit a new target in a known channel.
 SWIFT_DRIVES = """
+ClientDialog system.dialog_respond button.element
+InputAssignment mixer.set_input_bus_verified heldInput.control root item
+InsertBypass plugin.set_bypass_verified element
+MarkerNaming nav.rename_marker control
+Markers nav.open_marker_list retained
+ModalReconcile system.dialog_respond createButton deleteButton classifiedButton.element cancel
+OutputAssignment mixer.set_output_verified native.root
+OutputRead mixer.set_send_bypass_verified before.control.bypass
+OutputRead mixer.set_send_output_verified,mixer.set_send_mode_verified slot root item
+Project project.save_as element
 DisplayMode transport.get_state beats[0].element originals[0].element popup menu checkedItem
 Markers nav.open_marker_list bar close main focusedWindow focusedElement original.control item window
 Tracks track.select railNow header child mixer originalFocus saved.scrollbar scroll.scrollbar rail headers[index] trackHeaders tracksGroup window
@@ -434,6 +444,10 @@ Tracks track.set_mute,track.set_solo,track.set_arm control
 Tracks track.sort_verified item leaf undo
 Transport transport.play,transport.record,transport.toggle_cycle,transport.toggle_metronome,transport.toggle_count_in,transport.toggle_autopunch element
 Transport transport.set_tempo slider digit
+Transport transport.goto_position now.sliders[i]
+TempoMapAX project.set_tempo_event boundControl
+VerifiedPlugins plugin.set_param_verified slider
+MCUChannel plugin.set_param_verified current.mixer
 Transport transport.set_cycle_range s e
 AXValueExtractors transport.get_state element
 ArmKeyCommandSetup system.setup_arm_key searchField learn cur el closeButton decline
@@ -491,7 +505,7 @@ OwnedAuxLifecycle mixer.remove_aux_bus_verified ownedMenu.menu bindings[0].mixer
 
 PIPELINE_DRIVES = {
     "settings": "settings_general", "panel": "project.save_as import_midi bounce_project",
-    "create": "new_project", "close": "project.close", "popup": "settings_general bounce_project",
+    "import_clock_or_score": "import_midi", "create": "new_project", "close": "project.close", "popup": "settings_general bounce_project",
     "close_aux": "settings_general", "focus": "track_focus", "select_all": "edit.select_all",
     "advance_end": "bounce_project", "bounce": "bounce_project", "restore_output": "bounce_project",
     "select": "edit.select_all", "positions": "nav.open_marker_list", "cut_lead": "track_focus",
@@ -520,7 +534,7 @@ def python_target(call):
 
 PIPELINE_TARGETS = {
     "press": "e", "set": "e first", "click": "e", "menu": "root", "popup": "MenuItem e",
-    "close_aux": "el", "panel": "Button f field ck", "create": "Button rb", "advance_end": "reveal",
+    "close_aux": "el", "panel": "Button f field ck", "import_clock_or_score": "Button", "create": "Button rb", "advance_end": "reveal",
     "bounce": "Button", "write": "e", "raise_window": "w", "close": "Button", "fit_window": "w",
     "scroll": "bar", "reveal": "target", "drive_toggle": "element resolve", "settings": "RadioButton",
     "focus": "mapping", "restore_output": "Button", "select_all": "mapping", "cut_lead": "radio region",
@@ -556,7 +570,7 @@ def bindings(data):
         for site in sites:
             if not file.startswith("Scripts/"):
                 target = site.split("(", 1)[1].split(",")[0].strip().rstrip(")").replace(" ", "_")
-                if channel == "AXHelpers":
+                if channel in ("AXHelpers", "Press"):
                     names = [key for key, row in rows.items() if "Accessibility" in [p["path"] for p in row["preferred"]]]
                 else:
                     names = native_targets.get((channel, target))
@@ -605,7 +619,7 @@ def drive_sites():
         # Preserve the receiver and attribute: AXFocused on a field and AXValue on its
         # editor are different actions. Line numbers alone drift with unrelated edits.
         for match in re.finditer(
-            r"\b(\w+\.(?:performAction|setAttribute|setAttributeValue|press|click)|"
+            r"\b(\w+\.(?:performAction|performActionResult|setAttribute|setAttributeValue|press|click)|"
             r"AXUIElement(?:PerformAction|SetAttributeValue))\s*\(([^)\n]*(?:\n\s*[^)\n]*)?)", source
         ):
             method, args = match.groups()
@@ -741,7 +755,7 @@ def bind_controls(rows, atlas):
     bind(r"tracks\.record_sequence", "transportRecordControl", "transportPlayControl", "regionHelpKeyword")
     bind(r"project\.save(_as)?", "savePanelWindowTitle", "saveConfirmationButton")
     bind(r"project\.(get_info|close|quit|open)", "arrangeWindowTitleSuffix")
-    bind(r"project\.get_tempo_map", "tempoSliderLabel")
+    bind(r"project\.(get_tempo_map|set_tempo_event)", "tempoListNumberOfItemsLabel")
     bind(r"project\.export_(run|resume)", "exportMenuItem", "allTracksAsAudioFilesMenuItem")
     bind(r"view\..*mixer.*", "controlBar/mixerButton")
     bind(r"view\.toggle_inspector", "controlBar/inspectorButton")
@@ -802,6 +816,8 @@ def observer(route):
         return "selected insert identity and parameter display values match requested settings"
     if family == "library":
         return "Browser table rows and selected path match the requested patch"
+    if route == "project.set_tempo_event":
+        return "requested BPM at the exact position and unchanged tempos at every other position"
     if family == "project":
         return "readable tempo events" if action == "get_tempo_map" else "AXDocument matches front project"
     if route == "edit.move_to_focused_track":

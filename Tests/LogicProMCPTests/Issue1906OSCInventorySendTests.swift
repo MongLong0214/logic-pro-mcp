@@ -312,7 +312,8 @@ struct Issue1906OSCInventorySendTests {
         #expect(ResourceHandlers.oscStripEcho(echo, trackIndex: 0, name: "Bass") == nil)
         await surface.stop()
         let disconnected = await surface.resourceValues(OSCChannel.echoAddresses)
-        #expect(disconnected?.isEmpty == true)
+        let disconnectedIsEmpty = try #require(disconnected?.isEmpty)
+        #expect(disconnectedIsEmpty)
     }
 
     @Test("the page walker and the inventory require whole positive track numbers")
@@ -332,7 +333,8 @@ struct Issue1906OSCInventorySendTests {
         let transport = try #require(snapshot["transport"] as? [String: Any])
         let entry = try #require(transport["playing"] as? [String: Any])
         #expect(entry["value"] is NSNull)
-        #expect(entry["stale"] as? Bool == true)
+        let entryStale = try #require(entry["stale"] as? Bool)
+        #expect(entryStale)
     }
 
     @Test("a surface Logic is not connected to publishes no echo")
@@ -517,8 +519,8 @@ func issue1906SendNeedsMatchingDestination(matching: Bool) async {
     let result = await channel.execute(operation: "mixer.set_send_level_verified",
                                        params: ["ordinal": "2", "level_db": "-6", "expected_current": "-27"])
     let writes = await fake.sent.filter { $0 == "/3/sendlevel1" }
-    #expect(writes.isEmpty != matching)
-    #expect(result.isSuccess == matching)
+    #expect(matching ? !writes.isEmpty : writes.isEmpty)
+    #expect(matching ? result.isSuccess : !result.isSuccess)
     if matching {
         #expect(envelope(result)["level_db"] as? String == "-6.0")
         #expect(envelope(result)["state"] as? String == "A")

@@ -362,9 +362,10 @@ extension MCUBankPublicPathTests {
                 continue
             }
             let restored = ![PluginSurface862.Fault.switched, .restoreFailed, .reordered].contains(fault)
-            #expect(body["selection_restored"] as? Bool == restored)
+            let bodySelectionRestored = try #require(body["selection_restored"] as? Bool)
+            #expect(restored ? bodySelectionRestored : !bodySelectionRestored)
             if fault == .nonadjacent {
-                #expect(await channel.bankPositionUntrusted == false)
+                #expect(!(await channel.bankPositionUntrusted))
                 #expect(await surface.commands.isEmpty)
                 #expect(await surface.restoreCalls == 0)
             }
@@ -384,7 +385,8 @@ extension MCUBankPublicPathTests {
                     #expect(!pushed, "\(fault)")
                 }
                 #expect(body["state"] as? String == "C", "\(fault): \(body)")
-                #expect(body["write_attempted"] as? Bool == false)
+                let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
+                #expect(!bodyWriteAttempted)
             }
         }
     }

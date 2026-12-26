@@ -2132,8 +2132,10 @@ extension TempoMapAXTests {
             localeIdentifier: "ko-KR", clock: fixture.clock(), clean: { calls += 1; return calls < check })
         #expect(!result.isSuccess)
         let body = try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
-        #expect(body["write_attempted"] as? Bool == (check == 3))
-        #expect(body["safe_to_retry"] as? Bool == false)
+        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect((check == 3) ? bodyWriteAttempted : !bodyWriteAttempted)
+        let bodySafeToRetry = try #require(body["safe_to_retry"] as? Bool)
+        #expect(!bodySafeToRetry)
         #expect(fixture.unitActions.count == check - 2)
     }
 
@@ -2147,7 +2149,8 @@ extension TempoMapAXTests {
         }.value
         let body = try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
         #expect(!result.isSuccess)
-        #expect(body["write_attempted"] as? Bool == true)
+        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect(bodyWriteAttempted)
         #expect(body["rollback"] as? String == (held ? "restored" : "failed"))
         #expect(fixture.currentTempo == (held ? 120 : 119))
     }
@@ -2168,8 +2171,10 @@ extension TempoMapAXTests {
             localeIdentifier: "ko-KR", clock: fixture.clock(), clean: { true })
         let body = try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
         #expect(!result.isSuccess)
-        #expect(body["write_attempted"] as? Bool == true)
-        #expect(body["safe_to_retry"] as? Bool == false)
+        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect(bodyWriteAttempted)
+        let bodySafeToRetry = try #require(body["safe_to_retry"] as? Bool)
+        #expect(!bodySafeToRetry)
         #expect(body["rollback"] as? String != "restored")
         #expect(body["inverse"] == nil)
         #expect(fixture.unitActions.count == 1)
@@ -2231,7 +2236,7 @@ extension TempoMapAXTests {
         let result = try TempoMapAX.apply(edit, in: fixture.window, runtime: fixture.runtime(),
             localeIdentifier: "ko-KR", clock: fixture.clock(), clean: { true })
         let body = try #require(JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
-        #expect(result.isSuccess == (target == 120))
+        #expect((target == 120) ? result.isSuccess : !result.isSuccess)
         if target != 120 {
             let expected: [Double] = target < 5 ? [5] : target > 990 ? [990] : [120, 120.001]
             #expect(body["reachable_neighbors"] as? [Double] == expected)
@@ -2293,16 +2298,19 @@ extension TempoMapAXTests {
         }
         let body = try #require(sharedJSONObject(result.message))
         #expect(!result.isSuccess)
-        #expect(body["write_attempted"] as? Bool == false)
+        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect(!bodyWriteAttempted)
         #expect(fixture.unitActions.isEmpty)
     }
 
     @Test func independentMapMustMatchTheReceipt() throws {
         let oracle = try #require(SemanticOracleTable.byOperationID[.projectSetTempoEvent])
         let fixture = try #require(SemanticOracleFixtures.byOperationID[.projectSetTempoEvent])
-        #expect(oracle.evaluate(responseData: fixture.responseData, readbackData: Data("{}".utf8)) == false)
+        let acceptedEmptyReadback = try #require(oracle.evaluate(responseData: fixture.responseData, readbackData: Data("{}".utf8)))
+        #expect(!acceptedEmptyReadback)
         let drift = fixture.readback.replacingOccurrences(of: "\"tempo\":120", with: "\"tempo\":117")
-        #expect(oracle.evaluate(responseData: fixture.responseData, readbackData: Data(drift.utf8)) == false)
+        let acceptedDrift = try #require(oracle.evaluate(responseData: fixture.responseData, readbackData: Data(drift.utf8)))
+        #expect(!acceptedDrift)
     }
 }
 

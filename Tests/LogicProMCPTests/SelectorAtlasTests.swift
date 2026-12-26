@@ -1332,10 +1332,11 @@ struct UIFlowTests {
         }
     }
 
-    @Test func transportFlowKeepsToggleAndAbsoluteTargetsDistinct() {
+    @Test func transportFlowKeepsToggleAndAbsoluteTargetsDistinct() throws {
         #expect(UIFlow.controlBarControl("Cycle")?.labels == AXLocalePolicy.transportCycleControl)
         #expect(UIFlow.controlBarControl("Cycle")?.desired == nil)
-        #expect(UIFlow.controlBarControl("Play")?.desired == true)
+        let playDesired = try #require(UIFlow.controlBarControl("Play")?.desired)
+        #expect(playDesired)
         #expect(UIFlow.controlBarControl("unknown") == nil)
     }
 }

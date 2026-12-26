@@ -420,14 +420,14 @@ extension Issue1906OfflineSendsTests {
                 #expect(parsed.routedChannels().filter({ $0.label == label }) == saved.routedChannels().filter({ $0.label == label }))
             }
             let ids = saved.arrangeRows(try saved.arrangeRun()).map(\.objectID)
-            #expect(ids.contains(88) == (i == 0))
-            #expect(ids.contains(100) == (i < 2))
-            #expect(ids.contains(92) == (i < 3))
+            #expect((i == 0) ? ids.contains(88) : !ids.contains(88))
+            #expect((i < 2) ? ids.contains(100) : !ids.contains(100))
+            #expect((i < 3) ? ids.contains(92) : !ids.contains(92))
             #expect(ids.contains(104) && ids.contains(96))
             let objects = saved.trackObjects().map(\.objectID)
-            #expect(objects.contains(88) == (i == 0))
+            #expect((i == 0) ? objects.contains(88) : !objects.contains(88))
             #expect(objects.contains(100))
-            #expect(objects.contains(92) == (i < 3))
+            #expect((i < 3) ? objects.contains(92) : !objects.contains(92))
         }
     }
 }
