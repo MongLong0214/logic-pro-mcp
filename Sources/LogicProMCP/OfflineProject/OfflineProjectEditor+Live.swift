@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 
 extension OfflineProjectEditor.Session {
@@ -11,11 +10,7 @@ extension OfflineProjectEditor.Session {
     /// process; `target` is the edition to open the project in when none runs.
     static func live(
         router: ChannelRouter,
-        running: @escaping @Sendable () -> [String] = {
-            LogicProTarget.knownBundleIDs.flatMap { id in
-                NSRunningApplication.runningApplications(withBundleIdentifier: id).map { _ in id }
-            }
-        },
+        running: @escaping @Sendable () -> [String]? = { ProcessUtils.runningLogicBundleIDs() },
         target: @escaping @Sendable () -> String = { LogicProTarget.current.bundleID },
         script: @escaping @Sendable (String) -> String? = { source in
             let result = BoundedProcessRunner.run(
@@ -40,19 +35,17 @@ extension OfflineProjectEditor.Session {
             return out.exitCode == 0
         }
     ) -> Self {
-        // A script that names an edition that is not installed does not even compile (#1984).
-        @Sendable func edition() -> String { running().first ?? target() }
-        @Sendable func app() -> String { "application id \"\(AppleScriptSafety.escapeForScript(edition()))\"" }
+        // Bind the whole script to the one observed edition (#1984).
+        @Sendable func app(_ id: String) -> String { "application id \"\(AppleScriptSafety.escapeForScript(id))\"" }
         return .init(
             openDocuments: {
                 // With two Logics running, of one edition or of both, one script reaches only one of
                 // them, so the other's documents are unreadable rather than absent.
-                let logics = running()
-                guard logics.count <= 1 else { return nil }
-                guard !logics.isEmpty else { return [] }
+                guard let logics = running(), logics.count <= 1 else { return nil }
+                guard let id = logics.first else { return [] }
                 guard let out = script("""
-                    if \(app()) is not running then return ""
-                    tell \(app())
+                    if \(app(id)) is not running then return ""
+                    tell \(app(id))
                         set AppleScript's text item delimiters to linefeed
                         return (path of every document) as text
                     end tell
@@ -61,18 +54,22 @@ extension OfflineProjectEditor.Session {
             },
             // open(1), as project.open does. An Apple event to a Logic that is not running waits until Logic has
             // started, longer than a script may take, so the edit was refused and Logic left without the project.
-            open: { path in launch(path, edition()) },
+            open: { path in
+                guard let logics = running(), logics.count <= 1 else { return false }
+                return launch(path, logics.first ?? target())
+            },
             frontDocument: {
-                script("""
-                    if \(app()) is not running then return ""
-                    tell \(app())
+                guard let logics = running(), logics.count == 1, let id = logics.first else { return nil }
+                return script("""
+                    if \(app(id)) is not running then return ""
+                    tell \(app(id))
                         if (count of documents) is 0 then return ""
                         return path of front document as text
                     end tell
                     """).flatMap { $0.isEmpty ? nil : $0 }
             },
             save: { path in
-                let logics = running()
+                guard let logics = running() else { return false }
                 guard logics.count == 1, let id = logics.first else {
                     Log.warn("offline save: running_count=\(logics.count)", subsystem: "project")
                     return false
@@ -80,7 +77,7 @@ extension OfflineProjectEditor.Session {
                 let result = script("""
                     set saveStage to "lookup"
                     try
-                      tell application id "\(AppleScriptSafety.escapeForScript(id))"
+                      tell \(app(id))
                         considering case
                             set wantedPath to "\(AppleScriptSafety.escapeForScript(path))"
                             set matchingDocs to every document whose path is wantedPath
