@@ -132,7 +132,9 @@ struct MixerDispatcher: OperationTraceDispatching {
             }
         }
         if command == "ensure_aux_bus_verified" || command == "remove_aux_bus_verified" {
-            return await auxRequest(command, params, sagaJournal, projectEpoch: await targetRegistry?.currentProjectEpoch ?? 0, dispatch)
+            let lifetime = await targetRegistry?.projectLifetime
+            return await auxRequest(command, params, sagaJournal, projectEpoch: lifetime?.epoch ?? 0,
+                                    epochReason: lifetime?.reason, dispatch)
         }
         let result = await dispatch()
         return command == "set_send_output_verified" ? withSendStaleGuidance(result) : result
@@ -140,7 +142,8 @@ struct MixerDispatcher: OperationTraceDispatching {
 
     // Replay precedes target resolution: the write itself may have invalidated the original mix_ ref.
     static func auxRequest(_ command: String, _ params: [String: Value], _ journal: SagaJournal?,
-                           projectEpoch: UInt64 = 0, _ dispatch: () async -> CallTool.Result) async -> CallTool.Result {
+                           projectEpoch: UInt64 = 0, epochReason: String? = nil,
+                           _ dispatch: () async -> CallTool.Result) async -> CallTool.Result {
         let session = await journal?.auxSession(for: projectEpoch)
         if journal != nil && session == nil {
             return toolStateCResult(.staleSnapshot, hint: "The project changed. Preview again.", extras: ["write_attempted": false])
@@ -175,7 +178,8 @@ struct MixerDispatcher: OperationTraceDispatching {
         if removing, case .completed(let creation)? = await journal.record(for: receipt),
            let original = creation.auxReceipt, original.session != session {
             return toolStateCResult(.staleSnapshot, hint: "This receipt belongs to an earlier project.",
-                                    extras: ["write_attempted": false])
+                                    extras: ["write_attempted": false, "project_epoch": projectEpoch,
+                                             "project_epoch_reason": epochReason ?? "unavailable"])
         }
         guard let data = try? encoder.encode(params) else { return toolInvalidParamsResult("Invalid Aux request.") }
         let plan = SagaPlan(steps: [], idempotencyKey: key, canonicalPlanID: command,

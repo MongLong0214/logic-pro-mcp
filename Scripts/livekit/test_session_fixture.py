@@ -82,6 +82,32 @@ class SessionFixtureTests(unittest.TestCase):
             else:
                 live.ax.set.assert_not_called()
 
+    def test_clipped_bank_without_bar_uses_only_unique_mixer_scroll_to_outputs(self):
+        for duplicate in (False, True):
+            live = Mock()
+            live.project_mixers.return_value = ["area"]
+            live.front.return_value = "com.apple.logic10"
+            tree = {"pane": ["area", "group"], "group": ["view"], "area": ["last"],
+                    "root": ["scroll"], "scroll": ["sub"], "sub": ["outputs"] * (1 + duplicate)}
+            roles = dict(group="AXGroup", last="AXLayoutItem", view="AXMenuButton", root="AXMenu",
+                         scroll="AXMenuItem", sub="AXMenu", outputs="AXMenuItem")
+            titles = dict(view="viewMenuBar", scroll="mixerScrollToMenuItem", outputs="mixerScrollToOutputsMenuItem")
+            def get(e, k):
+                return {"AXRole": roles.get(e), "AXTitle": titles.get(e), "AXWindow": "window",
+                        "AXParent": "pane", "AXEnabled": True}.get(k)
+            def perform(e, action):
+                tree["view"] = ["root"] if e == "view" else []
+            live.get.side_effect = get
+            live.L.matches.side_effect = lambda text, key: text == key
+            live.ax.children.side_effect = lambda e: tree.get(e, [])
+            live.ax.perform.side_effect = perform
+            live.ax.frame.side_effect = lambda e: (0, 0, 1903, 719) if e == "area" else (2428, 0, 73, 719)
+            with patch.object(fixture, "owned", return_value="window"), patch.object(fixture, "_route_sample"), \
+                    patch("time.sleep"), patch("builtins.print"):
+                fixture._expose_tail(live, lambda x, y: None)
+            expected = ("root", "AXCancel") if duplicate else ("outputs", "AXPress")
+            self.assertEqual([c.args for c in live.ax.perform.call_args_list], [("view", "AXPress"), expected])
+
     def test_filter_menu_observation_cancels_without_choosing(self):
         live = Mock()
         children = {"owner": ["toolbar", "area"], "toolbar": ["button"],
@@ -278,3 +304,7 @@ class SessionFixtureTests(unittest.TestCase):
             probe.repair(live, check, {})
         self.assertEqual(plan.call_args.args[2]["policy"]["presentation"]["sort"]["expected_order"], ["trk_s"])
         self.assertEqual(live.call.call_args.args[0], "project.apply_session_repair")
+
+
+if __name__ == "__main__":
+    unittest.main()

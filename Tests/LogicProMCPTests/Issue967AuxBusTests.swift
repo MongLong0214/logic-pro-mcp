@@ -831,6 +831,45 @@ struct Issue967AuxBusTests {
         #expect(f.pressed.isEmpty)
     }
 
+    @Test(arguments: ["same", "reopened", "different"])
+    func receiptFollowsProjectAcrossAuxTopologyRefresh(change: String) async throws {
+        let f = FakeMixer(), journal = SagaJournal(), registry = TargetRegistry()
+        let project = ProjectInfo(name: "Aux", filePath: "/tmp/Aux.logicx")
+        let initial = await registry.currentSnapshot
+        let observed = await registry.snapshotForObservedProject(project, ifCurrent: initial, stoppingWhen: { false })
+        let epoch = try #require(observed?.projectEpoch)
+        let identity = try #require(await registry.currentProjectIdentity)
+        let reference = await registry.bind(kind: .project, descriptor: identity, fingerprint: identity.fingerprint)
+        let args: [String: Value] = ["track": .string("0")]
+        let preview = try await request(f, journal, args, epoch: epoch)
+        let made = try await request(f, journal, approve(preview, args), epoch: epoch)
+        let id = try #require(made["receipt"] as? String)
+        let pressed = f.pressed
+
+        await registry.bumpTopologyGeneration()
+        #expect(await registry.currentProjectIdentity == nil)
+        #expect(await registry.resolveCurrentProject(reference) == nil)
+        if change == "reopened" { await registry.observedClosure() }
+        let next = change == "different" ? ProjectInfo(name: "Aux", filePath: "/other/Aux.logicx") : project
+        let snapshot = await registry.currentSnapshot
+        let refreshed = await registry.snapshotForObservedProject(next, ifCurrent: snapshot, stoppingWhen: { false })
+        let current = try #require(refreshed?.projectEpoch)
+        let result = try await request(f, journal, ["receipt": .string(id), "confirmed": .bool(true)],
+                                       removing: true, epoch: current)
+        if change == "same" {
+            #expect(current == epoch)
+            #expect(await registry.currentProjectIdentity == identity)
+            #expect(await registry.resolveCurrentProject(reference) == nil)
+            #expect(result["state"] as? String == "A")
+            let removed = try #require(result["aux_removed"] as? Bool)
+            #expect(removed)
+        } else {
+            #expect(current > epoch)
+            #expect(result["error"] as? String == "stale_snapshot")
+            #expect(f.pressed == pressed)
+        }
+    }
+
     @Test func projectSwitchRefusesAuxReceiptAndCachedSuccessBeforeDispatch() async throws {
         let f = FakeMixer(), journal = SagaJournal()
         let args: [String: Value] = ["track": .string("0")]
