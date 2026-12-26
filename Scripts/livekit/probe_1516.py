@@ -312,11 +312,11 @@ def background(it, pool, op, params, expected, internal=None):
         center.removeObserver_(watch)
 
 
-def regions(it):
+def regions(it, items=None):
     rows = []
     headers = [it.ax.frame(header) for header in it.headers()]
     require(headers and all(headers), "missing track bounds")
-    for region in it.regions():
+    for region in (it.regions() if items is None else items):
         name, help_text = (it.get(region, k) for k in ("AXDescription", "AXHelp"))
         frame = it.ax.frame(region)
         require(name and help_text and frame, "unreadable region")
@@ -324,6 +324,44 @@ def regions(it):
         track, = [i for i, (_, y, _, h) in enumerate(headers) if y <= mid < y+h]
         rows.append((track, name, " ".join(help_text.split())))
     return rows
+
+
+def selection(it, stage, expected=None):
+    items = it.regions()
+    rows = regions(it, items)
+    flags, details = [], []
+    for item, row in zip(items, rows):
+        status, value = it.ax.f["AXUIElementCopyAttributeValue"](item, "AXSelected", None)
+        flags.append(bool(value) if status == 0 and value in (0, 1) else None)
+        details.append(dict(row=row, frame=it.ax.frame(item), status=status,
+                            selected=repr(value), type=type(value).__name__))
+    it.note(selection_stage=stage, expected=expected, observed=details)
+    if expected is not None:
+        require(rows == expected, ("region identity changed", stage, expected, details))
+        require(None not in flags, ("unreadable selection", stage, details))
+    return rows, items, flags
+
+
+def select_exact(it, rows, indices):
+    # AXSelected is a toggle. Clear unwanted selections before adding any,
+    # and never repeat a write when its effect is unknown.
+    wanted = [i in indices for i in range(len(rows))]
+    focus(it)
+    _, items, flags = selection(it, "before selection", rows)
+    for i in sorted(range(len(rows)), key=wanted.__getitem__):
+        if flags[i] == wanted[i]:
+            continue
+        status = it.ax.set(items[i], "AXSelected", True)
+        it.note(selection_toggle=i, status=status, wanted=wanted)
+        for _ in range(5):
+            time.sleep(.1)
+            _, items, flags = selection(it, "after toggle", rows)
+            if flags[i] == wanted[i]:
+                break
+        require(flags[i] == wanted[i], ("selection toggle failed", i, status, wanted, flags))
+    focus(it)
+    _, _, flags = selection(it, "after focus", rows)
+    require(flags == wanted, ("selection mismatch", wanted, flags, rows))
 
 
 def extent(row):
@@ -436,8 +474,8 @@ def wrong_focus(it, pool, before, point):
                 "track name is not in text entry")
     verify_internal_focus(it, it.window(), internal)
     it.note(case=point, **window_state(it))
-    require(it.read_regions_selected() == 1 and it.get(it.regions()[0], "AXSelected") == 1
-            and regions(it) == before, (point, "selection changed"))
+    _, _, flags = selection(it, point, before)
+    require(flags == [True, False], (point, "selection changed", flags))
     background(it, pool, "edit.split", {}, [], internal)
     require(regions(it) == before, (point, "arrangement changed"))
     it.bring(it.L.LOGIC_BUNDLE)
@@ -453,15 +491,19 @@ def prepare(it):
     it.steps(states["region"], states)
     require(len(regions(it)) == 1, "need one original fixture region")
     it.steps([{"call": "edit.duplicate"}, {"regions": "all"}, {"call": "edit.join"}], states)
-    target, = regions(it)
+    joined, _, _ = selection(it, "joined")
+    target, = joined
     start, end = extent(target)
     require(start + 1 < end, (start, end))
-    it.steps([{"call": "edit.duplicate"}, {"regions": "first"},
-              {"call": "transport.goto_position", "params": {"position": f"{start+1}.1.1.1"}}], states)
+    it.steps([{"call": "edit.duplicate"}], states)
+    selection(it, "duplicated")
+    it.steps([{"call": "transport.goto_position", "params": {"position": f"{start+1}.1.1.1"}}], states)
+    selection(it, "positioned")
     show_all(it)
-    focus(it)
-    before = regions(it)
-    require(len(before) == 2 and before[0] == target and it.read_regions_selected() == 1, before)
+    before, _, flags = selection(it, "fitted")
+    require(len(before) == 2 and before[0] == target and before.count(target) == 1,
+            ("fixture target mismatch", target, before, flags))
+    select_exact(it, before, [0])
     return before
 
 
@@ -517,9 +559,7 @@ def exercise(it, pool, passed):
         wrong_focus(it, pool, before, point)
         passed.add(point)
     it.bring(it.L.LOGIC_BUNDLE)
-    it.steps([{"regions": "all"}], {})
-    focus(it)
-    require(it.read_regions_selected() == 2, "could not select both")
+    select_exact(it, before, [0, 1])
     background(it, pool, "edit.split", {}, [])
     require(before == regions(it), "ambiguous selection changed arrangement")
     passed.add("ambiguous_selection")
@@ -533,14 +573,9 @@ def split_once(it, pool, before, target, original, *, move):
     it.bring(it.L.LOGIC_BUNDLE)
     start, end = extent(target)
     require(start + 1 < end and before.count(target) == 1, target)
-    it.steps([{"regions": "none"}], {})
     if move:
         it.steps([{"call": "transport.goto_position", "params": {"position": f"{start+1}.1.1.1"}}], {})
-    index = regions(it).index(target)
-    it.ax.set(it.regions()[index], "AXSelected", True)
-    focus(it)
-    require(it.read_regions_selected() == 1 and it.get(it.regions()[index], "AXSelected") == 1
-            and regions(it) == before and before[index] == target, ("wrong selection", target))
+    select_exact(it, before, [before.index(target)])
     background(it, pool, "edit.split", {}, ["BF237F", "BF2300"])
     after = regions(it)
     it.note(before=before, target=target, after=after)
