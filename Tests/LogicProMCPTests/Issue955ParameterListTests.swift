@@ -30,6 +30,8 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     private var switchProject = false
     func changeProjectOnWrite() { switchProject = true }
     func project() -> String { switchProject && !writes.isEmpty ? "/tmp/other.logicx" : listProject }
+    private var waitForStop: OSCChannel?
+    func pauseFirstWriteUntilCancelled(_ channel: OSCChannel) { waitForStop = channel }
     private var stopAfterWrite: OSCChannel?
     func cancelAfterWrite(_ channel: OSCChannel) { stopAfterWrite = channel }
     private var echoOnly: String?
@@ -129,6 +131,14 @@ private actor PluginPagesSurface: OSCSurfaceLink {
             guard index < parameters.count, focused == 0, visible(index), let value = arguments.first?.number else { return true }
             writes.append(parameters[index].name)
             controls.append(value)
+            if let channel = waitForStop {
+                waitForStop = nil
+                let limit = ContinuousClock.now.advanced(by: .seconds(2))
+                while ContinuousClock.now < limit {
+                    if await channel.listStopped { break }
+                    try? await Task.sleep(for: .milliseconds(1))
+                }
+            }
             if let channel = stopAfterWrite {
                 stopAfterWrite = nil
                 await channel.stopList()
@@ -414,6 +424,45 @@ struct Issue955ParameterListTests {
         #expect(statuses(result) == ["P3": "unknown", "P19": "not_attempted"])
         #expect((result["restoration"] as? [String: Any])?["outcome"] as? String == "outcome_unknown")
         #expect(await fake.writes == ["P3"])
+    }
+
+    @Test("MCP cancellation reaches the detached parameter worker after its first send", arguments: [false, true])
+    func serverCancellation(_ undo: Bool) async throws {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        let channel = listChannel(fake)
+        let plan = request("Phat FX", key: "interrupt", changes: two)
+        if undo {
+            let applied = await channel.execute(operation: "plugin.apply_parameters_verified", params: plan)
+            try #require(applied.isSuccess)
+            await fake.forgetWrites()
+        }
+        let command = undo ? "undo_parameters_verified" : "apply_parameters_verified"
+        let params = undo ? request("Phat FX", key: "interrupt") : plan
+        await fake.pauseFirstWriteUntilCancelled(channel)
+        let caller = Task {
+            await LogicProServer.runWithDeadline(tool: "logic_plugins", command: command) {
+                toolTextResult(await channel.execute(operation: "plugin." + command, params: params))
+            }
+        }
+        let limit = ContinuousClock.now.advanced(by: .seconds(2))
+        while ContinuousClock.now < limit {
+            if await !fake.writes.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        caller.cancel()
+        let response = await caller.value
+        let fields = try #require(response.structuredContent?.objectValue)
+        #expect(fields["state"]?.stringValue == "C")
+        #expect(await fake.text("P3") == "5.0 dB")
+        if undo {
+            #expect(await fake.writes == ["P3"])
+            #expect(await fake.text("P19") == "2.0 dB")
+        } else {
+            #expect(fields["hint"]?.stringValue?.contains("cancelled") == true)
+            #expect(fields["restoration"]?.objectValue?["outcome"]?.stringValue == "fully_restored")
+            #expect(await fake.writes == ["P3", "P3"])
+            #expect(await fake.text("P19") == "5.0 dB")
+        }
     }
 
     @Test("cancellation during the last write still reconciles its inverse")
