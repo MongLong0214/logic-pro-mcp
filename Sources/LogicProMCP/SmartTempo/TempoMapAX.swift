@@ -40,6 +40,8 @@ enum TempoMapAX {
     enum ReadRefusal: Error, Equatable, Sendable, CustomStringConvertible {
         case unmeasuredLocale(String)
         case tempoListWindowUnavailable
+        case windowDiscoveryFailed(candidates: Int, census: [String])
+        case headerUnavailable
         case tempoListWindowCustodyLost
         case tempoListMenuUnavailable
         case tempoListMenuDisabled
@@ -68,6 +70,13 @@ enum TempoMapAX {
                 return "Tempo List is unmeasured for Logic UI locale '\(locale)'; only en-US and ko-KR are allowed."
             case .tempoListWindowUnavailable:
                 return "Tempo List window is unavailable."
+            case let .windowDiscoveryFailed(candidates, census):
+                if candidates > 1 {
+                    return "tempo_list_ambiguous candidates=\(candidates). " + census.joined(separator: ", ")
+                }
+                return "Tempo List window discovery found candidates=\(candidates). " + census.joined(separator: ", ")
+            case .headerUnavailable:
+                return "Tempo List AXHeader or its ordered column labels could not be verified."
             case .tempoListWindowCustodyLost:
                 return "The chosen Tempo List window no longer belongs to the held current project."
             case .tempoListMenuUnavailable:
@@ -303,7 +312,7 @@ enum TempoMapAX {
         permittingWindow: (AXUIElement) -> Bool = { _ in true }
     ) throws -> Snapshot {
         try requireMeasuredLocale(runtime: runtime, localeIdentifier: localeIdentifier)
-        guard let window = try findTempoListWindow(runtime: runtime) else {
+        guard let window = try findTempoListWindow(runtime: runtime, reportCensus: true) else {
             throw ReadRefusal.tempoListWindowUnavailable
         }
         // Validate the actual unique structural candidate; never hide a foreign
@@ -344,7 +353,12 @@ enum TempoMapAX {
         /// One answer from one complete reading; nil while the list is not there or still being built.
         var failure: Error = WriteFailure.tempoControlUnavailable
         func answer() throws -> Bool {
-            do { return try only() != nil } catch let several as WriteFailure { throw several } catch {
+            do { return try only() != nil } catch let several as WriteFailure { throw several }
+            catch let refusal as ReadRefusal {
+                if case .windowDiscoveryFailed = refusal { throw refusal }
+                failure = refusal
+                return false
+            } catch {
                 failure = error
                 return false
             }
@@ -649,6 +663,33 @@ enum TempoMapAX {
         )
     }
 
+    // LB-191: the Tracks window's Event List has the same table and count witnesses.
+    // Read AXHeader in display order, including on fresh inventories after a row rebuild.
+    private static func hasTempoColumns(_ table: AXUIElement, runtime: AXHelpers.Runtime) throws -> Bool {
+        guard let header: AXUIElement = try attribute(table, kAXHeaderAttribute as String,
+                site: "Tempo List AXHeader", runtime: runtime) else { throw ReadRefusal.headerUnavailable }
+        let columns: [AXUIElement]
+        switch AXHelpers.childrenResult(header, runtime: runtime) {
+        case .success(let children): columns = children
+        case .failure(let error): throw axReadFailed(site: "Tempo List AXHeader children", status: error)
+        }
+        guard !columns.isEmpty else { throw ReadRefusal.headerUnavailable }
+        let expected = AXLocalePolicy.tempoListColumns
+        guard columns.count == expected.count else { return false }
+        var matches = true
+        for (column, label) in zip(columns, expected) {
+            var text: String? = try attribute(column, kAXTitleAttribute as String,
+                site: "Tempo List AXHeader title", runtime: runtime)
+            if text?.isEmpty != false {
+                text = try attribute(column, kAXDescriptionAttribute as String,
+                    site: "Tempo List AXHeader description", runtime: runtime)
+            }
+            guard let text, !text.isEmpty else { throw ReadRefusal.headerUnavailable }
+            if !label.matches(text, mode: .exactStrict) { matches = false }
+        }
+        return matches
+    }
+
     private static func tempoListTable(
         in window: AXUIElement,
         runtime: AXHelpers.Runtime
@@ -669,6 +710,7 @@ enum TempoMapAX {
         guard census.candidates == 1, let table = census.element else {
             throw ReadRefusal.tableAmbiguous(count: census.candidates)
         }
+        guard try hasTempoColumns(table, runtime: runtime) else { throw ReadRefusal.headerUnavailable }
         return table
     }
 
@@ -1466,19 +1508,26 @@ enum TempoMapAX {
     }
 
     private static func findTempoListWindow(
-        runtime: AXLogicProElements.Runtime
+        runtime: AXLogicProElements.Runtime,
+        reportCensus: Bool = false
     ) throws -> AXUIElement? {
-        guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return nil }
+        guard let app = AXLogicProElements.appRoot(runtime: runtime) else {
+            if reportCensus { throw ReadRefusal.windowDiscoveryFailed(candidates: 0, census: ["app root unavailable"]) }
+            return nil
+        }
         guard let windows: [AXUIElement] = try attribute(
             app,
             kAXWindowsAttribute as String,
             site: "Tempo List window discovery AXWindows",
             runtime: runtime.ax
         ) else {
+            if reportCensus { throw ReadRefusal.windowDiscoveryFailed(candidates: 0, census: ["AXWindows unavailable"]) }
             return nil
         }
         var candidates: [AXUIElement] = []
-        for window in windows {
+        var census: [String] = []
+        for (index, window) in windows.enumerated() {
+            if AXHelpers.windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }
             let tables: AXHelpers.Census
             switch AXHelpers.censusDescendantResult(
                 of: window,
@@ -1491,6 +1540,7 @@ enum TempoMapAX {
             case let .failure(error):
                 throw axReadFailed(site: "Tempo List window table census", status: error)
             }
+            if reportCensus { census.append("window[\(index)] tables=\(tables.candidates)") }
             guard tables.candidates == 1 else { continue }
 
             let counts = try localizedCensus(
@@ -1499,8 +1549,14 @@ enum TempoMapAX {
                 site: "Tempo List window item-count census",
                 runtime: runtime.ax
             )
-            guard counts.candidates == 1 else { continue }
-            candidates.append(window)
+            if reportCensus { census[census.count - 1] += " countLabels=\(counts.candidates)" }
+            guard counts.candidates == 1, let table = tables.element else { continue }
+            let isTempo = try hasTempoColumns(table, runtime: runtime.ax)
+            if reportCensus { census[census.count - 1] += " tempoColumns=\(isTempo)" }
+            if isTempo { candidates.append(window) }
+        }
+        if candidates.count > 1 || (reportCensus && candidates.isEmpty) {
+            throw ReadRefusal.windowDiscoveryFailed(candidates: candidates.count, census: census)
         }
         return candidates.count == 1 ? candidates[0] : nil
     }

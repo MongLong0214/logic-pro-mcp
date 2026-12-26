@@ -2017,11 +2017,12 @@ extension AccessibilityChannel {
         edit: TempoMapAX.Edit?,
         permittingRead: () -> Bool = { !Task.isCancelled }
     ) -> ChannelResult {
-        func refused(_ hint: String, reason: String) -> ChannelResult {
-            .error(HonestContract.encodeStateC(error: .readbackUnavailable, hint: hint,
-                extras: ["operation": edit == nil ? "project.get_tempo_map" : "project.set_tempo_event", "source": "unavailable",
+        func refused(_ hint: String, reason: String, candidates: Int? = nil) -> ChannelResult {
+            var extras: [String: Any] = ["operation": edit == nil ? "project.get_tempo_map" : "project.set_tempo_event", "source": "unavailable",
                     "verified": false, "readable": false, "complete": false, "coverage": "unavailable",
-                    "reason": reason, "data": NSNull(), "write_attempted": false]))
+                    "reason": reason, "data": NSNull(), "write_attempted": false]
+            if let candidates { extras["candidate_count"] = candidates }
+            return .error(HonestContract.encodeStateC(error: .readbackUnavailable, hint: hint, extras: extras))
         }
         guard permittingRead(), let pid = runtime.logicProPID(),
               let app = AXLogicProElements.appRoot(runtime: runtime),
@@ -2077,6 +2078,9 @@ extension AccessibilityChannel {
             let lease = TempoGeneration(arrange: arrange, list: selected, expires: .now.advanced(by: .seconds(60)))
             retained = lease
             return encodeResult(TempoMapObservation(generation: lease.id, projectFilePath: url.path, snapshot: snapshot))
+        } catch TempoMapAX.ReadRefusal.windowDiscoveryFailed(let count, let census) where count > 1 {
+            return refused(TempoMapAX.ReadRefusal.windowDiscoveryFailed(candidates: count, census: census).description,
+                reason: "tempo_list_ambiguous", candidates: count)
         } catch {
             return refused(String(describing: error), reason: "tempo_list_read_unavailable")
         }

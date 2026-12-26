@@ -975,6 +975,21 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Show%20Tempo%20List#value"
     )
 
+    static let tempoListColumnTempo = LabelSet(
+        canonical: "Tempo", variants: ["템포", "テンポ", "Ritmo", "Andamento", "速度", "拍速"],
+        rationale: "Tempo List second column, measured on Logic 13.0 (7801), LB-191.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Tempo#value"
+    )
+
+    static let tempoListColumnSMPTEPosition = LabelSet(
+        canonical: "SMPTE Position",
+        variants: ["SMPTE 위치", "SMPTE位置", "SMPTE-Position", "Posición SMPTE", "Position SMPTE", "Posizione SMPTE", "Posição no SMPTE", "SMPTE 位置"],
+        rationale: "Tempo List third column, measured on Logic 13.0 (7801), LB-191.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/SMPTE%20Position#value"
+    )
+
+    static let tempoListColumns = [eventListColumnPosition, tempoListColumnTempo, tempoListColumnSMPTEPosition]
+
     /// The Tempo List's independent count witness. On the measured Korean build its AXStaticText
     /// has AXDescription `항목 수` and value `1개의 이벤트`; the reader compares that count with
     /// the AXRow count and refuses a disagreement rather than publishing a shorter list.
@@ -4679,6 +4694,8 @@ enum AXLocalePolicy {
         undoPluginInsertMenuItem,
         tempoMenuItem,
         showTempoListMenuItem,
+        tempoListColumnTempo,
+        tempoListColumnSMPTEPosition,
         tempoListNumberOfItemsLabel,
         goToPositionDialogTitle,
         cancelButton,
