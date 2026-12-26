@@ -193,7 +193,7 @@ extension AccessibilityChannel {
         }
         let owner = before.inputRenewal?.pair.strip ?? original
         let formats = RouteFormats(owner.strip, receivers: [], runtime: runtime.ax)
-        _ = formats.compatible(&extras)
+        formats.report(&extras)
         let pair = before.inputRenewal?.pair ?? AXMixerStripBinding.outputAssociation
         // An inverse uses the already-owned retained read, not a new acquisition.
         // Its historical renewal has already been consumed by the name owner.

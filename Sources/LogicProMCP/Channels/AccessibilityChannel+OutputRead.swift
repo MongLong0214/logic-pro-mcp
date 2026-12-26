@@ -106,21 +106,22 @@ extension AccessibilityChannel {
             peers = receivers.map { ($0, Self.known($0, runtime: runtime)) }
         }
 
-        func compatible(_ extras: inout [String: Any]) -> Bool {
+        /// What was read, for the answer. A mono source may feed a stereo receiver and the other way round: Logic
+        /// routes both, so a difference is no reason to refuse. A format that changes meanwhile is (`matches`).
+        func report(_ extras: inout [String: Any]) {
             if value == nil { unverified("Source channel format unavailable", &extras) }
-            return peers.allSatisfy { peer in
-                guard let other = peer.1 else { unverified("Bus receiver format unavailable", &extras); return true }
-                return value == nil || value == other
-            }
+            if peers.contains(where: { $0.1 == nil }) { unverified("Bus receiver format unavailable", &extras) }
+            guard let value, peers.contains(where: { $0.1 != nil && $0.1 != value }) else { return }
+            extras["source_format"] = value
+            // Same order as bus_receivers. Unknown peers stay visible in a mixed fanout.
+            extras["bus_receiver_formats"] = peers.map { $0.1 ?? "unknown" }
         }
 
         func matches(_ strip: AXUIElement, runtime: AXHelpers.Runtime, extras: inout [String: Any]) -> Bool {
-            let now = Self.known(strip, runtime: runtime)
-            if let value, !agrees(now, value, "Source format reread unavailable", &extras) { return false }
+            if let value, !agrees(Self.known(strip, runtime: runtime), value, "Source format reread unavailable", &extras) { return false }
             for (receiver, previous) in peers {
-                let other = Self.known(receiver, runtime: runtime)
-                if let previous, !agrees(other, previous, "Receiver format reread unavailable", &extras) { return false }
-                if let now, let other, other != now { return false }
+                if let previous, !agrees(Self.known(receiver, runtime: runtime), previous,
+                                         "Receiver format reread unavailable", &extras) { return false }
             }
             return true
         }
@@ -1405,9 +1406,8 @@ extension AccessibilityChannel {
         func formatsHeld(_ strip: AXUIElement) -> Bool {
             formats?.matches(strip, runtime: runtime.ax, extras: &extras) ?? true
         }
-        if let request = sendReplacement, request.expected != request.destination || request.modeChange != nil,
-           formats?.compatible(&extras) == false {
-            return refuse(.routingDependencyUnknown, "The Send and receiver channel formats disagree.")
+        if let request = sendReplacement, request.expected != request.destination || request.modeChange != nil {
+            formats?.report(&extras)
         }
         if inputBusOnly, includingNonBusInputs
             || AXLocalePolicy.unassignedInputSlotLabel.matches(originalLabel, mode: .exact)
@@ -2970,11 +2970,11 @@ extension AccessibilityChannel {
                 if auxExpected {
                     // Independent of the Send's own menu: the strip Logic added must itself read this Bus as its input.
                     guard case .bus(let busNumber)? = request.destination, let aux = createdAux,
-                          formats?.value.map({ agrees(RouteFormats.known(aux.strip, runtime: runtime.ax), $0, "New Aux format unavailable", &extras) }) ?? true,
                           Self.busNumber(feeding: AXLogicProElements.inputSlotReading(in: aux.strip, runtime: runtime.ax)) == busNumber else {
                         return uncertain("The strip Logic added does not read the destination Bus as its input.",
                             checkpoint: "created_aux_input")
                     }
+                    RouteFormats(renewedOwner.strip, receivers: [aux.strip], runtime: runtime.ax).report(&extras)
                     extras["created_aux"] = ["strip_index": aux.index, "input": request.destination?.json as Any]
                 }
                 if request.modeChange != nil {
