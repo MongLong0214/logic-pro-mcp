@@ -976,6 +976,12 @@ enum OfflineProjectEditor {
                     guard entry.kind == .audio else { throw LogicProjectData.Failure.outOfRange("Flex needs an audio region") }
                     let notes = edited.flexNotes(entryHead: entry.entryHead, regionStart: entry.start)
                     if let reason = edited.flexAnalysisIssue(entry, notes: notes) {
+                        // An end mismatch still forbids the edit. The note spans have
+                        // passed structural validation, so report an unsafe gap first.
+                        if reason == "flex_end_outside_region", case .timeline(.flexTiming(_, _, .merge)) = op {
+                            var probe = edited
+                            try op.apply(to: &probe)
+                        }
                         throw LogicProjectData.Failure.outOfRange(reason)
                     }
                 case .timeline(.automationTrim(let lane, _, _)), .timeline(.automationChange(let lane, _)),
