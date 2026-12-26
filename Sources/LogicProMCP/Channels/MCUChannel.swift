@@ -2349,6 +2349,7 @@ actor MCUChannel: Channel {
     private struct BankWalkLeg {
         var pressesSent = 0
         var soughtNewOrigin = false
+        var restoredOrigin: Bool?
         var banksMoved = 0
         var shortStepMoved = false
         var stepWindows: [String] = []
@@ -2465,13 +2466,13 @@ actor MCUChannel: Channel {
 
     /// The fields every reply behind a bank walk carries: how far out it got and whether it got
     /// home. `banks_moved` counts the outward steps verified to move a full eight strips;
-    /// `bank_restored` is whether the walk back moved as many steps as the walk out moved the window.
+    /// A counted walk with a known starting row verifies restoration against that row.
     private func bankWalkExtras(requested: Int, out: BankWalkLeg, back: BankWalkLeg) -> [String: Any] {
         [
             "bank_presses_sent": out.pressesSent + back.pressesSent,
             "banks_moved": out.banksMoved,
             "banks_requested": requested,
-            "bank_restored": !out.soughtNewOrigin && back.banksMoved == out.windowMoves,
+            "bank_restored": back.restoredOrigin ?? (!out.soughtNewOrigin && back.banksMoved == out.windowMoves),
             "bank_step_short_of_eight": out.shortStepMoved,
             "bank_steps_disambiguated": out.stepsDisambiguated,
             "bank_probe_unresolved": out.probeUnresolved,
@@ -2554,6 +2555,7 @@ actor MCUChannel: Channel {
             let step = await bankStep(.bankLeft, from: before)
             leg.pressesSent += 1
             leg.stepWindows.append(step.window)
+            if step.moved { currentBank = max(0, currentBank - 1) }
             if !step.redrew || !step.unchanged || previous != step.window { leg.soughtNewOrigin = true }
             guard step.redrew, Self.pluginWindow(step.window), stripLCD.text(0..<56) == step.window else { return false }
             guard step.unchanged, previous == step.window else { continue }
@@ -2629,22 +2631,26 @@ actor MCUChannel: Channel {
         } ?? false
         let counted = recovering || duplicate || (targetBank == currentBank
             ? !stripMatches(targetTrack, names: names, counted: false) : !originMatches)
-        if counted {
-            guard await seekLeftEdge(names: names, leg: &anchor) else {
-                return await bankWalkRefusal(operation: operation, track: targetTrack, strip: strip,
-                    requested: targetBank, out: anchor, back: BankWalkLeg(),
-                    reason: "no fresh, unambiguous left-edge LCD redraw")
-            }
+        if !counted, targetBank == currentBank { return await stripWrite(strip) }
+
+        // Seeking zero changes the base for counting, not the user's return destination.
+        let savedBank = currentBank
+        let savedRow = counted && originMatches && !recovering && !windowOffsetUnaligned
+            ? stripLCD.text(0..<56) : nil
+        func returnToOrigin(from position: Int, row: String) async -> BankWalkLeg {
+            let delta = savedBank - position
+            var back = await walkBank(delta > 0 ? .bankRight : .bankLeft,
+                                      steps: abs(delta), requireFullShift: false)
+            currentBank = position + (delta > 0 ? back.banksMoved : -back.banksMoved)
+            back.restoredOrigin = currentBank == savedBank && stripLCD.text(0..<56) == row
+            return back
         }
-        if targetBank == currentBank {
-            guard (!counted || stripNames() == names), stripMatches(targetTrack, names: names, counted: counted) else {
-                return await bankWalkRefusal(operation: operation, track: targetTrack, strip: strip,
-                    requested: 0, out: anchor, back: BankWalkLeg(), reason: "the LCD does not identify the track")
-            }
-            let answer = await stripWrite(strip)
-            guard counted, case .success(let message) = answer else { return answer }
-            return .success(HonestContract.addExtras(
-                bankWalkExtras(requested: 0, out: anchor, back: BankWalkLeg()), into: message))
+        if counted, !(await seekLeftEdge(names: names, leg: &anchor)) {
+            var back = BankWalkLeg()
+            if let savedRow { back = await returnToOrigin(from: currentBank, row: savedRow) }
+            return await bankWalkRefusal(operation: operation, track: targetTrack, strip: strip,
+                requested: targetBank, out: anchor, back: back,
+                reason: "no fresh, unambiguous left-edge LCD redraw")
         }
 
         let origin = currentBank
@@ -2653,13 +2659,23 @@ actor MCUChannel: Channel {
         let outward: MCUProtocol.ButtonFunction = sign > 0 ? .bankRight : .bankLeft
         let homeward: MCUProtocol.ButtonFunction = sign > 0 ? .bankLeft : .bankRight
 
+        func walkHome(_ out: BankWalkLeg) async -> BankWalkLeg {
+            if let savedRow {
+                let back = await returnToOrigin(from: origin + sign * out.windowMoves, row: savedRow)
+                if out.shortStepMoved, back.banksMoved == 0 { windowOffsetUnaligned = true }
+                return back
+            }
+            let back = await walkBank(homeward, steps: out.windowMoves, requireFullShift: false)
+            settleBankBookkeeping(origin: origin, sign: sign, out: out, back: back)
+            return back
+        }
+
         var out = await walkBank(outward, steps: requested, requireFullShift: true)
         out.soughtNewOrigin = anchor.soughtNewOrigin
         out.pressesSent += anchor.pressesSent
         out.stepWindows = anchor.stepWindows + out.stepWindows
         guard out.banksMoved == requested else {
-            let back = await walkBank(homeward, steps: out.windowMoves, requireFullShift: false)
-            settleBankBookkeeping(origin: origin, sign: sign, out: out, back: back)
+            let back = await walkHome(out)
             let stopped = "bank step \(out.banksMoved + 1) of \(requested) toward track \(targetTrack)'s bank "
             let short = stopped + "redrew the MCU LCD upper row, but the new row may be the old one slid by "
                 + "fewer than eight strips: Logic stops the last bank at the last strip, so strip "
@@ -2682,15 +2698,13 @@ actor MCUChannel: Channel {
         }
 
         guard stripNames() == names, stripMatches(targetTrack, names: names, counted: counted) else {
-            let back = await walkBank(homeward, steps: requested, requireFullShift: false)
-            settleBankBookkeeping(origin: origin, sign: sign, out: out, back: back)
+            let back = await walkHome(out)
             return await bankWalkRefusal(operation: operation, track: targetTrack, strip: strip,
                 requested: requested, out: out, back: back, reason: "the final LCD does not identify the track")
         }
         let result = await stripWrite(strip)
 
-        let back = await walkBank(homeward, steps: requested, requireFullShift: false)
-        settleBankBookkeeping(origin: origin, sign: sign, out: out, back: back)
+        let back = await walkHome(out)
         // `addExtras` is the merge the router already uses on success envelopes; it leaves a
         // refusal untouched, so a State C from the write is returned as the write gave it.
         guard case .success(let message) = result else { return result }
@@ -2719,7 +2733,9 @@ actor MCUChannel: Channel {
         extras["readback_source"] = Self.bankWindowVerifySource
         for (k, v) in await mcuConnectionExtras() { extras[k] = v }
         let home: String
-        if out.soughtNewOrigin {
+        if let restored = back.restoredOrigin {
+            home = restored ? "The starting LCD window was restored." : "The starting LCD window could not be confirmed."
+        } else if out.soughtNewOrigin {
             home = "The starting bank could not be verified or restored."
         } else if out.windowMoves == 0 {
             home = "No bank step moved, so there was nothing to walk back."
