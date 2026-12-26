@@ -172,12 +172,18 @@ enum ControlSelection {
         return mapped
     }
 
+    static func backgroundTrackWrite(_ runtime: AXLogicProElements.Runtime) -> Bool {
+        guard let pid = runtime.logicProPID(), let front = runtime.focusedApplicationPID(), front != pid else { return false }
+        return runtime.observeHost(pid)?.logicVersion?.hasPrefix("13.") == true
+    }
+
     // A key cannot address a track outside the selection. Use its own native button
     // when the Mixer proves the complete mapping. The header still supplies readback.
     static func directedButton(_ index: Int, name: String, runtime: AXLogicProElements.Runtime) -> AXUIElement? {
-        guard directedToggle || (probe?.source.mixer?.selected.count ?? 0) > 1,
+        let background = backgroundTrackWrite(runtime)
+        guard background || directedToggle || (probe?.source.mixer?.selected.count ?? 0) > 1,
               !headerOnly, let mixer = Mixer.read(runtime), mixer.strips.indices.contains(index),
-              !mixer.selected.contains(index),
+              !mixer.selected.contains(index) || (background && mixer.selected == [index]),
               AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips,
                   runtime: runtime, requireUniqueMapping: true, allowAll: true) == nil,
               case .success(let controls) = AXHelpers.childrenResult(mixer.strips[index], runtime: runtime.ax),

@@ -288,6 +288,7 @@ extension Issue1906OfflineSendsTests {
             #expect(OfflineProjectEditor.observe([key], in: reverted)[key] != layout)
         }
         #expect(d.records.filter { $0.tag == "UCuA" }.map(\.key) == [0, 1, 2, 4])
+        #expect(OfflineProjectEditor.sendPropertyKeys(d) == ["1": [0, 1, 2, 4]])
         #expect(Self.flags(d, owner: 1) == [1, 1, 1, 0, 1])
         #expect(d.records.filter { d.isMixerRecord($0) }.allSatisfy { d.bytes[$0.payload + 28] == 4 })
     }

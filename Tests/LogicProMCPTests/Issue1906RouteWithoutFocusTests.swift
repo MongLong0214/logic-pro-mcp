@@ -1,3 +1,4 @@
+@preconcurrency import ApplicationServices
 import Foundation
 import Testing
 @testable import LogicProMCP
@@ -336,4 +337,35 @@ func issue1906DialogStillPresentAfterScript(output: String) async throws {
     let settlement = try #require(reply["post_leaf_settlement"] as? [String: Any])
     let settled = try #require(settlement["settled"] as? Bool)
     #expect(settled)
+}
+
+@Test func issue1906BackgroundSelectKeepsTypingAppFrontmost() async {
+    let f = ControlSelectionTests().fixture(.single)
+    f.frontmost = false
+    let runtime = AXLogicProElements.Runtime(logicProPID: { f.pid }, ax: f.runtime.ax,
+        focusedApplicationPID: { 24600 }, observeHost: { _ in .init(logicVersion: "13.0", logicBuild: "7801") })
+    let result = await AccessibilityChannel.defaultSelectTrack(params: ["index": "2"],
+        runtime: runtime, processRuntime: f.processRuntime)
+    #expect(result.isSuccess)
+    #expect(f.selectedRow == 2)
+    #expect(f.activations == 0)
+}
+
+@Test(arguments: [UIFlow.mute.canonical, UIFlow.solo.canonical, AXLocalePolicy.trackRecordButton.canonical])
+func issue1906BackgroundToggleDoesNotUseGlobalKeys(name: String) {
+    let f = ControlSelectionTests().fixture(.single)
+    let control = f.b.element(1_603_000)
+    f.b.setAttribute(control, "AXRole", "AXButton")
+    f.b.setAttribute(control, "AXDescription", name)
+    f.b.setAttribute(control, "AXValue", "off")
+    f.b.setChildren(f.strips[0], [f.b.element(1_600_400), control])
+    let runtime = AXLogicProElements.Runtime(logicProPID: { f.pid }, ax: f.runtime.ax,
+        focusedApplicationPID: { 24600 }, observeHost: { _ in .init(logicVersion: "13.0", logicBuild: "7801") })
+    let target = ControlSelection.directedButton(0, name: name, runtime: runtime)
+    let matches = target.map { CFEqual($0, control) } == true
+    #expect(matches)
+    let ladder = AccessibilityChannel.trackToggleLadder(button: control, buttonName: name, index: 0,
+        desired: true, readValue: { false }, runtime: runtime, keyRuntime: .production,
+        processRuntime: f.processRuntime, includePress: false)
+    #expect(ladder.map { $0.name } == ["press"])
 }

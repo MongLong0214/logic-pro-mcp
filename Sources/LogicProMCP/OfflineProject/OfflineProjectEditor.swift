@@ -684,6 +684,16 @@ enum OfflineProjectEditor {
             .merging(requested) { a, _ in a }
     }
 
+    // Distinguish padding changes from properties Logic added or removed on
+    // re-save. The failure report is the last chance to inspect the copy.
+    static func sendPropertyKeys(_ data: LogicProjectData) -> [String: [Int]] {
+        var keys: [String: [Int]] = [:]
+        for record in data.records where record.tag == LogicProjectData.Send.tag && record.key != 0xFFFF {
+            keys[String(record.owner), default: []].append(record.key)
+        }
+        return keys.mapValues { $0.sorted() }
+    }
+
     /// Only the rebase fields. Other mixer bytes can change on a normal Logic save.
     private static func sendLayout(_ data: LogicProjectData) -> String {
         var fields: [String] = []
@@ -1257,6 +1267,9 @@ enum OfflineProjectEditor {
         report["readback"] = got
         let wrong = expected.keys.sorted().filter { got[$0] != expected[$0] }
         guard wrong.isEmpty else {
+            if wrong.contains("send_layout") {
+                report["saved_property_keys_by_owner"] = sendPropertyKeys(resaved)
+            }
             let differences = wrong.map { key in
                 "\(key) expected \(expected[key] ?? "missing"), observed \(got[key] ?? "missing")"
             }
