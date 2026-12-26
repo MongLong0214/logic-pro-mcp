@@ -99,7 +99,13 @@ struct FlexPitchTone: Encodable {
 }
 
 extension FlexPitchTone {
-    static func rendered(_ path: String, start: Int, count: Int, router: ChannelRouter) async -> Double? {
+    // A verified bounce may have no measurable F0. A missing receipt
+    // cannot establish which render we are looking at.
+    struct Render: Sendable {
+        let hz: Double?
+    }
+
+    static func rendered(_ path: String, start: Int, count: Int, router: ChannelRouter) async -> Render? {
         let fm = FileManager.default
         let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let output = directory.appendingPathComponent("Flex.wav")
@@ -113,11 +119,14 @@ extension FlexPitchTone {
                 await router.route(operation: "project.bounce", params: params)
             }
             var reading: Double?
+            var bound = false
             if result.isSuccess,
                let receipt = (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any],
                receipt["state"] as? String == "A", receipt["verified"] as? Bool == true,
-               receipt["bounce_fired"] as? Bool == true,
-               let file = try? AVAudioFile(forReading: output),
+               receipt["bounce_fired"] as? Bool == true {
+                bound = true
+            }
+            if bound, let file = try? AVAudioFile(forReading: output),
                file.processingFormat.sampleRate == 48000, file.processingFormat.channelCount == 2,
                file.length >= start + count,
                let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 32768) {
@@ -135,7 +144,7 @@ extension FlexPitchTone {
             }
             if fm.fileExists(atPath: output.path) { try fm.removeItem(at: output) }
             guard rmdir(directory.path) == 0 else { return nil }
-            return reading
+            return bound ? Render(hz: reading) : nil
         } catch { return nil }
     }
 }

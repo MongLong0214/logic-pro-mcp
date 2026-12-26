@@ -235,6 +235,9 @@ struct AudioDispatcher: OperationTraceDispatching {
                let second = FlexPitchTone.read(b, matching: after.artifactFingerprint) {
                 return toolTextResult(encodeJSON(ToneComparison(result: result, before: first, after: second)))
             }
+            if mode == .dominantPeak {
+                return toolTextResult(encodeJSON(ToneComparison(result: result, before: nil, after: nil)))
+            }
             return toolTextResult(encodeJSON(result))
         } catch let failure as SpectralComparisonResult.Failure {
             return toolStateCResult(
@@ -249,14 +252,19 @@ struct AudioDispatcher: OperationTraceDispatching {
 
     private struct ToneComparison: Encodable {
         let result: SpectralComparisonResult
-        let before: FlexPitchTone
-        let after: FlexPitchTone
+        let before: FlexPitchTone?
+        let after: FlexPitchTone?
 
-        enum Key: CodingKey { case isolatedTone, before, after, deltaSemitones }
+        enum Key: CodingKey { case isolatedTone, isolatedToneUnread, before, after, deltaSemitones }
 
         func encode(to encoder: Encoder) throws {
             try result.encode(to: encoder)
             var container = encoder.container(keyedBy: Key.self)
+            guard let before, let after else {
+                try container.encode("Could not establish a stable isolated tone in both complete, content-matched PCM files",
+                                     forKey: .isolatedToneUnread)
+                return
+            }
             var tone = container.nestedContainer(keyedBy: Key.self, forKey: .isolatedTone)
             try tone.encode(before, forKey: .before)
             try tone.encode(after, forKey: .after)
