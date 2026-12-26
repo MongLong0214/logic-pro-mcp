@@ -435,6 +435,23 @@ enum AXLocalePolicy {
             + " and three of them read 位置 in Japanese; which one this column uses could not be"
             + " decided by value alone, which is why the binary was read.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Position#value")
+    static func matchesEventListCountUnit(_ unit: Substring, total: Int, locale: String) -> Bool {
+        switch locale {
+        case "en-US": return unit == (total == 1 ? " Event" : " Events")
+        case "ko-KR": return unit == "개의 이벤트"
+        default: return false
+        }
+    }
+
+    // A row's singular status is distinct from the Notes filter title.
+    static func eventListNoteStatus(locale: String) -> String? {
+        switch locale {
+        case "en-US": return "Note"
+        case "ko-KR": return "노트"
+        default: return nil
+        }
+    }
+
     static let eventListColumnStatus = LabelSet(canonical: "Status", variants: ["상태", "状況", "Estado", "État", "Stato", "状态", "狀態"],
         rationale: "Event List status column; identity is the canonical English form."
             + " Logic 13 removed the old ContentRelocation nib row; the surviving Logic.framework Status row carries exactly these ten locale values. Checked offline by Scripts/check-labelsets-are-derived.py.",

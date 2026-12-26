@@ -1465,6 +1465,28 @@ import Testing
         #expect(!(try #require(body["canonical_notes_complete"] as? Bool)))
     }
 
+    @Test func unreadProjectRetainsRawRowsAndObservationOnlyReference() async throws {
+        let fixture = try Self.arrangeFixture()
+        let runtime = fixture.builder.makeLogicRuntime(appElement: fixture.app)
+        let read = try await SelectedMIDIRegion.readCurrent(cache: StateCache(), runtime: runtime)
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(read)))
+        #expect(try #require(body["success"] as? Bool))
+        #expect((body["raw_rows"] as? [Any])?.count == 2)
+        #expect(body["region_ref_scope"] as? String == "observation_only")
+        #expect(body["canonical_notes_unavailable"] as? String == "project_identity_unread")
+        #expect(!read.canonicalNotesComplete)
+    }
+
+    @Test func recordingDeltaRequiresOneNewPhysicalItemAndEveryOriginal() {
+        let old: AXUIElement = AXUIElementCreateApplication(171001)
+        let added: AXUIElement = AXUIElementCreateApplication(171002)
+        let replacement: AXUIElement = AXUIElementCreateApplication(171003)
+        #expect(SelectedMIDIRegion.recordingAddition(before: [old], after: [added, old]) == 0)
+        #expect(SelectedMIDIRegion.recordingAddition(before: [old], after: [replacement, added]) == nil)
+        #expect(SelectedMIDIRegion.recordingAddition(before: [old], after: [old, old]) == nil)
+        #expect(SelectedMIDIRegion.recordingAddition(before: [old, old], after: [old, old, added]) == nil)
+    }
+
     @Test func retainedRefRequiresSameCacheProjectBoundsAndPhysicalItem() async throws {
         let fixture = try Self.arrangeFixture()
         let builder = fixture.builder

@@ -41,6 +41,7 @@ enum SelectedRegionEventListReader {
 
     struct PartialRead: Equatable, Sendable {
         var canonical: CanonicalRead?
+        var canonicalUnavailable: String?
         var candidate: CanonicalRead?
         var reusable = false
         var comparison: RegionMatchVerdict?
@@ -319,6 +320,9 @@ enum SelectedRegionEventListReader {
             return columns.isEmpty ? nil : ["row_index": index, "columns": columns]
         }
         if !unavailable.isEmpty { response["unavailable_event_flags"] = unavailable }
+        if let reason = result.canonicalUnavailable, !result.canonicalNotesComplete {
+            response["canonical_notes_unavailable"] = reason
+        }
         if let binding = result.binding {
             response["scope"] = "selected_region_event_list_observation"
             response["reason"] = "timing_and_traversal_unproven"

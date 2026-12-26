@@ -19,6 +19,12 @@ import Testing
     private let saved = LogicProjectData.Note(tick: 38_640, pitch: 60, velocity: 100,
                                                channel: 1, length: 480, at: 0)
 
+    @Test func noteStatusMustMatchTheObservedLocale() {
+        for (locale, status) in [("en-US", "노트"), ("ko-KR", "Note"), ("it-IT", "Note"), ("en-US", "Notes")] {
+            #expect(SavedEventTiming.resolve([row(status: status)], notes: [saved], origin: 8640, locale: locale) == nil)
+        }
+    }
+
     @Test func nonzeroOriginAndDuplicateOccurrences() throws {
         let rows = Array(repeating: row(status: "노트"), count: 1_000)
         let notes = Array(repeating: saved, count: 1_000)
@@ -92,6 +98,22 @@ import Testing
         #expect(saved.placement(named: "Other", track: 2) == nil)
     }
 
+    @Test func onlyTwoObservedDifferentProjectsProveAChange() {
+        let identity = StateCache.ProjectIdentity(epoch: 1, path: "/Song.logicx")
+        #expect(!SelectedMIDIRegion.projectChanged(nil, identity))
+        #expect(!SelectedMIDIRegion.projectChanged(identity, nil))
+        #expect(!SelectedMIDIRegion.projectChanged(identity, identity))
+        #expect(SelectedMIDIRegion.projectChanged(identity, .init(epoch: 2, path: identity.path)))
+        #expect(SelectedMIDIRegion.projectChanged(identity, .init(epoch: 1, path: "/Other.logicx")))
+    }
+
+    @Test func unreadBarAlignmentIsNotAnObservedMove() {
+        #expect(!SelectedMIDIRegion.barAlignmentChanged(nil, true))
+        #expect(!SelectedMIDIRegion.barAlignmentChanged(false, nil))
+        #expect(!SelectedMIDIRegion.barAlignmentChanged(true, true))
+        #expect(SelectedMIDIRegion.barAlignmentChanged(true, false))
+    }
+
     @Test func liveBoundsAndUnqualifiedBuild() throws {
         let help = "Region starts at 3 bars and ends at 4 bars, MIDI region."
         #expect(SelectedMIDIRegion.barOrigin(help: help, start: 3, end: 4) == 7680)
@@ -125,8 +147,8 @@ import Testing
             identity: .init(name: "A", ordinal: 0, startTick: 8640))
         #expect(read.canonicalNotesComplete)
         let body = try #require(sharedJSONObject(Reader.responseJSON(read)))
-        #expect(body["canonical_notes_complete"] as? Bool == true)
-        #expect(body["verified"] as? Bool == false)
+        #expect((try #require(body["canonical_notes_complete"] as? Bool)))
+        #expect(!(try #require(body["verified"] as? Bool)))
         #expect(body["state"] as? String == "B")
         #expect((body["notes"] as? [[String: Int]])?.first?["start_ticks"] == 240)
         let oracle = try #require(SemanticOracleTable.byOperationID[.midiReadSelectedRegionEvents])
@@ -140,8 +162,8 @@ import Testing
         unqualified.canonical = nil
         unqualified.comparison = .match
         let partial = try #require(sharedJSONObject(Reader.responseJSON(unqualified)))
-        #expect(partial["canonical_notes_complete"] as? Bool == false)
-        #expect(partial["verified"] as? Bool == false)
+        #expect(!(try #require(partial["canonical_notes_complete"] as? Bool)))
+        #expect(!(try #require(partial["verified"] as? Bool)))
         #expect(partial["notes"] == nil)
         #expect(partial["sequence_comparison"] == nil)
         #expect(partial["qualification_comparison"] as? String == "match")
@@ -173,9 +195,9 @@ extension Issue302SavedEventTests {
         let result = await MIDIDispatcher.handle(command: "read_region_events",
             params: ["region_ref": .string("rgn_" + UUID().uuidString)], router: ChannelRouter(), cache: StateCache())
         let body = try #require(sharedJSONObject(sharedToolText(result)))
-        #expect(result.isError == true)
+        #expect((try #require(result.isError)))
         #expect(body["reason"] as? String == "stale_region_ref")
-        #expect(body["write_attempted"] as? Bool == false)
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
     }
 
     @Test func authoredTicksIncludePaddingAndConvertChannels() {
