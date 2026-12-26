@@ -64,6 +64,35 @@ class ObserverTests(TestCase):
         with self.assertRaisesRegex(RuntimeError, "incomplete Tracks page.*176"):
             probe.show_all(it)
 
+    @patch.object(probe, "focus")
+    def test_fixture_selects_exact_extent_after_layout(self, _focus):
+        it = self.it
+        it.headers.return_value = ["header"]
+        it.regions.return_value = ["first", "duplicate"]
+        it.ax.frame.return_value = (0, 240, 325, 14)
+        for key, start in [("first", 1), ("duplicate", 3)]:
+            self.fields[key] = dict(AXDescription="MIDI 리전", AXSelected=key == "duplicate",
+                                    AXHelp=f"Region starts at {start} bars and ends at {start+2} bars , MIDI region.")
+        def toggle(node, attr, value):
+            self.fields[node][attr] = not self.fields[node][attr]
+            return 0
+        it.ax.set.side_effect = toggle
+        rows = probe.regions(it)
+        probe.select_exact(it, rows, [0])
+        self.assertEqual([c.args[0] for c in it.ax.set.call_args_list], ["duplicate", "first"])
+        it.ax.set.reset_mock()
+        probe.select_exact(it, rows, [0])
+        it.ax.set.assert_not_called()
+        self.fields["duplicate"]["AXSelected"] = None
+        with self.assertRaisesRegex(RuntimeError, "unreadable selection"):
+            probe.select_exact(it, rows, [0])
+        it.ax.set.assert_not_called()
+        self.fields["duplicate"]["AXSelected"] = False
+        self.fields["first"]["AXDescription"] = "different"
+        with self.assertRaisesRegex(RuntimeError, "region identity changed.*different"):
+            probe.select_exact(it, rows, [0])
+        it.ax.set.assert_not_called()
+
     def test_nested_button_when_first_group_only_has_play(self):
         self.assertEqual(probe.click(self.it), 1)
         reading = self.it.note.call_args.kwargs["metronome"]
@@ -144,9 +173,9 @@ class ObserverTests(TestCase):
             return (0, "verse", f"Region starts at {start} bars and ends at {end} bars, MIDI region.")
         before = [row(1, 2), row(2, 3), row(3, 5)]
         after = before[:2] + [row(3, 4), row(4, 5)]
-        self.it.read_regions_selected.return_value = 1
         self.it.regions.return_value = ["first", "second", "target"]
-        self.fields["target"] = dict(AXSelected=1)
+        self.fields["first"] = self.fields["second"] = dict(AXSelected=False)
+        self.fields["target"] = dict(AXSelected=True)
         regions.side_effect = [before, before, after, before, before, after[1:]]
         self.assertEqual(probe.split_once(self.it, None, before, before[-1], 0, move=True), after)
         background.assert_called_once_with(self.it, None, "edit.split", {}, ["BF237F", "BF2300"])
