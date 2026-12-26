@@ -105,6 +105,16 @@ extension FlexPitchTone {
         let hz: Double?
     }
 
+    static func renderOffset(start: Int, origin: String?, barTicks: Int, bpm: Double) -> Int? {
+        // Logic can start a project bounce at the selected region instead of bar one.
+        guard let fields = origin?.split(whereSeparator: { $0.isWhitespace }), fields.count == 4,
+              let bar = Int(fields[0]), bar > 0, fields.dropFirst().allSatisfy({ $0 == "1" }),
+              barTicks > 0, bpm.isFinite, bpm > 0 else { return nil }
+        let frames = Double(bar - 1) * Double(barTicks) * 48000 / (bpm * 960 / 60)
+        guard let offset = Int(exactly: frames.rounded()), offset <= start else { return nil }
+        return start - offset
+    }
+
     static func rendered(_ path: String, start: Int, count: Int, router: ChannelRouter) async -> Render? {
         let fm = FileManager.default
         let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -120,17 +130,23 @@ extension FlexPitchTone {
             }
             var reading: Double?
             var bound = false
+            var origin: String?
             if result.isSuccess,
                let receipt = (try? JSONSerialization.jsonObject(with: Data(result.message.utf8))) as? [String: Any],
                receipt["state"] as? String == "A", receipt["verified"] as? Bool == true,
                receipt["bounce_fired"] as? Bool == true {
                 bound = true
+                origin = (receipt["settings"] as? [String: Any])?["start"] as? String
             }
-            if bound, let file = try? AVAudioFile(forReading: output),
+            if bound, let data = try? OfflineProjectEditor.load(URL(fileURLWithPath: path)),
+               let tempo = data.tempo(), tempo.eventCount == 1,
+               case let signatures = data.timeSignatures(), signatures.count == 1,
+               let offset = renderOffset(start: start, origin: origin, barTicks: signatures[0].barTicks, bpm: tempo.bpm),
+               let file = try? AVAudioFile(forReading: output),
                file.processingFormat.sampleRate == 48000, file.processingFormat.channelCount == 2,
-               file.length >= start + count,
+               file.length >= offset + count,
                let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 32768) {
-                file.framePosition = Int64(start)
+                file.framePosition = Int64(offset)
                 var samples = [Float]()
                 while samples.count < count && !Task.isCancelled {
                     let want = min(buffer.frameCapacity, UInt32(count - samples.count))
