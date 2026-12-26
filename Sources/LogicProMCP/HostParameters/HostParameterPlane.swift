@@ -153,7 +153,25 @@ enum RaumMix {
         let manifest: PluginCapabilityManifest
         let peers: [ControlsViewParameterEnumerator.RowObservation]
 
-        var parameter: String { "mix@\(manifest.buildFingerprint)/\(manifest.manifestFingerprint)" }
+        let layout: String
+
+        var parameter: String { "mix@\(manifest.buildFingerprint)/\(layout)" }
+
+        var unreadPeerRows: [Int] {
+            peers.filter { $0.controlValues.contains(nil) }.map(\.rowIndex)
+        }
+
+        func agreesWithPeers(of other: Sample) -> Bool {
+            peers.elementsEqual(other.peers, by: { lhs, rhs in
+                guard lhs.rowIndex == rhs.rowIndex, lhs.observedLabel == rhs.observedLabel,
+                      lhs.controlRoles == rhs.controlRoles, lhs.cellCount == rhs.cellCount else { return false }
+                if let a = lhs.valueDescription, let b = rhs.valueDescription, a != b { return false }
+                if let a = lhs.valueIsSettable, let b = rhs.valueIsSettable, a != b { return false }
+                return lhs.controlValues.elementsEqual(rhs.controlValues, by: { a, b in
+                    a == nil || b == nil || a == b
+                })
+            })
+        }
 
         // Only the separately measured two-slider binding is in this allowlist.
         // The enumerator's read-only parameters never enter the write manifest.
@@ -194,7 +212,7 @@ enum RaumMix {
                   return label == expected || (expected == "-" && label == "-:")
               }),
               rows.allSatisfy({ row in
-                  guard row.cellCount == 1, !row.controlValues.isEmpty, !row.controlValues.contains(nil) else { return false }
+                  guard row.cellCount == 1, row.controlValues.count == row.controlRoles.count else { return false }
                   switch row.rowIndex {
                   case 0, 8: return row.controlRoles == ["AXCheckBox"]
                   case 17: return row.controlRoles == ["AXPopUpButton"]
@@ -233,7 +251,7 @@ enum RaumMix {
                 label: "Mix:", in: window, runtime: runtime),
               controls.elementsEqual(final, by: { CFEqual($0, $1) }) else { return nil }
         return Sample(raw: raw, slider: slider, manifest: observation.manifest,
-                      peers: rows.filter { $0.rowIndex != 7 })
+                      peers: rows.filter { $0.rowIndex != 7 }, layout: observation.layoutFingerprint)
     }
 
     enum Outcome: Equatable { case refused, unknown, verified(attempted: Bool) }
@@ -248,7 +266,7 @@ enum RaumMix {
         }
         guard current(), let after = read(), current(),
               CFEqual(before.slider, after.slider), before.parameter == after.parameter,
-              before.peers == after.peers, after.raw == requested else {
+              before.agreesWithPeers(of: after), after.raw == requested else {
             return attempted ? .unknown : .refused
         }
         return .verified(attempted: attempted)
