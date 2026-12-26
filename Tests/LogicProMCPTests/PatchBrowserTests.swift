@@ -488,7 +488,7 @@ struct PatchBrowserTests {
             return
         }
         let restored = try #require(answer["browser_restored"] as? Bool)
-        #expect(restored)
+        #expect(restored, "\(answer["browser_unrestored"] ?? "")")
         #expect(logic.sortWrites == (mode == "descending" ? [] : ["Name", "Relevance"]))
         switch mode {
         case "duplicate", "changedTrack", "changedSetting":
