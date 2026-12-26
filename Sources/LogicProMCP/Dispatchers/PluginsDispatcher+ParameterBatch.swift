@@ -1,9 +1,24 @@
+import CryptoKit
 import Foundation
 import MCP
 
 /// #955: all parameters of one insert, a confirmed list of changes, and its undo. OSC only: no other surface
 /// names every parameter and answers each write.
 extension PluginsDispatcher {
+    // Only the running server can attest to an analysis it issued. A second receipt
+    // binds the exact insert at preview time, before the client asks for approval.
+    private static let adviceKey = SymmetricKey(size: .bits256)
+
+    static func issueAdvice(plugin: String, fingerprint: String, changes: Any, target: String = "") -> [String: String]? {
+        guard let rows = changes as? [[String: Any]], !rows.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: [plugin, fingerprint, rows, target] as [Any], options: [.sortedKeys])
+        else { return nil }
+        let tag = HMAC<SHA256>.authenticationCode(for: data, using: adviceKey)
+        var receipt = ["plugin": plugin, "artifact_fingerprint": fingerprint, "proof": Data(tag).base64EncodedString()]
+        if !target.isEmpty { receipt["target_ref"] = target }
+        return receipt
+    }
+
     static let parameterBatchCommands: Set<String> = ["get_parameters_verified", "apply_parameters_verified", "undo_parameters_verified"]
 
     static func parameterBatch(command: String, params: [String: Value], router: ChannelRouter, cache: StateCache,
@@ -25,9 +40,14 @@ extension PluginsDispatcher {
               let plugin = TargetRefResolver.pluginInsertIdentity(from: binding), !plugin.isEmpty else {
             return TargetRefResolver.staleTargetReferenceResult(params["target_ref"]?.stringValue, operation: operation)
         }
+        if let advice = params["recommendation"]?.objectValue,
+           advice["plugin"]?.stringValue != plugin || advice["target_ref"]?.stringValue != binding.reference.rawValue {
+            return toolInvalidParamsResult("the recommendation belongs to another insert", extras: ["write_attempted": false])
+        }
         var channelParams = ["track": String(resolved.index), "plugin": plugin, "mode": "duplicate_applyback",
                              "project_epoch": String(binding.projectEpoch),
                              "project_expected_path": projectPath, "expected_track_name": binding.descriptor.trackName]
+        if params["recommendation"] != nil { channelParams["approved_insert"] = binding.reference.rawValue }
         if let failure = applyPluginInsertBinding(resolved, params: params, writeParams: &channelParams, operation: operation) { return failure }
         for (key, value) in [("changes", params["changes"]), ("compare_to", params["compare_to"]), ("recommendation", params["recommendation"])] {
             if let value { channelParams[key] = sortedJSON(ResourceHandlers.jsonObject(value)) }
@@ -80,7 +100,28 @@ extension PluginsDispatcher {
         }
         guard params["changes"] == nil || rows("changes") else { return refuse("changes must be a non-empty array of {param, value, unit}") }
         guard params["changes"] != nil || reset else { return refuse("give changes, reset:true, or both") }
-        guard params["recommendation"] == nil || params["recommendation"]?.objectValue != nil else { return refuse("recommendation must be an object") }
+        if let recommendation = params["recommendation"] {
+            guard let fingerprint = recommendation.objectValue?["artifact_fingerprint"]?.stringValue,
+                  !fingerprint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return refuse("recommendation requires a non-empty artifact_fingerprint")
+            }
+            guard !reset, let changes = params["changes"], let target = params["target_ref"]?.stringValue,
+                  target.hasPrefix("ins_"), let plugin = recommendation.objectValue?["plugin"]?.stringValue,
+                  let approved = issueAdvice(plugin: plugin, fingerprint: fingerprint,
+                                             changes: ResourceHandlers.jsonObject(changes), target: target) else {
+                return refuse("recommendation requires the issued changes and exact insert")
+            }
+            let supplied = recommendation.objectValue?.compactMapValues { $0.stringValue }
+            guard supplied?.count == recommendation.objectValue?.count else { return refuse("invalid recommendation") }
+            if case .value(true) = strictBoolParam(params, "confirmed") {
+                guard supplied == approved else { return refuse("recommendation does not match the approved insert and settings") }
+            } else {
+                guard supplied == issueAdvice(plugin: plugin, fingerprint: fingerprint, changes: ResourceHandlers.jsonObject(changes))
+                else { return refuse("the recording or recommended settings did not match issued advice") }
+                let required = DestructivePolicy.terminalConfirmationResponse(command: command, level: "L2")
+                return toolTextResult(OSCChannel.merging(["recommendation": approved], into: required), isError: true)
+            }
+        }
         switch strictBoolParam(params, "confirmed") {
         case .value(true): return nil
         case .invalid(let hint): return refuse("confirmed \(hint)")
