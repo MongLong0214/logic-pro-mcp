@@ -844,13 +844,24 @@ extension LogicProjectData {
         }
         let tableAt = try indexTable(), base = records[tableAt].payload
         let triples = Dictionary(grouping: sequenceTriples(), by: \.slot)
-        var ids = Set<Int>(), indices = Set<Int>(), slots = Set<Int>()
+        var ids = Set<Int>(), indices: [Int: Int] = [:], slots: [Int: Int] = [:]
         for e in Self.tableEntries(Array(bytes[base..<records[tableAt].end])) {
             let place = places[e.id] ?? e.index
-            guard (1...255).contains(place), ids.insert(e.id).inserted, indices.insert(place).inserted,
-                  slots.insert(e.slot).inserted, let matches = triples[e.slot], matches.count == 1,
-                  let triple = matches.first else {
-                throw Failure.outOfRange("mixer places must map uniquely to sequence slots within 1...255")
+            guard (1...255).contains(place) else {
+                throw Failure.outOfRange("object \(e.id) has mixer place \(place) outside 1...255 (index \(e.index), slot \(e.slot))")
+            }
+            guard ids.insert(e.id).inserted else {
+                throw Failure.outOfRange("duplicate index-table object \(e.id) at slot \(e.slot)")
+            }
+            if let other = indices.updateValue(e.id, forKey: place) {
+                throw Failure.outOfRange("objects \(other) and \(e.id) share mixer place \(place) (flat rows \(places[other] ?? 0), \(places[e.id] ?? 0), index \(e.index), slot \(e.slot))")
+            }
+            if let other = slots.updateValue(e.id, forKey: e.slot) {
+                throw Failure.outOfRange("object \(e.id) shares sequence slot \(e.slot) with object \(other)")
+            }
+            let matches = triples[e.slot] ?? []
+            guard matches.count == 1, let triple = matches.first else {
+                throw Failure.outOfRange("object \(e.id) has \(matches.count) sequences at slot \(e.slot), expected one")
             }
             let q = records[triple.start], shift = try sequenceShift(q)
             let indexAt = q.payload + TrackAdd.seqIndexAt + shift

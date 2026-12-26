@@ -7,7 +7,7 @@ import hashlib
 from pathlib import Path
 import time
 
-from probe_970 import checkpoint, diagnostic, data, edit, require, run, saved_rows, project, stopped
+from probe_970 import checkpoint, diagnostic, data, edit, require, run, saved_rows, project, stopped, selection_capability
 
 
 def receipt(steps, statuses, expected):
@@ -93,14 +93,56 @@ def compare_full(plan, refs, before, saved):
     return True
 
 
+def measure_selection(it, before):
+    # Only after a failed plan on the disposable copy. A native settable
+    # answer, a write acknowledgement and reciprocal selection are distinct.
+    def owned():
+        stopped(it)
+        require(it.read_document_count() == 1 and Path(it.osa("get path of front document")).resolve() == it.copy
+                and it.read_tracks() == before, "lost disposable project or rail")
+        area, = it.project_mixers(it.window())
+        return area
+
+    mixer = owned()
+    prior, = it.read_tracks_selected()
+    original, = it.get(mixer, "AXSelectedChildren") or []
+    strips = list(it.named_strips(mixer))
+    require([e for n, e in strips if n == before[prior]] == [original], "ambiguous original selection")
+    index = 0 if prior else 1
+    target, = [e for n, e in strips if n == before[index]]
+    require(before.count(before[index]) == 1 and target != original, "ambiguous challenge")
+
+    def select(name, element):
+        require(owned() == mixer and element in it.ax.children(mixer), "mixer changed")
+        evidence = dict(phase=name, capability=selection_capability(it, mixer))
+        evidence["write"] = it.ax.set(mixer, "AXSelectedChildren", [element])
+        time.sleep(.5)
+        evidence["headers"] = it.read_tracks_selected()
+        evidence["strip_matches"] = list(it.get(mixer, "AXSelectedChildren") or []) == [element]
+        it.note(mixer_selection=evidence)
+        print("MIXER_SELECT", evidence, flush=True)
+        return evidence
+
+    try:
+        select("challenge", target)
+    finally:
+        evidence = select("restore", original)
+    require(evidence["headers"] == [prior] and evidence["strip_matches"], "selection not restored")
+
+
 def inspect(it, before):
     request = dict(scope="whole_project", allow_ui_navigation=True, domains=["tracks", "strips", "associations"])
+    # Each disposable copy has a new path. Refresh before capturing it.
+    it.call("system.refresh_cache")
     for attempt in range(2):
         stopped(it)
         require(it.read_document_count() == 1 and Path(it.osa("get path of front document")).resolve() == it.copy
                 and it.read_tracks() == before, "document or rail changed before inspection")
         report, refused = it.call("project.inspect_session", request)
         if not refused:
+            summary = {k: (report[k].get("coverage"), report[k].get("reasons"))
+                       for k in ("tracks", "strips", "associations")}
+            print("INSPECTION", report["snapshot_id"], summary, report.get("ui_effects"), flush=True)
             return report
         reason = report.get("retention_failure")
         detail = {k: report.get(k) for k in ("error", "hint", "retention_failure", "report_bytes",
@@ -136,6 +178,11 @@ def check_live(it, source, size, results, cancel):
             if refused:
                 full = None
         plan, refused = it.call("project.organize_plan", dict(args, steps=["name"]))
+        effects = report.get("ui_effects", {})
+        if (refused and effects.get("reason") == "association_selection_unverified"
+                and effects.get("restoration") == "restored"):
+            checkpoint(it, "selection unverified", window=True)
+            measure_selection(it, before)
         require(not refused and plan.get("executable") is True, f"name plan blocked {plan.get('hint', plan.get('blocked_reasons'))}")
         steps = plan["steps"]
         indices = [refs[s["target_ref"]] for s in steps]
@@ -197,6 +244,9 @@ def check_saved(it, source, size, results):
     plan, refused = it.call("project.organize_plan", {"path": str(source)})
     require(not refused and plan.get("result") and plan.get("apply"), "missing preview")
     require(data(source) == original and not dest.exists(), "preview wrote a project")
+    for step in plan["steps"]:
+        if step["kind"] == "stack" and not step["possible"]:
+            print("STACK_REFUSED", size, step["name"], step.get("reason"), flush=True)
     results["dry-run"] = True
     edits = dict(plan["apply"], destination=str(dest), confirmed=True)
     require(edits.get("source") == str(source) and edits.get("mode") == "organize"

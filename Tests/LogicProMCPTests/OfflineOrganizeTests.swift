@@ -521,6 +521,23 @@ struct OfflineOrganizeTests {
             .result.map(\.name)[3] == "Hard")
     }
 
+    @Test("A drum send prevents reuse of the vocals' output Aux when no other bus is free")
+    func sharedAuxSend() throws {
+        var data = try LogicProjectData(bytes: Self.projectBytes(["Lead Vox", "Vox 2", "Drums"], aux: true))
+        let stub = try #require(data.records.first { $0.tag == "OCuA" && $0.owner == 700 })
+        let bare = Array(data.bytes[stub.payload..<(stub.payload + 153)]) + Array(data.bytes[(stub.end - 48)..<stub.end])
+        data = try data.replacingPayload(of: stub, with: bare)
+        try data.prepareReturn(for: "Bus 1")
+        let members = ["Audio 1", "Audio 2"]
+        for member in members { try data.setOutput(member, to: "Bus 1") }
+        try data.addSend("Audio 3", bus: 1, decibels: 0)
+        let before = data.bytes
+        #expect(throws: LogicProjectData.Failure.self) {
+            try data.createTrackStack(name: "Vocals", members: members, summing: true)
+        }
+        #expect(data.bytes == before)
+    }
+
     @Test("A summing stack names the existing exclusive Aux without replacing its object")
     func reusedAuxName() throws {
         var data = try LogicProjectData(bytes: Self.projectBytes(["Lead Vox", "Vox 2"], aux: true))

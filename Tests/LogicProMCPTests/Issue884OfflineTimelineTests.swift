@@ -226,6 +226,24 @@ struct Issue884OfflineTimelineTests {
         Self.refuses(edit, d, "ambiguous markers")
     }
 
+    @Test("A conflicting embedded index cannot hide a second claim on Gain's physical slot")
+    func conflictingAutomationSlot() throws {
+        var d = try Self.project()
+        try d.insertPlugin(channel: "Audio 1", at: 1, plugin: "Gain")
+        let records = OfflinePlugins.records(d.bytes)
+        let owner = try d.channel("Audio 1").owner
+        let first = OfflinePlugins.slotIndexBase(records)
+        let gain = try #require(records.first { $0.tagged(OfflinePlugins.ucua) && $0.owner == owner && $0.key == first })
+        var conflict = gain.raw
+        conflict[OfflinePlugins.header + OfflinePlugins.slotIndexAt] = 1
+        var bytes = d.bytes + conflict
+        LogicProjectData.put32(&bytes, 16, bytes.count - 24)
+        let duplicate = try LogicProjectData(bytes: bytes)
+        #expect(throws: LogicProjectData.Failure.self) {
+            _ = try duplicate.laneTarget(channel: "Audio 1", parameter: "Gain", slot: 1)
+        }
+    }
+
     @Test("Parameter automation proves a single component and verifies it again on save")
     func automationComponent() throws {
         var d = try Self.project()
