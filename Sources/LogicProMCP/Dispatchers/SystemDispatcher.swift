@@ -1989,6 +1989,9 @@ struct SystemDispatcher: OperationTraceDispatching {
                                 body["goal_before_evidence"] = approvedNameBefore
                                 proposed = .init(body: HonestContract.jsonString(body), isError: proposed.isError)
                             }
+                            if let approval = approvedSessionRepair {
+                                proposed = await approval.includingAllocation(proposed)
+                            }
                             let (winner, _) = await sagaJournal.finalizeReturningWinner(
                                 journalClaim,
                                 proposed: proposed,
