@@ -47,6 +47,7 @@ extension LogicProjectData {
         func unused(_ c: RoutedChannel) -> Bool { c.own.starts(with: SummingStack.placeholder) }
 
         // where every member outputs, when it is one place and not a bus still on its placeholder
+        let sentTo = Set(sendsByOwner().values.flatMap { $0 }.map { "Bus \($0.bus)" })
         var target = "Output 1-2"
         if Set(feeders.map(\.destination)).count == 1,
            let shared = chans.first(where: { $0.own == feeders[0].destination && $0.own.contains { $0 != 0 } }),
@@ -55,7 +56,7 @@ extension LogicProjectData {
             if target.hasPrefix("Bus ") {
                 let onBus = Set(chans.filter { $0.inUse && $0.destination == shared.own }.map(\.owner))
                 let fed = chans.filter { $0.inUse && $0.label.hasPrefix("Aux ") && $0.input == shared.own }
-                if onBus == Set(feeders.map(\.owner)), fed.count == 1 {
+                if onBus == Set(feeders.map(\.owner)), fed.count == 1, !sentTo.contains(shared.label) {
                     return try makeMainTrack(ofAux: fed[0], name: name, bus: shared.label, members: ordered, rows: rows)
                 }
             }
@@ -63,7 +64,6 @@ extension LogicProjectData {
 
         // the lowest bus nothing outputs to, is fed from or sends to
         let routed = Set(chans.flatMap { [$0.destination, $0.input] })
-        let sentTo = Set(sendsByOwner().values.flatMap { $0 }.map { "Bus \($0.bus)" })
         let buses = chans.filter { $0.label.hasPrefix("Bus ") && $0.own.contains { $0 != 0 } }
             .compactMap { c in Int(c.label.dropFirst(4)).map { (number: $0, channel: c) } }.sorted { $0.number < $1.number }
         guard let bus = buses.first(where: { !routed.contains($0.channel.own) && !sentTo.contains($0.channel.label) })?.channel else {
@@ -142,7 +142,7 @@ extension LogicProjectData {
         guard let top = objectIDs.max() else { throw Failure.outOfRange("the project has no track objects") }
         let auxes = objectIDs.filter(isAux)
         let patternAux = auxes.max { owners[$0]! < owners[$1]! }
-        let tableAt = try indexTable(), seqs = sequenceTriples()
+        let tableAt = try indexTable(), seqs = indexedSequences(sequenceTriples(), table: records[tableAt])
         let table = Array(bytes[records[tableAt].payload..<records[tableAt].end])
         let candidates = [patternAux ?? top] + auxes.sorted(by: >) + objectIDs.sorted(by: >)
         guard let like = try candidates.first(where: { try soundEntry(table, seqs, $0) }) else {

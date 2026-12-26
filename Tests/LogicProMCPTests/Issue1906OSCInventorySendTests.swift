@@ -14,6 +14,15 @@ private actor FakeSendSurface: OSCSurfaceLink {
     private let sendCount: [Int]
     var sent: [String] = []
     private var bindingReads = 0
+    private var editOnRead: Int?
+    func moveSend(onRead read: Int) { editOnRead = read }
+    func readSend() -> Double {
+        if editOnRead == bindingReads + 1 {
+            sendNorm[0][0] = 0.25
+            push()
+        }
+        return sendNorm[0][0]
+    }
     func boundTrack(until limit: Int) -> Int? {
         bindingReads += 1
         return bindingReads <= limit ? 0 : nil
@@ -514,11 +523,23 @@ private func sendChannel(_ fake: FakeSendSurface, matching: Bool, validReads: In
     OSCChannel(link: fake, host: .init(
         enabled: { true }, trackNames: { await fake.headerNames() }, boundStrip: { nil },
         boundSends: {
-            let norm = await fake.sendNorm[0][0]
+            let norm = await fake.readSend()
             let slot = SendSlotObservation(ordinal: 2, state: .occupiedUnknownDestination, levelRaw: norm,
                                            levelDescription: FakeSendSurface.db(norm), destinationDisplay: matching ? "Bus 1" : "Bus 2")
             return ("Keys", [slot], await fake.boundTrack(until: validReads))
         }, frontDocumentPath: { projectPath }, enable: {}, pageSettleMs: 0, echoTimeoutMs: 40))
+}
+
+@Test("A manual send edit before the first or next probe cannot be overwritten or rolled back", arguments: [3, 4, 5])
+func issue1906SendExternalEdit(_ read: Int) async {
+    let fake = FakeSendSurface(tracks: ["Keys"], selected: 0, inserts: [[]], sends: [["Bus 1"]])
+    await fake.moveSend(onRead: read)
+    let result = await sendChannel(fake, matching: true).execute(operation: "mixer.set_send_level_verified",
+        params: ["ordinal": "2", "level_db": "-6", "expected_current": "-27"])
+    let writes = await fake.sent.filter { $0 == "/3/sendlevel1" }
+    #expect(!result.isSuccess)
+    #expect(writes.count == (read == 3 ? 0 : 1))
+    #expect(await fake.sendNorm[0][0] == 0.25)
 }
 
 @Test("An unassociated namesake, lost binding or Saga observer leaves the send to AX", arguments: [0, 2, 3, Int.max])

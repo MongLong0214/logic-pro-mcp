@@ -114,6 +114,13 @@ extension LogicProjectData {
         return out
     }
 
+    // Slot numbers are local to the record group. Logic can save a 0x0e
+    // sequence and a track sequence (0x17) with the same slot.
+    func indexedSequences(_ triples: [Triple], table: Record) -> [Triple] {
+        let group = Self.u32(bytes, table.start + TrackAdd.groupKindAt)
+        return triples.filter { Self.u32(bytes, records[$0.start].start + TrackAdd.groupKindAt) == group }
+    }
+
     /// `(offset, object id, index, slot)` per 80-byte entry, the tail excluded.
     static func tableEntries(_ t: [UInt8]) -> [(at: Int, id: Int, index: Int, slot: Int)] {
         (0..<(t.count / TrackAdd.entry)).map { k in
@@ -187,7 +194,8 @@ extension LogicProjectData {
     // MARK: - Sequence (sequence.plan_sequence, the fresh-object case)
 
     func planSequence(like: Int, objectID: Int, reuse: Bool = false, freshWord: Int = TrackAdd.seqFresh, kindByte: UInt8? = nil) throws -> SequencePlan {
-        let seqs = sequenceTriples(), tableAt = try indexTable()
+        let all = sequenceTriples(), tableAt = try indexTable()
+        let seqs = indexedSequences(all, table: records[tableAt])
         var table = Array(bytes[records[tableAt].payload..<records[tableAt].end])
         guard let found = Self.entry(table, like) else { throw Failure.outOfRange("object \(like) has no index-table entry") }
         guard let ref = seqs.first(where: { $0.slot == found.slot }) else {
@@ -198,10 +206,10 @@ extension LogicProjectData {
             throw Failure.outOfRange("an occupied index-table place is 255; the next place does not fit the entry's byte")
         }
         let index = found.index + 1
-        let used = Set(Self.tableEntries(table).map(\.slot)).union(seqs.map(\.slot))
+        let used = Set(Self.tableEntries(table).map(\.slot)).union(all.map(\.slot))
         var slot = TrackAdd.firstSlot
         while used.contains(slot) { slot += TrackAdd.slotStep }
-        let ids = Set(seqs.map(\.seqID))
+        let ids = Set(all.map(\.seqID))
         guard let seqID = (1..<TrackAdd.maxSeqID).first(where: { !ids.contains($0) }) else {
             throw Failure.outOfRange("no free sequence id")
         }
@@ -307,8 +315,9 @@ extension LogicProjectData {
 
     /// stack_ids.gone_triple_kind: the kind byte (`qeSM +39`: 9 on a track) of a gone object's kept triple.
     func goneTripleKind(_ id: Int) throws -> UInt8? {
-        let table = Array(bytes[records[try indexTable()].payload..<records[try indexTable()].end])
-        guard let e = Self.entry(table, id), let t = sequenceTriples().first(where: { $0.slot == e.slot }) else { return nil }
+        let record = records[try indexTable()]
+        let table = Array(bytes[record.payload..<record.end])
+        guard let e = Self.entry(table, id), let t = indexedSequences(sequenceTriples(), table: record).first(where: { $0.slot == e.slot }) else { return nil }
         let shift = try sequenceShift(records[t.start])
         return bytes[records[t.start].payload + TrackAdd.seqKindAt + shift]
     }
@@ -443,7 +452,7 @@ extension LogicProjectData {
         guard var like = audio.max(), let likeOwner = owners[like] else {
             throw Failure.outOfRange("the project has no \(instrument ? "software instrument" : "audio") track Logic wrote to clone; tracks are never synthesized, so add one in Logic first")
         }
-        let tableAt = try indexTable(), seqs = sequenceTriples()
+        let tableAt = try indexTable(), seqs = indexedSequences(sequenceTriples(), table: records[tableAt])
         let table = Array(bytes[records[tableAt].payload..<records[tableAt].end])
         if try !soundEntry(table, seqs, like) {
             guard let other = try audio.sorted(by: >).first(where: { try soundEntry(table, seqs, $0) })
@@ -843,14 +852,25 @@ extension LogicProjectData {
             }
         }
         let tableAt = try indexTable(), base = records[tableAt].payload
-        let triples = Dictionary(grouping: sequenceTriples(), by: \.slot)
-        var ids = Set<Int>(), indices = Set<Int>(), slots = Set<Int>()
+        let triples = Dictionary(grouping: indexedSequences(sequenceTriples(), table: records[tableAt]), by: \.slot)
+        var ids = Set<Int>(), indices: [Int: Int] = [:], slots: [Int: Int] = [:]
         for e in Self.tableEntries(Array(bytes[base..<records[tableAt].end])) {
             let place = places[e.id] ?? e.index
-            guard (1...255).contains(place), ids.insert(e.id).inserted, indices.insert(place).inserted,
-                  slots.insert(e.slot).inserted, let matches = triples[e.slot], matches.count == 1,
-                  let triple = matches.first else {
-                throw Failure.outOfRange("mixer places must map uniquely to sequence slots within 1...255")
+            guard (1...255).contains(place) else {
+                throw Failure.outOfRange("object \(e.id) has mixer place \(place) outside 1...255 (index \(e.index), slot \(e.slot))")
+            }
+            guard ids.insert(e.id).inserted else {
+                throw Failure.outOfRange("duplicate index-table object \(e.id) at slot \(e.slot)")
+            }
+            if let other = indices.updateValue(e.id, forKey: place) {
+                throw Failure.outOfRange("objects \(other) and \(e.id) share mixer place \(place) (flat rows \(places[other] ?? 0), \(places[e.id] ?? 0), index \(e.index), slot \(e.slot))")
+            }
+            if let other = slots.updateValue(e.id, forKey: e.slot) {
+                throw Failure.outOfRange("object \(e.id) shares sequence slot \(e.slot) with object \(other)")
+            }
+            let matches = triples[e.slot] ?? []
+            guard matches.count == 1, let triple = matches.first else {
+                throw Failure.outOfRange("object \(e.id) has \(matches.count) sequences at slot \(e.slot), expected one")
             }
             let q = records[triple.start], shift = try sequenceShift(q)
             let indexAt = q.payload + TrackAdd.seqIndexAt + shift

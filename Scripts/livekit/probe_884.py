@@ -3,6 +3,7 @@
 import array
 import math
 import re
+import shutil
 import struct
 import wave
 import time
@@ -13,6 +14,7 @@ from recipe_runner import census_menus, label_matches
 
 # QualFixtureR11's MIDI region belongs to Inst 2 (ivnE 232). One beat is 960 ticks.
 TRACK = 232
+ORIGIN = 38400
 START, END = 38400 + 15 * 1920, 38400 + 20 * 1920
 VOLUME = (0x50, 7)
 
@@ -50,7 +52,7 @@ def read_pair(it, path):
     lane, = [v for v in row["lanes"] if v["parameter"] == "volume"]
     points = [(p["tick"], p.get("tick_fraction", 0), p["raw"], p["value"]) for p in lane["points"]]
     if (row["channel"] != "Inst 2" or not row["target_ref"] or lane["unit"] != "dB"
-            or lane["point_count"] != 2 or points != [(START, 0, 90, 0), (END, 0, 0, "-inf")]):
+            or lane["point_count"] != 3 or points != [(ORIGIN, 0, 90, 0), (START, 0, 90, 0), (END, 0, 0, "-inf")]):
         raise ValueError(row)
 
 
@@ -61,6 +63,8 @@ def fade_reading(reference, faded):
     return dict(reference_rms=bounds(reference),
                 first_audible_seconds=next((i/40 for i, rms in enumerate(faded) if rms >= 32), None),
                 early_ratio=bounds(ratios[:600]) if ratios else None,
+                mid_ratio=round(ratios[700], 5) if ratios else None,
+                late_ratio=round(ratios[780], 5) if ratios else None,
                 tail_ratio=bounds(ratios[600:]) if ratios else None,
                 flat_tail_pairs=sum(a == b for a, b in zip(ratios[600:], ratios[601:])) if ratios else None)
 
@@ -283,6 +287,102 @@ def monitored_edit(it, source, name, edits):
     return result
 
 
+def check_start_receipt(name, reply):
+    added = reply.get("added_points")
+    if added != [dict(channel="Inst 2", parameter="volume", tick=ORIGIN, unit="dB", raw=90, value=0)]:
+        raise ValueError(f"{name} unexpected start point receipt {added}")
+
+
+# Absolute volume events from Logic's automation-c12-volume-fade-13-0.
+# Preserve the half-tick boundary and selection bytes, without assuming they control playback.
+C12 = bytes.fromhex("50000080ff9500000000005a07000000"
+                    "50000000009600000000005a07000001"
+                    "50000000809d00000000003c07000081")
+
+
+def pair_offset(data):
+    pos, hits = 24, []
+    while pos + 36 <= len(data):
+        start = pos + 36
+        end = start + struct.unpack_from("<I", data, pos + 28)[0]
+        if end > len(data):
+            raise ValueError("truncated ProjectData")
+        if data[pos:pos+4] == b"qSvE":
+            for at in range(start, end - 47, 16):
+                if all(data[at+i:at+i+15] == struct.pack("<HHIIBBB", 80, 0, tick, level << 24, 7, 0, 0)
+                       and data[at+i+15] in (0, 1, 129)
+                       for i, tick, level in [(0, ORIGIN, 90), (16, START, 90), (32, END, 0)]):
+                    hits.append(at)
+        pos = end
+    if pos != len(data) or len(hits) != 1:
+        raise ValueError(f"expected one saved volume triple, saw {hits}")
+    return hits[0]
+
+
+def native_controls(it, pair, reference):
+    data = (pair / DATA).read_bytes()
+    at = pair_offset(data)
+    original = data[at:at+48]
+    selected = original[:15] + C12[15:16] + original[16:31] + C12[31:32] + original[32:47] + C12[47:]
+    results = {}
+    for name, rows in [("C12", C12), ("Selected", selected)]:
+        path = pair.with_name(name + ".logicx")
+        shutil.copytree(pair, path)
+        (path / DATA).write_bytes(data[:at] + rows + data[at+48:])
+        expected = saved(pair)
+        expected[TRACK][VOLUME] = [(tick, fraction, word) for _, fraction, tick, word, _ in
+                                   struct.iter_unpack("<HHIII", rows)]
+        if saved(path) != expected:
+            raise ValueError(f"{name} changed unexpected automation")
+        it.note(control_bytes=name, original=original.hex(), comparison=rows.hex())
+        take = render(it, path, name)
+        # C12 runs from 0 to 1 s. Compare the interior and the settled level separately.
+        indices = (4, 20, 36, 44) if name == "C12" else (604, 700, 780, 799)
+        results[name] = {i/40: round(take[i]/reference[i], 5) for i in indices}
+        it.note(native_control=name, ratios=results[name])
+    return results
+
+
+def fade_controls(it, source, pair, reference):
+    # Separate missing initial level, a special silence endpoint and a held
+    # segment. Each control is a fresh copy and none earns acceptance credit.
+    controls = [
+        ("NoAnchor", pair, dict(field="automation_delete", tick=ORIGIN)),
+        ("Finite", pair, dict(field="automation_change", tick=END, value=-6)),
+        # Put the endpoint a full second inside the bounce to separate a held
+        # segment from a renderer that excludes the event at the right locator.
+        ("Inside", pair, dict(field="automation_set", points=[
+            dict(tick=START, value=0), dict(tick=END - 1920, value="-inf")])),
+        ("Dense", source, dict(field="automation_fade", from_tick=START, to_tick=END,
+                               from_value=0, to_value="-inf")),
+    ]
+    first, last = (START, 0, 90 << 24), (END, 0, 0)
+    readings = {}
+    for name, src, edit in controls:
+        path, reply = monitored_edit(it, src, name, [dict(edit, channel="Inst 2", parameter="volume")])
+        check_source(path)
+        points = saved(path)[TRACK][VOLUME]
+        if name in ("Dense", "Inside"):
+            check_start_receipt(name, reply)
+        if name == "Dense":
+            valid = (len(points) == 92 and points[0] == (ORIGIN, 0, 90 << 24)
+                     and points[1] == first and points[-1] == last
+                     and all(word == (90-i) << 24 and
+                             abs((tick-START)*65536 + fraction - i*(END-START)*65536/90) <= 1
+                             for i, (tick, fraction, word) in enumerate(points[1:])))
+        elif name == "Inside":
+            valid = points == [(ORIGIN, 0, 90 << 24), first, (END - 1920, 0, 0)]
+        else:
+            expected = ([first, last] if name == "NoAnchor"
+                        else [(ORIGIN, 0, 90 << 24), first, (END, 0, 64 << 24)])
+            valid = points == expected
+        if not valid:
+            raise ValueError(f"{name} unexpected saved volume {points}")
+        readings[name] = fade_reading(reference, render(it, path, name))
+        it.note(control=name, reading=readings[name])
+    return readings
+
+
 def measure(it, passed):
     version = it.read_logic_version()
     it.note(version=version, locale=it.locale())
@@ -313,14 +413,15 @@ def measure(it, passed):
         return path, reply
 
     points = [dict(tick=START, value=0), dict(tick=END, value="-inf")]
-    expected = [(START, 90), (END, 0)]
-    pair, _ = change(source, "Pair", "automation_set", expected, points=points)
+    expected = [(ORIGIN, 90), (START, 90), (END, 0)]
+    pair, reply = change(source, "Pair", "automation_set", expected, points=points)
+    check_start_receipt("Pair", reply)
     passed.append("two-points")
     read_pair(it, pair)
     passed.append("readback")
-    modified, change_reply = change(pair, "Change", "automation_change", [(START, 64), (END, 0)], tick=START, value=-6)
+    modified, change_reply = change(pair, "Change", "automation_change", [(ORIGIN, 90), (START, 64), (END, 0)], tick=START, value=-6)
     passed.append("modify")
-    deleted, delete_reply = change(modified, "Delete", "automation_delete", [(START, 64)], tick=END)
+    deleted, delete_reply = change(modified, "Delete", "automation_delete", [(ORIGIN, 90), (START, 64)], tick=END)
     passed.append("delete")
     restored = deleted
     for label, reply, prior in [("UndoDelete", delete_reply, modified), ("UndoChange", change_reply, pair)]:
@@ -337,23 +438,27 @@ def measure(it, passed):
     passed.append("restore")
     check_source(pair)
     reference, faded = render(it, source, "Reference"), render(it, pair, "Fade")
-    passed.append("stopped-read-mode")
     reading = fade_reading(reference, faded)
     it.note(fade=reading)
+    rewound = render(it, pair, "Rewind", rewind=True)
+    comparison = fade_reading(reference, rewound)
+    it.note(rewound=comparison)
+    passed.append("stopped-read-mode")
     sustained = min(reference) >= 32 and max(reference) <= 1.2 * min(reference)
-    if sustained and all(.94 <= b/a <= 1.06 for a, b in zip(reference[:600], faded[:600])):
+    if sustained and all(.94 <= b/a <= 1.06 for take in (faded, rewound)
+                         for a, b in zip(reference[:600], take[:600])):
         passed.append("first-15s")
-    if not sustained or not envelope(reference, faded):
-        # Compare the same two saved points after seeking. Never substitute
-        # this diagnostic bounce for the unprimed acceptance measurement.
-        try:
-            rewound = render(it, pair, "Rewind", rewind=True)
-            comparison = fade_reading(reference, rewound)
-            it.note(rewound=comparison)
-        except Exception as exc:
-            raise RuntimeError(f"original {reading}, rewind failed {failure(exc)}") from exc
+    if not sustained or not all(envelope(reference, take) for take in (faded, rewound)):
         cause = "fade mismatch" if sustained else "reference outside sustained level range"
-        raise ValueError(f"{cause}, original {reading}, after rewind {comparison}")
+        controls, native = {}, {}
+        if sustained:
+            try:
+                controls = fade_controls(it, source, pair, reference)
+                native = native_controls(it, pair, reference)
+            except Exception as exc:
+                raise RuntimeError(f"{cause}, original {reading}, after rewind {comparison}, control failed {failure(exc)}") from exc
+        summary = {name: (r["early_ratio"], r["mid_ratio"], r["late_ratio"]) for name, r in controls.items()}
+        raise ValueError(f"{cause}, native {native}, controls (early, 17.5s, 19.5s) {summary}, original {reading}, after rewind {comparison}")
     passed.append("continuous-fade")
 
 

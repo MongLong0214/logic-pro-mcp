@@ -5019,6 +5019,27 @@ struct QualificationRunnerTests {
             failureReason: nil
         )
         #expect(missingProjectPath.liveGateDisposition == .notExercisableWithoutPreconditions)
+        for (hint, expected) in [("read_region_events requires region_ref", true), ("region_ref is stale", false)] {
+            let missingRegion = QualificationOperationResult(
+                operationID: OperationID.midiReadRegionEvents.rawValue,
+                tool: "logic_midi",
+                command: "read_region_events",
+                mutability: .readOnly,
+                requestID: "missing-region-request",
+                responseData: Data(#"{"state":"C","error":"invalid_params"}"#.utf8),
+                isError: true,
+                state: "C",
+                error: "invalid_params",
+                hint: hint,
+                writeAttempted: nil,
+                readbackSource: "logic://system/health",
+                readbackRequestID: "missing-region-readback",
+                readbackData: Data(#"{}"#.utf8),
+                failureReason: nil
+            )
+            let countsAsUnmetInput = missingRegion.liveGateDisposition == .notExercisableWithoutPreconditions
+            if expected { #expect(countsAsUnmetInput) } else { #expect(!countsAsUnmetInput) }
+        }
         let missingPluginWindow = QualificationOperationResult(
             operationID: OperationID.tracksScanPluginPresets.rawValue,
             tool: "logic_tracks",

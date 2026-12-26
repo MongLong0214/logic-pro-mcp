@@ -191,8 +191,7 @@ enum ControlSelection {
                            AXLocalePolicy.trackRecordButton].first(where: { $0.canonical == name }) else { return nil }
         let matches = controls.filter {
             AXHelpers.getRole($0, runtime: runtime.ax) == kAXButtonRole as String &&
-            label.containsNormalized(AXHelpers.getDescription($0, runtime: runtime.ax)) &&
-            AXHelpers.getValue($0, runtime: runtime.ax) != nil
+            label.containsNormalized(AXHelpers.getDescription($0, runtime: runtime.ax))
         }
         return matches.count == 1 ? matches[0] : nil
     }

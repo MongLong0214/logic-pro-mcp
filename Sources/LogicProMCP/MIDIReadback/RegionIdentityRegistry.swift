@@ -60,8 +60,8 @@ struct SelectedMIDIRegion {
         fileprivate let entries: [(AXUIElement, RegionInfo)]
     }
 
-    static func recordingBaseline(_ project: StateCache.ProjectIdentity) -> RecordingBaseline? {
-        let runtime = AXLogicProElements.Runtime.production
+    static func recordingBaseline(_ project: StateCache.ProjectIdentity,
+                                  runtime: AXLogicProElements.Runtime = .production) -> RecordingBaseline? {
         guard case .found(let window) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
               case .success(let document?) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
               let url = URL(string: document), url.isFileURL,
@@ -151,22 +151,29 @@ struct SelectedMIDIRegion {
     }
 
     static func bindRecording(_ intent: RecordedMIDIIntent, cache: StateCache, region: RegionInfo,
-                              movedTo: AXTrackBinding.Binding?) -> String? {
+                              movedTo: AXTrackBinding.Binding?, runtime: AXLogicProElements.Runtime = .production) -> String? {
         let before = intent.before
-        guard let after = recordingBaseline(before.project) else { return nil }
+        guard let after = recordingBaseline(before.project, runtime: runtime) else { return nil }
         guard CFEqual(before.window, after.window) else {
             Log.info("MIDI recording window replaced", subsystem: "midi")
             return nil
+        }
+        if let movedTo {
+            guard CFEqual(movedTo.window, after.window),
+                  case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(
+                    in: after.window, runtime: runtime),
+                  headers.indices.contains(region.trackIndex), CFEqual(headers[region.trackIndex], movedTo.header),
+                  headers.filter({ CFEqual($0, movedTo.header) }).count == 1
+            else {
+                Log.info("MIDI moved destination or peer inventory unconfirmed", subsystem: "midi")
+                return nil
+            }
         }
         let index: Int
         if let addition = recordingAddition(before: before.entries.map { $0.0 }, after: after.entries.map { $0.0 }) {
             index = addition
         } else {
-            guard let movedTo, CFEqual(movedTo.window, after.window),
-                  case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(
-                    in: after.window, runtime: .production),
-                  headers.indices.contains(region.trackIndex), CFEqual(headers[region.trackIndex], movedTo.header),
-                  headers.filter({ CFEqual($0, movedTo.header) }).count == 1,
+            guard movedTo != nil,
                   let addition = relocatedAddition(before: before.entries, after: after.entries, track: region.trackIndex)
             else {
                 Log.info("MIDI moved destination or peer inventory unconfirmed", subsystem: "midi")
@@ -478,17 +485,22 @@ struct SelectedMIDIRegion {
             return (selection, nil)
         }
         guard selected.count == 1 else { return (selection, nil) }
-        guard var target = binding?.target else {
+        guard let binding else {
             let index = selected[0].identity.trackIndex
             let matches = rail.indices.contains(index) ? rail.filter({ $0 == rail[index] }).count : 0
             Log.info("MIDI region binding refused: track=\(index) matchingHeaders=\(matches) regions=\(inventory.regions.count)", subsystem: "midi")
             throw Reader.Refusal.regionBindingUnavailable
         }
+        var target = binding.target
         // A name-only Event List path cannot distinguish two lanes with
         // equally named regions. Allow an unbound read of existing rows,
         // never a minted owner or row materialization on that evidence.
         let uniquePath = inventory.regions.filter { $0.info.name == target.region.name }.count == 1
         target.populationProven = uniquePath && populationProven
+        if binding.needsForwardProof && !target.populationProven {
+            Log.info("MIDI forward owner refused: uniquePath=\(uniquePath) tracks=\(allTracksAccountedFor) workspace=\(completeWorkspace)", subsystem: "midi")
+            throw Reader.Refusal.regionBindingUnavailable
+        }
         target.savedOrderProven = savedOrder
         return (selection, target)
     }
@@ -564,7 +576,7 @@ struct SelectedMIDIRegion {
     private static func laneCoverage(
         _ lanes: [AXUIElement], rail: [String],
         inventory: AccessibilityChannel.RegionEnumerationResult, selected expected: [AXUIElement],
-        binding: (target: Self, children: [AXUIElement])?,
+        binding: LaneBinding?,
         sampled: inout [SampledList], ax: AXHelpers.Runtime
     ) throws -> Bool {
         var matches = !rail.isEmpty && lanes.count >= rail.count
@@ -683,14 +695,16 @@ struct SelectedMIDIRegion {
         return validAxes && (hasSelection || !horizontalEnabled)
     }
 
+    private typealias LaneBinding = (target: Self, children: [AXUIElement], needsForwardProof: Bool)
+
     // A selected track can differ from the region's track. Follow the region's owner and
     // corroborate its complete track description against the rail, independently of geometry.
     private static func bind(
         item: AXUIElement, region: Reader.RegionIdentity, inventory: AccessibilityChannel.RegionEnumerationResult,
         headers: [AXUIElement], rail: [String], lanes: [AXUIElement],
         window: AXUIElement, content: AXUIElement, runtime: AXLogicProElements.Runtime
-    ) -> (target: Self, children: [AXUIElement])? {
-        func unavailable(line: Int = #line) -> (target: Self, children: [AXUIElement])? {
+    ) -> LaneBinding? {
+        func unavailable(line: Int = #line) -> LaneBinding? {
             Log.info("MIDI region owner refused at line \(line)", subsystem: "midi")
             return nil
         }
@@ -713,7 +727,27 @@ struct SelectedMIDIRegion {
               AccessibilityChannel.observedRegionKind(entry.info) == "midi" else { return unavailable() }
         guard let area: AXUIElement = AXHelpers.getAttribute(entry.item, kAXParentAttribute, runtime: ax),
               AXHelpers.getRole(area, runtime: ax) == kAXLayoutAreaRole as String else { return unavailable() }
-        guard let parent: AXUIElement = AXHelpers.getAttribute(area, kAXParentAttribute, runtime: ax), CFEqual(parent, content) else { return unavailable() }
+        let laneParent: Result<AXUIElement?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+            area, kAXParentAttribute, runtime: ax)
+        // Logic 13 can return native AX failure for a non-focused lane's parent.
+        // In that case require the unique physical item in the window-rooted
+        // forward census, renewed by observe after checking every lane.
+        var needsForwardProof = false
+        let issue: String?
+        switch laneParent {
+        case .failure(let error) where error == .init(raw: AXError.failure.rawValue):
+            guard inventory.regions.filter({ CFEqual($0.item, item) }).count == 1 else { return unavailable() }
+            needsForwardProof = true
+            issue = nil
+        case .failure(let error): issue = error.diagnosticLabel
+        case .success(nil): issue = "absent"
+        case .success(let parent?): issue = CFEqual(parent, content) ? nil : "different"
+        }
+        if let issue {
+            let indices = lanes.indices.filter { CFEqual(lanes[$0], area) }
+            Log.info("MIDI lane parent=\(issue) forwardIndices=\(indices) expected=\(region.trackIndex)", subsystem: "midi")
+            return unavailable()
+        }
         guard AXLocalePolicy.trackContentExplicit.containsNormalized(AXHelpers.getDescription(content, runtime: ax) ?? ""),
               let owner: AXUIElement = AXHelpers.getAttribute(content, kAXWindowAttribute, runtime: ax),
               CFEqual(owner, window) else { return unavailable() }
@@ -735,7 +769,7 @@ struct SelectedMIDIRegion {
                           area: area, item: entry.item, region: region, ordinal: ordinal, populationProven: false)
         target.startsOnBar = AccessibilityChannel.regionStartsOnBar(help: entry.info.rawHelp)
         target.liveOrigin = barOrigin(help: entry.info.rawHelp, start: region.startBar, end: region.endBar)
-        return (target, children)
+        return (target, children, needsForwardProof)
     }
 
     // Logic includes sub-bar units when a placement starts off the bar.

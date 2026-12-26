@@ -3961,7 +3961,22 @@ extension AccessibilityChannel {
                 return .refused(ToggleSelection(runtime: runtime) == nil
                     ? unreadableSelectionRefusal() : selectionNotExclusiveRefusal(index: index, check: "header_write_guard"))
             }
-            let control = ControlSelection.directedButton(index, name: buttonName, runtime: runtime) ?? button
+            let directed = ControlSelection.directedButton(index, name: buttonName, runtime: runtime)
+            let control = directed ?? button
+            if directed != nil || backgroundOnly || ControlSelection.backgroundTrackWrite(runtime) {
+                let value = AXHelpers.getValue(control, runtime: runtime.ax)
+                let current: Bool?
+                switch (value as? String)?.lowercased() {
+                case "on": current = true
+                case "off": current = false
+                default: current = AXValueExtractors.buttonState(from: value)
+                }
+                guard let current else {
+                    return .refused(RungRefusal(error: .readbackUnavailable,
+                        hint: "The track button state is unreadable.", extras: ["write_attempted": false]))
+                }
+                if current == desired { return .alreadyLanded }
+            }
             _ = AXHelpers.performAction(control, kAXPressAction, runtime: runtime.ax)
             return .actuated
         })

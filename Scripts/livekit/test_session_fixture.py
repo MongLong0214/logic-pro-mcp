@@ -10,6 +10,63 @@ import session_fixture as fixture
 
 
 class SessionFixtureTests(unittest.TestCase):
+    def test_share_waits_for_exact_header_without_repeating_command(self):
+        live = Mock()
+        live.read_tracks.side_effect = [["Shared"], ["Shared", "Shared"]]
+        before = [dict(name="Shared")]
+        live.strips.return_value = before
+        with patch("builtins.print"):
+            full = fixture._verify_share(live, before, ["Shared", "Shared"], 0)
+        self.assertEqual(full, ["Shared", "Shared"])
+        live.ax.perform.assert_not_called()
+
+    def test_share_compares_clipped_strip_in_view_and_after_return(self):
+        for changed in (False, True):
+            live = Mock()
+            headers = ["Session 005", "Session 005"]
+            live.read_tracks.return_value = headers
+            before = [dict(name="Seed", output={"kind": "stereo_output"})]
+            clipped = [dict(name="Seed", output=None)]
+            live.strips.side_effect = [clipped, before]
+            live.project_mixers.return_value = ["area"]
+            clipped_rect = (-523, 0, 73, 750)
+            live.ax.frame.side_effect = [(0, 0, 1903, 750), clipped_rect, clipped_rect, (0, 0, 73, 750), clipped_rect]
+            live.strip.return_value = dict(name="Seed", output={"kind": "bus", "number": 7}) if changed else before[0]
+            with patch.object(fixture, "owned", return_value="window"), patch.object(fixture, "_strips", return_value=["row"]), \
+                    patch.object(fixture, "_scroll_outputs", return_value=True) as scroll, \
+                    patch.object(fixture, "_route_sample"), patch("builtins.print"):
+                if changed:
+                    with self.assertRaisesRegex(RuntimeError, "strip"):
+                        fixture._verify_share(live, before, headers, 0)
+                else:
+                    self.assertEqual(fixture._verify_share(live, before, headers, 0), headers)
+                self.assertEqual(scroll.call_count, 2)
+                self.assertIn("Seed", str(live.note.call_args_list))
+
+    def test_share_rejects_changed_drawn_strip_or_wrong_header(self):
+        for headers in (["Shared", "Other"], ["Shared", "Shared"]):
+            live = Mock()
+            live.read_tracks.return_value = headers
+            live.strips.return_value = [dict(name="Peer", volume="-6")]
+            live.project_mixers.return_value = ["area"]
+            live.ax.frame.return_value = (0, 0, 73, 750)
+            with patch.object(fixture, "owned"), patch.object(fixture, "_strips", return_value=["row"]), \
+                    patch.object(fixture, "_scroll_outputs") as scroll, patch.object(fixture, "_route_sample"), \
+                    patch("builtins.print"), self.assertRaises(RuntimeError):
+                fixture._verify_share(live, [dict(name="Peer", volume="0")], ["Shared", "Shared"], 0)
+            scroll.assert_not_called()
+
+    def test_unverified_return_reports_actual_receiver_and_source_without_replaying(self):
+        live = Mock()
+        live.strips.return_value = [
+            dict(name="Session 003", sends=[({"kind": "bus", "number": 1}, False)]),
+            dict(name="Aux 1", input={"kind": "bus", "number": 1})]
+        reply = dict(success=True, verified=False, state="B", landing_failure="source_or_peer_mismatch")
+        with patch("builtins.print"), self.assertRaisesRegex(RuntimeError, "source_or_peer_mismatch"):
+            fixture._return_bus(live, reply, "Session Room", "Session 003")
+        self.assertIn("Aux 1", str(live.note.call_args))
+        live.send.assert_not_called()
+
     def test_error_records_the_window_before_the_borrowed_mixer_closes(self):
         live = Mock()
         live.ax.children.side_effect = lambda e: {"owner": ["area", "group", "bar"],

@@ -138,12 +138,14 @@ extension LogicProjectData {
     private func slotPayload(channel: String, position: Int) throws -> [UInt8]? {
         let owner = try self.channel(channel).owner, recs = OfflinePlugins.records(bytes)
         let first = OfflinePlugins.slotIndexBase(recs), base = try OfflinePlugins.propertyKeyBase(recs)
-        let matches = OfflinePlugins.channelSlots(recs, owner, base: base, first: first).filter { $0.key - first + 1 == position }
+        let matches = recs.filter { $0.tagged(OfflinePlugins.ucua) && $0.owner == owner && $0.key - first + 1 == position }
         guard !matches.isEmpty else { return nil }
-        guard matches.count == 1, let payload = matches.first?.payload, OfflinePlugins.pluginIdentity(payload) != nil else {
+        guard matches.count == 1, let record = matches.first,
+              OfflinePlugins.isPluginSlot(record, base: base, first: first),
+              OfflinePlugins.pluginIdentity(record.payload) != nil else {
             throw Failure.outOfRange("cannot identify one plug-in in slot \(position) of \(channel)")
         }
-        return payload
+        return record.payload
     }
 
     func laneTarget(channel: String?, _ id: LaneID) -> LaneTarget {

@@ -4,6 +4,27 @@ import Testing
 @testable import LogicProMCP
 
 @Suite struct FlexPitchAnalysisTests {
+    @Test func flexHeaderExcludesClosingOutput() {
+        let rows = [88, 104, 92, 96, 80]
+        #expect(FlexPitchLive.headerIndex(rows, object: 96, row: 4, headerCount: 4) == 3)
+        #expect(FlexPitchLive.headerIndex(rows, object: 96, row: 1, headerCount: 4) == nil)
+        #expect(FlexPitchLive.headerIndex(rows, object: 80, row: 5, headerCount: 4) == nil)
+        #expect(FlexPitchLive.headerIndex(rows, object: 96, row: 4, headerCount: 3) == nil)
+        #expect(FlexPitchLive.headerIndex([96, 96, 80], object: 96, row: 1, headerCount: 2) == nil)
+    }
+
+    @Test func flexRenderUsesObservedBounceOrigin() {
+        func offset(_ origin: String?) -> Int? {
+            FlexPitchTone.renderOffset(start: 103200, origin: origin, barTicks: 3840, bpm: 120)
+        }
+        #expect(offset("2 1 1 1") == 7200)
+        #expect(offset("1 1 1 1") == 103200)
+        #expect(offset("3 1 1 1") == nil)
+        #expect(offset("2 2 1 1") == nil)
+        #expect(offset("2 ? 1 1") == nil)
+        #expect(offset(nil) == nil)
+    }
+
     private func tone(_ hz: Double, rate: Double = 48000) -> [Float] {
         (0..<Int(rate / 2)).map { Float(0.25 * sin(2 * Double.pi * hz * Double($0) / rate)) }
     }

@@ -148,7 +148,7 @@ extension LogicProjectData {
         guard linked.count == 1, let slot = linked.first?.slot else { throw refusal }
         // The automation sequence title varies with Logic's locale. The object
         // and index are relative to the end (309 bytes in English, 313 in Korean).
-        let triples = sequenceTriples().filter { $0.slot == slot }
+        let triples = indexedSequences(sequenceTriples(), table: table).filter { $0.slot == slot }
         guard triples.count == 1, let triple = triples.first else { throw refusal }
         let seq = records[triple.start]
         let shift = try sequenceShift(seq)

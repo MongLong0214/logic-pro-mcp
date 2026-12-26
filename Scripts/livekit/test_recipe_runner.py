@@ -59,7 +59,8 @@ class FastRunTests(unittest.TestCase):
         for fault in ("none","existing","moved","wrong_strip","replaced","wrong_owner","foreign","missing_leaf","late_ack"):
             with self.subTest(fault=fault):
                 it = R.Live.__new__(R.Live)
-                it.ax, it.L = Mock(), L
+                it.ax, it.L, it.note = Mock(), L, Mock()
+                send = fault == "send_error"
                 it.mixer_area, it.window = Mock(return_value="area"),Mock(return_value="fixture")
                 it.app, it.front = Mock(return_value="app"),Mock(return_value="com.apple.logic10")
                 it.copy = Path("/tmp/Recipes.logicx")
@@ -68,24 +69,30 @@ class FastRunTests(unittest.TestCase):
                 it.read_population = Mock(return_value=dict(names=["Audio"], strips=["Audio","B"],
                                              pairs=[int(fault=="wrong_strip")], elements=["old" if fault=="replaced" else "strip","other"]))
                 it.named_strips = Mock(return_value=[("Audio","strip"),("B","other")])
-                it.target_strip = Mock(return_value=("strip",dict(input=None),["Audio","B"]))
-                it.slot_kinds = Mock(return_value=["input"])
+                it.target_strip = Mock(return_value=("strip",dict(input=None,sends=[]),["Audio","B"]))
+                it.slot_kinds = Mock(return_value=["send" if send else "input"])
                 it.overlays = Mock(return_value=["menu"] if fault=="existing" else [])
                 it.settle = Mock(return_value=dict(kind="bus",number=5))
+                if send:
+                    it.settle.side_effect = [[[dict(kind="bus", number=5), False]], ["Audio", "B", "Aux"]]
+                    it.bind_bus_output = Mock()
                 tree = {"area":["strip","other"],"strip":["button"],"menu":["parent"],"parent":["leaf"]}
                 if fault=="existing": tree["area"].append("menu")
                 it.ax.children = lambda e: tree.get(e,[])
                 it.ax.walk = lambda e,d: [] if fault=="missing_leaf" else [("leaf",1)]
                 def press(e, action):
                     if e=="button":
+                        if fault == "no_menu": return 0
                         tree["area"].append("menu")
+                        if fault in ("input_error","send_error","error_wrong_owner"): return -25204
                         if fault=="moved": tree["strip"].clear()
                         return -25204 if fault in ("late_ack", "missing_leaf") else 0
                     if (e, action)==("menu","AXCancel"):
                         tree["area"].remove("menu")
                     return 0
                 it.ax.perform.side_effect = press
-                it.ax.frame = lambda e: (500,500,80,80) if e=="menu" and fault=="wrong_owner" else (1,1,20,20)
+                it.ax.frame = lambda e: (500,500,80,80) if e=="menu" and fault.endswith("wrong_owner") else (1,1,20,20)
+                if fault=="no_frame": it.ax.frame = Mock(return_value=None)
                 def get(e,k):
                     if k=="AXMainWindow": return "foreign" if fault=="foreign" else "fixture"
                     if k=="AXRole": return {"button":"AXButton","menu":"AXMenu","leaf":"AXMenuItem"}.get(e,"AXLayoutItem")
@@ -161,6 +168,10 @@ class FastRunTests(unittest.TestCase):
             self.assertEqual(it.reference.call_args.args[0], 2)
         self.assertEqual(it.read(row["read"]), {"kind":"stereo_output"})
         it.read_strip.assert_called_once_with(2,"output")
+        modes["k"] = None
+        it.bind_bus_output("Aux")
+        self.assertEqual(it.names["bus_source"], 0)
+        it.note.assert_called_with(source_index=0, source_mode="pluginFormatMono", receiver_mode="pluginFormatStereo")
         modes["r"] = None
         with self.assertRaises(RuntimeError):
             it.bind_bus_output("Aux")
@@ -1792,6 +1803,50 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(result["first_audible_seconds"], 15)
         self.assertEqual(result["flat_tail_pairs"], 199)
         self.assertIsNone(fade_reading([0] * 800, faded)["early_ratio"])
+
+    def test_native_fade_comparison_requires_one_exact_saved_pair(self):
+        import probe_884 as p
+        rows = b"".join(struct.pack("<HHIIBBBB", 80, 0, tick, level << 24, 7, 0, 0, 0)
+                        for tick, level in [(38400, 90), (67200, 90), (76800, 0)])
+        event = b"qSvE" + bytes(24) + struct.pack("<II", len(rows), 0) + rows
+        data = bytes(24) + event
+        offset = p.pair_offset(data)
+        self.assertEqual(offset, 60)
+        self.assertEqual([struct.unpack("<HHIIBBBB", p.C12[i:i+16]) for i in (0, 16, 32)],
+                         [(80, 32768, 38399, 90 << 24, 7, 0, 0, 0),
+                          (80, 0, 38400, 90 << 24, 7, 0, 0, 1),
+                          (80, 0, 40320, 60 << 24, 7, 0, 0, 129)])
+        for unsafe in (data + event, data[:-2] + bytes([1, 0]), bytes(60) + rows):
+            with self.assertRaises(ValueError):
+                p.pair_offset(unsafe)
+
+    def test_fade_controls_keep_the_original_pair_separate(self):
+        import probe_884 as p
+        reference = [1000] * 800
+        initial = [(38400, 0, 90 << 24)]
+        pair = [(p.START, 0, 90 << 24), (p.END, 0, 0)]
+        finite = [pair[0], (p.END, 0, 64 << 24)]
+        dense = [(p.START + i*9600//90, (i*9600*65536//90) % 65536, (90-i) << 24) for i in range(91)]
+        inside = initial + [pair[0], (p.END - 1920, 0, 0)]
+        lanes = {"NoAnchor": pair, "Finite": initial + finite, "Inside": inside, "Dense": initial + dense}
+        def read(path):
+            return {p.TRACK: {p.VOLUME: lanes[path]}}
+        def edit(it, source, name, edits):
+            self.assertEqual(source, "source" if name == "Dense" else "pair")
+            receipt = dict(channel="Inst 2", parameter="volume", tick=p.ORIGIN, unit="dB", raw=90, value=0)
+            return name, {"added_points": [receipt]} if name in ("Dense", "Inside") else {}
+        with patch.object(p, "monitored_edit", edit), patch.object(p, "saved", read), \
+                patch.object(p, "check_source"), patch.object(p, "render", return_value=reference) as render:
+            got = p.fade_controls(Mock(), "source", "pair", reference)
+            self.assertEqual(set(got), set(lanes))
+            self.assertEqual(render.call_count, 4)
+            self.assertEqual(got["Finite"]["mid_ratio"], 1)
+            lanes["Dense"] = dense
+            with self.assertRaisesRegex(ValueError, "Dense"):
+                p.fade_controls(Mock(), "source", "pair", reference)
+            lanes["NoAnchor"] = initial + pair
+            with self.assertRaisesRegex(ValueError, "NoAnchor"):
+                p.fade_controls(Mock(), "source", "pair", reference)
 
     def test_quarter_second_plateaus(self):
         from probe_884 import envelope

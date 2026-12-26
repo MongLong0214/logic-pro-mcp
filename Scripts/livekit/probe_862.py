@@ -9,10 +9,12 @@ import signal
 import subprocess
 import time
 import traceback
+from contextlib import ExitStack
 from pathlib import Path
 
 from recipe_runner import FIXTURE, Live
-from probe_slot_kinds import select_mode
+from probe_2012_all_view import layout
+from probe_slot_kinds import mixer_evidence, owned, select_mode
 
 POINTS = ("manual-selection", "repeat-selection", "automatic-rebank", "ambiguous-prefix", "wrong-cell", "undo-stale")
 TARGET = 18
@@ -36,8 +38,25 @@ def wait_for(label, read, matches=bool, limit=5):
 def failure(it, exc):
     frame = traceback.extract_tb(exc.__traceback__)[-1]
     window = it.window_evidence()
+    if window.get("mixers"):
+        try:
+            window["mixer_controls"] = mixer_evidence(it)
+        except Exception as error:
+            window["mixer_controls_unread"] = str(error)
     it.note(failure=str(exc), file=frame.filename, line=frame.lineno, window=window)
     return f"{frame.filename}:{frame.lineno} {exc}, window={window}"
+
+
+def set_inspector(it, wanted):
+    def state():
+        button = it.pane("inspector")
+        return it.get(button, "AXValue") if button is not None else None
+
+    button = it.pane("inspector", owned(it))
+    current = it.get(button, "AXValue") if button is not None else None
+    if current in (0, 1) and current != wanted:
+        it.ax.perform(button, "AXPress")
+    wait_for(f"Inspector AXValue {wanted}", state, lambda value: value == wanted)
 
 
 def setup_call(it, op, **params):
@@ -78,23 +97,30 @@ def gain(it, name):
         wait_for(f"{name} EQ editor closed", windows, lambda rows: editor not in rows)
 
 
+def wait_names(it, label, expected):
+    # Arrange can publish the new name while Mixer still shows the inherited one.
+    wait_for(label + " in Arrange and Tracks Mixer",
+             lambda: {"headers": it.read_tracks(), "strips": it.read_strip_names()},
+             lambda view: view["headers"] == expected and view["strips"][:len(expected)] == expected)
+
+
 def rename(it, index, name):
-    if it.read_tracks()[index] != name:
+    expected = it.read_tracks()
+    if expected[index] != name:
         setup_call(it, "tracks.rename", index=index, name=name)
-    wait_for(f"header {index} named {name}", it.read_tracks, lambda rows: rows[index:index+1] == [name])
+        expected[index] = name
+    wait_names(it, f"track {index} named {name}", expected)
 
 
 def prepare(it):
     # Duplicate R11's EQ-bearing audio strip through three full banks.
     rename(it, 0, "T00000")
-    for i in range(1, 24):
+    # Insert in reverse order so every new copy is renamed at the left edge.
+    for i in range(23, 0, -1):
         before = it.read_tracks()
-        setup_call(it, "tracks.duplicate", index=i-1, expected_name=before[i-1])
-        wait_for(f"{len(before)+1} tracks after duplicating {i-1}", it.read_tracks,
-                 lambda rows: len(rows) == len(before) + 1)
-        if it.read_tracks()[i+1:] != before[i:]:
-            raise RuntimeError("duplicate was not placed next to its source")
-        rename(it, i, f"T{i:05}")
+        setup_call(it, "tracks.duplicate", index=0, expected_name="T00000")
+        wait_names(it, "copy of track 0 at index 1", before[:1] + before)
+        rename(it, 1, f"T{i:05}")
     if it.read_tracks()[:24] != [f"T{i:05}" for i in range(24)]:
         raise RuntimeError("fixture names changed")
 
@@ -139,10 +165,10 @@ def measure(it, point):
                 rename(it, index, f"I{index:05}")
     rename(it, TARGET, "Studio Grand" if point == "wrong-cell" else "T00018")
     if point == "undo-stale":
+        expected = it.read_tracks()
         rename(it, TARGET, "OLD862")
         setup_call(it, "edit.undo")
-        wait_for("Undo restored header 18 to T00018", it.read_tracks,
-                 lambda rows: rows[TARGET:TARGET+1] == ["T00018"])
+        wait_names(it, "Undo restored track 18 to T00018", expected)
     names = it.read_tracks()
     before = {i: gain(it, names[i]) for i in NEAR}
     start = {"manual-selection": 1, "repeat-selection": TARGET, "automatic-rebank": 11,
@@ -214,6 +240,7 @@ def main():
     it.copy = work / "MCU862.logicx"
     results = {}
     opened = False
+    panes = ExitStack()
 
     class StopProbe(Exception):
         pass
@@ -241,36 +268,46 @@ def main():
             it.start()
         finally:
             os.environ.pop("LOGIC_MCP_PROBE_862_LCD", None)
-        it.ax.perform(it.window(), "AXRaise")
-        with it.mixer_for_read():
-            select_mode(it, "mixerPresentationTracks")
-            headers = it.read_tracks()
-            wait_for(f"Tracks Mixer matching {headers}", it.read_strip_names,
-                     lambda rows: bool(headers) and rows[:len(headers)] == headers)
-            it.note(setup="Tracks Mixer ready", window=it.window_evidence())
-            # The first call starts deferred MCU. Its handshake can precede the LCD.
-            it.call("mixer.bank", {"direction": "left"})
-            wait_for("MCU listener connection", lambda: (out / "listen.log").read_text(),
-                     lambda log: "connected LogicProMCP-MCU-Internal" in log)
-            wait_for("initial debug MCU LCD packet",
-                     lambda: [line for line in (out / "server.stderr").read_text().splitlines()
-                              if line.startswith("LCD862 ")])
-            prepare(it)
-            for point in POINTS:
-                try:
-                    results[point] = measure(it, point)
-                except StopProbe:
-                    raise
-                except Exception as exc:
-                    results[point] = False, failure(it, exc)
+        it.ax.perform(owned(it), "AXRaise")
+        # Duplication temporarily gives two strips the same name. As in #2012,
+        # make room for the eight type filters before relying on row order.
+        inspector = it.pane("inspector")
+        if inspector is not None and it.get(inspector, "AXValue") == 1:
+            panes.callback(set_inspector, it, 1)
+            set_inspector(it, 0)
+        panes.enter_context(it.mixer_for_read())
+        select_mode(it, "mixerPresentationTracks")
+        headers = it.read_tracks()
+        _, filters = wait_for(f"Tracks Mixer matching {headers} with eight visible type filters",
+                              lambda: layout(it, "Tracks"),
+                              lambda view: bool(headers) and view[0][:len(headers)] == headers
+                              and view[1] == [1] * 8)
+        it.note(setup="Tracks Mixer ready", filters=filters, window=it.window_evidence())
+        # The first call starts deferred MCU. Its handshake can precede the LCD.
+        it.call("mixer.bank", {"direction": "left"})
+        wait_for("MCU listener connection", lambda: (out / "listen.log").read_text(),
+                 lambda log: "connected LogicProMCP-MCU-Internal" in log)
+        wait_for("initial debug MCU LCD packet",
+                 lambda: [line for line in (out / "server.stderr").read_text().splitlines()
+                          if line.startswith("LCD862 ")])
+        prepare(it)
+        for point in POINTS:
+            try:
+                results[point] = measure(it, point)
+            except StopProbe:
+                raise
+            except Exception as exc:
+                results[point] = False, failure(it, exc)
     except Exception as exc:
         reason = failure(it, exc)
-        if len(results) == len(POINTS):
-            results[POINTS[-1]] = False, f"{results[POINTS[-1]]}, teardown failed {reason}"
         for point in POINTS:
             results.setdefault(point, (False, reason))
     finally:
         signal.alarm(0)
+        try:
+            panes.close()
+        except Exception as exc:
+            results[POINTS[-1]] = False, f"{results.get(POINTS[-1])}, pane cleanup failed {failure(it, exc)}"
         if it.server:
             try:
                 it.server.stdin.close()

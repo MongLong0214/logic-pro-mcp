@@ -404,8 +404,10 @@ struct TransportDispatcher: OperationTraceDispatching {
             )))
         }
 
+        // AX reads Play and Record immediately before pressing. MCU Stop can rewind a stopped project.
+        let needsPlaybackRead = beforeState == nil
         let writeResult = await withWriteBoundaryArmed(traceID) {
-            await router.route(operation: "transport.stop")
+            await router.route(operation: "transport.stop", stopRequiresPlaybackRead: needsPlaybackRead)
         }
         // The control bar waits 0.6 s for its press; the end of a recording can take longer.
         guard writeResult.isSuccess || failedAfterWrite(writeResult) else {

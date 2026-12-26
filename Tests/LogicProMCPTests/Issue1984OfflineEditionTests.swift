@@ -55,6 +55,12 @@ struct Issue1984OfflineEditionTests {
         #expect(inventory("") == nil)
     }
 
+    @Test func unresolvedLiveLogicMakesInventoryUnavailable() {
+        // Model a Logic name with a permanently live PID whose executable has no app bundle (launchd).
+        let lines = "36 /usr/bin/other\n1 /Volumes/Missing.app/Contents/MacOS/Logic Pro"
+        #expect(ProcessUtils.runningLogicBundleIDs(from: lines) == nil)
+    }
+
     @Test func unavailableTableCannotProveDocumentsClosedOrAuthorizeSave() async {
         let scripts = Scripts()
         let live = OfflineProjectEditor.Session.live(router: ChannelRouter(), running: { nil },
@@ -150,5 +156,25 @@ struct Issue1984OfflineEditionTests {
         let scripts = Scripts()
         #expect(await session(running: running, installed: Self.desktop, scripts).openDocuments() == nil)
         #expect(scripts.all.isEmpty)
+    }
+}
+
+private extension OfflineProjectEditor {
+    // Give the edition test's fictional document a real bundle for identity checks.
+    static func roundTrip(target: URL, ops: [Operation], expected: [String: String],
+                          session: Session, verified: inout LogicProjectData?) async
+        -> (report: [String: Any], failure: String?, stillOpen: Bool) {
+        do {
+            let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+            defer { scratch.remove() }
+            let bundle = try Issue1906OfflineEditorTests.makeProject(
+                in: dir, name: target.deletingPathExtension().lastPathComponent)
+            let identity = try itemID(bundle, directory: true)
+            var recovery: [String: String]?
+            return await roundTrip(target: bundle, targetID: identity, ops: ops, expected: expected,
+                                   session: session, verified: &verified, recovery: &recovery)
+        } catch {
+            return ([:], "Could not prepare test project: \(error)", false)
+        }
     }
 }

@@ -862,6 +862,10 @@ struct QualificationOperationResult: Equatable, Sendable {
             guard error == "invalid_params" else { return nil }
             guard hint == "offline_read requires an absolute .logicx project path" else { return nil }
             return "requires an absolute .logicx project path"
+        case .midiReadRegionEvents:
+            // The caller names the region by a reference from this session; the gate has issued none.
+            guard error == "invalid_params", hint == "read_region_events requires region_ref" else { return nil }
+            return "requires a region_ref issued in this session"
         case .systemClearTraces:
             guard error == "invalid_params" else { return nil }
             guard hint == "clear_traces requires 'confirmed:true' because it destroys in-process diagnostic evidence"

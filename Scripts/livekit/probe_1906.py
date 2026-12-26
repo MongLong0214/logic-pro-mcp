@@ -2,6 +2,8 @@
 """Logic 13, no documents open. Run under LIVE.lock with a fresh output directory."""
 import argparse
 import json
+import plistlib
+from itertools import zip_longest
 import re
 import shutil
 import signal
@@ -13,7 +15,7 @@ import time
 from pathlib import Path
 
 from probe_1516 import bring_typist, pump_events, typist_state
-from recipe_runner import FIXTURE, Live, RowTiming, TYPIST, read_table, smf, tone
+from recipe_runner import HERE, TABLE, LEDGER, fixture_files, sha256, FIXTURE, Live, RowTiming, TYPIST, read_table, smf, tone
 
 POINTS = """
 transport.play transport.stop transport.toggle_cycle transport.toggle_metronome
@@ -77,6 +79,35 @@ OFFLINE = {
 
 BATCHES = {"files": list(OFFLINE), "controls": POINTS[:15], "plugins": POINTS[15:30],
            "tracks": POINTS[30:48], "edits": POINTS[48:]}
+
+
+class BudgetExpired(SystemExit):
+    pass
+
+
+def run_identity(it):
+    app = it.AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(it.L.logic_pid())
+    info = plistlib.loads((Path(app.bundleURL().path()) / "Contents/Info.plist").read_bytes())
+    readers = [__file__, TABLE, LEDGER, HERE / "recipe_runner.py", HERE / "logic_live_ax.py",
+               HERE / "probe_1516.py", HERE / "probe_slot_kinds.py"]
+    return dict(binary=sha256(it.binary), build=info["CFBundleVersion"], language=it.locale(),
+                readers=list(map(sha256, readers)), fixture=[list(pair) for pair in fixture_files(FIXTURE)])
+
+
+def resume_passes(results, previous, identity):
+    if identity and previous.get("identity") == identity:
+        passed = previous.get("passed")
+        if isinstance(passed, list) and all(isinstance(k, str) and k in results for k in passed):
+            results.update(dict.fromkeys(passed, ""))
+
+
+def layout_changes(reply):
+    expected = reply.get("expected", {}).get("send_layout")
+    for round_ in reply.get("rounds", []):
+        saved = round_.get("readback", {}).get("send_layout")
+        if expected and saved and saved != expected:
+            return [(a, b) for a, b in zip_longest(expected.split("|"), saved.split("|")) if a != b]
+    return []
 
 
 def records(project, with_slot=False):
@@ -397,8 +428,9 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             seen["unread"] = repr(error)
         self.note(point=getattr(self, "point", "setup"), error=repr(exc), where=where, observed=seen,
                   traceback=traceback.format_exc())
-        window = (seen.get("windows"), seen.get("messages"), seen.get("logic", {}).get("selected"))
-        return f"{where} pid={seen.get('pid')} bundle={seen.get('bundle') or seen.get('front')} window={str(window)[:95]} {exc!r}"
+        return (f"{where} pid={seen.get('pid')} bundle={seen.get('bundle') or seen.get('front')} "
+                f"window={seen.get('windows')} selected={seen.get('logic', {}).get('selected')} "
+                f"{exc!r} text={seen.get('messages')}")
 
     def close_own(self):
         if not self.read_document_count():
@@ -412,7 +444,22 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
         return self.checked("armed")
 
     def checked(self, key):
-        flags = [row[key] for row in self.snapshot()["tracks"]]
+        snapshot = self.snapshot()
+        flags = [row[key] for row in snapshot["tracks"]]
+        if key == "armed" and self.point in ("tracks.arm", "tracks.arm_only"):
+            # Read both surfaces without opening or selecting anything. A failed
+            # observation must not substitute for the independent header check.
+            try:
+                def buttons(owner):
+                    return [[self.get(e, k) for k in ("AXIdentifier", "AXDescription", "AXValue",
+                                                     "AXValueDescription", "AXEnabled")]
+                            for e in self.ax.children(owner) if self.get(e, "AXRole") in ("AXButton", "AXCheckBox")]
+                strips = [(name, buttons(strip)) for area in self.project_mixers(self.window())
+                          for name, strip in self.named_strips(area) if name == snapshot["tracks"][3]["name"]]
+                self.note(point=self.point, selected=snapshot["tracks_selected"], armed=flags,
+                          header_buttons=buttons(self.headers()[3]), mixer_buttons=strips)
+            except Exception as exc:
+                self.note(point=self.point, arm_evidence_unread=self.failure(exc))
         if not flags or any(v not in (0, 1) for v in flags):
             raise ValueError(f"unreadable {key} {flags}")
         return [i for i, v in enumerate(flags) if v]
@@ -763,6 +810,11 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                 raise ValueError(f"wrong saved channel type for {kind}")
         else:
             desc = " ".join(str(self.get(header, k) or "") for k in ("AXDescription", "AXHelp"))
+            if self.point in ("tracks.create_external_midi", "tracks.create_drummer"):
+                self.save_owned()
+                evidence = self.out / (self.point + ".ProjectData")
+                shutil.copyfile(self.copy / "Alternatives/000/ProjectData", evidence)
+                self.note(point=self.point, index=index, description=desc, saved_records=evidence.name)
             keys = ["trackTypeDrummer"] if kind == "drummer" else ["trackTypeExternalMIDI", "trackTypeGMDevice"]
             if not any(x.casefold() in desc.casefold() for key in keys for x in self.L.label(key)[1] if x):
                 raise ValueError(f"cannot prove {kind} from {desc!r}")
@@ -774,11 +826,14 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
         self.prepared, self.share_next = None, False
         self.sent = 0
         reset, first = False, True
-        for op in POINTS:
-            if op not in results:
+        for op in sorted(POINTS, key=lambda k: k not in self.priority):
+            if results.get(op) != "not run":
                 continue
+            self.point = op
+            if time.monotonic() >= self.last_start:
+                raise BudgetExpired("before next point")
             self.apart = False
-            self.point, self.focus_ok = op, False
+            self.focus_ok = False
             started = time.monotonic()
             original = None
             self.timing = RowTiming(time.monotonic(), op)
@@ -858,9 +913,11 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
         self.close_own()
         seed = None
         for point, edits in OFFLINE.items():
-            if point not in results:
+            if results.get(point) != "not run":
                 continue
             self.point = point
+            if time.monotonic() >= self.last_start:
+                raise BudgetExpired("before next point")
             started = time.monotonic()
             target = self.out / (point + ".logicx")
             try:
@@ -914,7 +971,16 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                 reply, refused = self.type_while(lambda: self.call(operation, params))
                 typed = self.arrived()
                 if self.read_document_count() or refused or not target.is_dir():
-                    raise ValueError(f"file edit failed {reply.get('error', reply.get('reason'))}")
+                    changes = layout_changes(reply)
+                    if point == "file.third_send" and changes and not self.read_document_count():
+                        # Repeat on the saved control to isolate first-open normalization.
+                        # This result never replaces the original verdict.
+                        control = self.out / "control-rebase.logicx"
+                        repeat, failed = self.call(operation, dict(params, source=str(self.copy), destination=str(control)))
+                        self.note(point=point, control_changes=layout_changes(repeat), refused=failed,
+                                  control_layout=mixer_layout(control) if not failed and control.is_dir() else None)
+                    why = changes or reply.get("hint") or reply.get("reason")
+                    raise ValueError(f"file edit failed {reply.get('error')} {why}")
                 self.copy = target
                 self.open_copy()
                 after = self.read_tracks()
@@ -984,6 +1050,10 @@ def run(args, results):
     it = Background(args.binary, out, True, typing=True)
     it.fixture, it.copy = FIXTURE, out / "Recipes.logicx"
     opened = False
+    it.last_start = deadline - 85  # reserve 35 s for the last row before the work alarm
+    cache = out.with_name(out.name + ".resume.json") if not args.only and not args.batch else None
+    identity = None
+    it.priority = set()
     it.point = "setup"
     try:
         if it.read_logic_running() and it.read_document_count():
@@ -999,8 +1069,27 @@ def run(args, results):
                         midi_out=str(out / "out.mid"), tone=tone(out / "tone.wav", (1000, 16000)))
         opened = True
         it.open_copy()
+        if cache:
+            try:
+                identity = run_identity(it)
+                if cache.is_file():
+                    previous = json.loads(cache.read_text())
+                    # A different build may inherit order, never verdicts.
+                    it.priority = set(previous.get("pending", [])) & set(POINTS)
+                    if previous.get("identity") == identity:
+                        it.record.write(previous["records"])
+                        resume_passes(results, previous, identity)
+                it.note(identity=identity, resumed=[k for k, v in results.items() if not v])
+            except Exception as exc:
+                it.note(resume_unavailable=it.failure(exc))
         it.start()
-        if results.keys() & OFFLINE.keys():
+        if it.priority:
+            it.run_points(results)
+            if any(results.get(k) == "not run" for k in OFFLINE):
+                it.copy = out / "FileChecks.logicx"
+                shutil.copytree(FIXTURE, it.copy)
+                it.open_copy()
+        if any(results.get(k) == "not run" for k in OFFLINE):
             it.point = "file fixture"
             try:
                 it.offline(results)
@@ -1009,10 +1098,22 @@ def run(args, results):
                 for point in results.keys() & OFFLINE.keys():
                     if results[point] == "not run":
                         results[point] = detail
-        if results.keys() & set(POINTS):
+        if any(results.get(k) == "not run" for k in POINTS):
             it.run_points(results)
+        if cache:
+            cache.unlink(missing_ok=True)
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         detail = it.failure(exc)
+        if isinstance(exc, BudgetExpired) and cache and identity:
+            # liveq preserves this sibling between jobs. Only completed passes count.
+            if it.point in results and results[it.point] == "":
+                results[it.point] = "not run"
+            passed = [k for k, v in results.items() if not v]
+            pending = [k for k, v in results.items() if v == "not run"]
+            temp = cache.with_suffix(".json.tmp")
+            temp.write_text(json.dumps(dict(identity=identity, passed=passed, pending=pending,
+                                            records=(out / "records.jsonl").read_text())))
+            temp.replace(cache)
         for point, status in results.items():
             if status == "not run":
                 results[point] = f"not run ({it.point}) {detail}"
@@ -1057,9 +1158,11 @@ def main():
     group.add_argument("--batch", choices=BATCHES, help="Run one independent part within the ten-minute limit")
     args = parser.parse_args()
     results = dict.fromkeys(args.only or BATCHES.get(args.batch, points), "not run")
-    def stop(*_):
+    def stop(number, _frame):
         signal.alarm(45)
-        raise SystemExit("time limit or interruption")
+        if number == signal.SIGALRM:
+            raise BudgetExpired("535 s work limit")
+        raise SystemExit("SIGTERM")
     signal.signal(signal.SIGALRM, stop)
     signal.signal(signal.SIGTERM, stop)
     signal.alarm(535)

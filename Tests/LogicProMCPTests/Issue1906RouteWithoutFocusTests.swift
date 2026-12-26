@@ -316,6 +316,33 @@ func issue1906InapplicableSliderUsesDialog(_ scenario: String) async throws {
     #expect(p.writes == 0)
 }
 
+@Test(arguments: ["firstRead", "preparation", "document"])
+func issue1906SeekKeepsOriginalProject(_ change: String) async throws {
+    let p = Issue1516ViewTests.Position(1, 1, playing: true)
+    p.b.setAttribute(p.app, "AXWindows", [p.window, p.b.element(90)])
+    p.b.setAttribute(p.window, "AXDocument", "file:///A.logicx/")
+    let fake = p.b.makeLogicRuntime(appElement: p.app, attributeValueHandler: { element, attribute in
+        if change == "firstRead", CFEqual(element, p.play), attribute == "AXValue" {
+            p.b.setAttribute(p.app, "AXMainWindow", p.b.element(90))
+            p.b.setAttribute(p.app, "AXWindows", [p.b.element(90), p.window])
+        }
+        return nil
+    }, setAttributeHandler: nil, performActionHandler: nil)
+    let runtime = AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: fake.ax,
+        focusedApplicationPID: { 6000 }, observeHost: { _ in .init(logicVersion: "13.0", logicBuild: "7801") })
+    let result = await AccessibilityChannel.gotoPositionViaBarSlider(
+        params: ["position": "3.1.1.1"], runtime: runtime, isFrontmost: {
+            if change == "preparation" { p.b.setAttribute(p.app, "AXMainWindow", p.b.element(90)) }
+            if change == "document" { p.b.setAttribute(p.window, "AXDocument", "file:///B.logicx/") }
+            return true
+        }, activateLogic: { false }, sleepMicros: { _ in }, executeDialogScript: { _ in
+            Issue.record("dialog sought another project")
+            return .success(#"{"result":"OK"}"#)
+        })
+    let attempted = try #require(decode(result.message)["write_attempted"] as? Bool)
+    #expect(!attempted)
+}
+
 @Test func issue1906ForegroundSeekWithUnreadPID() async throws {
     typealias Fixture = Issue942PostLeafSettlementTests
     let server = Issue942ScriptedWindowServer([Fixture.Screen.logicFront.windows])
@@ -384,4 +411,26 @@ func issue1906BackgroundToggleDoesNotUseGlobalKeys(name: String) {
         desired: true, readValue: { false }, runtime: runtime, keyRuntime: .production,
         processRuntime: f.processRuntime, includePress: false)
     #expect(ladder.map { $0.name } == ["press"])
+}
+
+@Test(arguments: ["on", "off", "mixed", "absent"])
+func issue1906DirectedMuteReadsPressedButton(_ value: String) throws {
+    let f = ControlSelectionTests().fixture(.single)
+    let control = f.b.element(1_603_000)
+    f.b.setAttribute(control, "AXRole", "AXButton")
+    f.b.setAttribute(control, "AXDescription", UIFlow.mute.canonical)
+    f.b.setChildren(f.strips[0], [f.b.element(1_600_400), control])
+    let runtime = AXLogicProElements.Runtime(logicProPID: { f.pid }, ax: f.runtime.ax,
+        focusedApplicationPID: { 24600 }, observeHost: { _ in .init(logicVersion: "13.0", logicBuild: "7801") })
+    let ladder = AccessibilityChannel.trackToggleLadder(button: f.b.element(1_603_001),
+        buttonName: UIFlow.mute.canonical, index: 0, desired: true, readValue: { nil },
+        runtime: runtime, keyRuntime: .production, processRuntime: f.processRuntime)
+    let rung = try #require(ladder.first)
+    if value != "absent" { f.b.setAttribute(control, "AXValue", value) }
+    let outcome = rung.actuate({ _ in false })
+    switch (value, outcome) {
+    case ("on", .alreadyLanded), ("off", .actuated), ("mixed", .refused), ("absent", .refused): break
+    default: Issue.record("incorrect directed mute outcome for \(value)")
+    }
+    #expect(f.b.allActionCalls.count == (value == "off" ? 1 : 0))
 }

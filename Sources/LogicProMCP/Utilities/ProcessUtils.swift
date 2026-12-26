@@ -576,15 +576,23 @@ enum ProcessUtils {
     /// unrelated process (live: the poll kept asking a quit Logic for its document for ~50 s on a
     /// machine with heavy process churn), so liveness alone is not identity.
     static func pid(_ pid: pid_t, runsBundle bundleID: String) -> Bool {
+        bundleMatch(pid, bundleID) == true
+    }
+
+    // A live process without readable bundle metadata is neither a mismatch nor a quit.
+    private static func bundleMatch(_ pid: pid_t, _ bundleID: String) -> Bool? {
         guard pidIsAlive(pid) else { return false }
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
-        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return false }
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return pidIsAlive(pid) ? nil : false }
         var url = URL(fileURLWithPath: String(cString: buffer))
         while url.path != "/" {
-            if url.pathExtension == "app" { return Bundle(url: url)?.bundleIdentifier == bundleID }
+            if url.pathExtension == "app" {
+                guard let actual = Bundle(url: url)?.bundleIdentifier, !actual.isEmpty else { break }
+                return actual == bundleID
+            }
             url.deleteLastPathComponent()
         }
-        return false
+        return pidIsAlive(pid) ? nil : false
     }
 
     static func pidIsAlive(_ pid: pid_t) -> Bool {
@@ -594,23 +602,31 @@ enum ProcessUtils {
     /// The application registry can be stale in a server without a run loop. Count
     /// processes, including two copies of one edition, by their live executable bundles.
     static func runningLogicBundleIDs(
-        from processes: String = inProcessProcessList(),
-        matches: (pid_t, String) -> Bool = { pid($0, runsBundle: $1) }
+        from processes: String = inProcessProcessList(includeUnresolvedLogic: true),
+        matches: (pid_t, String) -> Bool? = bundleMatch
     ) -> [String]? {
         // Even an idle Mac has processes. A failed enumeration cannot prove Logic is closed.
         guard !processes.isEmpty else { return nil }
         let known = LogicProTarget.knownBundleIDs
-        return processes.split(whereSeparator: \.isNewline).compactMap { line in
+        var result: [String] = []
+        for line in processes.split(whereSeparator: \.isNewline) {
             let fields = line.split(maxSplits: 1, whereSeparator: \.isWhitespace)
             guard fields.count == 2, let id = pid_t(fields[0]), id > 0,
                   let name = fields[1].split(separator: "/").last,
-                  LogicProTarget.isLogicProcessName(String(name)) else { return nil }
-            return known.first(where: { matches(id, $0) })
+                  LogicProTarget.isLogicProcessName(String(name)) else { continue }
+            for bundleID in known {
+                guard let match = matches(id, bundleID) else { return nil }
+                if match {
+                    result.append(bundleID)
+                    break
+                }
+            }
         }
+        return result
     }
 
     /// `pid executable-path` lines for every process this user can read, like `ps -axo pid=,comm=`.
-    static func inProcessProcessList() -> String {
+    static func inProcessProcessList(includeUnresolvedLogic: Bool = false) -> String {
         let capacity = proc_listallpids(nil, 0)
         guard capacity > 0 else { return "" }
         var pids = [pid_t](repeating: 0, count: Int(capacity) + 64)
@@ -622,7 +638,10 @@ enum ProcessUtils {
         var lines: [String] = []
         for pid in pids.prefix(Int(count)) where pid > 0 {
             let length = proc_pidpath(pid, &path, UInt32(path.count))
-            guard length > 0 else { continue }
+            if length <= 0 {
+                guard includeUnresolvedLogic, proc_name(pid, &path, UInt32(path.count)) > 0,
+                      LogicProTarget.isLogicProcessName(String(cString: path)) else { continue }
+            }
             lines.append("\(pid) \(String(cString: path))")
         }
         return lines.joined(separator: "\n")

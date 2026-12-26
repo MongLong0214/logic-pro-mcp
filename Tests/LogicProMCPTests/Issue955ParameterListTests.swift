@@ -522,6 +522,32 @@ struct Issue955ParameterListTests {
         #expect(rows.filter({ $0["display"] is String && $0["control"] is Double }).count == 19)
     }
 
+    @Test("A moving Knee is unread beside a stable Attack write")
+    func movingPeer() async throws {
+        let parameters = try measured(OSCParameterTable.compressor)
+        let fake = PluginPagesSurface(insert: "Compressor", parameters: parameters, steps: start(parameters))
+        let index = try #require(parameters.firstIndex(where: { $0.name == "Knee" }))
+        await fake.editOverlap(at: index)
+        let result = body(await listChannel(fake).execute(operation: "plugin.apply_parameters_verified",
+            params: request("Compressor", key: "moving", changes: [["param": "attack", "value": 5]])))
+        #expect(result["state"] as? String == "A")
+        let unread = try #require(result["unread_peers"] as? [[String: Any]])
+        #expect(unread.compactMap { $0["param"] as? String } == ["Knee"])
+        #expect(await fake.writes == ["Attack"])
+    }
+
+    @Test("A moving overlap beside a verified no-op is reported without writing")
+    func movingPeerNoOp() async throws {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        await fake.editOverlap()
+        let result = body(await listChannel(fake).execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "page", changes: [["param": "P3", "value": 0.5]])))
+        #expect(result["state"] as? String == "A")
+        let unread = try #require(result["unread_peers"] as? [[String: Any]])
+        #expect(unread.compactMap { $0["param"] as? String } == ["P6"])
+        #expect(await fake.writes.isEmpty)
+    }
+
     @Test("an unresolved page, conflicting overlap or stale no-op cannot succeed", arguments: [0, 1, 2])
     func pageEvidence(_ scenario: Int) async {
         let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
@@ -531,7 +557,7 @@ struct Issue955ParameterListTests {
         default: await fake.editAfterRead()
         }
         let result = await listChannel(fake).execute(operation: "plugin.apply_parameters_verified",
-            params: request("Phat FX", key: "page", changes: [["param": "P3", "value": scenario == 0 ? 0.7 : 0.5]]))
+            params: request("Phat FX", key: "page", changes: [["param": scenario == 1 ? "P6" : "P3", "value": scenario == 0 ? 0.7 : 0.5]]))
         #expect(!result.isSuccess)
         #expect(await fake.writes.isEmpty)
     }

@@ -1643,14 +1643,21 @@ RunLoop.main.run()
         tracks = self.read_tracks()
         modes = [(name, mode(e)) for name, e in entries if name in tracks]
         self.note(bus_receiver=receiver_name, receiver_mode=destination, track_modes=modes)
+        candidates = []
         for index, name in enumerate(tracks):
-            if (destination and self.names.get(f"track{index}") == name and tracks.count(name) == 1
-                    and [m for n, m in modes if n == name] == [destination]):
-                self.names["bus_source"] = index
-                # The output recipe and its interruption probe use the same binding.
-                self.names["output0"] = lambda: self.reference(index)
-                return
-        raise RuntimeError(f"no compatible source for {receiver_name} ({destination}): {modes}")
+            source = [m for n, m in modes if n == name]
+            if (destination and name and self.names.get(f"track{index}") == name and tracks.count(name) == 1
+                    and len(source) == 1 and source[0]):
+                # R11's first two tracks are audio. Prefer any exact match,
+                # then route the first unique audio source without changing its mode.
+                if source[0] == destination or index < 2:
+                    candidates.append((source[0] != destination, index, source[0]))
+        if not candidates:
+            raise RuntimeError(f"no readable unique source for {receiver_name} ({destination}): {modes}")
+        _, index, source_mode = min(candidates)
+        self.note(source_index=index, source_mode=source_mode, receiver_mode=destination)
+        self.names["bus_source"] = index
+        self.names["output0"] = lambda: self.reference(index)
 
     def read_bus_output(self):
         return self.read_strip(self.names["bus_source"], "output")
@@ -1730,6 +1737,12 @@ RunLoop.main.run()
         # Only the new menu anchored to this button proves the press landed.
         status = self.ax.perform(button, "AXPress")
         roots = wait_for(menus, bool, 5)
+        evidence.update(menu_frames=[self.ax.frame(root) for root in roots],
+                        menu_in_mixer=[self.get(root, "AXParent") == area for root in roots])
+        if not roots:
+            evidence.update(mixer_children_read=self.get(area, "AXChildren") is not None,
+                            popup_windows=self.popup_windows())
+        self.note(bus_open=evidence)
         if len(roots) != 1:
             raise RuntimeError(f"expected one new Bus popup, found {len(roots)}, AXPress={status}")
         menu = roots[0]

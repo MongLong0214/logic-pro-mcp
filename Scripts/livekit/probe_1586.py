@@ -281,12 +281,19 @@ def associations(it, passed):
             mixer, = it.project_mixers(it.window())
             strips = [e for e in it.ax.children(mixer) if it.get(e, "AXRole") == "AXLayoutItem"]
             selected, = it.get(mixer, "AXSelectedChildren") or []
+            focus = it.get(it.app(), "AXFocusedUIElement")
             return (it.read_tracks_selected(), strips.index(selected), it.strip(selected)["name"],
-                    it.read_mutes(), it.get(it.app(), "AXFocusedUIElement"))
+                    it.read_mutes(), focus, focus == selected)
 
         before = selection()
         if before[0] != [index] or before[2] != names[index] or before[4] is None:
             raise RuntimeError("no single selected AX track and strip with readable focus")
+        # The Mixer group can hold focus while AXSelectedChildren identifies the strip.
+        sources = {"held_exclusive_selection_selected_child"}
+        if before[5]:
+            sources.add("held_exclusive_selection_focus")
+        it.note(phase="association-before", track_index=index, strip_index=before[1],
+                strip_name=before[2], strip_focused=before[5])
         report, refused = it.call("project.inspect_session", {"allow_ui_navigation": True})
         with passed.point(it, "inspect-session-association"):
             if refused or report.get("sources", {}).get("tracks") != "ax_request_read":
@@ -297,8 +304,9 @@ def associations(it, passed):
             if (report["sources"]["strips"] != "ax_request_read" or row["name"] != before[2]
                     or strip["name"] != before[2] or not row.get("track_ref") or not strip.get("mixer_strip_ref")
                     or link["track_ref"] != row["track_ref"] or link["mixer_strip_ref"] != strip["mixer_strip_ref"]
-                    or link["source"] != "held_exclusive_selection_focus"):
-                raise RuntimeError(f"selected AX pair disagrees with {link}")
+                    or link["source"] not in sources):
+                raise RuntimeError(f"AX track {index}, strip {before[1]} ({before[2]}), "
+                                   f"expected source in {sorted(sources)}, got {link}")
         if selection() != before or it.read_tracks() != names:
             raise RuntimeError("AX focus, mutes, selection or inventory changed")
     if it.read_mixer_visible() != visible:

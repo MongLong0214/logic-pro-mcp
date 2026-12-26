@@ -276,7 +276,7 @@ enum TimelineEdit: Equatable {
 
     // MARK: - Applying
 
-    func apply(to d: inout Data) throws {
+    func apply(to d: inout Data, addedPoint: ([String: Any]) -> Void = { _ in }) throws {
         switch self {
         case let .notes(region, selection, changes): try d.changeNotes(region, selection, changes)
         case let .tempoDelete(n): try d.deleteTempoPoint(n)
@@ -287,7 +287,27 @@ enum TimelineEdit: Equatable {
             let target = try d.laneTarget(channel: lane.channel, parameter: lane.parameter, slot: lane.slot)
             let home = try d.automationHome(channel: lane.channel)
             let old = d.lanes(of: home).first { $0.id == target.id }?.points ?? []
-            let new = try points(from: old, target: target, lane: lane, in: d)
+            var new = try points(from: old, target: target, lane: lane, in: d)
+            // Logic retains the last playback level until it crosses a point, even
+            // for a dense fade. Raw sets replay exact saved snapshots.
+            let start = Data.Regions.barOne << 16
+            let fade: Bool
+            switch self {
+            case .automationSet: fade = !lane.raw && new.count == 2 && new[0].value != new[1].value
+            case .automationFade: fade = true
+            default: fade = false
+            }
+            let addStart = fade && target.id == .fader(number: Data.AutomationFormat.volume, relative: false)
+                && new.allSatisfy { $0.position > start }
+            if addStart {
+                let level: Double
+                if let held = old.last(where: { $0.position <= start }) {
+                    level = held.value
+                } else {
+                    level = try target.scale.raw(d.channel(lane.channel).faderDB ?? -.infinity)
+                }
+                new.append(.init(position: start, value: level))
+            }
             try d.setLane(channel: lane.channel, target.id, new)
             // What was written is read back from the new bytes before anything goes on.
             let back = d.lanes(of: try d.automationHome(channel: lane.channel)).first { $0.id == target.id }?.points ?? []
@@ -297,6 +317,12 @@ enum TimelineEdit: Equatable {
                 return actual.value * Data.AutomationFormat.valueUnit == Double(Data.AutomationFormat.parameterWord(wanted.value))
             }) else {
                 throw Failure.outOfRange("the automation of \(target.name) did not read back as written")
+            }
+            if addStart, let point = back.first {
+                let shown = target.scale.shown(point.value)
+                let value: Any = shown == -.infinity ? "-inf" : (shown * 1e4).rounded() / 1e4
+                addedPoint(["channel": lane.channel, "parameter": target.name, "tick": point.tick,
+                            "raw": point.value, "unit": target.scale.unit, "value": value])
             }
         }
     }

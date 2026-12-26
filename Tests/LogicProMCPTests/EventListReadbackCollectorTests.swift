@@ -1546,6 +1546,35 @@ import Testing
         #expect(SelectedMIDIRegion.relocatedAddition(before: before, after: [(newPeer, changed), (take, moved)], track: 2) == nil)
     }
 
+    @Test func movedRecordingRequiresOriginalHeaderEvenWithExactItemDelta() throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        let runtime = b.makeLogicRuntime(appElement: f.app)
+        let window = try #require(AXLogicProElements.mainWindow(runtime: runtime))
+        let header = b.element(5001)
+        let destination = AXTrackBinding.Binding(window: window, header: header,
+            document: "file:///Fixture.logicx", runtime: runtime)
+        let lane = b.element(5003)
+        b.setChildren(lane, [])
+        b.setAttribute(lane, kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        let before = try #require(SelectedMIDIRegion.recordingBaseline(
+            .init(epoch: 1, path: "/Fixture.logicx"), runtime: runtime))
+        let note = SMFWriter.NoteEvent(pitch: 60, offsetTicks: 0, durationTicks: 96, velocity: 100, channel: 0)
+        let intent = try RecordedMIDIIntent.fixture([note], before: before)
+        let region = RegionInfo(name: "Region 1", trackIndex: 0, startBar: 1, endBar: 2, kind: "midi")
+        b.setChildren(lane, [b.element(5004)])
+        let replacement = b.element(5098)
+        b.setNamedContainer(replacement, role: kAXLayoutItemRole, description: "Piano",
+                            x: 10, y: 100, width: 80, height: 40)
+        let cache = StateCache()
+        b.setChildren(b.element(5000), [replacement])
+        #expect(SelectedMIDIRegion.bindRecording(intent, cache: cache, region: region,
+                                                  movedTo: destination, runtime: runtime) == nil)
+        b.setChildren(b.element(5000), [header])
+        #expect(SelectedMIDIRegion.bindRecording(intent, cache: cache, region: region,
+                                                  movedTo: destination, runtime: runtime) == intent.id)
+    }
+
     @Test func recordingDeltaRequiresOneNewPhysicalItemAndEveryOriginal() {
         let old: AXUIElement = AXUIElementCreateApplication(171001)
         let added: AXUIElement = AXUIElementCreateApplication(171002)
@@ -1656,6 +1685,48 @@ import Testing
             }
             #expect(b.setCalls.isEmpty)
         }
+    }
+
+    @Test(arguments: [false, true])
+    func nativeLaneParentFailureRequiresCompleteForwardOwnership(hidden: Bool) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let lane = b.element(5003)
+        if hidden { b.setAttribute(b.element(5010), kAXValueAttribute as String, 0) }
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueResultHandler: { node, key in
+            guard CFEqual(node, lane), key == kAXParentAttribute as String else { return nil }
+            return .failure(.init(raw: AXError.failure.rawValue))
+        })
+        if hidden {
+            #expect(throws: SelectedRegionEventListReader.Refusal.regionBindingUnavailable) {
+                _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            }
+            #expect(probe.writes == 0)
+        } else {
+            let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            #expect(result.rawRows.count == 2)
+            #expect(result.rowSelectionRestored)
+            #expect(probe.writes == 2)
+        }
+    }
+
+    @Test(arguments: ["absent", "foreign", "timeout"])
+    func laneInContentWithoutReciprocalParentCannotAuthorizePaging(_ fault: String) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let lane = b.element(5003)
+        let foreign = b.element(5087)
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueResultHandler: { node, key in
+            guard CFEqual(node, lane), key == kAXParentAttribute as String else { return nil }
+            if fault == "timeout" { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
+            if fault == "foreign" { return .success(foreign) }
+            return .success(nil)
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        #expect(throws: SelectedRegionEventListReader.Refusal.regionBindingUnavailable) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(b.setCalls.isEmpty)
     }
 
     @Test(arguments: [false, true])

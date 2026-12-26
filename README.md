@@ -227,7 +227,7 @@ Resources and templates are listed in [docs/API.md](docs/API.md) (all 10 tools, 
 
 The live gate credits an operation only if the real handler ran, an independent readback was compared, and (for a write) the restore was read back. On Logic Pro 13.0 (build 7801), 122 of the 162 operations are **not** qualified; nothing on that list is reported as qualified. The list, with the reason for each, is [docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md](docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md), generated from [docs/qualification/not-qualified-logic13.json](docs/qualification/not-qualified-logic13.json).
 
-The native gate checks the 39 operations off the list. New recipe promotions require matching evidence from all ten languages on the same binary and fixture. A parser refusal alone earns no credit. Evidence from earlier Logic versions does not carry over to 13.0.
+The native gate checks the 40 operations off the list. New recipe promotions require matching evidence from all ten languages on the same binary and fixture. A parser refusal alone earns no credit. Evidence from earlier Logic versions does not carry over to 13.0.
 
 ## Safety model
 

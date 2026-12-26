@@ -45,7 +45,9 @@ def routing(it, report, state):
     baseline = state()
     for field, op, start, end in [
             ("output", "set_output_verified", stereo, other),
-            ("sends", "set_send_output_verified", bus[0][0], stereo)]:
+            # Logic 13 switched Post Pan to Post Fader on Stereo Output.
+            # Exercise replacement between existing returns in both directions.
+            ("sends", "set_send_output_verified", bus[0][0], other)]:
         with point(it, op):
             if field == "output":
                 it.match_bus_format(1, other)
@@ -70,7 +72,9 @@ def routing(it, report, state):
                 observed = slot()
                 require(observed == new and not refused and body.get("after") == new
                         and body.get("state") == "A" and body.get("verified") is True,
-                        f"{op} {direction} AX={observed} receipt={body}")
+                        f"{op} {direction} AX={observed} checkpoint={body.get('verification_checkpoint')} "
+                        f"state={body.get('state')} verified={body.get('verified')} "
+                        f"checks={body.get('send_checks_before')} -> {body.get('send_checks_after')} receipt={body}")
                 report(op+"."+direction, dict(before=previous, after=observed))
                 require(state() == baseline, "view, selection or scroll changed after " + op)
     if hasattr(it, "errors"):
@@ -589,6 +593,8 @@ def check(report):
             new = params["destination"]
             if "send" in op:
                 assert params["ordinal"] == 2 and params["replace_existing"]
+                assert params["expected_current"] == self.sends[0][0]
+                assert new == dict(kind="bus", number=1 if self.count == 3 else 3)
                 self.sends = [[new, False]]
             else:
                 self.output = new

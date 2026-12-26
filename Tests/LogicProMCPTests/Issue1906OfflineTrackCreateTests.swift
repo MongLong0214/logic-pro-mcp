@@ -298,6 +298,40 @@ struct Issue1906OfflineTrackCreateTests {
         #expect(throws: LogicProjectData.Failure.self) { _ = try d.planSequence(like: 40, objectID: 100) }
     }
 
+    @Test("A refused mixer sync identifies the conflicting object and slot")
+    func conflictingMixerSlotDiagnostic() throws {
+        var d = try LogicProjectData(bytes: Self.addProjectBytes())
+        let table = d.records[try d.indexTable()]
+        d.bytes[table.payload + 80 + 32] = 20
+        let why = Self.reason { try d.syncIndexPlaces() }
+        #expect(why == "object 44 shares sequence slot 20 with object 40")
+    }
+
+    @Test("A sequence slot belongs to the index table's record group")
+    func sequenceSlotGroup() throws {
+        var d = try LogicProjectData(bytes: Self.addProjectBytes())
+        let table = d.records[try d.indexTable()]
+        d.bytes[table.start + 6] = 0x17
+        for triple in d.sequenceTriples() {
+            for i in triple.start...triple.end { d.bytes[d.records[i].start + 6] = 0x17 }
+        }
+        let first = try #require(d.sequenceTriples().first { $0.slot == 20 })
+        let header = d.records[first.start]
+        var foreign = Array(d.bytes[header.start..<d.records[first.end].end])
+        foreign[6] = 0x0e
+        foreign[d.records[first.end].start - header.start + 6] = 0x0e
+        var bytes = d.bytes
+        bytes.insert(contentsOf: foreign, at: header.start)
+        LogicProjectData.put32(&bytes, 16, bytes.count - 24)
+        var loaded = try LogicProjectData(bytes: bytes)
+        try loaded.syncIndexPlaces()
+        #expect(loaded.bytes == bytes)
+        bytes[header.start + 6] = 0x17
+        bytes[d.records[first.end].start + 6] = 0x17
+        var duplicate = try LogicProjectData(bytes: bytes)
+        #expect(throws: Failure.self) { try duplicate.syncIndexPlaces() }
+    }
+
     @Test("A table entry cannot share a sequence with another object")
     func ambiguousSequence() throws {
         var d = try LogicProjectData(bytes: Self.addProjectBytes())
@@ -329,6 +363,11 @@ struct Issue1906OfflineTrackCreateTests {
         d.bytes.replaceSubrange(region.payload..<region.end, with: [0xf1] + [UInt8](repeating: 0, count: 15))
         var control = d
         try control.deleteTrack("Inst 1") // the placement belongs to Audio 2
+        var conflict = d
+        conflict.bytes[song.payload + 20] = 3 // Audio 2's object, Inst 1's row
+        let unchanged = conflict.bytes
+        #expect(throws: Failure.self) { try conflict.deleteTrack("Inst 1") }
+        #expect(conflict.bytes == unchanged)
         d.bytes[song.payload + 16] = 44
         d.bytes[song.payload + 20] = 3
         for event: UInt8 in [0xf1, 0x60] {

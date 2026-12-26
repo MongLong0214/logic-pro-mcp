@@ -40,6 +40,14 @@ enum FlexPitchLive {
         "fp_" + OfflineOrganize.sha256(Array((generation + saved).utf8))
     }
 
+    static func headerIndex(_ objects: [Int], object: Int, row: Int, headerCount: Int) -> Int? {
+        // The closing Output row in the saved arrange run has no Tracks header.
+        let tracks = objects.dropLast()
+        guard tracks.count == headerCount, row > 0, row <= headerCount,
+              tracks[row - 1] == object, objects.filter({ $0 == object }).count == 1 else { return nil }
+        return row - 1
+    }
+
     static func observe(_ project: URL, data: LogicProjectData, region: LogicProjectData.RegionEntry) -> String? {
         let signatures = data.timeSignatures()
         guard let host = NSWorkspace.shared.frontmostApplication, host.bundleIdentifier == "com.apple.logic10",
@@ -47,10 +55,8 @@ enum FlexPitchLive {
               region.start >= 38400, (region.start - 38400) % bar == 0,
               let run = try? data.arrangeRun(), !region.name.isEmpty,
               let generation = try? Self.generation(project, data: data, region: region) else { return nil }
-        let tracks = data.arrangeRows(run)
-        let targets = tracks.indices.filter { tracks[$0].objectID == region.trackObject }
-        guard targets.count == 1, let index = targets.first,
-              LogicProjectData.u16(data.bytes, region.entryHead + LogicProjectData.SongEntries.rowAt) == index + 1 else { return nil }
+        let objects = data.arrangeRows(run).map(\.objectID)
+        let row = LogicProjectData.u16(data.bytes, region.entryHead + LogicProjectData.SongEntries.rowAt)
         let start = 1 + (region.start - 38400) / bar
         var end = region.entryHead + 80
         while end + 80 <= data.bytes.count, data.bytes[end+7] == 0xaa { end += 80 }
@@ -97,7 +103,8 @@ enum FlexPitchLive {
             guard contents.count == 1, let content = contents.first, rails.count == 1, let rail = rails.first,
                   let selected: [AXUIElement] = AXHelpers.getAttribute(rail, "AXSelectedChildren"), selected.count == 1 else { return false }
             let headers = AXHelpers.getChildren(rail).filter { AXHelpers.getRole($0) == "AXLayoutItem" }
-            guard headers.count == tracks.count, CFEqual(headers[index], selected[0]),
+            guard let index = headerIndex(objects, object: region.trackObject, row: row, headerCount: headers.count),
+                  CFEqual(headers[index], selected[0]),
                   let label = AXHelpers.getDescription(selected[0]), !label.isEmpty,
                   headers.filter({ AXHelpers.getDescription($0) == label }).count == 1
             else { return false }

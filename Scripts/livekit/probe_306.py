@@ -95,7 +95,9 @@ def measure(it, passed, reasons):
         return {key: get(e, key) for key in ("AXRole", "AXDescription", "AXTitle", "AXValue", "AXHelp", "AXEnabled")}
 
     def press(e):
-        it.ax.perform(e, "AXPress")
+        control = describe(e)
+        status = it.ax.perform(e, "AXPress")
+        it.note(press=status, control=control)
         time.sleep(.35)
 
     def owned():
@@ -103,7 +105,8 @@ def measure(it, passed, reasons):
                 Path(it.osa("get path of front document")).resolve() == it.copy, "copy lost")
         it.window()
 
-    def choose(owner, path, insert=False):
+    def choose(owner, path, expected=None):
+        insert = expected is not None
         press(owner)
         menus = [m for m in children(owner) if role(m) == "AXMenu"
                  and any(get(c, "AXTitle") in path[0] for c in children(m))]
@@ -118,13 +121,23 @@ def measure(it, passed, reasons):
         try:
             for i, names in enumerate(path):
                 items = children(menu)
-                it.note(wanted=names, available=[get(c, "AXTitle") for c in items])
-                item, = [c for c in items if role(c) == "AXMenuItem" and get(c, "AXTitle") in names]
+                titles = [get(c, "AXTitle") for c in items]
+                if insert and i + 1 == len(path):
+                    # R11 track 0 is mono. Use only a format offered by Raum.
+                    it.note(raum_formats=[describe(c) for c in items])
+                    names = next((group for group in names if any(t in group for t in titles)), [])
+                    require(names, ("no supported Raum format", titles))
+                it.note(wanted=names, available=titles)
+                hits = [c for c in items if role(c) == "AXMenuItem" and get(c, "AXTitle") in names]
+                require(len(hits) == 1, ("expected one menu item", names, "observed", titles))
+                item, = hits
                 if i + 1 == len(path):
-                    require(get(item, "AXEnabled") == 1, "menu leaf disabled")
+                    require(get(item, "AXEnabled") == 1, ("menu leaf disabled", describe(item)))
                     if insert:
                         require(not any(role(c) == "AXMenu" for c in children(item)), "format is not a leaf")
-                        require(target_strip() == strip and owner in children(strip), "menu owner changed")
+                        require(selected() and target_strip() == strip and owner in children(strip)
+                                and it.strip(strip)["inserts"] == expected, "menu owner or inserts changed")
+                        it.note(format_leaf=describe(item))
                         picked = it.ax.perform(item, "AXPick")
                         it.note(pick=picked, path=path)
                         require(picked == 0, ("AXPick", picked))
@@ -151,12 +164,27 @@ def measure(it, passed, reasons):
         require(it.strip(element)["name"] == name, "strip changed")
         return element
 
-    strip = target_strip()
-    original = it.strip(strip)["inserts"]
+    area, = it.project_mixers(it.window())
+    candidate = target_strip()
+    original = it.strip(candidate)["inserts"]
     require(all(s[0] and s[0] != "Raum" for s in original), original)
 
+    def selected():
+        return (it.read_tracks_selected() == [0] and list(it.project_mixers(it.window())) == [area]
+                and list(get(area, "AXSelectedChildren") or []) == [target_strip()])
+
+    # LB-190. Mixer buttons report AXEnabled=false even when actionable.
+    # Establish the selected header/strip pair before opening its insert menu.
+    if not selected():
+        status = it.ax.set(area, "AXSelectedChildren", [candidate])
+        it.note(select_strip=status)
+        require(status == 0, ("cannot select Mixer strip", status))
+        wait(selected)
+    strip = target_strip()
+    it.note(selected_project=it.window_evidence())
+
     def insert_raum(expected):
-        require(target_strip() == strip and it.strip(strip)["inserts"] == expected, "insert chain changed")
+        require(selected() and target_strip() == strip and it.strip(strip)["inserts"] == expected, "insert chain changed")
         parts = children(strip)
         it.note(before_insert=expected, strip_children=[describe(c) for c in parts])
         buttons = []
@@ -165,10 +193,17 @@ def measure(it, passed, reasons):
                 continue
             text = " ".join(str(get(c, k) or "") for k in ("AXDescription", "AXTitle", "AXHelp"))
             if matches(text, "audioPluginSlotLabel") and not matches(text, "sendOrIOControlLabel"):
-                buttons.append(c)
-        require(buttons and get(buttons[0], "AXEnabled") == 1, "no enabled first empty Audio FX slot")
-        choose(buttons[0], [it.L.label("pluginMenuAudioUnits")[1], ["Native Instruments"], ["Raum"],
-                            it.L.label("pluginFormatStereo")[1]], insert=True)
+                buttons.append((it.ax.frame(c), c))
+        frames = [frame for frame, _ in buttons]
+        it.note(empty_fx_frames=frames)
+        require(buttons and all(f and f[2] > 0 and f[3] > 0 for f in frames), ("empty FX frames", frames))
+        # Match the product's screen ordering and exclude clipped append stubs.
+        rows = sorted(((f[1], c) for f, c in buttons if f[3] >= 12), key=lambda row: row[0])
+        require(rows and all(b[0] - a[0] >= 1 for a, b in zip(rows, rows[1:])),
+                ("no unambiguous full-size Audio FX slot", frames))
+        formats = [it.L.label(k)[1] for k in ("pluginFormatStereo", "pluginFormatMonoToStereo", "pluginFormatMono")]
+        choose(rows[0][1], [it.L.label("pluginMenuAudioUnits")[1], ["Native Instruments"], ["Raum"],
+                            formats], expected=expected)
         it.note(after_insert=it.strip(strip), windows=[describe(w) for w in get(it.app(), "AXWindows") or []])
 
     insert_raum(original)

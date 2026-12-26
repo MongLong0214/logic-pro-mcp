@@ -78,6 +78,29 @@ def control_notes(path):
     return expected
 
 
+def lane_links(it, win, region):
+    # Follow both paths independently. AXParent failure and a different
+    # parent both looked like an empty lane list in the first capture.
+    lane = it.get(region, "AXParent")
+    if lane is None:
+        return {"parent_link": "no_lane"}
+    status, parent = it.ax.f["AXUIElementCopyAttributeValue"](lane, "AXParent", None)
+    root = it.content_area(win)
+    lanes = it.get(root, "AXChildren") if root is not None else None
+    forward = [i for i, node in enumerate(lanes or []) if node == lane]
+    items = [i for i, node in enumerate(lanes or []) if region in (it.get(node, "AXChildren") or [])]
+    headers = it.headers(win)
+    header = headers[forward[0]] if len(forward) == 1 and forward[0] < len(headers) else None
+    return dict(parent_status=status,
+                parent_link="unread" if status or parent is None or root is None else
+                            "same" if parent == root else "different",
+                parent_role=it.get(parent, "AXRole") if parent is not None else None,
+                forward_indices=forward if lanes is not None else None,
+                item_indices=items if lanes is not None else None,
+                root_window=root is not None and it.get(root, "AXWindow") == win,
+                header_selected=it.get(header, "AXSelected") if header is not None else None)
+
+
 def owner_reading(it, win, region):
     lane = it.get(region, "AXParent")
     if lane is None:
@@ -136,8 +159,10 @@ def window_reading(it):
     regions = list(it.regions())
     reading["regions"] = [(it.get(r, "AXDescription"), bool(it.get(r, "AXSelected")), it.get(r, "AXHelp"))
                           for r in regions]
-    reading["owners"] = [owner_reading(it, win, r) for r, (_, selected, _) in zip(regions, reading["regions"])
-                         if selected]
+    reading["owners"] = []
+    for region, (_, selected, _) in zip(regions, reading["regions"]):
+        if selected:
+            reading["owners"].append({**owner_reading(it, win, region), **lane_links(it, win, region)})
     with (it.copy.parent / "window.jsonl").open("a") as log:
         print(json.dumps(reading, ensure_ascii=False, default=str), file=log)
     return matches, reading
@@ -247,6 +272,33 @@ def view(it):
             table, list(selection), list(visible), focus, it.event_tabs())
 
 
+def focus_control_header(it, win, links):
+    # Only the independently identified header is a setup target. A different
+    # workspace is a contradiction, never an invitation to change selection.
+    indices = links.get("forward_indices")
+    if (links["parent_link"] != "unread" or not links["root_window"]
+            or links["header_selected"] != 0 or not indices or len(indices) != 1
+            or indices != links["item_indices"]):
+        return False
+    index = indices[0]
+    headers = it.headers(win)
+    names = it.read_tracks()
+    if (len(headers) != len(names) or index >= len(names) or names[index] != "Lane302Owner"
+            or names.count("Lane302Owner") != 1):
+        return False
+    rail = it.get(headers[index], "AXParent")
+    if (rail is None or it.get(rail, "AXWindow") != win
+            or not it.L.matches(it.get(rail, "AXDescription"), "trackHeadersDescription")
+            or [h for h in it.ax.children(rail) if it.get(h, "AXRole") == "AXLayoutItem"] != headers
+            or it.window() != win or it.headers(win) != headers):
+        return False
+    status = it.ax.set(rail, "AXSelectedChildren", [headers[index]])
+    time.sleep(.5)
+    selected = it.read_tracks_selected()
+    it.note(control_header=index, status=status, selected=selected)
+    return status == 0 and selected == [index]
+
+
 def select(it, name):
     it.steps([{"regions": "none"}], {})
     region, = [r for r in it.regions() if it.get(r, "AXDescription") == name]
@@ -254,6 +306,20 @@ def select(it, name):
     time.sleep(.5)
     if it.read_regions_selected() != 1 or not it.get(region, "AXSelected"):
         raise RuntimeError("region selection failed")
+    if name == "Lane302Test":
+        win = it.window()
+        links = lane_links(it, win, region)
+        it.note(control_region_selected=links)
+        if focus_control_header(it, win, links):
+            if it.window() != win:
+                raise RuntimeError("window changed after control header selection")
+            region, = [r for r in it.regions() if it.get(r, "AXDescription") == name]
+            if it.read_regions_selected() == 0 and it.get(region, "AXSelected") == 0:
+                it.ax.set(region, "AXSelected", True)
+                time.sleep(.5)
+            if it.read_regions_selected() != 1 or not it.get(region, "AXSelected"):
+                raise RuntimeError("control region changed after header selection")
+            it.note(control_header_selected=lane_links(it, win, region))
     return it.get(region, "AXHelp") or ""
 
 
@@ -419,6 +485,10 @@ def record_take(it):
         try:
             prepare_mixer(it)
             distinguish_owner(it)
+            # Saving proves the document on disk. Refresh the server's project
+            # identity before it commits the recording intent on a cold start.
+            it.call("system.refresh_cache")
+            it.window()
             recording, failed = observed_call(it, "tracks.record_sequence", {
                 "bar": 1, "tempo": 120, "target_track": 2, "target_expected_name": it.read_tracks()[2],
                 "notes": "83,0,250,91;86,500,250,92"})

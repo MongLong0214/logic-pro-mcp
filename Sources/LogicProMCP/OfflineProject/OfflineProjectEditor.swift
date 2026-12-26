@@ -31,7 +31,7 @@ enum OfflineProjectEditor {
         case midiRegionImport(region: String, tick: Int, notes: [LogicProjectData.ImportedNote], sourceBPM: Double?)
         /// A WAV placed on the track of audio region `region`; `folder` is the edited bundle's
         /// `Media/Audio Files`, where the run copies the file.
-        case audioImport(region: String, tick: Int, wav: String, folder: String)
+        case audioImport(region: String, tick: Int, wav: String, folder: String, contents: Data)
         case trackName(channel: String, name: String)
         case trackColour(channel: String, index: Int)
         case output(channel: String, destination: String)
@@ -52,7 +52,7 @@ enum OfflineProjectEditor {
         case instrument(channel: String, name: String, donor: PluginDonor?)
         case timeline(TimelineEdit)
 
-        func apply(to data: inout LogicProjectData) throws {
+        func apply(to data: inout LogicProjectData, addedPoint: ([String: Any]) -> Void = { _ in }) throws {
             switch self {
             case let .fader(c, db): try data.setFader(c, decibels: db)
             case let .pan(c, v): try data.setPan(c, v)
@@ -73,8 +73,7 @@ enum OfflineProjectEditor {
             case let .tempoAdd(t, b): try data.addTempo(atTick: t, bpm: b)
             case let .regionDuplicate(r, t): try data.duplicateRegion(r, toTick: t)
             case let .midiRegionImport(r, t, n, _): try data.importMIDIRegion(onTrackOf: r, atTick: t, notes: n)
-            case let .audioImport(r, t, w, f):
-                guard let raw = FileManager.default.contents(atPath: w) else { throw LogicProjectData.Failure.outOfRange("the WAV at \(w) could not be read") }
+            case let .audioImport(r, t, w, f, raw):
                 try data.importWAV(onTrackOf: r, atTick: t, name: URL(fileURLWithPath: w).lastPathComponent, wav: [UInt8](raw), folder: f)
             case let .trackName(c, n): try data.renameTrack(c, to: n)
             case let .trackColour(c, i): try data.setTrackColour(c, i)
@@ -117,7 +116,7 @@ enum OfflineProjectEditor {
             case let .trackDuplicate(c, n): try data.duplicateTrack(c, name: n)
             case let .trackStack(n, m, summing): try data.createTrackStack(name: n, members: m, summing: summing)
             case let .instrument(c, n, d): try data.setInstrument(channel: c, instrument: n, from: try d?.source() ?? .bundled)
-            case let .timeline(e): try e.apply(to: &data)
+            case let .timeline(e): try e.apply(to: &data, addedPoint: addedPoint)
             }
         }
     }
@@ -325,8 +324,11 @@ enum OfflineProjectEditor {
                 } else {
                     bundle = canonical(URL(fileURLWithPath: source))
                 }
+                guard let contents = FileManager.default.contents(atPath: path) else {
+                    throw fail("the WAV at \(path) could not be read")
+                }
                 return .audioImport(region: try need(region, "region: an audio region (#N) on the target track"), tick: t, wav: path,
-                                    folder: bundle.appendingPathComponent("Media/Audio Files").path)
+                                    folder: bundle.appendingPathComponent("Media/Audio Files").path, contents: contents)
             case "region_duplicate":
                 return .regionDuplicate(region: try need(region, "region (a unique name or #N)"), tick: try integer())
             case "track_name": return .trackName(channel: try need(channel, "channel"), name: try need(e["value"] as? String, "a string value"))
@@ -397,7 +399,7 @@ enum OfflineProjectEditor {
 
     // MARK: - Files
 
-    private static func itemID(_ url: URL, directory: Bool, exclusive: Bool = false) throws -> String {
+    static func itemID(_ url: URL, directory: Bool, exclusive: Bool = false) throws -> String {
         var info = stat()
         guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG),
               !exclusive || info.st_nlink == 1 else {
@@ -424,7 +426,8 @@ enum OfflineProjectEditor {
 
     // Anchor staging and replacement to the same verified alternative directory.
     private static func replaceProjectData(_ contents: Data, in bundle: URL, identity: String,
-                                           validate: () throws -> Void) throws {
+                                           inventory: @Sendable () async -> [String]?,
+                                           validate: () throws -> Void) async throws {
         let output = try projectDataURL(bundle)
         let base = Darwin.open(bundle.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard base >= 0 else { throw LogicProjectData.Failure.notAProject("Cannot open project directory") }
@@ -444,6 +447,9 @@ enum OfflineProjectEditor {
         let fd = try SecureFD.createFile(parentFD: dir, name: temp, mode: previous.st_mode & 0o777)
         defer { close(fd); _ = unlinkat(dir, temp, 0) }
         try FileHandle(fileDescriptor: fd, closeOnDealloc: false).write(contentsOf: contents)
+        guard await inventory() == [] else {
+            throw LogicProjectData.Failure.outOfRange("cannot establish that Logic is still empty")
+        }
         try validate()
         guard try itemID(bundle, directory: true) == identity,
               try itemID(projectDataURL(bundle), directory: false, exclusive: true) == "\(previous.st_dev):\(previous.st_ino)",
@@ -886,12 +892,41 @@ enum OfflineProjectEditor {
         return true
     }
 
+    // Only ProjectData is expected to be rewritten by our save. Track all other
+    // package entries across the rounds without reading entire recordings.
+    private static func generation(_ url: URL) throws -> String {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { throw CocoaError(.fileReadUnknown) }
+        let id = "\(info.st_dev):\(info.st_ino)"
+        if info.st_mode & S_IFMT == S_IFDIR { return id }
+        return "\(id):\(info.st_size):\(info.st_ctimespec.tv_sec):\(info.st_ctimespec.tv_nsec)"
+    }
+
+    private static func packageGeneration(_ bundle: URL) throws -> [String: String] {
+        var entries = [String: String]()
+        func visit(_ dir: URL) throws {
+            for name in try FileManager.default.contentsOfDirectory(atPath: dir.path) {
+                let child = dir.appendingPathComponent(name)
+                entries[child.path] = try generation(child)
+                if try FileManager.default.attributesOfItem(atPath: child.path)[.type] as? FileAttributeType == .typeDirectory {
+                    try visit(child)
+                }
+            }
+        }
+        try visit(bundle)
+        return entries
+    }
+
     /// Put `backup` back at `target` with one atomic replace, checking each step.
-    static func restore(_ target: URL, from backup: URL) -> String? {
+    static func restore(_ target: URL, from backup: URL, unchanged: () -> Bool = { true }) -> String? {
         let fm = FileManager.default
         let staged = backup.deletingLastPathComponent().appendingPathComponent(".lpm-restore-\(UUID().uuidString).logicx")
         do {
             try fm.copyItem(at: backup, to: staged)
+            guard unchanged() else {
+                try? fm.removeItem(at: staged)
+                return "Owned bundle changed; backup retained"
+            }
             _ = try fm.replaceItemAt(target, withItemAt: staged)
             return nil
         } catch {
@@ -950,6 +985,7 @@ enum OfflineProjectEditor {
 
         // Plan the edit on the source bytes before touching any file.
         var inverse: [[String: Any]] = []
+        var addedPoints: [[String: Any]] = []
         var edited: LogicProjectData
         let original: LogicProjectData
         do {
@@ -989,7 +1025,7 @@ enum OfflineProjectEditor {
                     inverse.append(try lane.restoreEdit(in: edited))
                 default: break
                 }
-                try op.apply(to: &edited)
+                try op.apply(to: &edited, addedPoint: { addedPoints.append($0) })
             }
             _ = try LogicProjectData(bytes: edited.bytes)
         } catch {
@@ -1041,15 +1077,15 @@ enum OfflineProjectEditor {
             return refuse("invalid_params", "Flex requires a bound saved target or live note_ref")
         }
         do {
-            var imports: [String: URL] = [:]
-            for case let .audioImport(_, _, wav, folder) in request.operations {
+            var imports: [String: Data] = [:]
+            for case let .audioImport(_, _, wav, folder, contents) in request.operations {
                 let input = URL(fileURLWithPath: wav)
                 let name = input.lastPathComponent.decomposedStringWithCanonicalMapping
                 guard folder == target.appendingPathComponent("Media/Audio Files").path,
-                      imports[name].map({ fm.contentsEqual(atPath: $0.path, andPath: wav) }) ?? true else {
+                      imports[name] == nil || imports[name] == contents else {
                     throw LogicProjectData.Failure.outOfRange("Conflicting WAV destination: \(name)")
                 }
-                imports[name] = input
+                imports[name] = contents
             }
             // Check the entire batch against the existing package before copying anything.
             if !imports.isEmpty {
@@ -1057,12 +1093,12 @@ enum OfflineProjectEditor {
                     let dir = source.appendingPathComponent(part)
                     if fm.fileExists(atPath: dir.path) { _ = try itemID(dir, directory: true) }
                 }
-                for (name, input) in imports {
+                for (name, contents) in imports {
                     let file = source.appendingPathComponent("Media/Audio Files").appendingPathComponent(name)
                     var info = stat()
                     if lstat(file.path, &info) == 0 {
                         _ = try itemID(file, directory: false)
-                        guard fm.contentsEqual(atPath: file.path, andPath: input.path) else {
+                        guard fm.contents(atPath: file.path) == contents else {
                             throw LogicProjectData.Failure.outOfRange("Conflicting WAV destination: \(name)")
                         }
                     } else if errno != ENOENT { throw LogicProjectData.Failure.outOfRange("Unreadable WAV destination") }
@@ -1115,10 +1151,9 @@ enum OfflineProjectEditor {
                 defer { close(root) }
                 let dir = try SecureFD.walkVerified(baseFD: root, ["Media", "Audio Files"]).fd
                 defer { close(dir) }
-                for (name, input) in imports {
+                for (name, contents) in imports {
                     let dest = media.appendingPathComponent(name)
                     if !fm.fileExists(atPath: dest.path) {
-                        let contents = try Data(contentsOf: input)
                         let fd = try SecureFD.createFile(parentFD: dir, name: name, mode: 0o644)
                         defer { close(fd) }
                         var info = stat()
@@ -1129,23 +1164,21 @@ enum OfflineProjectEditor {
                         addedMedia.append((dest, "\(info.st_dev):\(info.st_ino)"))
                         try FileHandle(fileDescriptor: fd, closeOnDealloc: false).write(contentsOf: contents)
                     }
-                    _ = try itemID(dest, directory: false)
-                    guard fm.contentsEqual(atPath: dest.path, andPath: input.path) else {
-                        throw LogicProjectData.Failure.outOfRange("WAV destination changed: \(name)")
-                    }
                 }
-            }
-            if flex {
-                guard await session.openDocuments() == [] else {
-                    throw LogicProjectData.Failure.outOfRange("cannot establish that Logic is still empty")
-                }
-                try proof?.checkCopy(target, expected: original)
-                try proof?.validate(source, expected: original)
             }
             if request.organize != nil && Task.isCancelled {
                 return refuse("cancelled", "Cancelled before writing edits.", ["write_attempted": copied, "path": target.path])
             }
-            try replaceProjectData(Data(edited.bytes), in: target, identity: targetID) {
+            try await replaceProjectData(Data(edited.bytes), in: target, identity: targetID, inventory: session.openDocuments) {
+                try proof?.checkCopy(target, expected: original)
+                try proof?.validate(source, expected: original)
+                for (name, contents) in imports {
+                    let dest = media.appendingPathComponent(name)
+                    _ = try itemID(dest, directory: false)
+                    guard fm.contents(atPath: dest.path) == contents else {
+                        throw LogicProjectData.Failure.outOfRange("WAV destination changed: \(name)")
+                    }
+                }
                 guard try load(source).bytes == original.bytes,
                       try load(target).bytes == original.bytes, sourceBound() else {
                     throw LogicProjectData.Failure.outOfRange("Project identity, ownership or content changed")
@@ -1182,13 +1215,15 @@ enum OfflineProjectEditor {
         var failure: String?
         var leftOpen = false
         var verified: LogicProjectData?
+        var recovery = backup == nil ? nil : (try? packageGeneration(target))
         for round in 1...2 where failure == nil {
             if request.organize != nil && Task.isCancelled {
                 failure = "Cancelled before verification round \(round)"
                 break
             }
             if flex && Task.isCancelled { failure = "Flex cancelled after writing the copy"; break }
-            let r = await roundTrip(target: target, ops: request.operations, expected: expected, session: session, verified: &verified)
+            let r = await roundTrip(target: target, targetID: targetID, ops: request.operations, expected: expected,
+                                    session: session, verified: &verified, recovery: &recovery)
             rounds.append(r.report.merging(["round": round]) { a, _ in a })
             failure = r.failure
             leftOpen = r.stillOpen
@@ -1237,7 +1272,7 @@ enum OfflineProjectEditor {
                 // Logic may have saved unrelated changes. Only reverse our exact write.
                 if (try? load(target).bytes) == edited.bytes {
                     do {
-                        try replaceProjectData(Data(original.bytes), in: target, identity: targetID) {
+                        try await replaceProjectData(Data(original.bytes), in: target, identity: targetID, inventory: session.openDocuments) {
                             guard isOwned(target, ledger: ownershipLedger), try load(target).bytes == edited.bytes else {
                                 throw LogicProjectData.Failure.outOfRange("Flex recovery target changed")
                             }
@@ -1277,6 +1312,7 @@ enum OfflineProjectEditor {
                     "tempo_mismatch": bpm.flatMap { b in project.map { abs($0 - b) >= 0.01 } } ?? false]
         }
         if !imports.isEmpty { json["imports"] = imports }
+        if failure == nil, !addedPoints.isEmpty { json["added_points"] = addedPoints }
         if let backup { json["backup"] = backup.path }
         if failure == nil, inverse.count == request.operations.count, !inverse.isEmpty {
             let refs = verified?.automationRefs() ?? [:]
@@ -1300,10 +1336,10 @@ enum OfflineProjectEditor {
                 json["restored_from_backup"] = false
             } else if let backup {
                 // An owned project that failed verification goes back to what it was.
-                if !sourceBound() {
-                    json["restored_from_backup"] = false
-                    json["restore_error"] = "Owned bundle changed; backup retained"
-                } else if let why = restore(target, from: backup) {
+                if let why = restore(target, from: backup, unchanged: {
+                    guard let recovery, (try? packageGeneration(target)) == recovery else { return false }
+                    return sourceBound()
+                }) {
                     json["restored_from_backup"] = false
                     json["restore_error"] = why
                 } else {
@@ -1338,22 +1374,32 @@ enum OfflineProjectEditor {
 
     /// After a failure with the document possibly open: close it unsaved, then prove it is no longer
     /// open. `open` is true when it is (or may be) still open; `why` says why it was not closed.
-    static func abandon(_ target: URL, _ session: Session) async -> (open: Bool, why: String?) {
+    static func abandon(_ target: URL, _ session: Session, targetID: String? = nil) async -> (open: Bool, why: String?) {
         guard await isOpen(target, session) != false else { return (false, nil) }
+        if let targetID, (try? itemID(target, directory: true)) != targetID { return (true, "Project bundle changed") }
         let why = await session.close(target.path)
         return (await isOpen(target, session) != false, why)
     }
 
     /// Open in Logic, read live, save, close, then read the file Logic wrote.
-    static func roundTrip(target: URL, ops: [Operation], expected: [String: String],
-                          session: Session, verified: inout LogicProjectData?) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
+    static func roundTrip(target: URL, targetID: String, ops: [Operation], expected: [String: String],
+                          session originalSession: Session, verified: inout LogicProjectData?, recovery: inout [String: String]?) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
+        let dataURL = (try? projectDataURL(target))
+        let previous = dataURL.flatMap { recovery?[$0.path] }
+        var guarded = originalSession
+        guarded.save = { path in
+            if let dataURL, let previous, (try? generation(dataURL)) != previous { return false }
+            guard (try? itemID(target, directory: true)) == targetID else { return false }
+            return await originalSession.save(path)
+        }
+        let session = guarded
         var report: [String: Any] = [:]
         func fail(_ why: String) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
-            let left = await abandon(target, session)
+            let left = await abandon(target, session, targetID: targetID)
             report["document_left_open"] = left.open
             return (report, [why, left.open ? left.why : nil].compactMap { $0 }.joined(separator: ". "), left.open)
         }
-        let dataURL = (try? projectDataURL(target))
+        func bound() -> Bool { (try? itemID(target, directory: true)) == targetID }
         let before = dataURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
         let flex = ops.contains { op in
             switch op {
@@ -1362,6 +1408,7 @@ enum OfflineProjectEditor {
             }
         }
         if flex && Task.isCancelled { return (report, "cancelled before open", false) }
+        guard bound() else { return (report, "Project bundle changed before open", false) }
         guard await session.open(target.path) else { return await fail("Logic did not accept the open request") }
         var waited = 0.0
         while !(await isFront(target, session)) {
@@ -1391,6 +1438,11 @@ enum OfflineProjectEditor {
         guard await session.save(target.path) else {
             return await fail("Logic did not save the edited project")
         }
+        if recovery != nil, let dataURL {
+            if let saved = try? generation(dataURL) { recovery?[dataURL.path] = saved }
+            else { recovery = nil }
+        }
+        guard bound() else { return (report, "Project bundle changed before close", true) }
         // One close, not repeated: its result is read, and a refusal or an unknown result leaves the document as it is.
         let notClosed = await session.close(target.path)
         let stillOpen = await isOpen(target, session) != false
@@ -1398,6 +1450,7 @@ enum OfflineProjectEditor {
             report["document_left_open"] = stillOpen
             return (report, "Logic did not close the edited project" + (notClosed.map { ". \($0)" } ?? ""), stillOpen)
         }
+        guard bound() else { return (report, "Project bundle changed during close", false) }
         report["saved_and_closed"] = true
         let after = dataURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
         guard let after, before.map({ after > $0 }) ?? true else {

@@ -418,6 +418,7 @@ actor ChannelRouter {
     func route(
         operation: String,
         params: [String: String] = [:],
+        stopRequiresPlaybackRead: Bool = false,
         debugRestriction: DebugOnlyChannel = ChannelRouter.debugOnlyChannel,
         debugPassOperations: Set<String> = ChannelRouter.debugPassOperations
     ) async -> ChannelResult {
@@ -427,7 +428,9 @@ actor ChannelRouter {
 
         // An explicit Mackie request must never fall through to a different writer (#862).
         let configuredChain: [ChannelID]
-        if operation == "plugin.set_param_verified", params["unit"] == MCUChannel.pluginUnit {
+        if operation == "transport.stop", stopRequiresPlaybackRead {
+            configuredChain = defaultChain.filter { $0 == .accessibility }
+        } else if operation == "plugin.set_param_verified", params["unit"] == MCUChannel.pluginUnit {
             configuredChain = [.mcu]
         } else if (operation == "mixer.set_volume" || operation == "mixer.set_pan"),
                   AXMixerStripBinding.current != nil || !(channels[.mcu] is MCUChannel) {

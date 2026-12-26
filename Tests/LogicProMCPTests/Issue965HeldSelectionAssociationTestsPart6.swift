@@ -775,6 +775,36 @@ extension Issue965HeldSelectionAssociationTests {
         f.headers.map { f.builder.attributeValue($0, kAXSelectedAttribute as String) as? Bool }
     }
 
+    @Test("After an inert rail write, only a positive held Mixer capability permits a selection",
+          arguments: [true, false])
+    func mixerSelectionCapabilitySettles(recovers: Bool) async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        configureTracksViewMixerOrder(f) { $0 }
+        f.routingSettableRead = { element, attribute in
+            guard CFEqual(element, f.mixer), attribute == kAXSelectedChildrenAttribute as String else { return }
+            f.builder.setAttributeSettable(element, attribute, false)
+            f.routingSettableRead = { current, key in
+                if CFEqual(current, f.mixer), key == kAXSelectedChildrenAttribute as String {
+                    f.builder.setAttributeSettable(current, key, recovers)
+                }
+            }
+        }
+        defer { f.routingSettableRead = nil }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let association = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            let pairs = await association.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                allHeldHeaders: true)
+            #expect(f.mixerSelectionWrites.count == (recovers ? 4 : 0))
+            #expect(pairs.count == (recovers ? 4 : 0))
+            #expect(selectedHeaders(f) == [true, false, false, false])
+        }
+    }
+
     @Test("Logic 13 Tracks-view Mixer fallback challenges unclaimed strips before strips already paired")
     func mixerFallbackPrefersStripsNotAlreadyObservedForAnotherHeader() async throws {
         let f = try Fixture(withViewport: true, fourTracks: true)

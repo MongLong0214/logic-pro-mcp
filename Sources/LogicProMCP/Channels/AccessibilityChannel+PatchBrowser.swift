@@ -416,9 +416,9 @@ extension AccessibilityChannel {
             let bar: AXUIElement? = scroll.flatMap { AXHelpers.getAttribute($0, "AXVerticalScrollBar", runtime: ax) }
             func position() -> NSNumber? { bar.flatMap { AXHelpers.getAttribute($0, "AXValue", runtime: ax) } }
             let offset = position()
-            // A table can be a direct child of the panel with no exposed scroll bar.
-            // Only a position we captured can fail its restoration readback.
-            if offset == nil { extras["scroll_unreadable"] = true }
+            // A direct child of the panel may have no scrollbar at all.
+            let scrollUnreadable = bar != nil && offset == nil
+            if scrollUnreadable { extras["scroll_unreadable"] = true }
             let priorCount = ranges.count(table)
             var saved: PatchBrowser.Sort?
             func text(_ value: String) -> Bool {
@@ -426,7 +426,7 @@ extension AccessibilityChannel {
             }
             func restoreSorted(forFallback: Bool = false) async -> [String: Any] {
                 mark("restore_start")
-                var failed: [String] = []
+                var failed: [String] = scrollUnreadable ? ["scroll_unreadable"] : []
                 if let saved {
                     if saved.key != AXLocalePolicy.patchBrowserName.canonical, (try? await browser.sort(more, app: app, window: window, to: saved)) != saved { failed.append("sort_or_direction") }
                 } else if !forFallback { failed.append("sort_unverified") }
@@ -492,11 +492,12 @@ extension AccessibilityChannel {
                 // entering the original exact-match search on this same panel.
                 let restored = await restoreSorted(forFallback: true)
                 let failed = restored["browser_unrestored"] as? [String] ?? ["unknown"]
-                guard failed.isEmpty,
+                guard failed.allSatisfy({ $0 == "scroll_unreadable" }),
                       !Task.isCancelled, !AXHelpers.requestDeadlineReached else {
                     _ = await close()
                     return refuse(.readbackUnavailable, "Could not restore the Browser before retrying", restored)
                 }
+                if scrollUnreadable { extras["browser_unrestored"] = failed }
                 extras["sort_unavailable"] = true
                 mark("sort_unavailable")
                 break sortedLookup
@@ -640,15 +641,16 @@ extension AccessibilityChannel {
                 original == patch ? .noopUnobservable : .readbackMismatch, extras: extras))
         }
         extras["lookup_method"] = "browser_search"
+        let scrollVerified = extras["scroll_unreadable"] == nil
         let originalCount = browser.rows.count
         guard originalCount > 0 else {
             let closed = await close()
-            return refuse(.libraryPanelUnavailable, "Browser rows unavailable", ["browser_restored": closed])
+            return refuse(.libraryPanelUnavailable, "Browser rows unavailable", ["browser_restored": closed && scrollVerified])
         }
         let typed = browser.searchText ?? ""
         guard browser.filterButtons(patch).isEmpty else {
             let closed = await close()
-            return refuse(.unsupportedState, "the Browser is already filtered by \"\(patch)\"; remove that filter", ["browser_restored": closed])
+            return refuse(.unsupportedState, "the Browser is already filtered by \"\(patch)\"; remove that filter", ["browser_restored": closed && scrollVerified])
         }
         let foreignFilter = browser.isFiltered
 
@@ -664,7 +666,7 @@ extension AccessibilityChannel {
             let text = (browser.searchText ?? "") == typed
             let closed = await close()
             mark("restore_end")
-            return removed && text && closed
+            return removed && text && closed && scrollVerified
         }
         // A filter chip can appear before Logic replaces the previous results.
         // Confirm once and select at most once. Removing our chip can
