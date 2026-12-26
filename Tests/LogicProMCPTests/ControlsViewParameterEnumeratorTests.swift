@@ -1417,3 +1417,178 @@ private func trimmed(_ value: String) -> String? {
     let result = value.trimmingCharacters(in: .whitespacesAndNewlines)
     return result.isEmpty ? nil : result
 }
+
+@Suite("Raum 1.3.7 Controls Mix")
+struct RaumMixTests {
+    private func fixture(rows: [RowFixture] = measuredRows) -> ControlsFixture {
+        var rows = rows
+        for i in rows.indices where rows[i].controlRole == .slider {
+            rows[i].additionalControlRole = .slider
+        }
+        let f = makeControlsFixture(rows: rows)
+        let b = f.builder
+        b.setRole(b.element(90245), "AXValueIndicator")
+        b.setChildren(b.element(90244), [90241, 90242, 90245, 90243].map { b.element($0) })
+        for id in [90242, 90243, 90245] {
+            b.setAttribute(b.element(id), "AXValue", 5000)
+        }
+        b.removeAttribute(b.element(90243), "AXValueDescription")
+        b.setAttribute(b.element(90243), "AXMinValue", 0)
+        b.setAttribute(b.element(90243), "AXMaxValue", 10000)
+        b.setAttribute(b.element(90243), "AXEnabled", true)
+        return f
+    }
+
+    private func sample(_ f: ControlsFixture, build: String = RaumMix.build) -> RaumMix.Sample? {
+        guard let result = ControlsViewParameterEnumerator.enumerate(
+            in: f.window, buildFingerprint: build, runtime: f.runtime
+        ) else { return nil }
+        return RaumMix.sample(result, window: f.window, runtime: f.runtime)
+    }
+
+    @Test func batchCarriesVerifiedBeforeAndRejectsMissingReadback() throws {
+        let ref = "mix@bound"
+        let request: [String: Any] = ["param": ref, "unit": "%", "value": 80, "expected_before": 50]
+        let change = try #require(OSCChannel.raumChange(request))
+        #expect(change.expected == 50)
+        #expect(OSCChannel.raumChange(request.merging(["value": 65]) { _, new in new }) == nil)
+        let result = ChannelResult.success(HonestContract.encodeV2StateA(extras: [
+            "param": ref, "before": 50, "observed": 80, "write_attempted": true,
+            "target_identity": ["insert": 2], "unit": "%", "build_fingerprint": RaumMix.build,
+        ]))
+        let receipt = try #require(OSCChannel.raumReceipt(result, ref: ref, value: 80))
+        #expect(receipt.item.before.holds(0.5, "50.0 %"))
+        #expect(receipt.item.after.holds(0.8, "80.0 %"))
+        #expect(OSCChannel.raumReceipt(.error(result.message), ref: ref, value: 80) == nil)
+        #expect(OSCChannel.raumReceipt(result, ref: "other", value: 80) == nil)
+    }
+
+    @Test func sameBuildReplacementInvalidatesReference() throws {
+        let b = fixture().builder
+        let binding = RaumMix.Binding()
+        let key = try #require(binding.resolve(nil, owner: 1, signature: "same", elements: [b.element(90243)]))
+        #expect(binding.resolve(key, owner: 1, signature: "same", elements: [b.element(90243)]) == key)
+        #expect(binding.resolve(key, owner: 1, signature: "same", elements: [b.element(90244)]) == nil)
+        #expect(binding.resolve(key, owner: 1, signature: "same", elements: [b.element(90243)]) == nil)
+    }
+
+    @Test func everyCompoundRowNeedsBothSliders() {
+        for index in measuredRows.indices where measuredRows[index].controlRole == .slider {
+            let f = fixture()
+            let base = 90100 + index * 20
+            f.builder.setChildren(f.builder.element(base + 4), [f.builder.element(base + 1), f.builder.element(base + 2)])
+            #expect(sample(f) == nil)
+        }
+    }
+
+    @Test func readOnlyMixOutsideWritePair() throws {
+        let f = fixture()
+        for id in [90242, 90243, 90245] { f.builder.setAttribute(f.builder.element(id), "AXValue", 6500) }
+        f.builder.setAttribute(f.builder.element(90242), "AXValueDescription", "65.0 %")
+        f.builder.setAttributeSettable(f.builder.element(90243), "AXValue", false)
+        let result = try #require(ControlsViewParameterEnumerator.enumerate(
+            in: f.window, buildFingerprint: RaumMix.build, runtime: f.runtime))
+        #expect(RaumMix.percent(result.rowObservations) == 65)
+        #expect(sample(f) == nil)
+    }
+
+    @Test func buildRequiresExactComponentAndImage() {
+        let unit: [String: Any] = ["type": "aufx", "manufacturer": "-NI-", "subtype": "Ni$Q", "version": 66311]
+        let info: [String: Any] = ["CFBundleIdentifier": "com.native-instruments.Raum.component",
+                                   "CFBundleVersion": "1.3.7", "AudioComponents": [unit]]
+        #expect(RaumMix.matches(info: info, digest: RaumMix.build))
+        #expect(!RaumMix.matches(info: info, digest: "different"))
+        var changed = info
+        changed["CFBundleVersion"] = "1.3.8"
+        #expect(!RaumMix.matches(info: changed, digest: RaumMix.build))
+        changed = info
+        changed["AudioComponents"] = [unit, unit]
+        #expect(!RaumMix.matches(info: changed, digest: RaumMix.build))
+    }
+
+    @Test func inactiveColonLabelsRemainRefused() throws {
+        var rows = measuredRows
+        rows[2].label = "-:"
+        rows[3].label = "-:"
+        rows[3].additionalControlRole = .slider
+        let f = fixture(rows: rows)
+        let result = try #require(ControlsViewParameterEnumerator.enumerate(
+            in: f.window, buildFingerprint: RaumMix.build, runtime: f.runtime))
+        #expect(result.rowObservations[2].classification == .refusedPlaceholderLabel)
+        #expect(result.rowObservations[3].classification == .refusedPlaceholderLabel)
+        #expect(result.rowObservations[3].controlRoles == ["AXSlider", "AXSlider"])
+        #expect(!result.manifest.parameters.contains(where: { $0.name == "-" }))
+    }
+
+    @Test func refusesChangedBuildMissingPageDuplicateAndUnconfirmedRange() throws {
+        let f = fixture()
+        let original = try #require(sample(f))
+        #expect(original.permits(original.parameter))
+        #expect(!original.permits(original.parameter + "-stale"))
+        #expect(!original.permits(original.parameter.replacingOccurrences(of: RaumMix.build, with: "1.3.8")))
+        #expect(sample(f, build: "1.3.8") == nil)
+        #expect(sample(fixture(rows: Array(measuredRows.dropLast()))) == nil)
+        var duplicate = measuredRows
+        duplicate[12].label = "Mix:"
+        #expect(sample(fixture(rows: duplicate)) == nil)
+        f.builder.setAttribute(f.builder.element(90243), "AXMaxValue", 9999)
+        #expect(sample(f) == nil)
+        #expect(RaumMix.raw(percent: 50.01) == nil)
+        #expect(RaumMix.raw(percent: -1) == nil)
+    }
+
+    @Test func noWriteOnLateDriftOrUnconfirmedDisplay() throws {
+        let f = fixture()
+        let before = try #require(sample(f))
+        let outcome = RaumMix.apply(before, percent: 80, current: { true }, set: { _, _ in nil },
+                                    read: { Issue.record("no action was attempted"); return nil })
+        #expect(outcome == .refused)
+        f.builder.setAttribute(f.builder.element(90245), "AXValue", 8000)
+        #expect(sample(f) == nil)
+        f.builder.setAttribute(f.builder.element(90245), "AXValue", 5000)
+        f.builder.setAttribute(f.builder.element(90243), "AXValueDescription", "50.0 %")
+        #expect(sample(f) == nil)
+    }
+
+    @Test func repeatRestoreAndNoOpUseOnlyRawSlider() throws {
+        let f = fixture()
+        var writes = 0
+        for target in [80, 80, 50, 80, 50] {
+            let before = try #require(sample(f))
+            let outcome = RaumMix.apply(before, percent: target, current: { true }, set: { element, raw in
+                writes += 1
+                #expect(CFEqual(element, f.builder.element(90243)))
+                for id in [90242, 90243, 90245] {
+                    f.builder.setAttribute(f.builder.element(id), "AXValue", raw)
+                }
+                f.builder.setAttribute(f.builder.element(90242), "AXValueDescription", "\(target).0 %")
+                return true
+            }, read: { sample(f) })
+            #expect(outcome == .verified(attempted: before.raw != target * 100))
+        }
+        #expect(writes == 4)
+        #expect(sample(f)?.raw == 5000)
+    }
+
+    @Test func staleFeedbackLostReadbackAndCancellationNeverReplay() throws {
+        let f = fixture()
+        let before = try #require(sample(f))
+        for failure in ["timeout", "lost", "stale", "rejected", "unrelated"] {
+            var writes = 0
+            let result = RaumMix.apply(before, percent: 80, current: { failure != "timeout" }, set: { _, _ in
+                writes += 1
+                return failure != "rejected"
+            }, read: {
+                if failure == "lost" { return nil }
+                if failure == "unrelated" {
+                    for id in [90242, 90243, 90245] { f.builder.setAttribute(f.builder.element(id), "AXValue", 8000) }
+                    f.builder.setAttribute(f.builder.element(90242), "AXValueDescription", "80.0 %")
+                    f.builder.setAttribute(f.builder.element(90122), "AXValue", "changed")
+                }
+                return sample(f)
+            })
+            #expect(writes == (failure == "timeout" ? 0 : 1))
+            #expect(result == (failure == "timeout" ? .refused : .unknown))
+        }
+    }
+}

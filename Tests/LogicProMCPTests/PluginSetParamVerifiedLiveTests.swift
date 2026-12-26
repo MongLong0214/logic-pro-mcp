@@ -9147,3 +9147,47 @@ func testIssue955ReadAcquisitionStopsWhenRankingEndsCustody(_ param: String, _ c
     #expect(before.reportingChange(to: before, in: result).message == result.message)
     #expect(before.reportingChange(to: Snapshot(document: "b", selected: [0]), in: result).message == result.message)
 }
+
+@Test(arguments: ["changedBuild", "absentPage", "duplicate", "noInsertRef", "badUnit", "outsidePair"])
+func testIssue306RaumRefusesBeforeAnyAction(_ fault: String) async throws {
+    let fixture = LiveFixture(
+        pluginSlotName: "Raum",
+        pluginSlotNamesByTrack: fault == "duplicate" ? [0: [0: "Raum", 6: "Raum"]] : [:],
+        pluginWindowStaticTextValues: ["보기:", "Raum", trackName],
+        controlsViewRowLabel: "Mix:", controlsViewInitiallySelected: fault != "absentPage", viewSettleDelay: 0)
+    fixture.builder.setAttribute(fixture.builder.element(1001), kAXDocumentAttribute as String,
+                                 URL(fileURLWithPath: expectedPath).absoluteString)
+    let runtime = parameterReadRuntime(fixture)
+    var params = [
+        "track": "0", "insert": "6", "plugin": "Raum",
+        "project_expected_path": expectedPath, "expected_track_name": trackName,
+        "expected_slot_read_status": "ok", "expected_plugin_identity": "Raum",
+    ]
+    let object: [String: Any]
+    if fault == "changedBuild" {
+        params["expected_build_fingerprint"] = "sha256:" + String(repeating: "0", count: 64)
+        let result = await AccessibilityChannel.defaultGetHostParameterManifest(params: params, runtime: runtime)
+        object = try #require(sharedJSONObject(result.message))
+        #expect(object["error"] as? String == "readback_unavailable")
+        #expect(object["mix_parameter_ref"] == nil)
+    } else {
+        if fault == "noInsertRef" { params.removeValue(forKey: "expected_plugin_identity") }
+        params["mode"] = "duplicate_applyback"
+        params["value"] = fault == "outsidePair" ? "79" : "80"
+        params["unit"] = fault == "badUnit" ? "dB" : "%"
+        params["param"] = "mix@\(RaumMix.build)/stale"
+        object = await runLive(fixture: fixture, params: params, runtime: runtime)
+        let expected = switch fault {
+        case "duplicate": "window_identity_unresolved"
+        case "absentPage": "plugin_view_not_confirmed"
+        default: "invalid_params"
+        }
+        #expect(object["error"] as? String == expected)
+    }
+    #expect(object["state"] as? String == "C")
+    let objectWriteAttempted = try #require(object["write_attempted"] as? Bool)
+    #expect(!objectWriteAttempted)
+    #expect(fixture.axActions.value.isEmpty)
+    #expect(fixture.targetOpenControlPressCount.value == 0)
+    #expect(fixture.sliderWriteCount.value == 0)
+}
