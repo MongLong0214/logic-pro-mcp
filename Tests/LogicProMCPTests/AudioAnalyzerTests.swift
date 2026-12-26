@@ -92,9 +92,10 @@ private func measureOnlyPolicy() -> AudioAnalyzer.AnalysisPolicy {
     #expect(abs(result.peakDbfs - (-6.0206)) < 0.1)
     #expect(abs(result.rmsDbfs - (-9.031)) < 0.15)
 
-    // Honesty contract: LUFS/true-peak/spectral stay unmeasured (null/empty); the
+    // Honesty contract: spectral stays unmeasured (null/empty); the legacy
     // loudness estimate is exactly the RMS dBFS value, not a real LUFS measurement.
-    #expect(result.truePeakDbfs == nil)
+    #expect(result.truePeakDbfs == result.loudness?.truePeakDbtp)
+    #expect(result.loudness?.method == "itu_r_bs1770_4")
     #expect(result.spectralCentroidHz == nil)
     #expect(result.frequencyPeaks.isEmpty)
     #expect(result.loudnessEstimateLufs == result.rmsDbfs)

@@ -610,7 +610,23 @@ Not supported: moving tracks into or out of an existing stack, and Aux tracks.
 
 ### `logic_audio`
 
-`analyze_file` inspects an existing audio artifact and reports duration, level, silence ratio, and verification status. It does not mutate Logic.
+`analyze_file` inspects an existing audio artifact and reports duration, level, loudness, silence ratio, and verification status. It does not mutate Logic.
+
+Its `loudness` object is measured per ITU-R BS.1770-4 and EBU R128, in process, over the whole decoded file:
+
+| Field | Meaning |
+|---|---|
+| `method` | `itu_r_bs1770_4` |
+| `integrated_lufs` | K-weighted loudness of 400 ms blocks with 75% overlap, gated at -70 LUFS and then 10 LU below the mean of the blocks above -70 LUFS. `null` with `integrated_unavailable_reason` when the file is shorter than 400 ms, silent, sampled outside 8–768 kHz, or longer than about 4 hours |
+| `loudness_range_lu` | EBU Tech 3342 loudness range over 3 s windows. `null` with `loudness_range_unavailable_reason`, also when the file is shorter than 3 s |
+| `true_peak_dbtp` | Peak after oversampling, never below the sample peak. `true_peak_oversampling` is 4 up to 50 kHz, 2 up to 100 kHz and 1 above, where it is the sample peak |
+| `momentary_max_lufs`, `short_term_max_lufs` | Loudest 400 ms and 3 s window |
+| `block_count`, `gated_block_count` | 400 ms blocks measured, and those that passed both gates |
+| `complete` | `true` when the integrated loudness was measured from a file that was not truncated and holds no NaN or infinite sample (such a sample counts as 0) |
+
+Channels are weighted by the labels in the file: LFE is left out, the surround pair counts at 1.41 (the side pair when the file has two) and every other channel at 1.0. Without labels, a 6-channel file is read as L R C LFE Ls Rs and a 5-channel file as L R C Ls Rs. A mono file is one channel, so it reads 3 LU below the same signal on two channels.
+
+`true_peak_dbfs` repeats `true_peak_dbtp`; the field was absent before. `loudness_estimate_lufs` keeps its earlier meaning: it is `rms_dbfs`, not a LUFS measurement, and `loudness_method` still says `rms_estimate`. `loudness` is absent when the file could not be analyzed.
 
 `analyze_spectrum` optionally accepts `target_curve: [{center_hz, energy_dbfs}]`. These are absolute per-band energy targets under the returned analysis policy, not EQ gains. Supply 2 through the shipped grid's band count (60 with the current configuration) strictly ascending unique points, numeric frequencies from 20 through 20,000 Hz, and energies from the analysis floor (-80 currently) through 0 dBFS. Points outside those limits, non-finite values, numeric strings, missing or extra point fields are refused before opening the artifact. With a curve, the response contains `analysis` (including SHA-256 file-content binding, native sample rate, channel interpretation, duration and window count) and `targetCurveComparison`. The latter retains the submitted points and, for each analysis band, a target interpolated linearly in dB over log frequency and `deltaDb` (target minus observed). It never extrapolates. Outside-span, unmeasured and floor-censored bands omit a numeric difference and explain why; `complete` means every analysis band is comparable, not merely a favorable subset. Incomplete artifact analysis is refused as `incomplete_input`. There is no level normalization, musical-quality judgment or gain/EQ application. Without `target_curve`, the existing flat analysis response is unchanged.
 
