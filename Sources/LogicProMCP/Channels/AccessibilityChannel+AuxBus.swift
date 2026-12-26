@@ -83,9 +83,32 @@ extension AuxBus {
 struct AuxFace: Equatable, Sendable {
     let routing: AuxBus.Strip
     let controls: [String]
-    let format: String
-    let volumeRaw: Double
-    let panRaw: Double
+    let format: String?
+    let volumeRaw: Double?
+    let panRaw: Double?
+
+    var unreadSettings: [String] {
+        var missing: [String] = []
+        if format == nil { missing.append("format") }
+        if volumeRaw == nil { missing.append("volume") }
+        if panRaw == nil { missing.append("pan") }
+        return missing
+    }
+
+    // The original receipt protects the entire control census. Additional
+    // typed discovery must not turn a missing secondary read into an edit.
+    func matchesSettings(_ other: AuxFace, strict: Bool, extras: inout [String: Any]) -> Bool {
+        let unread = Set(unreadSettings + other.unreadSettings)
+        if !unread.isEmpty {
+            extras["aux_settings_unread"] = unread.sorted()
+            extras["aux_settings_reason"] = "No unique typed value on both readings"
+            if strict { return false }
+        }
+        if let format, let next = other.format, format != next { return false }
+        if let volumeRaw, let next = other.volumeRaw, volumeRaw != next { return false }
+        if let panRaw, let next = other.panRaw, panRaw != next { return false }
+        return true
+    }
 
     var hasDirectOutput: Bool {
         switch routing.outputAssignment {
@@ -178,17 +201,19 @@ extension AccessibilityChannel {
                   case .text(let label)? = node.fields[kAXDescriptionAttribute] else { return false }
             return AXLocalePolicy.mixerChannelModeControl.matches(label, mode: .exactStrict)
         }
-        guard formats.count == 1, case .text(let format)? = formats[0].fields[kAXValueAttribute],
-              !format.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let fader = AXLogicProElements.findVolumeFader(in: strip, runtime: ax, requireUnique: true),
-              let pan = AXLogicProElements.findPanControl(in: strip, runtime: ax, requireUnique: true),
-              !CFEqual(fader, pan),
-              let level: AnyObject = AXHelpers.getAttribute(fader, kAXValueAttribute as String, runtime: ax),
-              let position: AnyObject = AXHelpers.getAttribute(pan, kAXValueAttribute as String, runtime: ax),
-              let volumeRaw = AXLogicProElements.finiteCFNumber(level),
-              let panRaw = AXLogicProElements.finiteCFNumber(position) else { return nil }
+        var format: String?
+        if formats.count == 1, case .text(let label)? = formats[0].fields[kAXValueAttribute],
+           !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { format = label }
+        func scalar(_ control: AXUIElement?) -> Double? {
+            guard let control, let raw: AnyObject = AXHelpers.getAttribute(control, kAXValueAttribute as String, runtime: ax)
+            else { return nil }
+            return AXLogicProElements.finiteCFNumber(raw)
+        }
+        let fader = AXLogicProElements.findVolumeFader(in: strip, runtime: ax, requireUnique: true)
+        let pan = AXLogicProElements.findPanControl(in: strip, runtime: ax, requireUnique: true)
+        let same = fader.map { f in pan.map { CFEqual(f, $0) } ?? false } ?? false
         return AuxFace(routing: routing(of: strip, runtime: ax), controls: controls,
-            format: format, volumeRaw: volumeRaw, panRaw: panRaw)
+            format: format, volumeRaw: same ? nil : scalar(fader), panRaw: same ? nil : scalar(pan))
     }
 
     private static let auxMeters = [AXLocalePolicy.mixerGainReductionMeterControl, AXLocalePolicy.mixerPeakLevelMeter]
@@ -258,7 +283,7 @@ extension AccessibilityChannel {
     /// send or output goes to a bus; for a bus no strip reads, Logic itself makes the Aux. A second call finds the connection and writes nothing.
     static func ensureAuxBus(
         params: [String: String], runtime: AXLogicProElements.Runtime = .production,
-        timing: MixerPopupTiming = .live
+        timing: MixerPopupTiming = .live, requireInitialSettings: Bool = ApprovedSessionRepair.current != nil
     ) async -> ChannelResult {
         let operation = "mixer.ensure_aux_bus_verified", ax = runtime.ax
         var extras = SagaWire.sessionFields
@@ -421,8 +446,11 @@ extension AccessibilityChannel {
             }
 
             if ApprovedSessionRepair.current != nil, let bus {
-                guard await sideChainsExclude(bus, in: original, whole: whole, document: project,
-                    runtime: runtime, timing: timing), unchanged() else {
+                let scan = await sideChainConsumers(bus, in: original, whole: whole, document: project,
+                    runtime: runtime, timing: timing)
+                if !scan.unread.isEmpty { extras["side_chain_unread"] = scan.unread }
+                if let consumer = scan.consumer { extras["side_chain_consumer"] = consumer }
+                guard scan.consumer == nil, scan.unread.isEmpty, unchanged() else {
                     return refuse(.routingDependencyUnknown, "A sidechain uses this bus or could not be checked.")
                 }
             }
@@ -646,13 +674,25 @@ extension AccessibilityChannel {
                 extras["initial_aux"] = extras["created_aux"]
                 extras["initial_controls"] = face?.controls
                 if let face {
-                    extras["initial_settings"] = ["format": face.format, "volume_raw": face.volumeRaw,
-                        "pan_raw": face.panRaw] as [String: Any]
+                    var settings: [String: Any] = [:]
+                    settings["format"] = face.format
+                    settings["volume_raw"] = face.volumeRaw
+                    settings["pan_raw"] = face.panRaw
+                    extras["initial_settings"] = settings
+                    if !face.unreadSettings.isEmpty {
+                        extras["initial_settings_unread"] = face.unreadSettings
+                        extras["initial_settings_reason"] = "No unique control with a readable typed value"
+                    }
+                    if face.routing.outputAssignment == nil {
+                        extras["initial_output_unread"] = "No typed output assignment"
+                    }
                 }
             }
             guard currentTracks == tracks, await journal.owns(claim), current(),
                   drawing.held(in: connected, runtime: ax),
-                  !creating || (face?.hasDirectOutput == true && face?.routing.occupiedSends.isEmpty == true
+                  !creating || (face != nil && face?.routing.occupiedSends.isEmpty == true
+                      && (face?.hasDirectOutput == true || (!requireInitialSettings && face?.routing.outputAssignment == nil))
+                      && (!requireInitialSettings || face?.unreadSettings.isEmpty == true)
                       && face?.routing == landed.created.map({ after[$0] })) else {
                 return unsure(.readbackUnavailable, "Inspect the source, Aux and Arrange tracks. No further configuration or deletion is authorized.")
             }
@@ -753,6 +793,7 @@ extension AccessibilityChannel {
                     guard next.retainsReceiver(drawing, at: index),
                           let old = face, let live = auxFace(of: next.elements[index], runtime: runtime),
                           live.routing == next.routes[index], old.controls == live.controls,
+                          old.matchesSettings(live, strict: requireInitialSettings, extras: &extras),
                           live.routing.input == old.routing.input, live.routing.sameSends(as: old.routing),
                           live.routing.name == old.routing.name || (name != nil && live.routing.name == name),
                           live.routing.output == old.routing.output || (output != nil && live.routing.outputAssignment == output)
@@ -803,7 +844,10 @@ extension AccessibilityChannel {
                     let aux = drawing.elements[created]
                     if !(await chooseOutput(output, of: aux, at: created, in: active, timing: timing, runtime: ax,
                                            isCurrent: { current() && drawing.held(in: whole, runtime: ax) && alone(drawing.elements[landed.source], active.mixer)
-                                               && auxFace(of: aux, runtime: runtime) == live })) {
+                                               && auxFace(of: aux, runtime: runtime).map({ now in
+                                                   now.routing == live.routing && now.controls == live.controls
+                                                       && live.matchesSettings(now, strict: requireInitialSettings, extras: &extras)
+                                               }) == true })) {
                         missed.append("output")
                         extras["not_done"] = missed
                         if !OperationTraceContext.canPrepareMenu {
@@ -944,7 +988,7 @@ extension AccessibilityChannel {
         guard let aux = receipt.auxIndex, let face = receipt.created,
               face.routing.inputBus == receipt.bus, face.routing.occupiedSends.isEmpty,
               let before = receipt.outputBefore, auxStopped(runtime) else { return false }
-        guard face.hasDirectOutput else { return false }
+        guard face.hasDirectOutput, face.unreadSettings.isEmpty else { return false }
         let ax = runtime.ax
         let reading = await WholeMixer.withView(runtime: runtime, timing: .live,
             refusing: { hint, _ in .error(hint) }, body: { whole in

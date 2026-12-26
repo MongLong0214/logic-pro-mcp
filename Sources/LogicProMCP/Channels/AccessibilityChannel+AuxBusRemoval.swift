@@ -2,32 +2,49 @@
 import Foundation
 
 extension AccessibilityChannel {
-    static func sideChainsExclude(_ bus: Int, in drawing: AuxBus.Drawing, whole: WholeMixer,
-                                  document: String, runtime: AXLogicProElements.Runtime,
-                                  timing: MixerPopupTiming) async -> Bool {
-        let elements = drawing.elements
-        let ax = runtime.ax
-        for element in elements {
-            guard let slots = AXLogicProElements.audioPluginInsertSlots(in: element, runtime: ax) else {
-                return false
+    // An unread insert is neither a consumer nor proof of absence. Scan past
+    // it so a later checked bus still protects the connection.
+    static func sideChainConsumers(_ bus: Int, in drawing: AuxBus.Drawing, whole: WholeMixer,
+                                   document: String, runtime: AXLogicProElements.Runtime,
+                                   timing: MixerPopupTiming) async -> (consumer: String?, unread: [String]) {
+        var unread: [String] = []
+        for (index, element) in drawing.elements.enumerated() {
+            guard let slots = AXLogicProElements.audioPluginInsertSlots(in: element, runtime: runtime.ax) else {
+                unread.append("strip \(index) insert slots unavailable")
+                continue
             }
             for slot in slots where slot.occupied {
-                guard let plugin = slot.name else { return false }
+                let location = "strip \(index) slot \(slot.index)"
+                guard let plugin = slot.name else {
+                    unread.append(location + " plug-in name unavailable")
+                    continue
+                }
                 let owner = AXMixerStripBinding.Binding(window: whole.window, mixer: whole.mixer,
                     strip: element, document: document)
                 let result = await AXMixerStripBinding.$current.withValue(owner) {
                     await sideChain(params: ["slot": String(slot.index), "plugin_name": plugin],
                         writing: false, runtime: runtime, timing: timing)
                 }
-                guard result.isSuccess, let body = SagaWire.jsonObject(result.message) as? [String: Any],
-                      body["state"] as? String == "A", body["mixer_view_restored"] as? Bool == true,
-                      body["window_closed"] as? Bool != false,
-                      let source = body["source"] as? [String: Any], let kind = source["kind"] as? String,
-                      ["none", "input"].contains(kind) || (kind == "bus" && source["number"] as? Int != nil
-                          && source["number"] as? Int != bus) else { return false }
+                let body = SagaWire.jsonObject(result.message) as? [String: Any]
+                let label = location + " " + plugin
+                guard result.isSuccess, body?["state"] as? String == "A",
+                      let source = body?["source"] as? [String: Any], let kind = source["kind"] as? String else {
+                    unread.append(label + " " + (body?["error"] as? String ?? "source unavailable"))
+                    continue
+                }
+                if kind == "bus", source["number"] as? Int == bus { return (label, unread) }
+                if let reasons = body?["dependency_reasons"] as? [String] {
+                    unread += reasons.map { label + " " + $0 }
+                }
+                if !["none", "input"].contains(kind) && !(kind == "bus" && source["number"] is Int) {
+                    unread.append(label + " bus dependency unresolved")
+                }
+                if body?["mixer_view_restored"] as? Bool != true || body?["window_closed"] as? Bool == false {
+                    unread.append(label + " editor or Mixer restoration unverified")
+                }
             }
         }
-        return drawing.held(in: whole, runtime: ax) && whole.routing(runtime: ax) == drawing.routes
+        return (nil, unread)
     }
 
     /// `remove_aux_bus_verified` (#967): takes back what one `ensure_aux_bus_verified` made, the connection first and then
@@ -103,11 +120,14 @@ extension AccessibilityChannel {
                     return refuse(.staleSnapshot, "Bus \(receipt.bus) is no longer read by just the Aux that was made. What was made stays.",
                                   ["left": "everything", "receivers": readers])
                 }
-                guard start.retainsReceiver(receipt.drawing, at: readers[0]) else { return changed(["aux_identity"]) }
+                guard start.retainsReceiver(receipt.drawing, at: readers[0]) else {
+                    return changed(["aux_identity"], at: readers[0])
+                }
                 guard let face = auxFace(of: elements[readers[0]], runtime: runtime) else {
                     return changed(["aux_controls_or_plugin_slots"], at: readers[0])
                 }
-                guard face == created else { return changed(created.changes(to: face), at: readers[0]) }
+                guard face.routing == created.routing, face.controls == created.controls,
+                      created.matchesSettings(face, strict: compensatingRepair, extras: &extras) else { return changed(created.changes(to: face), at: readers[0]) }
                 let unread = before.indices.filter { $0 != source && !before[$0].unknown.isEmpty }
                 let others = before.indices.filter { $0 != source && before[$0].feeds(receipt.bus) }
                 guard others.isEmpty, unread.isEmpty else {
@@ -124,10 +144,14 @@ extension AccessibilityChannel {
                     return refuse(.staleSnapshot, "A track has the name of the Aux and can hold automation. What was made stays.",
                                   ["left": "everything", "changed_since": ["aux_track"]])
                 }
-                guard await sideChainsExclude(receipt.bus, in: start, whole: whole,
-                    document: receipt.document, runtime: runtime, timing: timing) else {
-                    return changed(["side_chain_consumer_or_unreadable"])
+                let scan = await sideChainConsumers(receipt.bus, in: start, whole: whole,
+                    document: receipt.document, runtime: runtime, timing: timing)
+                if !scan.unread.isEmpty { extras["side_chain_unread"] = scan.unread }
+                if let consumer = scan.consumer {
+                    extras["side_chain_consumer"] = consumer
+                    return changed(["side_chain_consumer"])
                 }
+                if compensatingRepair && !scan.unread.isEmpty { return changed(["side_chain_unread"]) }
                 aux = readers[0]
             }
 
@@ -155,7 +179,8 @@ extension AccessibilityChannel {
                 guard let face = auxFace(of: drawing.elements[aux], runtime: runtime),
                       let created = receipt.created else { return "aux_controls_or_plugin_slots" }
                 guard face.routing == drawing.routes[aux] else { return "aux_routing" }
-                guard face.controls == created.controls else {
+                guard face.controls == created.controls,
+                      created.matchesSettings(face, strict: compensatingRepair, extras: &extras) else {
                     extras["aux_changes"] = created.changes(to: face)
                     return "aux_controls"
                 }

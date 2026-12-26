@@ -55,11 +55,32 @@ extension AccessibilityChannel {
                 return refuse(.duplicatePluginEditorAlreadyOpen, "Two '\(observed)' are on this strip and a window of one is open, so it cannot be told whose it is. Close it first.")
             }
             if window == nil {
-                guard let button = rankedPluginSlotOpenControls(in: slots[slotIndex].element, runtime: ax).first(where: { $0.rank == 0 })?.element else {
-                    return refuse(.windowOpenFailed, "The slot shows no single control that opens the plug-in's window.")
-                }
-                for _ in 0..<2 where window == nil {
-                    _ = AXHelpers.performAction(button, kAXPressAction as String, runtime: ax)
+                // LB-190: Open can redraw after a swallowed press. Only its
+                // button may change. Never press a cached button on retry.
+                for attempt in 0..<2 where window == nil {
+                    if attempt > 0 {
+                        guard let (index, held) = AXPluginTrackBinding.requestedStrip(
+                            track: track ?? -1, mixer: mixer, runtime: runtime),
+                              index == position, CFEqual(held, strip),
+                              case .success(let currentName?) = AXPluginInstanceIdentity.stripNameResult(held, runtime: ax),
+                              currentName.utf8.elementsEqual(name.utf8),
+                              let now = verifiedInsertSlots(in: held, runtime: ax), now.indices.contains(slotIndex),
+                              CFEqual(now[slotIndex].element, slots[slotIndex].element),
+                              now[slotIndex].name == observed else {
+                            return refuse(.staleSnapshot, "The strip or insert could not be confirmed. Open was not retried.")
+                        }
+                        switch editor() {
+                        case .unique(let late): window = late; continue
+                        case .none: break
+                        default: return refuse(.windowOpenFailed, "The editor could not be identified before retry.")
+                        }
+                    }
+                    let controls = rankedPluginSlotOpenControls(in: slots[slotIndex].element, runtime: ax)
+                        .filter { $0.rank == 0 }
+                    guard controls.count == 1, let target = controls.first?.element else {
+                        return refuse(.windowOpenFailed, "The slot shows no single control that opens the plug-in's window.")
+                    }
+                    _ = AXHelpers.performAction(target, kAXPressAction as String, runtime: ax)
                     window = await poll(1.5, every: timing.poll) { openWindow() }
                 }
             }
