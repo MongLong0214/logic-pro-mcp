@@ -436,4 +436,24 @@ final class LateMenuClock: @unchecked Sendable {
         #expect(ax.children(app).isEmpty)
         #expect(b.allActionCalls.map { $0.elementID } == [b.elementID(expired ? menu : entries[0])])
     }
+
+    @Test(arguments: [false, true])
+    func sendGateReclaimAndChoiceCannotBothWin(choiceFirst: Bool) async {
+        let gate = LogicMutationGate(staleHolderTTL: 1)
+        _ = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_send_output_verified",
+                                                 mutationGate: gate) {
+            #expect(OperationTraceContext.canPrepareMenu)
+            if choiceFirst { #expect(OperationTraceContext.admitMenuChoice()) }
+            let successor = gate.tryAcquire(operation: "successor", now: Date().addingTimeInterval(60))
+            if choiceFirst {
+                #expect(successor == nil)
+            } else {
+                #expect(successor != nil)
+                #expect(!OperationTraceContext.admitMenuChoice())
+                #expect(OperationTraceContext.menuChoiceError == .staleSnapshot)
+            }
+            return toolTextResult("done")
+        }
+        #expect(gate.currentOperation() == (choiceFirst ? nil : "successor"))
+    }
 }
