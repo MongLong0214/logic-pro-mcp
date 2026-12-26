@@ -22,12 +22,11 @@ import time
 import traceback
 
 from probe_automation_interruptions import Probe, logic
-from recipe_runner import FIXTURE, LEDGER, added, fill, label_matches, read_table
+from recipe_runner import FIXTURE, LEDGER, added, chord_rows, fill, label_matches, read_table
 
 
 TABLE = read_table()
 LABELS = json.loads(LEDGER.read_text())["labels"]
-CHORD = LABELS["chordTrackChordGroupFormat"]
 OPS = """edit.create_region edit.quantize edit.write_chord navigate.delete_marker
 navigate.toggle_view mixer.set_output_verified mixer.set_input_bus_verified
 mixer.set_send_output_verified mixer.set_send_mode_verified mixer.ensure_aux_bus_verified
@@ -102,18 +101,6 @@ def probe_ready(stderr):
     return re.search(rb"(?m)^menu-probe [0-9]+ ready\r?$", stderr) is not None
 
 
-def chord_position(help_text):
-    # English Logic puts the start before the end. Ignore digits in the name.
-    bar = re.search(r"([0-9]+)\s+bars?\b", help_text or "", re.I)
-    if not bar:
-        raise ValueError(f"unreadable chord position {help_text!r}")
-    tail = help_text[bar.end():]
-    next_unit = re.search(r"([0-9]+)\s+(\w+)", tail)
-    if next_unit and next_unit[2].lower() not in ("bar", "bars", "beat", "beats"):
-        raise ValueError("ambiguous chord start")
-    return int(bar[1]), int(next_unit[1]) if next_unit and next_unit[2].lower().startswith("beat") else 1
-
-
 def agrees(op, old, new, body, deadline=False):
     """Compare observed fields, never the requested target or success flag."""
     if not deadline and body.get("cancel_received") != "after_change":
@@ -125,17 +112,19 @@ def agrees(op, old, new, body, deadline=False):
     if op == "edit.quantize":
         return body["after"] == new["grid"] and body["before"] == old["grid"]
     if op == "edit.write_chord":
-        (chord, bar, beat), = added(old, new)
-        name, = body["observed_at_bar"]
-        steps = body["steps_confirmed"]
+        changes = added(old, new)
+        if len(changes) != 1 or added(new, old):
+            return False
+        bar, beat, name = changes[0]
+        steps = body.get("steps_confirmed")
         params = ROWS[op]["params"]
-        return (not added(new, old) and bar == body["created_at_bar"] == params["bar"]
-                and beat == body["created_at_beat"] == params.get("beat", 1)
-                and bool(name) and any(chord == fmt.replace("%@", name)
-                                       for fmt in [CHORD["canonical"], *CHORD["variants"]])
+        return (bar == body.get("created_at_bar") == params["bar"]
+                and beat == body.get("created_at_beat") == params.get("beat", 1)
+                and bool(name.strip()) and body.get("observed_at_bar") == [name]
                 and steps in ([], ["root"], ["root", "quality"], ["root", "quality", "bass"])
-                and (not steps or name.split()[0] == params["root"])
-                and (len(steps) < 2 or name == params["root"] + " " + params["quality"])
+                and (not steps or name.split()[0] == params["root"].lower())
+                and (len(steps) != 2 or name == params["root"].lower() + " " + params["quality"])
+                and (len(steps) < 3 or changes[0] in ROWS[op]["expect"]["equals"])
                 and (body.get("state") != "A" or len(steps) == 3))
     if op == "navigate.delete_marker":
         return (added(new, old) == [body["target_name"]] and not added(old, new)
@@ -544,8 +533,8 @@ class LiveMenu(Probe):
                 return []
         if status or children is None or any(not self.get(e, "AXRole") for e in children):
             raise RuntimeError(f"chord children unreadable AX={status}")
-        return [(self.get(e, "AXDescription"), *chord_position(self.get(e, "AXHelp")))
-                for e in children if self.get(e, "AXRole") == "AXLayoutItem"]
+        return sorted(row for e in children if self.get(e, "AXRole") in ("AXLayoutItem", "AXGroup")
+                      for row in chord_rows(LABELS, self.get(e, "AXDescription"), self.get(e, "AXHelp")))
 
     def documents(self):
         count = int(logic("count documents"))
@@ -971,7 +960,9 @@ SAMPLES = {
     "edit.create_region": ([], ["untitled"], dict(name="untitled", name_applied=False,
                                                   observed_track=2, observed_start_bar=7)),
     "edit.quantize": (dict(grid="off"), dict(grid="quarter"), dict(before="off", after="quarter")),
-    "edit.write_chord": ([], [(CHORD["canonical"].replace("%@", "C major"), 3, 1)], dict(created_at_bar=3, created_at_beat=1, steps_confirmed=["root"], observed_at_bar=["C major"])),
+    "edit.write_chord": ([[3, 1, "c major"]], [[3, 1, "c major"], [3, 3, "d major/f sharp"]],
+                         dict(created_at_bar=3, created_at_beat=3, steps_confirmed=["root", "quality", "bass"],
+                              observed_at_bar=["d major/f sharp"])),
     "navigate.delete_marker": (["old", "new"], ["old"], dict(marker_count_before=2, marker_count_after=1, target_name="new")),
     "navigate.toggle_view": (False, True, dict(visible=True)),
     "mixer.set_output_verified": (STEREO, BUS, dict(after=BUS)),
@@ -1266,9 +1257,12 @@ def check_edges():
     late_chord = fake_attempt("edit.write_chord", "after")
     del late_chord["reply"]["steps_confirmed"]
     assert judge("edit.write_chord", "after", late_chord) == "failed"
-    assert chord_position("3 bars 1 beat") == (3, 1)
+    assert chord_rows(LABELS, "Chord group c major", "3 bars 1 beat") == [[3, 1, "c major"]]
     old, new, body = SAMPLES["edit.write_chord"]
-    for rows, receipt in [([(new[0][0], 4, 1)], body), (new, dict(body, steps_confirmed=None))]:
+    for rows, receipt in [(old + [[4, 3, new[1][2]]], body), (old + [[3, 1, new[1][2]]], body),
+                          (old + [[3, 3, "d major"]], dict(body, observed_at_bar=["d major"])),
+                          (new, dict(body, steps_confirmed=["root", "quality"])),
+                          (new, dict(body, steps_confirmed=None))]:
         assert not agrees("edit.write_chord", old, rows, dict(receipt, cancel_received="after_change"))
     clean = fake_attempt(op, "before", True)
     assert reusable(op, "before", clean)
