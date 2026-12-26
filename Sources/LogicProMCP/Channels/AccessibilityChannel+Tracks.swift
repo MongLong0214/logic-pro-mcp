@@ -2765,6 +2765,7 @@ extension AccessibilityChannel {
             ))
         }
         var focusWasOnTarget = false
+        var mixerRestore: String?
         var writeAttempted = false
         // The reads that prepare the write may reuse the rail their first lookup found
         // (`TrackRailSession`); the custody read in front of each write, every settle poll and the
@@ -2773,7 +2774,8 @@ extension AccessibilityChannel {
             let outcome = TrackRailSession.scoped {
                 AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime, heldHeader: background ? target : nil,
                     permittingWrite: { !AXHelpers.controlLookupStopped }, willWrite: { writeAttempted = true },
-                    requireMixer: background || ControlSelection.selectionLoan != nil, onFocusDetour: { focusWasOnTarget = true })
+                    requireMixer: background || ControlSelection.selectionLoan != nil,
+                    onRestore: { mixerRestore = $0 }, onFocusDetour: { focusWasOnTarget = true })
             }
             // The router may return another channel's reply. Preserve each AX
             // decision without recording project, header or strip names.
@@ -2810,6 +2812,7 @@ extension AccessibilityChannel {
                 extras: [
                     "requested": index,
                     "reason_detail": "mixer_write_unsettled",
+                    "mixer_selection_restore": mixerRestore ?? "unconfirmed",
                     "focus_was_on_target": focusWasOnTarget,
                     "write_attempted": true,
                     "fallback_unsafe": true,
