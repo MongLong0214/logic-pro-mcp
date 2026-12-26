@@ -920,6 +920,8 @@ Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
 }
 RunLoop.main.run()
 '''
+        if getattr(self, "listen_key_commands", False):
+            source = source.replace("LogicProMCP-MIDI-Internal", "LogicProMCP-KeyCmd-Internal")
         (self.out / "listen.swift").write_text(source)
         self.listener = subprocess.Popen(["/usr/bin/swift", str(self.out / "listen.swift")], stdin=subprocess.DEVNULL,
                                          stdout=open(self.out / "midi.txt", "w"), stderr=open(self.out / "listen.log", "w"))

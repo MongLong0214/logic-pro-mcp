@@ -47,6 +47,7 @@ struct EditDispatcher: OperationTraceDispatching {
             split, join, quantize, bounce_in_place, normalize, duplicate, toggle_step_input, \
             move_to_playhead, rename_region, create_region, write_chord, read_chords. \
             Params by command: \
+            split -> {} with LOGIC_PRO_MCP_MIDI_SPLIT_PROJECT set, requires Split Learn and one selected MIDI region at a whole bar in that project; \
             quantize -> { value: String } ("1/4", "1/8", "1/16", etc.); \
             duplicate -> { scope?: "selection" | "all_regions" } defaults to the selection. \
             all_regions requires all tracks and the timeline in view with hidden tracks shown. \
@@ -94,8 +95,22 @@ struct EditDispatcher: OperationTraceDispatching {
         command: String,
         params: [String: Value],
         router: ChannelRouter,
-        cache: StateCache
+        cache: StateCache,
+        midiSplitProject: String? = MIDIKeyCommandSplit.configuredProject
     ) async -> CallTool.Result {
+        if command == "split", !params.isEmpty {
+            return toolInvalidParamsResult("split takes no parameters")
+        }
+        if command == "split", let project = midiSplitProject {
+            guard MIDIKeyCommandSplit.validProject(project) else {
+                return toolInvalidParamsResult("LOGIC_PRO_MCP_MIDI_SPLIT_PROJECT must be an absolute .logicx path")
+            }
+            let traceID = await startTraceIfEnabled(command: command)
+            let result = await withWriteBoundaryArmed(traceID) {
+                await MIDIKeyCommandSplit.run(project: project, router: router)
+            }
+            return await finalizeTrace(toolTextResultTreatingUnverifiedAsError(result), traceID: traceID)
+        }
         switch command {
         case "undo", "redo", "cut", "copy", "paste", "delete", "select_all", "split", "join",
              "bounce_in_place", "normalize", "toggle_step_input", "move_to_playhead":
