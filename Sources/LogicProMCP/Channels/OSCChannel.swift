@@ -1,6 +1,7 @@
 @preconcurrency import ApplicationServices
 import AppKit
 import Foundation
+import os
 
 /// #1906 Phase 2: plug-in parameters, Channel EQ bands and insert bypass through Logic's
 /// TouchOSC control-surface plug-in, so they need no click, no plug-in window and no focus.
@@ -48,7 +49,7 @@ actor OSCChannel: Channel {
         /// Name and occupied insert names (by physical slot index) of the strip bound by the
         /// dispatcher in `AXMixerStripBinding.current` (AX read).
         var boundStrip: @Sendable () async -> (name: String, inserts: [Int: String])?
-        var boundSends: @Sendable () async -> (name: String, slots: [SendSlotObservation])? = { nil }
+        var boundSends: @Sendable () async -> (name: String, slots: [SendSlotObservation], track: Int?)? = { nil }
         /// Bypass of each occupied insert of that strip as its Mixer shows it (AX read); nil: unreadable.
         var boundBypass: @Sendable () async -> [Int: Bool]? = { nil }
         var frontDocumentPath: @Sendable () async -> String?
@@ -127,7 +128,9 @@ actor OSCChannel: Channel {
                       let name = AXPluginInstanceIdentity.stripName(binding.strip, runtime: .production),
                       let slots = AXLogicProElements.sendSlotObservations(in: binding.strip, runtime: AXLogicProElements.Runtime.production.ax)
                 else { return nil }
-                return (name, slots)
+                guard let pair = AXMixerStripBinding.outputAssociation, pair.strip.matches(binding),
+                      let track = pair.track.currentIndex() else { return nil }
+                return (name, slots, track)
             },
             boundBypass: {
                 guard let binding = AXMixerStripBinding.current else { return nil }
@@ -1613,7 +1616,7 @@ actor OSCChannel: Channel {
     }
 
     private func heldSend(_ binding: SendBinding) async -> SendSlotObservation? {
-        guard let strip = await host.boundSends(), strip.name == binding.name,
+        guard let strip = await host.boundSends(), strip.name == binding.name, strip.track == binding.number - 1,
               let headers = await host.trackNames(), headers[binding.number - 1] == binding.name,
               headers.values.filter({ $0 == binding.name }).count == 1,
               await latestText("/3/trackname") == binding.name,
@@ -1632,6 +1635,9 @@ actor OSCChannel: Channel {
 
     private func sendLevel(_ params: [String: String]) async -> ChannelResult {
         let op = "mixer.set_send_level_verified"
+        guard AccessibilityChannel.sendLevelChangeObserver == nil else {
+            return refuse(op, "The send change needs the physical AX effect for recovery")
+        }
         if let stop = await preflight(op, params, write: false, project: false) { return stop }
         guard Set(params.keys) == ["ordinal", "level_db", "expected_current"],
               let ordinal = params["ordinal"].flatMap(Int.init), ordinal >= 0,
@@ -1643,7 +1649,8 @@ actor OSCChannel: Channel {
               strip.slots.filter({ $0.state != .observedEmpty }) == [slot],
               slot.levelRaw?.isFinite == true, slot.levelDescription.flatMap(AccessibilityChannel.level) == expected,
               let destination = slot.destinationDisplay, !destination.isEmpty,
-              let headers = await host.trackNames(), let index = headers.first(where: { $0.value == strip.name })?.key
+              let index = strip.track, let headers = await host.trackNames(), headers[index] == strip.name,
+              headers.values.filter({ $0 == strip.name }).count == 1
         else { return refuse(op, "No unique held send at the expected level") }
         if let stop = AccessibilityChannel.levelBetweenSteps(target, on: .send, extras: ["operation": op]) { return stop }
         let binding = SendBinding(name: strip.name, number: index + 1, slots: strip.slots,
@@ -1694,8 +1701,14 @@ actor OSCChannel: Channel {
         }
 
         closestReading = nil
+        let progress = OSAllocatedUnfairLock(initialState: (lostBinding: false, attempted: false))
         func probe(_ norm: Double) async -> Probe {
-            if let binding, await heldSend(binding) == nil { return .unconfirmed }
+            // A lost binding also disallows diagnostic probes and rollback on that slot.
+            if progress.withLock({ $0.lostBinding }) { return .unconfirmed }
+            if let binding, await heldSend(binding) == nil {
+                progress.withLock { $0.lostBinding = true }
+                return .unconfirmed
+            }
             let sent = Self.landing(control, min(1, max(0, norm)))
             if Self.steppedControls[control] != nil, let held = await latestNumber(control),
                abs(held - sent) <= Self.controlEchoTolerance {
@@ -1704,6 +1717,7 @@ actor OSCChannel: Channel {
                 return .reading(text: text, value: value, echoed: await isFresh(display, since: trackMark))
             }
             let before = await link.sequence()
+            progress.withLock { $0.attempted = true }
             _ = await link.send(control, [.float(Float(sent))])
             lastWriteAt = await link.milliseconds()
             // This write's own echo: the control value it sent, received after it.
@@ -1731,6 +1745,9 @@ actor OSCChannel: Channel {
             return .reading(text: text, value: value, echoed: fresh)
         }
         func fail(_ detail: String) async -> ChannelResult {
+            if progress.withLock({ $0.lostBinding && !$0.attempted }) {
+                return refuse(operation, "Lost the physical send binding before writing")
+            }
             // Put the control back where it was and prove it from the display.
             if case .reading(let text, _, _) = await probe(startNorm), text == startText {
                 return mismatch(operation, identity: identity, detail: detail, restored: true, extras: base)

@@ -29,7 +29,15 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     private var intruder: (after: Int, name: String, step: Int)?
     private var switchProject = false
     func changeProjectOnWrite() { switchProject = true }
-    func project() -> String { switchProject && !writes.isEmpty ? "/tmp/other.logicx" : listProject }
+    private var movePageOnFocus: Bool?
+    func driftAfterSlotRead(movePage: Bool) { movePageOnFocus = movePage }
+    func project() -> String {
+        if let movePage = movePageOnFocus, moves.last == "/3/page-", page == 1 {
+            movePageOnFocus = nil
+            if movePage { page = 2; push() } else { turn("P3", to: 8) }
+        }
+        return switchProject && !writes.isEmpty ? "/tmp/other.logicx" : listProject
+    }
     private var waitForStop: OSCChannel?
     func pauseFirstWriteUntilCancelled(_ channel: OSCChannel) { waitForStop = channel }
     private var stopAfterWrite: OSCChannel?
@@ -41,10 +49,10 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     private var unreadOnSecond: String?
     func dropDisplayOnSecondPage(_ name: String) { unreadOnSecond = name }
     private var dropPage = false
-    private var overlapEdit = false
+    private var overlapEdit: Int?
     private var silentEdit = false
     func dropAdvance() { dropPage = true }
-    func editOverlap() { overlapEdit = true }
+    func editOverlap(at index: Int = 5) { overlapEdit = index }
     func editAfterRead() { silentEdit = true }
     func resumeFeedback() { mute = false; muteAt = nil }
     private var muteAt: Int?
@@ -175,7 +183,7 @@ private actor PluginPagesSurface: OSCSurfaceLink {
         case "/3/track-": selected = max(0, selected - 1); focused = 0; page = 1
         case "/3/page+":
             if dropPage { return true }
-            if overlapEdit { steps[selected][5] = 7; overlapEdit = false }
+            if let index = overlapEdit { steps[selected][index] = 7; overlapEdit = nil }
             page = min(pageCount, page + 1)
         case "/3/page-": page = max(1, page - 1)
         default:
@@ -483,6 +491,35 @@ struct Issue955ParameterListTests {
         #expect(result["state"] as? String == "C")
         #expect((result["restoration"] as? [String: Any])?["outcome"] as? String == "fully_restored")
         #expect(await fake.text("P3") == "5.0 dB")
+    }
+
+    @Test("A page or value change during the project check prevents the slot write", arguments: [true, false])
+    func staleSlot(_ movePage: Bool) async throws {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        await fake.driftAfterSlotRead(movePage: movePage)
+        let result = await listChannel(fake).execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "drift", changes: [two[0]]))
+        #expect(!result.isSuccess)
+        #expect(await fake.writes.isEmpty)
+        let attempted = try #require(body(result)["write_attempted"] as? Bool)
+        #expect(!attempted)
+        if !movePage { #expect(await fake.text("P3") == "8.0 dB") }
+    }
+
+    @Test("A moving Compressor Knee leaves the other nineteen readings intact")
+    func movingOverlap() async throws {
+        let parameters = try measured(OSCParameterTable.compressor)
+        let fake = PluginPagesSurface(insert: "Compressor", parameters: parameters, steps: start(parameters))
+        let index = try #require(parameters.firstIndex(where: { $0.name == "Knee" }))
+        await fake.editOverlap(at: index)
+        let result = body(await listChannel(fake).execute(operation: "plugin.get_parameters_verified", params: request("Compressor")))
+        #expect(result["state"] as? String == "B")
+        #expect(result["unread"] as? [String] == ["Knee"])
+        let rows = try #require(result["parameters"] as? [[String: Any]])
+        #expect(rows.count == 20)
+        let knee = try #require(rows.first(where: { $0["param"] as? String == "Knee" }))
+        #expect(knee["control"] is NSNull && knee["display"] is NSNull)
+        #expect(rows.filter({ $0["display"] is String && $0["control"] is Double }).count == 19)
     }
 
     @Test("an unresolved page, conflicting overlap or stale no-op cannot succeed", arguments: [0, 1, 2])

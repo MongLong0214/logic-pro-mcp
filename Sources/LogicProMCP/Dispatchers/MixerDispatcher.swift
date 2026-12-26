@@ -284,11 +284,18 @@ struct MixerDispatcher: OperationTraceDispatching {
                 guard let physical = resolved.binding?.physicalMixerStrip, let reference = resolved.reference else {
                     return TargetRefResolver.staleTargetReferenceResult(params["target_ref"]?.stringValue, operation: operation)
                 }
+                let pair: AccessibilityChannel.HeldSelectionAssociation.Pair?
+                if let targetRegistry {
+                    pair = await cache.retainedMixerAssociation(reference: reference, source: physical,
+                        snapshot: await targetRegistry.currentSnapshot)
+                } else { pair = nil }
                 let traceID = await startTraceIfEnabled(command: command)
                 let result = await withWriteBoundaryArmed(traceID) {
                     await AXMixerStripBinding.$current.withValue(physical) {
-                        await routedTextResult(router, operation: operation, params: ["ordinal": String(ordinal),
-                            "level_db": desired, "expected_current": expected])
+                        await AXMixerStripBinding.$outputAssociation.withValue(pair) {
+                            await routedTextResult(router, operation: operation, params: ["ordinal": String(ordinal),
+                                "level_db": desired, "expected_current": expected])
+                        }
                     }
                 }
                 return await finalizeTrace(TargetRefResolver.addEvidence(reference,
