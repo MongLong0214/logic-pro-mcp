@@ -129,7 +129,7 @@ enum TimelineEdit: Equatable {
         }
         func integer(_ d: [String: Any], _ k: String) throws -> Int? {
             guard let x = try number(d, k) else { return nil }
-            guard let i = Int(exactly: x), abs(i) <= Data.Regions.maxTick else { throw fail("needs a whole number for \(k)") }
+            guard let i = Int(exactly: x), i >= -Data.Regions.maxTick, i <= Data.Regions.maxTick else { throw fail("needs a whole number for \(k)") }
             return i
         }
         func place(_ d: [String: Any], _ prefix: String = "") throws -> Place? {

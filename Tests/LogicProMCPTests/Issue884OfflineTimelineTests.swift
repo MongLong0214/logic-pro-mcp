@@ -521,8 +521,23 @@ struct Issue884OfflineTimelineTests {
     }
 
     /// The project with an audio region at bar 1 holding notes at 57.0, 61.3 and 64.0 and Logic's end anchor.
+    // Match the synthetic region record to the two-second, 44.1 kHz Flex source.
+    static func flexSource(_ project: LogicProjectData) throws -> LogicProjectData {
+        let region = try project.regionEntry("#1")
+        var bytes = project.bytes
+        if let audio = project.audioRegionRecord(entryHead: region.entryHead) {
+            LogicProjectData.put32(&bytes, audio.payload + LogicProjectData.Audio.regionFramesAt, 88200)
+        } else {
+            var payload = [UInt8](repeating: 0, count: 160)
+            LogicProjectData.put32(&payload, LogicProjectData.Audio.regionFramesAt, 88200)
+            bytes += Regions.record("gRuA", payload)
+            LogicProjectData.put32(&bytes, 16, bytes.count - 24)
+        }
+        return try LogicProjectData(bytes: bytes)
+    }
+
     static func flexed() throws -> LogicProjectData {
-        let d = try project()
+        let d = try flexSource(project())
         let r = try #require(d.regions().first { $0.kind == .audio })
         var blocks = flexBlock(frame: 2304, tick: 100, frames: 24156, pitch: 57)
         blocks += flexBlock(frame: 31024, tick: 1350, frames: 24101, pitch: 61.3, selected: true)
@@ -600,7 +615,8 @@ struct Issue884OfflineTimelineTests {
         return out
     }
 
-    static func installing(_ list: [(Mark, Double)], in d: LogicProjectData) throws -> LogicProjectData {
+    static func installing(_ list: [(Mark, Double)], in project: LogicProjectData) throws -> LogicProjectData {
+        let d = try flexSource(project)
         let r = try #require(d.regions().first { $0.kind == .audio })
         var blocks: [UInt8] = []
         for (mark, pitch) in list {
