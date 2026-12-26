@@ -72,6 +72,7 @@ private final class FakeMixer: @unchecked Sendable {
     private var modes: [String: AXUIElement] = [:], filters: [String: AXUIElement] = [:]
     // Side chain window
     var sideChain = "내부"
+    var loseOriginalAfterSelection = false
     var sideChainEntries: [(String, [String])] = [("오디오", ["오디오 1 (Audio 1)  (오디오 1)", "오디오 2 (Audio 2)  (오디오 2)"]),
                                                   ("버스", ["Bus 7  (버스 7)"]), ("입력", ["Input 1  (입력 1)"])]
     var hasSideChain = true
@@ -161,6 +162,12 @@ private final class FakeMixer: @unchecked Sendable {
         return element
     }
     private func on(_ element: AXUIElement, _ act: @escaping (String) -> Void) { actions[b.elementID(element)] = act }
+    func replaceHeader(_ index: Int) {
+        var rows = b.makeAXRuntime().children(rail)
+        rows[index] = make(kAXLayoutItemRole as String, "1개의 ‘\(tracks[index])’ 트랙")
+        b.setChildren(rail, rows)
+    }
+
     private func drawTracks() {
         b.setChildren(rail, tracks.map { make(kAXLayoutItemRole as String, "1개의 ‘\($0)’ 트랙") })
         setRail([])
@@ -436,7 +443,7 @@ private final class FakeMixer: @unchecked Sendable {
         }
     }
 
-    private func openEditor(_ plugin: String, on track: String) {
+    func openEditor(_ plugin: String, on track: String) {
         if firstOpenDoesNothing { firstOpenDoesNothing = false; return }
         let editor = make(kAXWindowRole as String), popup = make(kAXPopUpButtonRole as String), close = make(kAXButtonRole as String, "닫기")
         b.setAttribute(editor, kAXSubroleAttribute as String, kAXDialogSubrole as String)
@@ -446,7 +453,10 @@ private final class FakeMixer: @unchecked Sendable {
         let names = [plugin, track].map { name in let text = make(kAXStaticTextRole as String); b.setAttribute(text, kAXValueAttribute as String, name); return text }
         on(popup) { [unowned self] _ in
             let echo = sideChain == "내부" ? [] : [(sideChain, [String]())]
-            openMenu(under: popup, echo + [("내부", [])] + sideChainEntries, mark: sideChain) { if !self.deaf { self.sideChain = $0 } }
+            openMenu(under: popup, echo + [("내부", [])] + sideChainEntries, mark: sideChain) { title in
+                if !self.deaf { self.sideChain = title }
+                if self.loseOriginalAfterSelection { self.sideChainEntries.removeAll { $0.0 == "버스" } }
+            }
         }
         b.setAttribute(editor, kAXCloseButtonAttribute as String, close)
         on(close) { [unowned self] _ in b.setAttribute(app, kAXWindowsAttribute as String, [window]) }
@@ -1707,6 +1717,104 @@ struct Issue291SideChainTests {
         #expect(!repeatedChanged)
         #expect(try await run(f, ["source": "none"])["state"] as? String == "A")
         #expect(f.sideChain == "내부")
+    }
+
+    @Test func physicalTargetDoesNotBorrowAnIdenticallyNamedEditor() async throws {
+        let f = FakeMixer()
+        f.strips[1].name = f.strips[0].name
+        f.strips[1].plugins = ["Compressor"]
+        f.openEditor("Compressor", on: f.strips[1].name)
+        let strip = try #require(f.b.makeAXRuntime().children(f.area).first)
+        let owner = AXMixerStripBinding.Binding(window: f.window, mixer: f.area, strip: strip,
+                                                document: "file:///tmp/Aux.logicx")
+        let result = try await AXMixerStripBinding.$current.withValue(owner) {
+            try await run(f, ["source": "bus:7"])
+        }
+        #expect(result["state"] as? String == "C")
+        #expect(result["write_attempted"] as? Bool == false)
+        #expect(f.editorIsOpen)
+        #expect(f.sideChain == "내부")
+    }
+
+    @Test(arguments: ["same", "reordered", "source", "receiver", "title", "document", "insert"])
+    func replayRequiresOriginalSideChainBindings(_ fault: String) async throws {
+        let f = FakeMixer()
+        f.strips[1].plugins = ["Compressor"]
+        f.sideChain = "오디오 2 (Audio 2)  (오디오 2)"
+        let result = try await run(f, ["source": "bus:7"])
+        let inverse = try #require(result["inverse"] as? [String: Any])
+        let params = try #require(inverse["params"] as? [String: Any])
+        let token = try #require(params["inverse_id"] as? String)
+        switch fault {
+        case "reordered": f.tracks.reverse()
+        case "source": f.replaceHeader(1)
+        case "receiver": f.replaceHeader(0)
+        case "document": f.b.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Other.logicx")
+        case "title": f.sideChainEntries[0].1[1] = "오디오 2 (Audio 9)"
+        case "insert": f.redrawPeer(0)
+        default: break
+        }
+        let replay = try await run(f, ["source": "track:오디오 2", "expected_current": "bus:7", "inverse_id": token])
+        #expect(replay["state"] as? String == (fault == "same" ? "A" : "C"))
+        #expect(f.sideChain == (fault == "same" ? "오디오 2 (Audio 2)  (오디오 2)" : "Bus 7  (버스 7)"))
+    }
+
+    @Test func unknownCheckedSourceIsReadableOnly() async throws {
+        let f = FakeMixer()
+        f.sideChain = "External CV"
+        f.sideChainEntries.append(("Other", [f.sideChain]))
+        let read = try await run(f, writing: false)
+        #expect(read["title"] as? String == f.sideChain)
+        #expect((read["offered"] as? [String])?.contains(f.sideChain) == true)
+        let write = try await run(f, ["source": "bus:7"])
+        #expect(write["write_attempted"] as? Bool == false)
+        #expect(f.sideChain == "External CV")
+    }
+
+    @Test func lostRestoreChoiceWithholdsInverse() async throws {
+        let f = FakeMixer()
+        f.sideChain = "Bus 7  (버스 7)"
+        f.loseOriginalAfterSelection = true
+        let result = try await run(f, ["source": "none", "expected_current": "bus:7"])
+        #expect(f.sideChain == "내부")
+        #expect(result["state"] as? String == "B")
+        #expect(result["inverse"] == nil)
+        #expect(!f.editorIsOpen)
+    }
+
+    @Test func sideChainHonorsCancellationBeforeChoice() async throws {
+        let f = FakeMixer()
+        let context = OperationTraceContext(cancellationRequested: { true })
+        let result = try await OperationTraceContext.$current.withValue(context) {
+            try await run(f, ["source": "bus:7"])
+        }
+        #expect(result["state"] as? String == "C")
+        #expect(f.sideChain == "내부")
+        #expect(!f.editorIsOpen)
+    }
+
+    @Test func ambiguousOriginalCannotAuthorizeChangeOrNoOp() async throws {
+        let f = FakeMixer()
+        f.sideChain = "Drums (Audio 1)"
+        f.sideChainEntries = [("Audio", [f.sideChain, "Drums (Audio 2)"])]
+        for target in ["none", "track:Drums"] {
+            let result = try await run(f, ["source": target])
+            #expect(result["state"] as? String == "C")
+            #expect(f.sideChain == "Drums (Audio 1)")
+        }
+    }
+
+    @Test func inverseCarriesTargetAndRefusesForeignEdit() async throws {
+        let f = FakeMixer()
+        let result = try await run(f, ["source": "bus:7"])
+        let inverse = try #require(result["inverse"] as? [String: Any])
+        let params = try #require(inverse["params"] as? [String: Any])
+        #expect(params["track"] as? Int == 0)
+        #expect((params["expected_current"] as? [String: Any])?["number"] as? Int == 7)
+        f.sideChain = "Input 1  (입력 1)"
+        let refused = try await run(f, ["source": "none", "expected_current": "bus:7"])
+        #expect(refused["error"] as? String == "stale_snapshot")
+        #expect(f.sideChain == "Input 1  (입력 1)")
     }
 
     @Test func aHiddenMixerIsShownForItAndHiddenAgain() async throws {

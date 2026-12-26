@@ -1,0 +1,593 @@
+#!/usr/bin/env python3
+"""Run once per locale with Logic stopped and no documents. Build the shared
+32-track session and work on a private copy. Use two uniquely named audio tracks,
+the designated source and peer. Reserve buses 5 and 6.
+The interface must expose Output 3-4.
+"""
+import argparse
+import re
+import shutil
+import signal
+import subprocess
+import time
+import uuid
+from pathlib import Path
+
+from recipe_runner import Live, checked_send_mode
+
+STEREO = dict(kind="stereo_output")
+PAIR = dict(kind="physical", ports=[3, 4])
+EMPTY = dict(kind="no_send")
+BUS = dict(kind="bus", number=5)
+OTHER = dict(kind="bus", number=6)
+POINTS = ("population32", "input-change", "input-restore", "receiver-graph",
+          "bus-output", "bus-graph", "foreign-edit", "bus-restore", "send-add",
+          "send-add-inverse", "send-recreate", "send-change", "send-graph", "send-restore", "send-remove",
+          "sidechain-change", "sidechain-restore", "cancel", "physical-output",
+          "physical-restore", "unreadable-after", "cleanup")
+
+
+def require(condition, seen):
+    if not condition:
+        raise RuntimeError(str(seen))
+
+
+def wait_for(read, limit=4):
+    end = time.monotonic() + limit
+    while time.monotonic() < end:
+        value = read()
+        if value:
+            return value
+        time.sleep(.08)
+    raise RuntimeError("AX observation timed out")
+
+
+def strip(it, i):
+    area, = it.project_mixers(it.window())
+    row, = [e for e in it.ax.children(area) if it.get(e, "AXRole") == "AXLayoutItem"
+            and it.strip(e)["name"] == it.names[f"track{i}"]]
+    return row
+
+
+def owned(it):
+    require(it.read_document_count() == 1 and it.get(it.app(), "AXMainWindow") == it.window()
+            and it.front() == it.L.LOGIC_BUNDLE, "lost fixture ownership")
+    for key in ("play", "record"):
+        require(it.get(it.pane(key), "AXValue") == 0, f"{key} not stopped")
+
+
+def side_source(it):
+    """Open the insert independently and read only menu marks, never the stale pop-up title."""
+    windows = lambda: list(it.get(it.app(), "AXWindows") or [])
+    before = windows()
+    button, = [b for g in it.ax.children(strip(it, 0)) if it.get(g, "AXDescription") == "Compressor"
+               for b in it.ax.children(g) if it.L.matches(it.get(b, "AXDescription"), "pluginSlotOpenControl")]
+    it.ax.perform(button, "AXPress")
+    window, = wait_for(lambda: [w for w in windows() if w not in before])
+    menu = None
+    try:
+        require(not it.get(window, "AXDocument") and not it.get(window, "AXModal"), "unexpected window")
+        selector, = wait_for(lambda: [e for e in it.ax.children(window) if it.get(e, "AXRole") == "AXPopUpButton"
+                                      and (it.get(e, "AXHelp") or "").startswith(("Side Chain", "사이드 체인"))])
+        it.ax.perform(selector, "AXPress")
+        menu, = wait_for(lambda: [e for e in it.ax.children(selector) if it.get(e, "AXRole") == "AXMenu"]
+                         or [e for e in it.ax.children(window) if it.get(e, "AXRole") == "AXMenu"])
+        marks = [(depth, it.get(e, "AXTitle")) for e, depth in it.ax.walk(menu, 8)
+                 if it.get(e, "AXRole") == "AXMenuItem" and it.get(e, "AXMenuItemMarkChar") == "✓"]
+        it.note(side_marks=marks)
+        if len(marks) == 1 and marks[0][0] == 1 and marks[0][1] in ("Internal", "None", "내부", "내장"):
+            return "none"
+        title, = [title for depth, title in marks if depth > 1]
+        require(all(t == title for _, t in marks), marks)
+        return title
+    finally:
+        if menu is not None:
+            it.ax.perform(menu, "AXCancel")
+        if window in windows() and not it.get(window, "AXDocument") and not it.get(window, "AXModal"):
+            it.ax.perform(it.get(window, "AXCloseButton"), "AXPress")
+            wait_for(lambda: window not in windows())
+
+
+def send_settings(it, destination=BUS):
+    """A knob or an Aux alone cannot prove a Send destination."""
+    row = strip(it, 0)
+    groups = [g for g in it.ax.children(row) if it.get(g, "AXRole") == "AXGroup"
+              and it.route(it.get(g, "AXDescription") or "") == destination]
+    group, = groups
+    children = it.ax.children(group)
+    bypass, = [e for e in children if it.get(e, "AXRole") == "AXCheckBox"
+               and it.L.matches(it.get(e, "AXDescription"), "pluginBypassControl")]
+    require(it.get(bypass, "AXValue") == 0, "Send bypass unreadable or on")
+    button, = [e for e in children if it.get(e, "AXRole") == "AXButton"]
+    area = it.get(row, "AXParent")
+    menus = lambda: [m for m in it.ax.children(area) if it.get(m, "AXRole") == "AXMenu"]
+    require(not menus() and not it.popup_windows(), "pre-existing menu")
+    it.ax.perform(button, "AXPress")
+    menu, = wait_for(menus)
+    try:
+        marked = [(depth, it.get(e, "AXTitle")) for e, depth in it.ax.walk(menu, 8)
+                  if it.get(e, "AXRole") == "AXMenuItem" and it.get(e, "AXMenuItemMarkChar") == "✓"]
+        it.note(send_marks=marked)
+        mode = checked_send_mode([t for d, t in marked if d == 1])["mode"]
+        leaf, = [t for d, t in marked if d > 1]
+        return mode, it.route(leaf.partition("→")[0].strip())
+    finally:
+        it.ax.perform(menu, "AXCancel")
+        wait_for(lambda: not menus() and not it.popup_windows())
+
+
+def normalized_output(route):
+    if route and re.fullmatch(r"(?:Output|출력|Out)\s*3\s*[-–]\s*4", route.get("text", ""), re.I):
+        return PAIR
+    return route
+
+
+def output(it):
+    return normalized_output(it.read_strip(0, "output"))
+
+
+def output_observer(it):
+    # Read the captured output button in the cancellation race, avoiding a walk
+    # of every strip between the forward change and the cancellation request.
+    row = strip(it, 0)
+    children = it.ax.children(row)
+    button, = [e for e, kind in zip(children, it.slot_kinds(children))
+               if kind == "output" and it.get(e, "AXRole") == "AXButton"]
+
+    def read():
+        label = it.get(button, "AXDescription")
+        if label and it.get(button, "AXParent") == row and row in it.ax.children(it.mixer_area()):
+            return normalized_output(it.route(label))
+        # Logic can retire the control when the route lands.
+        return normalized_output(it.strip(strip(it, 0))["output"])
+    require(read() == STEREO, "initial output was not Stereo")
+    return read
+
+
+def compensated(key, pending, refused, terminal, observed, baseline):
+    comp = terminal.get("compensation") or {}
+    journal = comp.get("journal_summary") or {}
+    return (not refused and pending.get("status") == "cancellation_requested"
+            and pending.get("idempotency_key") == terminal.get("idempotency_key") == key
+            and terminal.get("saga_state") == "fullyCompensated" and comp.get("fully_compensated") is True
+            and journal.get("forward_write_boundary_count") == journal.get("verified_compensation_count") == 1
+            and journal.get("compensation_write_boundary_count") == 1 and observed == baseline)
+
+
+def designated(info, tracks):
+    saved = [row["name"] for row in info["rows"]]
+    hidden = info["hidden"]
+    require(info["tracks"] == len(saved) == 32 and len(set(hidden)) == len(hidden) == 2
+            and all(saved.count(name) == 1 for name in hidden)
+            and [name for name in saved if name not in hidden] == info["visible"] == tracks, [saved, tracks])
+    require(info["source"] != info["peer"], info["source"])
+    indices = []
+    for name in (info["source"], info["peer"]):
+        require(saved.count(name) == tracks.count(name) == 1, name)
+        indices.append(tracks.index(name))
+    return indices
+
+
+def send_ordinal(it, slots, creating=False):
+    children = it.ax.children(strip(it, 0))
+    census = []
+    kinds = it.slot_kinds(children)
+    require(len(kinds) == len(children), "incomplete slot classification")
+    for child, kind in zip(children, kinds):
+        role = it.get(child, "AXRole")
+        if role == "AXButton" and kind == "send":
+            census.append(False)
+        elif role == "AXGroup":
+            controls = it.ax.children(child)
+            bypass = [e for e in controls if it.get(e, "AXRole") == "AXCheckBox"
+                      and it.L.matches(it.get(e, "AXDescription"), "pluginBypassControl")]
+            if bypass and not any(it.L.matches(it.get(e, "AXDescription"), "pluginSlotOpenControl") for e in controls):
+                require(len(bypass) == 1, "ambiguous Send group")
+                census.append(True)
+    require(census and len(slots) == len(census), [census, slots])
+    for i, (occupied, slot) in enumerate(zip(census, slots)):
+        require(slot["ordinal"] == i and (slot["state"].startswith("occupied") if occupied
+                else slot["state"] == "observed_empty"), [census, slots])
+    if creating:
+        require(not any(census), census)
+        return len(census) - 1
+    ordinal, = [i for i, used in enumerate(census) if used]
+    return ordinal
+
+
+def exercise(it, results, info):
+    from probe_slot_kinds import select_mode
+
+    def reference(index):
+        # Live.reference checks the real Arrange index. Measurement helpers
+        # use the two designated names even when neither is at index zero.
+        key = f"track{index}"
+        previous = it.names.get(key)
+        it.names[key] = tracks[index]
+        try:
+            return it.reference(index)
+        finally:
+            it.names[key] = previous
+
+    def check(point, ok, seen):
+        results[point] = None if ok else str(seen)
+        it.note(point=point, observed=seen)
+        require(ok, seen)
+
+    def write(point, op, params, read, expected):
+        owned(it)
+        body, refused = it.call("mixer." + op, params)
+        time.sleep(.4)
+        owned(it)
+        seen = read()
+        check(point, seen == expected and not refused and body.get("state") == "A",
+              [seen, body.get("state"), body.get("error"), body.get("reason")])
+
+        return body.get("inverse")
+
+    def replay(point, inverse, command, index, read, expected, *, stale=False):
+        require(inverse and inverse["tool"] == "logic_mixer" and inverse["command"] == command, inverse)
+        params = dict(inverse["params"])
+        require(params.get("inverse_id"), params)
+        if index is not None:
+            require(inverse.get("requires_fresh_target_ref") is True, inverse)
+            params["target_ref"] = reference(index)
+            if command == "set_send_output_verified":
+                require(params["ordinal"] == send_ordinal(it, it.send_slots), params)
+        if stale:
+            owned(it)
+            body, _ = it.call("mixer." + command, params)
+            seen = read()
+            check(point, body.get("error") == "stale_snapshot" and body.get("write_attempted") is False
+                  and seen == expected, [seen, body.get("error")])
+            return
+        return write(point, command, params, read, expected)
+
+    def graph(point):
+        owned(it)
+        body, refused = it.call("project.inspect_session", {"allow_ui_navigation": True,
+            "domains": ["tracks", "strips", "associations", "routing"]})
+        owned(it)
+        routing = body.get("routing") or {}
+        rows = (body.get("strips") or {}).get("rows", [])
+        edges = routing.get("edges", [])
+
+        def ref(name):
+            r, = [r["mixer_strip_ref"] for r in rows if r.get("name") == name]
+            require(r, name)
+            return r
+
+        source = ref(it.names["track0"])
+        receivers = [r["name"] for r in it.strips() if r["input"] == BUS]
+        observed = [e["destination"] for e in edges if e["kind"] == "inputAssignment"
+                    and e["source"] == "bus_5" and e["provenance"] == "axInputMenuCheckmark"]
+        expected = [ref(name) for name in receivers]
+        ok = not refused and receivers == [it.names["track1"]] and sorted(observed) == sorted(expected)
+        main = [e["destination"] for e in edges if e["source"] == source and e["kind"] == "mainOutput"]
+        sends = [e for e in edges if e["source"] == source and e["kind"] == "send"]
+        facts = (routing.get("observations") or {}).get(source, {})
+        modes = [it.get(e, "AXValue") for e in it.ax.children(strip(it, 0))
+                 if (it.get(e, "AXDescription") or "").lower() in ("channel mode", "채널 모드")]
+        ok = ok and len(modes) == 1 and bool(modes[0]) and modes == [facts.get("ax_channel_mode")]
+        destination = BUS if point == "bus-graph" else STEREO
+        ok = ok and output(it) == destination and main == ["bus_5" if destination == BUS else "output_stereo"]
+        if point == "send-graph":
+            slots = facts.get("send_slots", [])
+            ordinal = send_ordinal(it, slots)
+            slot = slots[ordinal]
+            mode, marked_bus = send_settings(it)
+            level = it.read_send0_level()
+            ok = (ok and it.read_strip(0, "sends") == [[BUS, False]] and len(sends) == 1
+                  and sends[0]["destination"] == "bus_5" and sends[0].get("observedSendOrdinal") == ordinal
+                  and marked_bus == BUS and mode and slot.get("mode") == mode and slot.get("bypassed") is False
+                  and level and level == slot.get("level_description"))
+        else:
+            ok = ok and not sends and not it.read_strip(0, "sends")
+        check(point, ok, [receivers, observed, main, modes, sends, facts])
+
+    def route(point, old, new):
+        require(output(it) == old, output(it))
+        return write(point, "set_output_verified", dict(target_ref=reference(source),
+                     expected_current=old, destination=new), lambda: output(it), new)
+
+    def send(point, old, new):
+        seen = it.read_strip(0, "sends")
+        require(seen == ([] if old == EMPTY else [[old, False]]), seen)
+        ref = reference(source)
+        ordinal = send_ordinal(it, it.send_slots, old == EMPTY)
+        return write(point, "set_send_output_verified", dict(target_ref=ref, ordinal=ordinal,
+                     replace_existing=old != EMPTY, expected_current=old, destination=new),
+                     lambda: it.read_strip(0, "sends"), [[new, False]])
+
+    tracks = it.read_tracks()
+    designated(info, tracks)
+    visible = len(tracks)
+    toggle, = [e for e, _ in it.ax.walk(it.window(), 12)
+               if it.get(e, "AXRole") == "AXCheckBox"
+               and it.L.matches((it.get(e, "AXDescription") or "").split("   ")[0], "trackHiddenViewControl")]
+    require(it.get(toggle, "AXValue") == 0, "unexpected hidden view")
+    it.ax.perform(toggle, "AXPress")
+    saved = [row["name"] for row in info["rows"]]
+    wait_for(lambda: it.read_tracks() == saved)
+    tracks = it.read_tracks()
+    check("population32", tracks == saved and it.get(toggle, "AXValue") == 1, [visible, tracks])
+    source, peer = (tracks.index(info[key]) for key in ("source", "peer"))
+    it.names.update(track0=info["source"], track1=info["peer"])
+    select_mode(it, "mixerPresentationAll")
+    lists = it.pane("listEditors")
+    if lists is not None and it.get(lists, "AXValue") == 1:
+        it.ax.perform(lists, "AXPress")
+        wait_for(lambda: it.get(lists, "AXValue") == 0)
+    owned(it)
+    require(output(it) == STEREO and it.read_strip(0, "sends") == [], it.strip(strip(it, 0)))
+    require(all(s["input"] not in (BUS, OTHER) for s in it.strips()), "reserved bus already occupied")
+    it.names["track0"] = tracks[peer]
+    try:
+        it.prepare_bus_input()
+    finally:
+        it.names["track0"] = tracks[source]
+    inverse = write("input-change", "set_input_bus_verified", dict(target_ref=reference(peer),
+                    replace_existing=True, expected_current=BUS, destination=OTHER),
+                    lambda: it.read_strip(1, "input"), OTHER)
+    replay("input-restore", inverse, "set_input_bus_verified", peer, lambda: it.read_strip(1, "input"), BUS)
+    graph("receiver-graph")
+    inverse = route("bus-output", STEREO, BUS)
+    graph("bus-graph")
+    replay("bus-restore", inverse, "set_output_verified", source, lambda: output(it), STEREO)
+
+    def setup_output(old, new):
+        ref = reference(source)
+        owned(it)
+        result, refused = it.call("mixer.set_output_verified", dict(target_ref=ref, expected_current=old, destination=new))
+        require(not refused and result.get("state") == "A" and output(it) == new, [result.get("error"), output(it)])
+        return result.get("inverse")
+
+    third = dict(kind="bus", number=info["buses"][0])
+    require(third not in (BUS, STEREO), third)
+    stale = setup_output(STEREO, BUS)
+    setup_output(BUS, third)
+    replay("foreign-edit", stale, "set_output_verified", source, lambda: output(it), third, stale=True)
+    setup_output(third, STEREO)
+
+    created = send("send-add", EMPTY, STEREO)
+    replay("send-add-inverse", created, "set_send_output_verified", source, lambda: it.read_strip(0, "sends"), [])
+    # Changing a destination can retire a created control. Exercise the creation
+    # inverse before separately exercising destination replacement.
+    send("send-recreate", EMPTY, STEREO)
+    changed = send("send-change", STEREO, BUS)
+    graph("send-graph")
+    replay("send-restore", changed, "set_send_output_verified", source,
+           lambda: it.read_strip(0, "sends"), [[STEREO, False]])
+    ref = reference(source)
+    write("send-remove", "set_send_output_verified", dict(target_ref=ref, ordinal=send_ordinal(it, it.send_slots),
+          expected_current=STEREO, replace_existing=True, destination=EMPTY), lambda: it.read_strip(0, "sends"), [])
+
+    inserts = it.read_strip(0, "inserts")
+    require(all(row[0] != "Compressor" for row in inserts), inserts)
+    plugin = dict(track=source, slot=len(inserts), plugin_name="Compressor")
+    owned(it)
+    body, failed = it.call("mixer.insert_plugin", dict(plugin, confirmed=True))
+    require(not failed and body.get("state") == "A", body.get("error"))
+    require(it.read_strip(0, "inserts") == inserts + [["Compressor", False]] and side_source(it) == "none", inserts)
+    target = dict(kind="track", name=tracks[peer])
+    inverse = write("sidechain-change", "set_side_chain_verified",
+                    dict(plugin, source=target, expected_current=dict(kind="none")),
+                    lambda: side_source(it).startswith(tracks[peer] + " ("), True)
+    replay("sidechain-restore", inverse, "set_side_chain_verified", None, lambda: side_source(it), "none")
+
+    def call(op, params):
+        owned(it)
+        body, failed = it.call(op, params)
+        require(not failed, [op, body.get("error")])
+        return body
+
+    call("tracks.select", dict(index=source))
+    require(it.read_tracks_selected() == [source], it.read_tracks_selected())
+    baseline = it.strips()
+    report = call("project.inspect_session", dict(allow_ui_navigation=True, scope="selection",
+                  domains=["tracks", "strips", "associations", "routing"]))
+    row, = [r for r in report["tracks"]["rows"] if r["is_selected"]]
+    require(row["name"] == tracks[source], row)
+    policy = dict(schema="logic_pro_mcp_repair_policy.v1", project_ref=report["project"]["project_ref"],
+                  targets=[dict(handle="source", track_ref=row["track_ref"])], outputs=[dict(target="source", bus=5)])
+    plan = call("project.plan_session_repair", dict(snapshot_id=report["snapshot_id"], policy=policy))
+    require(plan["executable"], plan.get("reasons"))
+    key = dict(idempotency_key=str(uuid.uuid4()))
+    params = dict(key, plan_id=plan["plan_id"], digest=plan["digest"], confirmed=True)
+    observe_output = output_observer(it)
+    front, start = it.front(), time.monotonic()
+    request = it.submit("tools/call", {"name": "logic_project", "arguments": {
+        "command": "apply_session_repair", "params": params}})
+    wait_for(lambda: observe_output() == BUS, 120)
+    pending, refused = it.call("system.saga_cancel", key)
+    result = it.receive(request, limit=180)["result"]
+    terminal, _ = it.record_reply("project.apply_session_repair", params, front, start, result)
+    owned(it)
+    check("cancel", compensated(key["idempotency_key"], pending, refused, terminal, it.strips(), baseline)
+          and output(it) == STEREO and not it.popup_windows(),
+          [output(it), pending.get("status"), terminal.get("saga_state")])
+    inverse = route("physical-output", STEREO, PAIR)
+    replay("physical-restore", inverse, "set_output_verified", source, lambda: output(it), STEREO)
+
+
+def stopped_after_loss(terminal, strips, expected):
+    steps = terminal.get("steps", [])
+    if len(steps) != 1 or steps[0].get("operation_id") != "mixer.set_output_verified":
+        return False
+    first = steps[0]
+    proof = first.get("evidence", {}).get("verification", {})
+    summary = (terminal.get("compensation") or {}).get("journal_summary", {})
+    return (terminal.get("state") in ("B", "C") and first.get("result", {}).get("write_boundary_crossed") is True
+            and proof.get("disposition") == "unknown" and proof.get("readback", False) is None
+            and summary.get("forward_write_boundary_count") == 1 and strips == expected)
+
+
+def unreadable_after(it, info):
+    # The existing two-step repair requires exactly one Send and one empty row.
+    # Use the shared fixture's pre-parallel copy for this failure injection only.
+    from probe_slot_kinds import select_mode
+    select_mode(it, "mixerPresentationAll")
+    tracks = it.read_tracks()
+    require(tracks == info["flat_names"], tracks)
+    index, = [i for i, name in enumerate(tracks) if name == info["source"]]
+    it.names["track0"] = it.names[f"track{index}"] = info["source"]
+
+    def call(op, params):
+        owned(it)
+        body, failed = it.call(op, params)
+        require(not failed, [op, body.get("error")])
+        return body
+
+    call("tracks.select", dict(index=index))
+    require(it.read_tracks_selected() == [index] and output(it) == STEREO, it.read_tracks_selected())
+    ref = it.reference(index)
+    created = call("mixer.set_send_output_verified", dict(target_ref=ref,
+                   ordinal=send_ordinal(it, it.send_slots, True), expected_current=EMPTY,
+                   destination=STEREO, replace_existing=False))
+    require(created.get("state") == "A" and it.read_strip(0, "sends") == [[STEREO, False]], created.get("state"))
+    mode, checked = send_settings(it, STEREO)
+    require(checked == STEREO and mode, [checked, mode])
+    if mode != "post_fader":
+        ref = it.reference(index)
+        call("mixer.set_send_mode_verified", dict(target_ref=ref, ordinal=send_ordinal(it, it.send_slots),
+                                                  mode="post_fader", expected_current=mode))
+        require(send_settings(it, STEREO) == ("post_fader", STEREO), "could not establish Send mode")
+    baseline = it.strips()
+    report = call("project.inspect_session", dict(allow_ui_navigation=True, scope="selection",
+                  domains=["tracks", "strips", "associations", "routing"]))
+    row, = [r for r in report["tracks"]["rows"] if r["is_selected"]]
+    require(row["name"] == info["source"], row)
+    source, = [s for s in report["strips"]["rows"] if s["name"] == info["source"]]
+    ordinal = send_ordinal(it, source["send_slots"])
+    policy = dict(schema="logic_pro_mcp_repair_policy.v1", project_ref=report["project"]["project_ref"],
+                  targets=[dict(handle="source", track_ref=row["track_ref"])],
+                  outputs=[dict(target="source", output=PAIR)],
+                  sends=[dict(target="source", observed_ordinal=ordinal, remove=True)])
+    plan = call("project.plan_session_repair", dict(snapshot_id=report["snapshot_id"], policy=policy))
+    require(plan["executable"] and len(plan["steps"]) == 2
+            and plan["steps"][1]["dependencies"] == [plan["steps"][0]["id"]], plan.get("reasons"))
+    params = dict(idempotency_key=str(uuid.uuid4()), plan_id=plan["plan_id"], digest=plan["digest"], confirmed=True)
+    pane = it.pane("mixer")
+    require(it.get(pane, "AXValue") == 1, "Mixer not shown")
+    observe_output = output_observer(it)
+    front, start = it.front(), time.monotonic()
+    request = it.submit("tools/call", {"name": "logic_project", "arguments": {
+        "command": "apply_session_repair", "params": params}})
+    wait_for(lambda: observe_output() == PAIR, 90)
+    owned(it)
+    it.ax.perform(pane, "AXPress")
+    try:
+        wait_for(lambda: it.get(pane, "AXValue") == 0)
+        result = it.receive(request, limit=120)["result"]
+        terminal, _ = it.record_reply("project.apply_session_repair", params, front, start, result)
+    finally:
+        if it.get(pane, "AXValue") == 0:
+            it.ax.perform(pane, "AXPress")
+            wait_for(lambda: it.get(pane, "AXValue") == 1)
+    owned(it)
+    observed = it.strips()
+    # Keep the exact AX caption for the new physical route after decoding it independently.
+    current, = [s for s in observed if s["name"] == info["source"]]
+    expected = [dict(s, output=current["output"]) if s["name"] == info["source"] else s for s in baseline]
+    require(output(it) == PAIR and stopped_after_loss(terminal, observed, expected)
+            and send_settings(it, STEREO) == ("post_fader", STEREO) and not it.popup_windows(),
+            [output(it), current["sends"], terminal.get("saga_state"), terminal.get("steps")])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    results = {}
+    failure = "not reached"
+    it = None
+    opened = False
+    folder = None
+    copy = None
+
+    def timeout(*_):
+        raise TimeoutError("probe time limit")
+
+    signal.signal(signal.SIGALRM, timeout)
+    signal.alarm(520)
+    try:
+        from session_fixture import make
+
+        args.out.mkdir(parents=True)
+        it = Live(args.binary, args.out, False)
+        require(it.L.logic_pid() and it.osa("get count of documents") == "0", "need empty running Logic")
+        it.start()
+        folder = args.out.resolve() / "fixture"
+        folder.mkdir()
+        path, facts = make(it, folder, tracks=32)
+        fixture = Path(path).resolve(strict=True)
+        require(fixture.is_dir() and fixture.suffix == ".logicx", fixture)
+        require(it.osa("get count of documents") == "0", "fixture still open")
+        it.note(fixture=facts)
+        copy = args.out.resolve() / "Routing291.logicx"
+        require(not copy.is_relative_to(fixture), "output is inside fixture")
+        shutil.copytree(fixture, copy)
+        it.copy = copy
+        it.held = None
+        it.pinned_document = str(copy)
+        opened = True
+        subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(it.copy)], check=True, timeout=15)
+        it.bring(it.L.LOGIC_BUNDLE)
+        it.ready()
+        locale = it.locale()
+        it.note(locale=locale)
+        require(locale in ("en-US", "ko-KR"), locale)
+        with it.mixer_for_read():
+            exercise(it, results, facts)
+        it.close_own()
+        flat = folder / "LostReadback291.logicx"
+        shutil.copytree(Path(facts["flat"]), flat)
+        it.held = None
+        it.copy = flat
+        it.pinned_document = str(flat)
+        subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(flat)], check=True, timeout=15)
+        it.bring(it.L.LOGIC_BUNDLE)
+        it.ready()
+        with it.mixer_for_read():
+            unreadable_after(it, facts)
+        results["unreadable-after"] = None
+    except Exception as error:
+        failure = repr(error)
+    finally:
+        signal.alarm(65)
+        try:
+            if it and it.server:
+                it.server.stdin.close()
+                try:
+                    it.server.wait(10)
+                except subprocess.TimeoutExpired:
+                    it.server.terminate()
+                    it.server.wait(5)
+            if folder is not None:
+                it.close_own()
+            if copy is not None and copy.exists():
+                shutil.rmtree(copy)
+            if folder is not None and folder.exists():
+                shutil.rmtree(folder)
+            if it:
+                it.record.close()
+            if opened:
+                results["cleanup"] = None
+        except Exception as error:
+            results["cleanup"] = repr(error)
+        signal.alarm(0)
+    passed = 0
+    for point in POINTS:
+        problem = results.get(point, failure)
+        if problem is None:
+            passed += 1
+            print("PASS", point)
+        else:
+            print("FAIL", point, " ".join(problem.split())[:350])
+    print(f"RESULT {passed}/{len(POINTS)}")
+    return int(passed != len(POINTS))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

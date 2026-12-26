@@ -41,6 +41,51 @@ enum RoutingProjectBinding: Sendable {
 /// domain it cannot answer carries its reasons in `coverage`, and `partialReason` is those reasons
 /// joined, so `RoutingWriteGate`'s messages keep reading one string.
 enum RoutingGraphPublication {
+    /// The same document and unique native owner must survive both inventories.
+    static func hasFreshOwner(_ owner: AXMixerStripBinding.Binding,
+                              in capture: SessionPopulationObservation.Capture) -> Bool {
+        guard capture.requestedProjectMatches != false, !capture.before.axOccluded,
+              let fresh = capture.freshPopulation, fresh.stable,
+              let path = capture.project.filePath, fresh.project?.filePath == path,
+              URL(string: owner.document)?.path == path else { return false }
+        return capture.channelStrips.filter { $0.physicalBinding?.matches(owner) == true }.count == 1
+            && fresh.strips?.filter { $0.physicalBinding?.matches(owner) == true }.count == 1
+    }
+
+    /// Indexed by the physical node ID. Send ordinals have no write authority.
+    struct StripObservation: Encodable, Sendable {
+        let channelFormat: String?
+        let checkedOutput: String?
+        let checkedInput: SessionPopulationObservation.CheckedInputObservation?
+        let sendSlots: [SendSlotObservation]?
+
+        enum CodingKeys: String, CodingKey {
+            case channelFormat = "ax_channel_mode"
+            case checkedOutput = "checked_output"
+            case checkedInput = "checked_input"
+            case sendSlots = "send_slots"
+        }
+    }
+
+    static func observations(capture: SessionPopulationObservation.Capture,
+                             graph: RoutingGraph) -> [String: StripObservation]? {
+        guard let fresh = capture.freshPopulation, fresh.stable else { return nil }
+        var result: [String: StripObservation] = [:]
+        let ids = Set(graph.nodes.map(\.id))
+        for (row, strip) in capture.channelStrips.enumerated() {
+            guard let id = capture.mixerReference(at: row)?.rawValue, ids.contains(id),
+                  let owner = strip.physicalBinding, hasFreshOwner(owner, in: capture) else { continue }
+            let formats = fresh.routingFormats.filter { $0.owner.matches(owner) }
+            let outputs = fresh.checkedOutputs.filter { $0.source.matches(owner) && $0.sendOrdinal == nil }
+            let output = outputs.count == 1 ? outputs.first?.assignment : nil
+            result[id] = StripObservation(channelFormat: formats.count == 1 ? formats.first?.value : nil,
+                checkedOutput: output.flatMap { OutputAssignment(token: $0.token) == $0 ? $0.token : nil },
+                checkedInput: SessionPopulationObservation.reportedCheckedInput(of: strip, capture: capture, qualified: true),
+                sendSlots: SessionPopulationObservation.reportedSendSlots(of: strip, capture: capture, qualified: true))
+        }
+        return result.isEmpty ? nil : result
+    }
+
     static func publish(
         capture: SessionPopulationObservation.Capture,
         project: RoutingProjectBinding
@@ -178,7 +223,7 @@ enum RoutingGraphPublication {
                         outputClassification: label.map { classifyOutputLabel($0).0 },
                         observedInputSlot: input, observedTypeLabel: typeLabel
                     )
-                    if capture.freshPopulation?.stable == true {
+                    if hasFreshOwner(owner, in: capture) {
                         let checkedInput = SessionPopulationObservation.reportedCheckedInput(
                             of: strip, capture: capture, qualified: true)
                         if let number = checkedInput?.number {
@@ -205,17 +250,19 @@ enum RoutingGraphPublication {
                             edges.append(RoutingEdge(kind: .mainOutput, source: reference.rawValue,
                                 destination: endpoint.id, send: nil, provenance: .axOutputMenuCheckmark))
                         }
-                        for slot in strip.sendSlots ?? [] where slot.state == .occupiedUnknownDestination && slot.ordinal >= 0 {
-                            guard strip.sendSlots?.filter({ $0.ordinal == slot.ordinal }).count == 1 else { continue }
-                            let sends = capture.freshPopulation?.checkedOutputs.filter {
-                                $0.source.matches(owner) && $0.sendOrdinal == slot.ordinal
-                            } ?? []
-                            guard sends.count == 1, let endpoint = checkedEndpoint(sends[0].assignment) else { continue }
+                        let slots = SessionPopulationObservation.reportedSendSlots(of: strip, capture: capture, qualified: true)
+                        for slot in slots ?? [] where slot.state == .occupiedKnownDestination {
+                            guard let token = slot.checkedDestination, let assignment = OutputAssignment(token: token),
+                                  let endpoint = checkedEndpoint(assignment) else { continue }
                             nodesByID[endpoint.id] = RoutingNode(id: endpoint.id, kind: endpoint.kind,
                                 displayName: endpoint.name, busNumber: endpoint.bus, targetRef: nil)
+                            let readings = capture.freshPopulation?.checkedOutputs.filter {
+                                $0.source.matches(owner) && $0.sendOrdinal == slot.ordinal && $0.assignment == assignment
+                            } ?? []
+                            let witness = readings.count == 1 ? readings[0].sendControl.map { RoutingEdge.SendWitness(control: $0) } : nil
                             edges.append(RoutingEdge(kind: .send, source: reference.rawValue,
                                 destination: endpoint.id, send: nil, provenance: .axSendMenuCheckmark,
-                                observedSendOrdinal: slot.ordinal))
+                                observedSendOrdinal: slot.ordinal, sendWitness: witness))
                         }
                     }
                 } else {
