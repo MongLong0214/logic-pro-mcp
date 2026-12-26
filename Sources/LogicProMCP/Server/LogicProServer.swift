@@ -1378,7 +1378,7 @@ actor LogicProServer {
         let freshPopulationRead = tool == "logic_project" && command == "inspect_session"
             && commandParams["snapshot_id"] == nil
         let selectedRegionEventRead = tool == "logic_midi"
-            && command == "read_selected_region_events"
+            && (command == "read_selected_region_events" || command == "read_region_events")
         let mutatingCommand = isMutatingCommand(tool: tool, command: command)
         // #1688: organize resolves live track bindings, which an inspection's temporary
         // exposure would retire, so it waits for Logic the same way.

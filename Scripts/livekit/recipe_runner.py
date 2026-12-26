@@ -2587,6 +2587,13 @@ RunLoop.main.run()
                 self.learn_sort(clean)
             else:
                 self.save_rail()
+        if r["op"] == "midi.read_region_events":
+            self.prepare_event_list()
+            self.save_rail()
+            observation, refused = self.call("midi.read_selected_region_events")
+            if refused or observation.get("region_ref_scope") != "session_project":
+                raise RuntimeError("missing retained region binding")
+            self.names["region_ref"] = observation["region_ref"]
         if "$marker_new" in json.dumps(r):
             self.names["marker_new"] = self.last["navigate.create_marker"]["observed_marker_id"]
         if r["op"] == "project.export_resume":
