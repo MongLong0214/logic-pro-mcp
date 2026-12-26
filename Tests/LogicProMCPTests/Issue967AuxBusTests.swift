@@ -23,6 +23,8 @@ private final class FakeMixer: @unchecked Sendable {
     var offFilters: Set<String> = [] { didSet { drawView() } }
     /// Beside an open Browser Logic puts the view and the types into one nameless menu button.
     var narrow = false { didSet { drawView() } }
+    var foldedFiltersOnly = false { didSet { drawView() } }
+    var omitFoldedMIDI = false
     var hidden = false { didSet { drawView() } }
     private var wideToolbar: [AXUIElement] = []
     private var fold: AXUIElement!, pane: AXUIElement!, mixerBox: AXUIElement!, above: [AXUIElement] = []
@@ -139,7 +141,8 @@ private final class FakeMixer: @unchecked Sendable {
         fold = make(kAXMenuButtonRole as String)
         on(fold) { [unowned self] _ in
             let types = ["오디오", "악기", "Aux", "버스", "입력", "출력", "마스터/VCA", "MIDI"]
-            openMenu(under: toolbar, (["단일", "트랙", "모두"] + types).map { ($0, []) }, marks: Set(types.filter { !offFilters.contains($0) } + [mode])) { title in
+            let entries = (foldedFiltersOnly ? [] : ["단일", "트랙", "모두"]) + types.filter { !omitFoldedMIDI || $0 != "MIDI" }
+            openMenu(under: toolbar, entries.map { ($0, []) }, marks: Set(types.filter { !offFilters.contains($0) } + [mode])) { title in
                 if types.contains(title) { self.offFilters.formSymmetricDifference([title]) } else { self.mode = title }
             }
         }
@@ -227,7 +230,9 @@ private final class FakeMixer: @unchecked Sendable {
     private func drawView() {
         for (label, radio) in modes { b.setAttribute(radio, kAXValueAttribute as String, label == mode ? 1 : 0) }
         for (label, box) in filters { b.setAttribute(box, kAXValueAttribute as String, offFilters.contains(label) ? 0 : 1) }
-        b.setChildren(toolbar, narrow ? [editButton, fold] + wideToolbar.suffix(1) : wideToolbar)
+        var controls = wideToolbar
+        if foldedFiltersOnly { controls[2] = fold }
+        b.setChildren(toolbar, narrow ? [editButton, fold] + wideToolbar.suffix(1) : controls)
         b.setAttribute(mixerBox, kAXValueAttribute as String, hidden ? 0 : 1)
         b.setChildren(window, above + (hidden ? [] : [pane]))
     }
@@ -478,7 +483,12 @@ private final class FakeMixer: @unchecked Sendable {
         b.setAttribute(app, kAXWindowsAttribute as String, [editor, window])
     }
     var editorIsOpen: Bool { (b.attributeValue(app, kAXWindowsAttribute as String) as? [AXUIElement])?.count == 2 }
-    var openMenus: Int { b.makeAXRuntime().children(area).filter { b.attributeValue($0, kAXRoleAttribute as String) as? String == kAXMenuRole as String }.count }
+    var openMenus: Int {
+        let ax = b.makeAXRuntime()
+        return (ax.children(area) + ax.children(toolbar)).filter {
+            b.attributeValue($0, kAXRoleAttribute as String) as? String == kAXMenuRole as String
+        }.count
+    }
 
     var runtime: AXLogicProElements.Runtime {
         b.makeLogicRuntime(appElement: app, attributeValueResultHandler: { [self] element, key in
@@ -1501,6 +1511,32 @@ struct Issue967AuxBusTests {
         #expect(result["receipt"] == nil)
         let mixerViewRestored = try #require(result["mixer_view_restored"] as? Bool)
         #expect(mixerViewRestored)
+    }
+
+    @Test(arguments: ["모두", "트랙"])
+    func visibleModesAndFoldedFiltersRoundTripOnAuxCreationAndRemoval(mode: String) async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.mode = mode
+        f.foldedFiltersOnly = true
+        let off: Set<String> = mode == "트랙" ? ["Aux"] : []
+        f.offFilters = off
+        let made = try await ensure(f, journal, ["name": "Session Room", "level_db": "-12.0"])
+        #expect(made["state"] as? String == "A", "\(made)")
+        #expect(f.mode == mode && f.offFilters == off && f.openMenus == 0)
+        let removed = try await remove(f, journal, made)
+        #expect(removed["state"] as? String == "A", "\(removed)")
+        #expect(f.mode == mode && f.offFilters == off && f.openMenus == 0)
+    }
+
+    @Test(arguments: ["missing", "unread"])
+    func visibleModesRequireCompleteFoldedFilterEvidence(fault: String) async throws {
+        let f = FakeMixer()
+        f.foldedFiltersOnly = true
+        f.omitFoldedMIDI = fault == "missing"
+        f.unreadableFilterMark = fault == "unread"
+        let result = try await ensure(f, SagaJournal())
+        #expect(result["state"] as? String == "C")
+        #expect(f.pressed.isEmpty && f.openMenus == 0 && f.strips.count == 3)
     }
 
     @Test func unreadableFoldedFilterIsNeverToggledAsIfOff() async throws {

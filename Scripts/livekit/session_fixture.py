@@ -24,6 +24,40 @@ def _name(live, strip):
     return live.get(fields[0], "AXValue") if len(fields) == 1 else None
 
 
+def _filter_menu(live, button, hosts):
+    """After a refused preview, read the menu without choosing any entry."""
+    def menus():
+        result = []
+        for host in hosts:
+            for child in live.ax.children(host):
+                if live.get(child, "AXRole") == "AXMenu" and child not in result:
+                    result.append(child)
+        return result
+
+    owned(live)
+    if menus():
+        return "menu already open"
+    live.ax.perform(button, "AXPress")
+    for _ in range(20):
+        if menus():
+            break
+        time.sleep(.05)
+    found = menus()
+    if len(found) != 1:
+        return f"observed {len(found)} menus"
+    menu, = found
+    try:
+        read = live.ax.f["AXUIElementCopyAttributeValue"]
+        return [(live.get(item, "AXTitle"), *read(item, "AXMenuItemMarkChar", None))
+                for item in live.ax.children(menu)]
+    finally:
+        if menus() == [menu]:
+            live.ax.perform(menu, "AXCancel")
+            time.sleep(.25)
+        if menus():
+            raise RuntimeError("filter menu did not close")
+
+
 def diagnose(live, phase, **details):
     """Read the actual project window independently, even on a failed command."""
     data = dict(phase=phase, **details)
@@ -64,7 +98,7 @@ def diagnose(live, phase, **details):
             for c in controls:
                 role = live.get(c, "AXRole")
                 if role == "AXMenuButton":
-                    buttons.append(live.get(c, "AXDescription"))
+                    buttons.append(c)
                 elif role in ("AXRadioGroup", "AXGroup"):
                     members = live.ax.children(c)
                     roles = [live.get(m, "AXRole") for m in members]
@@ -72,8 +106,17 @@ def diagnose(live, phase, **details):
                         radios.append([(live.get(m, "AXDescription"), live.get(m, "AXValue")) for m in members])
                     if roles == ["AXCheckBox"] * 8:
                         filters.append([live.get(m, "AXValue") for m in members])
-            data.update(mode_controls=radios, filters=filters, menu_buttons=buttons,
-                        folded=False if radios or filters else (True if buttons else None))
+            data.update(mode_controls=radios, filters=filters,
+                        menu_buttons=[live.get(b, "AXDescription") for b in buttons],
+                        folded=bool(buttons and (not radios or not filters)) if radios or filters or buttons else None,
+                        filters_folded=bool(buttons and not filters))
+            if (phase == "unexpected" and "original view did not read" in details.get("error", "")
+                    and len(buttons) == 1 and not filters and not live.get(buttons[0], "AXTitle")
+                    and not live.get(buttons[0], "AXDescription") and data["front"] == "com.apple.logic10"):
+                button, = buttons
+                toolbar, = [g for g in siblings if g != area and live.get(g, "AXRole") == "AXGroup"
+                            and button in live.ax.children(g) and live.L.matches(live.get(g, "AXDescription"), "mixerNamedElement")]
+                data["filter_menu"] = _filter_menu(live, button, [button, toolbar, parent, area])
         headers = live.headers()
         data["headers"] = len(headers)
         data["collapsed"] = [i for i, h in enumerate(headers) for e in live.ax.children(h)
@@ -179,7 +222,7 @@ def make(live, folder, *, tracks=32):
             "command": command, "params": params}}, limit=180)["result"]
         report, refused = live.record_reply(op, params, front, start, result)
         if refused or report.get("success") is False:
-            raise RuntimeError(f"{op} failed: {str(report)[:250]}")
+            raise RuntimeError(f"{op} failed: {report.get('error')} {report.get('hint')}")
         return report
 
     def rows(path):

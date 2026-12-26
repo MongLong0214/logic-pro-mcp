@@ -378,6 +378,13 @@ def run(points, body, variants=()):
             it.pinned_document = str(it.copy)
             it.ready()
             owned(it)
+            # Whole-project capture reads the filter checkboxes without opening
+            # a menu. Make room on the disposable copy, as in Live.learn().
+            lists = it.pane("listEditors")
+            if lists is not None and it.get(lists, "AXValue") == 1:
+                it.ax.perform(lists, "AXPress")
+                time.sleep(1)
+                owned(it)
             with it.mixer_for_read(), report_window(it):
                 select_mode(it, "mixerPresentationAll")
                 if scenario != "sort":
