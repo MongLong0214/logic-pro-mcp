@@ -622,7 +622,8 @@ enum TrackStackEngine {
         return result
     }
 
-    static func create(_ surface: TrackStackSurface, kind: TrackStackKind, indices: [Int]) -> ChannelResult {
+    static func create(_ surface: TrackStackSurface, kind: TrackStackKind, indices: [Int],
+                       held: [TrackStackRow]? = nil) -> ChannelResult {
         let action = "create"
         guard !indices.isEmpty, Set(indices).count == indices.count else {
             return stateC(.invalidParams, reason: "indices_invalid", hint: "indices must be unique track indices.", action: action, written: false)
@@ -637,6 +638,15 @@ enum TrackStackEngine {
         guard positions.count == targets.count else {
             return stateC(.elementNotFound, reason: "track_not_found", hint: "A requested track index is not a visible track.",
                           action: action, written: false)
+        }
+        if let held {
+            for (index, position) in zip(targets, positions) {
+                guard held.indices.contains(index), before.entries[position].row.stillBound(to: held[index]) else {
+                    return stateC(.readbackMismatch, reason: "track_order_changed",
+                                  hint: "Track \(index) changed during Mixer inspection.",
+                                  action: action, written: false)
+                }
+            }
         }
         // Logic refuses tracks of different stack nesting levels; refuse here, before any change.
         let parents = Set(positions.map { before.entries[$0].parent ?? -1 })
@@ -868,16 +878,27 @@ enum TrackStackEngine {
             }
         }
         if let receipt = owned {
-            guard receipt.position == node.position,
-                  before.entries.elementsEqual(receipt.grouped.entries, by: { current, prior in
+            // Preorder and relative depth describe this subtree even when
+            // an unrelated edit moved it to another absolute position.
+            func scope(_ structure: TrackStackStructure, at start: Int) -> ArraySlice<TrackStackStructure.Entry> {
+                let entries = structure.entries
+                if id != nil { return entries[...] }
+                let end = entries.indices.dropFirst(start + 1).first { entries[$0].depth <= entries[start].depth }
+                return entries[start..<(end ?? entries.count)]
+            }
+            let currentRows = scope(before, at: node.position)
+            let priorRows = scope(receipt.grouped, at: receipt.position)
+            let shift = before.entries[node.position].depth - receipt.grouped.entries[receipt.position].depth
+            guard (id == nil || receipt.position == node.position),
+                  currentRows.elementsEqual(priorRows, by: { current, prior in
                       var expected = prior.row
                       if prior.row.binding == header.binding { expected.collapsed = current.row.collapsed }
-                      guard current.parent == prior.parent else { return false }
                       if id == nil {
-                          return current.row.sameProjectRow(expected)
+                          return current.depth == prior.depth + shift
+                              && current.row.sameProjectRow(expected)
                               && (current.kind == nil || prior.kind == nil || current.kind == prior.kind)
                       }
-                      guard current.kind == prior.kind else { return false }
+                      guard current.parent == prior.parent, current.kind == prior.kind else { return false }
                       return current.row.stillBound(to: expected) && current.row.sameAttributes(expected)
                           && current.row.route?.complete == true && current.row.route == prior.row.route
                   }) else {
@@ -1299,21 +1320,37 @@ struct AXTrackStackSurface: TrackStackSurface {
 }
 
 extension AccessibilityChannel {
+    struct StackRestoration {
+        private var fields: [String: Bool] = [:]
+
+        mutating func record(_ result: ChannelResult) {
+            let report = SagaWire.jsonObject(result.message) as? [String: Any]
+            for key in ["mixer_view_restored", "selection_restored"] {
+                let restored = report?[key] as? Bool ?? false
+                fields[key] = (fields[key] ?? true) && restored
+            }
+        }
+
+        func reporting(_ result: ChannelResult) -> ChannelResult {
+            fields.isEmpty ? result : AccessibilityChannel.mergingInventoryExtras(fields, into: result)
+        }
+    }
+
     /// The Tracks presentation omits Mixer-only receivers. Borrow #967's
     /// complete presentation on each side of the one host Create action.
-    private static func stackDrawing(_ runtime: AXLogicProElements.Runtime, owner: AXUIElement) async -> AuxBus.Drawing? {
+    private static func stackDrawing(_ runtime: AXLogicProElements.Runtime, owner: AXUIElement,
+                                     restoration: inout StackRestoration) async -> AuxBus.Drawing? {
         var drawing: AuxBus.Drawing?
         let result = await WholeMixer.withView(runtime: runtime, timing: .live,
-            refusing: { reason, _ in .error(reason) }, body: { whole in
+            refusing: { _, restored in .error(restored ? #"{"mixer_view_restored":true}"# : "{}") },
+            body: { whole in
                 guard CFEqual(owner, whole.window), let read = auxDrawing(whole, runtime: runtime.ax) else {
-                    return .error("unavailable")
+                    return .error("{}")
                 }
                 drawing = read
                 return .success("{}")
             })
-        guard result.isSuccess, let report = SagaWire.jsonObject(result.message) as? [String: Any],
-              report["mixer_view_restored"] as? Bool == true, report["selection_restored"] as? Bool == true
-        else { return nil }
+        restoration.record(result)
         return drawing
     }
 
@@ -1385,39 +1422,53 @@ extension AccessibilityChannel {
                 return TrackStackEngine.stateC(.readbackUnavailable, reason: "sheet_baseline",
                     hint: "The project window must be readable and free of sheets.", action: action, written: false)
             }
-            let before = kind == .summing ? await stackDrawing(runtime, owner: owner) : nil
+            var restoration = StackRestoration()
+            let held: [TrackStackRow]?
+            let before: AuxBus.Drawing?
+            if kind == .summing {
+                guard let rows = surface.rows() else {
+                    return TrackStackEngine.failureResult(.railUnreadable, action: action, written: false, surface: surface)
+                }
+                held = rows
+                before = await stackDrawing(runtime, owner: owner, restoration: &restoration)
+            } else {
+                held = nil
+                before = nil
+            }
             let creating = AXTrackStackSurface(runtime: runtime, watch: watch, project: surface.project)
-            let result = TrackStackEngine.create(creating, kind: kind, indices: indices)
+            let result = TrackStackEngine.create(creating, kind: kind, indices: indices, held: held)
             guard watch.additions()?.isEmpty == true else {
                 let failure = result.isSuccess ? TrackStackEngine.stateC(.readbackUnavailable,
                     reason: "sheet_state_changed", hint: "Could not confirm the final sheet state.",
                     action: action, written: true, residual: TrackStackEngine.residualRows(surface)) : result
-                return watch.reporting(failure, key: "sheet_closed", closed: watch.close())
+                return restoration.reporting(watch.reporting(failure, key: "sheet_closed", closed: watch.close()))
             }
             guard result.isSuccess, kind == .summing,
                   let body = SagaWire.jsonObject(result.message) as? [String: Any],
-                  let stack = body["stack"] as? [String: Any], let name = stack["header"] as? String else { return result }
+                  let stack = body["stack"] as? [String: Any], let name = stack["header"] as? String else { return restoration.reporting(result) }
             func unverified(_ reason: String) -> ChannelResult {
                 let unread = (body["unverified_relationships"] as? [String] ?? []) + ["\(name): \(reason)"]
-                return mergingInventoryExtras(["unverified_relationships": unread, "track_routes_verified": false,
-                                               "aux_removal_authorized": false], into: result)
+                let answer = mergingInventoryExtras(["unverified_relationships": unread, "track_routes_verified": false,
+                                                     "aux_removal_authorized": false], into: result)
+                return restoration.reporting(answer)
             }
             guard let before, let bus = body["summing_bus"] as? Int, let sources = body["summing_sources"] as? [String],
-                  let after = await stackDrawing(runtime, owner: owner) else {
+                  let after = await stackDrawing(runtime, owner: owner, restoration: &restoration) else {
                 return unverified("complete Mixer receiver census unavailable")
             }
             guard let index = stackReceiver(before: before.routes, after: after.routes, bus: bus, name: name, sources: sources) else {
                 let checks = receiverChecks(before: before.routes, after: after.routes, bus: bus, name: name, sources: sources)
                 guard !checks.failed.isEmpty else { return unverified("Mixer receiver continuity unread") }
-                return TrackStackEngine.stateC(.readbackMismatch, reason: "summing_receiver_mismatch",
+                let mismatch = TrackStackEngine.stateC(.readbackMismatch, reason: "summing_receiver_mismatch",
                     hint: "The Mixer differs from the expected single new receiver. See failed_checks.",
                     action: action, written: true, residual: body["after"], extras: ["failed_checks": checks.failed,
                         "unverified_relationships": (body["unverified_relationships"] as? [String] ?? []) + Array(checks.unread.dropFirst(2))])
+                return restoration.reporting(mismatch)
             }
             guard after.follows(before, inserted: index) else { return unverified("Mixer elements remapped") }
             // A multi-source return is not a disposable single-source Aux.
             let created: [String: Any] = ["strip_index": index, "bus": bus, "name": name, "creator": "track.stack"]
-            return mergingInventoryExtras(["created_aux": created, "aux_removal_authorized": false], into: result)
+            return restoration.reporting(mergingInventoryExtras(["created_aux": created, "aux_removal_authorized": false], into: result))
         case "flatten":
             guard let index = int("stack_index") else {
                 return TrackStackEngine.stateC(.invalidParams, reason: "index_invalid", hint: "flatten requires stack_index.", action: action, written: false)
