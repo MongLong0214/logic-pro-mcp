@@ -325,6 +325,52 @@ struct Issue1906OfflineTrackCreateTests {
         return LogicProjectData.registryRun(p, kind, stride).map { LogicProjectData.u32(p, $0 + 4) }
     }
 
+    @Test("R11 automation names shift the object, kind, index and fresh word", arguments: ["*오토메이션", "*Automation"])
+    func localizedSequenceClone(_ name: String) throws {
+        var d = try LogicProjectData(bytes: Self.addProjectBytes())
+        let text = Array(name.utf8)
+        let shift = text.count + (text.count & 1) - 12
+        for t in d.sequenceTriples() where t.slot >= 20 {
+            let p = d.records[t.start].payload
+            let object = LogicProjectData.u16(d.bytes, p + 234)
+            let index = LogicProjectData.s16(d.bytes, p + 242)
+            LogicProjectData.put16(&d.bytes, p + 16, text.count)
+            d.bytes.replaceSubrange((p + 18)..<(p + 18 + text.count), with: text)
+            d.bytes[p + 39] = 0
+            d.bytes[p + 39 + shift] = 9
+            LogicProjectData.put16(&d.bytes, p + 234, 0)
+            LogicProjectData.put16(&d.bytes, p + 242, 0)
+            LogicProjectData.put16(&d.bytes, p + 234 + shift, object)
+            LogicProjectData.put16(&d.bytes, p + 242 + shift, index)
+        }
+        try d.createTrack(.audio, after: "Audio 1", name: "Vox")
+        let entries = try Self.indexEntries(d)
+        #expect(entries[88]?.index == 4)
+        #expect(entries[52]?.index == 5)
+        for (object, entry) in entries {
+            let triple = try #require(d.sequenceTriples().first(where: { $0.slot == entry.slot }))
+            let p = d.records[triple.start].payload
+            #expect(LogicProjectData.u16(d.bytes, p + 234 + shift) == object)
+            #expect(LogicProjectData.s16(d.bytes, p + 242 + shift) == -entry.index)
+            if object == 88 {
+                #expect(LogicProjectData.u32(d.bytes, p + 300 + shift) == 382)
+                #expect(try d.goneTripleKind(object) == 9)
+            }
+        }
+    }
+
+    @Test("A truncated automation name cannot authorize cloning at the old fixed offsets")
+    func malformedSequenceName() throws {
+        var d = try LogicProjectData(bytes: Self.addProjectBytes())
+        for t in d.sequenceTriples() where t.slot >= 20 {
+            let p = d.records[t.start].payload
+            LogicProjectData.put16(&d.bytes, p + 16, 65535)
+        }
+        let why = Self.reason { try d.createTrack(.audio, after: "Audio 1", name: "Vox") }
+        let mentionsIndexEntry = try #require(why?.contains("index-table entry"))
+        #expect(mentionsIndexEntry)
+    }
+
     @Test("create audio: parse, add, reparse; object, rows, stub bound, sequence, registry, selection")
     func createAudio() throws {
         var d = try LogicProjectData(bytes: Self.addProjectBytes())

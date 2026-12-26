@@ -516,6 +516,72 @@ struct Issue1688OrganizePlanTests {
         #expect(!executable)
     }
 
+    @Test func cancelledJournalAccountsForEntirePlan() throws {
+        let rename = SagaStep(operationID: .tracksRename, targetRef: nil, params: ["name": .string("Lead")],
+                              expectedInverse: .init(operationID: .tracksRename, valueParameter: "name"))
+        let plan = SagaPlan(steps: [rename, rename, rename], idempotencyKey: "test", canonicalPlanID: "p",
+                            canonicalDigest: "d", canonicalStepIDs: ["first", "second", "third"])
+        let record = CompensationJournalRecord(stepIndex: 0, beforeState: nil, writeBoundaryCrossed: true,
+            compensationEvidence: .init(disposition: .verified, executionResult: nil, readback: nil))
+        let outcome = SagaOutcome(idempotencyKey: "test", state: .fullyCompensated, complete: false,
+                                  journal: [record, .init(stepIndex: 1, beforeState: nil)], stateHistory: [.running, .fullyCompensated], preflightIssues: [])
+        let stored = SagaWire.storedOutcome(plan: plan, outcome: outcome)
+        let body = try #require(sharedJSONObject(SagaWire.duplicateOutcome(stored).body))
+        let statuses = try #require(body["step_status"] as? [[String: String]])
+        #expect(statuses == [["id": "first", "status": "recovered"], ["id": "second", "status": "not_run"],
+                             ["id": "third", "status": "not_run"]])
+    }
+
+    @Test func organizeNameIntentRetained() async throws {
+        let f = try await Self.labelledInspection()
+        let args: [String: Value] = ["snapshot_id": .string(f.snapshot), "steps": .array([.string("name")]),
+            "overrides": .array([.object(["target_ref": .string(f.refs[0]), "name": .string("Lead")])])]
+        let result = await FeatureFlags.withAdr002TargetRefForTests(true) {
+            await ProjectDispatcher.handle(command: "organize_plan", params: args, router: ChannelRouter(),
+                                           cache: f.cache, targetRegistry: f.registry)
+        }
+        let plan = try #require(sharedJSONObject(sharedToolText(result)))
+        let id = try #require(plan["plan_id"] as? String)
+        let digest = try #require(plan["digest"] as? String)
+        let retained = await f.cache.retainedRepairPlan(id: id, digest: digest)
+        #expect(retained == sharedToolText(result))
+    }
+
+    @Test func stackPreviewRequiresFlatCoverage() throws {
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+            inputs: [input(0, "Kick"), input(1, "Snare"), input(2, "Take")], overrides: [])
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        let stack = try #require(steps.first { $0["kind"] as? String == "stack" })
+        #expect(stack["members"] as? [String] == ["trk_0", "trk_1"])
+        let stackExecutable = try #require(stack["executable"] as? Bool)
+        #expect(!stackExecutable)
+    }
+
+    @Test func unknownNameRequiresExplicitRename() throws {
+        let inputs = [input(0, "Take_14.wav"), input(1, "Take_15.wav")]
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: inputs,
+            overrides: [.init(targetRef: "trk_1", group: nil, name: "Room")])
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.compactMap { $0["target_ref"] as? String } == ["trk_1"])
+        #expect(plan["unclassified_count"] as? Int == 2)
+    }
+
+    @Test func colourOverrideDoesNotAuthorizeCleanupOrWrite() throws {
+        let options = try #require(SessionOrganizePlanner.parseOverrides(.array([
+            .object(["target_ref": .string("trk_0"), "color": .string("pink")])
+        ])))
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+                                               inputs: [input(0, "Take_14.wav")], overrides: options)
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.count == 1)
+        #expect(steps.first?["color"] as? String == "pink")
+        let firstStepExecutable = try #require(steps.first?["executable"] as? Bool)
+        #expect(!firstStepExecutable)
+        #expect(SessionOrganizePlanner.parseOverrides(.array([
+            .object(["target_ref": .string("trk_0"), "color": .string("bogus")])
+        ])) == nil)
+    }
+
     @Test("overrides are parsed strictly")
     func overrides() {
         #expect(SessionOrganizePlanner.parseOverrides(nil) == [])

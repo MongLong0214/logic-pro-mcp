@@ -817,6 +817,22 @@ enum SagaWire {
             "state_history": outcome.stateHistory.map(\.rawValue),
             "steps": stepObjects(plan: plan, outcome: outcome),
         ]) { _, new in new }
+        if let ids = plan.canonicalStepIDs, ids.count == plan.steps.count {
+            extras["step_status"] = ids.enumerated().map { index, id -> [String: String] in
+                guard let record = outcome.journal.first(where: { $0.stepIndex == index }) else {
+                    return ["id": id, "status": "not_run"]
+                }
+                let status: String
+                if !record.writeBoundaryCrossed && record.executionResult == nil && record.verificationEvidence == nil {
+                    // Cancellation after capturing before-state, before dispatch.
+                    status = "not_run"
+                } else if record.compensationEvidence?.disposition == .verified { status = "recovered" }
+                else if outcome.state == .completed && outcome.complete && record.verificationEvidence?.disposition == .applied { status = "done" }
+                else if record.writeBoundaryCrossed && record.verificationEvidence?.disposition != .notApplied { status = "residual" }
+                else { status = "failed" }
+                return ["id": id, "status": status]
+            }
+        }
         if let id = plan.canonicalPlanID { extras["plan_id"] = id }
         if let digest = plan.canonicalDigest { extras["digest"] = digest }
         if let disposition = finalDisposition(plan: plan, outcome: outcome) {

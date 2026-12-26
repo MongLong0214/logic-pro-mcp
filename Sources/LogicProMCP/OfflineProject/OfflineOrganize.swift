@@ -139,6 +139,13 @@ enum OfflineOrganize {
         let channel: String?
         let color: Int?
         let depth: Int
+        var uuid: [UInt8]? = nil
+        var rowID: [UInt8] = []
+
+        static func == (lhs: Row, rhs: Row) -> Bool {
+            lhs.name.utf8.elementsEqual(rhs.name.utf8) && lhs.channel == rhs.channel &&
+                lhs.color == rhs.color && lhs.depth == rhs.depth
+        }
 
         var json: Value {
             .object(["name": .string(name), "channel": channel.map(Value.string) ?? .null,
@@ -168,6 +175,8 @@ enum OfflineOrganize {
 
     struct Plan: Equatable {
         let sourceSHA256: String
+        let originalIDs: Set<[UInt8]>
+        let originalRows: Set<[UInt8]>
         let steps: [Step]
         /// The track list once every edit of the request is written.
         var result: [Row]
@@ -253,9 +262,16 @@ enum OfflineOrganize {
 
     /// The arrange list without the row that closes it.
     static func rows(_ data: LogicProjectData) throws -> [Row] {
-        let colors = Dictionary(data.trackObjects().map { ($0.objectID, $0.colour) }, uniquingKeysWith: { a, _ in a })
-        return data.arrangeRows(try data.arrangeRun()).dropLast().map {
-            Row(name: $0.name ?? "", channel: $0.label, color: colors[$0.objectID], depth: $0.depth)
+        let objects = Dictionary(grouping: data.trackObjects(), by: \.objectID)
+        let run = try data.arrangeRun()
+        return try zip(run, data.arrangeRows(run).dropLast()).map { index, row in
+            let offset = data.records[index].payload + LogicProjectData.TrackAdd.rowUUIDAt
+            let rowID = Array(data.bytes[offset..<(offset + 16)])
+            guard let hits = objects[row.objectID], hits.count == 1, let object = hits.first else {
+                if row.label != nil { throw failure("ambiguous track object in the arrange list") }
+                return Row(name: row.name ?? "", channel: nil, color: nil, depth: row.depth, rowID: rowID)
+            }
+            return Row(name: row.name ?? "", channel: row.label, color: object.colour, depth: row.depth, uuid: object.uuid, rowID: rowID)
         }
     }
 
@@ -264,10 +280,56 @@ enum OfflineOrganize {
         let name: String
         let color: Int
         let topLevel: Bool
+        let classified: Bool
         let group: SessionOrganizePlanner.Group
     }
 
-    static func plan(_ original: LogicProjectData, options: Options) throws -> Plan {
+    // A slot's short display name can be supplied by a different manufacturer.
+    // Only Logic's coded components have a measured group mapping.
+    static func instrumentName(_ identity: OfflinePlugins.Identity) -> String? {
+        guard case .coded(let code, let variant?) = identity else { return nil }
+        return OfflinePlugins.codedNames[code + String(variant)]
+    }
+
+    private static func instruments(_ data: LogicProjectData) -> [Int: OfflinePlugins.Identity] {
+        let records = OfflinePlugins.records(data.bytes)
+        guard let base = try? OfflinePlugins.propertyKeyBase(records) else { return [:] }
+        let first = OfflinePlugins.slotIndexBase(records)
+        let slots = records.filter {
+            OfflinePlugins.isPluginSlot($0, base: base, first: first) && OfflinePlugins.isInstrumentPlugin($0.payload)
+        }
+        return Dictionary(grouping: slots, by: \.owner).compactMapValues { candidates in
+            guard candidates.count == 1 else { return nil }
+            let payload = candidates[0].payload
+            let identity = OfflinePlugins.pluginIdentity(payload)
+            if case .au(_, let subtype, let manufacturer)? = identity {
+                guard let header = OfflinePlugins.slotHeader(payload),
+                      header.maker == manufacturer, header.codeLetters == subtype else { return nil }
+            }
+            return identity
+        }
+    }
+
+    static func component(_ identity: OfflinePlugins.Identity) -> Value? {
+        switch identity {
+        case .au(let type, let subtype, let manufacturer):
+            guard ["aumu", "augn"].contains(type), subtype.utf8.count == 4, manufacturer.utf8.count == 4 else { return nil }
+            return .object(["type": .string(type), "subtype": .string(subtype), "manufacturer": .string(manufacturer)])
+        case .coded(let code, let variant?):
+            return .object(["manufacturer": .string(OfflinePlugins.codedMaker), "code": .string(code), "variant": .int(variant)])
+        default: return nil
+        }
+    }
+
+    static func identity(_ path: String) throws -> Value {
+        let url = OfflineProjectEditor.canonical(URL(fileURLWithPath: path))
+        let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+        guard let device = attrs[.systemNumber] as? NSNumber, let inode = attrs[.systemFileNumber] as? NSNumber,
+              attrs[.type] as? FileAttributeType == .typeDirectory else { throw failure("unknown bundle identity") }
+        return .object(["path": .string(url.path), "device": .string(device.stringValue), "inode": .string(inode.stringValue)])
+    }
+
+    static func plan(_ original: LogicProjectData, options: Options, source: String? = nil) throws -> Plan {
         try original.requireSupportedFormat()
         let sha = sha256(original.bytes)
         let list = original.arrangeRows(try original.arrangeRun())
@@ -275,14 +337,18 @@ enum OfflineOrganize {
         let stacks = LogicProjectData.trackStacks(list)
         let headers = Set(stacks.map(\.objectID))
         let overrides = Dictionary(options.overrides.map { ($0.channel, $0) }, uniquingKeysWith: { a, _ in a })
-        let slots = (try? original.insertSlotsByOwner()) ?? [:]
+        let identities = instruments(original)
         let channels = original.channels(), regions = original.regions()
         let patches = original.stripPatches(), players = original.sessionPlayerTypes()
 
         // A channel names a track only when one in-use channel and one row carry it.
+        let bindings = Dictionary(grouping: original.routedChannels().filter(\.inUse), by: \.own)
         var addressable = Set<String>()
         for label in Set(arrange.compactMap(\.label)) where arrange.filter({ $0.label == label }).count == 1 {
-            if (try? original.trackObject(forChannel: label)) != nil { addressable.insert(label) }
+            guard let object = try? original.trackObject(forChannel: label),
+                  bindings[object.uuid]?.count == 1,
+                  arrange.first(where: { $0.label == label })?.objectID == object.objectID else { continue }
+            addressable.insert(label)
         }
 
         var tracks: [Track] = [], trackJSON: [Value] = [], leftAlone: [Value] = [], unclassified = 0
@@ -299,7 +365,8 @@ enum OfflineOrganize {
                 leave("not an audio or software instrument track"); continue
             }
             let owner = channels.first { $0.label == label }?.owner
-            let instrument = owner.flatMap { slots[$0] }?.first(where: \.instrument)?.name
+            let identity = type == .softwareInstrument ? owner.flatMap { identities[$0] } : nil
+            let instrument = identity.flatMap(instrumentName)
             let mine = regions.filter { $0.trackObject == row.objectID }
             let evidence = Self.evidence(name: name, type: type, patch: owner.flatMap { patches[$0] },
                                          players: mine.compactMap { $0.kind == .audio ? nil : players[$0.slot] }, instrument: instrument)
@@ -310,12 +377,13 @@ enum OfflineOrganize {
                 unclassified += 1
                 let said = evidence.map { "\($0.signal) \"\($0.value)\" says \($0.group.rawValue)" }.joined(separator: ", ")
                 leave((said.isEmpty ? "kind not recognized" : "nothing sure speaks for a kind, and what there is disagrees (\(said))")
-                    + ": place, color and stack stay as they are; name it with overrides")
+                    + ": no automatic changes; explicit overrides and order still apply")
             }
-            let color = (try? original.trackObject(forChannel: label).colour) ?? 0
-            tracks.append(Track(channel: label, name: name, color: color, topLevel: row.depth == 0, group: group))
+            let color = try original.trackObject(forChannel: label).colour
+            tracks.append(Track(channel: label, name: name, color: color, topLevel: row.depth == 0, classified: signal != "none", group: group))
             trackJSON.append(.object(["row": .int(index + 1), "channel": .string(label), "name": .string(name),
                                       "type": .string(type.rawValue), "group": .string(group.rawValue), "signal": .string(signal),
+                                      "instrument_component": identity.flatMap(component) ?? .null,
                                       "evidence": .array(evidence.map(\.json)), "disagree": .bool(Set(evidence.map(\.group)).count > 1),
                                       "regions": .object(["audio": .int(mine.filter { $0.kind == .audio }.count),
                                                           "midi": .int(mine.filter { $0.kind != .audio && players[$0.slot] == nil }.count),
@@ -354,7 +422,7 @@ enum OfflineOrganize {
                 let others = arrange.filter { $0.label != t.channel }.compactMap(\.name).map(SessionOrganizePlanner.cleanName)
                 let cleaned = SessionOrganizePlanner.clean(t.name, taken: assigned.union(others))
                 let given = overrides[t.channel]?.name
-                let name = given ?? cleaned.name
+                let name = given ?? (t.classified ? cleaned.name : t.name)
                 assigned.insert(name)
                 if given == nil, let reason = cleaned.left {
                     leftAlone.append(.object(["name": .string(t.name), "channel": .string(t.channel), "reason": .string(reason)]))
@@ -443,9 +511,24 @@ enum OfflineOrganize {
             "unclassified_ratio": .double(tracks.isEmpty ? 0 : Double(unclassified) / Double(tracks.count)),
             "possible_step_count": .int(steps.filter { $0.reason == nil }.count),
         ]
+        if let source {
+            body["source"] = .string(source)
+            body["bundle_identity"] = try identity(source)
+        }
+        body["options"] = .object([
+            "steps": .array(options.steps.map(\.rawValue).sorted().map(Value.string)),
+            "summing": .bool(options.summing),
+            "order": options.order.map { .array($0.map(Value.string)) } ?? .null,
+            "overrides": .array(options.overrides.map { item in
+                .object(["channel": .string(item.channel), "name": item.name.map(Value.string) ?? .null,
+                         "group": item.group.map { .string($0.rawValue) } ?? .null,
+                         "color": item.color.map(Value.int) ?? .null])
+            }),
+        ])
         let digest = try OfflineSessionRepair.digest(of: body)
         body["digest"] = .string(digest)
-        return Plan(sourceSHA256: sha, steps: steps, result: result, json: body, digest: digest)
+        return Plan(sourceSHA256: sha, originalIDs: Set(original.trackObjects().map(\.uuid)),
+                    originalRows: Set(try rows(original).map(\.rowID)), steps: steps, result: result, json: body, digest: digest)
     }
 
     /// The moves that put the items `wanted` (indices of `count` siblings), in that order, into the
@@ -468,11 +551,10 @@ enum OfflineOrganize {
     /// `organize_plan { path }`: the dry run, with the object `offline_edit` takes to apply it.
     static func dryRun(path: String, params: [String: Value]) throws -> [String: Value] {
         let options = try parseOptions(params)
-        let plan = try plan(try OfflineProjectEditor.load(URL(fileURLWithPath: path)), options: options)
+        let plan = try plan(try OfflineProjectEditor.load(URL(fileURLWithPath: path)), options: options, source: path)
         var json = plan.json
         var apply = params.filter { optionKeys.contains($0.key) }
         apply["digest"] = .string(plan.digest)
-        json["source"] = .string(path)
         json["apply"] = .object(["mode": .string("organize"), "source": .string(path), "organize_plan": .object(apply)])
         return json
     }
@@ -488,7 +570,7 @@ enum OfflineOrganize {
             throw failure("organize_plan must be the object organize_plan returned as apply.organize_plan: digest and the options it was made with")
         }
         let original = try OfflineProjectEditor.load(URL(fileURLWithPath: source))
-        var plan = try plan(original, options: try parseOptions(object))
+        var plan = try plan(original, options: try parseOptions(object), source: source)
         guard plan.digest == digest else {
             throw Stale(description: "the project file or the options are not the ones this plan was made from; run organize_plan again. Nothing was written")
         }
@@ -517,28 +599,102 @@ enum OfflineOrganize {
     }
 
     /// The written copy's track list as Logic saved it, against the plan's.
-    static func readback(_ plan: Plan, path: String) -> (json: [String: Any], matches: Bool) {
+    static func readback(_ plan: Plan, path: String, verified: Bool = true) -> (json: [String: Any], matches: Bool) {
         let read = (try? OfflineProjectEditor.load(URL(fileURLWithPath: path))).flatMap { try? rows($0) }
-        func done(_ step: Step) -> Bool {
-            guard step.reason == nil, let read else { return false }
-            let now = Dictionary(read.map { ($0.channel ?? "", $0) }, uniquingKeysWith: { a, _ in a })
-            switch step.kind {
-            case .name: return step.channels.allSatisfy { now[$0].map { .string($0.name) } == step.detail["to"] }
-            case .color: return step.channels.allSatisfy { now[$0]?.color.map { .int($0) } == step.detail["to"] }
-            case .order, .stack:
-                return read.map(\.channel) == plan.result.map(\.channel) && read.map(\.depth) == plan.result.map(\.depth)
+        let expected = Dictionary(grouping: plan.result, by: \.channel)
+        let actual = Dictionary(grouping: read ?? [], by: \.channel)
+        // A new header is allocated independently for preview and apply. Its UUID
+        // must be fresh and unique. Every pre-existing object keeps its own UUID.
+        let counts = Dictionary(grouping: (read ?? []).compactMap(\.uuid), by: { $0 })
+        let rowCounts = Dictionary(grouping: read ?? [], by: \.rowID)
+        func sameTarget(_ wanted: Row, _ got: Row) -> Bool {
+            if plan.originalRows.contains(wanted.rowID) {
+                guard wanted.rowID == got.rowID else { return false }
+            } else {
+                guard !plan.originalRows.contains(got.rowID), rowCounts[got.rowID]?.count == 1 else { return false }
+            }
+            guard let id = wanted.uuid, !plan.originalIDs.contains(id) else { return wanted.uuid == got.uuid }
+            guard let actual = got.uuid, actual.contains(where: { $0 != 0 }) else { return false }
+            return !plan.originalIDs.contains(actual) && counts[actual]?.count == 1
+        }
+        let continuous = read.map { rows in
+            rows.count == plan.result.count && zip(plan.result, rows).allSatisfy { sameTarget($0, $1) }
+        } ?? false
+        func position(_ channel: String, in rows: [Row]) -> Int? {
+            let indices = rows.indices.filter { rows[$0].channel == channel }
+            return indices.count == 1 ? indices.first : nil
+        }
+        func parent(_ index: Int, in rows: [Row]) -> Int? {
+            rows.indices.prefix(index).last { rows[$0].depth < rows[index].depth }
+        }
+        func bound(_ channel: String, _ rows: [Row]) -> Bool {
+            guard var a = position(channel, in: plan.result), var b = position(channel, in: rows) else { return false }
+            while true {
+                let x = plan.result[a], y = rows[b]
+                guard x.channel == y.channel, x.depth == y.depth, sameTarget(x, y) else { return false }
+                if x.depth == 0 { return true }
+                guard let p = parent(a, in: plan.result), let q = parent(b, in: rows) else { return false }
+                a = p
+                b = q
             }
         }
-        let matches = read == plan.result
+        func members(_ header: Int, in rows: [Row]) -> [Row] {
+            Array(rows.dropFirst(header + 1).prefix { $0.depth > rows[header].depth })
+        }
+        func done(_ step: Step) -> Bool {
+            guard step.reason == nil, let read else { return false }
+            guard step.channels.allSatisfy({ channel in
+                guard let want = expected[channel], want.count == 1,
+                      let got = actual[channel], got.count == 1 else { return false }
+                return want[0].uuid != nil && sameTarget(want[0], got[0])
+            }) else { return false }
+            switch step.kind {
+            case .name:
+                guard let name = step.detail["to"]?.stringValue else { return false }
+                return step.channels.allSatisfy { actual[$0]?.first?.name.utf8.elementsEqual(name.utf8) == true }
+            case .color: return step.channels.allSatisfy { actual[$0]?.first?.color.map { .int($0) } == step.detail["to"] }
+            case .order:
+                guard let target = step.channels.first,
+                      let anchor = (step.detail["before"] ?? step.detail["after"])?.stringValue,
+                      bound(target, read), bound(anchor, read),
+                      let a = position(target, in: plan.result), let b = position(anchor, in: plan.result),
+                      let x = position(target, in: read), let y = position(anchor, in: read) else { return false }
+                guard (a < b) == (x < y) else { return false }
+                // Later approved moves can insert siblings between this pair.
+                let span = plan.result[min(a, b)...max(a, b)]
+                let found = read[min(x, y)...max(x, y)]
+                return span.count == found.count && zip(span, found).allSatisfy {
+                    $0.channel == $1.channel && sameTarget($0, $1)
+                }
+            case .stack:
+                guard let first = step.channels.first, let start = position(first, in: plan.result),
+                      let header = parent(start, in: plan.result), let label = plan.result[header].channel,
+                      bound(label, read), let found = position(label, in: read),
+                      read[found].name.utf8.elementsEqual(plan.result[header].name.utf8) else { return false }
+                let want = members(header, in: plan.result), got = members(found, in: read)
+                return want.count == got.count && zip(want, got).allSatisfy {
+                    $0.channel == $1.channel && $0.depth == $1.depth && sameTarget($0, $1)
+                }
+            }
+        }
+        let matches = continuous && read == plan.result
+        let cancelled = Task.isCancelled
+        let completed = matches && verified && !cancelled
+        func state(_ step: Step) -> String {
+            if step.reason != nil { return "not_run" }
+            guard done(step) else { return "failed" }
+            return completed ? "done" : "residual"
+        }
         var json: [String: Any] = [
             "digest": plan.digest, "matches_plan": matches,
-            "step_status": plan.steps.map { status($0, $0.reason != nil ? "not_run" : done($0) ? "done" : "failed") },
+            "cancelled": cancelled,
+            "step_status": plan.steps.map { status($0, state($0)) },
             "steps_in_file": plan.steps.filter(done).map(\.id),
             "steps_not_in_file": plan.steps.filter { !done($0) }.map { ["id": $0.id, "reason": $0.reason ?? "not read back from the file"] },
         ]
         json["result"] = read.map { $0.map { r -> [String: Any] in
             ["name": r.name, "channel": r.channel as Any? ?? NSNull(), "color": r.color as Any? ?? NSNull(), "depth": r.depth]
         } } ?? NSNull()
-        return (json, matches)
+        return (json, completed)
     }
 }
