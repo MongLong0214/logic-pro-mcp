@@ -13,7 +13,7 @@ scratchpad/ev1020new/ko.evidence.json, record `1020/track-census`):
                          project with the Mixer shown: 21 strips (19 tracks, Stereo Out, Master),
                          measured 2026-09-27 (ko) by probes.routing_slots_ax. Its exact declared
                          topology is 19 Stereo outputs, Input 1 only on strip 1, and one empty Send
-                         slot on every strip.
+                         slot per track strip. The Logic 13 Stereo Out and Master captures have no Send slots.
 
 The builder opens the pinned file through LaunchServices (`open -a`, as every harness above does)
 and, for the Mixer fixture, shows the Mixer with the X key (f291r1 live_291:1044-1049: "the same key
@@ -38,7 +38,7 @@ CAMPAIGN_NAMES = (["Absolute Zero", "Audio 1"] + ["Deluxe Classic"] * 9 + ["Stud
 CAMPAIGN_MIXER_ROUTING = {
     "strip_count": 21,
     "occupied_strips": [],
-    "send_counts": [1] * 21,
+    "send_counts": [1] * 19 + [0, 0],  # Stereo Out and Master have no Send buttons.
     "inputs": [None, {"kind": "physical", "ports": [1]}] + [None] * 19,
     "outputs": [{"kind": "stereo_output"}] * 19 + [None, None],
 }
@@ -129,12 +129,17 @@ def product_tracks(server):
     return {"source": "product logic://tracks", "refresh": refresh, "tracks": tracks}
 
 
-def fingerprint_of(observation):
+def fingerprint_of(observation, *, mixer=False):
     """The fingerprint one track_flags_ax observation gives: every field None when it did not read.
     The runner's gate (runner_live.gate_reading_of) derives through this too."""
     fingerprint = {"track_count": None, "names": None, "flags": None, "types": None,
                    "mixer_strips": None}
-    if observation.get("readable"):
+    if mixer and (observation.get("children_read_failures") != []
+                  or len(observation.get("tracks", [])) != observation.get("track_count")
+                  or any(t.get("matches") != {"arm": 1, "mute": 1, "solo": 1}
+                         or t.get("value_errors") != {} for t in observation.get("tracks", []))):
+        return fingerprint
+    if observation.get("readable") is True:
         fingerprint.update(
             track_count=observation["track_count"],
             names=[t["name"] for t in observation["tracks"]],
@@ -146,7 +151,7 @@ def read(name, lproj, server=None):
     """The fixture's fingerprint now: raw probe output plus the derived fingerprint."""
     fx = FIXTURES[name]
     flags = probes.run("track_flags_ax", {"lproj": lproj, "fixture": fx["path"]})
-    fingerprint = fingerprint_of(flags.get("observation") or {})
+    fingerprint = fingerprint_of(flags.get("observation") or {}, mixer=bool(fx["mixer_strips"]))
     record = {"fixture": name, "lproj": lproj, "track_flags": flags, "fingerprint": fingerprint}
     if fx["mixer_strips"]:
         mixer = mixer_reading(lproj)

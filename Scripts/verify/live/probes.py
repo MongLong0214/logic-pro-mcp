@@ -276,14 +276,83 @@ def contains_any(text, members):
 
 def routing_slots_command(args, *, session=None, retained=None):
     lproj = args["lproj"]
-    rows, labels = _labels(lproj, SLOT_ROWS, source="quickhelp", field="Title")
+    if lproj in ("it", "pt", "zh_TW"):
+        # Logic 13 supplies no Help on these strips. Use the measured direct
+        # siblings and MAMixer descriptions, never English QuickHelp.
+        keys = ("group", "send button", "send knob", "audio plug-in", "channel mode",
+                "MIDI plug-in", "EQ", "bounce", "dim", "mastering assistant")
+        rows, labels = _labels(lproj, {key: key for key in keys}, source="strings:MAMixer")
+    else:
+        rows, labels = _labels(lproj, SLOT_ROWS, source="quickhelp", field="Title")
     if labels is None:
-        return {"rows": rows, "walk": None, "cause": "Apple's QuickHelp rows did not resolve"}
+        return {"rows": rows, "walk": None, "cause": "Apple's Mixer rows did not resolve"}
     pid = _single_logic_pid(args.get("pid"))
     if not pid["readable"]:
         return {"rows": rows, "walk": None, "pid": pid}
     walk = ax_walk(pid["value"], MIXER_WALK_DEPTH, session=session, retained=retained)
     return {"rows": rows, "labels": labels, "pid": pid["value"], "walk": walk}
+
+
+def _direct_slots(sub, depth, labels):
+    """Logic 13 no-Help captures in Tests/Fixtures/AX/logic-13-strip-*.json.
+    Only the direct routing span between Group and Audio can contain Sends.
+    An incomplete span is unreadable, including for the setup that presses it.
+    """
+    rows = [n for _, n in sub if len(n["path"]) == depth + 1]
+
+    def at(i, key, role=AX_BUTTON):
+        return (0 <= i < len(rows) and rows[i]["AXRole"] == role
+                and rows[i]["AXDescription"] == labels[key])
+
+    def slot(i):
+        return {"description": rows[i]["AXDescription"], "path": rows[i]["path"], "help": ""}
+
+    def matches(key, role=AX_BUTTON):
+        return [i for i in range(len(rows)) if at(i, key, role)]
+
+    groups = matches("group", "AXPopUpButton")
+    if len(groups) != 1:
+        return None
+    i = groups[0] + 1
+    if any(n.get("AXHelp") for n in rows):
+        return None
+    if i == len(rows) and len(matches("dim")) == 1 and not matches("send button"):
+        return [], [], []
+    eq = matches("EQ")
+    if len(eq) != 1 or i >= eq[0]:
+        return None
+    end = eq[0]
+    if (at(i, "audio plug-in") and len(matches("bounce")) == 1 and at(end-1, "mastering assistant")
+            and not matches("send button") and not matches("send knob", AX_SLIDER)):
+        return [], [], []
+    if (rows[i]["AXRole"] != AX_BUTTON or not rows[i]["AXDescription"]
+            or matches("bounce") or matches("dim") or not at(i+1, "send button")):
+        return None
+    outputs = [slot(i)]
+    i += 1
+    sends = []
+    while at(i, "send button"):
+        sends.append(dict(slot(i), occupied=False, shape="button"))
+        i += 1
+    if matches("send button") != list(range(i - len(sends), i)):
+        return None
+    first = i
+    while i < end and rows[i]["AXRole"] == AX_GROUP:
+        children = [n["AXRole"] for _, n in sub if n["path"][:-1] == rows[i]["path"]]
+        if children != [AX_CHECK_BOX, AX_BUTTON]:
+            return None
+        sends.append(dict(slot(i), occupied=True, shape="group"))
+        i += 1
+    count = i - first
+    if (matches("send knob", AX_SLIDER) != list(range(i, i + count))
+            or not at(i + count, "audio plug-in")):
+        return None
+    if not matches("channel mode") and at(end-1, "MIDI plug-in") and rows[end-2]["AXRole"] == AX_GROUP:
+        return outputs, [], sends
+    if (matches("channel mode") == [end-2] and rows[end-1]["AXRole"] == AX_BUTTON
+            and rows[end-1]["AXDescription"]):
+        return outputs, [slot(end-1)], sends
+    return None
 
 
 def _strip_witness(nodes, start, labels):
@@ -294,6 +363,11 @@ def _strip_witness(nodes, start, labels):
     while cursor < len(nodes) and nodes[cursor]["path"][:depth] == path:
         sub.append((cursor, nodes[cursor]))
         cursor += 1
+    if "send button" in labels:
+        slots = _direct_slots(sub, depth, labels)
+        outputs, inputs, sends = slots or ([], [], [])
+        return {"path": path, "description": nodes[start].get("AXDescription"), "outputs": outputs,
+                "inputs": inputs, "sends": sends, "invalid_slots": slots is None}
     by_path = {tuple(node["path"]): (global_index, node) for global_index, node in sub}
 
     def is_knob(node):
@@ -359,9 +433,16 @@ def routing_slots_parse(raw):
     containers.sort(key=lambda c: (-c["items_with_output"], -c["items"]))
     summary = [{k: c[k] for k in ("path", "items", "items_with_output")} for c in containers]
     if not containers or not containers[0]["items_with_output"]:
+        if "send button" in labels and any(
+                (n["AXRole"], n.get("AXDescription")) in (("AXPopUpButton", labels["group"]),
+                                                         (AX_BUTTON, labels["send button"]))
+                for n in nodes):
+            return {"readable": False, "cause": "Mixer controls without a complete strip", "raw": raw}
         return {"readable": True, "mixer_found": False, "containers": summary, "strips": [],
                 "raw": raw}
     mixer = containers[0]
+    if sum(c["items_with_output"] == mixer["items_with_output"] for c in containers) != 1:
+        return {"readable": False, "cause": "ambiguous Mixer containers", "raw": raw}
     prefix = mixer["path"]
     # A depth cutoff can hide a Send just as a failed child read can. Other
     # windows outside the chosen Mixer do not affect this strip inventory.
@@ -373,6 +454,8 @@ def routing_slots_parse(raw):
     # A failed role read may have hidden an entire strip from by_parent.
     errors = sum(len(node["read_errors"]) or int(not node["AXRole"])
                  for node in nodes if node["path"][:len(prefix)] == prefix)
+    errors += sum(1 for strip in mixer["strips"] if strip.get("invalid_slots")
+                  or strip.get("knobs") != strip.get("knobs_attributed"))
     return {"readable": True, "mixer_found": True, "mixer_path": prefix, "containers": summary,
             "strips": mixer["strips"],
             "read_failures": len(failures) + errors,
