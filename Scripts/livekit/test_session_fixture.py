@@ -10,6 +10,17 @@ import session_fixture as fixture
 
 
 class SessionFixtureTests(unittest.TestCase):
+    def test_unverified_return_reports_actual_receiver_and_source_without_replaying(self):
+        live = Mock()
+        live.strips.return_value = [
+            dict(name="Session 003", sends=[({"kind": "bus", "number": 1}, False)]),
+            dict(name="Aux 1", input={"kind": "bus", "number": 1})]
+        reply = dict(success=True, verified=False, state="B", landing_failure="source_or_peer_mismatch")
+        with patch("builtins.print"), self.assertRaisesRegex(RuntimeError, "source_or_peer_mismatch"):
+            fixture._return_bus(live, reply, "Session Room", "Session 003")
+        self.assertIn("Aux 1", str(live.note.call_args))
+        live.send.assert_not_called()
+
     def test_error_records_the_window_before_the_borrowed_mixer_closes(self):
         live = Mock()
         live.ax.children.side_effect = lambda e: {"owner": ["area", "group", "bar"],

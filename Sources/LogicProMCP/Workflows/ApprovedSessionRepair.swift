@@ -3390,6 +3390,12 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     }
 
     private var allocationRestored = false
+    private var unreadAllocationPeers = Set<Int>()
+
+    func recordUnreadPeers(_ indices: [Int]) {
+        unreadAllocationPeers.formUnion(indices)
+    }
+
     private var allocationProject: TargetReference?
     private var allocationTrack: TargetReference?
 
@@ -3444,7 +3450,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         }
     }
 
-    func allocationHeld(_ elements: [AXUIElement], inserted: Int?, original: Bool) -> Bool {
+    func allocationHeld(_ elements: [AXUIElement], inserted: Int?, original: Bool,
+                        peers: AccessibilityChannel.AuxPeers = .init()) -> Bool {
         guard let task = outputTask, task.creationBus != nil else { return false }
         let rows = task.capture.channelStrips
         let mapped = elements.indices.filter { $0 != inserted }.map { elements[$0] }
@@ -3463,6 +3470,13 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             } else { expectedName = rows[i].name }
             guard let name = expectedName, sampled[i].name?.utf8.elementsEqual(name.utf8) == true else { return false }
             var expected = rows[i]
+            let position = i + (inserted.map { $0 <= i } == true ? 1 : 0)
+            if !original, !owner.matches(task.pair.strip), let peer = peers.rows[position],
+               CFEqual(peer.element, mapped[i]), sampled[i].inputObservation?.state == .unreadable,
+               let label = sampled[i].outputObservation?.destination,
+               AXLocalePolicy.outputPopupOutputSubmenuTitle.matches(label, mode: .exact) {
+                return Self.preservedAllocationRow(expected, sampled[i])
+            }
             guard expected.inputObservation == sampled[i].inputObservation,
                   (owner.matches(task.pair.strip) && inserted != nil)
                       || expected.outputObservation == sampled[i].outputObservation else { return false }
@@ -4385,17 +4399,18 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     // what happened at creation, never a claim about what still exists on replay.
     func includingAllocation(_ proposed: SagaJournal.StoredOutcome) async -> SagaJournal.StoredOutcome {
         guard outputTask?.creationBus != nil, let key = allocationKey else { return proposed }
-        return await Self.withAuxEvidence(proposed, journal: journal, key: key)
+        return await Self.withAuxEvidence(proposed, journal: journal, key: key, unread: unreadAllocationPeers.sorted())
     }
 
     static func withAuxEvidence(_ result: SagaJournal.StoredOutcome, journal: SagaJournal,
-                                key: String) async -> SagaJournal.StoredOutcome {
+                                key: String, unread: [Int] = []) async -> SagaJournal.StoredOutcome {
         guard case .completed(let outcome)? = await journal.record(for: key),
               let fields = decodedJSONObject(outcome.body),
               fields["operation"] as? String == "mixer.ensure_aux_bus_verified",
               fields["idempotency_key"] as? String == key,
               var body = decodedJSONObject(result.body) else { return result }
         body["aux_lifecycle"] = fields
+        if !unread.isEmpty { body["unread_peers"] = unread }
         // A later, standalone removal uses the same receipt and journal key.
         // Only the inverse invoked by this repair belongs in its history.
         let removalKey = "remove_" + key

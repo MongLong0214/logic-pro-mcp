@@ -83,6 +83,30 @@ private final class FakeMixer: @unchecked Sendable {
     var redrawOpenButton = false
     var replaceInsertOnOpen = false
     var insertPresses = 0
+    private var clipped: [(item: AXUIElement, input: AXUIElement, output: AXUIElement)] = []
+    private var redrawProfile: String?
+
+    func simulateClippedRedraw(_ profile: String) {
+        redrawProfile = profile
+        b.setAttribute(area, kAXPositionAttribute as String, axPoint(0, 300))
+        b.setAttribute(area, kAXSizeAttribute as String, axSize(1903, 700))
+        let view = make(kAXMenuButtonRole as String, "View")
+        b.setAttribute(view, kAXEnabledAttribute as String, true)
+        wideToolbar.append(view)
+        drawView()
+        on(view) { [unowned self] _ in
+            openMenu(under: view, [("Scroll To", ["Audio", "Outputs"])]) { title in
+                let audio = title == "Audio"
+                for (i, row) in self.clipped.enumerated() {
+                    let visible = audio && profile != "unread"
+                    let output = profile == "exposed_change" && i == 3 ? "Bus 5" : "스테레오 출력"
+                    self.b.setAttribute(row.item, kAXPositionAttribute as String, axPoint(CGFloat((i - (audio ? 0 : 5)) * 73), 300))
+                    self.b.setAttribute(row.input, kAXDescriptionAttribute as String, visible ? "입력 1" : "")
+                    self.b.setAttribute(row.output, kAXDescriptionAttribute as String, visible ? output : "output")
+                }
+            }
+        }
+    }
     var untitledSeparator = false
 
     init(tracks: [String] = ["오디오 1", "오디오 2"], strips: [Strip]? = nil) {
@@ -272,6 +296,8 @@ private final class FakeMixer: @unchecked Sendable {
     }
 
     private func draw() {
+        let clipping = redrawProfile != nil && (strips.count == 34 || !clipped.isEmpty)
+        clipped.removeAll()
         elements = strips.indices.map { index in
             let strip = strips[index], item = stripElements[strips[index].identity] ?? make(kAXLayoutItemRole as String, strip.name)
             stripElements[strip.identity] = item
@@ -308,12 +334,26 @@ private final class FakeMixer: @unchecked Sendable {
             if strip.slots {
                 if let output = strip.output {
                     let slot = make(kAXButtonRole as String, output)
+                    if clipping && index == 5 {
+                        b.setAttribute(item, kAXPositionAttribute as String, axPoint(0, 300))
+                        b.setAttribute(item, kAXSizeAttribute as String, axSize(73, 700))
+                    }
+                    if clipping && index == 5 && redrawProfile == "drawn_change" {
+                        b.setAttribute(slot, kAXDescriptionAttribute as String, "Bus 5")
+                    }
                     b.setAttribute(slot, kAXHelpAttribute as String, "출력 슬롯. 선택합니다.")
                     on(slot) { [unowned self] _ in openRoute(index, send: nil) }
                     children.append(slot)
                 }
                 if let input = strip.input {
                     let slot = make(kAXButtonRole as String, input)
+                    if clipping, index < 5, let output = children.last {
+                        clipped.append((item, slot, output))
+                        b.setAttribute(item, kAXPositionAttribute as String, axPoint(CGFloat((index - 5) * 73), 300))
+                        b.setAttribute(item, kAXSizeAttribute as String, axSize(73, 700))
+                        b.setAttribute(slot, kAXDescriptionAttribute as String, "")
+                        b.setAttribute(output, kAXDescriptionAttribute as String, "output")
+                    }
                     b.setAttribute(slot, kAXHelpAttribute as String, "입력 슬롯. 선택합니다.")
                     children.append(slot)
                 }
@@ -991,6 +1031,35 @@ struct Issue967AuxBusTests {
             #expect(result["state"] as? String == "A")
             let unread = try #require(result["side_chain_unread"] as? [String])
             #expect(unread.contains(where: { $0.contains("Compressor") }))
+        }
+    }
+
+    @Test(arguments: ["restored", "unread", "drawn_change", "exposed_change"])
+    func creationRereadsClippedPeerAfterRedraw(profile: String) async throws {
+        let names = (1...32).map { "오디오 \($0)" }
+        let rows = names.map { FakeMixer.Strip(name: $0, input: "입력 1", output: "스테레오 출력") }
+        let f = FakeMixer(tracks: names, strips: rows + [.init(name: "Stereo Out", input: nil, output: nil, slots: false)])
+        let journal = SagaJournal()
+        f.select(24)
+        f.simulateClippedRedraw(profile)
+        let made = try await ensure(f, journal, ["track": "24", "name": "Session Room", "level_db": "-6.0"])
+        let changed = profile.hasSuffix("_change")
+        let visits = f.pressed.filter { ["Audio", "Outputs"].contains($0) }
+        #expect(visits == (changed ? ["Audio", "Outputs"] : ["Audio", "Outputs", "Audio", "Outputs"]))
+        #expect(made["state"] as? String == (changed ? "B" : "A"))
+        #expect(f.selection == [24])
+        if changed {
+            #expect(made["receipt"] == nil)
+            #expect(!f.strips.contains(where: { $0.name == "Session Room" }))
+        } else {
+            #expect(f.strips.contains(where: { $0.name == "Session Room" }))
+            #expect(made["send_level_db"] as? String == "-6.0")
+            if profile == "unread" { #expect(made["unread_peers"] as? [Int] == Array(0..<5)) }
+            let removed = try await remove(f, journal, made)
+            #expect(removed["state"] as? String == "A")
+            if profile == "unread" { #expect(removed["unread_peers"] as? [Int] == Array(0..<5)) }
+            #expect(f.strips.count == 33)
+            #expect(f.selection == [24])
         }
     }
 

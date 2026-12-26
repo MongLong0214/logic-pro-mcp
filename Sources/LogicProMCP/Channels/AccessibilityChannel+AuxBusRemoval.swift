@@ -119,7 +119,9 @@ extension AccessibilityChannel {
                 }
                 return nil
             }
-            guard let start = auxDrawing(whole, runtime: ax) else {
+            var peers = await exposeRedrawnAuxPeers(whole, expected: expected, source: receipt.sourceIndex, bus: receipt.bus,
+                extras: &extras, runtime: runtime, timing: timing, current: current)
+            guard let start = auxDrawing(whole, runtime: ax, peers: peers) else {
                 if let live = whole.strips(runtime: ax),
                    let failure = differences(live.map({ routing(of: $0, runtime: ax) })) { return failure }
                 return changed(["strip_enumeration_or_uniqueness"])
@@ -193,7 +195,7 @@ extension AccessibilityChannel {
             func current() -> Bool { ownershipFailure() == nil }
             func drawingFailure(_ drawing: AuxBus.Drawing, excluding popup: MixerPopup? = nil) -> String? {
                 if let failure = ownershipFailure(excluding: popup) { return failure }
-                guard whole.routing(runtime: ax) == drawing.routes else { return "routes" }
+                guard peers.routingIn(whole, ax) == drawing.routes else { return "routes" }
                 guard drawing.held(in: whole, runtime: ax) else { return "identity" }
                 guard let aux else { return nil }
                 guard drawing.retainsReceiver(receipt.drawing, at: aux) else { return "aux_identity" }
@@ -246,7 +248,7 @@ extension AccessibilityChannel {
                 extras["restoration_check"] = check
                 extras["menu_closed"] = await popup.close(timing: timing, runtime: ax)
                 if let reason = ownershipFailure() { return changed([reason]) }
-                if let live = whole.routing(runtime: ax), let difference = differences(live) { return difference }
+                if let live = peers.routingIn(whole, ax), let difference = differences(live) { return difference }
                 if !start.held(in: whole, runtime: ax) { return changed(["identity"]) }
                 return changed([check], at: source)
             }
@@ -269,7 +271,7 @@ extension AccessibilityChannel {
                 samples += 1
                 previous = last
                 live = whole.strips(runtime: ax)
-                last = live?.map { routing(of: $0, runtime: ax) }
+                last = peers.routes(live, ax)
             }
             func unsure(_ reason: HonestContract.UncertainReason, _ hint: String, _ failure: String) -> ChannelResult {
                 if deleting == nil, extras["connection_removed"] as? Bool == true,
@@ -302,6 +304,8 @@ extension AccessibilityChannel {
                 extras["left"] = "inspect_source_and_aux"
                 return .success(HonestContract.encodeStateB(reason: reason, extras: extras))
             }
+            peers = await exposeRedrawnAuxPeers(whole, expected: before, source: source, bus: receipt.bus,
+                extras: &extras, runtime: runtime, timing: timing, current: current)
             let unlinked = await poll(timing.landing, every: timing.poll) { () -> [AuxBus.Strip]? in
                 sample()
                 guard let now = last, now == previous,
@@ -313,7 +317,7 @@ extension AccessibilityChannel {
             guard let unlinked else { return unsure(.readbackMismatch, mismatch, "source_or_peer_mismatch") }
             guard await journal.owns(claim) else { return unsure(.readbackMismatch, mismatch, "journal") }
             var refusal = "drawing"
-            guard let disconnected = auxDrawing(runtime: ax, onRefusal: { refusal = $0 },
+            guard let disconnected = auxDrawing(runtime: ax, peers: peers, onRefusal: { refusal = $0 },
                                                 strips: { whole.strips(runtime: ax) }) else {
                 sample()
                 return unsure(.readbackMismatch, mismatch, refusal)
@@ -370,6 +374,8 @@ extension AccessibilityChannel {
             previous = nil
             last = nil
             live = nil
+            peers = await exposeRedrawnAuxPeers(whole, expected: rest, source: source > aux ? source - 1 : source, bus: receipt.bus,
+                extras: &extras, runtime: runtime, timing: timing, current: current)
             let gone = await poll(timing.landing, every: timing.poll) { () -> Bool? in
                 guard !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked,
                       document(of: whole.window, runtime: runtime) == receipt.document,
@@ -379,7 +385,7 @@ extension AccessibilityChannel {
                 return last == rest && last == previous ? true : nil
             }
             guard gone == true, await journal.owns(claim), current(),
-                  let survivors = auxDrawing(whole, runtime: ax), survivors.routes == rest,
+                  let survivors = auxDrawing(whole, runtime: ax, peers: peers), survivors.routes == rest,
                   survivors.follows(disconnected, deleted: aux), current() else {
                 return unsure(.readbackMismatch, gone == false ? "A dialog or project change interrupted verification. Inspect the project and logic_system dialog_state."
                     : "Delete was chosen, but the Mixer does not show just the Aux gone.",
