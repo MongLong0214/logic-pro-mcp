@@ -136,7 +136,17 @@ def prime_unfiltered(it, index, loaded, patch):
         raise RuntimeError(f"unexpected state after removing probe filter {state}")
     if state["rows"] == [patch]:
         return state
-    for wanted in ("Studio Grand", patch):
+    return unfiltered_loads(it, index, state, ("Studio Grand", patch))
+
+
+def unfiltered_loads(it, index, state, sequence):
+    for wanted in sequence:
+        before = snapshot(it)
+        if (before != dict(state, rows=before["rows"]) or before["selected"] != [index]
+                or before["strip"] != index or before["settings"][index] == wanted
+                or before["search"] or before["filters"]):
+            raise RuntimeError(f"invalid unfiltered start for {wanted}: {before}")
+        state = before
         reply, refused = it.call("tracks.set_instrument", dict(index=index, expected_name="Probe A",
                                   path="Acoustic Piano/" + wanted))
         time.sleep(1)
@@ -145,7 +155,7 @@ def prime_unfiltered(it, index, loaded, patch):
         expected = dict(state, settings=state["settings"].copy(), rows=observed["rows"])
         expected["settings"][index] = wanted
         if refused or reply.get("state") != "A" or observed != expected:
-            raise RuntimeError(f"unconfirmed prime {wanted} on A: {observed}")
+            raise RuntimeError(f"unconfirmed {wanted} on A: {reply}, observed {observed}")
         state = observed
     return state
 
@@ -169,6 +179,17 @@ def patches(it, check):
     initial = snapshot(it)
     if initial["filters"] or initial["search"]:
         raise RuntimeError(f"need an unfiltered fixture Browser before seeding {initial}")
+    index = it.read_tracks().index(targets[0])
+    it.call("tracks.select", dict(index=index))
+    time.sleep(.6)
+    state = snapshot(it)
+    try:
+        unfiltered_loads(it, index, state, ("Vintage Upright", "Studio Grand") * 3)
+    except Exception as exc:
+        check("unfiltered_pairs", False, repr(exc))
+        raise
+    check("unfiltered_pairs", True, "")
+    field = browser(it)[1]
     if it.ax.set(field, "AXValue", chip) or it.ax.perform(field, "AXConfirm"):
         raise RuntimeError("could not seed an existing filter")
     time.sleep(1)
@@ -223,4 +244,4 @@ def verify_loads(it, check, targets, chip, typed, seeded):
 
 
 if __name__ == "__main__":
-    run(patches, "toggle_library_only", "load_only_A", "retained_on_B", "load_only_B", "browser_and_selection")
+    run(patches, "toggle_library_only", "unfiltered_pairs", "load_only_A", "retained_on_B", "load_only_B", "browser_and_selection")

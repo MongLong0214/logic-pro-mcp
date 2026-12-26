@@ -79,11 +79,12 @@ struct ExportByPanelTests {
         #expect(!model.panelIsOpen())
     }
 
-    @Test(arguments: ["", "/user/edit/"])
-    func backgroundResetRequiresTheVerifiedFocusedEditor(_ value: String) throws {
+    @Test(arguments: ["", "/user/edit/"], [false, true])
+    func backgroundResetRequiresTheVerifiedFocusedEditor(_ value: String, early: Bool) throws {
         let place = try Place(), model = place.logic()
         defer { place.scratch.remove() }
         model.pathOnDeactivation = value
+        model.deactivatesBeforePath = early
         let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
         #expect(outcome.stage == "folder_key_withheld")
         #expect(model.keys.isEmpty && model.presses == 0)

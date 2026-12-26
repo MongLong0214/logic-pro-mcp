@@ -201,6 +201,14 @@ def editor(it, sheet):
     return fields[0] if len(fields) == 1 else None
 
 
+def panel_gone(panels):
+    for _ in range(30):
+        if not panels():
+            return True
+        time.sleep(.1)
+    return False
+
+
 def bounce(it, check):
     for conflict in (False, True):
         attempt(it, check, conflict)
@@ -333,8 +341,7 @@ def attempt(it, check, conflict):
                 allowed.append("")
             if field is None or not safe_cancel(it, logic, baseline, owned, sheet, field, allowed):
                 raise RuntimeError("no safe Cancel after complete window census")
-            time.sleep(.5)
-            if panels():
+            if not panel_gone(panels):
                 raise RuntimeError("panel still open after probe cleanup")
 
 

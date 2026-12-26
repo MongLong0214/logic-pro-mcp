@@ -191,6 +191,11 @@ class BrowserProbes(unittest.TestCase):
                          state, settings=state["settings"].copy(), filters=state["filters"].copy())):
                     patches.patches(it, lambda name, ok, detail: results.update({name: ok}))
                 self.assertEqual(results["toggle_library_only"], failure != "smart")
+                if failure != "smart":
+                    self.assertTrue(results["unfiltered_pairs"])
+                    loads = [c.args[1]["path"].split("/")[-1] for c in it.call.call_args_list
+                             if c.args[0] == "tracks.set_instrument"]
+                    self.assertEqual(loads[:6], ["Vintage Upright", "Studio Grand"] * 3)
                 if failure == "hidden":
                     self.assertTrue(results["load_only_A"])
                     self.assertFalse(results["retained_on_B"])
@@ -198,6 +203,11 @@ class BrowserProbes(unittest.TestCase):
                 elif failure != "smart":
                     self.assertTrue(results["retained_on_B"])
                     self.assertEqual(results["load_only_B"], failure is None)
+
+    def test_cancel_waits_for_panel_to_leave_the_window_list(self):
+        with patch.object(bounce.time, "sleep"):
+            self.assertTrue(bounce.panel_gone(Mock(side_effect=[["panel"], ["panel"], []])))
+            self.assertFalse(bounce.panel_gone(Mock(return_value=["panel"])))
 
     def test_sheet_close_can_clear_the_probe_edit_before_dismissing(self):
         for case in ("clear", "edit", "adjacent", "stuck"):

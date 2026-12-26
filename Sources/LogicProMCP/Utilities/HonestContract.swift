@@ -90,6 +90,7 @@ enum HonestContract {
         /// consent, so nothing was touched (setup_arm_key, #413).
         case consentRequired = "consent_required"
         case readbackUnavailable = "readback_unavailable"
+        case searchLimitReached = "search_limit_reached"
         case readbackMismatch = "readback_mismatch"
         /// `track.set_mute` / `set_solo` / `set_arm` on the MCU channel read the track's state
         /// before pressing, because the strip button toggles, and that read failed: nothing was

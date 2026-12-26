@@ -17,9 +17,13 @@ struct PatchBrowserTests {
         var tracks = ["Drums", "Bass"], selected = 1
         var onStripRead: ((Logic) -> Void)?
         var rowReads = 0, confirmations = 0
+        var nameReads = 0
+        var countSamples: [ContinuousClock.Instant] = []
         var priorChip = false
         var transientCounts: [Int] = []
         var onSearch: ((Logic) -> Void)?
+        var onResultsRead: ((Logic) -> Void)?
+        var onRemove: ((Logic) -> Void)?
         var loads = true, userNamed = false, menuWasOpened = false, strip = ["Studio Grand", "EQ"]
 
         init() {
@@ -72,8 +76,12 @@ struct PatchBrowserTests {
         var fieldText: String? { AXHelpers.getAttribute(field, kAXValueAttribute, runtime: runtime.ax) }
         var runtime: AXLogicProElements.Runtime {
             b.makeLogicRuntime(appElement: app, attributeValueHandler: { [self] element, key in
+                if confirmations > 0, key == kAXValueAttribute as String, !CFEqual(element, field),
+                   !CFEqual(element, toggle) { nameReads += 1 }
                 if CFEqual(element, table), key == kAXRowsAttribute as String {
                     rowReads += 1
+                    if confirmations > 0 { countSamples.append(.now) }
+                    onResultsRead?(self)
                     if confirmations > 0, !transientCounts.isEmpty {
                         let count = transientCounts.removeFirst()
                         return (0..<count).map { b.element(200 + 3 * $0) } as NSArray
@@ -90,7 +98,7 @@ struct PatchBrowserTests {
             }, performActionHandler: { [self] element, action in
                 if CFEqual(element, menuItem) { menuPresses += 1; shown.toggle(); draw(filter: nil) }
                 if CFEqual(element, field), action == "AXConfirm" { confirmations += 1; rowReads = 0; let text = fieldText; b.setAttribute(field, kAXValueAttribute, ""); draw(filter: text); onSearch?(self) }
-                if CFEqual(element, chip) { draw(filter: nil) }
+                if CFEqual(element, chip) { onRemove?(self); draw(filter: nil) }
                 if CFEqual(element, b.element(13)) { priorChip = false; draw(filter: nil) }
                 return true
             })
@@ -296,6 +304,65 @@ struct PatchBrowserTests {
         let browser = try #require(PatchBrowser(in: logic.window, runtime: logic.runtime.ax))
         #expect(browser.filterButtons("Vintage").count == (state == "chip and text" ? 1 : 0))
         #expect(browser.searchText == typed && !logic.filtered)
+    }
+
+    @Test(arguments: [true, false], [3, 4])
+    func originalHitDisappearsWhenTheFilterTakesEffect(_ reappears: Bool, redraw: Int) async {
+        let logic = Logic()
+        logic.shown = true
+        logic.userNamed = true
+        logic.strip[0] = "Vintage Upright"
+        let original = (0..<120).map { $0 == 9 ? "Studio Grand" : "Other \($0)" }
+        logic.patches = original
+        logic.draw(filter: nil)
+        logic.onResultsRead = { model in
+            if model.confirmations == 1 && model.rowReads == redraw {
+                model.onResultsRead = nil
+                model.patches = Array(original.prefix(101))
+                model.patches[9] = "Rim 1 - Doing Science"
+                model.draw(filter: "Studio Grand")
+            }
+        }
+        logic.onRemove = { model in
+            model.patches = original
+            if !reappears { model.patches[9] = "Other" }
+        }
+        let path = "Acoustic Piano/Studio Grand"
+        let answer = await logic.load(path, disk: [path])
+        #expect(answer["state"] as? String == (reappears ? "A" : "C"))
+        #expect(logic.selections == (reappears ? 1 : 0))
+        #expect(logic.strip.first == (reappears ? "Studio Grand" : "Vintage Upright"))
+        #expect(logic.confirmations == 1 && !logic.filtered)
+    }
+
+    @Test func waitsForNewCountAndBisectsTheNameColumn() async {
+        let logic = Logic()
+        let column = logic.b.element(16)
+        logic.b.setAttribute(logic.table, kAXColumnsAttribute, [column])
+        logic.b.setAttribute(column, kAXTitleAttribute, "Name")
+        logic.b.setAttribute(column, kAXSortDirectionAttribute, kAXAscendingSortDirectionValue)
+        logic.onResultsRead = { model in
+            if model.confirmations == 1 && model.rowReads == 3 {
+                #expect(model.nameReads == 0)
+                model.patches = (0..<1001).map { "Other \($0)" } + ["Sub Bass"]
+                model.draw(filter: "Sub Bass")
+            }
+        }
+        let result = await logic.load()
+        #expect(result["state"] as? String == "A")
+        #expect(logic.selections == 1 && logic.nameReads < 25)
+        if logic.countSamples.count >= 4 {
+            #expect(logic.countSamples[2].duration(to: logic.countSamples[3]) >= .milliseconds(100))
+        } else { Issue.record("Missing changed-count confirmation") }
+    }
+
+    @Test func localSearchLimitReportsTheTableAndWorkDone() async {
+        let logic = Logic()
+        logic.onSearch = { $0.patches = []; $0.draw(filter: "Sub Bass") }
+        let result = await logic.load()
+        #expect(result["error"] as? String == "search_limit_reached")
+        #expect(result["rows"] as? Int == 0 && result["scanned"] as? Int == 0)
+        #expect(logic.selections == 0 && !logic.filtered)
     }
 
     @Test func stableFilteredTableMayHaveMoreThanAThousandRows() async {
