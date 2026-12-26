@@ -1797,6 +1797,22 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(result["flat_tail_pairs"], 199)
         self.assertIsNone(fade_reading([0] * 800, faded)["early_ratio"])
 
+    def test_native_fade_comparison_requires_one_exact_saved_pair(self):
+        import probe_884 as p
+        rows = b"".join(struct.pack("<HHIIBBBB", 80, 0, tick, level << 24, 7, 0, 0, 0)
+                        for tick, level in [(38400, 90), (67200, 90), (76800, 0)])
+        event = b"qSvE" + bytes(24) + struct.pack("<II", len(rows), 0) + rows
+        data = bytes(24) + event
+        offset = p.pair_offset(data)
+        self.assertEqual(offset, 60)
+        self.assertEqual([struct.unpack("<HHIIBBBB", p.C12[i:i+16]) for i in (0, 16, 32)],
+                         [(80, 32768, 38399, 90 << 24, 7, 0, 0, 0),
+                          (80, 0, 38400, 90 << 24, 7, 0, 0, 1),
+                          (80, 0, 40320, 60 << 24, 7, 0, 0, 129)])
+        for unsafe in (data + event, data[:-2] + bytes([1, 0]), bytes(60) + rows):
+            with self.assertRaises(ValueError):
+                p.pair_offset(unsafe)
+
     def test_fade_controls_keep_the_original_pair_separate(self):
         import probe_884 as p
         reference = [1000] * 800

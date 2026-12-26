@@ -3,6 +3,7 @@
 import array
 import math
 import re
+import shutil
 import struct
 import wave
 import time
@@ -292,6 +293,56 @@ def check_start_receipt(name, reply):
         raise ValueError(f"{name} unexpected start point receipt {added}")
 
 
+# Absolute volume events from Logic's automation-c12-volume-fade-13-0.
+# Preserve the half-tick boundary and selection bytes, without assuming they control playback.
+C12 = bytes.fromhex("50000080ff9500000000005a07000000"
+                    "50000000009600000000005a07000001"
+                    "50000000809d00000000003c07000081")
+
+
+def pair_offset(data):
+    pos, hits = 24, []
+    while pos + 36 <= len(data):
+        start = pos + 36
+        end = start + struct.unpack_from("<I", data, pos + 28)[0]
+        if end > len(data):
+            raise ValueError("truncated ProjectData")
+        if data[pos:pos+4] == b"qSvE":
+            for at in range(start, end - 47, 16):
+                if all(data[at+i:at+i+15] == struct.pack("<HHIIBBB", 80, 0, tick, level << 24, 7, 0, 0)
+                       and data[at+i+15] in (0, 1, 129)
+                       for i, tick, level in [(0, ORIGIN, 90), (16, START, 90), (32, END, 0)]):
+                    hits.append(at)
+        pos = end
+    if pos != len(data) or len(hits) != 1:
+        raise ValueError(f"expected one saved volume triple, saw {hits}")
+    return hits[0]
+
+
+def native_controls(it, pair, reference):
+    data = (pair / DATA).read_bytes()
+    at = pair_offset(data)
+    original = data[at:at+48]
+    selected = original[:15] + C12[15:16] + original[16:31] + C12[31:32] + original[32:47] + C12[47:]
+    results = {}
+    for name, rows in [("C12", C12), ("Selected", selected)]:
+        path = pair.with_name(name + ".logicx")
+        shutil.copytree(pair, path)
+        (path / DATA).write_bytes(data[:at] + rows + data[at+48:])
+        expected = saved(pair)
+        expected[TRACK][VOLUME] = [(tick, fraction, word) for _, fraction, tick, word, _ in
+                                   struct.iter_unpack("<HHIII", rows)]
+        if saved(path) != expected:
+            raise ValueError(f"{name} changed unexpected automation")
+        it.note(control_bytes=name, original=original.hex(), comparison=rows.hex())
+        take = render(it, path, name)
+        # C12 runs from 0 to 1 s. Compare the interior and the settled level separately.
+        indices = (4, 20, 36, 44) if name == "C12" else (604, 700, 780, 799)
+        results[name] = {i/40: round(take[i]/reference[i], 5) for i in indices}
+        it.note(native_control=name, ratios=results[name])
+    return results
+
+
 def fade_controls(it, source, pair, reference):
     # Separate missing initial level, a special silence endpoint and a held
     # segment. Each control is a fresh copy and none earns acceptance credit.
@@ -399,14 +450,15 @@ def measure(it, passed):
         passed.append("first-15s")
     if not sustained or not all(envelope(reference, take) for take in (faded, rewound)):
         cause = "fade mismatch" if sustained else "reference outside sustained level range"
-        controls = {}
+        controls, native = {}, {}
         if sustained:
             try:
                 controls = fade_controls(it, source, pair, reference)
+                native = native_controls(it, pair, reference)
             except Exception as exc:
                 raise RuntimeError(f"{cause}, original {reading}, after rewind {comparison}, control failed {failure(exc)}") from exc
         summary = {name: (r["early_ratio"], r["mid_ratio"], r["late_ratio"]) for name, r in controls.items()}
-        raise ValueError(f"{cause}, controls (early, 17.5s, 19.5s) {summary}, original {reading}, after rewind {comparison}")
+        raise ValueError(f"{cause}, native {native}, controls (early, 17.5s, 19.5s) {summary}, original {reading}, after rewind {comparison}")
     passed.append("continuous-fade")
 
 
