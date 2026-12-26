@@ -368,7 +368,9 @@ struct TransportDispatcher: OperationTraceDispatching {
         let initial = await cache.currentVersion(for: .transport)
         let winding = await windState.isActive()
         let beforeState = await readTransportState(router: router)
-        guard await cache.currentVersion(for: .transport) == initial else {
+        let beforeWrite = await cache.currentVersion(for: .transport)
+        guard beforeWrite.projectEpoch == initial.projectEpoch,
+              beforeState == nil || beforeWrite.sectionRevision == initial.sectionRevision else {
             return toolTextResult(HonestContract.encodeStateC(
                 error: .staleSnapshot, hint: "Transport changed before Stop.",
                 extras: ["write_attempted": false]), isError: true)
@@ -376,8 +378,9 @@ struct TransportDispatcher: OperationTraceDispatching {
         guard beforeState != nil || winding else { return stateUnreadBeforeWrite("transport.stop") }
         let playbackObserved = beforeState.map { $0.isPlaying || $0.isRecording } ?? false
         if winding && !playbackObserved {
-            return await verifiedWindStopResult(epoch: initial.projectEpoch, router: router, cache: cache, sleep: sleep,
-                                                traceID: traceID, windState: windState, now: now)
+            return await verifiedWindStopResult(
+                epoch: initial.projectEpoch, preReadUnavailable: beforeState == nil,
+                router: router, cache: cache, sleep: sleep, traceID: traceID, windState: windState, now: now)
         }
         if !winding, let beforeState, !playbackObserved {
             // verify_source distinguishes the two verified-stop paths for
@@ -497,6 +500,7 @@ struct TransportDispatcher: OperationTraceDispatching {
     /// pending and nothing more pressed. The receipt lists exactly the presses that went out.
     private static func verifiedWindStopResult(
         epoch: UInt64,
+        preReadUnavailable: Bool,
         router: ChannelRouter,
         cache: StateCache,
         sleep: @escaping (UInt64) async -> Void,
@@ -521,6 +525,7 @@ struct TransportDispatcher: OperationTraceDispatching {
             "mcu_release_sent": releaseSent,
             "ordinary_stop_sent": false,
         ]
+        if preReadUnavailable { extras["unread"] = ["transport_pre_read_unavailable"] }
         // A refused MCU Stop press sent nothing: no write was attempted, and the wind may still run.
         guard pressSent else {
             extras["safe_to_retry"] = true

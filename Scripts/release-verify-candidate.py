@@ -601,8 +601,8 @@ def parser():
     package.set_defaults(handler=command_package)
     public = commands.add_parser(
         "public", help="verify downloaded bytes against an independently trusted annotated tag",
-        description=("Verify tag-pinned files and, from 3.24, signed #373 projections using the independently "
-                     "supplied LOGIC_PRO_MCP_QUALIFICATION_TRUSTED_PUBLIC_KEY. Private observations are not replayed."))
+        description=("Verify tag-pinned files and, from 3.24, both native qualification axes. "
+                     "Private observations are not replayed."))
     public.add_argument("--directory", required=True, help="directory containing only the downloaded assets")
     public.add_argument("--version", required=True)
     public.add_argument("--tag-object", required=True, help="independently pinned Git tag object ID")

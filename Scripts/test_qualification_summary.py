@@ -5,6 +5,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import qualification_summary as q
+from locale_release import SWIFT_RELATIVE, declared_logic
+
+LOGIC = declared_logic(q.ROOT / SWIFT_RELATIVE)
+LOGIC_VERSION = "{version} ({build})".format(**LOGIC)
 
 
 class QualificationSummaryTests(unittest.TestCase):
@@ -51,7 +55,7 @@ class QualificationSummaryTests(unittest.TestCase):
         (self.dir / "gate.json").write_text(json.dumps(data))
 
     def build(self):
-        return q.build(self.binary, self.commit, "13.0 (7801)", self.dir)
+        return q.build(self.binary, self.commit, LOGIC_VERSION, self.dir)
 
     def test_claim_needs_native_verdict_even_when_recipe_and_volume_pass(self):
         with patch.dict("os.environ", LPM_CLAIMED_OPERATIONS="mixer.set_pan"):
@@ -90,7 +94,7 @@ class QualificationSummaryTests(unittest.TestCase):
 
     def test_no_results_cannot_build_from_inventory(self):
         with self.assertRaises(TypeError):
-            q.build(self.binary, self.commit, "13.0 (7801)")
+            q.build(self.binary, self.commit, LOGIC_VERSION)
         self.complete.unlink()
         with self.assertRaises(OSError):
             self.build()
@@ -147,7 +151,7 @@ class QualificationSummaryTests(unittest.TestCase):
         path.write_bytes(q.encode(summary))
         args = ["summary", "check", "--summary", str(path), "--binary", str(self.binary),
                 "--commit", self.commit, "--results", str(self.dir)]
-        with patch("sys.argv", args), patch.object(q, "logic_version", return_value="13.0 (7801)"), \
+        with patch("sys.argv", args), patch.object(q, "logic_version", return_value=LOGIC_VERSION), \
                 patch.object(q, "attach_projections", side_effect=lambda observed, binary, results, save: observed):
             q.main()
             for change in [dict(exercised=["invented"]), dict(not_qualified=["invented"]),
@@ -175,9 +179,9 @@ class PublicEvidenceTests(unittest.TestCase):
         (self.root / "CHANGELOG.md").write_text("## [3.24.0-rc.1]\n- Fixed `logic_tracks mute` and `solo`.\n")
         self.gate = {"tracks.mute": "exercised", "tracks.solo": "exercised", "tracks.arm": "exercised"}
         self.summary = dict(schema=3, source_commit=self.commit, release_version=self.version,
-                            binary_sha256=self.binary, logic_version="13.0 (7801)", artifacts=self.files,
+                            binary_sha256=self.binary, logic_version=LOGIC_VERSION, artifacts=self.files,
                             tests_passed={"release": ["a"], "debug": ["b"], "host-tests": ["c"]},
-                            not_qualified_platform="Logic Pro 13.0 (7801)", recipes=None,
+                            not_qualified_platform=LOGIC["app"] + " " + LOGIC_VERSION, recipes=None,
                             claimed=["tracks.mute", "tracks.solo"], gate=self.gate, projections={})
         for i, loc in enumerate(q.LOCALES):
             axis = {k: self.summary[k] for k in ("release_version", "source_commit", "logic_version",
@@ -217,7 +221,7 @@ class PublicEvidenceTests(unittest.TestCase):
         self.verify()
         self.assertNotIn("tracks.arm", self.summary["exercised"])
         self.assertEqual(self.summary["locale_exceptions"]["ko-KR"], {"tracks.arm": "recipe_refused"})
-        for change in [dict(logic_version="13.0 (7802)"), dict(source_commit="f"*40), dict(locale="en-US"),
+        for change in [dict(logic_version=f"{LOGIC['version']} ({int(LOGIC['build']) + 1})"), dict(source_commit="f"*40), dict(locale="en-US"),
                        dict(evidence_sha256="0"*64), dict(cycles={}), dict(raw="/Users/private"),
                        dict(verdicts={"tracks.mute": "exercised"}), dict(release_version="v3.23.0")]:
             with patch.dict(self.ko, change), self.assertRaises(ValueError):
@@ -326,7 +330,7 @@ class PublicEvidenceTests(unittest.TestCase):
         for key in ["tests_passed", "artifacts", "waivers", "recipes"]:
             del gate[key]
         def pair(scope):
-            doc = dict(scope=scope, logicVersion="13.0", capturedFrom="ax", locale="ko-KR",
+            doc = dict(scope=scope, logicVersion=LOGIC["version"], capturedFrom="ax", locale="ko-KR",
                        root=dict(children=[{"role": "AXButton"}]))
             return dict(scope=scope, current=doc, baseline=doc)
         comparison = dict(schema="qualification-atlas-comparison/v1", binary_sha256=self.binary,

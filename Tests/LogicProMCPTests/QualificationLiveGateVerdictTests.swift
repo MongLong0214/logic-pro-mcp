@@ -620,7 +620,7 @@ struct QualificationLiveGateVerdictTests {
         #expect(!failures(["tracks.mute"], results + [Self.probeOnly(.tracksMute)]).isEmpty)
     }
 
-    @Test func volumeCannotCoverMissingOrRefusedPan() {
+    @Test func volumeCannotCoverMissingOrRefusedPan() throws {
         func cycle(_ id: OperationID, field: String, state: String = "A") -> QualificationOperationResult {
             func row(_ value: String) -> String {
                 #"{"source":"ax_live","data":[{"track_ref":"held","panObserved":true,"\#(field)":\#(value)}]}"#
