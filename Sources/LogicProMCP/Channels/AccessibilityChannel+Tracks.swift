@@ -2773,11 +2773,15 @@ extension AccessibilityChannel {
         // (`TrackRailSession`); the custody read in front of each write, every settle poll and the
         // verification below read the rail as discovery finds it now.
         func select() -> AXLogicProElements.TrackSelectionOutcome {
-            TrackRailSession.scoped {
+            let outcome = TrackRailSession.scoped {
                 AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime,
                     permittingWrite: { !AXHelpers.controlLookupStopped }, willWrite: { writeAttempted = true },
                     requireMixer: ControlSelection.selectionLoan != nil, onFocusDetour: { focusWasOnTarget = true })
             }
+            // The router may return another channel's reply. Preserve each AX
+            // decision without recording project, header or strip names.
+            Log.info("track_select_ax index=\(index) outcome=\(outcome) write_attempted=\(writeAttempted)", subsystem: "ax")
+            return outcome
         }
         var outcome = select()
         if !writeAttempted && AXHelpers.controlLookupStopped { return trackLookupInterrupted("track.select") }

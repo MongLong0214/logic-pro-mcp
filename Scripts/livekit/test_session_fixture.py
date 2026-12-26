@@ -10,6 +10,63 @@ import session_fixture as fixture
 
 
 class SessionFixtureTests(unittest.TestCase):
+    def test_error_records_the_window_before_the_borrowed_mixer_closes(self):
+        live = Mock()
+        live.ax.children.side_effect = lambda e: {"owner": ["area", "group", "bar"],
+            "group": ["menu"], "area": ["a", "b"], "a": ["field"]}.get(e, [])
+        roles = dict(group="AXGroup", menu="AXMenuButton", bar="AXScrollBar",
+                     a="AXLayoutItem", b="AXLayoutItem", field="AXTextField")
+        values = {("area", "AXParent"): "owner", ("area", "AXSelectedChildren"): ["a"],
+                  ("field", "AXValue"): "A", ("bar", "AXValue"): .5, ("window", "AXTitle"): "Returns"}
+        live.get.side_effect = lambda e, k: roles.get(e) if k == "AXRole" else values.get((e, k))
+        live.project_mixers.return_value = ["area"]
+        live.ax.frame.side_effect = lambda e: (120 if e == "b" else 0, 0, 100, 100)
+        live.headers.return_value = ["header"]
+        live.read_tracks.return_value = ["A"]
+        live.read_tracks_selected.return_value = [0]
+        with patch.object(fixture, "owned", return_value="window"), patch("builtins.print"), \
+                self.assertRaisesRegex(RuntimeError, "selection"):
+            with fixture.report_window(live):
+                raise RuntimeError("selection")
+        data = live.note.call_args.kwargs["selection_diagnostic"]
+        self.assertRegex(data["error"], r"test_session_fixture.py:\d+")
+        self.assertEqual((data["window"], data["headers"], data["strips"]), ("Returns", 1, 2))
+        self.assertEqual((data["unnamed"], data["outside"], data["scroll"]), ([1], [1], [.5]))
+        self.assertTrue(data["folded"])
+
+    def test_flat_selection_recovers_wrong_bank_only_after_tracks_read(self):
+        live = Mock()
+        names = [f"Session {i:03}" for i in range(29)]
+        live.read_tracks.return_value = names
+        live.front.return_value = "com.apple.logic10"
+        live.read_tracks_selected.side_effect = [[1], [24], [3]]
+        live.call.return_value = (dict(error="bank_walk_unverified"), True)
+        live.ax.set.return_value = 0
+        live.get.side_effect = lambda e, k: ["strip3"] if k == "AXSelectedChildren" else None
+        with tempfile.TemporaryDirectory() as tmp, patch.object(fixture, "owned"), \
+                patch.object(fixture, "diagnose"), patch.object(fixture, "select_mode") as mode, \
+                patch.object(fixture, "_target", return_value=("area", "strip3")), patch("time.sleep"):
+            live.out = Path(tmp)
+            (live.out / "server.stderr").touch()
+            self.assertEqual(fixture.select_track(live, names[3], flat=True), 3)
+            self.assertEqual([c.args[1] for c in mode.call_args_list],
+                             ["mixerPresentationTracks", "mixerPresentationAll"])
+            live.call.assert_called_once_with("tracks.select", dict(index=3))
+            live.ax.set.assert_called_once_with("area", "AXSelectedChildren", ["strip3"])
+
+    def test_selection_requires_exclusive_header_even_if_mixer_agrees(self):
+        live = Mock()
+        live.read_tracks.return_value = ["A", "B"]
+        live.front.return_value = "com.apple.logic10"
+        live.read_tracks_selected.return_value = [0, 1]
+        live.get.side_effect = lambda e, k: ["strip"] if k == "AXSelectedChildren" else None
+        live.ax.set.return_value = 0
+        with patch.object(fixture, "owned"), patch.object(fixture, "diagnose"), \
+                patch.object(fixture, "_target", return_value=("area", "strip")), patch("time.sleep"), \
+                self.assertRaisesRegex(RuntimeError, "could not isolate"):
+            fixture.select_track(live, "B")
+        live.call.assert_not_called()
+
     def test_setup_commands_are_unique_in_both_recorded_track_menus(self):
         for locale, title in (("en-US", "Track"), ("ko-KR", "트랙")):
             track, = [item for item in runner.census_menus(locale).kids if item.title == title]
@@ -93,7 +150,8 @@ class SessionFixtureTests(unittest.TestCase):
 
         with patch.object(probe, "inspect", return_value=({"snapshot_id": "s"}, {})), \
                 patch.object(probe, "call", return_value=dict(executable=True, plan_id="p", digest="d")), \
-                patch.object(probe, "replay"), patch.object(probe, "observe", side_effect=[before, after, changed]), \
+                patch.object(probe, "select_track", return_value=0), patch.object(probe, "replay"), \
+                patch.object(probe, "observe", side_effect=[before, after, changed]), \
                 self.assertRaisesRegex(AssertionError, "route_replay"):
             probe.wrong_route(live, check, dict(wrong_route=goal))
 

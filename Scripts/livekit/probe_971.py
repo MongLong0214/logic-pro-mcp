@@ -3,6 +3,8 @@
 import time
 import uuid
 
+from session_fixture import select_track
+
 from probe_967 import LIFECYCLE, approval, call, inspect, lifecycle, observe, owned, replay, run
 
 
@@ -58,8 +60,7 @@ def repair(it, check, info):
 
 def wrong_route(it, check, info):
     goal = info["wrong_route"]
-    index, = [i for i, name in enumerate(it.read_tracks()) if name == goal["track"]]
-    call(it, "tracks.select", dict(index=index))
+    index = select_track(it, goal["track"])
     before = observe(it)
     source, = before["mixer"]
     row = before["strips"][source]

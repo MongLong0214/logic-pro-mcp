@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from recipe_runner import Live, label_matches
-from session_fixture import make
+from session_fixture import make, report_window, select_track, unexpected
 from probe_slot_kinds import modes, owned, select_mode
 
 
@@ -378,7 +378,7 @@ def run(points, body, variants=()):
             it.pinned_document = str(it.copy)
             it.ready()
             owned(it)
-            with it.mixer_for_read():
+            with it.mixer_for_read(), report_window(it):
                 select_mode(it, "mixerPresentationAll")
                 if scenario != "sort":
                     names = it.read_tracks()
@@ -397,9 +397,7 @@ def run(points, body, variants=()):
                     names = it.read_tracks()
                     if names != [r["name"] for r in info["rows"]]:
                         raise RuntimeError("all headers did not return in saved order")
-                    index = names.index(info["source"])
-                    if it.read_tracks_selected() != [index]:
-                        call(it, "tracks.select", dict(index=index))
+                    index = select_track(it, info["source"])
                     if scenario == "repair":
                         state = observe(it)
                         def routing(rows):
@@ -414,13 +412,14 @@ def run(points, body, variants=()):
                 except TimeoutError:
                     raise
                 except Exception as exc:
+                    failure = unexpected(it, exc)
                     for label in labels:
-                        problems[label] = repr(exc).replace("\n", " ")
+                        problems[label] = failure
             owned(it)
             it.osa(f"close (every document whose path is {json.dumps(str(it.copy))}) saving no")
             it.pinned_document = it.held = None
     except Exception as exc:
-        problem = repr(exc).replace("\n", " ")
+        problem = unexpected(it, exc)
     finally:
         signal.alarm(45)
         try:
@@ -444,7 +443,7 @@ def run(points, body, variants=()):
                 shutil.rmtree(folder)
                 results["cleanup"] = True
         except Exception as exc:
-            problem += " cleanup " + repr(exc)
+            problem += " cleanup " + unexpected(it, exc)
         signal.alarm(0)
         it.record.close()
     for point in points + ["cleanup"]:
