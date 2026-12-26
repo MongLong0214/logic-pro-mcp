@@ -599,7 +599,7 @@ struct Issue291AssignedSendMenuTests {
         let spec = try #require(OperationRegistry.spec(tool:"logic_mixer",command:command))
         #expect(spec.mutability == .mutating)
         #expect(spec.indexBinding == .refRequired)
-        #expect(spec.allowedParams == Set(["target_ref","project_ref","ordinal","destination","expected_current","replace_existing","allow_create_aux"]))
+        #expect(spec.allowedParams == Set(["target_ref","project_ref","ordinal","destination","expected_current","replace_existing","allow_create_aux","inverse_id"]))
         let handler = try #require(OperationHandlerRegistry.handler(tool:"logic_mixer",command:command))
         let p = try prepare(), probe = SendWriterProbe(p)
         let cache = StateCache(), registry = TargetRegistry(), router = ChannelRouter()
@@ -649,9 +649,22 @@ struct Issue291AssignedSendMenuTests {
         let forward = try #require(sharedJSONObject(sharedToolText(await call(params))))
         #expect(forward["state"] as? String == "A", "\(forward)")
         #expect(probe.pressed == ["Output 3-4"])
-        var inverse = params
-        inverse["destination"] = params["expected_current"]
-        inverse["expected_current"] = params["destination"]
+        // #291: “Prove same-target after-state and a bounded owned inverse.”
+        let receipt = try #require(forward["inverse"] as? [String: Any])
+        #expect(receipt["command"] as? String == command)
+        let returned = try #require(receipt["params"] as? [String: Any])
+        var inverse = try JSONDecoder().decode([String: Value].self, from: JSONSerialization.data(withJSONObject: returned))
+        let token = try #require(inverse["inverse_id"]?.stringValue)
+        #expect(!token.isEmpty)
+        inverse["target_ref"] = .string(reference)
+        #expect(inverse["destination"] == params["expected_current"])
+        #expect(inverse["expected_current"] == params["destination"])
+        #expect(inverse["ordinal"] == params["ordinal"])
+        var unissued = inverse
+        unissued["inverse_id"] = .string("unissued")
+        let refused = try #require(sharedJSONObject(sharedToolText(await call(unissued))))
+        #expect(refused["error"] as? String == "stale_snapshot")
+        #expect(probe.pressed == ["Output 3-4"])
         let restored = try #require(sharedJSONObject(sharedToolText(await call(inverse))))
         #expect(restored["state"] as? String == "A", "\(restored)")
         #expect(probe.pressed == ["Output 3-4","Stereo Output"])
