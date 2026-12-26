@@ -35,15 +35,38 @@ def packets(it):
     return [s for s in (it.out / "midi.txt").read_text().splitlines() if not s.startswith("MCU:")]
 
 
+def windows(it):
+    seen = it.get(it.app(), "AXWindows")
+    if seen is None:
+        return None
+    return [w for w in seen if it.get(w, "AXRole") != "AXHelpTag"]
+
+
+def describe_windows(it, seen):
+    if seen is None:
+        return None
+    focused = it.get(it.app(), "AXFocusedWindow")
+    return [dict(role=it.get(w, "AXRole"), title=it.get(w, "AXTitle"), document=it.get(w, "AXDocument"),
+                 modal=it.get(w, "AXModal"), focused=w == focused) for w in seen]
+
+
+def wait_for_windows(it, initial, before, limit=2):
+    deadline = time.monotonic() + limit
+    while True:
+        current = windows(it)
+        if current and len(current) == len(initial) and all(current.count(w) == initial.count(w) for w in initial):
+            return
+        after = describe_windows(it, current)
+        it.note(windows_before=before, windows_after=after)
+        remaining = deadline - time.monotonic()
+        require(remaining > 0, ("setup window census changed or unreadable", dict(before=before, after=after)))
+        time.sleep(min(.1, remaining))
+
+
 def window_state(it):
-    app = it.app()
-    windows = it.get(app, "AXWindows")
-    focus = it.get(app, "AXFocusedUIElement")
+    focus = it.get(it.app(), "AXFocusedUIElement")
     return dict(front=it.front(), focus=it.get(focus, "AXRole") if focus is not None else None,
-                windows=None if windows is None else [
-        dict(title=it.get(w, "AXTitle"), document=it.get(w, "AXDocument"),
-             modal=it.get(w, "AXModal"), focused=w == it.get(app, "AXFocusedWindow"))
-        for w in windows])
+                windows=describe_windows(it, windows(it)))
 
 
 def control_reading(it):
@@ -143,15 +166,26 @@ def observe_row(it, window, cc):
     return len(matches) == 1 and any(re.fullmatch(rf"CC {cc} \(127\)(?: \(\+\d+\))?", v) for v in matches[0])
 
 
-def setup(it, pool, mode, consent=True):
-    app = it.app()
-    def windows():
-        seen = it.get(app, "AXWindows")
-        require(seen is not None, "Logic window census unreadable")
-        return list(seen)
+def score(it, results, point, action):
+    if results is None:
+        return action()
+    passed, errors = results
+    try:
+        value = action()
+    except TimeoutError:
+        raise
+    except Exception as error:
+        errors[point] = failure(it, error)
+        return None
+    passed.add(point)
+    return value
 
-    initial, start = windows(), len(packets(it))
+
+def setup(it, pool, mode, consent=True, results=None):
+    initial, start = windows(it), len(packets(it))
     require(initial, "cannot observe initial Logic windows")
+    baseline = describe_windows(it, initial)
+    it.note(mode=mode, windows_before=baseline)
     before = click(it) if consent else None
     changes = [before]
     if consent and mode == "apply":
@@ -163,45 +197,53 @@ def setup(it, pool, mode, consent=True):
         params["consent"] = "true"
     call = pool.submit(it.call, "system.setup_midi_key_commands", params)
     opened, observed = False, set()
-    while not call.done():
-        if consent and mode == "apply":
-            bit = it.get(button, "AXValue")
-            if bit in (0, 1) and bit != changes[-1]:
-                changes.append(int(bit))
-        for window in windows():
-            if window not in initial:
-                opened = True
-                if mode == "check":
-                    for cc in COMMANDS.keys() - observed:
-                        if observe_row(it, window, cc):
-                            observed.add(cc)
-        time.sleep(.01)
-    reply, refused = call.result()
+    try:
+        while not call.done():
+            if consent and mode == "apply":
+                bit = it.get(button, "AXValue")
+                if bit in (0, 1) and bit != changes[-1]:
+                    changes.append(int(bit))
+            current = windows(it)
+            require(current is not None, "Logic window census unreadable during setup")
+            for window in current:
+                if window not in initial:
+                    opened = True
+                    if mode == "check":
+                        for cc in COMMANDS.keys() - observed:
+                            if observe_row(it, window, cc):
+                                observed.add(cc)
+            time.sleep(.01)
+    finally:
+        reply, refused = call.result()
     time.sleep(.2)
     sent = packets(it)[start:]
     it.note(mode=mode, opened=opened, observed=sorted(observed), sent=sent, metronome_bits=changes)
-    final = windows()
-    require(final and len(final) == len(initial) and all(w in initial for w in final),
-            "setup window census changed or unreadable")
-    if consent:
-        after = click(it)
-        if changes[-1] != after:
-            changes.append(after)
-        require(after == before, ("metronome not restored", before, after))
+    wait_for_windows(it, initial, baseline)
     if not consent:
         require(refused and reply.get("error") == "consent_required" and reply.get("write_attempted") is False
                 and not opened and not sent, (opened, sent, reply))
-    elif mode == "apply":
-        expected = ["BF627F", "BF627F", "BF6200", "BF627F", "BF6200", "BF237F"]
-        require(opened and not refused and sent == expected and changes == [before, 1-before, before]
-                and reply.get("bound_operations") == ["transport.toggle_metronome"]
-                and reply.get("source_unverified_operations") == ["edit.split"],
-                (opened, sent, changes, reply))
-    else:
-        require(observed == set(COMMANDS) and not refused and not sent
-                and reply.get("catalog_count") == 6
-                and {"transport.toggle_metronome", "edit.split"} <= set(reply.get("source_unverified_operations", [])),
-                (observed, sent, reply))
+        return
+
+    def assess(cc, operation):
+        if cc == 98:
+            after = click(it)
+            if changes[-1] != after:
+                changes.append(after)
+            require(after == before, ("metronome not restored", before, after))
+        if mode == "apply":
+            expected = ["BF627F", "BF627F", "BF6200", "BF627F", "BF6200", "BF237F"]
+            require(opened and not refused and sent == expected, (opened, sent, reply))
+            if cc == 98:
+                require(changes == [before, 1-before, before] and reply.get("bound_operations") == [operation],
+                        (changes, reply))
+            else:
+                require(reply.get("source_unverified_operations") == [operation], reply)
+        else:
+            require(cc in observed and not refused and not sent and reply.get("catalog_count") == 6
+                    and operation in reply.get("source_unverified_operations", []), (observed, sent, reply))
+
+    score(it, results, mode + "_metronome", lambda: assess(98, "transport.toggle_metronome"))
+    score(it, results, mode + "_split", lambda: assess(35, "edit.split"))
 
 
 def pump_events():
@@ -290,11 +332,13 @@ def background(it, pool, op, params, expected, internal=None):
         require(typing["ready"], ("lost typing focus before dispatch", typing))
         call = pool.submit(it.type_while, lambda: it.call(op, params))
         stayed = True
-        while not call.done():
-            loop.runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(.01))
-            stayed &= it.stayed()
-            check_focus()
-        reply, refused = call.result()
+        try:
+            while not call.done():
+                loop.runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(.01))
+                stayed &= it.stayed()
+                check_focus()
+        finally:
+            reply, refused = call.result()
         loop.runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(.2))
         sent = packets(it)[start:]
         check_focus()
@@ -528,27 +572,51 @@ def start_server(it, project=None):
             os.environ[SPLIT_PROJECT] = previous
 
 
-def exercise(it, pool, passed):
+def exercise(it, pool, passed, errors):
     it.note(version=it.read_logic_version(), locale=it.locale(), project=str(it.copy))
     require(it.read_logic_version().startswith("13.") and it.locale() == "en-US", "need English Logic 13")
-    setup(it, pool, "apply", False)
-    passed.add("consent")
+    results = passed, errors
+    score(it, results, "consent", lambda: setup(it, pool, "apply", False))
     for mode in ("apply", "check"):
-        setup(it, pool, mode)
-        passed.update((f"{mode}_metronome", f"{mode}_split"))
-    original = click(it)
-    for point, wanted in [("toggle", 1-original), ("restore", original)]:
+        try:
+            setup(it, pool, mode, results=results)
+        except TimeoutError:
+            raise
+        except Exception as error:
+            # A shared observation failed. Never repeat Learn to recover evidence.
+            detail = failure(it, error)
+            for name in ("metronome", "split"):
+                errors[f"{mode}_{name}"] = detail
+
+    original = None
+
+    def toggle():
+        nonlocal original
+        original = click(it)
         background(it, pool, "transport.toggle_metronome", {}, ["BF627F", "BF6200"])
         observed = click(it)
-        require(observed == wanted, (point, observed, wanted))
-        passed.add(point)
+        require(observed == 1-original, ("toggle", observed, 1-original))
+
+    def restore():
+        require(original is not None, "missing initial metronome reading")
+        if "toggle" not in passed:
+            require(click(it) == 1-original, "no confirmed flip to restore")
+        background(it, pool, "transport.toggle_metronome", {}, ["BF627F", "BF6200"])
+        observed = click(it)
+        require(observed == original, ("restore", observed, original))
+
+    score(it, results, "toggle", toggle)
+    score(it, results, "restore", restore)
     project = it.out / "Split.logicx"
-    before = prepare(it)
-    require(it.copy != project and it.get(it.app(), "AXFocusedWindow") == it.window(),
-            "wrong-project fixture not focused")
-    background(it, pool, "edit.split", {}, [])
-    require(before == regions(it), "wrong project changed arrangement")
-    passed.add("wrong_project")
+
+    def wrong_project():
+        other = prepare(it)
+        require(it.copy != project and it.get(it.app(), "AXFocusedWindow") == it.window(),
+                "wrong-project fixture not focused")
+        background(it, pool, "edit.split", {}, [])
+        require(other == regions(it), "wrong project changed arrangement")
+
+    score(it, results, "wrong_project", wrong_project)
     it.bring(it.L.LOGIC_BUNDLE)
     require(it.read_document_count() == 1 and it.osa("get path of every document") == str(it.copy),
             "cannot prove ownership of first fixture")
@@ -556,17 +624,22 @@ def exercise(it, pool, passed):
     open_copy(it, project)
     before = prepare(it)
     for point in ("piano_roll", "text_entry"):
-        wrong_focus(it, pool, before, point)
-        passed.add(point)
-    it.bring(it.L.LOGIC_BUNDLE)
-    select_exact(it, before, [0, 1])
-    background(it, pool, "edit.split", {}, [])
-    require(before == regions(it), "ambiguous selection changed arrangement")
-    passed.add("ambiguous_selection")
-    arrangement = before
-    for point, target in zip(("split", "repeat_split"), before):
-        arrangement = split_once(it, pool, arrangement, target, original, move=point == "repeat_split")
-        passed.add(point)
+        score(it, results, point, lambda point=point: wrong_focus(it, pool, before, point))
+
+    def ambiguous():
+        it.bring(it.L.LOGIC_BUNDLE)
+        select_exact(it, before, [0, 1])
+        background(it, pool, "edit.split", {}, [])
+        require(before == regions(it), "ambiguous selection changed arrangement")
+
+    score(it, results, "ambiguous_selection", ambiguous)
+    if original is None or "restore" not in passed:
+        original = click(it)
+    after = score(it, results, "split", lambda: split_once(it, pool, before, before[0], original, move=False))
+    if after is None:
+        errors["repeat_split"] = "first split unverified, cannot prove repeated execution"
+    else:
+        score(it, results, "repeat_split", lambda: split_once(it, pool, after, before[1], original, move=True))
 
 
 def split_once(it, pool, before, target, original, *, move):
@@ -599,7 +672,7 @@ def main():
     out.mkdir(parents=True)
     it = Live(args.binary, out, True, True)
     copies = (out / "Other.logicx", out / "Split.logicx")
-    passed, errors = set(), []
+    passed, errors = set(), {}
     def timeout(*_):
         raise TimeoutError("six-minute execution limit")
     signal.signal(signal.SIGALRM, timeout)
@@ -613,9 +686,9 @@ def main():
         open_copy(it, copies[0])
         start_server(it, copies[1])
         with ThreadPoolExecutor(max_workers=1) as pool:
-            exercise(it, pool, passed)
+            exercise(it, pool, passed, errors)
     except Exception as error:
-        errors.append(failure(it, error))
+        errors["fixture"] = failure(it, error)
     finally:
         signal.alarm(0)
         for process in (it.server, it.typist, it.listener):
@@ -645,17 +718,14 @@ def main():
                     shutil.rmtree(path)
             passed.add("cleanup")
         except Exception as error:
-            errors.append(failure(it, error))
+            errors["cleanup"] = failure(it, error)
         it.record.close()
-    detail = " ".join(" ".join(errors).split())
-    failed = next((point for point in POINTS if point not in passed), None)
     for point in POINTS:
         if point in passed:
             print("PASS", point)
-        elif point == failed or point == "cleanup":
-            print("FAIL", point, detail)
         else:
-            print("FAIL", point, "not run after", failed)
+            detail = errors.get(point, errors.get("fixture", "missing observation"))
+            print("FAIL", point, " ".join(detail.split()))
     print(f"RESULT {len(passed)}/{len(POINTS)}")
     return int(len(passed) != len(POINTS))
 
