@@ -596,3 +596,24 @@ private func measureOnlyPolicy() -> AudioAnalyzer.AnalysisPolicy {
     let reasons = try #require(verification["reasons"] as? [String])
     #expect(!reasons.contains("near_silent_output"))
 }
+
+@Test func testAudioAnalyzerNonFiniteSamplesFailVerification() throws {
+    for invalid in [Float.nan, Float.infinity, -Float.infinity] {
+        let url = try writeAudioFixture(named: "invalid.wav", durationSeconds: 1, sample: { frame in
+            frame % 2 == 0 ? invalid : 0.5
+        })
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let result = AudioAnalyzer.analyzeFile(path: url.path, policy: measureOnlyPolicy())
+        #expect(result.verification.status == .fail)
+        #expect(result.verification.reasons == ["non_finite_samples"])
+        #expect(result.loudness?.complete == false)
+        #expect(result.peakDbfs == -6.021)
+        #expect(result.rmsDbfs == -9.031)
+        #expect(result.loudnessEstimateLufs == result.rmsDbfs)
+        #expect(result.silenceRatio == 0.5)
+        let data = try JSONEncoder().encode(result)
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let verification = try #require(object["verification"] as? [String: Any])
+        #expect(verification["reasons"] as? [String] == ["non_finite_samples"])
+    }
+}

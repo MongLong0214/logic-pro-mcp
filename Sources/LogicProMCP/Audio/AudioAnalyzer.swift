@@ -186,6 +186,31 @@ enum AudioAnalyzer {
             case frequencyPeaks = "frequency_peaks"
             case verification
         }
+
+        // Silence has an explicit null peak. Keep absent fields absent on analysis errors.
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(schema, forKey: .schema)
+            try c.encode(path, forKey: .path)
+            try c.encode(exists, forKey: .exists)
+            try c.encode(format, forKey: .format)
+            try c.encode(durationSeconds, forKey: .durationSeconds)
+            try c.encode(sampleRate, forKey: .sampleRate)
+            try c.encode(channelCount, forKey: .channelCount)
+            try c.encode(frameCount, forKey: .frameCount)
+            try c.encode(fileSizeBytes, forKey: .fileSizeBytes)
+            try c.encode(rmsDbfs, forKey: .rmsDbfs)
+            try c.encode(peakDbfs, forKey: .peakDbfs)
+            if loudness != nil || truePeakDbfs != nil { try c.encode(truePeakDbfs, forKey: .truePeakDbfs) }
+            try c.encodeIfPresent(loudnessEstimateLufs, forKey: .loudnessEstimateLufs)
+            try c.encode(loudnessMethod, forKey: .loudnessMethod)
+            try c.encodeIfPresent(loudness, forKey: .loudness)
+            try c.encode(silenceRatio, forKey: .silenceRatio)
+            try c.encode(nonSilentDurationSeconds, forKey: .nonSilentDurationSeconds)
+            try c.encodeIfPresent(spectralCentroidHz, forKey: .spectralCentroidHz)
+            try c.encode(frequencyPeaks, forKey: .frequencyPeaks)
+            try c.encode(verification, forKey: .verification)
+        }
     }
 
     struct Runtime: @unchecked Sendable {
@@ -388,7 +413,8 @@ enum AudioAnalyzer {
                     // bounce can legitimately exceed full scale (digital/inter-sample overs),
                     // and clamping would make true overs report as exactly 0 dBFS, hiding
                     // destructive clipping from the max_peak_dbfs gate.
-                    let absValue = abs(Double(channelData[channel][frame]))
+                    let sample = channelData[channel][frame]
+                    let absValue = sample.isFinite ? abs(Double(sample)) : 0
                     framePeak = max(framePeak, absValue)
                     peak = max(peak, absValue)
                     sumSquares += absValue * absValue
@@ -416,6 +442,9 @@ enum AudioAnalyzer {
         let nonSilentDuration = duration * (1.0 - silenceRatio)
         let truncated = framesProcessed != frameCount
         let loudness = meter.finish(truncated: truncated)
+        var reasons: [String] = []
+        if truncated { reasons.append("truncated_or_short_data") }
+        if meter.sawNonFinite { reasons.append("non_finite_samples") }
 
         return Result(
             schema: schema,
@@ -437,9 +466,7 @@ enum AudioAnalyzer {
             nonSilentDurationSeconds: rounded(nonSilentDuration),
             spectralCentroidHz: nil,
             frequencyPeaks: [],
-            // Seed truncation as a verification reason so evaluate() can fail-close when
-            // the decoder yielded fewer frames than the header declared.
-            verification: Verification(status: .pass, reasons: truncated ? ["truncated_or_short_data"] : [])
+            verification: Verification(status: .pass, reasons: reasons)
         )
     }
 
