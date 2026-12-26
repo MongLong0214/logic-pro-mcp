@@ -19,6 +19,22 @@ import Testing
     private let saved = LogicProjectData.Note(tick: 38_640, pitch: 60, velocity: 100,
                                                channel: 1, length: 480, at: 0)
 
+    @Test func noteTimingWithUnavailableLockAndMuteStillRequiresAllNoteFields() throws {
+        var raw = row(position: [1, 1, 1, 1])
+        raw.removeValue(forKey: .init(id: "L"))
+        raw.removeValue(forKey: .init(id: "M"))
+        let note = LogicProjectData.Note(tick: 38400, pitch: 60, velocity: 100, channel: 1, length: 480, at: 0)
+        let timing = try #require(SavedEventTiming.resolve([raw], notes: [note], origin: 0, locale: "en-US"))
+        #expect(timing.divisions == 4)
+        for column in raw.keys {
+            var missing = raw
+            missing.removeValue(forKey: column)
+            #expect(SavedEventTiming.resolve([missing], notes: [note], origin: 0, locale: "en-US") == nil)
+        }
+        raw[.init(id: "unexpected")] = RawCell()
+        #expect(SavedEventTiming.resolve([raw], notes: [note], origin: 0, locale: "en-US") == nil)
+    }
+
     @Test func noteStatusMustMatchTheObservedLocale() {
         for (locale, status) in [("en-US", "노트"), ("ko-KR", "Note"), ("it-IT", "Note"), ("en-US", "Notes")] {
             #expect(SavedEventTiming.resolve([row(status: status)], notes: [saved], origin: 8640, locale: locale) == nil)
@@ -159,6 +175,16 @@ import Testing
             return oracle.evaluate(responseData: response, readbackData: Data("{}".utf8)) == true
         }
         #expect(try accepts(body))
+        var missingFlags = body
+        var rows = try #require(body["raw_rows"] as? [[String: Any]])
+        rows[0].removeValue(forKey: "L")
+        rows[0].removeValue(forKey: "M")
+        missingFlags["raw_rows"] = rows
+        #expect(try !accepts(missingFlags))
+        missingFlags["unavailable_event_flags"] = [["row_index": 0, "columns": ["L", "M"]]]
+        #expect(try accepts(missingFlags))
+        missingFlags["unavailable_event_flags"] = [["row_index": 0, "columns": ["M"]]]
+        #expect(try !accepts(missingFlags))
         var unqualified = read
         unqualified.candidate = unqualified.canonical
         unqualified.canonical = nil

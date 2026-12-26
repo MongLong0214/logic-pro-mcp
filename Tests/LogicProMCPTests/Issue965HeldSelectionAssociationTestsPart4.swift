@@ -11,6 +11,10 @@ extension Issue965HeldSelectionAssociationTests {
                                                    menuClock: LateMenuClock())
     }
 
+    @Test func standaloneOccupiedSendRenewsWithoutSelectingUnrelatedHeaders() async throws {
+        try await assertOccupiedSingleSendRenewal(extraHeaders: true)
+    }
+
     func assertOccupiedSingleSendRenewal(_ fault: String? = nil, existingBus: Bool = false,
                                                removing: Bool = false, restoring: Bool = false,
                                                inverseFault: String? = nil, survivingSource: Bool = false,
@@ -61,6 +65,7 @@ extension Issue965HeldSelectionAssociationTests {
                                                singleInverseWriterPopup: Bool = false,
                                                measureInverseAssociations: Bool = false,
                                                measureForwardAssociations: Bool = false,
+                                               extraHeaders: Bool = false,
                                                forwardNameMovesFocus: Bool = false,
                                                initialNameRailFocus: Bool = false,
                                                peerDisplayHydration: Bool = false,
@@ -81,7 +86,7 @@ extension Issue965HeldSelectionAssociationTests {
             #expect(try #require(body["human_dependent_transitions"] as? Int) == 0)
         }
         func run() async throws {
-            let f = try Fixture(fourTracks: measureInverseAssociations || measureForwardAssociations), b = f.builder
+            let f = try Fixture(fourTracks: extraHeaders || measureInverseAssociations || measureForwardAssociations), b = f.builder
             f.enableControlSelection()
             let hydrationPeer = peerDisplayHydration ? b.element(1_971_800) : nil
             let hydrationInput = b.element(1_971_801), hydrationOutput = b.element(1_971_802)

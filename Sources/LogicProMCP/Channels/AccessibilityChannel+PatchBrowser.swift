@@ -416,6 +416,9 @@ extension AccessibilityChannel {
             let bar: AXUIElement? = scroll.flatMap { AXHelpers.getAttribute($0, "AXVerticalScrollBar", runtime: ax) }
             func position() -> NSNumber? { bar.flatMap { AXHelpers.getAttribute($0, "AXValue", runtime: ax) } }
             let offset = position()
+            // A table can be a direct child of the panel with no exposed scroll bar.
+            // Only a position we captured can fail its restoration readback.
+            if offset == nil { extras["scroll_unreadable"] = true }
             let priorCount = ranges.count(table)
             var saved: PatchBrowser.Sort?
             func text(_ value: String) -> Bool {
@@ -450,7 +453,7 @@ extension AccessibilityChannel {
                 if let bar, let offset {
                     if position() != offset { _ = AXHelpers.setAttribute(bar, "AXValue", offset, runtime: ax) }
                     if position() != offset { failed.append("scroll") }
-                } else { failed.append("scroll_unreadable") }
+                }
                 let editor = browser.searchText
                 if editor == "" && !typed.isEmpty,
                    AXHelpers.getChildren(browser.panel, runtime: ax).contains(where: { CFEqual($0, browser.field) }) {
@@ -489,7 +492,7 @@ extension AccessibilityChannel {
                 // entering the original exact-match search on this same panel.
                 let restored = await restoreSorted(forFallback: true)
                 let failed = restored["browser_unrestored"] as? [String] ?? ["unknown"]
-                guard failed.allSatisfy({ $0 == "scroll_unreadable" }),
+                guard failed.isEmpty,
                       !Task.isCancelled, !AXHelpers.requestDeadlineReached else {
                     _ = await close()
                     return refuse(.readbackUnavailable, "Could not restore the Browser before retrying", restored)
