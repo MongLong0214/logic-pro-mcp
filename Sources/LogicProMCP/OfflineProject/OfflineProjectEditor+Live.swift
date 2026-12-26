@@ -2,6 +2,10 @@ import AppKit
 import Foundation
 
 extension OfflineProjectEditor.Session {
+    static func verificationArguments(_ path: String, edition: String) -> [String] {
+        ["-g"] + AppleScriptSafety.openArguments(for: URL(fileURLWithPath: path), bundleID: edition)
+    }
+
     /// Logic through AppleScript by document path, and the product's own transport read for the
     /// live tempo. A read never launches Logic. `running` is the bundle identifier of every Logic
     /// process; `target` is the edition to open the project in when none runs.
@@ -23,7 +27,7 @@ extension OfflineProjectEditor.Session {
         launch: @escaping @Sendable (String, String) -> Bool = { path, edition in
             guard let out = BoundedProcessRunner.run(
                 executable: "/usr/bin/open",
-                arguments: AppleScriptSafety.openArguments(for: URL(fileURLWithPath: path), bundleID: edition),
+                arguments: OfflineProjectEditor.Session.verificationArguments(path, edition: edition),
                 timeout: 30, outputLimitBytes: 4 * 1024
             ).output else { return false }
             return out.exitCode == 0

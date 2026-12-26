@@ -500,7 +500,8 @@ actor ChannelRouter {
         // OSC insert bypass addresses a slot on the selected strip. Guard
         // that whole chain too, before OSC can move the surface selection.
         let oscBypass = operation == "plugin.set_bypass_verified" && chain.contains(.osc) && channels[.osc] != nil
-        if chain.contains(.mcu) || oscBypass, let field = ControlSelection.fields[operation],
+        let oscSend = operation == "mixer.set_send_level_verified" && chain.contains(.osc) && channels[.osc] != nil
+        if chain.contains(.mcu) || oscBypass || oscSend, let field = ControlSelection.fields[operation],
            let ax = channels[.accessibility] as? AccessibilityChannel, ax.guardsControlWrites {
             let ready = operationReadyChannels
             let selector = field.toggle && channels[.mcu] != nil ? self : nil

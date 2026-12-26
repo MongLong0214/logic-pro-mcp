@@ -40,6 +40,7 @@ enum OfflineProjectEditor {
         case sendAdd(channel: String, bus: Int, decibels: Double?, mode: String?, bypassed: Bool?)
         case sendRemove(channel: String, slot: Int)
         case sendMode(channel: String, slot: Int, mode: String)
+        case trackDelete(channel: String)
         case trackMove(channel: String, target: String, before: Bool)
         case pluginInsert(channel: String, slot: Int?, plugin: String, donor: PluginDonor?)
         case pluginReplace(channel: String, slot: Int, plugin: String, donor: PluginDonor?)
@@ -76,13 +77,29 @@ enum OfflineProjectEditor {
                 try data.importWAV(onTrackOf: r, atTick: t, name: URL(fileURLWithPath: w).lastPathComponent, wav: [UInt8](raw), folder: f)
             case let .trackName(c, n): try data.renameTrack(c, to: n)
             case let .trackColour(c, i): try data.setTrackColour(c, i)
-            case let .output(c, d): try data.setOutput(c, to: d)
+            case let .output(c, d):
+                _ = try data.channel(c)
+                var next = data
+                try next.prepareReturn(for: d)
+                try next.setOutput(c, to: d)
+                data = next
             case let .input(c, s): try data.setInput(c, from: s)
             case let .sendLevel(c, k, db): try data.setSendLevel(c, slot: k, decibels: db)
-            case let .sendBus(c, k, b): try data.setSendBus(c, slot: k, bus: b)
-            case let .sendAdd(c, b, db, m, by): try data.addSend(c, bus: b, decibels: db, mode: m, bypassed: by)
+            case let .sendBus(c, k, b):
+                _ = try data.send(c, slot: k)
+                var next = data
+                try next.prepareReturn(for: "Bus \(b)")
+                try next.setSendBus(c, slot: k, bus: b)
+                data = next
+            case let .sendAdd(c, b, db, m, by):
+                _ = try data.channel(c)
+                var next = data
+                try next.prepareReturn(for: "Bus \(b)")
+                try next.addSend(c, bus: b, decibels: db, mode: m, bypassed: by)
+                data = next
             case let .sendRemove(c, k): try data.removeSend(c, slot: k)
             case let .sendMode(c, k, m): try data.setSendMode(c, slot: k, mode: m)
+            case let .trackDelete(c): try data.deleteTrack(c)
             case let .trackMove(c, t, before):
                 if before { try data.moveTrack(c, before: t) } else { try data.moveTrack(c, after: t) }
             case let .pluginInsert(c, k, n, d): try data.insertPlugin(channel: c, at: k, plugin: n, from: try d?.source() ?? .bundled)
@@ -297,6 +314,8 @@ enum OfflineProjectEditor {
                 let db: Double? = e["level_db"] == nil ? nil : try number("level_db")
                 return .sendAdd(channel: try need(channel, "channel"), bus: try integer(), decibels: db,
                                 mode: e["mode"] as? String, bypassed: e["bypass"] as? Bool)
+            case "track_delete" where Set(e.keys) == ["field", "channel"]:
+                return .trackDelete(channel: try need(channel, "channel"))
             case "track_sort":
                 let before = e["before"] as? String, after = e["after"] as? String
                 guard (before == nil) != (after == nil), let t = before ?? after, !t.isEmpty else {
@@ -428,7 +447,7 @@ enum OfflineProjectEditor {
                 out["plugins:\(c.label)#\(k)"] = slots.map { "\($0.position):\($0.name):\($0.bypassed)" }.joined(separator: ",")
             }
             let sends = sendsOf[c.owner] ?? []
-            if !sends.isEmpty { out["sends:\(c.label)#\(k)"] = sends.map { "\($0.slot):\($0.bus):\($0.levelWord):\(data.sendMode($0)):\(data.sendBypassed($0))" }.joined(separator: ",") }
+            out["sends:\(c.label)#\(k)"] = sends.map { "\($0.slot):\($0.bus):\($0.levelWord):\(data.sendMode($0)):\(data.sendBypassed($0))" }.joined(separator: ",")
         }
         if let run = try? data.arrangeRun() {
             let rows = data.arrangeRows(run)
@@ -465,9 +484,14 @@ enum OfflineProjectEditor {
         var markerTick: [Int: Int] = [:], markerName: [Int: String] = [:]
         func slot(_ m: String) throws -> Int { try scratch.marker(m).textSlot }
         var structural = false
+        var verifyInserts = false
         for op in ops {
             switch op {
-            case let .fader(c, db): values["fader_word:\(c)"] = "\(try LogicProjectData.faderWord(decibels: db))"; channelKeys(c)
+            case let .fader(c, db):
+                let word = try LogicProjectData.faderWord(decibels: db)
+                values["fader_word:\(c)"] = String(word)
+                if values["return_fader:\(c)"] != nil { values["return_fader:\(c)"] = String(word >> 24) }
+                channelKeys(c)
             case let .pan(c, v): values["pan:\(c)"] = "\(v)"; channelKeys(c)
             case let .mute(c, on): values["mute:\(c)"] = "\(on)"; channelKeys(c)
             case let .solo(c, on): values["solo:\(c)"] = "\(on)"; channelKeys(c)
@@ -500,6 +524,11 @@ enum OfflineProjectEditor {
             case let .sendLevel(c, k, db): values["send_level:\(k):\(c)"] = "\(try LogicProjectData.sendLevelWord(decibels: db))"; channelKeys(c)
             case let .sendBus(c, k, b): values["send_bus:\(k):\(c)"] = "\(b)"; channelKeys(c)
             case let .sendAdd(c, _, _, _, _), let .sendRemove(c, _), let .sendMode(c, _, _): channelKeys(c)
+            case let .trackDelete(c):
+                let id = try scratch.trackObject(forChannel: c).objectID
+                values["deleted:\(id):\(c)"] = c.hasPrefix("Audio ") ? "released" : "retained"
+                channelKeys(c)
+                touched.formUnion(["track_order", "track_stacks"])
             case let .trackMove(c, _, _): channelKeys(c); touched.formUnion(["track_order", "track_stacks"])
             case .trackCreate, .trackDuplicate, .trackStack: touched.insert("track_order")
             case let .pluginInsert(c, _, _, _), let .pluginReplace(c, _, _, _), let .pluginRemove(c, _), let .instrument(c, _, _): channelKeys(c)
@@ -512,8 +541,25 @@ enum OfflineProjectEditor {
             if case .trackCreate = op { structural = true }
             if case .trackDuplicate = op { structural = true }
             if case .trackStack = op { structural = true }
+            let previousChannels: Set<String>
+            switch op {
+            case .sendAdd, .sendBus, .output: previousChannels = Set(scratch.channels().map(\.label))
+            default: previousChannels = []
+            }
             let beforeOp = structural ? state(scratch) : [:]
+            let oldBase: Int?
+            switch op {
+            case .sendAdd, .sendRemove: oldBase = scratch.slotIndexBase()
+            default: oldBase = nil
+            }
             try op.apply(to: &scratch)
+            if let oldBase, scratch.slotIndexBase() != oldBase { verifyInserts = true }
+            if !previousChannels.isEmpty {
+                for c in scratch.channels() where c.label.hasPrefix("Aux ") && !previousChannels.contains(c.label) {
+                    channelKeys(c.label)
+                    values["return_fader:\(c.label)"] = "90"
+                }
+            }
             if structural {
                 // A new track adds channels, rows and objects: every key the op changed or made is its own.
                 let afterOp = state(scratch)
@@ -522,6 +568,13 @@ enum OfflineProjectEditor {
                 touched.formUnion(Set(beforeOp.keys).subtracting(afterOp.keys))
                 structural = false
             }
+        }
+        if verifyInserts {
+            // Rebasing also moved keys on channels the caller never edited. Require their
+            // inserts to survive both Logic saves without exempting them from collateral checks.
+            _ = try scratch.insertSlotsByOwner()
+            values["send_layout"] = sendLayout(scratch)
+            for (key, value) in state(scratch) where key.hasPrefix("plugins:") { values[key] = value }
         }
         let final = scratch.markers()
         for (slot, tick) in markerTick {
@@ -546,6 +599,26 @@ enum OfflineProjectEditor {
             .merging(requested) { a, _ in a }
     }
 
+    /// Only the rebase fields. Other mixer bytes can change on a normal Logic save.
+    private static func sendLayout(_ data: LogicProjectData) -> String {
+        var fields: [String] = []
+        for r in data.records {
+            if data.isChannelCountRecord(r) {
+                fields.append("count=\(data.bytes[r.payload + 60])")
+            } else if data.isMixerRecord(r) {
+                let n = LogicProjectData.u16(data.bytes, r.payload + 26)
+                let base = LogicProjectData.u16(data.bytes, r.payload + 28)
+                guard r.payloadSize == 201 + 4 * n else {
+                    fields.append("\(r.owner)=\(base)/invalid-\(n)-\(r.payloadSize)")
+                    continue
+                }
+                let flags = (0..<n).map { String(LogicProjectData.u32(data.bytes, r.payload + 132 + 4 * $0)) }
+                fields.append("\(r.owner)=\(base)/" + flags.joined(separator: ","))
+            }
+        }
+        return fields.joined(separator: "|")
+    }
+
     /// What a `requested` or `state` key reads in `data`.
     static func observe(_ keys: some Sequence<String>, in data: LogicProjectData) -> [String: String] {
         let full = state(data)
@@ -559,6 +632,28 @@ enum OfflineProjectEditor {
             let label = key.split(separator: ":", maxSplits: 1).last.map(String.init) ?? ""
             let value: String?
             switch key.split(separator: ":", maxSplits: 1).first.map(String.init) ?? key {
+            case "deleted":
+                let parts = label.split(separator: ":", maxSplits: 1)
+                if parts.count == 2, let id = Int(parts[0]), let run = try? data.arrangeRun(), let flat = try? data.flatRun(run),
+                   let channel = data.routedChannels().first(where: { $0.label == String(parts[1]) }),
+                   !run.contains(where: { data.rowObject(data.records[$0]) == id }),
+                   flat.filter({ data.rowObject(data.records[$0]) == id }).count == 1,
+                   let registry = data.records.first(where: { $0.tag == LogicProjectData.Registry.tag }) {
+                    let gone = LogicProjectData.goneObjectIDs(Array(data.bytes[registry.payload..<registry.end]), floor: id)
+                    let objects = data.trackObjects().filter { $0.objectID == id }
+                    if gone.contains(id), objects.isEmpty, !channel.inUse, channel.own.allSatisfy({ $0 == 0 }) {
+                        value = "released"
+                    } else if !gone.contains(id), channel.inUse, objects.count == 1, objects.first?.uuid == channel.own {
+                        value = "retained"
+                    } else { value = nil }
+                } else { value = nil }
+            case "send_layout": value = sendLayout(data)
+            case "return_fader":
+                if let channel = try? data.channel(label) {
+                    let rows = data.records.filter { data.isMixerRecord($0) && $0.owner == channel.owner }
+                    let bytes = Set(rows.map { data.bytes[$0.payload + LogicProjectData.Channel.faderByteAt] })
+                    value = bytes.count == 1 ? bytes.first.map { String($0) } : nil
+                } else { value = nil }
             case "fader_word": value = (try? data.channel(label)).map { "\($0.faderWord)" }
             case "pan": value = (try? data.channel(label)).map { "\($0.pan)" }
             case "mute": value = (try? data.channel(label)).map { "\($0.mute)" }
