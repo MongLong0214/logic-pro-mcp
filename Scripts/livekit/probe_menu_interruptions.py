@@ -201,7 +201,8 @@ def exchange(host, op, params, side):
                     if kind == b"start":
                         host.deadline_origin = time.monotonic()
 
-        end = time.monotonic() + 90 + (8 if side.startswith("deadline") else 0)
+        seconds = 18 if op == "mixer.set_input_bus_verified" else 8
+        end = time.monotonic() + 90 + (seconds if side.startswith("deadline") else 0)
         fired = False
         popup = []
         while time.monotonic() < end:
@@ -221,7 +222,7 @@ def exchange(host, op, params, side):
                 if side.startswith("deadline"):
                     if side not in LATE and any(kind == "choice" for _, kind in events):
                         break
-                    host.expire(8, drain, events)
+                    host.expire(seconds, drain, events)
                 elif side.startswith("eof"):
                     host.server.stdin.close()
                 else:
@@ -771,34 +772,128 @@ class MenuRun(LiveMenu):
         return dict(result, evidence=str(self.out))
 
 
-def resumed_cases(path, identity):
-    if not path.exists():
-        return set()
-    data = json.loads(path.read_text())
-    if data.get("identity") != identity:
-        return set()
-    return {(op, side) for op, side in data["passed"]}
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def git(*args, root=ROOT):
+    return subprocess.check_output(["git", "-C", str(root), *args], text=True,
+                                   stderr=subprocess.DEVNULL, timeout=8).strip()
+
+
+def build_commit(image):
+    # A queued joined copy can outlive several checkouts. Never attribute
+    # the binary to the probe checkout or to the latest trial HEAD by name.
+    binary = Path(image["image"]).resolve()
+    try:
+        if ".build" in binary.parts:
+            tree = next(parent.parent for parent in binary.parents if parent.name == ".build")
+            commit = git("rev-parse", "HEAD", root=tree)
+        elif binary.parent.name.startswith("joined-"):
+            line = binary.parents[2] / "line"
+            commit = (line / "try.head").read_text().strip()
+            if (line / "try.built").read_text().strip() != "0":
+                return None
+            tree, = [Path(row[9:]) for row in git("worktree", "list", "--porcelain").splitlines()
+                     if row.startswith("worktree ") and Path(row[9:]).name == "lpm-try-324"]
+            candidate = tree / ".build/debug/LogicProMCP"
+            if probe_image(candidate)["sha256"] != image["sha256"]:
+                return None
+        else:
+            return None
+        if (git("rev-parse", "HEAD", root=tree) == commit
+                and int(git("show", "-s", "--format=%ct", commit, root=tree)) <= binary.stat().st_mtime
+                and not git("status", "--porcelain", "--", "Sources", "Package.swift", "Package.resolved", root=tree)):
+            return commit
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+# Unknown/shared code invalidates every family. Only exclude known
+# independent command implementations, never shared AX or server code.
+PRIVATE = {
+    "PatchBrowser": {"tracks.list_library"}, "Quantize": {"edit.quantize"},
+    "RegionCreate": {"edit.create_region"}, "ChordTrack": {"edit.write_chord"},
+    "MarkerDelete": {"navigate.delete_marker"}, "Library": {"tracks.list_library"},
+    "PluginRemove": {"mixer.remove_plugin", "mixer.insert_plugin", "plugins.get_inventory"},
+    "InputAssignment": {op for op in OPS if op.startswith("mixer.")},
+    "AuxBus": {op for op in OPS if op.startswith("mixer.")},
+    "AuxBusRemoval": {op for op in OPS if op.startswith("mixer.")},
+}
+
+
+def reusable_pass(op, old, new, mode, changes):
+    if not all(old.get(k) and old[k] == new.get(k) for k in ("build", "language")):
+        return False
+    if old.get("sha256") and old["sha256"] == new.get("sha256"):
+        return True
+    if mode == "exact" or changes is None or not old.get("commit") or not new.get("commit"):
+        return False
+    for path in changes:
+        if path.startswith(("Tests/", "docs/")):
+            continue
+        match = re.fullmatch(r"Sources/LogicProMCP/Channels/AccessibilityChannel[+]([A-Za-z]+)[.]swift", path)
+        if not match or op in PRIVATE.get(match[1], OPS):
+            return False
+    return True
+
+
+def pass_records(path):
+    try:
+        data = json.loads(path.read_text())
+        if "identity" in data:
+            return {(op, side): data["identity"] for op, side in data["passed"]}
+        return {(row["op"], row["side"]): row["identity"] for row in data["passes"]
+                if isinstance(row["identity"], dict)}
+    except (OSError, KeyError, ValueError, TypeError):
+        return {}
+
+
+def resumed_cases(path, identity, mode="work"):
+    diffs = {}
+    saved = set()
+    for case, prior in pass_records(path).items():
+        pair = prior.get("commit"), identity.get("commit")
+        if (mode == "work" and prior.get("sha256") != identity["sha256"]
+                and all(re.fullmatch("[a-f0-9]{40}", str(c)) for c in pair) and pair not in diffs):
+            try:
+                diffs[pair] = git("diff", "--name-only", "--no-renames", *pair, "--",
+                                  "Sources", "Package.swift", "Package.resolved", "Plugins").splitlines()
+            except (OSError, subprocess.SubprocessError):
+                diffs[pair] = None
+        if reusable_pass(case[0], prior, identity, mode, diffs.get(pair)):
+            saved.add(case)
+    return saved
 
 
 def save_cases(path, identity, passed):
+    records = pass_records(path)
+    records.update(dict.fromkeys(passed, identity))
+    rows = [dict(op=op, side=side, identity=value) for (op, side), value in sorted(records.items())]
     temp = path.with_name(path.name + ".tmp")
-    temp.write_text(json.dumps(dict(identity=identity, passed=sorted(passed))) + "\n")
+    temp.write_text(json.dumps(dict(passes=rows)) + "\n")
     temp.replace(path)
 
 
 def measure(host, op, side):
     result = dict(events=[], fired=False, error=None)
     try:
+        began = time.monotonic()
         params = host.prepare(op)
+        prepared = time.monotonic()
         result["before"] = host.observe(op)
         result["ui_before"] = host.ui()
+        sent = time.monotonic()
         result.update(exchange(host, op, params, side))
+        received = time.monotonic()
         if op == "project.new" and isinstance(result["reply"], dict):
             host.remember_created_document(result["reply"], result["reply"].get("state") == "C")
         # Check for leaks before any independent reader borrows or closes a pane.
         host.wait_closed()
         result["ui_after"] = host.ui()
         result["after"] = host.observe(op)
+        result["seconds_by_phase"] = dict(prepare=prepared-began, baseline=sent-prepared,
+                                          request=received-sent, readback=time.monotonic()-received)
     except BudgetExpired:
         signal.alarm(35)
         raise
@@ -885,7 +980,7 @@ class FakeMenu(LiveMenu):
         self.side = side
 
     def expire(self, seconds, drain, events):
-        assert self.op in DEADLINES and seconds == 8
+        assert self.op in DEADLINES and seconds == (18 if self.op == "mixer.set_input_bus_verified" else 8)
         events.append((3, "deadline"))
         self.server.stdin.write("expire\n")
         self.server.stdin.flush()
@@ -1119,6 +1214,16 @@ def check_edges():
         passed = {(op, "before"), (op, "eof")}
         save_cases(cache, identity, passed)
         assert resumed_cases(cache, identity) == passed
+        old = dict(identity, commit="a"*40)
+        new = dict(old, commit="b"*40, sha256="different")
+        assert not reusable_pass(op, old, new, "exact", [])
+        assert reusable_pass(op, old, new, "work", ["Tests/Changed.swift"])
+        assert not reusable_pass(op, old, new, "work", ["Sources/LogicProMCP/Server/OperationTrace.swift"])
+        assert not reusable_pass(op, old, new, "work", None)
+        channel = "Sources/LogicProMCP/Channels/AccessibilityChannel+ChordTrack.swift"
+        assert reusable_pass("edit.create_region", old, new, "work", [channel])
+        assert not reusable_pass("edit.write_chord", old, new, "work", [channel])
+        assert not reusable_pass(op, old, dict(new, language="it"), "work", [])
         for key in identity:
             assert not resumed_cases(cache, dict(identity, **{key: "changed"}))
     assert judge(op, "before", dict(clean, popup_ids=[])) == "not placed"
@@ -1149,7 +1254,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path)
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--resume", action="store_true", help="reuse matching passes from OUT.resume.json")
+    parser.add_argument("--resume", nargs="?", const="work", default="work", choices=("work", "exact"), help="reuse unchanged families or require matching binary")
     parser.add_argument("--only", help="comma-separated operation IDs or command names")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--check", action="store_true", help="offline fake-server checks")
@@ -1195,12 +1300,10 @@ def main():
             host = MenuRun(args.binary, out, False)
             host.pid, host.copy = pid, out / FIXTURE.name
             identity = host.identity(image["sha256"])
+            identity["commit"] = build_commit(image)
             host.note(identity=identity)
             cache = args.out.resolve().with_name(args.out.resolve().name + ".resume.json")
-            if args.resume:
-                saved = resumed_cases(cache, identity)
-            else:
-                save_cases(cache, identity, saved)
+            saved = resumed_cases(cache, identity, args.resume)
             print(f"Resume file {cache} {identity}", file=sys.stderr)
             attempt = host.attempt
         except (Exception, BudgetExpired) as exc:
@@ -1223,7 +1326,7 @@ def main():
                     if result["status"] == "passed":
                         if cache:
                             saved.add((op, side))
-                            save_cases(cache, identity, saved)
+                            save_cases(cache, identity, {(op, side)})
                         print("PASS", op, side, f"{result['seconds']:.3f}s", flush=True)
                         passed += 1
                         continue

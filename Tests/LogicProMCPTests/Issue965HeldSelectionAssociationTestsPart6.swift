@@ -1696,6 +1696,30 @@ extension Issue965HeldSelectionAssociationTests {
         }
     }
 
+    @Test
+    func inputWriterRenewsUnselectedSourceWithoutWalkingUnrelatedPeers() async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { gate.stillOwns(claim) })
+        try await OperationTraceContext.$current.withValue(context) {
+            let initial = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            let pairs = await initial.observe(referenceIsCurrent: { true }, stoppingWhen: { false }, allHeldHeaders: true)
+            let source = try #require(pairs.first { CFEqual($0.track.header, f.headers[3]) })
+            let selectionCount = f.selections.count
+            let renewal = await AccessibilityChannel.renewInputWriterSource(source, original: source.strip,
+                runtime: f.logic(), sourceDisposition: .readObservation)
+            let actual = try #require(renewal.source)
+            #expect(actual.originalTrack.matches(source.track) && actual.pair.track.matches(source.track))
+            #expect(Array(f.selections.dropFirst(selectionCount)).first == 3,
+                "The input consumer must request the exact retained header priority, not merely expose an unused helper")
+            #expect(!f.selections.dropFirst(selectionCount).contains(2))
+            #expect(renewal.effects.restoration == "restored")
+        }
+    }
+
     @Test("Original-header renewal actually challenges its retained native source before optional peers")
     func sourceRenewalPrioritizesItsActualNativeHeader() async throws {
         let f = try Fixture(withViewport: true, fourTracks: true)

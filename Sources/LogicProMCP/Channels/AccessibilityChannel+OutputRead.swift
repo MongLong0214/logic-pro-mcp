@@ -1312,10 +1312,16 @@ extension AccessibilityChannel {
             capturedPopupEligibleAtPressBoundary = false
         }
         extras["navigation_attempted"] = true
-        if OperationTraceContext.checkingInputBeforeWrite && !OperationTraceContext.canPrepareMenu {
+        if (OperationTraceContext.checkingInputBeforeWrite || sendReplacement != nil) && !OperationTraceContext.canPrepareMenu {
             return refuse(OperationTraceContext.menuChoiceError, "Stopped before opening the routing check menu.")
         }
+        #if FAULT_TEST_SEAM
+        if sendReplacement != nil { OperationTraceContext.traceMenuProbe("send_open") }
+        #endif
         let press = AXHelpers.performActionResult(slot, kAXPressAction as String, runtime: runtime.ax)
+        #if FAULT_TEST_SEAM
+        if sendReplacement != nil { OperationTraceContext.traceMenuProbe("send_open_return") }
+        #endif
         if case .success = press { extras["popup_press_succeeded"] = true }
         else { extras["popup_press_succeeded"] = false }
         let deadline = Date().addingTimeInterval(Double(timing.popupOpenTimeoutMs) / 1_000)
@@ -2030,8 +2036,18 @@ extension AccessibilityChannel {
                menus.count == 1, CFEqual(menus[0], root) {
                 _ = AXHelpers.performActionResult(root, kAXCancelAction as String, runtime: runtime.ax)
             }
-            extras["popup_menu_state"] = checkedOutputPopupMenus(in: physical.mixer, runtime: runtime.ax)?.isEmpty == true
-                && runtime.onScreenWindowList().map { LogicOnScreenWindows.popupMenuCount($0, logicPID: pid) == 0 } == true ? "closed" : "not_restored"
+            #if FAULT_TEST_SEAM
+            OperationTraceContext.traceMenuProbe("send_cancel_readback")
+            #endif
+            // The AX root can disappear before the WindowServer popup.
+            // Wait for absence on both planes without issuing a second Cancel.
+            let closed = ReadbackPoll.until(bound: UInt32(clamping: timing.popupCloseTimeoutMs * 1_000),
+                step: UInt32(clamping: max(1, timing.pollIntervalMs) * 1_000), confirm: false, check: {
+                    runtime.logicProPID() == pid
+                        && checkedOutputPopupMenus(in: physical.mixer, runtime: runtime.ax)?.isEmpty == true
+                        && runtime.onScreenWindowList().map { LogicOnScreenWindows.popupMenuCount($0, logicPID: pid) == 0 } == true
+                })
+            extras["popup_menu_state"] = closed ? "closed" : "not_restored"
             return refuse(OperationTraceContext.menuChoiceError, "Stopped before selecting the send item.")
         }
         func cancelledReading(priorCancelSucceeded: Bool = false) async -> CheckedOutputReading {
@@ -2063,6 +2079,12 @@ extension AccessibilityChannel {
             extras["popup_menu_state"] = cleanup.1 ? "closed" : "not_restored"
             extras["focus_restoration"] = cleanup.2 ? "restored" : "not_restored"
             return refuse(.cancelled, "The output reading was cancelled; no assignment is published and only its still-owned popup may be reversed.")
+        }
+        // EOF has a bounded drain. Dismiss the acquired root before
+        // traversing the source, peers or destination submenus.
+        if sendReplacement != nil && !OperationTraceContext.canPrepareMenu {
+            extras["stopped_at"] = "send_popup_acquired"
+            if let stopped = stopSendIfExpired() { return stopped }
         }
         if interrupted() { return await cancelledReading() }
         guard sourceOwned(ownedPopup: root) || exactOrdinaryOutputReadCustody() else {
@@ -2103,19 +2125,23 @@ extension AccessibilityChannel {
             return currentOutputMenuAssignment(in: root, runtime: runtime.ax,
                 observingBusNumbers: sendOrdinal == nil ? observingBusNumbers : nil)
         }
+        if let stopped = stopSendIfExpired() { return stopped }
         var firstBusNumbers: [Int]?
         var secondBusNumbers: [Int]?
         let firstInput = includingNonBusInputs ? currentInputMenuAssignment(in: root, runtime: runtime.ax) : nil
         let first = includingNonBusInputs ? firstInput?.busOutputAssignment : checkedChoice(observingBusNumbers: { firstBusNumbers = $0 })
+        if let stopped = stopSendIfExpired() { return stopped }
         let secondOwned = menuOwned()
         let secondInput = includingNonBusInputs && secondOwned ? currentInputMenuAssignment(in: root, runtime: runtime.ax) : nil
         let second = includingNonBusInputs ? secondInput?.busOutputAssignment : (secondOwned ? checkedChoice(observingBusNumbers: { secondBusNumbers = $0 }) : nil)
         let inputFactsAgree = firstInput != nil && secondInput == firstInput
+        if let stopped = stopSendIfExpired() { return stopped }
         let sendChecks = sendOrdinal == nil ? nil : sendMenuNonRoutingChecks(in: root, runtime: runtime.ax)
         let firstMode = observingSendMode ? currentSendMode(in: root, runtime: runtime.ax) : nil
         let secondMode = observingSendMode && menuOwned() ? currentSendMode(in: root, runtime: runtime.ax) : nil
         let modeEvidence = firstMode != nil && firstMode == secondMode ? firstMode : nil
         let dataOwned = menuOwned()
+        if let stopped = stopSendIfExpired() { return stopped }
         if let initialRequest = sendReplacement, let sendOrdinal {
             var effective = initialRequest
             if effective.modeChange != nil {

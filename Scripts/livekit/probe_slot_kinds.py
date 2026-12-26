@@ -194,7 +194,29 @@ def unchanged_stack_refusal(reply, before, after):
                     for h in before))
 
 
+def residual_folder(reply, names, visible):
+    stack = reply.get("stack") or {}
+    return (reply.get("reason") == "created_stack_mismatch" and reply.get("state") == "C"
+            and reply.get("write_attempted") is True and stack.get("kind") == "folder"
+            and stack.get("collapsed") is True and stack.get("header_index") == 2
+            and stack.get("members") == names[2:4] and bool(stack.get("header"))
+            and stack["header"] not in names and visible == names[:2]+[stack["header"]]+names[4:])
+
+
+def stack_routes(it, stage):
+    rows = [{key: strip[key] for key in ("name", "input", "output", "sends")} for strip in it.strips()]
+    it.note(stack_routes=stage, rows=rows)
+    return rows
+
+
 def check(directory):
+    names = list("abcdef")
+    mismatch = dict(reason="created_stack_mismatch", state="C", write_attempted=True,
+                    stack=dict(kind="folder", collapsed=True, header_index=2, header="X", members=list("cd")))
+    assert residual_folder(mismatch, names, list("abXef"))
+    assert not residual_folder(mismatch, names, list("abXfe"))
+    assert not residual_folder(dict(mismatch, write_attempted=False), names, list("abXef"))
+    assert not residual_folder(dict(mismatch, stack=dict(mismatch["stack"], members=list("dc"))), names, list("abXef"))
     rail = [dict(selected=True, children=[["AXTextField", "Probe track 1", None]])]
     refusal = dict(state="C", write_attempted=False, safe_to_retry=True)
     assert unchanged_stack_refusal(refusal, rail, rail)
@@ -265,8 +287,12 @@ def owned(it):
 def setup(it, *, add_tracks=("audio", "instrument")):
     def call(op, **params):
         owned(it)
+        if op == "tracks.rename":
+            it.note(rename_target=params, rail=it.read_tracks(), selected=it.read_tracks_selected())
         reply, failed = it.call(op, params)
-        require(not failed and reply.get("success") is not False, f"{op} failed, see records.jsonl")
+        if failed or reply.get("success") is False:
+            it.note(failed_setup=op, rail=it.read_tracks(), selected=it.read_tracks_selected())
+            raise RuntimeError(f"{op} {params} failed: {reply}")
         return reply
 
     for kind in add_tracks:
@@ -295,12 +321,23 @@ def setup(it, *, add_tracks=("audio", "instrument")):
         it.note(stack_rail=stage, headers=headers)
         return headers
 
+    with it.mixer_for_read():
+        select_mode(it, "mixerPresentationTracks")
+        prior_routes = stack_routes(it, "before")
     before = rail("before")
     stack, failed = it.call("tracks.stack", dict(action="create", kind="folder", indices=[2, 3]))
     after = rail("after")
     stack_ok = not failed and stack.get("success") is not False
     if stack_ok:
         require(len(it.read_tracks()) in (len(names)-1, len(names)+1), "no stack membership change")
+    elif residual_folder(stack, names, it.read_tracks()) and not it.overlays():
+        # Never repeat the creation or accept its receipt. Prove the
+        # disposable fixture independently before any further setup write.
+        from probe_2012_all_view import verify_folder
+        with it.mixer_for_read():
+            verify_folder(it, prior_routes)
+        it.stack_mismatch = stack
+        print("Stack command failed, verified residual folder", stack, file=sys.stderr, flush=True)
     else:
         require(unchanged_stack_refusal(stack, before, after) and it.read_tracks() == names
                 and not it.overlays(), f"unsafe stack refusal: {stack}")

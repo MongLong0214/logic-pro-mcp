@@ -2789,6 +2789,7 @@ extension Issue965HeldSelectionAssociationTests {
                     }
                     let body = try #require(sharedJSONObject(sharedToolText(result)))
                     if menuClock != nil {
+                        #expect(body["stopped_at"] as? String == "send_popup_acquired")
                         #expect(body["state"] as? String == "C")
                         #expect(body["popup_menu_state"] as? String == "closed")
                         #expect(f.routingModePresses == 0 && f.routingDestinationPresses == 0)
@@ -3217,6 +3218,7 @@ extension Issue965HeldSelectionAssociationTests {
             }
             let body = try #require(sharedJSONObject(sharedToolText(result)))
             if menuClock != nil {
+                #expect(body["stopped_at"] as? String == "send_popup_acquired")
                 #expect(body["state"] as? String == "C")
                 #expect(body["popup_menu_state"] as? String == "closed")
                 #expect(f.routingModePresses == 0 && f.routingDestinationPresses == 0)
