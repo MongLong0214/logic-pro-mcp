@@ -96,7 +96,9 @@ def measure(it, passed, errors, summing):
         require(bars, f"cannot read exact region bar range: {help_text}")
         start, end = [int(n) for n in bars.groups() if n]
         require(end > start, f"invalid duration: {help_text}")
-        return it.get(clip, "AXDescription"), start, end-start, help_text
+        description = it.get(clip, "AXDescription")
+        it.note(region=description, owner=label, start_bar=start, duration_bars=end-start, help=help_text)
+        return description, start, end-start, help_text
 
     select_mode(it, "mixerPresentationTracks")
     original = it.read_tracks()
@@ -138,21 +140,46 @@ def measure(it, passed, errors, summing):
     if not summing:
         point = "observed-routes-and-regions"
 
-        def preservation(owner, order=None):
-            if point in errors:
-                return
+        retained = []
+        baseline = None
+
+        def preservation(owner, actual, order, folder, *, expanded):
+            # Read the region on every transition, even after a Mixer mismatch.
             try:
-                if order is not None:
-                    require(it.strips() == [strips[i] for i in order] + strips[4:], "Mixer controls or routes changed")
-                require(region(owner) == baseline, "region owner, position or duration changed")
-            except (TimeoutError, KeyboardInterrupt):
+                observed = region(owner)
+                require(observed == baseline, f"region changed: {baseline} -> {observed}")
+            except TimeoutError:
                 raise
             except Exception as error:
-                errors[point] = failure(it, error)
+                errors.setdefault(point, failure(it, error))
+            try:
+                expected = [strips[i] for i in order] + strips[4:] + retained
+                if expanded:
+                    # In the expanded rail the new main strip precedes the members.
+                    expected.insert(1, folder)
+                elif len(actual) == len(expected) + 1:
+                    # Logic 13.0 can leave the former folder after Master. Accept
+                    # only this exact observed strip, once, with no signal path.
+                    require(folder["input"] is None and folder["output"] is None
+                            and not folder["inserts"] and not folder["sends"] and not folder["levels"]
+                            and folder["pan"] is None and folder["sliders"] == 1
+                            and all(s["name"] != folder["name"] for s in expected)
+                            and actual[-1] == folder, f"unexpected Mixer tail: {actual[-1]}, folder: {folder}")
+                    retained.append(folder)
+                    expected.append(folder)
+                    it.note(retained_folder_strips=retained)
+                    print("MIXER retained after Flatten", json.dumps(folder, ensure_ascii=False), flush=True)
+                require(len(actual) == len(expected), f"Mixer count {len(actual)}, expected {len(expected)}")
+                for i, (before, after) in enumerate(zip(expected, actual)):
+                    require(before == after, f"Mixer strip {i} changed: {before} -> {after}")
+            except TimeoutError:
+                raise
+            except Exception as error:
+                errors.setdefault(point, failure(it, error))
 
         try:
-            require(all(s["output"] for s in strips[:4]), "missing track output")
             baseline = region(it.headers()[3])
+            require(all(s["output"] for s in strips[:4]), "missing track output")
         except TimeoutError:
             raise
         except Exception as error:
@@ -165,16 +192,16 @@ def measure(it, passed, errors, summing):
             folded = it.read_tracks()
             require(len(folded) == 3 and folded[1] and folded[1] not in before
                     and folded[::2] == [before[0], before[2]], f"folded rail {folded}")
-            verify("folded", [0, None, order[3]])
+            _, closed = verify("folded", [0, None, order[3]])
             disclose(1, folded[1])
             read_order(expected[:1] + [folded[1]] + expected[1:])
-            current, _ = verify("expanded", [0, None] + order[1:])
+            current, expanded = verify("expanded", [0, None] + order[1:])
             passed.add("L3-exact-folder-members")
-            preservation(current[order.index(3) + 1])
+            preservation(current[order.index(3) + 1], expanded, order, closed[1], expanded=True)
             stack(action="flatten", stack_index=1)
             read_order(expected)
-            current, _ = verify("flattened", order)
-            preservation(current[order.index(3)], order)
+            current, flattened = verify("flattened", order)
+            preservation(current[order.index(3)], flattened, order, expanded[1], expanded=False)
         passed.add("folder-round-trip")
         if point not in errors:
             passed.add(point)
