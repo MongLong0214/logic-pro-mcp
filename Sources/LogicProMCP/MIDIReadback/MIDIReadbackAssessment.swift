@@ -510,13 +510,22 @@ struct SavedEventTiming: Sendable {
         return unit == suffix
     }
 
+    // L and M describe editing flags. Their absence is reported separately
+    // and must never stand for an unset flag or a missing note field.
+    static let flagColumns = [AXLocalePolicy.eventListColumnL.canonical, AXLocalePolicy.eventListColumnM.canonical]
+    private static let noteColumns = Set(roles.values.map(\.id)).union([AXLocalePolicy.eventListColumnStatus.canonical])
+
+    static func hasNoteColumns(_ keys: Set<String>) -> Bool {
+        keys.subtracting(flagColumns) == noteColumns
+    }
+
     static func resolve(_ rows: [RawEventRow], notes: [LogicProjectData.Note], origin: Int64,
                         locale: String) -> Self? {
         let ppq = LogicProjectData.Regions.ppq
         guard origin >= 0,
               let noteStatus = AXLocalePolicy.eventListNoteStatus(locale: locale),
               rows.allSatisfy({ row in
-                  row.count == 8 && row[.init(id: AXLocalePolicy.eventListColumnStatus.canonical)]?.valueDescription
+                  hasNoteColumns(Set(row.keys.map(\.id))) && row[.init(id: AXLocalePolicy.eventListColumnStatus.canonical)]?.valueDescription
                       == noteStatus
               }) else { return nil }
         if rows.isEmpty {

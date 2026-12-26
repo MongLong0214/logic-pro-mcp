@@ -64,6 +64,7 @@ enum EventListReadbackCollector {
         var permitsMaterialization = true
         var permitsUnavailableFlags = false
         var observedVirtualData = false
+        var boundOwner = false
         var writeAttempted = false
         var lastConfirmed: AXUIElement?
         var lostAuthority = false
@@ -278,6 +279,7 @@ enum EventListReadbackCollector {
                                               isCurrent: stillCurrent,
                                               permitsMaterialization: target?.permitsMaterialization ?? true)
         telemetry.permitsUnavailableFlags = true
+        telemetry.boundOwner = target?.permitsMaterialization == true
         guard telemetry.ownsSelection(in: table, runtime: runtime.ax) else {
             return refusal(EventListReadbackCollectorError.contextChanged)
         }
@@ -1416,6 +1418,7 @@ enum EventListReadbackCollector {
             page = nil
         }
         var sawVirtualData = false
+        var unavailableFlags = false
         let observations = try rows.indices.compactMap { index -> VirtualWindowRow? in
             if let page, !page.contains(rows[index]) { return nil }
             let row: RawEventRow
@@ -1423,10 +1426,10 @@ enum EventListReadbackCollector {
                 row = try readRow(
                     rows[index], index: index, headers: headers, fields: &fields, runtime: runtime,
                     unavailableFlag: {
-                        guard telemetry.permitsUnavailableFlags, !telemetry.writeAttempted else {
+                        guard telemetry.permitsUnavailableFlags else {
                             throw EventListReadbackCollectorError.contextChanged
                         }
-                        telemetry.permitsMaterialization = false
+                        unavailableFlags = true
                     }
                 ) {
                     guard visible?.members.contains(rows[index]) == false else { return false }
@@ -1444,6 +1447,12 @@ enum EventListReadbackCollector {
             return VirtualWindowRow(key: RowKey(index: index), row: row)
         }
         if sawVirtualData { telemetry.observedVirtualData = true }
+        // Missing Lock/Mute values grant no authority. Only the independently
+        // bound virtual table can page, with ownership renewed before each write.
+        if unavailableFlags && !(telemetry.boundOwner && telemetry.observedVirtualData) {
+            guard !telemetry.writeAttempted else { throw EventListReadbackCollectorError.contextChanged }
+            telemetry.permitsMaterialization = false
+        }
         return VirtualWindowObservation(totalRows: rows.count, rows: observations)
     }
 

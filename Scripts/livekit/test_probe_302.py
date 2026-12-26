@@ -125,6 +125,19 @@ class Probe302Tests(unittest.TestCase):
         answer["notes"] = []
         self.assertFalse(probe.agrees(answer, notes, 7680))
 
+    def test_selected_flag_does_not_hide_a_different_lane_selection(self):
+        it = Mock()
+        fields = {"region": {"AXParent": "lane", "AXSelected": True},
+                  "lane": {"AXParent": "workspace", "AXChildren": ["other", "region"],
+                           "AXSelectedChildren": ["other"]},
+                  "workspace": {"AXChildren": ["lane"], "AXWindow": "main"}}
+        it.get.side_effect = lambda node, key: fields[node].get(key)
+        seen = probe.owner_reading(it, "main", "region")
+        self.assertFalse(seen["sole_member"])
+        self.assertEqual(seen["ordinals"], [1])
+        self.assertEqual(seen["lane_indices"], [0])
+        self.assertTrue(seen["same_window"])
+
     def test_wrong_table_has_window_evidence_and_failure_location(self):
         it = Mock()
         it.window.return_value = "win"

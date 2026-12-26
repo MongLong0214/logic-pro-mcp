@@ -129,15 +129,51 @@ struct SelectedMIDIRegion {
         return additions.first
     }
 
-    static func bindRecording(_ intent: RecordedMIDIIntent, cache: StateCache, region: RegionInfo) -> String? {
+    // Deleting the emptied import lane can recreate unrelated AX region handles.
+    // A verified move supplies a stronger local witness: an empty physical
+    // destination now has one new item. Require every peer's facts to survive.
+    static func relocatedAddition(before: [(AXUIElement, RegionInfo)], after: [(AXUIElement, RegionInfo)],
+                                  track: Int) -> Int? {
+        var prior = AXHelpers.ElementIdentitySet()
+        var current = AXHelpers.ElementIdentitySet()
+        let added = after.indices.filter { after[$0].1.trackIndex == track }
+        guard track >= 0, after.count == before.count + 1, added.count == 1, let index = added.first,
+              before.allSatisfy({ $0.1.trackIndex != track && prior.insert($0.0) }),
+              after.allSatisfy({ current.insert($0.0) }), !prior.contains(after[index].0) else { return nil }
+        let peers = after.filter { $0.1.trackIndex != track }
+        for (old, new) in zip(before, peers) {
+            let a = old.1, b = new.1
+            guard a.trackIndex == b.trackIndex, a.startBar == b.startBar, a.endBar == b.endBar,
+                  a.name.utf8.elementsEqual(b.name.utf8), a.kind == b.kind, a.rawHelp == b.rawHelp,
+                  !prior.contains(new.0) || CFEqual(old.0, new.0) else { return nil }
+        }
+        return index
+    }
+
+    static func bindRecording(_ intent: RecordedMIDIIntent, cache: StateCache, region: RegionInfo,
+                              movedTo: AXTrackBinding.Binding?) -> String? {
         let before = intent.before
         guard let after = recordingBaseline(before.project) else { return nil }
         guard CFEqual(before.window, after.window) else {
             Log.info("MIDI recording window replaced", subsystem: "midi")
             return nil
         }
-        guard let index = recordingAddition(before: before.entries.map { $0.0 }, after: after.entries.map { $0.0 })
-        else { return nil }
+        let index: Int
+        if let addition = recordingAddition(before: before.entries.map { $0.0 }, after: after.entries.map { $0.0 }) {
+            index = addition
+        } else {
+            guard let movedTo, CFEqual(movedTo.window, after.window),
+                  case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(
+                    in: after.window, runtime: .production),
+                  headers.indices.contains(region.trackIndex), CFEqual(headers[region.trackIndex], movedTo.header),
+                  headers.filter({ CFEqual($0, movedTo.header) }).count == 1,
+                  let addition = relocatedAddition(before: before.entries, after: after.entries, track: region.trackIndex)
+            else {
+                Log.info("MIDI moved destination or peer inventory unconfirmed", subsystem: "midi")
+                return nil
+            }
+            index = addition
+        }
         let (item, info) = after.entries[index]
         guard AccessibilityChannel.observedRegionKind(info) == "midi", info.name.utf8.elementsEqual(region.name.utf8),
               info.trackIndex == region.trackIndex, info.startBar == region.startBar, info.endBar == region.endBar
@@ -674,22 +710,22 @@ struct SelectedMIDIRegion {
         else { return unavailable() }
         let candidates = inventory.regions.filter { $0.info.trackIndex == region.trackIndex && $0.info.name == region.name }
         guard candidates.count == 1, let entry = candidates.first, CFEqual(entry.item, item),
-              AccessibilityChannel.observedRegionKind(entry.info) == "midi",
-              let area: AXUIElement = AXHelpers.getAttribute(entry.item, kAXParentAttribute, runtime: ax),
-              AXHelpers.getRole(area, runtime: ax) == kAXLayoutAreaRole as String,
-              let parent: AXUIElement = AXHelpers.getAttribute(area, kAXParentAttribute, runtime: ax), CFEqual(parent, content),
-              AXLocalePolicy.trackContentExplicit.containsNormalized(AXHelpers.getDescription(content, runtime: ax) ?? ""),
+              AccessibilityChannel.observedRegionKind(entry.info) == "midi" else { return unavailable() }
+        guard let area: AXUIElement = AXHelpers.getAttribute(entry.item, kAXParentAttribute, runtime: ax),
+              AXHelpers.getRole(area, runtime: ax) == kAXLayoutAreaRole as String else { return unavailable() }
+        guard let parent: AXUIElement = AXHelpers.getAttribute(area, kAXParentAttribute, runtime: ax), CFEqual(parent, content) else { return unavailable() }
+        guard AXLocalePolicy.trackContentExplicit.containsNormalized(AXHelpers.getDescription(content, runtime: ax) ?? ""),
               let owner: AXUIElement = AXHelpers.getAttribute(content, kAXWindowAttribute, runtime: ax),
-              CFEqual(owner, window),
-              case .success(let areas) = AXHelpers.childrenResult(content, runtime: ax),
-              areas.elementsEqual(lanes, by: { CFEqual($0, $1) }),
-              areas.indices.contains(region.trackIndex), CFEqual(areas[region.trackIndex], area),
-              areas.filter({ CFEqual($0, area) }).count == 1,
-              let members: [AXUIElement] = AXHelpers.getAttribute(area, kAXSelectedChildrenAttribute, runtime: ax),
-              members.count == 1, CFEqual(members[0], entry.item),
-              AccessibilityChannel.regionSelectionFlag(entry.item, runtime: ax) == true,
-              let title = AXHelpers.getDescription(area, runtime: ax), !title.isEmpty,
-              case .success(let children) = AXHelpers.childrenResult(area, runtime: ax),
+              CFEqual(owner, window) else { return unavailable() }
+        guard case .success(let areas) = AXHelpers.childrenResult(content, runtime: ax),
+              areas.elementsEqual(lanes, by: { CFEqual($0, $1) }) else { return unavailable() }
+        guard areas.indices.contains(region.trackIndex), CFEqual(areas[region.trackIndex], area),
+              areas.filter({ CFEqual($0, area) }).count == 1 else { return unavailable() }
+        guard let members: [AXUIElement] = AXHelpers.getAttribute(area, kAXSelectedChildrenAttribute, runtime: ax) else { return unavailable() }
+        guard members.count == 1, CFEqual(members[0], entry.item) else { return unavailable() }
+        guard AccessibilityChannel.regionSelectionFlag(entry.item, runtime: ax) == true else { return unavailable() }
+        guard let title = AXHelpers.getDescription(area, runtime: ax), !title.isEmpty else { return unavailable() }
+        guard case .success(let children) = AXHelpers.childrenResult(area, runtime: ax),
               let ordinal = children.firstIndex(where: { CFEqual($0, entry.item) })
         else { return unavailable() }
 

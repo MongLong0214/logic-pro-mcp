@@ -935,7 +935,8 @@ extension TrackDispatcher {
                 + (laneName != gmLaneName || renewed.filter { $0.name == gmLaneName }.count == 1 ? "{ index: \(gmLane), expected_name: \"\(laneName)\" }." : "a name of its own first: logic_tracks rename { index: \(gmLane), name: ... }; another track has the same name.")
         }
         payload.merge(RecordedMIDIIntent.referenceFields(intent, project: await cache.currentProjectIdentity(),
-                                                        cache: cache, region: moved)) { _, new in new }
+                                                        cache: cache, region: moved,
+                                                        movedTo: renewed[target.index].physicalBinding)) { _, new in new }
         return jsonToolTextResult(payload)
     }
 
@@ -1434,13 +1435,13 @@ struct RecordedMIDIIntent: Sendable {
 
     // The Arrange result is independent of the optional note-comparison reference.
     static func referenceFields(_ intent: Self?, project: StateCache.ProjectIdentity?, cache: StateCache,
-                                region: RegionInfo?) -> [String: Any] {
+                                region: RegionInfo?, movedTo: AXTrackBinding.Binding? = nil) -> [String: Any] {
         guard let intent else { return ["sequence_ref_unavailable": "pre_write_identity_or_inventory_unavailable"] }
         guard let project else { return ["sequence_ref_unavailable": "post_write_project_identity_unread"] }
         guard !SelectedMIDIRegion.projectChanged(intent.before.project, project) else {
             return ["sequence_ref_unavailable": "project_changed"]
         }
-        guard let region, let token = SelectedMIDIRegion.bindRecording(intent, cache: cache, region: region) else {
+        guard let region, let token = SelectedMIDIRegion.bindRecording(intent, cache: cache, region: region, movedTo: movedTo) else {
             return ["sequence_ref_unavailable": "unique_physical_region_delta_unproven"]
         }
         return ["sequence_ref": token]

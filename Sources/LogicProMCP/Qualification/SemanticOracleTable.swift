@@ -2017,8 +2017,19 @@ enum SemanticOracleTable {
                 let raw = RawCell(valueDescription: nil, displayedGroup: fields)
                 return grid.ticks(raw, position: position).flatMap { Int(exactly: $0) }
             }
-            for (raw, note) in zip(rows, notes) {
-                guard let row = raw as? [String: [String: Any]], row.count == 8,
+            let unavailable = object["unavailable_event_flags"] as? [[String: Any]] ?? []
+            if object["unavailable_event_flags"] != nil && unavailable.isEmpty { return false }
+            var reported = 0
+            for (index, pair) in zip(rows, notes).enumerated() {
+                let (raw, note) = pair
+                let missing = SavedEventTiming.flagColumns.filter { raw[$0] == nil }
+                if !missing.isEmpty {
+                    guard unavailable.indices.contains(reported),
+                          exactNonnegativeInt(unavailable[reported]["row_index"]) == index,
+                          unavailable[reported]["columns"] as? [String] == missing else { return false }
+                    reported += 1
+                }
+                guard let row = raw as? [String: [String: Any]], SavedEventTiming.hasNoteColumns(Set(row.keys)),
                       row[AXLocalePolicy.eventListColumnStatus.canonical]?["value_description"] as? String == noteStatus,
                       let pitch = exactNonnegativeInt(note["pitch"]), pitch <= 127,
                       pitch == exactNonnegativeInt(row[AXLocalePolicy.eventListColumnNumber.canonical]?["slider_value"]),
@@ -2032,6 +2043,7 @@ enum SemanticOracleTable {
                       duration <= Int.max - start, duration == exactNonnegativeInt(note["duration_ticks"])
                 else { return false }
             }
+            guard reported == unavailable.count else { return false }
         } else if object["notes"] != nil || object["reason"] as? String == "complete_note_observation" {
             return false
         }
