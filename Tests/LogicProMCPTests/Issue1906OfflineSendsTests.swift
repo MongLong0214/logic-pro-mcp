@@ -212,3 +212,222 @@ struct Issue1906OfflineSendsTests {
         }
     }
 }
+
+extension Issue1906OfflineSendsTests {
+    @Test("an incomplete bus placeholder never licenses an Aux or changes the source")
+    func ambiguousReturn() throws {
+        var project = try LogicProjectData(bytes: Self.flaggedProjectBytes())
+        let bus = try #require(project.records.first(where: { project.isMixerRecord($0) && $0.owner == 584 }))
+        let placeholder: [UInt8] = [238, 0, 0, 0, 0, 0, 128, 0, 128, 5, 0, 0, 0, 0, 0, 0]
+        project.bytes.replaceSubrange((bus.end - 48)..<(bus.end - 32), with: placeholder)
+        let original = project.bytes
+        let ops: [OfflineProjectEditor.Operation] = [
+            .sendBus(channel: "Audio 1", slot: 1, bus: 2),
+            .sendAdd(channel: "Audio 1", bus: 2, decibels: nil, mode: nil, bypassed: nil),
+            .output(channel: "Audio 1", destination: "Bus 2"),
+        ]
+        for op in ops {
+            #expect(throws: LogicProjectData.Failure.self) { try op.apply(to: &project) }
+            #expect(project.bytes == original)
+        }
+    }
+
+    @Test("a restored last send cannot match an empty send list")
+    func verifyLastRemoval() throws {
+        let original = try LogicProjectData(bytes: Self.flaggedProjectBytes())
+        var edited = original
+        try edited.removeSend("Audio 1", slot: 1)
+        let key = "sends:Audio 1#0"
+        let expected = OfflineProjectEditor.resaveExpectation(after: OfflineProjectEditor.state(edited),
+            requested: [:], touched: [key])
+        #expect(expected[key] == "")
+        #expect(OfflineProjectEditor.observe([key], in: original)[key] != expected[key])
+    }
+
+    @Test("third send moves the insert and count record together, a conflicting count refuses atomically")
+    func thirdSend() throws {
+        var bytes = Self.flaggedProjectBytes()
+        bytes += Edit.record("OCuA", owner: 289, ver: 7, Edit.channel("Aux 2", own: 289, input: 584))
+        bytes += Edit.record("OCuA", owner: 585, ver: 7, Edit.channel("Bus 3", own: 585))
+        bytes += Edit.record("OCuA", owner: 290, ver: 7, Edit.channel("Aux 3", own: 290, input: 585))
+        bytes += Edit.record("UCuA", owner: 1, key: 2, ver: 5, [UInt8](repeating: 7, count: 432))
+        LogicProjectData.put32(&bytes, 0x10, bytes.count - 24)
+        var d = try LogicProjectData(bytes: bytes)
+        for r in d.records where d.isMixerRecord(r) {
+            d.bytes[r.payload + 28] = 2
+        }
+        let count = try #require(d.records.first(where: { d.isChannelCountRecord($0) }))
+        d.bytes[count.payload + 60] = 2
+        try d.addSend("Audio 1", bus: 2)
+        var bad = d
+        bad.bytes[count.payload + 60] = 3
+        let prior = bad.bytes
+        #expect(throws: LogicProjectData.Failure.self) { try bad.addSend("Audio 1", bus: 3) }
+        #expect(bad.bytes == prior)
+        #expect(try d.addSend("Audio 1", bus: 3) == 3)
+        #expect(d.bytes[count.payload + 60] == 4)
+        let key = "send_layout"
+        let layout = OfflineProjectEditor.observe([key], in: d)[key]
+        let audio = try #require(d.records.first(where: { d.isMixerRecord($0) && $0.owner == 1 }))
+        for at in [count.payload + 60, audio.payload + 28, audio.payload + 132] {
+            var reverted = d
+            reverted.bytes[at] ^= 1
+            #expect(OfflineProjectEditor.observe([key], in: reverted)[key] != layout)
+        }
+        #expect(d.records.filter { $0.tag == "UCuA" }.map(\.key) == [0, 1, 2, 4])
+        #expect(Self.flags(d, owner: 1) == [1, 1, 1, 0, 1])
+        #expect(d.records.filter { d.isMixerRecord($0) }.allSatisfy { d.bytes[$0.payload + 28] == 4 })
+    }
+
+    @Test("the last send removed from a base-3 mixer lowers property keys and trims the channel flags")
+    func lowerBase() throws {
+        var bytes = Self.flaggedProjectBytes()
+        bytes += Edit.record("UCuA", owner: 1, key: 1, ver: 5, Edit.send(bus: 2, base: 7, dest: 584, slot: 1))
+        bytes += Edit.record("UCuA", owner: 1, key: 9, ver: 5, [UInt8](repeating: 7, count: 303))
+        LogicProjectData.put32(&bytes, 0x10, bytes.count - 24)
+        var d = try LogicProjectData(bytes: bytes)
+        for r in d.records where d.isMixerRecord(r) { d.bytes[r.payload + 28] = 3 }
+        let count = try #require(d.records.first(where: { d.isChannelCountRecord($0) }))
+        d.bytes[count.payload + 60] = 3
+        try d.removeSend("Audio 1", slot: 2)
+        #expect(d.records.last?.key == 8)
+        #expect(d.bytes[count.payload + 60] == 2)
+        #expect(Self.flags(d, owner: 1) == [1, 0, 0, 0, 0, 0, 0, 0, 1])
+    }
+
+    @Test("An empty name moves the native object to +222 but keeps the fixed track header at +234")
+    func emptySequenceNames() throws {
+        for (size, offset) in [(297, 222), (345, 234), (310, 234)] {
+            var project = Self.flaggedProjectBytes()
+            var payload = [UInt8](repeating: 0, count: size)
+            LogicProjectData.put16(&payload, offset, 88)
+            var seq = Edit.record("qeSM", ver: 1, payload)
+            LogicProjectData.put16(&seq, 10, 24)
+            project += seq + Edit.record("qSvE", ver: 1, [UInt8](repeating: 0, count: 16))
+            LogicProjectData.put32(&project, 0x10, project.count - 24)
+            let data = try LogicProjectData(bytes: project)
+            var table = [UInt8](repeating: 0, count: 80)
+            table[16] = 88
+            table[32] = 24
+            if size == 310 {
+                // A plausible object at the reference offset must not authorize an unknown layout.
+                #expect(throws: LogicProjectData.Failure.self) {
+                    try data.soundEntry(table, data.sequenceTriples(), 88)
+                }
+            } else {
+                #expect(try data.soundEntry(table, data.sequenceTriples(), 88))
+            }
+        }
+    }
+
+    @Test("localized automation sequences retain the object link after the padded title")
+    func localizedSequence() throws {
+        var project = Self.flaggedProjectBytes()
+        var payload = [UInt8](repeating: 0, count: 313)
+        let name = Array("*오토메이션".utf8)
+        payload[16] = UInt8(name.count)
+        payload.replaceSubrange(18..<(18 + name.count), with: name)
+        LogicProjectData.put16(&payload, 238, 88)
+        var seq = Edit.record("qeSM", ver: 1, payload)
+        LogicProjectData.put16(&seq, 10, 24)
+        project += seq + Edit.record("qSvE", ver: 1, [UInt8](repeating: 0, count: 16))
+        LogicProjectData.put32(&project, 0x10, project.count - 24)
+        let parsed = try LogicProjectData(bytes: project)
+        var table = [UInt8](repeating: 0, count: 80)
+        table[16] = 88
+        table[32] = 24
+        #expect(try parsed.soundEntry(table, parsed.sequenceTriples(), 88))
+        #expect(try !parsed.soundEntry(table, parsed.sequenceTriples(), 92))
+    }
+
+    // The v0.22.0 corpus directory, with its projects left in their original bundles.
+    static let corpus = ProcessInfo.processInfo.environment["LPM_LOGICXKIT_CORPUS"]
+
+    @Test("Logic's 13.x saves keep the Aux, sends, routing and Channel EQ", .enabled(if: corpus != nil))
+    func savedPairs() throws {
+        let root = URL(fileURLWithPath: try #require(Self.corpus))
+        func load(_ name: String) throws -> LogicProjectData {
+            let file = root.appendingPathComponent(name + ".logicx/Alternatives/000/ProjectData")
+            return try LogicProjectData(bytes: Array(Data(contentsOf: file)))
+        }
+        typealias Op = OfflineProjectEditor.Operation
+        let baseline = "tracks-two-audio-13-0"
+        let cases: [(String, String, [Op])] = [
+            (baseline, "send", [.sendAdd(channel: "Audio 1", bus: 1, decibels: nil, mode: nil, bypassed: nil)]),
+            (baseline, "route-output", [.output(channel: "Audio 1", destination: "Bus 1")]),
+            (baseline, "stack-summing", [.trackStack(name: "Drums", members: ["Audio 1", "Audio 2"], summing: true)]),
+            ("send-two-eq-ours-13-0", "send-third", [.sendAdd(channel: "Audio 1", bus: 3, decibels: nil, mode: nil, bypassed: nil)]),
+            ("send-03-second-send-13-0", "send-remove-fresh", [.sendRemove(channel: "Audio 1", slot: 2),
+                                                                 .sendRemove(channel: "Audio 1", slot: 1)]),
+        ]
+        for (source, pair, ops) in cases {
+            let original = try load(source)
+            var project = original
+            for op in ops { try op.apply(to: &project) }
+            let want = try OfflineProjectEditor.requested(ops, from: original)
+            if pair == "send-third" {
+                #expect(want.values["plugins:Inst 1#0"] != nil)
+                #expect(want.values["send_layout"] != nil)
+                #expect(try project.channel("Aux 3").faderWord == 90 << 24)
+                #expect(want.values["return_fader:Aux 3"] == "90")
+            }
+            let state = OfflineProjectEditor.state(project)
+            let before = OfflineProjectEditor.state(original)
+            #expect(Set(state.keys).union(before.keys).allSatisfy { state[$0] == before[$0] || want.touched.contains($0) })
+            let expected = OfflineProjectEditor.resaveExpectation(after: state, requested: want.values, touched: want.touched)
+            for suffix in ["-ours-13-0", "-ours-resave-13-0" + (["stack-summing", "send-third"].contains(pair) ? "-1" : "")] {
+                let saved = try load(pair + suffix)
+                let got = OfflineProjectEditor.observe(expected.keys, in: saved)
+                let differences = expected.keys.filter({ expected[$0] != got[$0] }).sorted()
+                // The reference writer left both fader fields silent on the added Aux.
+                let rejected = pair == "send-third" ? ["ch:Aux 3#0", "return_fader:Aux 3"] : []
+                #expect(differences == rejected, "\(pair) \(suffix) \(differences)")
+                #expect(project.records.map(\.tag) == saved.records.map(\.tag))
+                #expect(project.records.filter { $0.tag == "UCuA" }.map(\.key) == saved.records.filter { $0.tag == "UCuA" }.map(\.key))
+            }
+        }
+        var rerouted = try load("send-ours-13-0")
+        try Op.sendBus(channel: "Audio 1", slot: 1, bus: 2).apply(to: &rerouted)
+        #expect(try rerouted.send("Audio 1", slot: 1).bus == 2)
+        let aux = try rerouted.routedChannel("Aux 2")
+        #expect(rerouted.routing(of: aux).input == "Bus 2")
+        #expect(rerouted.routing(of: aux).output == "Output 1-2")
+        var noFreeAux = try load("send-two-eq-ours-13-0")
+        let route = Op.output(channel: "Audio 1", destination: "Bus 3")
+        let wanted = try OfflineProjectEditor.requested([route], from: noFreeAux)
+        try route.apply(to: &noFreeAux)
+        let unity = try LogicProjectData(bytes: noFreeAux.bytes)
+        let key = "return_fader:Aux 3"
+        #expect(wanted.values[key] == "90")
+        #expect(OfflineProjectEditor.observe([key], in: unity)[key] == "90")
+        #expect(try unity.channel("Aux 3").faderWord == 90 << 24)
+        let sequence = ["01-base", "02-audio", "03-instrument", "04-in-summing"]
+        for (i, name) in sequence.enumerated() {
+            let saved = try load("gone-t\(name)-13-0-1")
+            if i > 0 {
+                let prior = try load("gone-t" + sequence[i - 1] + "-13-0-1")
+                var edited = prior
+                let label = ["Audio 1", "Inst 2", "Audio 2"][i - 1]
+                let operation = Op.trackDelete(channel: label)
+                try operation.apply(to: &edited)
+                let parsed = try LogicProjectData(bytes: edited.bytes)
+                let want = try OfflineProjectEditor.requested([operation], from: prior)
+                let expected = OfflineProjectEditor.resaveExpectation(after: OfflineProjectEditor.state(parsed),
+                    requested: want.values, touched: want.touched)
+                #expect(OfflineProjectEditor.observe(expected.keys, in: saved) == expected)
+                #expect(OfflineProjectEditor.observe(expected.keys, in: prior) != expected)
+                #expect(parsed.trackObjects().map(\.objectID) == saved.trackObjects().map(\.objectID))
+                #expect(parsed.routedChannels().filter({ $0.label == label }) == saved.routedChannels().filter({ $0.label == label }))
+            }
+            let ids = saved.arrangeRows(try saved.arrangeRun()).map(\.objectID)
+            #expect((i == 0) ? ids.contains(88) : !ids.contains(88))
+            #expect((i < 2) ? ids.contains(100) : !ids.contains(100))
+            #expect((i < 3) ? ids.contains(92) : !ids.contains(92))
+            #expect(ids.contains(104) && ids.contains(96))
+            let objects = saved.trackObjects().map(\.objectID)
+            #expect((i == 0) ? objects.contains(88) : !objects.contains(88))
+            #expect(objects.contains(100))
+            #expect((i < 3) ? objects.contains(92) : !objects.contains(92))
+        }
+    }
+}

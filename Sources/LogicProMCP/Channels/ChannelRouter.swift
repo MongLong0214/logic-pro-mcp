@@ -83,7 +83,7 @@ actor ChannelRouter {
 
     /// Active routing table (v2). `internal` so test-targets can introspect
     /// the table for invariant checks (T4: bypassReadinessOps ⇄ routingTable).
-    internal static let routingTable = v2RoutingTable
+    internal static let routingTable = UIFlow.channels
 
     /// Operations that are exempt from the runtime-readiness gate
     /// (`health.ready`). These raw-MIDI bypass ops live on the KeyCmd channel,
@@ -421,9 +421,13 @@ actor ChannelRouter {
         debugRestriction: DebugOnlyChannel = ChannelRouter.debugOnlyChannel,
         debugPassOperations: Set<String> = ChannelRouter.debugPassOperations
     ) async -> ChannelResult {
-        guard let configuredChain = Self.routingTable[operation] else {
+        guard let defaultChain = Self.routingTable[operation] else {
             return .error("Unknown operation: \(operation)")
         }
+
+        // An explicit Mackie request must never fall through to a different writer (#862).
+        let configuredChain: [ChannelID] = operation == "plugin.set_param_verified" && params["unit"] == MCUChannel.pluginUnit
+            ? [.mcu] : defaultChain
 
         // MCU submission has no delivery acknowledgement. Exclude it before readiness,
         // deferred startup and debug routing for direct writes and saga steps alike.
@@ -500,7 +504,8 @@ actor ChannelRouter {
         // OSC insert bypass addresses a slot on the selected strip. Guard
         // that whole chain too, before OSC can move the surface selection.
         let oscBypass = operation == "plugin.set_bypass_verified" && chain.contains(.osc) && channels[.osc] != nil
-        if chain.contains(.mcu) || oscBypass, let field = ControlSelection.fields[operation],
+        let oscSend = operation == "mixer.set_send_level_verified" && chain.contains(.osc) && channels[.osc] != nil
+        if chain.contains(.mcu) || oscBypass || oscSend, let field = ControlSelection.fields[operation],
            let ax = channels[.accessibility] as? AccessibilityChannel, ax.guardsControlWrites {
             let ready = operationReadyChannels
             let selector = field.toggle && channels[.mcu] != nil ? self : nil
@@ -697,6 +702,12 @@ actor ChannelRouter {
                     result = await channel.execute(operation: operation, params: params)
                 }
             }
+            #if DEBUG
+            if case .only(let restricted) = Self.debugOnlyChannel, restricted == channelID {
+                let line = "atlas-channel \(operation) \(channelID.rawValue)\n"
+                FileHandle.standardError.write(Data(line.utf8))
+            }
+            #endif
             executedChannelCount += 1
             var completedAttributes = [
                 "channel": channelID.rawValue,

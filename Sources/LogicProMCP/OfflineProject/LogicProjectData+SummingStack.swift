@@ -71,7 +71,7 @@ extension LogicProjectData {
         }
 
         let colour = trackObjects().first { $0.objectID == ordered[0] }?.colour ?? Int(TrackAdd.defaultColour)
-        let aux = try addSummingAux(name: name, members: ordered, colour: UInt8(colour))
+        let aux = try addAux(name: name, members: ordered, colour: UInt8(colour))
         if unused(bus), let owner = routedChannels().first(where: { $0.label == bus.label })?.owner {
             let own = Self.freshUUID()
             for r in records where isMixerRecord(r) && r.owner == owner {
@@ -83,8 +83,49 @@ extension LogicProjectData {
         try setOutput(aux, to: target)
     }
 
-    /// The aux track that heads the stack, its members' rows one level deeper. Returns its strip's label.
-    private mutating func addSummingAux(name: String, members: [Int], colour: UInt8) throws -> String {
+    /// Only a never-used bus with its original placeholder can acquire a new return.
+    /// Logic's send-ours and route-output-ours saves add a mixer row but no Arrange row.
+    mutating func prepareReturn(for label: String) throws {
+        guard label.hasPrefix("Bus ") else { return }
+        let channels = routedChannels()
+        let hits = channels.filter { $0.label == label }
+        guard hits.count == 1, let bus = hits.first, bus.own.starts(with: SummingStack.placeholder) else { return }
+        guard fileFormat == 2514, let number = Int(label.dropFirst(4)), (1...256).contains(number),
+              bus.own == SummingStack.placeholder + [5, 0, UInt8(number - 1), 0, 0, 0, 0],
+              channels.allSatisfy({ $0.isClass7 && $0.destination != bus.own && $0.input != bus.own }),
+              channels.filter({ $0.own == bus.own }).count == 1,
+              !sendsByOwner().values.joined().contains(where: { $0.bus == number }),
+              records.filter(isChannelCountRecord).count == 1,
+              deviceInputs() != nil else {
+            throw Failure.outOfRange("the bus is not proved unused on a Logic 13 mixer")
+        }
+        let auxes = channels.filter { $0.label.hasPrefix("Aux ") }
+        guard let last = auxes.last, let n = Int(last.label.dropFirst(4)),
+              auxes.enumerated().allSatisfy({ $0.element.label == "Aux \($0.offset + 1)" }) else {
+            throw Failure.outOfRange("the mixer has no unambiguous Aux order")
+        }
+        let free = auxes.first { !$0.inUse }
+        if let free {
+            guard stubSize(free.owner) == TrackAdd.bareStub,
+                  !records.contains(where: { $0.tag == Send.tag && $0.owner == free.owner }),
+                  !trackObjects().contains(where: { $0.uuid == free.own }) else {
+                throw Failure.outOfRange("the unused Aux is not an empty strip")
+            }
+        }
+        let name = free?.label ?? "Aux \(n + 1)"
+        let uuid = Self.freshUUID()
+        for r in records where isMixerRecord(r) && r.owner == bus.owner {
+            bytes.replaceSubrange((r.end - 48)..<(r.end - 32), with: uuid)
+        }
+        let made = try addAux(name: name, members: [], colour: 5)
+        guard made == name else { throw Failure.outOfRange("the new return has the wrong strip") }
+        try setFader(made, decibels: 0)
+        try setInput(made, from: label)
+        try setOutput(made, to: "Output 1-2")
+    }
+
+    /// No members means a mixer-only bus return. A stack also needs a selected Arrange header.
+    private mutating func addAux(name: String, members: [Int], colour: UInt8) throws -> String {
         let hdr = Self.recordHeader, encoded = try Self.trackNameBytes(name)
         let chans = routedChannels(), byOwner = Dictionary(chans.map { ($0.owner, $0) }, uniquingKeysWith: { a, _ in a })
         let objectIDs = Set(trackObjects().map(\.objectID)), owners = boundOwners(chans)
@@ -98,7 +139,7 @@ extension LogicProjectData {
         let tableAt = try indexTable(), seqs = sequenceTriples()
         let table = Array(bytes[records[tableAt].payload..<records[tableAt].end])
         let candidates = [patternAux ?? top] + auxes.sorted(by: >) + objectIDs.sorted(by: >)
-        guard let like = candidates.first(where: { soundEntry(table, seqs, $0) }) else {
+        guard let like = try candidates.first(where: { try soundEntry(table, seqs, $0) }) else {
             throw Failure.outOfRange("no track object with an index-table entry to clone")
         }
         let run = try arrangeRun()
@@ -132,7 +173,8 @@ extension LogicProjectData {
         Self.put32(&body, TrackAdd.parentAt, 0)
         let plain = name.range(of: #"^(Audio|Inst|Aux) [0-9]+$"#, options: .regularExpression) != nil
         body[Env.stateAt] = plain ? 0 : Env.namedBit
-        body[Rows.objectSelectedAt] = 1
+        body[Rows.objectSelectedAt] = members.isEmpty ? 0 : 1
+        if members.isEmpty { Self.put16(&body, TrackAdd.stampStepAt, TrackAdd.freshStep) }
         Self.put32(&body, TrackAdd.stampAt, stamp + Self.u16(p, TrackAdd.stampStepAt))
         body[Env.colourAt] = colour
         Self.put16(&body, TrackAdd.iconAt, SummingStack.icon)
@@ -152,7 +194,7 @@ extension LogicProjectData {
             ?? runRows.first(where: { rowID($0) == members.last }) { header = r }
         header[hdr + Rows.typeAt] = TrackAdd.audioRowType
         Self.put32(&header, hdr + SummingStack.rowWordAt, 0)
-        let newRows = try Self.stackRows(runRows, header: header, objectID: objectID, members: Set(members))
+        let newRows = members.isEmpty ? runRows : try Self.stackRows(runRows, header: header, objectID: objectID, members: Set(members))
 
         // the mixer-order row
         let flat = try flatRun(run)
@@ -206,7 +248,7 @@ extension LogicProjectData {
                 continue
             }
             var chunk = raw(i)
-            if let v = plan.decremented[i] { Self.put16(&chunk, hdr + TrackAdd.seqIndexAt, v) }
+            if let v = plan.decremented[i] { Self.put16(&chunk, hdr + TrackAdd.seqIndexAt + (try sequenceShift(r)), v) }
             if i == plan.tableAt {
                 chunk = Array(chunk[..<hdr]) + plan.table
                 Self.put32(&chunk, 28, plan.table.count)
@@ -242,9 +284,11 @@ extension LogicProjectData {
         next = try LogicProjectData(bytes: OfflinePlugins.syncKeyFlags(next.bytes))
         let shown = OfflinePlugins.shownSlots(OfflinePlugins.records(next.bytes))
         next = try LogicProjectData(bytes: OfflinePlugins.showSlots(next.bytes, shown))
-        try next.syncSongRowCount()
-        try next.syncRegionTracks()
-        try next.selectTrack(objectID, flagged: true)
+        if !members.isEmpty {
+            try next.syncSongRowCount()
+            try next.syncRegionTracks()
+            try next.selectTrack(objectID, flagged: true)
+        }
         try next.syncIndexPlaces()
         self = next
         guard let made = routedChannels().first(where: { $0.owner == owner })?.label else {

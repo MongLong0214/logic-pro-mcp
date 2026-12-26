@@ -147,12 +147,34 @@ extension LogicProjectData {
         tableEntries(t).first { $0.id == id }.map { ($0.index, $0.slot, Array(t[$0.at..<($0.at + TrackAdd.entry)])) }
     }
 
+    /// Logic stores a byte count and an even-padded title before a 279-byte tail.
+    /// TrackAdd offsets use a 12-byte title. Extended headers in the track
+    /// fixtures keep their size when renamed. Only the unnamed 345-byte
+    /// layout reserves the reference offsets despite its zero count.
+    func sequenceShift(_ q: Record) throws -> Int {
+        guard q.tag == "qeSM", q.payloadSize >= Regions.nameAt + 2 else {
+            throw Failure.outOfRange("invalid sequence header")
+        }
+        let end = nameEnd(q)
+        let padded = end - q.payload - Regions.nameAt - 2
+        switch (q.payloadSize, padded) {
+        case (345, 0): return 0
+        case (345, 12), (345, 16), (320, 12): break
+        default:
+            guard q.end - end == 279 else {
+                throw Failure.outOfRange("unknown sequence layout for index-table entry")
+            }
+        }
+        return end + AutomationFormat.objectAfterName - q.payload - TrackAdd.seqObjectAt
+    }
+
     /// Whether `id`'s table entry leads to a track triple carrying `id` (`_sound_entry`).
-    func soundEntry(_ t: [UInt8], _ seqs: [Triple], _ id: Int) -> Bool {
+    func soundEntry(_ t: [UInt8], _ seqs: [Triple], _ id: Int) throws -> Bool {
         guard let e = Self.entry(t, id), let tr = seqs.first(where: { $0.slot == e.slot }) else { return false }
         let q = records[tr.start]
-        guard bytes[q.start + TrackAdd.groupKindAt] != TrackAdd.groupKind, q.payloadSize >= TrackAdd.seqObjectAt + 2 else { return false }
-        return Self.u16(bytes, q.payload + TrackAdd.seqObjectAt) == id
+        guard bytes[q.start + TrackAdd.groupKindAt] != TrackAdd.groupKind else { return false }
+        let shift = try sequenceShift(q)
+        return Self.u16(bytes, q.payload + TrackAdd.seqObjectAt + shift) == id
     }
 
     // MARK: - Sequence (sequence.plan_sequence, the fresh-object case)
@@ -177,17 +199,16 @@ extension LogicProjectData {
             throw Failure.outOfRange("no free sequence id")
         }
 
+        let base = Self.recordHeader + (try sequenceShift(records[ref.start]))
         var qesm = raw(ref.start)
         Self.put16(&qesm, TrackAdd.slotAt, slot)
         Self.put32(&qesm, Self.recordHeader + TrackAdd.seqIDAt, seqID)
-        if qesm.count >= Self.recordHeader + TrackAdd.seqIndexAt + 2 {
-            Self.put16(&qesm, Self.recordHeader + TrackAdd.seqObjectAt, objectID)
-            Self.put16(&qesm, Self.recordHeader + TrackAdd.seqIndexAt, -index)
+        Self.put16(&qesm, base + TrackAdd.seqObjectAt, objectID)
+        Self.put16(&qesm, base + TrackAdd.seqIndexAt, -index)
+        if qesm.count >= base + TrackAdd.seqFreshAt + 4 {
+            Self.put32(&qesm, base + TrackAdd.seqFreshAt, freshWord)
         }
-        if qesm.count >= Self.recordHeader + TrackAdd.seqFreshAt + 4 {
-            Self.put32(&qesm, Self.recordHeader + TrackAdd.seqFreshAt, freshWord)
-        }
-        if let kindByte, qesm.count > Self.recordHeader + TrackAdd.seqKindAt { qesm[Self.recordHeader + TrackAdd.seqKindAt] = kindByte }
+        if let kindByte { qesm[base + TrackAdd.seqKindAt] = kindByte }
         guard let markerSource = ref.marker ?? seqs.first(where: { $0.marker != nil })?.marker else {
             throw Failure.outOfRange("no sequence marker to clone")
         }
@@ -215,8 +236,9 @@ extension LogicProjectData {
 
         var decremented: [Int: Int] = [:]
         for s in bumped {
-            if let t = seqs.first(where: { $0.slot == s }), records[t.start].payloadSize >= TrackAdd.seqIndexAt + 2 {
-                decremented[t.start] = Self.s16(bytes, records[t.start].payload + TrackAdd.seqIndexAt) - 1
+            if let t = seqs.first(where: { $0.slot == s }) {
+                let q = records[t.start], shift = try sequenceShift(q)
+                decremented[t.start] = Self.s16(bytes, q.payload + TrackAdd.seqIndexAt + shift) - 1
             }
         }
         let size = records[ref.start].end - records[ref.start].start
@@ -253,7 +275,7 @@ extension LogicProjectData {
             else if index <= e.index && e.index < old { new = e.index + 1 }
             else { continue }
             table[e.at + TrackAdd.entryIndexAt] = UInt8(truncatingIfNeeded: new)
-            if let t = seqs.first(where: { $0.slot == e.slot }), records[t.start].payloadSize >= TrackAdd.seqIndexAt + 2 {
+            if let t = seqs.first(where: { $0.slot == e.slot }) {
                 renumbered[t.start] = -new
             }
         }
@@ -278,9 +300,9 @@ extension LogicProjectData {
     /// stack_ids.gone_triple_kind: the kind byte (`qeSM +39`: 9 on a track) of a gone object's kept triple.
     func goneTripleKind(_ id: Int) throws -> UInt8? {
         let table = Array(bytes[records[try indexTable()].payload..<records[try indexTable()].end])
-        guard let e = Self.entry(table, id), let t = sequenceTriples().first(where: { $0.slot == e.slot }),
-              records[t.start].payloadSize > TrackAdd.seqKindAt else { return nil }
-        return bytes[records[t.start].payload + TrackAdd.seqKindAt]
+        guard let e = Self.entry(table, id), let t = sequenceTriples().first(where: { $0.slot == e.slot }) else { return nil }
+        let shift = try sequenceShift(records[t.start])
+        return bytes[records[t.start].payload + TrackAdd.seqKindAt + shift]
     }
 
     static func s16(_ b: [UInt8], _ at: Int) -> Int { Int(Int16(bitPattern: UInt16(u16(b, at)))) }
@@ -415,9 +437,9 @@ extension LogicProjectData {
         }
         let tableAt = try indexTable(), seqs = sequenceTriples()
         let table = Array(bytes[records[tableAt].payload..<records[tableAt].end])
-        if !soundEntry(table, seqs, like) {
-            guard let other = audio.sorted(by: >).first(where: { soundEntry(table, seqs, $0) })
-                    ?? objectIDs.sorted(by: >).first(where: { soundEntry(table, seqs, $0) }) else {
+        if try !soundEntry(table, seqs, like) {
+            guard let other = try audio.sorted(by: >).first(where: { try soundEntry(table, seqs, $0) })
+                    ?? objectIDs.sorted(by: >).first(where: { try soundEntry(table, seqs, $0) }) else {
                 throw Failure.outOfRange("no track object with an index-table entry to clone")
             }
             like = other
@@ -589,7 +611,7 @@ extension LogicProjectData {
                 continue
             }
             var chunk = raw(i)
-            if let v = plan.decremented[i] { Self.put16(&chunk, hdr + TrackAdd.seqIndexAt, v) }
+            if let v = plan.decremented[i] { Self.put16(&chunk, hdr + TrackAdd.seqIndexAt + (try sequenceShift(r)), v) }
             if i == plan.tableAt {
                 chunk = Array(chunk[..<hdr]) + plan.table
                 Self.put32(&chunk, 28, plan.table.count)
@@ -813,9 +835,11 @@ extension LogicProjectData {
         for e in Self.tableEntries(Array(bytes[base..<records[tableAt].end])) {
             guard let place = places[e.id], place != e.index, place <= 255 else { continue }
             bytes[base + e.at + TrackAdd.entryIndexAt] = UInt8(place)
-            if let t = seqs.first(where: { $0.slot == e.slot }), records[t.start].payloadSize >= TrackAdd.seqIndexAt + 2,
-               Self.u16(bytes, records[t.start].payload + TrackAdd.seqObjectAt) == e.id {
-                Self.put16(&bytes, records[t.start].payload + TrackAdd.seqIndexAt, -place)
+            if let t = seqs.first(where: { $0.slot == e.slot }) {
+                let q = records[t.start], shift = try sequenceShift(q)
+                if Self.u16(bytes, q.payload + TrackAdd.seqObjectAt + shift) == e.id {
+                    Self.put16(&bytes, q.payload + TrackAdd.seqIndexAt + shift, -place)
+                }
             }
         }
     }
@@ -1019,7 +1043,7 @@ extension LogicProjectData {
             }
             if flatPos < 0 && i == flat[0] { out += flatRow }
             var chunk = raw(i)
-            if let v = plan.decremented[i] { Self.put16(&chunk, hdr + TrackAdd.seqIndexAt, v) }
+            if let v = plan.decremented[i] { Self.put16(&chunk, hdr + TrackAdd.seqIndexAt + (try sequenceShift(r)), v) }
             if i == plan.tableAt {
                 chunk = Array(chunk[..<hdr]) + plan.table
                 Self.put32(&chunk, 28, plan.table.count)

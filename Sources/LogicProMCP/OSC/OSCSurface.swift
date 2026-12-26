@@ -21,6 +21,7 @@ protocol OSCSurfaceLink: Sendable {
     /// Sequence number of the newest message received so far.
     func sequence() async -> UInt64
     func latest(_ address: String) async -> OSCEcho?
+    func resourceValues(_ addresses: [String]) async -> [String: OSCEcho]?
     /// The first value for `address` received after `sequence`, or nil on timeout.
     func echo(_ address: String, after sequence: UInt64, timeoutMs: Int) async -> OSCEcho?
     func pause(milliseconds: Int) async
@@ -29,6 +30,14 @@ protocol OSCSurfaceLink: Sendable {
 }
 
 extension OSCSurfaceLink {
+    func resourceValues(_ addresses: [String]) async -> [String: OSCEcho]? {
+        let start = await sequence()
+        var values: [String: OSCEcho] = [:]
+        for address in addresses { values[address] = await latest(address) }
+        guard await sequence() == start else { return nil }
+        return values
+    }
+
     func echo(_ address: String, after sequence: UInt64, timeoutMs: Int) async -> OSCEcho? {
         let deadline = await milliseconds() + timeoutMs
         while true {
@@ -72,6 +81,8 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
     private var hostIP: String?
     private var cache: [String: OSCEcho] = [:]
     private var receiveCount: UInt64 = 0
+    // For resource reads only. The page walker still needs the full change-only cache.
+    private var resourceFloor: [String: UInt64] = [:]
     private var lastReceive: Date?
     private var reader: Thread?
     private var running = false
@@ -162,6 +173,12 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
     func stop() async {
         let (fd, advert) = lock.withLock { () -> (Int32, Process?) in
             running = false
+            lastReceive = nil
+            cache.removeAll()
+            resourceFloor.removeAll()
+            logicPorts.removeAll()
+            logicPortsCheckedAt = nil
+            hostIP = nil
             let fd = socketFD
             socketFD = -1
             let advert = self.advert
@@ -223,12 +240,56 @@ final class UDPOSCSurface: OSCSurfaceLink, @unchecked Sendable {
 
     func latest(_ address: String) async -> OSCEcho? { lock.withLock { cache[address] } }
 
+    /// One lock covers the entire snapshot, including when transport feedback arrives continuously.
+    func resourceValues(_ addresses: [String]) async -> [String: OSCEcho]? {
+        lock.withLock {
+            var result: [String: OSCEcho] = [:]
+            for address in addresses {
+                guard let echo = cache[address], echo.sequence > (resourceFloor[address] ?? 0) else { continue }
+                result[address] = echo
+            }
+            return result
+        }
+    }
+
+    /// Retire only values from before this packet. The track number can follow the controls
+    /// in the same bundle. A silent send level on the new strip proves nothing about it.
+    private func retireStripValues(_ message: OSCMessage) {
+        let address = message.address
+        guard cache[address]?.arguments != message.stateArguments else { return }
+        // The first half of a change invalidates the other half. A retired field
+        // arriving second must not in turn invalidate the new first half.
+        let replacing = (cache[address]?.sequence ?? 0) > (resourceFloor[address] ?? 0)
+        if address.hasPrefix("/3/sendname"), let slot = Int(address.dropFirst("/3/sendname".count)),
+           (1...OSCChannel.sendSlotCount).contains(slot) {
+            resourceFloor["/3/sendval\(slot)"] = receiveCount
+            resourceFloor["/3/sendlevel\(slot)"] = receiveCount
+        } else if address == "/3/track#" || address == "/3/trackname" {
+            if replacing {
+                resourceFloor[address == "/3/track#" ? "/3/trackname" : "/3/track#"] = receiveCount
+            }
+            for key in OSCChannel.echoAddresses where key.hasPrefix("/3/") && key != "/3/track#" && key != "/3/trackname" {
+                resourceFloor[key] = receiveCount
+            }
+        } else if address.hasPrefix("/1/track"), let digit = address.last, ("1"..."8").contains(String(digit)),
+                  address == "/1/track#\(digit)" || address == "/1/trackname\(digit)" {
+            if replacing {
+                let partner = address.hasPrefix("/1/track#") ? "/1/trackname" : "/1/track#"
+                resourceFloor[partner + String(digit)] = receiveCount
+            }
+            for prefix in ["/1/volume", "/1/select/1/", "/1/mute/1/", "/1/solo/1/"] {
+                resourceFloor[prefix + String(digit)] = receiveCount
+            }
+        }
+    }
+
     /// Only Logic on this Mac may feed the cache: every verified result is read from it, so a
     /// datagram from another host must not be able to forge a confirmation.
     func ingest(_ data: Data, from host: String, port sourcePort: UInt16) {
         guard isLogic(host: host, port: sourcePort), let messages = try? OSCCodec.decode(data) else { return }
         lock.withLock {
             lastReceive = Date()
+            for message in messages { retireStripValues(message) }
             for message in messages {
                 receiveCount += 1
                 Self.trace("R", message)

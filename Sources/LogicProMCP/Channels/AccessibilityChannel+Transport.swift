@@ -146,25 +146,6 @@ extension AccessibilityChannel {
         return encodeResult(["tempo": tempo])
     }
 
-    /// A control bar control by the name its operation uses: how it is found, what the receipt calls
-    /// it (an API contract since #255), and the state asked for. Nil asks for the other state.
-    private static func controlBarControl(
-        _ name: String
-    ) -> (labels: AXLocalePolicy.LabelSet, reportAs: String, desired: Bool?)? {
-        switch name {
-        case AXLocalePolicy.cycleRangeLabel.canonical: return (AXLocalePolicy.transportCycleControl, name, nil)
-        case "Metronome": return (AXLocalePolicy.transportMetronomeControl, name, nil)
-        case "CountIn":
-            return (AXLocalePolicy.transportCountInControl, AXLocalePolicy.transportCountInControl.canonical, nil)
-        case "AutoPunch":
-            return (AXLocalePolicy.transportAutopunchControl, AXLocalePolicy.transportAutopunchControl.canonical, nil)
-        case "Play": return (AXLocalePolicy.transportPlayControl, name, true)
-        case AXLocalePolicy.transportRecordControl.canonical:
-            return (AXLocalePolicy.transportRecordControl, name, true)
-        default: return nil
-        }
-    }
-
     static func defaultToggleTransportButton(
         named name: String,
         runtime: AXLogicProElements.Runtime = .production
@@ -195,7 +176,7 @@ extension AccessibilityChannel {
                 return playing || recording
             }
         } else {
-            guard let control = controlBarControl(name) else {
+            guard let control = UIFlow.controlBarControl(name) else {
                 return .notSent("Unsupported transport control: \(name)")
             }
             // Autopunch: the bar's direct mode control, never the nested Customize Control Bar option.
@@ -966,6 +947,92 @@ extension AccessibilityChannel {
 
     // MARK: - Control-bar playhead position helper
 
+    /// Logic 13 (LB-136): a value write moves one step, an increment/decrement ten.
+    /// Check each landing before issuing the next step. A failed write can still have moved
+    /// the playhead, so never retry it via the dialog, MMC or a key.
+    static func backgroundSeek(
+        _ requested: String, runtime: AXLogicProElements.Runtime, clear: () -> Bool
+    ) async -> ChannelResult {
+        let labels = [AXLocalePolicy.barSliderLabel, AXLocalePolicy.beatSliderLabel,
+                      AXLocalePolicy.subdivisionSliderLabel, AXLocalePolicy.tickSliderLabel]
+        let target = requested.split(separator: ".").compactMap { Int($0) }
+        let window = AXLogicProElements.mainWindow(runtime: runtime)
+        func allowed() -> Bool {
+            guard !Task.isCancelled else { return false }
+            if let context = OperationTraceContext.current {
+                guard !context.cancellationRequested(), context.ownsGate(),
+                      context.deadline.map({ ContinuousClock.now < $0 }) ?? true else { return false }
+            }
+            return true
+        }
+        func reading() -> (values: [Int], sliders: [AXUIElement])? {
+            guard let window, let current = AXLogicProElements.mainWindow(runtime: runtime), CFEqual(current, window),
+                  AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportPlayControl, runtime: runtime) == false else { return nil }
+            let sliders = AXLogicProElements.playheadPositionSliders(runtime: runtime)
+            guard (2...4).contains(sliders.count) else { return nil }
+            var values: [Int] = []
+            for (slider, label) in zip(sliders, labels) {
+                guard label.matches(AXHelpers.getDescription(slider, runtime: runtime.ax), mode: .exactStrict),
+                      let raw = AXValueExtractors.extractSliderValue(slider, runtime: runtime.ax),
+                      let value = Int(exactly: raw), (1...TransportDispatcher.maxGotoBar).contains(value) else { return nil }
+                values.append(value)
+            }
+            return (values, sliders)
+        }
+        var extras: [String: Any] = ["operation": "transport.goto_position", "requested": requested,
+                                     "method": "control_bar_position_slider", "write_attempted": false]
+        func refusal(_ why: String) -> ChannelResult {
+            if extras["write_attempted"] as? Bool == true {
+                extras["hint"] = why
+                return .error(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+            }
+            return .error(HonestContract.encodeStateC(error: .readbackUnavailable, hint: why, extras: extras))
+        }
+        guard target.count == 4, clear(), let first = reading(), target.dropFirst(first.values.count).allSatisfy({ $0 == 1 }) else {
+            return refusal("A background seek needs a stopped project and a display showing every requested non-default component.")
+        }
+        let wanted = Array(target.prefix(first.values.count))
+        var held = first.values
+        extras["observed_before"] = held.map(String.init).joined(separator: ".")
+        extras["observed"] = extras["observed_before"]
+        let cost = held.indices.reduce(0) { sum, i in
+            let distance = abs(held[i] - wanted[i])
+            return sum + (i == 0 ? distance / 10 + distance % 10 : distance)
+        }
+        for _ in 0..<cost {
+            guard allowed(), clear(), let now = reading(), now.values == held,
+                  let i = held.indices.first(where: { held[$0] != wanted[$0] }), allowed() else {
+                return refusal("The project, playback or position changed during a background seek.")
+            }
+            let diff = wanted[i] - held[i]
+            let step = diff.signum() * (i == 0 && abs(diff) >= 10 ? 10 : 1)
+            var next = held
+            next[i] += step
+            extras["write_attempted"] = true
+            if abs(step) == 10 {
+                let action = step > 0 ? kAXIncrementAction : kAXDecrementAction
+                _ = AXHelpers.performAction(now.sliders[i], action as String, runtime: runtime.ax)
+            } else {
+                _ = AXHelpers.setAttribute(now.sliders[i], kAXValueAttribute as String, next[i] as CFNumber, runtime: runtime.ax)
+            }
+            let prior = held
+            _ = await waitForEffect(0.5) { reading()?.values != prior }
+            let landed = reading()?.values
+            if let landed { extras["observed"] = landed.map(String.init).joined(separator: ".") }
+            guard landed == next else { return refusal("The position did not follow the requested slider step.") }
+            held = next
+        }
+        try? await Task.sleep(for: .milliseconds(150))
+        guard allowed(), clear(), let settled = reading()?.values else {
+            return refusal("The playhead did not settle at the requested position.")
+        }
+        extras["observed"] = settled.map(String.init).joined(separator: ".")
+        guard settled == wanted else { return refusal("The playhead moved after the last slider step.") }
+        extras["verify_source"] = "control_bar_position"
+        extras["unchanged"] = cost == 0
+        return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+    }
+
     /// Set the playhead to a specific bar through Logic's `탐색 → 이동 → 위치…`
     /// dialog. The Control Bar's `bar` slider is deliberately not used as a
     /// fallback: in Logic 12.3 its AX value is a relative increment rather than
@@ -1024,6 +1091,27 @@ extension AccessibilityChannel {
             ))
         }
 
+        let logicPID = runtime.logicProPID()
+        let focusedPID = runtime.focusedApplicationPID()
+        if runtime.observeFrontmost != nil && (logicPID == nil || focusedPID == nil) {
+            return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+                hint: "Cannot establish focus before seeking.", extras: ["write_attempted": false]))
+        }
+        if let pid = logicPID, let front = focusedPID, front != pid {
+            guard runtime.observeHost(pid)?.logicVersion?.hasPrefix("13.") == true else {
+                return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+                    hint: "Background position writes require a known Logic 13 process.", extras: ["write_attempted": false]))
+            }
+            guard let lock = GoToPositionDialogExecutionLock.acquire(path: dialogExecutionLockPath) else {
+                return .error(HonestContract.encodeStateC(error: .mutatingOperationInProgress,
+                    hint: "Another seek owns the playhead.", extras: ["write_attempted": false]))
+            }
+            defer { lock.release() }
+            return await backgroundSeek(requestedPosition, runtime: runtime, clear: {
+                runtime.logicProPID() == pid && runtime.focusedApplicationPID() == front
+                    && observeTempoModal(runtime: runtime).refusalLabel == nil
+            })
+        }
         var baseExtras: [String: Any] = ["requested": requestedPosition]
 
         // Refuse before touching anything: a non-ready result means nothing has been actuated, so
