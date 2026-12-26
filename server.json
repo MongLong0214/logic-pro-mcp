@@ -17,7 +17,7 @@
       ]
     }
   ],
-  "version": "3.22.1",
+  "version": "3.23.0",
   "_meta": {
     "io.modelcontextprotocol.registry/publisher-provided": {
       "distribution": {
@@ -31,7 +31,7 @@
             "brew install logic-pro-mcp"
           ]
         },
-        "release": "https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v3.22.1",
+        "release": "https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v3.23.0",
         "directories": {
           "lobeHub": "https://lobehub.com/mcp/monglong0214-logic-pro-mcp",
           "pulseMCP": "https://www.pulsemcp.com/servers/monglong-logic-pro"
@@ -108,8 +108,8 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/MongLong0214/logic-pro-mcp/releases/download/v3.22.1/LogicProMCP.mcpb",
-      "fileSha256": "c38daa7c44c04c3ad4e3fc83e23080fe165d4d02ab1b4acda5f7aa7958a3e6ff",
+      "identifier": "https://github.com/MongLong0214/logic-pro-mcp/releases/download/v3.23.0/LogicProMCP.mcpb",
+      "fileSha256": "354d06839484c285d2f19077d1c6340b65d9f10bd966cbecde82ad00ac2968ab",
       "transport": {
         "type": "stdio"
       }
