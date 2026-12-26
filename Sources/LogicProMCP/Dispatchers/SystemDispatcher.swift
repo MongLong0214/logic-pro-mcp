@@ -1080,7 +1080,7 @@ struct SystemDispatcher: OperationTraceDispatching {
             let traceID = await startTraceIfEnabled(command: command)
             if mode == .apply {
                 let entry = MIDIKeyCommandBindingCatalog.entries[0]
-                guard MIDIKeyCommandSetup.catalogMatches(midiCommandMapping) else {
+                guard MIDIKeyCommandSetup.catalogMatches(midiCommandMapping, checkingSplit: wantsSplit) else {
                     let refusal = Self.learnResult(
                         .failed(stage: "catalog_mapping", cleanupConfirmed: true, writeAttempted: false), entry: entry
                     )
@@ -1088,7 +1088,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                 }
                 let channel = await router.channel(.midiKeyCommands) as? MIDIKeyCommandsChannel
                 let pid = await channel?.bindingPID()
-                let identity = await channel?.bindingIdentity()
+                let identity = wantsSplit ? await channel?.bindingIdentity() : nil
                 if wantsSplit {
                     await channel?.invalidateBinding(operation: split.operation)
                     guard identity != nil, pid != nil else {

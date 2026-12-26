@@ -258,8 +258,8 @@ struct MIDIKeyCommandBindingCatalog {
     }
 
 
-    static func disagreements(with mapping: [String: UInt8]) -> [String] {
-        (checkEntries + [split]).compactMap { entry in
+    static func disagreements(with mapping: [String: UInt8], includingSplit: Bool = true) -> [String] {
+        (checkEntries + (includingSplit ? [split] : [])).compactMap { entry in
             if regionQueries.contains(where: { $0.operation == entry.operation }) {
                 guard mapping[entry.operation] == nil, !mapping.values.contains(entry.cc) else {
                     return "\(entry.operation): inspection-only operation or CC \(entry.cc) already mapped"

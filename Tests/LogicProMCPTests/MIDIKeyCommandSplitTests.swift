@@ -101,6 +101,16 @@ import Testing
         }
     }
 
+    @Test func defaultSetupDoesNotRequireOptionalSplitMapping() {
+        let legacy = MIDIKeyCommandsChannel.mappingTable.filter { $0.key != "edit.split" }
+        #expect(MIDIKeyCommandSetup.catalogMatches(legacy))
+        #expect(!MIDIKeyCommandSetup.catalogMatches(legacy, checkingSplit: true))
+        var conflicting = MIDIKeyCommandsChannel.mappingTable
+        conflicting["edit.other"] = 35
+        #expect(!MIDIKeyCommandSetup.catalogMatches(conflicting))
+        #expect(!MIDIKeyCommandSetup.catalogMatches(conflicting, checkingSplit: true))
+    }
+
     @Test func configuredCheckRetainsAllRows() async {
         let result = await MIDIKeyCommandSetup.run(consent: true, mode: .check, runtime: .init(
             inspect: { entries in .inspected(entries.map { _ in .matchingLabelUnverifiedSource }) },

@@ -1,5 +1,6 @@
 """Offline regressions for the #1516 observer. No native application is needed."""
 from concurrent.futures import ThreadPoolExecutor
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -213,6 +214,33 @@ class ObserverTests(TestCase):
         self.fields["other"] = dict(AXRole="AXGroup")
         self.fields["app"]["AXFocusedUIElement"] = "other"
         self.assertFalse(probe.text_entry(self.it, "editor"))
+
+    def test_packets_use_shared_timestamp_format_and_exclude_mcu(self):
+        with TemporaryDirectory() as root:
+            it = probe.Live.__new__(probe.Live)
+            it.out = probe.Path(root)
+            it.listener = Mock()
+            it.listener.poll.return_value = None
+            (it.out / "midi.txt").write_text("1538153049.2530835 BF627F\n1538173358.8873334 MCU:902E7F\n"
+                                             "1538206175.8617916 BF237F\n1538206175.9410417 BF2300\n")
+            self.assertEqual(probe.packets(it), ["BF627F", "BF237F", "BF2300"])
+
+    @patch.object(probe.time, "sleep")
+    @patch.object(probe, "packets", side_effect=[[], [], [], ["BF237F"]])
+    def test_text_refusal_keeps_logic_editing_and_checks_silence(self, *_):
+        it = self.it
+        it.front.return_value = it.L.LOGIC_BUNDLE
+        self.fields["app"].update(AXFocusedWindow="window", AXFocusedUIElement="field")
+        self.fields["field"] = dict(AXRole="AXTextField", AXFocused=True, AXSelectedTextRange="range")
+        it.call.return_value = (dict(write_attempted=False), True)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            probe.text_refusal(it, pool, "field")
+            with self.assertRaisesRegex(RuntimeError, "BF237F"):
+                probe.text_refusal(it, pool, "field")
+            self.fields["app"]["AXFocusedUIElement"] = "play"
+            with self.assertRaisesRegex(RuntimeError, "internal focus changed"):
+                probe.text_refusal(it, pool, "field")
+        self.assertEqual(it.call.call_count, 2)
 
     def test_nested_button_when_first_group_only_has_play(self):
         self.assertEqual(probe.click(self.it), 1)
