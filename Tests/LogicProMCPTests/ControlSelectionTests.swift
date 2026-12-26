@@ -325,7 +325,7 @@ struct ControlSelectionTests {
         let transport = MockMCUTransport()
         let cache = StateCache()
         await cache.updateMCUConnection { $0.isConnected = true }
-        let mcu = MCUChannel(transport: transport, cache: cache,
+        let mcu = await singleBankMCU(transport: transport, cache: cache,
                              axReadback: .init(readSelectedTrack: { 0 }))
         await router.register(mcu)
         await router.register(AccessibilityChannel(runtime: f.toggleRuntime(plainSucceeds: true, guarded: true)))
@@ -345,7 +345,7 @@ struct ControlSelectionTests {
         let router = ChannelRouter(), cache = StateCache()
         let transport = MockMCUTransport()
         await cache.updateMCUConnection { $0.isConnected = true }
-        let mcu = MCUChannel(transport: transport, cache: cache, axReadback: .init(readSelectedTrack: {
+        let mcu = await singleBankMCU(transport: transport, cache: cache, axReadback: .init(readSelectedTrack: {
             let packets = await transport.sentBytes
             if packets.isEmpty { return group ? nil : 2 }
             let index = packets.count == 2 ? 3 : 2
@@ -883,14 +883,14 @@ extension ControlSelectionTests {
                 let presses = packets.filter { $0 == MCUProtocol.encodeButton(function, strip: row, on: true) }
                 return (disarmPeer && row == 1) != (presses.count % 2 == 1)
             }
-            await router.register(MCUChannel(transport: transport, cache: cache, axReadback: .init(
+            await router.register(await singleBankMCU(transport: transport, cache: cache, axReadback: .init(
                 readSelectedTrack: {
                     let packets = await transport.sentBytes
                     for row in [1, 2, 3] where packets.last == MCUProtocol.encodeButton(.select, strip: row, on: false) {
                         if f.selectedRow != row { f.pressSelect(row) }
                     }
                     return f.selectedRow
-                }, selectTrack: { _ in false }, readMuted: read, readSoloed: read, readArmed: read)))
+                }, selectTrack: { _ in .notSent("AX refused") }, readMuted: read, readSoloed: read, readArmed: read)))
         }
         let message: String
         if command == "arm_only" {

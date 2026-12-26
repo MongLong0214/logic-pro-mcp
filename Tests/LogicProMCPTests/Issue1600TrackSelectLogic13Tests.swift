@@ -461,7 +461,7 @@ struct Issue1600TrackSelectLogic13Tests {
         if surface {
             let transport = MockMCUTransport()
             let seen = MutableBox(0), sleeps = MutableBox(0)
-            let channel = MCUChannel(transport: transport, cache: StateCache(),
+            let channel = await singleBankMCU(transport: transport, cache: StateCache(),
                 axReadback: .init(readSelectedTrack: {
                     let packets = await transport.sentBytes
                     while seen.value < packets.count {

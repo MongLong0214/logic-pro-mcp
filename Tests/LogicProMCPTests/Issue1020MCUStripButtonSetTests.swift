@@ -151,9 +151,11 @@ private func readback(
     of surface: ToggleSurface,
     exactSelectionBinding: Bool = false
 ) -> MCUChannel.AXReadback {
-    let selectTrack: (@Sendable (Int) async -> Bool)?
+    let selectTrack: (@Sendable (Int) async -> ChannelResult)?
     if exactSelectionBinding {
-        selectTrack = { @Sendable track in await surface.selectTrackViaAX(track) }
+        selectTrack = { @Sendable track in
+            await surface.selectTrackViaAX(track) ? .success(HonestContract.encodeStateA()) : .notSent("AX refused")
+        }
     } else {
         selectTrack = nil
     }
@@ -168,10 +170,10 @@ private func readback(
     )
 }
 
-private func makeSetRig(response: ToggleSurface.Response = .toggles, states: [FlagKey: Bool]) -> SetRig {
+private func makeSetRig(response: ToggleSurface.Response = .toggles, states: [FlagKey: Bool]) async -> SetRig {
     let surface = ToggleSurface(response: response, states: states)
     let sleeper = CountingSleeper()
-    let channel = MCUChannel(
+    let channel = await singleBankMCU(
         transport: surface,
         cache: StateCache(),
         axReadback: readback(of: surface),
@@ -211,6 +213,7 @@ private func makeBankedSetRig(
         transport: surface,
         cache: StateCache(),
         axReadback: readback(of: surface, exactSelectionBinding: exactSelectionBinding),
+        stripNames: { indexedLCDNames(threeWindows) },
         sleep: sleeper.closure
     )
     await surface.attach(channel: channel)
@@ -266,6 +269,7 @@ private func makeClampRig(names: [String], armed: Set<Int> = []) async -> ClampR
                 track < stripCount ? await armedTracks(on: surface, initially: armed).contains(track) : nil
             }
         ),
+        stripNames: { Dictionary(uniqueKeysWithValues: names.enumerated().map { ($0.offset, $0.element) }) },
         sleep: CountingSleeper().closure
     )
     await surface.attach(channel: channel)
@@ -374,7 +378,7 @@ private func runOverlapping(
     let surface = ToggleSurface(states: [FlagKey(function: toggle.function, track: 2): initially])
     let gate = FirstReadGate(surface: surface)
     let sleeper = CountingSleeper()
-    let channel = MCUChannel(
+    let channel = await singleBankMCU(
         transport: surface, cache: StateCache(), axReadback: gatedReadback(gate), sleep: sleeper.closure
     )
     let firstTask = Task {
@@ -436,6 +440,7 @@ struct Issue1020MCUStripButtonSetTests {
         let wrong = FlagKey(function: .recArm, track: 11)
         let rig = await makeBankedSetRig(
             states: [target: false, wrong: false],
+            absorbedBankPresses: [1], // neither AX nor the recovery bank walk can establish zero
             exactSelectionBinding: true,
             windows: Array(repeating: threeWindows[0], count: 3),
             failedAXSelections: [0]
@@ -539,7 +544,7 @@ struct Issue1020MCUStripButtonSetTests {
 
     @Test(arguments: toggles, [true, false])
     func alreadyInTheRequestedStateSendsNothingAndAnswersStateA(_ toggle: Issue1020Toggle, enabled: Bool) async throws {
-        let rig = makeSetRig(states: [FlagKey(function: toggle.function, track: 2): enabled])
+        let rig = await makeSetRig(states: [FlagKey(function: toggle.function, track: 2): enabled])
 
         let result = await rig.channel.execute(
             operation: toggle.operation, params: ["index": "2", "enabled": "\(enabled)"]
@@ -566,7 +571,7 @@ struct Issue1020MCUStripButtonSetTests {
 
     @Test(arguments: toggles, [true, false])
     func differsAndTheReadbackFlipsIsOnePressAndStateA(_ toggle: Issue1020Toggle, enabled: Bool) async throws {
-        let rig = makeSetRig(states: [FlagKey(function: toggle.function, track: 2): !enabled])
+        let rig = await makeSetRig(states: [FlagKey(function: toggle.function, track: 2): !enabled])
 
         let result = await rig.channel.execute(
             operation: toggle.operation, params: ["index": "2", "enabled": "\(enabled)"]
@@ -593,7 +598,7 @@ struct Issue1020MCUStripButtonSetTests {
     /// The bytes of the case #1020 named: clearing a lit mute is a press with its release, not
     /// the bare velocity-0 note the old branch sent.
     @Test func enabledFalseOnAMutedTrackSendsAPressNotABareRelease() async throws {
-        let rig = makeSetRig(states: [FlagKey(function: .mute, track: 3): true])
+        let rig = await makeSetRig(states: [FlagKey(function: .mute, track: 3): true])
 
         let result = await rig.channel.execute(operation: "track.set_mute", params: ["index": "3", "enabled": "false"])
 
@@ -612,7 +617,7 @@ struct Issue1020MCUStripButtonSetTests {
     @Test(arguments: toggles, [true, false])
     func unreadableBeforeThePressSendsNothingAndRefusesNonTerminally(_ toggle: Issue1020Toggle, enabled: Bool) async throws {
         // No entry for track 2: the read answers nil, which is not "off".
-        let rig = makeSetRig(states: [:])
+        let rig = await makeSetRig(states: [:])
 
         let result = await rig.channel.execute(
             operation: toggle.operation, params: ["index": "2", "enabled": "\(enabled)"]
@@ -672,7 +677,7 @@ struct Issue1020MCUStripButtonSetTests {
 
     @Test(arguments: toggles, [true, false])
     func differsAndTheReadbackNeverFlipsIsOnePressAndStateB(_ toggle: Issue1020Toggle, enabled: Bool) async throws {
-        let rig = makeSetRig(response: .ignoresPress, states: [FlagKey(function: toggle.function, track: 2): !enabled])
+        let rig = await makeSetRig(response: .ignoresPress, states: [FlagKey(function: toggle.function, track: 2): !enabled])
 
         let result = await rig.channel.execute(
             operation: toggle.operation, params: ["index": "2", "enabled": "\(enabled)"]
@@ -697,7 +702,7 @@ struct Issue1020MCUStripButtonSetTests {
 
     @Test(arguments: toggles)
     func unreadableAfterThePressIsOnePressAndStateBUnavailable(_ toggle: Issue1020Toggle) async throws {
-        let rig = makeSetRig(response: .unreadableAfterPress, states: [FlagKey(function: toggle.function, track: 2): false])
+        let rig = await makeSetRig(response: .unreadableAfterPress, states: [FlagKey(function: toggle.function, track: 2): false])
 
         let result = await rig.channel.execute(operation: toggle.operation, params: ["index": "2", "enabled": "true"])
 
@@ -828,30 +833,29 @@ struct Issue1020MCUStripButtonSetTests {
         #expect(await rig.sleeper.count(of: .milliseconds(MCUChannel.bankWindowPollMilliseconds)) == 8)
     }
 
-    /// No upper row has ever been received: a bank step has nothing to be compared against, so
-    /// nothing is sent at all, and the refusal is one the router walks past.
-    @Test func aWalkWithNoUpperRowSendsNothingAndTheRouterWalksPast() async throws {
+    /// Without an initial row or an answer to Bank Left, only the bank probe is allowed.
+    @Test func aWalkWithNoUpperRowSendsNoStripAndTheRouterWalksPast() async throws {
         let states: [FlagKey: Bool] = [FlagKey(function: .recArm, track: 16): true]
-        let rig = await makeBankedSetRig(states: states, seedUpperRow: false)
+        let rig = await makeBankedSetRig(states: states, absorbedBankPresses: [1], seedUpperRow: false)
 
         let result = await rig.channel.execute(operation: "track.set_arm", params: ["index": "16", "enabled": "false"])
 
-        #expect(await rig.surface.sentBytes.isEmpty)
+        #expect(await rig.surface.sentBytes == pressPair(.bankLeft, strip: 0))
         #expect(!result.isSuccess)
         let obj = try setEnvelope(result)
         #expect(obj["state"] as? String == "C")
         #expect(obj["error"] as? String == "bank_walk_unverified")
         let attempted = try #require(obj["write_attempted"] as? Bool)
         #expect(!attempted)
-        #expect(obj["bank_presses_sent"] as? Int == 0)
+        #expect(obj["bank_presses_sent"] as? Int == 1)
         #expect(obj["banks_moved"] as? Int == 0)
         #expect(obj["banks_requested"] as? Int == 2)
         let windows = try #require(obj["step_windows"] as? [String])
-        #expect(windows.isEmpty)
+        #expect(windows.count == 1)
         #expect(result.isNotSent)
-        #expect(await rig.sleeper.requested.isEmpty)
+        #expect(await rig.sleeper.requested.count == MCUChannel.bankWindowPollBudget)
 
-        let routed = await makeBankedSetRig(states: states, seedUpperRow: false)
+        let routed = await makeBankedSetRig(states: states, absorbedBankPresses: [1], seedUpperRow: false)
         await routed.channel.handleFeedback(.noteOn(channel: 0, note: 0x5E, velocity: 0x7F))
         let router = ChannelRouter()
         let ax = MockChannel(id: .accessibility, successEnvelope: HonestContract.encodeStateA(extras: ["track": 16]))
@@ -860,7 +864,7 @@ struct Issue1020MCUStripButtonSetTests {
 
         let routedResult = await router.route(operation: "track.set_arm", params: ["index": "16", "enabled": "false"])
 
-        #expect(await routed.surface.sentBytes.isEmpty)
+        #expect(await routed.surface.sentBytes == pressPair(.bankLeft, strip: 0))
         let routedObj = try setEnvelope(routedResult)
         #expect(routedObj["state"] as? String == "A")
         #expect(routedObj["fallback_from_error"] as? String == "bank_walk_unverified")
@@ -1015,6 +1019,7 @@ struct Issue1020MCUStripButtonSetTests {
         let result = await rig.channel.execute(operation: "track.set_arm", params: ["index": "15", "enabled": "true"])
 
         let expected = [
+            pressPair(.bankLeft, strip: 0), // prove the left edge before addressing a repeated name
             pressPair(.bankRight, strip: 0), pressPair(.bankRight, strip: 0), pressPair(.bankLeft, strip: 0),
             pressPair(.recArm, strip: 7), pressPair(.bankLeft, strip: 0),
         ].flatMap { $0 }
@@ -1027,7 +1032,7 @@ struct Issue1020MCUStripButtonSetTests {
         let obj = try setEnvelope(result)
         #expect(obj["state"] as? String == "A")
         #expect(obj["banks_moved"] as? Int == 1)
-        #expect(obj["bank_presses_sent"] as? Int == 4)
+        #expect(obj["bank_presses_sent"] as? Int == 5)
         #expect(obj["bank_steps_disambiguated"] as? Int == 1)
         let short = try #require(obj["bank_step_short_of_eight"] as? Bool)
         #expect(!short)
@@ -1044,6 +1049,7 @@ struct Issue1020MCUStripButtonSetTests {
         let result = await rig.channel.execute(operation: "track.set_arm", params: ["index": "16", "enabled": "true"])
 
         let expected = [
+            pressPair(.bankLeft, strip: 0), // prove the left edge before addressing a repeated name
             pressPair(.bankRight, strip: 0), pressPair(.bankRight, strip: 0), pressPair(.bankLeft, strip: 0),
             pressPair(.bankRight, strip: 0), pressPair(.bankRight, strip: 0),
             pressPair(.bankLeft, strip: 0), pressPair(.bankLeft, strip: 0),
@@ -1057,7 +1063,7 @@ struct Issue1020MCUStripButtonSetTests {
         let obj = try setEnvelope(result)
         #expect(obj["error"] as? String == "bank_walk_unverified")
         #expect(obj["banks_moved"] as? Int == 1)
-        #expect(obj["bank_presses_sent"] as? Int == 7)
+        #expect(obj["bank_presses_sent"] as? Int == 8)
         #expect(obj["bank_steps_disambiguated"] as? Int == 1)
         let short = try #require(obj["bank_step_short_of_eight"] as? Bool)
         #expect(short)
@@ -1067,7 +1073,7 @@ struct Issue1020MCUStripButtonSetTests {
     }
 
     /// `mixer.bank` right on the Korean rows: the step reads as a slide, the probe proves it full,
-    /// and the window is left on bank 1 with no unaligned flag, so a bank-1 write needs no walk.
+    /// and the window is left on bank 1 with no unaligned flag, so a repeated name still needs its own counted walk.
     @Test func mixerBankProbesAnAmbiguousStepAndLeavesTheWindowAligned() async throws {
         let rig = await makeClampRig(names: measuredKoStrips)
 
@@ -1088,7 +1094,7 @@ struct Issue1020MCUStripButtonSetTests {
         let requestedWindows = try #require(obj["requested_step_windows"] as? [String])
         #expect(requestedWindows == [LCDBankSurface.stripsRow(measuredKoStrips, from: 8)])
 
-        // Aligned: track 15 is strip 7 of the bank already showing, pressed with no walk.
+        // Aligned: track 15 is strip 7 of the bank already showing, identified again from the left edge.
         let arm = await rig.channel.execute(operation: "track.set_arm", params: ["index": "15", "enabled": "true"])
         #expect(try setEnvelope(arm)["state"] as? String == "A")
         #expect(await armedTracks(on: rig.surface, initially: []) == [15])
@@ -1104,6 +1110,7 @@ struct Issue1020MCUStripButtonSetTests {
         let result = await rig.channel.execute(operation: "track.set_arm", params: ["index": "15", "enabled": "true"])
 
         let expected = [
+            pressPair(.bankLeft, strip: 0), // prove the left edge before addressing a repeated name
             pressPair(.bankRight, strip: 0), pressPair(.bankRight, strip: 0), pressPair(.bankLeft, strip: 0),
             pressPair(.bankLeft, strip: 0),
         ].flatMap { $0 }
@@ -1126,7 +1133,7 @@ struct Issue1020MCUStripButtonSetTests {
     /// `track.select` is not a toggle: one press, confirmed State A by the AX selected-track read
     /// (#1906; the LED echo no longer counts).
     @Test func selectIsUntouchedByTheSetPath() async throws {
-        let rig = makeSetRig(states: [:])
+        let rig = await makeSetRig(states: [:])
 
         let result = await rig.channel.execute(operation: "track.select", params: ["index": "2"])
 

@@ -91,7 +91,7 @@ struct MCUButtonReleaseTests {
             axReadback: MCUChannel.AXReadback(
                 readMuted: { _ in await transport.sentBytes.contains(mutePress) }
             ),
-            sleep: CountingSleeper().closure
+            stripNames: { indexedLCDNames(releaseTestWindows) }, sleep: CountingSleeper().closure
         )
         await transport.attach(channel: channel)
         await transport.seedUpperRow(releaseTestWindows[0])
@@ -111,7 +111,7 @@ struct MCUButtonReleaseTests {
     @Test func stripButtonEnabledIsAPressThenARelease() async {
         let transport = MockMCUTransport()
         let soloPress = MCUProtocol.encodeButton(.solo, strip: 2, on: true)
-        let channel = MCUChannel(
+        let channel = await singleBankMCU(
             transport: transport,
             cache: StateCache(),
             axReadback: MCUChannel.AXReadback(
@@ -133,7 +133,7 @@ struct MCUButtonReleaseTests {
     @Test func stripButtonDisabledIsAPressThenARelease() async {
         let transport = MockMCUTransport()
         let mutePress = MCUProtocol.encodeButton(.mute, strip: 3, on: true)
-        let channel = MCUChannel(
+        let channel = await singleBankMCU(
             transport: transport,
             cache: StateCache(),
             axReadback: MCUChannel.AXReadback(
@@ -158,7 +158,7 @@ struct MCUButtonReleaseTests {
         let channel = MCUChannel(transport: transport, cache: StateCache(),
             axReadback: MCUChannel.AXReadback(readAutomationMode: { _ in
                 await transport.sentBytes.contains(button) ? .write : .off
-            }, readSelectedTrack: { 10 }), sleep: CountingSleeper().closure)
+            }, readSelectedTrack: { 10 }), stripNames: { indexedLCDNames(releaseTestWindows) }, sleep: CountingSleeper().closure)
         await transport.attach(channel: channel)
         await transport.seedUpperRow(releaseTestWindows[0])
         let point = cancelFirst ? "before_automation_change" : "after_automation_change"
@@ -198,7 +198,7 @@ struct MCUButtonReleaseTests {
                 },
                 readSelectedTrack: { 10 }
             ),
-            sleep: CountingSleeper().closure
+            stripNames: { indexedLCDNames(releaseTestWindows) }, sleep: CountingSleeper().closure
         )
         await transport.attach(channel: channel)
         await transport.seedUpperRow(releaseTestWindows[0])
