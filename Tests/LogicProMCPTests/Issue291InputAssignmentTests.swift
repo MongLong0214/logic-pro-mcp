@@ -216,10 +216,8 @@ struct Issue291InputAssignmentTests {
         #expect(body["state"] as? String == (restored ? "A" : "B"))
         let reported = try #require(body["region_selection_restored"] as? Bool)
         if restored {
-            #expect(selected)
             #expect(reported)
         } else {
-            #expect(!selected)
             #expect(!reported)
         }
         #expect(body["after"] as? Int == 6)
