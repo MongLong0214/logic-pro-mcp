@@ -12,6 +12,75 @@ DUMPS = R.REPO / "docs/observations/evidence/2026-09-27-send-slot-strip-dumps-ko
 
 
 class FastRunTests(unittest.TestCase):
+    def test_bus_output_uses_matching_physical_format_through_inverse(self):
+        it = R.Live.__new__(R.Live)
+        it.ax, it.L, it.note = Mock(), L, Mock()
+        it.mixer_area = Mock(return_value="area")
+        it.read_tracks = Mock(return_value=["A", "B", "Keys"])
+        it.names = {"track0":"A","track1":"B","track2":"Keys"}
+        it.named_strips = Mock(return_value=[("A","a"),("B","b"),("Keys","k"),("Aux","r")])
+        modes = dict(a="Mono", b=None, k="Stereo", r="Stereo")
+        it.ax.children = lambda e: [e]
+        it.get = lambda e,k: {"AXRole":"AXButton","AXDescription":"channel mode","AXValue":modes[e]}[k]
+        it.strip = lambda e: dict(name="Aux", input=dict(kind="bus",number=5))
+        it.reference, it.read_strip = Mock(return_value="fresh"), Mock(return_value={"kind":"stereo_output"})
+        it.bind_bus_output("Aux")
+        row, = R.select_rows(R.read_table()["recipes"], "mixer.set_output_verified", False)
+        for request in [row, row["undo"][0], row["refuse"]]:
+            self.assertEqual(R.fill(request["params"],it.names)["target_ref"], "fresh")
+            self.assertEqual(it.reference.call_args.args[0], 2)
+        self.assertEqual(it.read(row["read"]), {"kind":"stereo_output"})
+        it.read_strip.assert_called_once_with(2,"output")
+        modes["r"] = None
+        with self.assertRaises(RuntimeError):
+            it.bind_bus_output("Aux")
+
+    def test_autopunch_toolbar_after_browser_group(self):
+        ax = Mock()
+        ax.walk.return_value = [("browser",1),("toolbar",1)]
+        ax.children = lambda e: ["Browser"] if e=="browser" else ["Play","Autopunch"]
+        def attr(e,k):
+            return {"AXRole":{"browser":"AXGroup","toolbar":"AXToolbar"}.get(e,"AXCheckBox"),
+                    "AXDescription":"Control Bar" if e in ("browser","toolbar") else e,
+                    "AXValue":1}.get(k)
+        ax.value = attr
+        it = R.Live.__new__(R.Live)
+        it.ax, it.L, it.get, it.window = ax,L,attr,Mock()
+        self.assertTrue(it.read_autopunch())
+
+    def test_autopunch_identifier_is_independent_of_button_label(self):
+        it = R.Live.__new__(R.Live)
+        it.ax, it.L, it.window = Mock(), L, Mock()
+        it.get = lambda e,k: "controlBar/autopunchButton" if k=="AXIdentifier" else None
+        with patch.object(L,"control_bar_boxes",return_value=[("Mode",1,"box")]):
+            self.assertTrue(it.read_autopunch())
+        with patch.object(L,"control_bar_boxes",return_value=[("Mode",None,"box")]):
+            with self.assertRaises(RuntimeError):
+                it.read_autopunch()
+
+    def test_hidden_autopunch_is_temporarily_revealed(self):
+        it = R.Live.__new__(R.Live)
+        it.L = L
+        it.autopunch_boxes = Mock(side_effect=[[], [("Autopunch",1,"visible")], []])
+        it.customize_autopunch, it.note = Mock(), Mock()
+        with self.assertRaisesRegex(ValueError, "interrupted"):
+            with it.visible_autopunch():
+                raise ValueError("interrupted")
+        self.assertEqual([c.args for c in it.customize_autopunch.call_args_list], [(True,), (False,)])
+
+    def test_organize_type_label_restores_exact_components(self):
+        import probe_slot_kinds
+        it = R.Live.__new__(R.Live)
+        it.ui_strings = Mock(return_value={"Type and Number Label":"Label","Channel Strip Type and Number":"Number"})
+        it.note = Mock()
+        base = {"Label":False, "Other":True}
+        shown = dict(base, Label=True)
+        with patch.object(probe_slot_kinds,"components",side_effect=[base,base,shown,shown,shown,base]) as change:
+            with it.visible_type_label():
+                pass
+            self.assertEqual(change.call_args_list[1].args, (it,"Label",base))
+            self.assertEqual(change.call_args_list[4].args, (it,"Label",shown))
+
     def test_organize_renews_stale_snapshot_before_binding(self):
         it = R.Live.__new__(R.Live)
         it.names, it.whole, it.read_tracks = {}, Mock(return_value={}), Mock(return_value=["A"])
@@ -1471,6 +1540,27 @@ class ReviewTests(unittest.TestCase):
         it.osa.side_effect = ["/a.logicx", "1", "", "0"]
         g.close_pinned(it, Path("/a.logicx"))
         self.assertIn('whose path is "/a.logicx"', str(it.osa.call_args_list[-2]))
+
+    def test_menu_reads_group_members_and_checks_confirmed_bass(self):
+        import probe_menu_interruptions as menu
+        it = menu.LiveMenu.__new__(menu.LiveMenu)
+        it.ax, it.chord_lane, it.note = Mock(), Mock(return_value="lane"), Mock()
+        it.labels = menu.LABELS
+        it.ax.f = {"AXUIElementCopyAttributeValue": lambda *_: (0, ["group"])}
+        attrs = dict(AXRole="AXGroup", AXDescription="chord group c major, d major/f sharp",
+                     AXHelp="c major 3 bars, d major/f sharp 3 bars 3 beats")
+        it.get = lambda e,k: attrs[k]
+        rows = it.read_chords()
+        self.assertEqual(rows, [[3, 1, "c major"], [3, 3, "d major/f sharp"]])
+        reply = dict(cancel_received="after_change", created_at_bar=3, created_at_beat=3,
+                     steps_confirmed=["root", "quality", "bass"], observed_at_bar=["d major/f sharp"])
+        for name in ("d major", "d major/f", "d minor/f sharp", "c major/f sharp"):
+            self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows[:1]+[[3,3,name]],
+                                         dict(reply, observed_at_bar=[name])))
+        self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows[1:], reply))
+        self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows+rows[1:], reply))
+        partial = dict(reply, steps_confirmed=["root"], observed_at_bar=["d major"])
+        self.assertTrue(menu.agrees("edit.write_chord", rows[:1], rows[:1]+[[3,3,"d major"]], partial))
 
     def test_chord_members_and_menu(self):
         import probe_menu_interruptions as menu
