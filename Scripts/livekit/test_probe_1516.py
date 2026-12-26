@@ -176,6 +176,44 @@ class ObserverTests(TestCase):
             probe.setup(self.it, pool, "apply", False)
         pool.submit.return_value.result.assert_called_once()
 
+    @patch.object(probe.time, "sleep")
+    def test_fixture_beats_display_and_restore(self, _sleep):
+        it = self.it
+        self.fields["app"]["AXFocusedWindow"] = "window"
+        self.tree["bar"].extend(["mode", "position"])
+        self.fields.update(mode=dict(AXRole="AXPopUpButton", AXDescription="Display Mode", AXValue="Beats & Project"),
+                           position=dict(AXRole="AXGroup", AXDescription="Playhead Position"),
+                           menu=dict(AXRole="AXMenu", AXParent="mode"),
+                           beats=dict(AXRole="AXMenuItem", AXTitle="Beats", AXEnabled=True),
+                           old=dict(AXRole="AXMenuItem", AXTitle="Beats & Project", AXEnabled=True))
+        for name in ["bar", "beat", "division", "tick"]:
+            self.fields["s"+name] = dict(AXRole="AXSlider", AXDescription=name, AXValue=1)
+        self.tree["position"] = ["sbar", "sbeat"]
+        self.tree["menu"] = ["old", "beats"]
+        def perform(node, action):
+            if action == "AXShowMenu":
+                self.tree["mode"] = ["menu"]
+            elif action == "AXPress":
+                self.tree["mode"] = []
+                self.fields["mode"]["AXValue"] = self.fields[node]["AXTitle"]
+                self.tree["position"] = ["sbar", "sbeat"] + (["sdivision", "stick"] if node == "beats" else [])
+            return 0
+        it.ax.perform.side_effect = perform
+        probe.ensure_beats(it)
+        self.assertEqual(self.fields["mode"]["AXValue"], "Beats")
+        probe.restore_display(it)
+        self.assertEqual(self.fields["mode"]["AXValue"], "Beats & Project")
+
+    def test_text_entry_needs_actual_focused_editor(self):
+        self.fields["app"]["AXFocusedUIElement"] = "editor"
+        self.fields["editor"] = dict(AXRole="AXTextField", AXFocused=True, AXWindow="window")
+        self.assertFalse(probe.text_entry(self.it, "editor"))
+        self.fields["editor"]["AXSelectedTextRange"] = "range"
+        self.assertTrue(probe.text_entry(self.it, "editor"))
+        self.fields["other"] = dict(AXRole="AXGroup")
+        self.fields["app"]["AXFocusedUIElement"] = "other"
+        self.assertFalse(probe.text_entry(self.it, "editor"))
+
     def test_nested_button_when_first_group_only_has_play(self):
         self.assertEqual(probe.click(self.it), 1)
         reading = self.it.note.call_args.kwargs["metronome"]
@@ -275,7 +313,8 @@ class ObserverTests(TestCase):
             self.assertEqual(seen, [None, "/tmp/Split.logicx"])
             self.assertEqual(probe.os.environ[key], "/tmp/Inherited.logicx")
 
-    def test_typist_wait_pumps_events_and_checks_the_owned_field(self):
+    @patch.object(probe, "launch_services_front", return_value='"pid"=42')
+    def test_typist_wait_pumps_events_and_checks_the_owned_field(self, owner):
         it = self.it
         it.typist.pid = 42
         it.typist.poll.return_value = None
@@ -291,6 +330,9 @@ class ObserverTests(TestCase):
         with patch.object(probe, "pump_events", side_effect=pump) as events:
             probe.bring_typist(it)
             events.assert_called_once()
+        owner.return_value = '"pid"=41'
+        self.assertFalse(probe.typist_state(it)["ready"])
+        owner.return_value = '"pid"=42'
         self.fields["field"]["AXWindow"] = "elsewhere"
         self.assertFalse(probe.typist_state(it)["ready"])
         front.processIdentifier.return_value = 41

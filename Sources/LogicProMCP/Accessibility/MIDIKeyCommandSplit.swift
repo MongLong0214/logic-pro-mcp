@@ -104,13 +104,18 @@ struct MIDIKeyCommandSplit: Equatable, Sendable {
         return RegionScene(regions: regions, selected: selected)
     }
 
+    private enum ReadFailure: String, Error {
+        case ownership, observation, projectOrFocus = "project_or_focus"
+        case population, controlBar = "control_bar", playhead, focusChanged = "focus_changed"
+    }
+
     static func run(
         project: String, router: ChannelRouter,
         observation: (@Sendable () -> (RegionScene, String)?)? = nil
     ) async -> ChannelResult {
-        func failure(_ attempted: Bool) -> ChannelResult {
+        func failure(_ attempted: Bool, _ stage: String) -> ChannelResult {
             let extras: [String: Any] = [
-                "operation": "edit.split", "write_attempted": attempted, "terminal": true,
+                "operation": "edit.split", "stage": stage, "write_attempted": attempted, "terminal": true,
                 "terminal_scope": "mcp_request_only", "fallback_unsafe": true, "safe_to_retry": false,
             ]
             if attempted {
@@ -121,33 +126,48 @@ struct MIDIKeyCommandSplit: Equatable, Sendable {
                 extras: extras))
         }
         guard let context = OperationTraceContext.current, context.mutationGateAcquired,
-              let channel = await router.learnChannel(), let pid = await channel.bindingPID() else { return failure(false) }
+              let channel = await router.learnChannel(), let pid = await channel.bindingPID() else { return failure(false, "channel") }
         @Sendable func permitted() -> Bool {
             !Task.isCancelled && context.ownsGate() && !context.cancellationRequested()
                 && (context.deadline.map { ContinuousClock.now < $0 } ?? true)
         }
-        @Sendable func read() async -> (RegionScene, String)? {
-            guard permitted(), await router.ownsLearnChannel(channel), await channel.bindingPID() == pid else { return nil }
-            if let observation { return observation() }
+        @Sendable func read() async -> Result<(RegionScene, String), ReadFailure> {
+            guard permitted(), await router.ownsLearnChannel(channel), await channel.bindingPID() == pid else {
+                return .failure(.ownership)
+            }
+            if let observation {
+                guard let value = observation() else { return .failure(.observation) }
+                return .success(value)
+            }
             return await BlockingWork.run {
                 let runtime = AXLogicProElements.Runtime.production.stopping(when: { !permitted() })
-                guard tracksFocused(project: project, runtime: runtime), let scene = Self.scene(runtime),
-                      AXLogicProElements.getControlBar(runtime: runtime) != nil,
-                      let position = AccessibilityChannel.RegionPlayhead.live(runtime).position(),
-                      tracksFocused(project: project, runtime: runtime) else { return nil }
-                return (scene, position)
+                guard tracksFocused(project: project, runtime: runtime) else { return .failure(.projectOrFocus) }
+                guard let scene = Self.scene(runtime) else { return .failure(.population) }
+                guard AXLogicProElements.getControlBar(runtime: runtime) != nil else { return .failure(.controlBar) }
+                guard let position = AccessibilityChannel.RegionPlayhead.live(runtime).position() else {
+                    return .failure(.playhead)
+                }
+                guard tracksFocused(project: project, runtime: runtime) else { return .failure(.focusChanged) }
+                return .success((scene, position))
             }
         }
-        guard let (scene, position) = await read(), let plan = Self(scene: scene, position: position),
-              let sent = await channel.sendSplit(pid: pid, authorized: {
-                  guard let (current, now) = await read(), Self(scene: current, position: now) == plan,
-                        await router.ownsLearnChannel(channel) else { return false }
-                  return permitted()
-              }) else { return failure(false) }
+        let scene: RegionScene, position: String
+        switch await read() {
+        case .failure(let reason): return failure(false, reason.rawValue)
+        case .success(let value): (scene, position) = value
+        }
+        guard let plan = Self(scene: scene, position: position) else {
+            return failure(false, position.split(separator: ".").count == 4 ? "region_target" : "position_precision")
+        }
+        guard let sent = await channel.sendSplit(pid: pid, authorized: {
+            guard case .success(let (current, now)) = await read(), Self(scene: current, position: now) == plan,
+                  await router.ownsLearnChannel(channel) else { return false }
+            return permitted()
+        }) else { return failure(false, "binding_or_revalidation") }
         guard sent.isSuccess else { return sent }
         for _ in 0..<12 {
             try? await Task.sleep(for: .milliseconds(80))
-            guard let (after, now) = await read(), now == position else { break }
+            guard case .success(let (after, now)) = await read(), now == position else { break }
             if plan.matches(after.regions) {
                 guard await router.ownsLearnChannel(channel),
                       await channel.confirmSplit(pid: pid, authorized: permitted) else { break }
@@ -160,6 +180,6 @@ struct MIDIKeyCommandSplit: Equatable, Sendable {
             if after.regions.sorted() != scene.regions.sorted() { break }
         }
         await channel.invalidateBinding(operation: MIDIKeyCommandBindingCatalog.split.operation)
-        return failure(true)
+        return failure(true, "split_readback")
     }
 }

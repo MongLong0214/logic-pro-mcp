@@ -269,9 +269,12 @@ def typist_state(it):
     owned = window is not None and field is not None and it.get(field, "AXWindow") == window
     front = it.AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
     actual = front.processIdentifier() if front is not None else None
-    return dict(expected_pid=pid, front_pid=actual, bundle=front.bundleIdentifier() if front is not None else None,
+    raw = launch_services_front()
+    match = re.search(r"=\s*(\d+)", raw)
+    owner = int(match[1]) if match else None
+    return dict(expected_pid=pid, front_pid=actual, launch_pid=owner, launch_services=raw, bundle=front.bundleIdentifier() if front is not None else None,
                 exit_status=status, title=title, focus=role, field_in_window=owned,
-                ready=status is None and actual == pid and title == "Recipe typing" and role == "AXTextArea" and owned)
+                ready=status is None and actual == owner == pid and title == "Recipe typing" and role == "AXTextArea" and owned)
 
 
 def bring_typist(it, limit=15):
@@ -299,7 +302,7 @@ def bring_typist(it, limit=15):
                 state["diagnostic_error"] = repr(error)
             it.note(typist_timeout=state)
             raise RuntimeError(f"Typing window not ready {state}")
-        if state["front_pid"] != it.typist.pid:
+        if state["front_pid"] != it.typist.pid or state["launch_pid"] != it.typist.pid:
             app = it.AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(it.typist.pid)
             if app is not None:
                 activation = bool(app.activateWithOptions_(2))
@@ -328,6 +331,9 @@ def background(it, pool, op, params, expected, internal=None):
     try:
         loop = NSRunLoop.currentRunLoop()
         start = len(packets(it))
+        if op == "edit.split":
+            it.note(split_position=position_fields(it), **window_state(it))
+            check_focus()
         typing = typist_state(it)
         require(typing["ready"], ("lost typing focus before dispatch", typing))
         call = pool.submit(it.type_while, lambda: it.call(op, params))
@@ -347,7 +353,12 @@ def background(it, pool, op, params, expected, internal=None):
         it.note(op=op, typist=typing, activations=activations, stayed=stayed, sent=sent, typed=it.sent, arrived=arrived)
         require(typing["ready"] and stayed and it.stayed() and all(pid == it.typist.pid for pid in activations)
                 and it.sent and arrived, ("focus or typing", typing, activations, it.sent, arrived))
-        require(sent == expected, (op, "MIDI", sent))
+        if op == "edit.split" and expected and refused:
+            try:
+                it.note(refused_position=position_fields(it), transport_diagnostic=it.resource("logic://transport/state"))
+            except Exception as error:
+                it.note(transport_diagnostic_error=repr(error))
+        require(sent == expected, (op, "MIDI", sent, reply))
         if expected:
             require(not refused and reply.get("verified") is True, (op, reply.get("state"), reply.get("hint")))
         else:
@@ -463,12 +474,7 @@ def show_all(it):
         return it.get(boxes[0], "AXValue") if boxes else None
 
     if hide_box() != 1:
-        menu = it.get(it.app(), "AXMenuBar")
-        track, = [e for e in it.ax.children(menu) if it.get(e, "AXTitle") == "Track"]
-        toggle, = [e for sub in it.ax.children(track) for e in it.ax.children(sub)
-                   if it.get(e, "AXTitle") == "Toggle Hide View"]
-        require(it.get(toggle, "AXEnabled") == 1 and it.ax.perform(toggle, "AXPress") == 0,
-                "Toggle Hide View unavailable")
+        track_menu(it, "Toggle Hide View")
         time.sleep(.5)
     require(hide_box() == 1, "cannot confirm Show/Hide Hidden Tracks")
     slider, = [e for e, _ in it.ax.walk(it.window(), 5)
@@ -494,6 +500,26 @@ def verify_internal_focus(it, project_window, internal):
             ("internal focus changed", window_state(it)))
 
 
+def text_entry(it, field):
+    current = it.get(it.app(), "AXFocusedUIElement")
+    readings = {}
+    for key in ("AXRole", "AXFocused", "AXSelectedTextRange", "AXSelectedText", "AXNumberOfCharacters"):
+        status, value = it.ax.f["AXUIElementCopyAttributeValue"](field, key, None)
+        readings[key] = (status, value)
+    it.note(text_field=readings, current_is_field=current == field,
+            current_role=it.get(current, "AXRole") if current is not None else None)
+    return (current == field and readings["AXRole"] == (0, "AXTextField")
+            and readings["AXFocused"] == (0, True)
+            and readings["AXSelectedTextRange"][0] == 0 and readings["AXSelectedTextRange"][1] is not None)
+
+
+def track_menu(it, title):
+    menu = it.get(it.app(), "AXMenuBar")
+    track, = [e for e in it.ax.children(menu) if it.get(e, "AXTitle") == "Track"]
+    item, = [e for sub in it.ax.children(track) for e in it.ax.children(sub) if it.get(e, "AXTitle") == title]
+    require(it.get(item, "AXEnabled") == 1 and it.ax.perform(item, "AXPress") == 0, (title, "unavailable"))
+
+
 def wrong_focus(it, pool, before, point):
     it.bring(it.L.LOGIC_BUNDLE)
     focus(it)
@@ -510,12 +536,11 @@ def wrong_focus(it, pool, before, point):
         internal = it.get(it.app(), "AXFocusedUIElement")
         require(any(e == internal for e, _ in it.ax.walk(pane, 10)), "Piano Roll lacks focus")
     else:
-        header = it.headers()[before[0][0]]
-        internal, = [e for e in it.ax.children(header) if it.get(e, "AXRole") == "AXTextField"]
-        it.ax.set(internal, "AXFocused", True)
+        require(it.read_tracks_selected() == [before[0][0]], "target track not exclusively selected")
+        track_menu(it, "Rename Track")
         time.sleep(.3)
-        require(it.get(internal, "AXFocused") == 1 and it.get(internal, "AXSelectedTextRange") is not None,
-                "track name is not in text entry")
+        internal = it.get(it.app(), "AXFocusedUIElement")
+        require(internal is not None and text_entry(it, internal), "track name is not in text entry")
     verify_internal_focus(it, it.window(), internal)
     it.note(case=point, **window_state(it))
     _, _, flags = selection(it, point, before)
@@ -526,6 +551,94 @@ def wrong_focus(it, pool, before, point):
     if point == "piano_roll":
         it.steps([{"call": "navigate.toggle_view", "params": {"view": "piano_roll"}}], {})
     focus(it)
+
+
+def display_popup(it):
+    popup, = [e for e, _ in it.ax.walk(it.window(), 5) if it.get(e, "AXRole") == "AXPopUpButton"
+              and it.get(e, "AXDescription") == "Display Mode"]
+    return popup
+
+
+def position_fields(it):
+    groups = [e for e, _ in it.ax.walk(it.window(), 6) if it.get(e, "AXRole") == "AXGroup"
+              and it.get(e, "AXDescription") == "Playhead Position"]
+    return [(it.get(e, "AXDescription"), it.get(e, "AXValue"), it.get(e, "AXValueDescription"))
+            for group in groups for e, _ in it.ax.walk(group, 5) if it.get(e, "AXRole") == "AXSlider"]
+
+
+def display_menu(it, popup):
+    menus = [e for e in it.ax.children(popup) if it.get(e, "AXRole") == "AXMenu"]
+    if not menus:
+        # Logic 13 can omit the menu from AXChildren. Follow ControlBarDisplayMode.unlistedMenu.
+        import objc
+        from Foundation import NSBundle
+        api = {}
+        objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), api,
+                                 [("AXUIElementCopyElementAtPosition", b"i@ffo^@")])
+        x, y, _, h = it.ax.frame(popup)
+        status, hit = api["AXUIElementCopyElementAtPosition"](it.app(), x+20, y+h+20, None)
+        for _ in range(4):
+            if status or hit is None:
+                break
+            if it.get(hit, "AXRole") == "AXMenu":
+                menus.append(hit)
+                break
+            hit = it.get(hit, "AXParent")
+    require(len(menus) == 1 and it.get(menus[0], "AXParent") == popup, "Display Mode menu not owned")
+    return menus[0]
+
+
+def set_display(it, title):
+    require(it.get(it.app(), "AXFocusedWindow") == it.window(), "fixture not focused for display change")
+    popup = display_popup(it)
+    if it.get(popup, "AXValue") == title:
+        return
+    it.ax.perform(popup, "AXShowMenu")
+    time.sleep(.35)
+    try:
+        menu = display_menu(it, popup)
+    except Exception:
+        it.ax.perform(popup, "AXCancel")
+        raise
+    items = [e for e, _ in it.ax.walk(menu, 2) if it.get(e, "AXRole") == "AXMenuItem"]
+    names = [it.get(e, "AXTitle") for e in items]
+    it.note(display_choices=names, requested=title)
+    if names.count(title) != 1 or it.get(items[names.index(title)], "AXEnabled") != 1:
+        it.ax.perform(menu, "AXCancel")
+        raise RuntimeError(("display mode unavailable", title, names))
+    it.ax.perform(items[names.index(title)], "AXPress")
+    for _ in range(20):
+        time.sleep(.1)
+        if it.get(display_popup(it), "AXValue") == title:
+            return
+    it.ax.perform(menu, "AXCancel")
+    raise RuntimeError(("display mode did not settle", title, it.get(display_popup(it), "AXValue")))
+
+
+def ensure_beats(it):
+    original = it.get(display_popup(it), "AXValue")
+    require(original, "unreadable original display mode")
+    it.note(original_display=original, position_fields=position_fields(it))
+    if original != "Beats":
+        it.original_display = (it.copy, original)
+        set_display(it, "Beats")
+    for _ in range(20):
+        fields = position_fields(it)
+        if [str(name).lower() for name, _, _ in fields] == ["bar", "beat", "division", "tick"]:
+            it.note(beats_fields=fields)
+            return
+        time.sleep(.1)
+    raise RuntimeError(("incomplete playhead display", fields))
+
+
+def restore_display(it):
+    saved = vars(it).get("original_display")
+    if saved:
+        path, title = saved
+        require(path == it.copy, "display belongs to another fixture")
+        it.bring(it.L.LOGIC_BUNDLE)
+        set_display(it, title)
+        it.original_display = None
 
 
 def prepare(it):
@@ -541,6 +654,7 @@ def prepare(it):
     require(start + 1 < end, (start, end))
     it.steps([{"call": "edit.duplicate"}], states)
     selection(it, "duplicated")
+    ensure_beats(it)
     it.steps([{"call": "transport.goto_position", "params": {"position": f"{start+1}.1.1.1"}}], states)
     selection(it, "positioned")
     show_all(it)
@@ -620,6 +734,7 @@ def exercise(it, pool, passed, errors):
     it.bring(it.L.LOGIC_BUNDLE)
     require(it.read_document_count() == 1 and it.osa("get path of every document") == str(it.copy),
             "cannot prove ownership of first fixture")
+    restore_display(it)
     it.close_own()
     open_copy(it, project)
     before = prepare(it)
@@ -703,6 +818,10 @@ def main():
                     process.kill()
                     process.wait()
         try:
+            restore_display(it)
+        except Exception as error:
+            errors["cleanup"] = failure(it, error)
+        try:
             if it.copy is not None and it.copy.exists():
                 path = json.dumps(str(it.copy), ensure_ascii=False)
                 script = f'''tell application "Logic Pro"
@@ -716,7 +835,8 @@ def main():
             for path in copies:
                 if path.exists():
                     shutil.rmtree(path)
-            passed.add("cleanup")
+            if "cleanup" not in errors:
+                passed.add("cleanup")
         except Exception as error:
             errors["cleanup"] = failure(it, error)
         it.record.close()
