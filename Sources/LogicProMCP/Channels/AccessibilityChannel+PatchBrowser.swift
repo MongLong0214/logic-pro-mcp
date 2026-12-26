@@ -435,15 +435,33 @@ extension AccessibilityChannel {
                     guard text(chip), AXHelpers.performAction(browser.field, "AXConfirm", runtime: ax),
                           await waitForEffect(0.5, { browser.filterButtons(chip).count == 1 }) else { break }
                 }
-                if browser.chips != chips { failed.append("chips") }
-                if !text(typed) { failed.append("text") }
+                // AXConfirm can publish the chip before rebuilding the table and
+                // clearing the editor. Restore unconfirmed text after that redraw.
                 if !chips.isEmpty || switched {
-                    if !(await waitForEffect(1, { ranges.count(table) == priorCount })) { failed.append("filtered_rows") }
+                    var matched = false
+                    if !(await waitForEffect(1, {
+                        let same = ranges.count(table) == priorCount
+                        defer { matched = same }
+                        return matched && same
+                    })) { failed.append("filtered_rows") }
+                    mark("filters_rebuilt")
                 }
+                if browser.chips != chips { failed.append("chips") }
                 if let bar, let offset {
                     if position() != offset { _ = AXHelpers.setAttribute(bar, "AXValue", offset, runtime: ax) }
                     if position() != offset { failed.append("scroll") }
                 } else { failed.append("scroll_unreadable") }
+                let editor = browser.searchText
+                if editor == "" && !typed.isEmpty,
+                   AXHelpers.getChildren(browser.panel, runtime: ax).contains(where: { CFEqual($0, browser.field) }) {
+                    _ = text(typed)
+                }
+                if !typed.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+                let observed = typed.isEmpty ? browser.searchText : PatchBrowser(in: window, runtime: ax)?.searchText
+                if observed != typed { failed.append("text") }
+                if !typed.isEmpty {
+                    mark("text_readback blank_before=\(editor == "") matched=\(observed == typed)")
+                }
                 if !forFallback, !(await close()) { failed.append("visibility") }
                 mark("restore_end")
                 return ["browser_restored": failed.isEmpty, "browser_unrestored": failed]
