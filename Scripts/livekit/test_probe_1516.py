@@ -29,6 +29,41 @@ class ObserverTests(TestCase):
         ax.walk = lambda node, depth, level=0: L.AX.walk(ax, node, depth, level)
         ax.f = {"AXUIElementCopyAttributeValue": lambda node, key, _: (0, self.it.get(node, key))}
 
+    @patch.object(probe.time, "sleep")
+    def test_tracks_page_fits_saved_mixer_layout_and_refuses_remaining_overflow(self, _sleep):
+        it = self.it
+        self.tree.update(window=["hide", "vertical", "horizontal"], scroll=["h", "v"])
+        self.fields.update({
+            "app": dict(AXFocusedWindow="window"),
+            "hide": dict(AXRole="AXCheckBox", AXDescription="Show/Hide Hidden Tracks", AXValue=1),
+            "vertical": dict(AXRole="AXSlider", AXDescription="Vertical Zoom", AXValue=0),
+            "horizontal": dict(AXRole="AXSlider", AXDescription="Horizontal Zoom", AXValue=0),
+            "area": dict(AXParent="scroll"),
+            "h": dict(AXRole="AXScrollBar", AXOrientation="AXHorizontalOrientation", AXEnabled=False, AXValue=0),
+            "v": dict(AXRole="AXScrollBar", AXOrientation="AXVerticalOrientation", AXEnabled=True, AXValue=22/69),
+        })
+        it.inside.return_value = "area"
+        it.pane.return_value = None
+        frames = dict(scroll=(562, 198, 1358, 104), area=(562, 176, 1341, 156))
+        it.ax.frame.side_effect = frames.get
+        it.headers.return_value = []
+        it.read_mixer_visible.return_value = True
+        def fit():
+            it.read_mixer_visible.return_value = False
+            frames.update(scroll=(562, 198, 1358, 500), area=(562, 198, 1341, 156))
+            self.fields["v"].update(AXEnabled=False, AXValue=0)
+        it.fit_rail.side_effect = fit
+        probe.show_all(it)
+        it.fit_rail.assert_called_once()
+        self.fields["v"].update(AXEnabled=True, AXValue=22/69)
+        it.fit_rail.side_effect = None
+        with self.assertRaisesRegex(RuntimeError, "incomplete Tracks page.*AXVerticalOrientation"):
+            probe.show_all(it)
+        self.fields["v"].update(AXEnabled=False, AXValue=0)
+        frames["area"] = (562, 176, 1341, 156)
+        with self.assertRaisesRegex(RuntimeError, "incomplete Tracks page.*176"):
+            probe.show_all(it)
+
     def test_nested_button_when_first_group_only_has_play(self):
         self.assertEqual(probe.click(self.it), 1)
         reading = self.it.note.call_args.kwargs["metronome"]
@@ -163,10 +198,12 @@ class ObserverTests(TestCase):
             with self.assertRaisesRegex(RuntimeError, "42.*41.*Split - Tracks"):
                 probe.bring_typist(it, limit=0)
 
-    def test_diagnostic_includes_origin_and_window(self):
+    @patch.object(probe, "tracks_page", return_value={"viewport": [562, 198, 1358, 104]})
+    def test_diagnostic_includes_origin_and_window(self, _page):
         self.it.front.return_value = "com.apple.logic10"
         try:
             raise ValueError("sample")
         except ValueError as error:
             detail = probe.failure(self.it, error)
         self.assertRegex(detail, r"test_probe_1516.py:\d+ .*sample.*Split - Tracks")
+        self.assertIn('"viewport": [562, 198, 1358, 104]', detail)

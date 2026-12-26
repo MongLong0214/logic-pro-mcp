@@ -103,6 +103,10 @@ def failure(it, error):
         state = window_state(it)
     except Exception as diagnostic:
         state = {"window_read_error": repr(diagnostic)}
+    try:
+        state["tracks"] = tracks_page(it)
+    except Exception as diagnostic:
+        state["tracks_read_error"] = repr(diagnostic)
     it.note(exception=traceback.format_exc(), **state)
     return f"{frame.filename}:{frame.lineno} {error!r} {json.dumps(state, default=str, ensure_ascii=False)}"
 
@@ -346,7 +350,30 @@ def focus(it):
     require(it.get(it.app(), "AXFocusedUIElement") == group, "Tracks group did not keep focus")
 
 
+def tracks_page(it):
+    area = it.inside(8, "AXGroup", "trackContentExplicit")
+    require(area is not None, "Tracks content missing")
+    scroll = it.get(area, "AXParent")
+    require(scroll is not None, "Tracks viewport missing")
+    axes = [(it.get(e, "AXOrientation"), it.get(e, "AXEnabled"), it.get(e, "AXValue"))
+            for e in it.ax.children(scroll) if it.get(e, "AXRole") == "AXScrollBar"]
+    panes = {}
+    for name in ("mixer", "editors", "smartControls"):
+        button = it.pane(name)
+        panes[name] = it.get(button, "AXValue") if button is not None else None
+    zoom = [(it.get(e, "AXDescription"), it.get(e, "AXValue")) for e, _ in it.ax.walk(it.window(), 5)
+            if it.get(e, "AXRole") == "AXSlider" and it.get(e, "AXDescription") in ("Horizontal Zoom", "Vertical Zoom")]
+    return dict(axes=axes, viewport=it.ax.frame(scroll), content=it.ax.frame(area),
+                mixer_visible=it.read_mixer_visible(), panes=panes, zoom=zoom,
+                headers=[it.ax.frame(h) for h in it.headers()])
+
+
 def show_all(it):
+    require(it.get(it.app(), "AXFocusedWindow") == it.window(), "fixture lost focus before fitting Tracks")
+    it.note(before_fit=tracks_page(it))
+    # Zoom alone left only 104 points of vertical space in the December run.
+    it.fit_rail()
+
     def hide_box():
         boxes = [e for e, _ in it.ax.walk(it.window(), 8) if it.get(e, "AXRole") == "AXCheckBox"
                  and (it.get(e, "AXDescription") or "").split("   ")[0] == "Show/Hide Hidden Tracks"]
@@ -362,18 +389,21 @@ def show_all(it):
                 "Toggle Hide View unavailable")
         time.sleep(.5)
     require(hide_box() == 1, "cannot confirm Show/Hide Hidden Tracks")
-    for name in ("Vertical Zoom", "Horizontal Zoom"):
-        slider, = [e for e, _ in it.ax.walk(it.window(), 5)
-                   if it.get(e, "AXRole") == "AXSlider" and it.get(e, "AXDescription") == name]
-        it.ax.set(slider, "AXValue", 0.0)
+    slider, = [e for e, _ in it.ax.walk(it.window(), 5)
+               if it.get(e, "AXRole") == "AXSlider" and it.get(e, "AXDescription") == "Horizontal Zoom"]
+    it.ax.set(slider, "AXValue", 0.0)
     time.sleep(.5)
-    area = it.inside(8, "AXGroup", "trackContentExplicit")
-    scroll = it.get(area, "AXParent")
-    axes = [(it.get(e, "AXOrientation"), it.get(e, "AXEnabled"), it.get(e, "AXValue"))
-            for e in it.ax.children(scroll) if it.get(e, "AXRole") == "AXScrollBar"]
-    it.note(axes=axes, viewport=it.ax.frame(scroll), content=it.ax.frame(area))
-    require(len(axes) == 2 and all(enabled == 0 and value in (0, 1) for _, enabled, value in axes),
-            ("incomplete Tracks page", axes))
+    page = tracks_page(it)
+    it.note(after_fit=page)
+    axes = page["axes"]
+    require(page["viewport"] and page["content"], ("missing Tracks geometry", page))
+    x, y, w, h = page["viewport"]
+    left, top, width, height = page["content"]
+    require(len(axes) == 2 and {a[0] for a in axes} == {"AXHorizontalOrientation", "AXVerticalOrientation"}
+            and all(enabled == 0 and value in (0, 1) for _, enabled, value in axes)
+            and width > 0 and height > 0 and x <= left and y <= top
+            and left + width <= x + w and top + height <= y + h,
+            ("incomplete Tracks page", page))
 
 
 def verify_internal_focus(it, project_window, internal):
