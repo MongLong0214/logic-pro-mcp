@@ -206,7 +206,7 @@ extension LogicProjectData {
                 continue
             }
             var chunk = raw(i)
-            if let v = plan.decremented[i] { Self.put16(&chunk, hdr + TrackAdd.seqIndexAt, v) }
+            if let v = plan.decremented[i] { Self.put16(&chunk, hdr + TrackAdd.seqIndexAt + (try sequenceShift(r)), v) }
             if i == plan.tableAt {
                 chunk = Array(chunk[..<hdr]) + plan.table
                 Self.put32(&chunk, 28, plan.table.count)

@@ -40,6 +40,7 @@ enum SessionOrganizePlanner {
         let targetRef: String
         let group: Group?
         let name: String?
+        var color: String? = nil
     }
 
     /// Whole-token keywords for Latin-script names, substrings for CJK names. The words are track-name
@@ -258,7 +259,7 @@ enum SessionOrganizePlanner {
                 "signal": classification.signal.rawValue,
             ])
             let cleaned = clean(input.name, taken: assigned.union(inputs.filter { $0.trackIndex != input.trackIndex }.map { cleanName($0.name) }))
-            let newName = override?.name ?? cleaned.name
+            let newName = override?.name ?? (classification.signal == .none ? input.name : cleaned.name)
             assigned.insert(newName)
             if override?.name == nil, let reason = cleaned.left { kept.append(["target_ref": ref, "name": input.name, "reason": reason]) }
             if !newName.isEmpty, !newName.utf8.elementsEqual(input.name.utf8) {
@@ -277,7 +278,7 @@ enum SessionOrganizePlanner {
                 }
                 steps.append(step)
             }
-            if let color = groupColor[classification.group] {
+            if let color = override?.color ?? groupColor[classification.group] {
                 steps.append([
                     "kind": "color", "target_ref": ref, "group": classification.group.rawValue,
                     "color": color, "executable": false,
@@ -327,6 +328,15 @@ enum SessionOrganizePlanner {
                 ])
             }
         }
+        if moveWithheld == nil {
+            for group in order where group != .other {
+                let members = organizable.filter { $0.group == group }.compactMap { $0.input.targetRef }
+                guard members.count > 1 else { continue }
+                steps.append(["kind": "stack", "stack": "folder", "group": group.rawValue,
+                              "members": members, "executable": false,
+                              "reason": "Live stack membership and its conditional inverse cannot be verified."])
+            }
+        }
         let total = organizable.count
         return [
             "schema": schema,
@@ -351,14 +361,34 @@ enum SessionOrganizePlanner {
         ]
     }
 
-    /// Parses `overrides: [{target_ref, group?, name?}]`. Returns nil on any malformed entry.
+    /// Only an explicit name-only request can become a rename Saga. Never
+    /// drop other requested effects to manufacture an executable subset.
+    static func namingIntent(_ plan: [String: Any]) -> [String: Value]? {
+        guard let snapshot = plan["snapshot_id"] as? String, let project = plan["project_ref"] as? String,
+              let unmatched = plan["unmatched_overrides"] as? [String], unmatched.isEmpty,
+              let steps = plan["steps"] as? [[String: Any]] else { return nil }
+        var targets: [Value] = [], names: [Value] = []
+        for step in steps where step["kind"] as? String == "rename" {
+            guard step["executable"] as? Bool == true, let ref = step["target_ref"] as? String,
+                  let name = step["to"] as? String else { return nil }
+            let handle = Value.string("track_\(targets.count)")
+            targets.append(.object(["handle": handle, "track_ref": .string(ref)]))
+            names.append(.object(["target": handle, "name": .string(name)]))
+        }
+        guard !names.isEmpty, names.count <= SagaWire.maxPlanSteps else { return nil }
+        return ["snapshot_id": .string(snapshot), "names": .array(names),
+                "policy": .object(["schema": .string(ProjectSessionAudit.intentPolicySchema),
+                                   "project_ref": .string(project), "targets": .array(targets)])]
+    }
+
+    /// Parses `overrides: [{target_ref, group?, name?, color?}]`. Returns nil on any malformed entry.
     static func parseOverrides(_ value: Value?) -> [Override]? {
         guard let value else { return [] }
         guard case .array(let entries) = value, entries.count <= 256 else { return nil }
         var result: [Override] = []
         for entry in entries {
             guard case .object(let object) = entry,
-                  Set(object.keys).isSubset(of: ["target_ref", "group", "name"]),
+                  Set(object.keys).isSubset(of: ["target_ref", "group", "name", "color"]),
                   case .string(let ref)? = object["target_ref"], ref.hasPrefix("trk_") else { return nil }
             var group: Group?
             if let raw = object["group"] {
@@ -370,8 +400,13 @@ enum SessionOrganizePlanner {
                 guard case .string(let text) = raw, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
                 name = text
             }
-            guard group != nil || name != nil, !result.contains(where: { $0.targetRef == ref }) else { return nil }
-            result.append(.init(targetRef: ref, group: group, name: name))
+            var color: String?
+            if let raw = object["color"] {
+                guard case .string(let text) = raw, groupColor.values.contains(text) else { return nil }
+                color = text
+            }
+            guard group != nil || name != nil || color != nil, !result.contains(where: { $0.targetRef == ref }) else { return nil }
+            result.append(.init(targetRef: ref, group: group, name: name, color: color))
         }
         return result
     }

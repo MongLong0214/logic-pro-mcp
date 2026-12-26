@@ -758,6 +758,14 @@ enum OfflineProjectEditor {
             return refuse("invalid_params", "\(error)")
         }
 
+        if let plan = request.organize {
+            guard let identity = try? OfflineOrganize.identity(request.source),
+                  identity == plan.json["bundle_identity"], canonical(URL(fileURLWithPath: request.source)) == source,
+                  let current = try? load(source), OfflineOrganize.sha256(current.bytes) == plan.sourceSHA256 else {
+                return refuse("stale_snapshot", "The source bundle changed before writing.")
+            }
+            if Task.isCancelled { return refuse("cancelled", "Cancelled before creating the copy.") }
+        }
         // Write: a copy we create, or the owned project after a backup beside it.
         var backup: URL?
         var copied = false
@@ -783,6 +791,9 @@ enum OfflineProjectEditor {
                     throw LogicProjectData.Failure.outOfRange("the project's media folder already holds a different file named \(dest.lastPathComponent); rename the WAV before importing it")
                 }
             }
+            if request.organize != nil && Task.isCancelled {
+                return refuse("cancelled", "Cancelled before writing edits.", ["write_attempted": copied, "path": target.path])
+            }
             try Data(edited.bytes).write(to: projectDataURL(target), options: .atomic)
             if request.destination != nil { recordOwned(target, ledger: ownershipLedger) }
         } catch {
@@ -796,6 +807,10 @@ enum OfflineProjectEditor {
         var leftOpen = false
         var verified: LogicProjectData?
         for round in 1...2 where failure == nil {
+            if request.organize != nil && Task.isCancelled {
+                failure = "Cancelled before verification round \(round)"
+                break
+            }
             let r = await roundTrip(target: target, ops: request.operations, expected: expected, session: session, verified: &verified)
             rounds.append(r.report.merging(["round": round]) { a, _ in a })
             failure = r.failure
@@ -834,7 +849,7 @@ enum OfflineProjectEditor {
         if let failure {
             // Sorted JSON previews otherwise end in the full expected snapshot, before the hint.
             json["diagnostic"] = "Round \(rounds.count): \(failure)"
-            var error = "readback_mismatch"
+            var error = request.organize != nil && Task.isCancelled ? "cancelled" : "readback_mismatch"
             if leftOpen {
                 // Never replace a bundle under an open document: its next save would overwrite it.
                 error = "document_left_open"

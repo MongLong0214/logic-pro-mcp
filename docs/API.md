@@ -575,6 +575,10 @@ When the input needs changing, the canonical `input_<handle>` step reuses the ch
 
 These modes share the existing Saga lifecycle deadline, mutation claim and session journal; `logic_system.saga_status` and `saga_cancel` use the same key. A repeated matching key returns the retained terminal outcome even after baseline expiry, not a fresh goal verification. A different plan/digest conflicts, an evicted body never re-executes, and a restarted session cannot recover old plans. Plans that never began must still be retained when applied. Generic Saga wire view steps remain unavailable. Native qualification, other presentation tasks, routing/naming coupling and complete whole-project repairs remain open.
 
+For an open project, `organize_plan` accepts a named `color` in a `target_ref` override. The preview marks color steps as non-executable. Unclassified tracks keep their names unless an override supplies a name or classifies the track.
+
+With an open project and `steps: ["name"]`, `organize_plan` requests a retained canonical repair plan for 1–16 name changes. Review its blocked reasons before submitting its ID and digest to `apply_session_repair`. Use the same idempotency key for retries. The journal reports `step_status` by canonical step ID. Color, move and folder stack suggestions remain preview-only.
+
 #### Organize a closed project
 
 1. `organize_plan { path, overrides?, order?, steps? }` reads a saved, closed `.logicx` and writes nothing. The answer holds:
@@ -584,6 +588,8 @@ These modes share the existing Saga lifecycle deadline, mutation claim and sessi
    - `left_alone`: rows that keep their place, with the reason: existing stacks, tracks of an unknown kind, rows that are not audio or software instrument tracks.
    - `source_sha256`, `digest`, and `apply`: the parameters for step 2.
 2. `offline_edit` with the parameters in `apply`, plus `destination` (a new absolute `.logicx` path) and `confirmed: true`, writes the plan to a copy. The original is never changed. Logic opens, saves and closes the copy twice, and State A needs `result` in the file Logic saved. `organize` in the answer gives each step's status (`done`, `failed`, `not_run`) and the track list read. If the file or the options are not the planned ones, the answer is `stale_snapshot` and nothing is written.
+
+The digest binds the source path, resolved bundle path, device and inode, file contents and options, including choices that make no difference to this preview. Generate a new preview after changing any of them. If verification fails or the run is cancelled, `residual` identifies steps whose effects are still present in the copy. Check the overall result before using the copy.
 
 | Option | Meaning |
 |---|---|
@@ -603,6 +609,8 @@ A track's kind comes from the first of these that is sure:
 5. `name_keyword`: a word in the track's name. It decides only when nothing above speaks against it.
 
 A folder that holds several kinds, such as `Mellotron`, is not sure. When nothing is sure and the evidence disagrees, the track is left alone and the reason names both sides. `regions` counts the audio, MIDI and Session Player regions; audio and MIDI alone do not tell a kind.
+
+`instrument_component` records a uniquely identified instrument’s manufacturer and component codes when available. Only recognized Logic codes establish an instrument group. A display name alone cannot identify a plug-in. Unclassified tracks receive no automatic name cleanup.
 
 Name cleanup removes audio file extensions, underscores, double spaces and the marks of a copy: Logic's `*copied` and `Copy of …` and the Finder's `copy`, `copy 2`, in the ten languages of Logic. `rules` in the step says which applied. A single "copy" may be part of the name, so it is removed only when a track with the bare name exists, and the copy becomes `Kick 2`; otherwise the name stays and is listed in `left_alone`.
 
