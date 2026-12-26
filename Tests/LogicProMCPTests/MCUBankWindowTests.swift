@@ -810,6 +810,41 @@ struct MCUStripIdentityTests {
         #expect(fields["selection_before_unread"] as? String != nil)
     }
 
+    @Test(arguments: [3, 11, 19], ["success", "anchor", "destination"])
+    func duplicateNameReturnsToVerifiedBank(target: Int, scenario: String) async throws {
+        let names = (0..<24).map { $0 % 8 == 3 ? "Bass" : String(format: "T%02d", $0) }
+        let windows = (0..<3).map { LCDBankSurface.stripsRow(names, from: $0 * 8) }
+        let surface = LCDBankSurface(response: .strips(names))
+        let channel = MCUChannel(transport: surface, cache: StateCache(),
+            axReadback: .init(readSelectedTrack: { await surface.buttonPresses.last?.track ?? 9 }),
+            stripNames: { indexedLCDNames(windows) }, sleep: { _ in })
+        await surface.attach(channel: channel)
+        await surface.seedUpperRow(windows[0])
+        let moved = await channel.execute(operation: "mixer.bank", params: ["direction": "right"])
+        try #require(channelResultIsVerified(moved))
+        if scenario == "anchor" {
+            await surface.setResponse(.windows([bank3Row, windows[1]], start: 1))
+        } else if scenario == "destination" {
+            await surface.setResponse(.windows([windows[0], windows[1], bank3Row], start: 1))
+        }
+        let result = await channel.execute(operation: "track.select", params: ["index": String(target)])
+        let fields = try #require(decodedJSONObject(result.message))
+        let restored = try #require(fields["bank_restored"] as? Bool)
+        #expect(restored)
+        #expect(fields["bank_bookkeeping_after"] as? Int == 1)
+        #expect(await channel.currentBank == 1)
+        let steps = try #require(fields["step_windows"] as? [String])
+        #expect(steps.last == windows[1])
+        if scenario == "anchor" || (scenario == "destination" && target == 19) {
+            #expect(result.isNotSent)
+            #expect(await surface.buttonPresses.isEmpty)
+        } else {
+            #expect(channelResultIsVerified(result))
+            #expect(await surface.buttonPresses == [.init(function: .select, track: target)])
+            if scenario == "success" { #expect(await surface.stripOffset == 8) }
+        }
+    }
+
     @Test func identicalBanksDoNotProveTheLeftEdge() async {
         let windows = Array(repeating: bank0Row, count: 4)
         let surface = LCDBankSurface(response: .windows(windows, start: 3))
