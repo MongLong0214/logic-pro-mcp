@@ -32,7 +32,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     name: candidate-package
     runs-on: macos-15-intel
-    timeout-minutes: 45
+    # The universal build took 27 to 40 min on these Intel Macs, and 42 min were not enough for v3.23.0
+    # (run 51819712408, 2026-12-26: stopped while it linked the last product).
+    timeout-minutes: 90
     outputs:
       artifact-name: ${{ steps.artifact-name.outputs.name }}
     steps:
