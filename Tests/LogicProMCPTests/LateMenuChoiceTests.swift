@@ -88,10 +88,12 @@ final class LateMenuClock: @unchecked Sendable {
         #expect(after ? bodyWriteAttempted : !bodyWriteAttempted)
         #expect(body["observed"] as? String == (after ? "picked" : "original"))
         if after {
+            #expect(writeAttempted)
             #expect(body["state"] as? String == "A")
             #expect(body["steps_confirmed"] as? [String] == ["picked"])
             #expect(body["cancel_received"] as? String == "after_change")
         } else {
+            #expect(!writeAttempted)
             #expect(body["state"] as? String == "C")
             #expect(body["error"] as? String == "cancelled")
         }
@@ -123,9 +125,11 @@ final class LateMenuClock: @unchecked Sendable {
         let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
         #expect(after ? bodyWriteAttempted : !bodyWriteAttempted)
         if after {
+            #expect(writeAttempted)
             #expect(body["state"] as? String == "A")
             #expect(body["after"] as? String == fixture.currentValue)
         } else {
+            #expect(!writeAttempted)
             #expect(body["state"] as? String == "C")
             #expect(body["error"] as? String == "cancelled")
         }
@@ -302,8 +306,12 @@ final class LateMenuClock: @unchecked Sendable {
         let bodyEffectUnknown = try #require(body["effect_unknown"] as? Bool)
         #expect(guarded ? !bodyEffectUnknown : bodyEffectUnknown)
         if guarded {
+            #expect(!writeAttempted)
+            #expect(!effectUnknown)
             #expect(body["last_write_boundary"] == nil)
         } else {
+            #expect(writeAttempted)
+            #expect(effectUnknown)
             #expect(body["last_write_boundary"] as? String == "routed_write")
         }
     }

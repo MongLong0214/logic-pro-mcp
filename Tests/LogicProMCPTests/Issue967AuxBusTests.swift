@@ -76,7 +76,12 @@ private final class FakeMixer: @unchecked Sendable {
     var sideChainEntries: [(String, [String])] = [("오디오", ["오디오 1 (Audio 1)  (오디오 1)", "오디오 2 (Audio 2)  (오디오 2)"]),
                                                   ("버스", ["Bus 7  (버스 7)"]), ("입력", ["Input 1  (입력 1)"])]
     var hasSideChain = true
+    var noSideChainPlugin: String?
     var firstOpenDoesNothing = false
+    var redrawOpenButton = false
+    var replaceInsertOnOpen = false
+    var insertPresses = 0
+    var untitledSeparator = false
 
     init(tracks: [String] = ["오디오 1", "오디오 2"], strips: [Strip]? = nil) {
         self.tracks = tracks
@@ -336,7 +341,25 @@ private final class FakeMixer: @unchecked Sendable {
                     b.setChildren(slot, [bypass, open, list])
                     b.setAttribute(slot, kAXPositionAttribute as String, axPoint(100, 300 + CGFloat(row) * 20))
                     b.setAttribute(slot, kAXSizeAttribute as String, axSize(58, 16))
-                    on(open) { [unowned self] _ in openEditor(plugin, on: strip.name) }
+                    on(open) { [unowned self] _ in
+                        insertPresses += 1
+                        if replaceInsertOnOpen {
+                            replaceInsertOnOpen = false
+                            redrawPeer(index)
+                            return
+                        }
+                        if redrawOpenButton {
+                            redrawOpenButton = false
+                            let fresh = make(kAXButtonRole as String, "열기")
+                            b.setActionNames(fresh, [kAXPressAction as String])
+                            b.setAttribute(fresh, kAXEnabledAttribute as String, false)
+                            b.setChildren(slot, [bypass, fresh, list])
+                            on(open) { _ in }
+                            on(fresh) { [unowned self] _ in openEditor(plugin, on: strip.name) }
+                            return
+                        }
+                        openEditor(plugin, on: strip.name)
+                    }
                     children.append(slot)
                 }
             }
@@ -418,7 +441,8 @@ private final class FakeMixer: @unchecked Sendable {
             on(item) { [unowned self] _ in pressed.append(title); close(); choose(title) }
             return item
         }
-        b.setChildren(menu, content.map { title, below in
+        let separators = untitledSeparator && !CFEqual(host, area) ? [make(kAXMenuItemRole as String)] : []
+        b.setChildren(menu, separators + content.map { title, below in
             let entry = item(title)
             if !below.isEmpty { let sub = make(kAXMenuRole as String); b.setChildren(sub, below.map(item)); b.setChildren(entry, [sub]) }
             return entry
@@ -460,7 +484,7 @@ private final class FakeMixer: @unchecked Sendable {
         }
         b.setAttribute(editor, kAXCloseButtonAttribute as String, close)
         on(close) { [unowned self] _ in b.setAttribute(app, kAXWindowsAttribute as String, [window]) }
-        b.setChildren(editor, [close, make(kAXCheckBoxRole as String, "바이패스")] + (hasSideChain ? [popup] : []) + names)
+        b.setChildren(editor, [close, make(kAXCheckBoxRole as String, "바이패스")] + (hasSideChain && plugin != noSideChainPlugin ? [popup] : []) + names)
         b.setAttribute(app, kAXWindowsAttribute as String, [editor, window])
     }
     var editorIsOpen: Bool { (b.attributeValue(app, kAXWindowsAttribute as String) as? [AXUIElement])?.count == 2 }
@@ -548,7 +572,7 @@ private final class FakeMixer: @unchecked Sendable {
 struct Issue967AuxBusTests {
     private let timing = AccessibilityChannel.MixerPopupTiming(popup: 0.2, landing: 0.4, poll: 0.001)
     private func request(_ f: FakeMixer, _ journal: SagaJournal, _ params: [String: Value],
-                         removing: Bool = false, epoch: UInt64 = 0, compensatingRepair: Bool = false) async throws -> [String: Any] {
+                         removing: Bool = false, epoch: UInt64 = 0, compensatingRepair: Bool = false, strictSettings: Bool = false) async throws -> [String: Any] {
         let args = params.compactMapValues { $0.stringValue }
         let gate = LogicMutationGate()
         let claim = try #require(gate.tryAcquire(operation: "967-aux-bus"))
@@ -561,7 +585,7 @@ struct Issue967AuxBusTests {
                     return toolTextResult(await AccessibilityChannel.removeAuxBus(params: args, runtime: f.runtime,
                         timing: timing, compensatingRepair: compensatingRepair))
                 }
-                return toolTextResult(await AccessibilityChannel.ensureAuxBus(params: args, runtime: f.runtime, timing: timing))
+                return toolTextResult(await AccessibilityChannel.ensureAuxBus(params: args, runtime: f.runtime, timing: timing, requireInitialSettings: strictSettings))
             }
         }
         guard case .text(let raw, _, _)? = result.content.first else { throw CocoaError(.coderReadCorrupt) }
@@ -578,11 +602,11 @@ struct Issue967AuxBusTests {
         return approved
     }
 
-    private func ensure(_ f: FakeMixer, _ kept: SagaJournal, _ params: [String: String] = [:]) async throws -> [String: Any] {
+    private func ensure(_ f: FakeMixer, _ kept: SagaJournal, _ params: [String: String] = [:], strictSettings: Bool = false) async throws -> [String: Any] {
         let args = ["track": "0"].merging(params) { $1 }.mapValues { Value.string($0) }
         let preview = try await request(f, kept, args)
         guard preview["outcome"] as? String == "preview" else { return preview }
-        return try await request(f, kept, approve(preview, args))
+        return try await request(f, kept, approve(preview, args), strictSettings: strictSettings)
     }
     private func remove(_ f: FakeMixer, _ kept: SagaJournal, _ made: [String: Any]) async throws -> [String: Any] {
         let id = try #require(made["receipt"] as? String)
@@ -867,7 +891,7 @@ struct Issue967AuxBusTests {
     func missingInitialSettingIsNotAReceipt(field: String) async throws {
         let f = FakeMixer()
         f.omitAuxField = field
-        let result = try await ensure(f, SagaJournal())
+        let result = try await ensure(f, SagaJournal(), strictSettings: true)
         #expect(result["state"] as? String == "B")
         #expect(result["receipt"] == nil)
         #expect(result["created_aux"] != nil)
@@ -882,9 +906,91 @@ struct Issue967AuxBusTests {
         if fault == "replacement" { f.redrawPeer(2) }
         if fault == "sidechain" { f.sideChain = "Bus 7  (버스 7)" }
         if fault == "unknown" { f.hasSideChain = false }
-        let refused = try await remove(f, journal, made)
+        let receipt = try #require(made["receipt"] as? String)
+        let refused = try await request(f, journal, ["receipt": .string(receipt), "confirmed": .bool(true)],
+                                        removing: true, compensatingRepair: true)
         #expect(refused["state"] as? String == "C")
         #expect(f.pressed == pressed)
+    }
+
+    @Test(arguments: ["format", "pan", "volume"])
+    func ordinaryCreationReportsUnavailableSettings(field: String) async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.omitAuxField = field
+        let made = try await ensure(f, journal)
+        #expect(made["state"] as? String == "A")
+        let unread = try #require(made["initial_settings_unread"] as? [String])
+        #expect(unread.contains(field))
+        #expect(try await remove(f, journal, made)["state"] as? String == "A")
+    }
+
+    @Test(arguments: [false, true])
+    func onlyAnObservedSideChainConsumerBlocksOrdinaryRemoval(consumer: Bool) async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        let made = try await ensure(f, journal, ["bus": "7", "via": "output"])
+        let pressed = f.pressed
+        f.hasSideChain = consumer
+        if consumer { f.sideChain = "Bus 7  (버스 7)" }
+        let result = try await remove(f, journal, made)
+        if consumer {
+            #expect(result["changed_since"] as? [String] == ["side_chain_consumer"])
+            #expect(f.pressed == pressed)
+        } else {
+            #expect(result["state"] as? String == "A")
+            let unread = try #require(result["side_chain_unread"] as? [String])
+            #expect(unread.contains(where: { $0.contains("Compressor") }))
+        }
+    }
+
+    @Test func unreadInsertDoesNotMaskALaterConsumer() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.strips[0].plugins = ["Channel EQ", "Compressor"]
+        f.noSideChainPlugin = "Channel EQ"
+        let made = try await ensure(f, journal, ["bus": "7", "via": "output"])
+        f.sideChain = "Bus 7  (버스 7)"
+        let pressed = f.pressed
+        let result = try await remove(f, journal, made)
+        let unread = try #require(result["side_chain_unread"] as? [String])
+        #expect(unread.contains(where: { $0.contains("Channel EQ") }))
+        #expect(result["changed_since"] as? [String] == ["side_chain_consumer"])
+        #expect(f.pressed == pressed)
+    }
+
+    @Test func aRenameRedrawWithoutReceiverIdentityCannotIssueAReceipt() async throws {
+        let f = FakeMixer()
+        f.identifyNewAux = false
+        let result = try await ensure(f, SagaJournal(), ["name": "Hall"])
+        #expect(f.strips[2].name == "Hall")
+        #expect(result["state"] as? String == "B")
+        #expect(result["outcome"] as? String == "configuration_partial")
+        #expect(result["receipt"] == nil)
+    }
+
+    @Test func ordinaryRemovalRefusesAnUnidentifiedReceiverBeforeUnlink() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.identifyNewAux = false
+        let made = try await ensure(f, journal, ["bus": "7", "via": "output"])
+        f.redrawPeer(2)
+        let pressed = f.pressed
+        let result = try await remove(f, journal, made)
+        #expect(result["state"] as? String == "C")
+        #expect(result["changed_since"] as? [String] == ["aux_identity"])
+        let attempted = try #require(result["write_attempted"] as? Bool)
+        #expect(!attempted)
+        #expect(f.pressed == pressed)
+        #expect(f.strips[0].output == "버스 7")
+    }
+
+    @Test func ordinaryRemovalLeavesAnUnidentifiedReceiverAfterUnlink() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.identifyNewAux = false
+        let made = try await ensure(f, journal, ["bus": "7", "via": "output"])
+        let result = try await remove(f, journal, made)
+        #expect(result["state"] as? String == "B")
+        #expect(result["landing_failure"] as? String == "aux_identity")
+        #expect(f.strips[0].output == "스테레오 출력")
+        #expect(f.strips.count == 4)
+        #expect(f.strips[2].input == "버스 7")
     }
 
     @Test func cancellationBeforeChoiceRevokesParentEvenWhenChildIsLive() async {
@@ -896,7 +1002,12 @@ struct Issue967AuxBusTests {
         #expect(await ApprovedSessionRepair.parentAllowsChoice(journal, key: "parent"))
         _ = await journal.cancel(idempotencyKey: "parent")
         #expect(await journal.owns(child))
+<<<<<<< HEAD
         #expect(!(await ApprovedSessionRepair.parentAllowsChoice(journal, key: "parent")))
+=======
+        let allowed = await ApprovedSessionRepair.parentAllowsChoice(journal, key: "parent")
+        #expect(!allowed)
+>>>>>>> 679c9451cab7caaae2c84a6fa7adfc0268d50cf8
     }
 
     @Test func allocationProtectsScalarsInsertsAndOrderedParallelKnobs() throws {
@@ -935,8 +1046,13 @@ struct Issue967AuxBusTests {
         let result = try await request(f, journal, approved)
         #expect(result["state"] as? String == "B")
         #expect(result["outcome"] as? String == "configuration_partial")
+<<<<<<< HEAD
         let resultSafeToRetry = try #require(result["safe_to_retry"] as? Bool)
         #expect(!resultSafeToRetry)
+=======
+        let safeToRetry = try #require(result["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
+>>>>>>> 679c9451cab7caaae2c84a6fa7adfc0268d50cf8
         #expect(result["initial_aux"] != nil && result["receipt"] == nil)
         let replay = try await request(f, journal, approved)
         #expect(replay["outcome"] as? String == "configuration_partial")
@@ -966,8 +1082,17 @@ struct Issue967AuxBusTests {
         let id = try #require(made["receipt"] as? String)
         let result = try await request(f, journal, ["receipt": .string(id), "confirmed": .bool(true)],
             removing: true, compensatingRepair: compensating)
+<<<<<<< HEAD
         let repairCompensation = result["repair_compensation"] as? Bool ?? false
         #expect(compensating ? repairCompensation : !repairCompensation)
+=======
+        if compensating {
+            let marked = try #require(result["repair_compensation"] as? Bool)
+            #expect(marked)
+        } else {
+            #expect(result["repair_compensation"] == nil)
+        }
+>>>>>>> 679c9451cab7caaae2c84a6fa7adfc0268d50cf8
         #expect(result["state"] as? String == "B")
         let connectionRemoved = try #require(result["connection_removed"] as? Bool)
         #expect(connectionRemoved)
@@ -1241,7 +1366,12 @@ struct Issue967AuxBusTests {
         }
         let status = try #require(sharedJSONObject(stored.body))
         #expect(status["aux_lifecycle"] != nil)
+<<<<<<< HEAD
         #expect((removal == "repair") ? (status["aux_compensation"] != nil) : !(status["aux_compensation"] != nil))
+=======
+        if removal == "repair" { #expect(status["aux_compensation"] != nil) }
+        else { #expect(status["aux_compensation"] == nil) }
+>>>>>>> 679c9451cab7caaae2c84a6fa7adfc0268d50cf8
         let cache = StateCache()
         let dependencies = HandlerDependencies(router: ChannelRouter(), cache: cache, targetRegistry: TargetRegistry(),
             poller: StatePoller(axChannel: AccessibilityChannel(), cache: cache, runtime: .init(hasVisibleWindow: { false })),
@@ -1249,6 +1379,7 @@ struct Issue967AuxBusTests {
         let request = try #require(ApprovedSessionRepair.ApplyRequest.parse(["plan_id": .string("plan_test"),
             "digest": .string(digest), "confirmed": .bool(true), "idempotency_key": .string("repair")]))
         let replay = await ApprovedSessionRepair.apply(request: request, dependencies: dependencies)
+<<<<<<< HEAD
         let replayIsError = try #require(replay.isError)
         #expect(replayIsError)
         guard case .text(let text, _, _) = replay.content.first else { Issue.record("Missing receipt"); return }
@@ -1256,6 +1387,15 @@ struct Issue967AuxBusTests {
         #expect(body["state"] as? String == "C")
         let bodyDuplicate = try #require(body["duplicate"] as? Bool)
         #expect(bodyDuplicate)
+=======
+        let isReplayError = try #require(replay.isError)
+        #expect(isReplayError)
+        guard case .text(let text, _, _) = replay.content.first else { Issue.record("Missing receipt"); return }
+        let body = try #require(sharedJSONObject(text))
+        #expect(body["state"] as? String == "C")
+        let isDuplicate = try #require(body["duplicate"] as? Bool)
+        #expect(isDuplicate)
+>>>>>>> 679c9451cab7caaae2c84a6fa7adfc0268d50cf8
         let evidence = try #require(body["aux_lifecycle"] as? [String: Any])
         if removal == "none" {
             #expect(evidence["outcome"] as? String == "configuration_partial")
@@ -1265,10 +1405,17 @@ struct Issue967AuxBusTests {
         }
         if removal == "repair" {
             let inverse = try #require(body["aux_compensation"] as? [String: Any])
+<<<<<<< HEAD
             let inverseConnectionRemoved = try #require(inverse["connection_removed"] as? Bool)
             #expect(inverseConnectionRemoved)
             let inverseAuxRemoved = try #require(inverse["aux_removed"] as? Bool)
             #expect(!inverseAuxRemoved)
+=======
+            let unlinked = try #require(inverse["connection_removed"] as? Bool)
+            #expect(unlinked)
+            let deletedAux = try #require(inverse["aux_removed"] as? Bool)
+            #expect(!deletedAux)
+>>>>>>> 679c9451cab7caaae2c84a6fa7adfc0268d50cf8
         } else {
             #expect(body["aux_compensation"] == nil)
         }
@@ -1719,6 +1866,7 @@ struct Issue291SideChainTests {
         #expect(f.sideChain == "내부")
     }
 
+<<<<<<< HEAD
     @Test func physicalTargetDoesNotBorrowAnIdenticallyNamedEditor() async throws {
         let f = FakeMixer()
         f.strips[1].name = f.strips[0].name
@@ -1802,10 +1950,32 @@ struct Issue291SideChainTests {
             try await run(f, ["source": "bus:7"])
         }
         #expect(result["state"] as? String == "C")
+=======
+    @Test(arguments: [false, true])
+    func sideChainReacquiresOpenAfterAConsumedPressAndReadsPastSeparators(writing: Bool) async throws {
+        let f = FakeMixer()
+        f.redrawOpenButton = true
+        f.untitledSeparator = true
+        let result = try await run(f, writing ? ["source": "input:1", "expected_current": "none"] : [:],
+                                   writing: writing)
+        #expect(result["state"] as? String == "A")
+        let source = try #require(result[writing ? "after" : "source"] as? [String: Any])
+        #expect(source["kind"] as? String == (writing ? "input" : "none"))
+        #expect(!f.editorIsOpen)
+    }
+
+    @Test func aConsumedOpenDoesNotAuthorizeARetryOnAReplacementStrip() async throws {
+        let f = FakeMixer()
+        f.replaceInsertOnOpen = true
+        let result = try await run(f, ["source": "input:1", "expected_current": "none"])
+        #expect(result["state"] as? String == "C")
+        #expect(f.insertPresses == 1)
+>>>>>>> 679c9451cab7caaae2c84a6fa7adfc0268d50cf8
         #expect(f.sideChain == "내부")
         #expect(!f.editorIsOpen)
     }
 
+<<<<<<< HEAD
     @Test func ambiguousOriginalCannotAuthorizeChangeOrNoOp() async throws {
         let f = FakeMixer()
         f.sideChain = "Drums (Audio 1)"
@@ -1830,6 +2000,8 @@ struct Issue291SideChainTests {
         #expect(f.sideChain == "Input 1  (입력 1)")
     }
 
+=======
+>>>>>>> 679c9451cab7caaae2c84a6fa7adfc0268d50cf8
     @Test func aHiddenMixerIsShownForItAndHiddenAgain() async throws {
         let f = FakeMixer()
         f.hidden = true
