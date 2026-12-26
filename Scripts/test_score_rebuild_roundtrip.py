@@ -44,7 +44,13 @@ class Roundtrip(unittest.TestCase):
         for odd in ((240, "cc", 11, 15, 0), (600, "cc", 11, 12, 0), (240, "cc", 64, 12, 0), (240, "note", 60, 90, 0)):
             self.assertEqual(trip.without_ramps(given, ends + [odd]), (ends + [odd], 0))
         back = [(120, "cc", 11, 13, 0), (240, "cc", 11, 12, 0)]
-        self.assertEqual(trip.without_ramps(given, back), (back[1:], 1))
+        self.assertEqual(trip.without_ramps(given, back), (back, 0))
+        for altered in (ramp[:1], [ramp[0], (121, *ramp[1][1:]), ramp[2]]):
+            rows = ends[:1] + altered + ends[1:]
+            self.assertEqual(trip.without_ramps(given, rows), (rows, 0))
+        large = [(0, "cc", 11, 10, 0), (960, "cc", 11, 100, 0)]
+        stray = [large[0], (240, "cc", 11, 90, 0), (480, "cc", 11, 100, 0)]
+        self.assertEqual(trip.without_ramps(large, stray), (stray, 0))
         self.assertEqual(trip.without_ramps(given, ends[:1])[0], ends[:1])
 
     def test_mido_reads_every_source_event(self):
@@ -94,6 +100,15 @@ class Roundtrip(unittest.TestCase):
         next(m for m in doc.tracks[1] if m.type == "pitchwheel").pitch += 1
         with self.assertRaisesRegex(Refuse, "bends_changed"):
             midi.verify(self.score, encode(doc))
+
+    def test_release_velocity_and_foreign_expression_are_not_interpolation(self):
+        doc = fake_export(self.raw)
+        next(m for m in doc.tracks[1] if m.type == "note_off").velocity += 1
+        with self.assertRaisesRegex(Refuse, "event_changed"):
+            trip.compare(self.raw, encode(doc))
+        points = [(0, "cc", 11, 10, 0), (960, "cc", 11, 14, 0)]
+        extra = [(120, "cc", 11, 11, 5)]
+        self.assertEqual(trip.without_ramps(points, extra), (extra, 0))
 
     def test_missing_extra_and_displaced(self):
         doc = fake_export(self.raw)

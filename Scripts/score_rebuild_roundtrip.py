@@ -48,8 +48,7 @@ def events(raw):
             elif msg.is_meta:
                 continue
             elif msg.type in ("note_on", "note_off"):
-                velocity = msg.velocity if msg.type == "note_on" else 0
-                body.append((tick, "note", msg.note, velocity, msg.channel))
+                body.append((tick, msg.type, msg.note, msg.velocity, msg.channel))
             elif msg.type == "control_change":
                 body.append((tick, "cc", msg.control, msg.value, msg.channel))
             elif msg.type == "pitchwheel":
@@ -67,21 +66,95 @@ def events(raw):
 def without_ramps(expected, actual):
     """Logic 13 joins two different CC11 values with a ramp in single steps and keeps both (measured). Only
     values strictly between two supplied neighbours, in order, count as its ramp; anything else stays an added event."""
-    points = sorted({(t, value) for t, kind, number, value, _ in expected if (kind, number) == ("cc", 11)})
-    kept, added, last = [], 0, {}
-    for row in actual:
-        t, kind, number, value, _ = row
-        if (kind, number) == ("cc", 11) and all(abs(p/2 - t) > 1 or v != value for p, v in points):
-            i = next((i for i, (a, b) in enumerate(zip(points, points[1:])) if a[0]/2 < t < b[0]/2), None)
-            if i is not None:
-                (_, a), (_, b) = points[i:i+2]
-                before = last.get(i, a)
-                if min(a, b) < value < max(a, b) and (value - before) * (b - a) > 0:
-                    last[i] = value
-                    added += 1
-                    continue
-        kept.append(row)
-    return kept, added
+    points = [r for r in expected if r[1:3] == ("cc", 11)]
+    observed = [(i, r) for i, r in enumerate(actual) if r[1:3] == ("cc", 11)]
+    channels = {r[4] for r in points}
+    if len(channels) != 1 or {r[4] for _, r in observed} not in (channels, {0}):
+        return actual, 0
+    remove = set()
+    for left, right in zip(points, points[1:]):
+        start, stop = left[0]/2, right[0]/2
+        delta = right[3] - left[3]
+        if abs(delta) < 2 or start >= stop:
+            continue
+        segment = [(i, r) for i, r in observed if start <= r[0] <= stop]
+        if len(segment) != abs(delta) + 1:
+            continue
+        ticks = [row[0] for _, row in segment]
+        if ticks[0] != start or ticks[-1] != stop:
+            continue
+        step = 1 if delta > 0 else -1
+        if [row[3] for _, row in segment] != list(range(left[3], right[3]+step, step)):
+            continue
+        gaps = [b-a for a,b in zip(ticks, ticks[1:])]
+        # LB-164: one unit every 15–30 output ticks. A slower linear ramp
+        # must divide its interval exactly (up to tick rounding).
+        if not (all(15 <= g <= 30 for g in gaps) or
+                min(gaps) >= 15 and max(gaps)-min(gaps) <= 1):
+            continue
+        remove.update(i for i, _ in segment[1:-1])
+    return [r for i, r in enumerate(actual) if i not in remove], len(remove)
+
+
+def _logic_tracks(doc, titles, exported):
+    """Validate Logic's strip labels before comparing performance and conductor events."""
+    from .score_performance.wire import payload
+    seen = []
+    for i, lane in enumerate(doc["tracks"]):
+        def labels(kind):
+            return [bytes(payload(e["bytes"])).decode("utf8") for e in lane if e["bytes"][:2] == [255, kind]]
+        require(lane and lane[-1]["bytes"] == [255, 47, 0] and
+                sum(e["bytes"][:2] == [255, 47] for e in lane) == 1, "invalid_end")
+        if i:
+            names = labels(3)
+            require(len(names) == 1 and names[0] in titles, "regions_changed")
+            seen.append(names[0])
+            if exported:
+                require(labels(4) == [titles[names[0]]], "instrument_changed")
+        # End-of-chunk, file attribution and display labels are not timed performance events.
+        lane[:] = [e for e in lane if e["bytes"][0] != 255 or e["bytes"][1] not in
+                   (1, 2, 3, 4, 47)]
+        if not i:
+            require(all(e["bytes"][0] == 255 for e in lane), "music_in_conductor")
+            lane.sort(key=lambda e: (e["tick"], e["bytes"][1]))
+    require(seen == list(titles), "regions_changed")
+
+
+def aligned_export(raw, plan, exported, *, titles=None):
+    """Compare an align_project result to the reopened SMF, retaining its coverage evidence."""
+    from hashlib import sha256
+    from .score_performance.sequence import compare_export, inspect_song
+    require(sha256(raw).hexdigest() == plan["sha256"], "alignment_changed")
+    expected, actual = map(inspect_song, (raw, exported))
+    source_ppq = 480 if plan.get("baseline") and plan.get("ppq") == 480 else 960
+    require((expected["ticksPerQuarter"], actual["ticksPerQuarter"]) == (source_ppq, 480), "wrong_ppq")
+    require(expected["format"] == actual["format"] == 1 and
+            len(expected["tracks"]) == len(actual["tracks"]), "changed_layout")
+    if titles is not None:
+        _logic_tracks(expected, titles, False)
+        _logic_tracks(actual, titles, True)
+    ramps = []
+    for left, right in zip(expected["tracks"], actual["tracks"]):
+        if titles is not None and any(e["bytes"][0] != 255 for e in right):
+            require(len({e["bytes"][0] & 15 for e in right if e["bytes"][0] != 255}) == 1,
+                    "ambiguous_channel")
+        def expression(track):
+            return [(e["tick"], "cc", 11, b[2], b[0] & 15) for e in track
+                    if (b := e["bytes"])[0] >> 4 == 11 and b[1] == 11]
+        points, observed = expression(left), expression(right)
+        if source_ppq == 480:
+            points = [(2*r[0], *r[1:]) for r in points]
+        kept, count = without_ramps(points, observed)
+        ramps.append(count)
+        if count:
+            # Preserve duplicate occurrences and every other wire event in file order.
+            retained = set(map(id, kept))
+            rows = iter(observed)
+            right[:] = [e for e in right if (b := e["bytes"])[0] >> 4 != 11 or
+                        b[1] != 11 or id(next(rows)) in retained]
+    worst = compare_export(expected, actual)
+    return dict(maxTicks=float(worst), rampValuesAdded=ramps, alignment=plan,
+                reopened=sha256(exported).hexdigest())
 
 
 def compare(raw, exported):
