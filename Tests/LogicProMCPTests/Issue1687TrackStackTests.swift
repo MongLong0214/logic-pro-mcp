@@ -265,6 +265,32 @@ import Testing
         }
     }
 
+    @Test func summingInspectionReportsBothLoans() throws {
+        var restoration = AccessibilityChannel.StackRestoration()
+        restoration.record(.error(#"{"mixer_view_restored":false,"selection_restored":true}"#))
+        let refusal = Self.json(restoration.reporting(.error("{}")))
+        let view = try #require(refusal["mixer_view_restored"] as? Bool)
+        let selection = try #require(refusal["selection_restored"] as? Bool)
+        #expect(!view)
+        #expect(selection)
+        restoration.record(.success(#"{"mixer_view_restored":true,"selection_restored":false}"#))
+        let success = Self.json(restoration.reporting(.success("{}")))
+        let finalView = try #require(success["mixer_view_restored"] as? Bool)
+        let finalSelection = try #require(success["selection_restored"] as? Bool)
+        #expect(!finalView)
+        #expect(!finalSelection)
+    }
+
+    @Test func summingTargetChangedDuringInspection() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        let held = try #require(logic.rows())
+        let old = logic.root.children.removeFirst()
+        logic.add(FakeLogic.Node(old.name), to: logic.root, at: 0)
+        let result = TrackStackEngine.create(logic, kind: .summing, indices: [0, 1], held: held)
+        #expect(!result.isSuccess)
+        #expect(logic.log.isEmpty && logic.selected.isEmpty)
+    }
+
     @Test func summingChecksMixerOnlyReceiver() {
         let source = AuxBus.Strip(name: "A", input: .noSlot, output: .destination("Stereo Output"), sends: [])
         let changed = AuxBus.Strip(name: "A", input: .noSlot, output: .destination("Bus 1"), sends: [])
@@ -396,6 +422,21 @@ import Testing
         let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]))
         #expect(body["reason"] as? String == "track_order_changed")
         #expect(logic.log.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func unrelatedEditOnlyBlocksCompensation(insertPeer: Bool) throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        let made = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]))
+        let id = try #require(UUID(uuidString: made["folder_receipt"] as? String ?? ""))
+        let peer = try #require(logic.node("C"))
+        peer.name = "D"
+        if insertPeer { logic.add(FakeLogic.Node("Peer"), to: logic.root, at: 0) }
+        let index = insertPeer ? 1 : 0
+        #expect(!TrackStackEngine.flatten(logic, index: index, compensating: id).isSuccess)
+        #expect(TrackStackEngine.flatten(logic, index: index).isSuccess)
+        let expected = insertPeer ? ["Peer", "A", "B", "D"] : ["A", "B", "D"]
+        #expect(logic.visible.map(\.name) == expected)
     }
 
     @Test func editedBeforeFlatten() throws {
