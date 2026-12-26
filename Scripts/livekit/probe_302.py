@@ -78,6 +78,22 @@ def control_notes(path):
     return expected
 
 
+def owner_reading(it, win, region):
+    lane = it.get(region, "AXParent")
+    if lane is None:
+        return {"parent": None}
+    content = it.get(lane, "AXParent")
+    members = it.get(lane, "AXSelectedChildren")
+    children = it.get(lane, "AXChildren")
+    lanes = it.get(content, "AXChildren") if content is not None else None
+    return dict(parent=it.get(lane, "AXDescription"), role=it.get(lane, "AXRole"),
+                selected_count=None if members is None else len(members),
+                sole_member=None if members is None else list(members) == [region],
+                ordinals=None if children is None else [i for i, child in enumerate(children) if child == region],
+                lane_indices=None if lanes is None else [i for i, child in enumerate(lanes) if child == lane],
+                same_window=content is not None and it.get(content, "AXWindow") == win)
+
+
 def window_reading(it):
     win = it.window()
     reading = {"window": it.get(win, "AXTitle"), "tables": [], "event_controls": [], "regions": []}
@@ -117,8 +133,11 @@ def window_reading(it):
             reading["event_controls"].append([role, desc, it.get(node, "AXTitle"), str(it.get(node, "AXValue"))])
         if depth < 32 and role not in ("AXRow", "AXCell", "AXMenu"):
             stack.extend((child, depth + 1, pane) for child in it.ax.children(node))
+    regions = list(it.regions())
     reading["regions"] = [(it.get(r, "AXDescription"), bool(it.get(r, "AXSelected")), it.get(r, "AXHelp"))
-                          for r in it.regions()]
+                          for r in regions]
+    reading["owners"] = [owner_reading(it, win, r) for r, (_, selected, _) in zip(regions, reading["regions"])
+                         if selected]
     with (it.copy.parent / "window.jsonl").open("a") as log:
         print(json.dumps(reading, ensure_ascii=False, default=str), file=log)
     return matches, reading
@@ -128,7 +147,7 @@ def summary(reading):
     counts = [(t["rows"], t["visible"], t["depth"], t["event"]) for t in reading["tables"]]
     selected = [n for n, on, _ in reading["regions"] if on]
     headers = [t["headers"] for t in reading["tables"] if t["event"]]
-    return f"tables(total,visible,depth,event)={counts} selected={selected} headers={headers} rail={reading['rail']}"
+    return f"tables(total,visible,depth,event)={counts} selected={selected} owners={reading['owners']} headers={headers} rail={reading['rail']}"
 
 
 def event_table(it, count):

@@ -1528,6 +1528,24 @@ import Testing
         #expect(!read.canonicalNotesComplete)
     }
 
+    @Test func verifiedMoveToEmptyLaneSurvivesPeerHandleRecreationOnly() {
+        let old: AXUIElement = AXUIElementCreateApplication(171001)
+        let newPeer: AXUIElement = AXUIElementCreateApplication(171002)
+        let take: AXUIElement = AXUIElementCreateApplication(171003)
+        let peer = RegionInfo(name: "Control", trackIndex: 3, startBar: 3, endBar: 4, kind: "midi")
+        let moved = RegionInfo(name: "Take", trackIndex: 2, startBar: 1, endBar: 2, kind: "midi")
+        let before = [(old, peer)]
+        let after = [(newPeer, peer), (take, moved)]
+        #expect(SelectedMIDIRegion.relocatedAddition(before: before, after: after, track: 2) == 1)
+        #expect(SelectedMIDIRegion.relocatedAddition(before: before, after: after, track: 3) == nil)
+        #expect(SelectedMIDIRegion.relocatedAddition(before: before, after: [(newPeer, peer), (old, moved)], track: 2) == nil)
+        #expect(SelectedMIDIRegion.relocatedAddition(before: before, after: [(take, peer), (take, moved)], track: 2) == nil)
+        #expect(SelectedMIDIRegion.relocatedAddition(before: before, after: [(old, moved), (take, moved)], track: 2) == nil)
+        var changed = peer
+        changed.endBar = 5
+        #expect(SelectedMIDIRegion.relocatedAddition(before: before, after: [(newPeer, changed), (take, moved)], track: 2) == nil)
+    }
+
     @Test func recordingDeltaRequiresOneNewPhysicalItemAndEveryOriginal() {
         let old: AXUIElement = AXUIElementCreateApplication(171001)
         let added: AXUIElement = AXUIElementCreateApplication(171002)
@@ -2356,6 +2374,29 @@ import Testing
         }
         #expect(throws: EventListReadbackCollectorError.contextChanged) { try Self.collect(f, runtime: runtime) }
         #expect(b.setCalls.isEmpty)
+    }
+
+    @Test func boundVirtualNotesCanPageWithoutInferringMissingFlagValues() throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let cells = f.rows.map { AXHelpers.getChildren($0, runtime: b.makeAXRuntime()) }
+        let flags = cells.flatMap { $0.prefix(2) }
+        b.setChildren(f.table, f.rows)
+        for row in f.rows { b.setRole(row, kAXRowRole as String) }
+        for cell in flags + [cells[1][2]] { b.setRole(cell, kAXCellRole as String) }
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            guard element == f.table, key == "AXVisibleRows" else { return nil }
+            return .some((probe.writes == 0 ? [f.rows[0]] : f.rows) as NSArray)
+        }, childrenResultHandler: { element in
+            guard flags.contains(element) || (element == cells[1][2] && probe.writes == 0) else { return nil }
+            return .failure(.init(raw: AXError.failure.rawValue))
+        })
+        let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        #expect(result.rowSelectionRestored)
+        #expect(probe.writes == 2)
+        #expect(result.rawRows.count == 2)
+        #expect(result.rawRows.allSatisfy { $0.count == 6 })
     }
 
     @Test func nativeFlagFailureCannotMaskDriftBetweenPasses() throws {
