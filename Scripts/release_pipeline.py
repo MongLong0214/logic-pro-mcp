@@ -1117,7 +1117,11 @@ def stage_candidate(ctx):
 
 
 def release_sh(ctx, run_id, env):
-    return run(["bash", "Scripts/release.sh", ctx.version, str(run_id)], cwd=str(ctx.root), check=False, env=env)
+    done = run(["bash", "Scripts/release.sh", ctx.version, str(run_id)], cwd=str(ctx.root), check=False, env=env)
+    # The stage reports one line. The rest names the test or check that failed, so all of it is kept.
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    (ctx.work / "release.sh.log").write_text(f"{done.stdout or ''}\n--- stderr ---\n{done.stderr or ''}", encoding="utf-8")
+    return done
 
 
 def stage_qualify_and_tag(ctx):
@@ -1147,7 +1151,7 @@ def stage_qualify_and_tag(ctx):
         reason = next((l for l in reversed(result.stderr.splitlines()) if l.startswith("HELD:")), "HELD: (no reason printed)")
         raise Stop("held", f"qualified; tag withheld: {reason[6:]}"[:160])
     if result.returncode != 0:
-        raise Stop("failed", f"release.sh: {failure_cause(result)}")
+        raise Stop("failed", f"release.sh ({ctx.work / 'release.sh.log'}): {failure_cause(result)}")
     fetch(ctx)
     pushed = remote_tag(ctx)
     note = git(["for-each-ref", "--format=%(contents)", f"refs/tags/{ctx.version}"], str(ctx.root)).stdout

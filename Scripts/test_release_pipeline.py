@@ -591,6 +591,16 @@ class HoldAndTagTests(unittest.TestCase):
         self.assertIn(f"exit 137: {FailureCauseTests.KILLED}", detail)
         self.assertTrue(detail.endswith("END"), detail)
 
+    def test_the_whole_output_of_release_sh_is_kept(self):
+        """v3.23.0: the stage reported the last line of stdout, and the refusal that ended it was on stderr."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"LPM_WORK_DIR": tmp}), \
+                mock.patch.object(P, "run", return_value=cp(1, "356 labels agree\n", "inventory: blank entry\n")):
+            c = ctx()
+            self.assertEqual(P.release_sh(c, 42, {}).returncode, 1)
+            kept = (c.work / "release.sh.log").read_text(encoding="utf-8")
+        self.assertIn("356 labels agree", kept)
+        self.assertIn("inventory: blank entry", kept)
+
     def test_a_tag_for_another_sha_is_refused(self):
         (status, detail), _ = self.run_stage(cp(0), remote=("t" * 40, "c" * 40))
         self.assertEqual(status, "failed")
