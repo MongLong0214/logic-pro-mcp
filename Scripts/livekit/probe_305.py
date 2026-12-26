@@ -73,20 +73,40 @@ def saved(bundle):
 
 
 def frequency(path):
-    """Blind autocorrelation on the interior of the first note in a project bounce."""
+    """Locate bar two by its two untouched tones, independent of the bounce reply."""
+    matches, observations = [], []
     with wave.open(str(path), "rb") as wav:
-        rate, channels = wav.getframerate(), wav.getnchannels()
-        require(wav.getsampwidth() == 3 and channels == 2 and rate == 48000 and wav.getnframes() >= rate*2.5,
+        rate = wav.getframerate()
+        require(wav.getsampwidth() == 3 and wav.getnchannels() == 2 and rate == 48000,
                 f"unexpected bounce {wav.getparams()}")
-        wav.setpos(103200)  # 2.15 s, bar 2 plus 150 ms, well inside the first note
+        for origin in (0, 96000):
+            if wav.getnframes() < origin + 96000:
+                continue
+            witnesses = []
+            for frame in (31024, 59734):
+                wav.setpos(origin + round(frame * rate / 44100) + 7200)
+                try:
+                    witnesses.append(estimate(wav.readframes(5600), rate, (0,)))
+                except RuntimeError as exc:
+                    witnesses.append(str(exc))
+            observations.append((origin, witnesses))
+            if all(isinstance(hz, float) and abs(12*math.log2(hz/expected)) < .15
+                   for hz, expected in zip(witnesses, (282.0, 330.55))):
+                matches.append(origin)
+        require(len(matches) == 1, f"cannot locate v030-tone2 {wav.getparams()} {observations}")
+        wav.setpos(matches[0] + 7200)
         raw = wav.readframes(16800)
     clip = path.with_name(path.stem + "-note.wav")
     with wave.open(str(clip), "wb") as f:
         f.setparams((2, 3, rate, 0, "NONE", ""))
         f.writeframes(raw)
+    return clip, estimate(raw, rate, (0, 5600, 11200)), observations
+
+
+def estimate(raw, rate, starts):
     x = [int.from_bytes(raw[k:k+3], "little", signed=True) / 8388608 for k in range(0, len(raw), 6)]
     estimates = []
-    for start in (0, 5600, 11200):
+    for start in starts:
         a = x[start:start+5000]
         power = sum(v*v for v in a)
         require(power > .5, "weak or silent render")
@@ -100,7 +120,7 @@ def frequency(path):
         u, v, w = scores[i-1:i+2]
         estimates.append(rate / (47+i + .5*(u-w)/(u-2*v+w)))
     require(12*math.log2(max(estimates)/min(estimates)) < .1, f"unstable {estimates}")
-    return clip, sum(estimates)/len(estimates)
+    return sum(estimates)/len(estimates)
 
 
 def check_f0(result, base, hz):
@@ -126,8 +146,27 @@ def editor(it, project):
                              [("AXUIElementCopyAttributeNames", b"i@o^@")])
     require(it.front() == it.L.LOGIC_BUNDLE, "Logic not frontmost")
     arrange = it.window()
-    regions = [e for e in it.regions() if it.get(e, "AXDescription") == "v030-tone2"]
-    require(len(regions) == 1, f"expected one v030-tone2, got {len(regions)}")
+    index = saved(project)["track"] - 1
+
+    def target():
+        headers = it.headers(arrange)
+        labels = [it.get(h, "AXDescription") for h in headers]
+        regions = [e for e in it.regions(arrange) if it.get(e, "AXDescription") == "v030-tone2"]
+        lanes = [it.get(it.get(e, "AXParent"), "AXDescription") for e in regions]
+        rail = it.get(headers[0], "AXParent") if headers else None
+        selected = list(it.get(rail, "AXSelectedChildren") or []) if rail else []
+        it.note(saved_row=index + 1, headers=labels, region_lanes=lanes,
+                selected_headers=[it.get(h, "AXDescription") for h in selected])
+        require(0 <= index < len(headers) and labels[index] and labels.count(labels[index]) == 1
+                and lanes == [labels[index]], f"saved row {index+1}, headers {labels}, lanes {lanes}")
+        return rail, headers[index], selected, regions
+
+    rail, header, selected, regions = target()
+    if selected != [header]:
+        require(it.ax.set(rail, "AXSelectedChildren", [header]) == 0, "cannot select saved track")
+        time.sleep(.6)
+        rail, header, selected, regions = target()
+        require(selected == [header], "saved track did not become selected")
     if not it.get(regions[0], "AXSelected"):
         it.ax.set(regions[0], "AXSelected", True)
         time.sleep(.6)
@@ -158,7 +197,7 @@ def editor(it, project):
         headers = it.headers()
         rail = it.get(headers[0], "AXParent")
         selected, = it.get(rail, "AXSelectedChildren") or []
-        index = saved(project)["track"] - 1
+        require(saved(project)["track"] == index + 1, "saved track changed")
         label = it.get(selected, "AXDescription")
         require(0 <= index < len(headers) and headers[index] == selected and label
                 and sum(it.get(e, "AXDescription") == label for e in headers) == 1, "track binding mismatch")
@@ -226,11 +265,20 @@ def failure(exc, it):
         windows = []
         for window in list(visible)[:6]:
             row = {k: str(get(window, k)) for k in ("AXTitle", "AXDocument", "AXMain", "AXRole")}
+            close = get(window, "AXCloseButton")
+            row["edited"] = str(get(close, "AXEdited")) if close else None
+            row["regions"] = []
             row["controls"] = []
             for i, (e, _) in enumerate(ax.walk(window, 16)):
-                if i > 1800 or len(row["controls"]) >= 12:
+                if i > 1800:
                     break
                 role = get(e, "AXRole")
+                if role == "AXLayoutItem" and get(e, "AXDescription") == "v030-tone2":
+                    lane = get(e, "AXParent")
+                    row["regions"].append([str(get(lane, "AXDescription")) if lane else None,
+                                           str(get(e, "AXSelected")), str(get(e, "AXHelp"))[:110]])
+                if len(row["controls"]) >= 12 and role not in ("AXLayoutItem", "AXSheet", "AXDialog", "AXProgressIndicator"):
+                    continue
                 if role in ("AXSheet", "AXDialog", "AXProgressIndicator") or (
                     role == "AXLayoutItem" and get(e, "AXSelected")) or (
                     role in ("AXCheckBox", "AXPopUpButton") and
@@ -304,8 +352,8 @@ def run(it, work, fixture, passed, errors):
         call("project.close", path=str(project), saving="no", confirmed=True)
         require(it.osa("get count of documents") == "0", "project still open")
         with attempt(name + "_pcm"):
-            clip, hz = frequency(work / (name + ".wav"))
-            it.note(independent_bounce=name, clip_sha256=digest(clip.read_bytes()), hz=hz)
+            clip, hz, witnesses = frequency(work / (name + ".wav"))
+            it.note(independent_bounce=name, witnesses=witnesses, clip_sha256=digest(clip.read_bytes()), hz=hz)
             return clip, hz
         return None, None
 

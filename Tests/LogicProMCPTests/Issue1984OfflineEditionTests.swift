@@ -158,3 +158,23 @@ struct Issue1984OfflineEditionTests {
         #expect(scripts.all.isEmpty)
     }
 }
+
+private extension OfflineProjectEditor {
+    // Give the edition test's fictional document a real bundle for identity checks.
+    static func roundTrip(target: URL, ops: [Operation], expected: [String: String],
+                          session: Session, verified: inout LogicProjectData?) async
+        -> (report: [String: Any], failure: String?, stillOpen: Bool) {
+        do {
+            let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+            defer { scratch.remove() }
+            let bundle = try Issue1906OfflineEditorTests.makeProject(
+                in: dir, name: target.deletingPathExtension().lastPathComponent)
+            let identity = try itemID(bundle, directory: true)
+            var recovery: [String: String]?
+            return await roundTrip(target: bundle, targetID: identity, ops: ops, expected: expected,
+                                   session: session, verified: &verified, recovery: &recovery)
+        } catch {
+            return ([:], "Could not prepare test project: \(error)", false)
+        }
+    }
+}
