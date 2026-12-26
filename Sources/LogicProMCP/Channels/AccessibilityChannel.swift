@@ -2386,6 +2386,16 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         }
         if ControlSelection.covered == .automation && operation == "track.set_automation" { return await write() }
         if ["track.set_arm", "track.set_mute", "track.set_solo"].contains(operation) {
+            if ControlSelection.backgroundTrackWrite(runtime.logicRuntime) {
+                if textEditorFocusedRefusal(runtime: runtime.logicRuntime) != nil { return await write() }
+                let result = await trackMixerWrite(operation: operation, runtime: runtime.logicRuntime,
+                    controlLoan: true) { await write() }
+                guard HonestContract.stateCErrorCode(result.message) == "element_not_found",
+                      decodedJSONObject(result.message)?["write_attempted"] as? Bool == false else { return result }
+                let header = await write()
+                return header.with(message: HonestContract.addExtras(
+                    ["mixer_unread": "Mixer could not be shown with readable strips"], into: header.message))
+            }
             // Most toggles need no Mixer. Borrow it only when the track could not be selected alone,
             // a refusal that always comes before the key.
             let first = await write()

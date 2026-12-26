@@ -553,3 +553,19 @@ struct TrackRungOrderTests {
         #expect(!memory.isInert(.press("Solo"), in: c))
     }
 }
+
+@Test func issue1906InertBackgroundPressNeverRetargetsKeyboard() throws {
+    let rig = ToggleRig()
+    rig.frontmost = false
+    let logic = AXLogicProElements.Runtime(logicProPID: { rig.pid }, ax: rig.logic.ax,
+        focusedApplicationPID: { 24600 }, observeHost: { _ in .init(logicVersion: "13.0", logicBuild: "7801") })
+    let result = rig.toggle("Mute", true, runtime: logic)
+    #expect(rig.presses == ["Mute"])
+    #expect(rig.keys.isEmpty)
+    #expect(rig.activations == 0)
+    #expect(result["state"] as? String == "B")
+    let attempted = try #require(result["write_attempted"] as? Bool)
+    #expect(attempted)
+    let retry = try #require(result["safe_to_retry"] as? Bool)
+    #expect(!retry)
+}

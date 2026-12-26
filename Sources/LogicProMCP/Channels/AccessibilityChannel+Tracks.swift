@@ -2753,13 +2753,10 @@ extension AccessibilityChannel {
                 extras: ["requested": index]
             ))
         }
-        // v3.0.3+ — activate Logic so the frontmost-dependent AX selection can
-        // land, then go through the AX-native selection ladder (ADR-001: no
-        // coordinate fallback — fail closed if every AX step is rejected).
-        // Logic is activated only when a read says it is not frontmost, at the first such read of a
-        // bounded wait for two stable reads. A selection write needs Logic in front, so when that
-        // cannot be acquired nothing is written.
-        guard await acquireLogicFrontmost(processRuntime: processRuntime) else {
+        // Logic 13's Mixer selection setter addresses a retained strip. Do
+        // not activate Logic or fall back to a keyboard or rail selection.
+        let background = ControlSelection.backgroundTrackWrite(runtime)
+        if !background, !(await acquireLogicFrontmost(processRuntime: processRuntime)) {
             return .error(HonestContract.encodeStateC(
                 error: .logicNotFrontmost,
                 hint: "Logic could not be confirmed frontmost before selecting track \(index); nothing was "
@@ -2774,9 +2771,9 @@ extension AccessibilityChannel {
         // verification below read the rail as discovery finds it now.
         func select() -> AXLogicProElements.TrackSelectionOutcome {
             let outcome = TrackRailSession.scoped {
-                AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime,
+                AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime, heldHeader: background ? target : nil,
                     permittingWrite: { !AXHelpers.controlLookupStopped }, willWrite: { writeAttempted = true },
-                    requireMixer: ControlSelection.selectionLoan != nil, onFocusDetour: { focusWasOnTarget = true })
+                    requireMixer: background || ControlSelection.selectionLoan != nil, onFocusDetour: { focusWasOnTarget = true })
             }
             // The router may return another channel's reply. Preserve each AX
             // decision without recording project, header or strip names.
@@ -2798,7 +2795,7 @@ extension AccessibilityChannel {
             mixerHidden = loan.hidden
             mixerShowError = loan.reason
         }
-        if ControlSelection.selectionLoan != nil, case .mixerRefused(let reason) = outcome {
+        if background || ControlSelection.selectionLoan != nil, case .mixerRefused(let reason) = outcome {
             return .error(HonestContract.encodeStateC(error: .selectionNotExclusive,
                 hint: "Could not show a readable Mixer and verify the target strip. The action was not sent.",
                 extras: ["requested": index, "mixer_refusal": reason, "write_attempted": writeAttempted]))
@@ -3054,7 +3051,8 @@ extension AccessibilityChannel {
         // rung it falls to has every gate it always had.
         let rungScope = AXLogicProElements.trackRungScope(runtime: runtime)
         let pressRemembered = TrackRungMemory.Rung.press(buttonName)
-        let pressIsInert = runtime.rungMemory.isInert(pressRemembered, in: rungScope)
+        let background = ControlSelection.backgroundTrackWrite(runtime)
+        let pressIsInert = !background && runtime.rungMemory.isInert(pressRemembered, in: rungScope)
             && (!ControlSelection.directedToggle || ControlSelection.keyTargets(index, runtime: runtime))
 
         let posts = KeyPostCounter()
@@ -3074,6 +3072,7 @@ extension AccessibilityChannel {
                 processRuntime: processRuntime,
                 environment: environment,
                 includePress: includePress,
+                backgroundOnly: background,
                 captureSelection: { originalSelection = $0 },
                 onSelectionWrite: {
                     selectionWritten = true
@@ -3256,6 +3255,14 @@ extension AccessibilityChannel {
                         "recording_started": true
                     ])) { _, new in new }
                 ))
+            }
+            if background {
+                baseExtras["write_attempted"] = true
+                baseExtras["safe_to_retry"] = false
+                baseExtras["action"] = "press"
+                baseExtras["observed"] = readValue().map { $0 as Any } ?? NSNull()
+                baseExtras["hint"] = "The directed press did not settle. No keyboard shortcut was sent."
+                return .error(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: baseExtras))
             }
             // Fail closed — NEVER a coordinate fallback.
             let source = keyRuntime.inputSource.currentInputSource()
@@ -3941,6 +3948,7 @@ extension AccessibilityChannel {
         processRuntime: ProcessUtils.Runtime,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         includePress: Bool = true,
+        backgroundOnly: Bool = false,
         captureSelection: ((ToggleSelection) -> Void)? = nil,
         onSelectionWrite: (() -> Void)? = nil,
         onKeyPosting: ((KeyCommandInputSource.Posting) -> Void)? = nil
@@ -3954,6 +3962,11 @@ extension AccessibilityChannel {
             _ = AXHelpers.performAction(control, kAXPressAction, runtime: runtime.ax)
             return .actuated
         })
+
+        // An inert header press must not trigger a global shortcut while
+        // another application receives typing. Try the mapped strip even
+        // when a foreground header press was remembered as inert.
+        if backgroundOnly || ControlSelection.backgroundTrackWrite(runtime) { return [pressRung] }
 
         func retryingKeyOutcome(
             keyCode: CGKeyCode,

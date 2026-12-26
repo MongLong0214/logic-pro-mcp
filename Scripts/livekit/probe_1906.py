@@ -67,12 +67,16 @@ OFFLINE = {
     "file.marker_delete": [dict(field="marker_delete", marker="#1")],
     "file.region_name": [dict(field="region_name", region="#1", value="Back1906")],
     "file.region_tick": [dict(field="region_tick", region="#1", value=53760)],
-    "file.region_duplicate": [dict(field="region_duplicate", region="#1", tick=53760)],
+    "file.region_duplicate": [dict(field="region_duplicate", region="#1", value=53760)],
     "file.quantize": [dict(field="quantize", region="#1", value=1200)],
     "file.record_sequence": [dict(field="import_midi", region="#1")],
     "file.import_midi": [dict(field="import_midi", region="#1", tick=53760)],
     "file.track_delete": [dict(field="track_delete", channel="Inst 1")],
 }
+
+
+BATCHES = {"files": list(OFFLINE), "controls": POINTS[:15], "plugins": POINTS[15:30],
+           "tracks": POINTS[30:48], "edits": POINTS[48:]}
 
 
 def records(project, with_slot=False):
@@ -92,6 +96,20 @@ def records(project, with_slot=False):
 
 def word(p, offset):
     return struct.unpack_from("<I", p, offset)[0]
+
+
+def mixer_layout(project):
+    rows = list(records(project))
+    strips = []
+    for tag, owner, key, body in rows:
+        if tag != b"OCuA" or key != 65535 or len(body) < 201:
+            continue
+        count, base = struct.unpack_from("<HH", body, 26)
+        keys = [(k, len(p)) for t, o, k, p in rows if t == b"UCuA" and o == owner and k != 65535]
+        if count or keys:
+            strips.append(dict(owner=owner, label=body[60:92].split(b"\0")[0].decode(errors="replace").strip(),
+                               base=base, keys=keys, flags=list(struct.unpack_from(f"<{count}I", body, 132))))
+    return strips
 
 
 def sequences(project):
@@ -304,7 +322,7 @@ def mixer_matches(before, after, reply, indexed):
 def error_frame(exc):
     frames = traceback.extract_tb(exc.__traceback__)
     if isinstance(exc, SystemExit) and len(frames) > 1 and frames[-1].name == "stop":
-        return frames[-2]
+        return next((f for f in reversed(frames[:-1]) if Path(f.filename).name == "probe_1906.py"), frames[-2])
     return frames[-1]
 
 
@@ -399,25 +417,32 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             raise ValueError(f"unreadable {key} {flags}")
         return [i for i, v in enumerate(flags) if v]
 
+    def toolbar_controls(self, role):
+        # Transport and view buttons occupy sibling groups on Logic 13.
+        return [(self.get(e, "AXIdentifier"), self.get(e, "AXDescription"), self.get(e, "AXValue"))
+                for bar in self.ax.children(self.window()) if self.get(bar, "AXRole") == "AXToolbar"
+                for e, _ in self.ax.walk(bar, 9) if self.get(e, "AXRole") == role]
+
     def button(self, name):
-        boxes = self.L.control_bar_boxes(self.ax, self.window())
-        match = self.L.target_box(boxes, "transport" + name + "Control")
-        if not match or match[1] not in (0, 1):
-            raise ValueError(f"unknown {name}")
-        return bool(match[1])
+        controls = self.toolbar_controls("AXCheckBox")
+        matches = [value for identifier, _, value in controls if identifier == f"controlBar/{name.lower()}Button"]
+        if len(matches) != 1 or matches[0] not in (0, 1):
+            self.note(point=self.point, toolbar=controls)
+            raise ValueError(f"unknown {name} {matches}")
+        return bool(matches[0])
 
     def read_recording(self):
         return self.button("Record")
 
     def slider(self, key):
-        bar, = [e for e, _ in self.ax.walk(self.window(), 6) if self.get(e, "AXRole") == "AXGroup"
-                and self.L.matches(self.get(e, "AXDescription"), "controlBarGroupLabel")]
-        if key in ("barSliderLabel", "beatSliderLabel"):
-            bar, = [e for e, _ in self.ax.walk(bar, 8) if self.get(e, "AXRole") == "AXGroup"
-                    and self.L.matches(self.get(e, "AXDescription"), "playheadPositionGroupLabel")]
-        value, = [self.get(e, "AXValue") for e, _ in self.ax.walk(bar, 10)
-                  if self.get(e, "AXRole") == "AXSlider" and self.L.matches(self.get(e, "AXDescription"), key)]
-        return float(value)
+        try:
+            if key in ("barSliderLabel", "beatSliderLabel"):
+                return self.position_part(key)
+            value, = [v for _, description, v in self.toolbar_controls("AXSlider") if self.L.matches(description, key)]
+            return float(value)
+        except (ValueError, TypeError):
+            self.note(point=self.point, toolbar=self.toolbar_controls("AXSlider"), requested_slider=key)
+            raise
 
     def read_bar(self):
         return self.slider("barSliderLabel")
@@ -598,7 +623,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             try:
                 self.measure(op, {}, lambda: self.button("Play"), lambda a, b, _: a != b and b == play)
             finally:
-                if not play and self.button("Play"):
+                if self.button("Play"):
                     self.call("transport.stop")
         elif op.startswith("transport.toggle_"):
             name = "Cycle" if op.endswith("cycle") else "Metronome"
@@ -754,6 +779,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                 continue
             self.apart = False
             self.point, self.focus_ok = op, False
+            started = time.monotonic()
             original = None
             self.timing = RowTiming(time.monotonic(), op)
             try:
@@ -809,6 +835,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     except Exception as exc:
                         results[op] += " " + self.failure(exc)
                         reset = True
+                self.note(point=op, elapsed=time.monotonic()-started)
         self.close_own()
 
     def rename_plan(self, name):
@@ -834,6 +861,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             if point not in results:
                 continue
             self.point = point
+            started = time.monotonic()
             target = self.out / (point + ".logicx")
             try:
                 if self.read_document_count():
@@ -852,7 +880,17 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                 shutil.copytree(seed if needs_send else self.fixture, source)
                 params = dict(source=str(source), destination=str(target), confirmed=True)
                 operation = "project.offline_edit"
-                if point == "file.session_repair":
+                if point == "file.third_send":
+                    # Keep the unedited save as a control. Compare property keys
+                    # before and after Logic first loads this version of R11.
+                    self.copy = self.out / "plain-save.logicx"
+                    shutil.copytree(source, self.copy)
+                    self.open_copy()
+                    self.save_owned()
+                    self.close_own()
+                    self.note(point=point, fixture_layout=mixer_layout(source), plain_save_layout=mixer_layout(self.copy))
+                    params["edits"] = edits
+                elif point == "file.session_repair":
                     self.copy = source
                     self.open_copy()
                     plan = self.rename_plan(self.read_tracks()[0])
@@ -892,6 +930,8 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     observed = check_read(target, point, reply, self.out)
                 else:
                     observed = saved(target, point)
+                if point in ("file.third_send", "file.send_add"):
+                    self.note(point=point, independent_layout=mixer_layout(target))
                 self.note(point=point, reopened=str(target), after=after, typed=typed, saved=observed)
                 if point == "file.summing":
                     matches = after in (["Drums"] + tracks, ["Drums"] + tracks[2:])
@@ -918,6 +958,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                 except Exception as exc:
                     results[point] += " " + self.failure(exc)
                 self.copy = original
+                self.note(point=point, elapsed=time.monotonic()-started)
 
     def save_owned(self):
         if self.read_document_count() != 1 or self.osa("get path of front document") != str(self.copy):
@@ -1011,9 +1052,11 @@ def main():
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", required=True, type=Path)
     points = list(OFFLINE) + POINTS
-    parser.add_argument("--only", nargs="+", choices=points)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--only", nargs="+", choices=points)
+    group.add_argument("--batch", choices=BATCHES, help="Run one independent part within the ten-minute limit")
     args = parser.parse_args()
-    results = dict.fromkeys(args.only or points, "not run")
+    results = dict.fromkeys(args.only or BATCHES.get(args.batch, points), "not run")
     def stop(*_):
         signal.alarm(45)
         raise SystemExit("time limit or interruption")
