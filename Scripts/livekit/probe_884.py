@@ -8,7 +8,7 @@ import wave
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from probe_1723 import DATA, edit, failure, mixer_strips, only, opened, run, saved, snapshot
+from probe_1723 import DATA, edit, failure, mixer_strips, only, opened, run, saved, seek, snapshot
 from recipe_runner import census_menus, label_matches
 
 # QualFixtureR11's MIDI region belongs to Inst 2 (ivnE 232). One beat is 960 ticks.
@@ -142,7 +142,17 @@ def confirm_cycle(it):
         raise RuntimeError(f"cycle not confirmed {boxes}")
 
 
-def render(it, path, name):
+def trace_faders(it, stopped, faders):
+    # 120 bpm, 4/4: inspect the start, first point, midpoint and last
+    # half-second, then return to the start without changing the lane.
+    stopped()
+    for bar, beat in [(1, 1), (8, 3), (9, 4), (10, 4), (1, 1)]:
+        seek(it, bar, beat)
+        stopped()
+        faders(f"seek {bar}.{beat}")
+
+
+def render(it, path, name, *, rewind=False):
     directory = it.copy.parent
     with opened(it, path):
         def stopped():
@@ -155,12 +165,16 @@ def render(it, path, name):
                     raise RuntimeError(f"uncertain automation modes {modes}")
         def faders(stage):
             with it.mixer_for_read():
-                it.note(bounce_stage=stage, project=name, windows=snapshot(it, it.get(it.app(), "AXWindows") or []), sliders=[
+                position = [it.position_part(key) for key in ("barSliderLabel", "beatSliderLabel")]
+                it.note(bounce_stage=stage, project=name, bar_beat=position,
+                        windows=snapshot(it, it.get(it.app(), "AXWindows") or []), sliders=[
                     [it.get(s, "AXDescription"), [[it.get(e, k) for k in ("AXDescription", "AXValue", "AXValueDescription")]
                      for e in it.ax.children(s) if it.get(e, "AXRole") == "AXSlider"]]
                     for s in mixer_strips(it, it.window())])
         stopped()
         faders("opened")
+        if rewind:
+            trace_faders(it, stopped, faders)
         select_cycle(it)
         faders("cycle")
         stopped()
@@ -269,9 +283,10 @@ def measure(it, passed):
     first, rest = it.copy.parent / "first.mid", it.copy.parent / "rest.mid"
     pulse_file(first, 1)
     pulse_file(rest, 9)
-    # A sustained test tone on the MIDI channel lets us inspect the time between attacks.
+    # Append the test tone after R11's EQ, compressor and ChromaVerb.
+    # Inserting it at slot 2 sends the reference through those effects.
     source, _ = monitored_edit(it, it.copy, "Pulses", [
-                       dict(field="plugin_insert", channel="Inst 2", slot=2, value="Test Oscillator"),
+                       dict(field="plugin_insert", channel="Inst 2", value="Test Oscillator"),
                        dict(field="import_midi", region="#1", value=str(first)),
                        dict(field="import_midi", region="#1", value=str(rest), tick=42240)])
     check_source(source)
@@ -314,11 +329,20 @@ def measure(it, passed):
     passed.append("stopped-read-mode")
     reading = fade_reading(reference, faded)
     it.note(fade=reading)
-    if min(reference) < 32 or max(reference) > 1.2 * min(reference) or any(not .94 <= b/a <= 1.06 for a, b in zip(reference[:600], faded[:600])):
-        raise ValueError(f"reference or first 15 seconds out of range {reading}")
-    passed.append("first-15s")
-    if not envelope(reference, faded):
-        raise ValueError(f"last five seconds failed continuity {reading}")
+    sustained = min(reference) >= 32 and max(reference) <= 1.2 * min(reference)
+    if sustained and all(.94 <= b/a <= 1.06 for a, b in zip(reference[:600], faded[:600])):
+        passed.append("first-15s")
+    if not sustained or not envelope(reference, faded):
+        # Compare the same two saved points after seeking. Never substitute
+        # this diagnostic bounce for the unprimed acceptance measurement.
+        try:
+            rewound = render(it, pair, "Rewind", rewind=True)
+            comparison = fade_reading(reference, rewound)
+            it.note(rewound=comparison)
+        except Exception as exc:
+            raise RuntimeError(f"original {reading}, rewind failed {failure(exc)}") from exc
+        cause = "fade mismatch" if sustained else "reference outside sustained level range"
+        raise ValueError(f"{cause}, original {reading}, after rewind {comparison}")
     passed.append("continuous-fade")
 
 

@@ -212,6 +212,7 @@ struct Issue291InputAssignmentTests {
             restoreCalls += 1
             return restored
         }
+        #expect(restorationCalls == 1)
         let body = try #require(sharedJSONObject(reply.message))
         #expect(body["state"] as? String == (restored ? "A" : "B"))
         let reported = try #require(body["region_selection_restored"] as? Bool)

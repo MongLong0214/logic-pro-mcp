@@ -1526,6 +1526,32 @@ class ReviewTests(unittest.TestCase):
             self.assertFalse(safe_samples([clear, bad, clear]))
         self.assertFalse(safe_samples([]))
 
+    def test_fade_reference_appends_oscillator_after_preset_effects(self):
+        import probe_884 as p
+        with tempfile.TemporaryDirectory() as folder:
+            it = Mock(copy=Path(folder) / "Source.logicx")
+            it.read_logic_version.return_value = "13.0"
+            with patch.object(p, "saved", return_value={p.TRACK: {}}), \
+                    patch.object(p, "monitored_edit", side_effect=RuntimeError("captured setup")) as edit:
+                with self.assertRaisesRegex(RuntimeError, "captured setup"):
+                    p.measure(it, [])
+                tone, first, rest = edit.call_args.args[3]
+                self.assertEqual(tone, dict(field="plugin_insert", channel="Inst 2", value="Test Oscillator"))
+                self.assertEqual([first["field"], rest["field"]], ["import_midi", "import_midi"])
+
+    def test_fade_diagnostic_seeks_with_transport_stopped(self):
+        import probe_884 as p
+        it, stopped, faders = Mock(), Mock(), Mock()
+        with patch.object(p, "seek") as seek:
+            p.trace_faders(it, stopped, faders)
+            self.assertEqual([c.args[1:] for c in seek.call_args_list],
+                             [(1, 1), (8, 3), (9, 4), (10, 4), (1, 1)])
+            self.assertEqual(faders.call_count, 5)
+            stopped.side_effect = RuntimeError("playing")
+            with self.assertRaisesRegex(RuntimeError, "playing"):
+                p.trace_faders(it, stopped, faders)
+            self.assertEqual(seek.call_count, 5)
+
     def test_two_point_cycle_reports_silent_lead_and_held_tail(self):
         from probe_884 import fade_reading
         reference = [7000] * 800
