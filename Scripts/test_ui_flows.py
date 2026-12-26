@@ -13,6 +13,63 @@ from Scripts.livekit import probe_1921 as probe
 
 
 class UiFlowsTests(unittest.TestCase):
+    def test_isolated_recipe_initializes_runner_and_reports_real_failure(self):
+        from unittest.mock import Mock
+        it = Mock()
+        it.window_evidence.return_value = {"headers": ["Bass"], "selected": [0]}
+        it.record.closed = False
+        with self.assertRaisesRegex(RuntimeError, "failure"):
+            with probe.recipe_context(it, "tracks.select"):
+                self.assertEqual(it.timing.op, "tracks.select")
+                self.assertFalse(it.share_next)
+                self.assertIsNone(it.prepared)
+                it.timing.switch("independent")
+                raise RuntimeError("failure")
+        self.assertIsNone(it.timing)
+        try:
+            raise RuntimeError("failure")
+        except RuntimeError as error:
+            detail = probe.diagnostic(it, error)
+        self.assertRegex(detail, r"test_ui_flows.py:\d+")
+        self.assertIn("Bass", detail)
+        self.assertIn("RuntimeError: failure", it.note.call_args.kwargs["exception"])
+        self.assertEqual(it.note.call_args.kwargs["window"]["selected"], [0])
+
+    def test_header_trial_refuses_unconfirmed_space_before_dispatch(self):
+        from unittest.mock import Mock, patch
+        it = Mock()
+        it.read_mixer_visible.return_value = True
+        it.settle.return_value = None
+        with patch.object(probe, "owned"), patch.object(probe, "test_toggle") as toggle:
+            with self.assertRaisesRegex(RuntimeError, "Mixer still visible"):
+                probe.header_trial(it, Mock(), {}, "track_focus", "AXPress")
+            toggle.assert_not_called()
+
+    def test_view_needs_consistent_native_evidence(self):
+        from types import SimpleNamespace
+        live = SimpleNamespace(matches=lambda title, key: key == "pluginWindow" + title + "ViewMenuItem")
+        self.assertEqual(probe.view_kind(live, None, "Editor", 0, 0, 4), "Editor")
+        self.assertEqual(probe.view_kind(live, None, "Controls", 1, 12, 0), "Controls")
+        for evidence in [(None, None, 0, 0, 0), ("Controls", "Editor", 1, 3, 0),
+                         ("Controls", None, 1, 0, 0)]:
+            with self.assertRaises(RuntimeError):
+                probe.view_kind(live, *evidence)
+
+    def test_mono_fixture_and_mixer_readings(self):
+        for plugin in ("Gain", "ChromaVerb"):
+            self.assertEqual(probe.insert_params(plugin)["configuration"], "mono")
+        self.assertNotIn("configuration", probe.insert_params("Limiter"))
+        for text, expected in [("Off", 0), ("On", 1), ("끔", 0), ("켬", 1)]:
+            self.assertEqual(probe.mute_value(text), expected)
+        with self.assertRaises(RuntimeError):
+            probe.mute_value(None)
+
+    def test_duplicate_new_default_patch_requires_new_header_identity(self):
+        old = ["Bass", "Keys"]
+        self.assertEqual(probe.new_track(old, ["Bass", "Keys", "Keys"], [2], [10, 11], [10, 11, 12]), 2)
+        with self.assertRaises(RuntimeError):
+            probe.new_track(old, ["Bass", "Keys", "Keys"], [1], [10, 11], [10, 11, 12])
+
     def test_patch_steps_and_native_ladder_are_generated(self):
         for locale in ui_flows.LOCALES:
             patch = ui_flows.flows(locale)["track.set_instrument"]

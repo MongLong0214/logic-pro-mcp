@@ -145,6 +145,12 @@ struct PatchBrowser {
             }
             guard !ambiguous else { throw SortError.ambiguousTarget }
             guard let root else { return nil }
+            let names = items.filter { title($0) == AXLocalePolicy.patchBrowserName.canonical }
+            guard names.count == 1 else {
+                _ = AXHelpers.performAction(root, "AXCancel", runtime: runtime)
+                if names.isEmpty { return nil }
+                throw SortError.ambiguousTarget
+            }
             let checked = items.filter { marked($0) }.map { title($0) }
             let directions = [AXLocalePolicy.patchBrowserAscending.canonical, AXLocalePolicy.patchBrowserDescending.canonical]
             let keys = checked.filter { !directions.contains($0) }

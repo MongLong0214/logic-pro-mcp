@@ -409,14 +409,15 @@ struct PatchBrowserTests {
             b.setAttribute(e(id), kAXEnabledAttribute, true)
         }
         b.setChildren(e(32), [e(33)])
-        b.setAttribute(e(33), kAXTitleAttribute, mode == "windowMenu" ? "정렬 기준" : "Sort By")
+        let korean = mode == "windowMenu" || mode == "ascendingKO"
+        b.setAttribute(e(33), kAXTitleAttribute, korean ? "정렬 기준" : "Sort By")
         b.setChildren(e(33), [e(34)])
         b.setChildren(e(34), [e(35), e(36)])
-        b.setAttribute(e(35), kAXTitleAttribute, mode == "windowMenu" ? "관련도" : "Relevance")
-        b.setAttribute(e(36), kAXTitleAttribute, mode == "windowMenu" ? "이름" : "Name")
-        if mode == "descending" {
+        b.setAttribute(e(35), kAXTitleAttribute, korean ? "관련도" : "Relevance")
+        b.setAttribute(e(36), kAXTitleAttribute, korean ? "이름" : "Name")
+        if mode == "descending" || mode == "ascendingKO" {
             b.setChildren(e(34), [e(35), e(36), e(39)])
-            b.setAttribute(e(39), kAXTitleAttribute, "Descending")
+            b.setAttribute(e(39), kAXTitleAttribute, mode == "ascendingKO" ? "오름차순" : "Descending")
             b.setAttribute(e(39), "AXMenuItemMarkChar", "✓")
             b.setAttribute(e(36), "AXMenuItemMarkChar", "✓")
         } else {
