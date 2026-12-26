@@ -2559,10 +2559,12 @@ actor MCUChannel: Channel {
             if !step.redrew || !step.unchanged || previous != step.window { leg.soughtNewOrigin = true }
             guard step.redrew, Self.pluginWindow(step.window), stripLCD.text(0..<56) == step.window else { return false }
             guard step.unchanged, previous == step.window else { continue }
-            guard Self.windowMatches(step.window, start: 0, names: names),
-                  !stride(from: 8, to: names.count, by: 8).contains(where: {
-                      Self.windowMatches(step.window, start: $0, names: names)
-                  }) else { return false }
+            let matches = stride(from: 0, to: names.count, by: 8).filter {
+                Self.windowMatches(step.window, start: $0, names: names)
+            }
+            // An identical redraw can hide a physical move between matching banks.
+            if matches.count > 1 { bankPositionUntrusted = true }
+            guard matches == [0] else { return false }
             currentBank = 0
             windowOffsetUnaligned = false
             return true
@@ -2647,7 +2649,11 @@ actor MCUChannel: Channel {
         }
         if counted, !(await seekLeftEdge(names: names, leg: &anchor)) {
             var back = BankWalkLeg()
-            if let savedRow { back = await returnToOrigin(from: currentBank, row: savedRow) }
+            if bankPositionUntrusted {
+                back.restoredOrigin = false
+            } else if let savedRow {
+                back = await returnToOrigin(from: currentBank, row: savedRow)
+            }
             return await bankWalkRefusal(operation: operation, track: targetTrack, strip: strip,
                 requested: targetBank, out: anchor, back: back,
                 reason: "no fresh, unambiguous left-edge LCD redraw")

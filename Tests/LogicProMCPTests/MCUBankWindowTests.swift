@@ -845,6 +845,29 @@ struct MCUStripIdentityTests {
         }
     }
 
+    @Test func identicalRedrawAfterRenameCannotConfirmBankRestoration() async throws {
+        let surface = LCDBankSurface(response: .strips(bank0Names + bank1Names))
+        let channel = MCUChannel(transport: surface, cache: StateCache(),
+            axReadback: .init(readSelectedTrack: { 9 }),
+            stripNames: { indexedLCDNames([bank1Row, bank1Row]) }, sleep: { _ in })
+        await surface.attach(channel: channel)
+        await surface.seedUpperRow(bank0Row)
+        let moved = await channel.execute(operation: "mixer.bank", params: ["direction": "right"])
+        try #require(channelResultIsVerified(moved))
+        #expect(await surface.stripOffset == 8)
+
+        // Renaming the first bank leaves the displayed second bank unchanged.
+        await surface.setResponse(.strips(bank1Names + bank1Names))
+        let result = await channel.execute(operation: "track.select", params: ["index": "3"])
+        #expect(result.isNotSent)
+        #expect(await surface.stripOffset == 0)
+        #expect(await surface.buttonPresses.isEmpty)
+        let fields = try #require(decodedJSONObject(result.message))
+        let restored = try #require(fields["bank_restored"] as? Bool)
+        #expect(!restored)
+        #expect(await channel.bankPositionUntrusted)
+    }
+
     @Test func identicalBanksDoNotProveTheLeftEdge() async {
         let windows = Array(repeating: bank0Row, count: 4)
         let surface = LCDBankSurface(response: .windows(windows, start: 3))
