@@ -6,7 +6,7 @@ import uuid
 
 from session_fixture import header_visible, rail_access, select_track, wait_for
 
-from probe_967 import LIFECYCLE, approval, call, inspect, lifecycle, observe, owned, project_reference, replay, reply_summary, run
+from probe_967 import LIFECYCLE, approval, call, inspect, lifecycle, observe, owned, project_reference, replay, reply_summary, restored_baseline, run
 
 
 def repair(it, check, info):
@@ -99,6 +99,14 @@ def flat_header_hit(it, hit, header, rect, name):
     raise RuntimeError(f"no Flat header or name hit in {rect}: {hits}")
 
 
+def flat_name_focused(it, header, name, focus):
+    if focus is None or not name:
+        return False
+    fields = [e for e in it.ax.children(header) if it.get(e, "AXRole") == "AXTextField"
+              and it.get(e, "AXDescription") == name]
+    return fields == [focus] and it.get(focus, "AXParent") == header
+
+
 def focus_selected_header(it, baseline):
     # As in probe_305, accept only the header or its own unique name field.
     import Quartz as Q
@@ -131,13 +139,15 @@ def focus_selected_header(it, baseline):
         Q.CGEventPost(Q.kCGHIDEventTap, Q.CGEventCreateMouseEvent(None, kind, point, Q.kCGMouseButtonLeft))
     def focused():
         focus = it.get(it.app(), "AXFocusedUIElement")
-        return focus is not None and focus in (rail, header, it.get(rail, "AXParent"))
+        return focus is not None and (focus in (rail, header, it.get(rail, "AXParent"))
+                                      or flat_name_focused(it, header, name, focus))
 
     try:
         wait_for(focused, "selected Flat header focus")
     finally:
         focus = it.get(it.app(), "AXFocusedUIElement")
         print("DIAG Flat header", index, rect, "focus", it.get(focus, "AXRole") if focus else None,
+              "own_name", flat_name_focused(it, header, name, focus),
               "selected", it.read_tracks_selected(), flush=True)
     if observe(it) != baseline:
         raise RuntimeError("Flat focus preparation changed selection or Mixer")
@@ -257,11 +267,13 @@ def cancel_after(it, check, params, before, landed, prefix=""):
     _, refused = it.call("system.saga_cancel", dict(idempotency_key=params["idempotency_key"]))
     reply = it.receive(request, limit=180)["result"]
     outcome, _ = it.record_reply("project.apply_session_repair", params, front, start, reply)
-    check(prefix + "cancel_restores", not refused and observe(it) == before,
+    after = observe(it)
+    restored = restored_baseline(before, after) if prefix == "aux_" else after == before
+    check(prefix + "cancel_restores", not refused and restored,
           "cancellation missed or AX changed " + reply_summary("project.apply_session_repair", outcome))
     owned(it)
     replay(it, params, "cancelled", aux=prefix == "aux_")
-    check(prefix + "cancel_replay", observe(it) == before, "cancelled key changed project")
+    check(prefix + "cancel_replay", observe(it) == after, "cancelled key changed project")
 
 
 if __name__ == "__main__":

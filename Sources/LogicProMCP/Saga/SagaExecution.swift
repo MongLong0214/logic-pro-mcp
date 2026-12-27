@@ -285,11 +285,20 @@ final class SendRemovalSagaAdapter: @unchecked Sendable {
         return await OperationTraceContext.$current.withValue(child) { await body() }
     }
 
+    static func occupiedBefore(_ slots: [SendSlotObservation], ordinal: Int) -> Bool {
+        guard slots.count >= 2, let occupied = AccessibilityChannel.singletonSend(in: slots) else { return false }
+        return occupied.ordinal == ordinal && occupied.levelRaw == 0 && occupied.bypassed == false
+    }
+
     func read(_ step: SagaStep, cache: StateCache, registry: TargetRegistry) async -> ObservedState? {
         await scope {
+            func refused(_ stage: String, _ reason: String) -> ObservedState? {
+                if self.approved?.sendReadFailure == nil { self.approved?.sendReadFailure = (stage, reason) }
+                return nil
+            }
             guard FeatureFlags.adr002TargetRef, self.supports(step), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
                   await TargetRefResolver.validateProjectReference(self.forward.params, targetRegistry: registry,
-                    operation: "saga.send_removal") == nil else { return nil }
+                    operation: "saga.send_removal") == nil else { return refused("send_entry", "operation_or_project_custody") }
             let token: String
             let source: SagaReadSource
             if let created = self.creation {
@@ -336,11 +345,11 @@ final class SendRemovalSagaAdapter: @unchecked Sendable {
             } else {
                 guard !self.attempted, let reference = step.targetRef,
                       let binding = await registry.resolve(reference), binding.kind == .mixerStrip,
-                      let registered = binding.physicalMixerStrip else { return nil }
+                      let registered = binding.physicalMixerStrip else { return refused("send_source", "target_binding") }
                 let held: AccessibilityChannel.HeldSelectionAssociation.Pair
                 let physical: AXMixerStripBinding.Binding
                 if let approved = self.approved, approved.combinedOutputWasAttempted {
-                    guard let custody = await approved.combinedSendCustodyAfterOwnedOutput() else { return nil }
+                    guard let custody = await approved.combinedSendCustodyAfterOwnedOutput() else { return refused("send_source", "output_handoff") }
                     held = custody.0; physical = held.strip
                     self.pair = held; self.currentControl = custody.1
                 } else {
@@ -351,12 +360,12 @@ final class SendRemovalSagaAdapter: @unchecked Sendable {
                     } else if let owned = await self.approved?.sendReadPairAfterOwnedName(reference: reference, source: physical) {
                         held = owned
                         Log.info("Send before-read continued through its owned source-name effect", subsystem: "saga")
-                    } else { return nil }
+                    } else { return refused("send_source", "retained_association") }
                     guard self.pair.map({ $0.strip.matches(held.strip) && $0.track.matches(held.track) }) ?? true else {
-                        return nil
+                        return refused("send_source", "pair_changed")
                     }
                 }
-                guard let ordinal = self.forward.params["ordinal"]?.intValue else { return nil }
+                guard let ordinal = self.forward.params["ordinal"]?.intValue else { return refused("send_source", "missing_ordinal") }
                 let runtime = held.track.runtime
                 if Self.isCreation(self.forward) {
                     guard ordinal == 0, AccessibilityChannel.soleEmptySend(in: physical.strip, runtime: runtime.ax) != nil,
@@ -364,31 +373,38 @@ final class SendRemovalSagaAdapter: @unchecked Sendable {
                           slots == [.init(ordinal: 0, state: .observedEmpty)],
                           self.footprint.map({ $0 == slots }) ?? true,
                           held.track.currentIndex() != nil, physical.currentIndex(runtime: runtime) != nil,
-                          (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return nil }
+                          (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return refused("send_source", "empty_slot") }
                     self.pair = held; self.footprint = slots
                     token = "no_send"; source = .axSendSlotFootprint
                 } else {
                     if let captured = self.currentControl {
                         guard let current = AXLogicProElements.assignedSendMenuControl(in: physical.strip,
-                            ordinal: ordinal, runtime: runtime.ax), captured.matches(current) else { return nil }
+                            ordinal: ordinal, runtime: runtime.ax), captured.matches(current) else { return refused("send_source", "assigned_control") }
                     }
                     if let approved = self.approved {
-                        guard await approved.prepareSendInputPeerHeaders(at: held) else { return nil }
+                        guard await approved.prepareSendInputPeerHeaders(at: held) else { return refused("send_source", "receiver_header_observation") }
                     }
                     let checked = await AXMixerStripBinding.$current.withValue(physical) {
                         await AXMixerStripBinding.$outputAssociation.withValue(held) {
                             await AccessibilityChannel.getOutputObservation(runtime: runtime, sendOrdinal: ordinal)
                         }
                     }
-                    guard let before = Self.expectedBefore(self.forward), checked.assignment == before,
-                          self.currentControl.map({ captured in checked.sendControl.map(captured.matches) == true }) ?? true,
-                          AXLocalePolicy.isOnlyPostFader(checked.sendNonRoutingChecks),
-                          let slots = AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax),
-                          slots.count == 2, slots.filter({ $0.state == .observedEmpty }).count == 1,
-                          let occupied = slots.first(where: { $0.state == .occupiedUnknownDestination }),
-                          occupied.ordinal == ordinal, occupied.levelRaw == 0, occupied.bypassed == false,
-                          self.footprint.map({ $0 == slots }) ?? true,
-                          physical.currentIndex(runtime: runtime) != nil else { return nil }
+                    guard let before = Self.expectedBefore(self.forward), checked.assignment == before else {
+                        Log.info("Send checked destination ordinal=\(ordinal): \(checked.result.message)", subsystem: "saga")
+                        return refused("send_menu", "checked_destination")
+                    }
+                    guard self.currentControl.map({ captured in checked.sendControl.map(captured.matches) == true }) ?? true
+                    else { return refused("send_menu", "control_changed") }
+                    guard AXLocalePolicy.isOnlyPostFader(checked.sendNonRoutingChecks)
+                    else { return refused("send_menu", "post_fader_unverified") }
+                    guard let slots = AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax)
+                    else { return refused("send_slots", "unreadable") }
+                    guard Self.occupiedBefore(slots, ordinal: ordinal)
+                    else { return refused("send_slots", "singleton_level_or_bypass") }
+                    guard self.footprint.map({ $0 == slots }) ?? true
+                    else { return refused("send_slots", "footprint_changed") }
+                    guard physical.currentIndex(runtime: runtime) != nil
+                    else { return refused("send_slots", "source_retired") }
                     self.pair = held; self.footprint = slots
                     self.checkedBeforeNonRouting = checked.sendNonRoutingChecks
                     token = before.token; source = .axSendMenuCheckmark
