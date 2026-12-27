@@ -1987,6 +1987,38 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             it.read_chords()
 
+    def test_chord_receipt_requires_verified_ax_member(self):
+        import probe_1588 as p
+        rows = [[3, 1, "c major"], [3, 3, "e minor"]]
+        target = dict(bar=3, beat=3)
+        reply = dict(target, observed="e minor", verified=True, success=True)
+        self.assertTrue(p.chord_receipt(target, reply, rows))
+        for key, bad in (("bar", 4), ("beat", 1), ("observed", "c major"), ("verified", False), ("success", False)):
+            self.assertFalse(p.chord_receipt(target, dict(reply, **{key: bad}), rows))
+            self.assertFalse(p.chord_receipt(target, {k:v for k,v in reply.items() if k != key}, rows))
+        self.assertFalse(p.chord_receipt(target, reply, rows + rows[1:]))
+
+    def test_chord_context_includes_subdivision_tick_and_stop(self):
+        import probe_1588 as p
+        it = Mock()
+        it.read_stopped_position.side_effect = [[1,2,2,120,False], [1,2,1,1,False], ValueError("playing")]
+        self.assertNotEqual(p.chord_context(it), p.chord_context(it))
+        with self.assertRaises(ValueError):
+            p.chord_context(it)
+
+    def test_chord_popover_button_dump(self):
+        from probe_1588 import editor_buttons
+        it = Mock()
+        tree = {"window": ["pop"], "pop": ["root", "bass"], "root": [], "bass": []}
+        it.ax.children.side_effect = tree.get
+        roles = dict(window="AXWindow", pop="AXPopover", root="AXButton", bass="AXButton")
+        it.get.side_effect = lambda e, k: dict(AXRole=roles[e], AXDescription=e, AXValue="D" if e == "root" else None).get(k)
+        it.ax.frame.return_value = (0, 1, 316, 551)
+        rows = editor_buttons(it, "window")
+        self.assertEqual([r["description"] for r in rows], ["root", "bass"])
+        self.assertEqual(rows[0]["value"], "D")
+        self.assertEqual(rows[1]["frame"], (0, 1, 316, 551))
+
     def test_rename_reply(self):
         import probe_1588 as p
         target = dict(track=3, start_bar=1, current_name="old", name="new")

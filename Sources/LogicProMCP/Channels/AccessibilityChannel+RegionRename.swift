@@ -173,7 +173,7 @@ extension AccessibilityChannel {
               (AXHelpers.getValue(editor, runtime: runtime.ax) as? String).map({ $0.utf8.elementsEqual(name.utf8) }) == true,
               ownsEditor() else {
             let closed = await closeOwnedEditor()
-            return .success(HonestContract.encodeStateB(reason: .readbackUnavailable,
+            return .success(unverifiedEdit1588(reason: .readbackUnavailable,
                 extras: base.merging(["editor_closed": closed, "write_attempted": true, "safe_to_retry": false]) { _, new in new }))
         }
         _ = AXHelpers.performAction(editor, kAXConfirmAction, runtime: runtime.ax)
@@ -181,7 +181,7 @@ extension AccessibilityChannel {
 
         // Independent readback: a fresh enumeration, the region's own AXDescription.
         guard focusAllowsRename(), case .success(let after) = enumerateRegionItems(runtime: runtime, in: window) else {
-            return .success(HonestContract.encodeStateB(
+            return .success(unverifiedEdit1588(
                 reason: .readbackUnavailable,
                 extras: base.merging(["via": "ax_inline_editor", "write_attempted": true, "safe_to_retry": false]) { _, new in new }
             ))
@@ -197,7 +197,7 @@ extension AccessibilityChannel {
                 extras: base.merging(["observed": observed, "via": "ax_inline_editor", "write_attempted": true]) { _, new in new }
             ))
         }
-        return .success(HonestContract.encodeStateB(
+        return .success(unverifiedEdit1588(
             reason: observed == nil ? .readbackUnavailable : .readbackMismatch,
             extras: base.merging([
                 "observed": observed as Any? ?? NSNull(),

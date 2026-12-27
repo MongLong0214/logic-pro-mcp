@@ -296,6 +296,7 @@ struct Issue1588RegionRenameTests {
         let safeToRetry = try #require(body["safe_to_retry"] as? Bool)
         #expect(!safeToRetry)
         #expect(body["state"] as? String == "B")
+        #expect(!(try #require(body["success"] as? Bool)))
     }
 
     @Test(arguments: ["same", "different", "deselected", "afterSet"])
@@ -345,12 +346,13 @@ struct Issue1588RegionRenameTests {
     }
 
     @Test("a commit Logic did not apply is State B readback_mismatch")
-    func uncommittedIsStateB() async {
+    func uncommittedIsStateB() async throws {
         let fake = RenameFake(regions: [(measuredName, measuredHelp, 108)])
         fake.commits = false
         let result = await AccessibilityChannel.defaultRenameRegion(params: params(), runtime: fake.runtime(), settle: {})
         let body = decode(result.message)
         #expect(body["state"] as? String == "B")
+        #expect(!(try #require(body["success"] as? Bool)))
         #expect(body["observed"] as? String == measuredName)
     }
 
