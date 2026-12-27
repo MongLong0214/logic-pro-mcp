@@ -36,6 +36,7 @@ enum SessionPopulationObservation {
         /// A held all-shown page or the clean saved order of the entire rail.
         /// Requires an independent bound count for complete whole-population coverage.
         var populationEndSource: String? = nil
+        var savedArrangeTypes: [TrackType]? = nil
         var trackGap: SavedTrackRail.Gap? = nil
         /// Strict selected-child membership corroborated against physical headers
         /// throughout the fresh read. Never an end witness for the whole project.
@@ -332,6 +333,11 @@ enum SessionPopulationObservation {
         var domains: [Domain]
         var allowUINavigation: Bool
         var projectRef: String?
+
+        var nameAssociationsOnly: Bool {
+            scope == .wholeProject && allowUINavigation && domains.count == 2
+                && domains.contains(.tracks) && domains.contains(.associations)
+        }
 
         var needsTracks: Bool { domains.contains { [.tracks, .hierarchy, .associations, .color].contains($0) } }
         var needsStrips: Bool { domains.contains { [.strips, .routing, .associations].contains($0) } }

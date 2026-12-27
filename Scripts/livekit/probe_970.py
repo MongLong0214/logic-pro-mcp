@@ -318,7 +318,8 @@ def press(it, menus, titles, identifier):
 def palette(it):
     windows = it.get(it.app(), "AXWindows")
     require(windows is not None, "unreadable window inventory")
-    matches = [w for w in windows if it.L.matches(it.get(w, "AXTitle"), "trackColorWindow")]
+    matches = [w for w in windows if it.L.matches(it.get(w, "AXTitle"), "trackColorWindow")
+               and it.get(w, "AXSubrole") == "AXFloatingWindow"]
     require(len(matches) <= 1, "ambiguous Color window")
     return matches[0] if matches else None
 
@@ -334,24 +335,90 @@ def verify_change(before, after, dirty):
     require(dirty, f"saved Target colour changed to {new} but modified remained false")
 
 
-def swatch(it, opened, index):
+def show_colors(it):
+    import Quartz as Q
+    pid = it.L.logic_pid()
+    require(it.front() == it.L.LOGIC_BUNDLE and not document(it), "not clean before Option-C")
+    for down in (True, False):
+        event = Q.CGEventCreateKeyboardEvent(None, 8, down)
+        Q.CGEventSetFlags(event, Q.kCGEventFlagMaskAlternate)
+        Q.CGEventPostToPid(pid, event)
+
+
+def palette_grid(cells):
+    from collections import Counter
+    sizes = Counter(frame[2:] for _, frame in cells)
+    sizes = [size for size, count in sizes.items() if count == 96]
+    if len(sizes) != 1:
+        return None
+    grid = sorted((pair for pair in cells if pair[1][2:] == sizes[0]),
+                  key=lambda pair: (pair[1][1], pair[1][0]))
+    x, y, w, h = grid[0][1]
+    dx, dy = grid[1][1][0]-x, grid[24][1][1]-y
+    if dx < w or dy < h or any(frame[:2] != (x+i%24*dx, y+i//24*dy)
+                               for i, (_, frame) in enumerate(grid)):
+        return None
+    return grid
+
+
+def swatch(it, opened, index, selected):
     import objc
     from Foundation import NSBundle
     api = {}
     objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), api, [
-        ("AXUIElementCopyActionNames", b"i@o^@"), ("AXUIElementCopyElementAtPosition", b"i@ffo^@")])
-    groups = [it.ax.children(e) for e, _ in it.ax.walk(opened, 5)]
-    cells, = [g for g in groups if len(g) == 96]
-    cell = cells[index]
-    frame = it.ax.frame(cell)
+        ("AXUIElementCopyActionNames", b"i@o^@"), ("AXUIElementCopyElementAtPosition", b"i@ffo^@"),
+        ("AXValueGetValue", b"Z@Io^{CGRect={CGPoint=dd}{CGSize=dd}}")])
+
+    def rect(element):
+        raw = it.get(element, "AXFrame")
+        if raw is not None:
+            ok, value = api["AXValueGetValue"](raw, 3, None)
+            if ok:
+                (x, y), (w, h) = value
+                return x, y, w, h
+        return it.ax.frame(element)
+
+    groups = [(e, it.ax.children(e)) for e, _ in it.ax.walk(opened, 5)
+              if it.get(e, "AXRole") == "AXGroup"]
+    largest = max((len(g) for _, g in groups), default=0)
+    require(largest >= 90, f"no palette group, sizes {[len(g) for _, g in groups]}")
+    (group, children), = [(e, g) for e, g in groups if len(g) == largest]
+    gx, gy, gw, gh = rect(group)
+    cells = []
+
+    def collect(child):
+        frame = rect(child)
+        if not frame or any(e == child for e, _ in cells):
+            return
+        x, y, w, h = frame
+        if w > 0 and h > 0 and gx <= x and gy <= y and x+w <= gx+gw and y+h <= gy+gh:
+            cells.append((child, frame))
+
+    for child in children:
+        collect(child)
+    direct = len(cells)
+    grid = palette_grid(cells)
+    if grid is None:
+        app = it.app()
+        for row in range(10):
+            for col in range(50):
+                rc, hit = api["AXUIElementCopyElementAtPosition"](
+                    app, gx+(col+.5)*gw/50, gy+(row+.5)*gh/10, None)
+                if rc == 0 and hit is not None and (hit in children or it.get(hit, "AXParent") == group):
+                    collect(hit)
+        grid = palette_grid(cells)
+    it.note(palette_children=largest, direct_frames=direct, frames=[f for _, f in cells])
+    print("PALETTE_GRID", largest, "direct", direct, "resolved", len(cells), flush=True)
+    require(grid is not None, "no unique regular 24 by 4 grid, see recorded frames")
+    cell, frame = grid[index]
     status, actions = api["AXUIElementCopyActionNames"](cell, None)
     require(status == 0 and actions is not None, f"swatch actions unreadable {status}")
-    it.note(swatch=index, actions=list(actions), frame=frame)
-    require(it.front() == it.L.LOGIC_BUNDLE and palette(it) == opened and not document(it),
+    it.note(swatch_position=divmod(index, 24), actions=list(actions), frame=frame)
+    require(it.front() == it.L.LOGIC_BUNDLE and palette(it) == opened and selected() and not document(it) and rect(cell) == frame,
             "lost clean palette target")
     if "AXPress" in actions:
         require(it.ax.perform(cell, "AXPress") == 0, "swatch AXPress failed")
-        return
+        return frame
     require(not actions and frame and min(frame[2:]) > 0, "no usable swatch action or frame")
     import Quartz as Q
     x, y, w, h = frame
@@ -362,6 +429,7 @@ def swatch(it, opened, index):
     for kind in (Q.kCGEventLeftMouseDown, Q.kCGEventLeftMouseUp):
         event = Q.CGEventCreateMouseEvent(None, kind, point, Q.kCGMouseButtonLeft)
         Q.CGEventPost(Q.kCGHIDEventTap, event)
+    return frame
 
 
 def inspect_target(it, index, *, require_ref=True):
@@ -469,13 +537,15 @@ def controls(it, shape, base, results):
         require(not document(it), "copy dirty before palette")
         checkpoint(it, "clean selection " + shape, window=True)
 
+        samples = []
+
         def palette_edit(rows, index):
             require(selected() and not document(it), "lost palette selection")
             original, blob = snapshot(it.copy)
             require(saved_rows(blob) == rows, "unexpected pre-edit file")
             require(palette(it) is None, "Color window already open")
             stopped(it)
-            press(it, it.L.label("trackMenuBar")[1], it.L.label("assignTrackColor")[1], "globalMenuItemCall:")
+            show_colors(it)
             opened = wait_for(lambda: palette(it), lambda x: x is not None, 5)
             require(opened is not None, "Color window did not open")
             try:
@@ -505,20 +575,9 @@ def controls(it, shape, base, results):
                 it.note(shape=shape, palette_open_first=first, settled=state, file_unchanged=unchanged)
                 print("PALETTE_OPEN", shape, first, "settled", state, "file_unchanged", unchanged, flush=True)
                 require(ready(state) and unchanged, f"palette opening changed state {state}, file_unchanged={unchanged}")
-                # Logic 13 (7801) marked both copies dirty on opening Color.
-                # Save that UI-only change on the disposable copy, then measure
-                # the swatch transition while the same palette is still open.
-                if state["modified"]:
-                    press(it, it.L.label("fileMenuBar")[1], ("Save", "저장"), "saveDocument:")
-                    require(wait_for(lambda: not document(it), bool, 15), "palette baseline save stayed dirty")
-                baseline, blob = snapshot(it.copy)
-                clean = opening_state()
-                require(ready(clean) and not clean["modified"] and saved_rows(blob) == rows
-                        and snapshot(it.copy)[0] == baseline, f"unstable palette baseline {clean}")
-                original = baseline
-                it.note(shape=shape, palette_baseline=baseline, state=clean)
-                print("PALETTE_BASELINE", shape, clean, flush=True)
-                swatch(it, opened, index)
+                require(not first["modified"] and not state["modified"], "Option-C dirtied the project")
+                it.note(shape=shape, modified_before_open=False, modified_after_open=state["modified"])
+                frame = swatch(it, opened, index, selected)
                 dirty = wait_for(lambda: document(it), bool, 3)
                 it.note(shape=shape, modified_after_swatch_before_close=dirty)
                 print("MODIFIED_BEFORE_CLOSE", shape, dirty, flush=True)
@@ -536,7 +595,7 @@ def controls(it, shape, base, results):
             require(document(it) == dirty and snapshot(it.copy)[0] == original, "document changed before save")
             it.note(shape=shape, modified_before=False, modified_after_colour=dirty, original=original, rows=rows)
             print("MODIFIED", shape, "before=false", "after_colour=", dirty, flush=True)
-            if dirty and index == 73:
+            if dirty and not samples:
                 unknown = inspect_target(it, target, require_ref=False).get("color", {})
                 results["read-dirty-is-unknown"] = (True if unknown.get("known") is False
                     and unknown.get("reason") == "modified" else str(unknown))
@@ -559,11 +618,22 @@ def controls(it, shape, base, results):
             it.note(shape=shape, modified_after_save=False, saved=stamp, rows=after)
             print("MODIFIED", shape, "after_save=false", "target", rows[target]["color"], after[target]["color"], flush=True)
             verify_change(rows, after, dirty)
+            sample = dict(position=index, row=index//24, column=index%24, frame=frame,
+                          saved_index=after[target]["color"])
+            samples.append(sample)
+            it.note(shape=shape, palette_sample=sample)
+            print("PALETTE_SAMPLE", shape, sample, flush=True)
             return after
 
-        after = palette_edit(rows, 73)
+        after = palette_edit(rows, 71)
         results["modified-turns-true"] = True
-        require(after[target]["color"] == 73, "swatch order differs from stored palette index")
+        after = palette_edit(after, 72)
+        step = samples[1]["saved_index"] - samples[0]["saved_index"]
+        origin = samples[0]["saved_index"] - samples[0]["position"]*step
+        mapping = dict(samples=samples.copy(), step=step, origin=origin, columns=24, rows=4)
+        it.note(shape=shape, palette_mapping=mapping)
+        print("PALETTE_MAP", shape, mapping, flush=True)
+        require((origin, step) == (0, 1), "saved palette mapping differs from writer, stopping before product edits")
         check_writes(it, target, after, results, palette_edit)
 
 

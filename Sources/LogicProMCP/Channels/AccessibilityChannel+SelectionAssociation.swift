@@ -361,6 +361,14 @@ extension AccessibilityChannel {
                 }
                 guard let parent: AXUIElement = AXHelpers.getAttribute(focus, kAXParentAttribute as String,
                     runtime: logic.ax) else { return nil }
+                // Only initial whole-project discovery may scan the window.
+                // Popup renewal must keep the exact parent without touching Help
+                // on unrelated or retired controls during the handoff.
+                if let retainedMixer {
+                    guard CFEqual(parent, retainedMixer) else { return nil }
+                    return (retainedMixer, nil)
+                }
+                guard allowsMixerGroupEntry else { return (parent, nil) }
                 guard let parentRole = AXHelpers.getRole(parent, runtime: logic.ax) else { return nil }
                 if parentRole == kAXLayoutAreaRole as String {
                     guard let area = try? AXLogicProElements.shallowOwnedMixerPopulationAreaBinding(

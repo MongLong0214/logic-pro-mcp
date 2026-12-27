@@ -829,6 +829,14 @@ extension Issue965HeldSelectionAssociationTests {
             b.setAttributeSettable(focus, kAXValueAttribute as String, false)
             b.setChildren(focus, [])
             b.setChildren(inspector, [focus])
+            f.routingReadResult = { element, attribute in
+                guard CFEqual(element, f.builder.element(1_688_803)),
+                      [kAXValueAttribute, kAXSelectedTextAttribute, kAXNumberOfCharactersAttribute,
+                       kAXInsertionPointLineNumberAttribute].contains(where: { $0 as String == attribute })
+                else { return nil }
+                return .failure(.init(raw: AXError.noValue.rawValue))
+            }
+            defer { f.routingReadResult = nil }
             b.setChildren(f.window, [f.rail, inspector, pane, b.element(1_965_720), f.scroll])
             b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, focus)
             let select = try #require(f.mixerSelection)

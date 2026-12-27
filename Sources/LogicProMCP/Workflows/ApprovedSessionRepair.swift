@@ -800,7 +800,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         }
         for goal in changed {
             guard FeatureFlags.adr004MutationSaga, policy.mixerVisible == nil,
-                  request.domains.contains(.strips), request.domains.contains(.associations),
+                  request.domains.contains(.strips) || (request.nameAssociationsOnly && source.freshPopulation?.savedArrangeTypes != nil),
+                  request.domains.contains(.associations),
                   ExactTrackNameAdapter.hasCapturedCoupledFootprint(.init(projectReference: issued,
                     targetReference: goal.reference, expectedBefore: goal.before, desiredAfter: goal.name),
                     capture: source) else { return nil }

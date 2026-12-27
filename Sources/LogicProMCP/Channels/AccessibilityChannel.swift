@@ -1094,7 +1094,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                association.effects.reason == nil {
                 let associationStart = ContinuousClock.now
                 if request.scope == .wholeProject, !stackNavigationPerformed, !mixerNavigationPerformed,
-                   Set(request.domains) == Set([.tracks, .strips, .associations]),
+                   request.nameAssociationsOnly || Set(request.domains) == Set([.tracks, .strips, .associations]),
                    !stop(), await navigationReferenceIsCurrent(), let pairs = association.orderedPairs(population),
                    await navigationReferenceIsCurrent(), !stop() {
                     orderedCount = pairs.count
@@ -1431,7 +1431,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 let regionOnly = population.uiEffects.reason == "region_selection_not_restored"
                 let currentDocument = regionOnly ? regionSelection?.current(runtime.logicRuntime) : false
                 if currentDocument != true || request.scope != .wholeProject
-                    || Set(request.domains) != Set([.tracks, .strips, .associations]) {
+                    || (!request.nameAssociationsOnly && Set(request.domains) != Set([.tracks, .strips, .associations])) {
                     population.stable = false
                 }
             }
@@ -1838,7 +1838,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             // Default and explicit strip requests retain the full chain.
                             readingPlugins: request.domains.contains(.strips),
                             readingRouting: request.domains.contains(.strips) || request.domains.contains(.routing),
-                            readingScalarHelp: false, stoppingWhen: stop)
+                            readingScalarHelp: false, namesOnly: request.nameAssociationsOnly, stoppingWhen: stop)
                     }
                 }
             }
@@ -2140,7 +2140,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             uiLocale: sameBytes(before.uiLocale, after.uiLocale) ? before.uiLocale : nil,
                             mixerOwners: before.mixerOwners) : nil,
                     hiddenTracksShown: stable ? before.hiddenView?.shown : nil,
-                    populationEndSource: stable ? endSource : nil, trackGap: trackGap,
+                    populationEndSource: stable ? endSource : nil,
+                    savedArrangeTypes: stable && savedOrderMatches ? saved?.types : nil, trackGap: trackGap,
                     selectedTrackMembershipObserved: stable && before.selectedTracks != nil
                 )
                 return candidate

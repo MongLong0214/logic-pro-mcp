@@ -692,7 +692,8 @@ extension ProjectSessionAudit {
         target: TargetReference, policy: IntentPolicy, capture: SessionPopulationObservation.Capture,
         request: SessionPopulationObservation.Request, snapshotCurrent: Bool
     ) -> Value {
-        guard snapshotCurrent, request.domains.contains(.strips), request.domains.contains(.associations),
+        guard snapshotCurrent, request.domains.contains(.strips) || (request.nameAssociationsOnly && capture.freshPopulation?.savedArrangeTypes != nil),
+                  request.domains.contains(.associations),
               capture.referencesEnabled, !capture.referencesStale, capture.before == capture.after,
               !capture.before.axOccluded, capture.requestedProjectMatches != false,
               let fresh = capture.freshPopulation, fresh.stable, fresh.uiEffects.restoration == "restored",

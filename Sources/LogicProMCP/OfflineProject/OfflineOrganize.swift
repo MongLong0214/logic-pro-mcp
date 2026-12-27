@@ -328,6 +328,13 @@ enum OfflineOrganize {
         return .object(["path": .string(url.path), "device": .string(device.stringValue), "inode": .string(inode.stringValue)])
     }
 
+    /// ProjectData channel identifiers are independent of Logic's UI language.
+    static func trackType(forChannel label: String) -> TrackType? {
+        if label.hasPrefix("Audio ") { return .audio }
+        if label.hasPrefix("Inst ") { return .softwareInstrument }
+        return nil
+    }
+
     static func plan(_ original: LogicProjectData, options: Options, source: String? = nil) throws -> Plan {
         try original.requireSupportedFormat()
         let sha = sha256(original.bytes)
@@ -365,8 +372,7 @@ enum OfflineOrganize {
             }
             guard let label = row.label, addressable.contains(label) else { leave("no channel of its own could be read for this row"); continue }
             if headers.contains(row.objectID) { leave("existing stack: kept with everything in it"); continue }
-            let type: TrackType
-            if label.hasPrefix("Audio ") { type = .audio } else if label.hasPrefix("Inst ") { type = .softwareInstrument } else {
+            guard let type = trackType(forChannel: label) else {
                 leave("not an audio or software instrument track"); continue
             }
             let owner = channels.first { $0.label == label }?.owner
