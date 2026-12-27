@@ -482,7 +482,8 @@ extension AccessibilityChannel {
                 // title. Keep Track controls out of the Region disclosure's scope.
                 let direct = try quantizeChildren(header, ax)
                 for scroll in direct where try role(scroll) == "AXScrollArea" {
-                    for title in try children(scroll, "AXButton") {
+                    let rows = try quantizeChildren(scroll, ax)
+                    for (index, title) in rows.enumerated() where try role(title) == "AXButton" {
                         guard let text = try description(title), let split = text.range(of: ", "),
                               AXLocalePolicy.regionHelpKeyword.matches(String(text[..<split.lowerBound])),
                               !text[split.upperBound...].trimmingCharacters(in: .whitespaces).isEmpty else { continue }
@@ -490,7 +491,20 @@ extension AccessibilityChannel {
                         for disclosure in nested where try role(disclosure) == "AXButton" {
                             guard let label = try description(disclosure),
                                   label == String(text[..<split.lowerBound]) else { continue }
-                            matches.append((group, disclosure, nested))
+                            // Logic 13 draws the controls beside the expanded
+                            // title. Never search into the Track section.
+                            let following = rows.dropFirst(index + 1)
+                            let ends = try following.indices.filter { i in
+                                guard try role(rows[i]) == "AXButton", let name = try description(rows[i]),
+                                      let separator = name.range(of: ", ") else { return false }
+                                let heading = String(name[..<separator.lowerBound])
+                                return try children(rows[i], "AXButton").contains(where: { child in
+                                    try description(child) == heading
+                                })
+                            }
+                            guard following.isEmpty || ends.count == 1 else { throw quantizeFailure("region_boundary") }
+                            let controls = following.prefix(upTo: ends.first ?? following.endIndex)
+                            matches.append((group, disclosure, nested + Array(controls)))
                         }
                     }
                 }

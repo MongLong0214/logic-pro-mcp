@@ -759,6 +759,9 @@ extension AccessibilityChannel {
             return .error(HonestContract.encodeStateC(error: OperationTraceContext.menuChoiceError,
                 hint: "Stopped before showing the Chord Track.", extras: extras))
         }
+        // Revealing the lane and seeking borrow UI. Keep the worker's
+        // readback and inverse within the existing bounded cleanup period.
+        OperationTraceContext.current?.reserveMenuCleanup?()
         var attempted = false
         guard let shown = await revealChordTrack(owner: owner, runtime: runtime, attempted: &attempted, sleep: sleep) else {
             if attempted {

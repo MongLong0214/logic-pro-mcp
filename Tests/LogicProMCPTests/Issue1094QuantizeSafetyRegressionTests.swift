@@ -16,6 +16,7 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
     var popupValueReads = 0
     var buttonTitle = false
     var scrollTitle = false
+    var siblingControls = false
     var regionOpen = true
     var quantizeOpen = true
     var stuck = false
@@ -200,8 +201,23 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
         if scrollTitle {
             let scroll = b.element(109_552), title = children.removeFirst()
             b.setRole(scroll, "AXScrollArea")
-            b.setChildren(title, children)
-            b.setChildren(scroll, [title])
+            if siblingControls {
+                let track = b.element(109_553)
+                b.setRole(track, "AXButton")
+                b.setAttribute(track, "AXDescription", "Track, Deluxe Classic")
+                b.setChildren(title, [children.removeFirst()])
+                let trackDisclosure = b.element(109_555)
+                b.setRole(trackDisclosure, "AXButton")
+                b.setAttribute(trackDisclosure, "AXDescription", "Track")
+                b.setChildren(track, [trackDisclosure])
+                let other = b.element(109_554)
+                b.setRole(other, "AXButton")
+                b.setAttribute(other, "AXDescription", "Quantize")
+                b.setChildren(scroll, [title] + children + [track, other])
+            } else {
+                b.setChildren(title, children)
+                b.setChildren(scroll, [title])
+            }
             children = [scroll]
         }
         b.setChildren(b.element(109_461), children)
@@ -231,9 +247,10 @@ private func expectQuantizeRefusal(_ result: ChannelResult, written: Bool, reaso
 
 @Suite("#1094 retained quantize target and fail-closed census")
 struct Issue1094QuantizeSafetyRegressionTests {
-    @Test(arguments: [false, true]) func regionTitleButtonIsNotTheDisclosure(scrolled: Bool) async {
+    @Test(arguments: ["flat", "nested", "siblings"]) func regionTitleButtonIsNotTheDisclosure(layout: String) async {
         let f = QuantizeSafetyFixture()
-        f.scrollTitle = scrolled
+        f.scrollTitle = layout != "flat"
+        f.siblingControls = layout == "siblings"
         f.buttonTitle = true
         f.regionOpen = false
         f.drawSection()

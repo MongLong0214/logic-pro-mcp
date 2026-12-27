@@ -495,12 +495,16 @@ struct Issue1588ChordTrackTests {
     }
 
     @Test func interruptedAfterChordCreationReportsOnlyCreation() async {
+        let reserved = SagaAbandonFlag()
         let admitted = SagaAbandonFlag()
         let context = OperationTraceContext(mutationGateAcquired: true, menuChoiceRefusal: { _, committing in
             if admitted.value { return .cancelled }
-            if committing { admitted.set(true) }
+            if committing {
+                #expect(reserved.value)
+                admitted.set(true)
+            }
             return nil
-        })
+        }, reserveMenuCleanup: { reserved.set(true) })
         let reply = await OperationTraceContext.$current.withValue(context) {
             await write(ChordFake(), ["bar": "5", "root": "D", "quality": "major", "bass": "F#"])
         }
