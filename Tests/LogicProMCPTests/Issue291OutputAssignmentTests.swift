@@ -1276,7 +1276,8 @@ func outputAssignmentAllowsAChainThatDoesNotLoop() async throws {
 
 @Test(arguments: ["Bus 1 → Return", "Bus 3 → Other", "Stereo Output", "unread"])
 func outputFollowsReachableSend(_ display: String) async throws {
-    let fixture = R2Fixture(.init(sourceInput: "Bus 1", thirdInput: "", auxInput: "Bus 2", auxSend: .occupied))
+    // A blank third input independently refuses incomplete fanout (unreadReceiverMayReturnToInputBus).
+    let fixture = R2Fixture(.init(sourceInput: "Bus 1", auxInput: "Bus 2", auxSend: .occupied))
     let b = fixture.b, receiver = fixture.strips[1]
     let group = b.element(8292111), bypass = b.element(8292112), list = b.element(8292113)
     b.setRole(group, kAXGroupRole as String)

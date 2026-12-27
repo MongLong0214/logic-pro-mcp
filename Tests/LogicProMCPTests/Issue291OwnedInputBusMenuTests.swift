@@ -731,12 +731,12 @@ struct Issue291OwnedInputBusMenuTests {
         #expect(f.mutations.map(\.1) == [kAXPressAction as String, kAXCancelAction as String])
     }
 
-    @Test("Input fresh fallback settles transient absence of the identical original physical source")
-    func inputFreshFallbackRetriesTransientOriginalSourceAbsence() async throws {
+    @Test("Input fresh fallback settles transient absence of the identical original physical source", arguments: [false, true])
+    func inputFreshFallbackRetriesTransientOriginalSourceAbsence(delayed: Bool) async throws {
         final class Probe: @unchecked Sendable {
             var sourceRetired = false
             var sourceRestored = false
-            var mixerReadsAfterHeldTransport = 0
+            var transportObserved = false
         }
         let p = try prepare(1), f = p.f, probe = Probe()
         defer { try? FileManager.default.removeItem(at: f.bundle) }
@@ -751,22 +751,17 @@ struct Issue291OwnedInputBusMenuTests {
             attributeIsSettable: base.ax.attributeIsSettable, setAttributeValue: base.ax.setAttributeValue,
             children: base.ax.children, performAction: base.ax.performAction, childCount: base.ax.childCount,
             actionNames: base.ax.actionNames, actionNamesResult: base.ax.actionNamesResult,
-            childrenResult: { node in
-                if probe.sourceRestored, CFEqual(node, f.mixer) {
-                    probe.mixerReadsAfterHeldTransport += 1
-                    if probe.mixerReadsAfterHeldTransport == 5 {
-                        return .success([f.strips[1]])
-                    }
-                }
-                return base.ax.childrenResult?(node) ?? .success(base.ax.children(node))
-            },
+            childrenResult: base.ax.childrenResult,
             attributeValueResult: base.ax.attributeValueResult,
             performActionResult: base.ax.performActionResult, elementAtPosition: base.ax.elementAtPosition,
             attributeValuesResult: { node, attributes in
                 if probe.sourceRetired, !probe.sourceRestored,
                    f.mutations.contains(where: { $0.1 == kAXCancelAction as String }) {
-                    probe.sourceRestored = true
-                    f.b.setChildren(f.mixer, f.strips)
+                    probe.transportObserved = true
+                    if !delayed {
+                        probe.sourceRestored = true
+                        f.b.setChildren(f.mixer, f.strips)
+                    }
                 }
                 return .success(attributes.map { attribute in
                     if attribute == kAXChildrenAttribute as String { return base.ax.children(node) as NSArray }
@@ -774,7 +769,14 @@ struct Issue291OwnedInputBusMenuTests {
                 })
             })
         let runtime = AXLogicProElements.Runtime(logicProPID: base.logicProPID, ax: ax,
-            onScreenWindowList: base.onScreenWindowList, focusedApplicationPID: base.focusedApplicationPID)
+            onScreenWindowList: {
+                // Hold the source out through the first census until the retry's popup absence check.
+                if delayed, probe.transportObserved, !probe.sourceRestored {
+                    probe.sourceRestored = true
+                    f.b.setChildren(f.mixer, f.strips)
+                }
+                return base.onScreenWindowList()
+            }, focusedApplicationPID: base.focusedApplicationPID)
         let binding = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer,
             strip: f.strips[0], document: f.bundle.absoluteString)
         let timing = AccessibilityChannel.OutputAssignmentTiming(
@@ -788,17 +790,17 @@ struct Issue291OwnedInputBusMenuTests {
         let body = try #require(sharedJSONObject(result.message))
         let receipt = try #require(body["input_transport_fallback"] as? [String: Any])
         #expect(probe.sourceRetired && probe.sourceRestored)
-        #expect(probe.mixerReadsAfterHeldTransport >= 5)
+        #expect(probe.transportObserved)
         let heldTransportMatched = try #require(receipt["held_transport_matched"] as? Bool)
         let fallbackAttempted = try #require(receipt["fallback_attempted"] as? Bool)
         let sourcePresent = try #require(receipt["source_present"] as? Bool)
         #expect(heldTransportMatched)
         #expect(fallbackAttempted)
-        #expect(receipt["first_failed_checkpoint"] as? String == "source_present", "\(receipt)")
+        #expect(receipt["first_failed_checkpoint"] as? String == (delayed ? "source_present" : "none"), "\(receipt)")
         #expect(sourcePresent)
         #expect(receipt["fresh_transport"] as? String == "stopped")
         #expect(receipt["exit_reason"] as? String == "accepted")
-        #expect(receipt["attempt_count"] as? Int == 2)
+        #expect(receipt["attempt_count"] as? Int == (delayed ? 2 : 1))
         #expect(body["state"] as? String == "A", "\(body)")
         #expect((body["current_input"] as? [String: Any])?["number"] as? Int == 1)
         #expect(f.mutations.map(\.1) == [kAXPressAction as String, kAXCancelAction as String])

@@ -309,6 +309,11 @@ extension AXLogicProElements {
     /// The ordinal is a census identity, never a physical screen slot or label.
     static func assignedSendMenuControl(in strip: AXUIElement, ordinal: Int,
         runtime: AXHelpers.Runtime = .production) -> AssignedSendMenuControl? {
+        assignedSendCensus(in: strip, ordinal: ordinal, runtime: runtime)?.control
+    }
+
+    static func assignedSendCensus(in strip: AXUIElement, ordinal: Int, runtime: AXHelpers.Runtime)
+        -> (control: AssignedSendMenuControl, slots: [SendSlotObservation])? {
         guard ordinal >= 0 else { return nil }
         var controls: [AssignedSendMenuControl] = []
         guard let slots = sendSlotObservations(in: strip, runtime: runtime,
@@ -318,7 +323,7 @@ extension AXLogicProElements {
         let matches = controls.filter { $0.ordinal == ordinal }
         guard matches.count == 1, let selected = matches.first,
               controls.filter({ CFEqual($0.list, selected.list) }).count == 1 else { return nil }
-        return selected
+        return (selected, slots)
     }
     // MARK: - Mixer
 

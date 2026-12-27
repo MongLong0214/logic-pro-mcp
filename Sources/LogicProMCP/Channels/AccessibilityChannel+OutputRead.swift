@@ -1211,10 +1211,12 @@ extension AccessibilityChannel {
             return AXLogicProElements.assignedSendMenuControl(in: physical.strip,
                 ordinal: sendOrdinal, runtime: runtime.ax)
         }
-        let assigned = assignedControl()
+        let initialSend = sendOrdinal.flatMap {
+            AXLogicProElements.assignedSendCensus(in: physical.strip, ordinal: $0, runtime: runtime.ax)
+        }
+        let assigned = initialSend?.control
         let sendDisplay = assigned.flatMap { AXHelpers.getDescription($0.group, runtime: runtime.ax) }
-        let sendLayout = assigned == nil ? nil : AXLogicProElements.sendSlotObservations(
-            in: physical.strip, runtime: runtime.ax)?.map(\.state)
+        let sendLayout = initialSend?.slots.map(\.state)
         let requiredSendControl = sendReplacement != nil ? SendRemovalSagaAdapter.requiredSendControl : requiringOriginalSendControl
         guard requiredSendControl.map({ captured in assigned.map(captured.matches) == true }) ?? true else {
             return refuse(.staleTargetReference, "The previewed native Send control is no longer current; nothing was pressed.")
@@ -1299,13 +1301,11 @@ extension AccessibilityChannel {
         @Sendable func returnedControl(preservingOriginalLabel: Bool) -> AXUIElement? {
             routingControlAfterMenu(ownerCurrent: { ownerBoundaryStillCurrent() }, resolve: {
                 if let assigned {
-                    guard let now = assignedControl(), now.ordinal == assigned.ordinal else { return nil }
-                    if preservingOriginalLabel, AXHelpers.getDescription(now.group, runtime: runtime.ax) != sendDisplay { return nil }
-                    if !assigned.matches(now) {
-                        guard let sendLayout, AXLogicProElements.sendSlotObservations(
-                            in: physical.strip, runtime: runtime.ax)?.map(\.state) == sendLayout else { return nil }
-                    }
-                    return now.list
+                    guard let now = AXLogicProElements.assignedSendCensus(in: physical.strip,
+                        ordinal: assigned.ordinal, runtime: runtime.ax),
+                        now.slots.map(\.state) == sendLayout else { return nil }
+                    if preservingOriginalLabel, AXHelpers.getDescription(now.control.group, runtime: runtime.ax) != sendDisplay { return nil }
+                    return now.control.list
                 }
                 return selectedControl()
             }, endpointMatches: { control in
