@@ -540,7 +540,17 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             // An eligible association already holds the exposed Mixer and its
             // original physical path. A second whole-window discovery is not a
             // reveal prerequisite; later population and custody checks remain.
-            if association == nil { await navigation?.reveal(stoppingWhen: stop) }
+            if association == nil, let navigation {
+                await navigation.reveal(stoppingWhen: stop)
+                if navigation.effects.navigationPerformed, navigation.effects.reason == nil,
+                   request.domains.contains(.associations), !stop(), await navigationReferenceIsCurrent(),
+                   let candidate = HeldSelectionAssociation(window: window, logic: runtime.logicRuntime,
+                       expectedProject: navigationProject, requiresProjectReference: request.projectRef != nil,
+                       allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: request.scope == .wholeProject) {
+                    association = candidate
+                    readFocusScope?.retainAssociation(candidate)
+                }
+            }
         }
         if request.allowUINavigation, request.needsTracks, runtime.canPostEvents(),
            let mouse = runtime.observationMouseRuntime,
@@ -1077,7 +1087,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             }
             if !sharedAcquisitionPerformed, let association, associationFocusPreparation != false,
                !stackNavigationPerformed || associationCapturedAfterStackExposure,
-               navigation?.effects.navigationPerformed != true, population.stable,
+               navigation?.effects.reason == nil, population.stable,
                association.effects.reason == nil {
                 population.selectionAssociations = await association.observe(
                     referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop,
@@ -1317,6 +1327,11 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 population.uiEffects.reason = "navigation_baseline_unavailable"
             }
             population.uiEffects = mergedEffects(stackEffects, population.uiEffects)
+            // A wrong owner stops before any navigation. Merging restoration
+            // receipts must not discard that refusal or mask a cleanup error.
+            if association?.effects.reason == "association_wrong_owner", population.uiEffects.reason == nil {
+                population.uiEffects.reason = "association_wrong_owner"
+            }
             var restoredAssociationPopulation: SessionPopulationObservation.FreshPopulation?
             if stackEffects.navigationPerformed {
                 population.hasCapturedTrackExposure = true

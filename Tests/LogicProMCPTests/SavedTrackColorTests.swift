@@ -11,6 +11,8 @@ struct SavedTrackColorTests {
         var unreadable = false
         var selected = [0]
         var pending: Int?
+        var openingDirties = false
+        var replaceOnOpen = false
         var inert = false
         var peer = false
         var saves = 0
@@ -36,6 +38,11 @@ struct SavedTrackColorTests {
                 self.selections += 1
                 return true
             }, selected: { self.selected }, press: { index, authorize in
+                if self.openingDirties { self.dirty = true }
+                if self.replaceOnOpen {
+                    let file = try OfflineProjectEditor.projectDataURL(self.url)
+                    try Data(contentsOf: file).write(to: file, options: .atomic)
+                }
                 try authorize()
                 self.pending = index
                 self.dirty = !self.inert
@@ -149,6 +156,22 @@ struct SavedTrackColorTests {
         #expect(foreign.verified)
         let refused = await doc.write(target, 73, 81)
         #expect(!refused.attempted && doc.selections == 3 && doc.saves == 3)
+    }
+
+    @Test(arguments: [false, true])
+    func openingPaletteDirtiesDocument(replace: Bool) async throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        let doc = try Document(dir)
+        let target = try doc.reader.read(doc.url.path).reading(0)
+        doc.openingDirties = true
+        doc.replaceOnOpen = replace
+        let result = await doc.write(target, 81, 73)
+        if replace {
+            #expect(!result.attempted && doc.saves == 0)
+        } else {
+            #expect(result.verified && doc.saves == 1 && result.observed == 73)
+        }
     }
 
     @Test func unprovenOrCollateral() async throws {

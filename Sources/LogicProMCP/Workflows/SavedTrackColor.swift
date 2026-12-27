@@ -62,10 +62,10 @@ enum SavedTrackColor {
         let document: @Sendable () -> (path: String, modified: Bool)?
         let names: @Sendable () -> [Int: String]?
 
-        func check(_ path: String, dirty: Bool = false) throws {
+        func check(_ path: String, dirty: Bool? = false) throws {
             guard let observed = document() else { throw Failure("modified_unreadable") }
             guard observed.path.utf8.elementsEqual(path.utf8) else { throw Failure("document_moved") }
-            guard observed.modified == dirty else { throw Failure(dirty ? "no_modified_transition" : "modified") }
+            if let dirty, observed.modified != dirty { throw Failure(dirty ? "no_modified_transition" : "modified") }
         }
 
         func read(_ path: String) throws -> Snapshot {
@@ -209,8 +209,10 @@ extension SavedTrackColor {
                 try unchanged()
                 try reader.check(path)
                 try press(color) {
+                    // Logic 13 (7801) marks both flat and stacked projects edited
+                    // on opening Color alone. Keep the exact path and file proof.
+                    try reader.check(path, dirty: nil)
                     try unchanged()
-                    try reader.check(path)
                     attempted = true
                     observed = nil
                 }

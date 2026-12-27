@@ -343,8 +343,6 @@ extension AccessibilityChannel {
                                        retainedMixer: AXUIElement?) -> (mixer: AXUIElement, groupPath: [AXUIElement]?)? {
             guard allowsSelectedChildRailEntry,
                   railPath.contains(where: { CFEqual($0, focus) }) || retainedHeaderFocus != nil else {
-                // Preserve scalar/default acquisition exactly: the focus's
-                // original physical parent supplies its Mixer candidate.
                 if allowsMixerGroupEntry, AXHelpers.getRole(focus, runtime: logic.ax) == kAXGroupRole as String {
                     // The legacy enumeration returns *all* children when none are layout
                     // items. A focused Mixer pane or toolbar would become a fake strip.
@@ -361,6 +359,19 @@ extension AccessibilityChannel {
                 }
                 guard let parent: AXUIElement = AXHelpers.getAttribute(focus, kAXParentAttribute as String,
                     runtime: logic.ax) else { return nil }
+                guard let parentRole = AXHelpers.getRole(parent, runtime: logic.ax) else { return nil }
+                if parentRole == kAXLayoutAreaRole as String {
+                    guard let area = try? AXLogicProElements.shallowOwnedMixerPopulationAreaBinding(
+                        in: window, runtime: logic, checking: { try SessionPopulationObservation.requireOwnedAcquisition() })
+                    else { return nil }
+                    if CFEqual(parent, area.mixer) { return (area.mixer, nil) }
+                    // The Inspector can hold keyboard focus. It is only a passive
+                    // focus witness, never the selected-child owner or a pair.
+                    guard allowsSelectedChildRailEntry,
+                          let focusPath = Self.path(focus, to: window, ax: logic.ax),
+                          Self.isInspectorStrip(focusPath, ax: logic.ax) else { return nil }
+                    return (area.mixer, focusPath)
+                }
                 return (parent, nil)
             }
             if let retainedMixer {
@@ -375,6 +386,14 @@ extension AccessibilityChannel {
                 in: window, runtime: logic, requiresCompleteAbsence: true,
                 checking: { try SessionPopulationObservation.requireOwnedAcquisition() }))?.lookup else { return nil }
             return (mixer, nil)
+        }
+
+        private static func isInspectorStrip(_ path: [AXUIElement], ax: AXHelpers.Runtime) -> Bool {
+            guard path.count >= 3, AXHelpers.getRole(path[0], runtime: ax) == kAXLayoutItemRole as String,
+                  AXHelpers.getRole(path[1], runtime: ax) == kAXLayoutAreaRole as String,
+                  let census = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: path[1], runtime: ax)
+            else { return false }
+            return same(census.strips, [path[0]])
         }
 
         // The unique Mixer pane/toolbar or the passive legend beside the held Tracks rail.
@@ -1270,6 +1289,13 @@ extension AccessibilityChannel {
                       expectedSelectedChild != nil, originalHeaderFocus.permits() else { lost = true; return false }
                 return true
             }
+            if let mixerGroupPath, CFEqual(focus, originalFocus),
+               AXHelpers.getRole(focus, runtime: logic.ax) == kAXLayoutItemRole as String {
+                guard expectedSelectedChild != nil, let current = Self.path(focus, to: window, ax: logic.ax),
+                      Self.same(current, mixerGroupPath), Self.isInspectorStrip(current, ax: logic.ax)
+                else { lost = true; return false }
+                return passiveStripFieldsMatch(focus)
+            }
             guard let originalRailFocus, CFEqual(focus, originalRailFocus), expectedSelectedChild != nil,
                   let role = AXHelpers.getRole(focus, runtime: logic.ax),
                   [kAXGroupRole as String, kAXListRole as String, kAXLayoutAreaRole as String].contains(role),
@@ -1303,6 +1329,10 @@ extension AccessibilityChannel {
         private func passiveStripMatches(_ focus: AXUIElement) -> Bool {
             markEntry("entry_strip_membership")
             guard strips.filter({ CFEqual($0, focus) }).count == 1 else { lost = true; return false }
+            return passiveStripFieldsMatch(focus)
+        }
+
+        private func passiveStripFieldsMatch(_ focus: AXUIElement) -> Bool {
             markEntry("entry_strip_role")
             guard AXHelpers.getRole(focus, runtime: logic.ax) == kAXLayoutItemRole as String else { lost = true; return false }
             markEntry("entry_strip_value_settable")
@@ -2565,7 +2595,6 @@ extension AccessibilityChannel {
             if writable != true, railSelectionProvenNoEffect {
                 // Wait for the held Mixer after the rail gesture. No setter is
                 // retried and the full native custody proof still follows.
-                let initial = writable
                 for delay in Self.selectionSettlementDelays {
                     guard !lost, !stop(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return false }
                     do { try await Task.sleep(for: delay) } catch { return false }
@@ -2574,15 +2603,6 @@ extension AccessibilityChannel {
                     writable = AXHelpers.isAttributeSettable(mixer, selection, runtime: logic.ax)
                     if writable == true { break }
                 }
-                // Compare a freshly returned handle for the selected strip's
-                // parent without adopting it or authorizing a write through it.
-                if writable != true, !stop(), permitsRead(),
-                   let parent: AXUIElement = AXHelpers.getAttribute(precedingChild, kAXParentAttribute as String, runtime: logic.ax) {
-                    let same = CFEqual(parent, mixer)
-                    let fresh = AXHelpers.isAttributeSettable(parent, selection, runtime: logic.ax)
-                    Log.info("association_mixer_parent same=\(same) settable=\(String(describing: fresh))", subsystem: "ax")
-                }
-                Log.info("association_mixer_capability requested=\(index) initial=\(String(describing: initial)) settled=\(String(describing: writable))", subsystem: "ax")
             }
             guard writable == true else { return refused("selection_not_settable") }
             var candidates: [AXUIElement] = []
@@ -2794,7 +2814,8 @@ extension AccessibilityChannel {
             let originalFocusMatches: Bool
             if let originalRailFocus, CFEqual(originalRailFocus, originalFocus) {
                 originalFocusMatches = passiveAssociationFocusMatches(originalFocus)
-                    && railPath.contains(where: { CFEqual($0, originalFocus) })
+                    && (railPath.contains(where: { CFEqual($0, originalFocus) })
+                        || mixerGroupPath.map { Self.isInspectorStrip($0, ax: logic.ax) } == true)
             } else {
                 originalFocusMatches = passiveStripMatches(originalFocus)
                     && Self.path(originalFocus, to: window, ax: logic.ax)
@@ -3127,6 +3148,16 @@ extension AccessibilityChannel {
                          try? await Task.sleep(for: .milliseconds(30))
                      }) async -> [Pair] {
             independentReadbackEligible = false
+            if let rows = challengePopulation?.strips {
+                guard rows.count == strips.count, zip(rows, strips).allSatisfy({ row, strip in
+                    guard let owner = row.physicalBinding else { return false }
+                    return CFEqual(owner.window, window) && CFEqual(owner.mixer, mixer)
+                        && CFEqual(owner.strip, strip) && owner.document.utf8.elementsEqual(document.utf8)
+                }) else {
+                    effects.reason = "association_wrong_owner"
+                    return []
+                }
+            }
             let earlierStack = allHeldHeaders ? earlierStackChallenge(challengePopulation) : nil
             var preferredIndex: Int? = earlierStack?.index
             if let prioritizingHeader {
@@ -3230,29 +3261,9 @@ extension AccessibilityChannel {
                 let hints = allView ? proposals : allViewCandidates(population)
                 let originals = rows.filter { $0.name == tracks[originalIndex].name }
                 let focused = CFEqual(expectedFocus, child)
+                    || (mixerGroupPath != nil && CFEqual(expectedFocus, originalFocus)
+                        && AXHelpers.getRole(expectedFocus, runtime: logic.ax) == kAXLayoutItemRole as String)
                 let writable = AXHelpers.isAttributeSettable(mixer, kAXSelectedChildrenAttribute as String, runtime: logic.ax)
-                Log.info("association_mixer_before_rail writable=\(String(describing: writable)) candidates=\(hints.count) headers=\(headers.count) originals=\(originals.count) focused=\(focused)", subsystem: "ax")
-                if hints.isEmpty, writable != true, permitsRead(), !stop() {
-                    // Compare the focused strip's parent to the captured project Mixer
-                    // in the same client and lease. Never adopt an alternate owner here.
-                    let boundTracks = tracks.compactMap(\.physicalBinding)
-                    let boundStrips = rows.compactMap(\.physicalBinding)
-                    let sameHeaders = zip(boundTracks, headers).filter { CFEqual($0.header, $1) }.count
-                    let sameStrips = zip(boundStrips, strips).filter { CFEqual($0.strip, $1) }.count
-                    let sameOwner = boundStrips.filter { CFEqual($0.mixer, mixer) }.count
-                    let role = AXHelpers.getRole(mixer, runtime: logic.ax) ?? "unread"
-                    let area = try? AXLogicProElements.shallowOwnedMixerPopulationAreaBinding(
-                        in: window, runtime: logic, checking: { try SessionPopulationObservation.requireOwnedAcquisition() })
-                    let sameArea = area.map { CFEqual($0.mixer, mixer) }
-                    let areaWritable = area.flatMap {
-                        AXHelpers.isAttributeSettable($0.mixer, kAXSelectedChildrenAttribute as String, runtime: logic.ax)
-                    }
-                    let captured = boundStrips.first.map { $0.mixer }
-                    let otherWritable = captured.flatMap {
-                        AXHelpers.isAttributeSettable($0, kAXSelectedChildrenAttribute as String, runtime: logic.ax)
-                    }
-                    Log.info("association_owner role=\(role) held_strips=\(strips.count) population_strips=\(rows.count) bound_strips=\(boundStrips.count) same_owner=\(sameOwner) same_strips=\(sameStrips) bound_tracks=\(boundTracks.count) same_headers=\(sameHeaders) population_writable=\(String(describing: otherWritable)) same_area=\(String(describing: sameArea)) area_writable=\(String(describing: areaWritable))", subsystem: "ax")
-                }
                 if writable == true, focused, originals.count == 1,
                    let original = originals.first?.physicalBinding, CFEqual(original.strip, child),
                    hints.count == headers.count - 1, hints.values.allSatisfy({ !CFEqual($0, child) }) {

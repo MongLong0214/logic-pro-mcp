@@ -272,16 +272,6 @@ def run(points, measure, description=__doc__, *, timeout_seconds=440):
     return 128 + interrupted if interrupted else int(passed != len(points))
 
 
-def selection_capability(it, mixer):
-    import objc
-    from Foundation import NSBundle
-    api = {}
-    objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), api,
-                             [("AXUIElementIsAttributeSettable", b"i@@o^Z")])
-    status, writable = api["AXUIElementIsAttributeSettable"](mixer, "AXSelectedChildren", None)
-    return dict(status=status, writable=bool(writable) if status == 0 else None)
-
-
 def document(it):
     # Ask for the path and modified bit in one AppleScript invocation. Keep
     # errors distinct from false, including a document closed during the read.
@@ -503,19 +493,35 @@ def controls(it, shape, base, results):
                                 same_palette=palette(it) == opened, front=it.front())
 
                 def ready(state):
-                    return (not state["modified"] and state["rail_matches"] and state["same_palette"]
+                    return (state["rail_matches"] and state["same_palette"]
                             and state["headers"] == [visible.index("Target")] and state["strip_matches"]
                             and state["front"] == it.L.LOGIC_BUNDLE)
 
                 first = opening_state()
                 state = first
-                if not ready(first) and not first["modified"] and first["same_palette"]:
-                    state = wait_for(opening_state, lambda r: ready(r) or r["modified"] or not r["same_palette"], 3)
+                if not ready(first) and first["same_palette"]:
+                    state = wait_for(opening_state, lambda r: ready(r) or not r["same_palette"], 3)
                 unchanged = snapshot(it.copy)[0] == original
                 it.note(shape=shape, palette_open_first=first, settled=state, file_unchanged=unchanged)
                 print("PALETTE_OPEN", shape, first, "settled", state, "file_unchanged", unchanged, flush=True)
                 require(ready(state) and unchanged, f"palette opening changed state {state}, file_unchanged={unchanged}")
+                # Logic 13 (7801) marked both copies dirty on opening Color.
+                # Save that UI-only change on the disposable copy, then measure
+                # the swatch transition while the same palette is still open.
+                if state["modified"]:
+                    press(it, it.L.label("fileMenuBar")[1], ("Save", "저장"), "saveDocument:")
+                    require(wait_for(lambda: not document(it), bool, 15), "palette baseline save stayed dirty")
+                baseline, blob = snapshot(it.copy)
+                clean = opening_state()
+                require(ready(clean) and not clean["modified"] and saved_rows(blob) == rows
+                        and snapshot(it.copy)[0] == baseline, f"unstable palette baseline {clean}")
+                original = baseline
+                it.note(shape=shape, palette_baseline=baseline, state=clean)
+                print("PALETTE_BASELINE", shape, clean, flush=True)
                 swatch(it, opened, index)
+                dirty = wait_for(lambda: document(it), bool, 3)
+                it.note(shape=shape, modified_after_swatch_before_close=dirty)
+                print("MODIFIED_BEFORE_CLOSE", shape, dirty, flush=True)
             except Exception:
                 checkpoint(it, "before palette cleanup " + shape, window=True)
                 raise
@@ -524,7 +530,6 @@ def controls(it, shape, base, results):
                     close = it.get(opened, "AXCloseButton")
                     require(close is not None and it.ax.perform(close, "AXPress") == 0
                             and wait_for(lambda: palette(it) is None, bool, 3), "cannot close owned palette")
-            dirty = wait_for(lambda: document(it), bool, 3)
             checkpoint(it, "after swatch " + shape, window=True)
             require(selected() and snapshot(it.copy)[0] == original, "selection or saved baseline moved")
             stopped(it)

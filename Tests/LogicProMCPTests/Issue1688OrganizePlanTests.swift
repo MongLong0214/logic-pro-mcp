@@ -546,8 +546,8 @@ struct Issue1688OrganizePlanTests {
         #expect(try await reason("other") == "no_longer_current")
     }
 
-    @Test(arguments: [true, false])
-    func retainedAssociationFailureNamesTracks(restoredSelectionFailure: Bool) async throws {
+    @Test(arguments: ["association_selection_unverified", "association_wrong_owner", ""])
+    func retainedAssociationFailureNamesTracks(reason: String) async throws {
         let cache = StateCache()
         let project = ProjectInfo(name: "Mixed", filePath: "/tmp/Mixed.logicx")
         await cache.updateProject(project)
@@ -557,9 +557,9 @@ struct Issue1688OrganizePlanTests {
         let tracks = (0..<30).map { TrackState(id: $0, name: "Track \($0)", type: .audio, isStackHeader: false) }
         let now = Date()
         var population = SessionPopulationObservation.FreshPopulation(project: project, tracks: tracks,
-            strips: [], fileTrackCount: 30, beganAt: now, endedAt: now, stable: !restoredSelectionFailure)
-        if restoredSelectionFailure {
-            population.uiEffects.reason = "association_selection_unverified"
+            strips: [], fileTrackCount: 30, beganAt: now, endedAt: now, stable: reason.isEmpty)
+        if !reason.isEmpty { population.uiEffects.reason = reason }
+        if reason == "association_selection_unverified" {
             population.uiEffects.restoration = "restored"
         }
         let capture = SessionPopulationObservation.Capture(before: boundary, after: boundary, projectEpoch: epoch,
@@ -574,6 +574,7 @@ struct Issue1688OrganizePlanTests {
         #expect(result["error"] as? String == "incomplete_inventory")
         #expect(result["reason"] as? String == "incomplete_associations")
         #expect(result["missing_track_indices"] as? [Int] == Array(0..<30))
+        if !reason.isEmpty { #expect(result["association_reason"] as? String == reason) }
         let attempted = try #require(result["write_attempted"] as? Bool)
         #expect(!attempted)
     }
