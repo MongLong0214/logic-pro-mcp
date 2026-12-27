@@ -1136,3 +1136,153 @@ extension LogicProjectData {
         self = next
     }
 }
+
+extension LogicProjectData {
+    /// Logic 13's first Virtual Out on the two inactive banks. Device 100 owns
+    /// channels 104...164. The second bank is cloned to leave another bank free.
+    mutating func createExternalMIDI(after anchor: String, name: String) throws {
+        typealias D = ExternalMIDIDonor
+        try requireSupportedFormat()
+        let encoded = try Self.trackNameBytes(name)
+        let id = try trackObject(forChannel: anchor).objectID
+        let run = try arrangeRun(), flat = try flatRun(run)
+        let rows = arrangeRows(run)
+        let positions = rows.indices.filter { rows[$0].objectID == id }
+        let unsupported = Failure.outOfRange("external_midi requires Logic 13's unused Virtual Out bank and device slot; use tracks.create_external_midi in open Logic")
+        let env = records.indices.filter { records[$0].tag == Env.tag }
+        guard positions.count == 1, let pos = positions.first, rows[pos].depth == 0,
+              pos + 1 < rows.count, rows[pos + 1].depth == 0,
+              let first = flat.first, first > 0, records[first - 1].tag == "qeSM",
+              records[first - 1].payloadSize == 325, Self.u32(bytes, records[first - 1].payload + 56) == flat.count * 60,
+              flat.allSatisfy({ records[$0].payloadSize >= Rows.minPayload && !(100...228).contains(rowObject(records[$0])) }),
+              env.allSatisfy({ records[$0].payloadSize >= 20 }),
+              let last = env.last, Self.u32(bytes, records[last].payload + 16) == 232 else { throw unsupported }
+        let byID = Dictionary(grouping: env, by: { Self.u32(bytes, records[$0].payload + 16) })
+        guard byID[100] == nil, byID.keys.allSatisfy({ $0 <= 232 }),
+              let start = byID[104]?.first, raw(start) == D.inactive else { throw unsupported }
+        var spare = [UInt8]()
+        for k in 0..<32 {
+            let object = 104 + k * 4
+            guard byID[object] == [start + k] else { throw unsupported }
+            var channel = raw(start + k)
+            guard channel.count == 298, Self.u32(channel, 36) == 468, Self.u32(channel, 10) == object,
+                  Self.u32(channel, 292) == 100, Self.u16(channel, 214) == k % 16 else { throw unsupported }
+            if k >= 16 {
+                Self.put32(&channel, 10, object + 68)
+                Self.put32(&channel, 52, object + 68)
+                spare += channel
+            }
+        }
+        let index = try indexTable(), table = records[index]
+        let all = sequenceTriples(), local = indexedSequences(all, table: table)
+        let seqIDs = Set(all.map(\.seqID))
+        guard table.payloadSize % 80 == 16, Self.u32(bytes, table.start + 6) == 23,
+              local.contains(where: { $0.start == first - 1 && $0.end == index && $0.slot == 8 }),
+              let tail = local.last, local.allSatisfy({ $0.slot < 44 }),
+              let seqID = (1..<TrackAdd.maxSeqID).first(where: { !seqIDs.contains($0) }),
+              records.filter({ $0.tag == Registry.tag }).count == 1 else { throw unsupported }
+        // The MIDI region's sequence carries a negative Arrange row, unlike
+        // its track automation sequence which carries a negative Mixer place.
+        guard let song = local.first(where: { $0.start < run[0] && run[0] < $0.end }),
+              song.slot == 4 else { throw unsupported }
+        var regionRows: [Int: (offset: Int, row: Int)] = [:]
+        for at in songEntryOffsets(records[song.end]) where Self.u16(bytes, at) == Regions.midiEntry {
+            let slot = Self.u32(bytes, at + Regions.slotAt)
+            let matches = local.filter { $0.slot == slot }
+            let row = Self.u16(bytes, at + SongEntries.rowAt)
+            let object = Self.u16(bytes, at + Regions.objectAt)
+            guard matches.count == 1, let region = matches.first, rows.indices.contains(row - 1),
+                  rows[row - 1].objectID == object else { throw unsupported }
+            let q = records[region.start], shift = try sequenceShift(q)
+            let offset = TrackAdd.seqIndexAt + shift
+            guard Self.u16(bytes, q.payload + TrackAdd.seqObjectAt + shift) == object,
+                  Self.s16(bytes, q.payload + offset) == -row else { throw unsupported }
+            if row > pos + 1 { regionRows[region.start] = (Self.recordHeader + offset, row + 1) }
+        }
+        var sequence = D.sequence, end = D.end
+        Self.put32(&sequence, 44, seqID)
+        Self.put32(&end, 14, seqID)
+        func row(_ template: [UInt8], _ object: Int) -> [UInt8] {
+            var result = template
+            Self.put32(&result, 44, object)
+            result.replaceSubrange(60..<76, with: Self.freshUUID())
+            return result
+        }
+        var out = Array(bytes.prefix(Self.bodyStart))
+        for (i, r) in records.enumerated() {
+            var chunk = raw(i)
+            if i == start {
+                out += D.device
+                chunk = D.active
+                chunk.replaceSubrange(196..<214, with: encoded + (encoded.count % 2 == 1 ? [0] : []))
+                Self.put16(&chunk, 194, encoded.count)
+                chunk[81] |= Env.namedBit
+            } else if let region = regionRows[i] {
+                Self.put16(&chunk, region.offset, -region.row)
+            } else if i == first - 1 {
+                Self.put32(&chunk, 92, (flat.count + 16) * 60)
+            } else if i == first {
+                for k in 0..<16 { out += row(k == 0 ? D.first : D.other, 104 + 4 * k) }
+            } else if i == index {
+                chunk.insert(contentsOf: D.entry, at: chunk.count - 16)
+            } else if r.tag == Registry.tag {
+                let g = Array(bytes[r.payload..<r.end])
+                guard Self.goneObjectIDs(g, floor: 100).contains(100) else { throw unsupported }
+                var updated = try Self.registerObject(g, objectID: 100, top: 232, uuid: Self.freshUUID(), slot: 44)
+                let uuids = (0..<16).map { _ in Self.freshUUID() }
+                for step in [24, 16] {
+                    guard let top = Self.registryEntries(updated, 20, step).last, top.id == 232 else { throw unsupported }
+                    var entries = [UInt8]()
+                    for (k, uuid) in uuids.enumerated() {
+                        entries += Self.le([20, 236 + 4 * k]) + (step == 24 ? uuid : Self.timeFields(uuid))
+                    }
+                    updated.insert(contentsOf: entries, at: top.at + step)
+                }
+                guard updated.count == g.count + 680 else { throw unsupported }
+                chunk = Array(chunk.prefix(Self.recordHeader)) + updated
+            }
+            Self.put32(&chunk, 28, chunk.count - Self.recordHeader)
+            out += chunk
+            if i == last { out += spare }
+            if i == run[pos] { out += row(D.arrange, 104) }
+            if i == tail.end { out += sequence + D.marker + end }
+        }
+        Self.put32(&out, 16, out.count - Self.bodyStart)
+        var next = try LogicProjectData(bytes: out)
+        next.renumberTrackRuns()
+        next = try LogicProjectData(bytes: next.bytes)
+        try next.syncSongRowCount()
+        try next.syncRegionTracks()
+        try next.selectTrack(104, flagged: true)
+        try next.syncIndexPlaces()
+        guard next.externalMIDIState() == "Logic Pro Virtual Out|1|" + name else { throw unsupported }
+        self = next
+    }
+
+    func externalMIDIState() -> String? {
+        func object(_ id: Int, _ type: Int) -> Record? {
+            let hits = records.filter { $0.tag == Env.tag && $0.payloadSize >= 20 && Self.u32(bytes, $0.payload + 16) == id }
+            guard hits.count == 1, let r = hits.first, Self.u32(bytes, r.payload) == type else { return nil }
+            return r
+        }
+        guard let device = object(100, 496), device.payloadSize >= 181,
+              Self.u16(bytes, device.payload + 158) == 21,
+              bytes[(device.payload + 160)..<(device.payload + 181)].elementsEqual("Logic Pro Virtual Out".utf8),
+              let channel = object(104, 468), channel.payloadSize >= 244,
+              Self.u32(bytes, channel.end - 6) == 100, Self.u16(bytes, channel.end - 84) == 0,
+              let index = try? indexTable(), let run = try? arrangeRun(), let flat = try? flatRun(run),
+              run.filter({ rowObject(records[$0]) == 104 }).count == 1,
+              flat.prefix(16).map({ rowObject(records[$0]) }) == Array(stride(from: 104, through: 164, by: 4))
+        else { return nil }
+        let n = Self.u16(bytes, channel.payload + 158), start = channel.payload + 160
+        let table = Array(bytes[records[index].payload..<records[index].end])
+        let entries = Self.tableEntries(table).filter { $0.id == 104 }
+        let sequences = indexedSequences(sequenceTriples(), table: records[index])
+        guard entries.count == 1, let entry = entries.first, entry.index == 1,
+              sequences.filter({ $0.slot == entry.slot }).count == 1,
+              channel.payloadSize == 244 + n + n % 2,
+              let name = String(bytes: bytes[start..<(start + n)], encoding: .utf8),
+              (try? soundEntry(table, sequences, 104)) == true else { return nil }
+        return "Logic Pro Virtual Out|1|" + name
+    }
+}
