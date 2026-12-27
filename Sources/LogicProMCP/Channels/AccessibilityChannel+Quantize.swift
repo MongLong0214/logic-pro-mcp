@@ -481,13 +481,24 @@ extension AccessibilityChannel {
                 let contents = try quantizeChildren(header, ax)
                 for button in contents where try role(button) == "AXButton" {
                     guard let label = try description(button), AXLocalePolicy.regionHelpKeyword.matches(label) else { continue }
-                    guard try contents.contains(where: { text in
+                    // The full-width title can be a second button ("Region, <name>").
+                    // Only the separate, exactly labelled disclosure may be pressed.
+                    let titles = try contents.filter { element in
+                        guard try role(element) == "AXButton", let title = try description(element),
+                              title.hasPrefix(label + ", ") else { return false }
+                        return !title.dropFirst(label.count + 2).trimmingCharacters(in: .whitespaces).isEmpty
+                    }
+                    guard titles.count <= 1 else { throw quantizeFailure("region_title") }
+                    let staticHeading = try contents.contains(where: { text in
                         guard try role(text) == "AXStaticText",
                               let value = try quantizeString(text, "AXValue", ax, stage: "region_heading") else { return false }
                         return value.trimmingCharacters(in: .whitespacesAndNewlines)
                             .range(of: label, options: [.anchored, .caseInsensitive]) != nil
-                    }) else { continue }
-                    matches.append((group, button, contents))
+                    })
+                    guard staticHeading || !titles.isEmpty else { continue }
+                    matches.append((group, button, contents.filter { element in
+                        !titles.contains(where: { CFEqual(element, $0) })
+                    }))
                 }
             }
         }

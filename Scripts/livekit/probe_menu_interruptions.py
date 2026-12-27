@@ -447,15 +447,29 @@ class LiveMenu(Probe):
             lists = children(inspector, "AXList")
             if len(lists) != 1:
                 raise RuntimeError(f"Inspector lists={len(lists)}")
-            sections = [(header, button) for group in children(lists[0], "AXGroup")
-                        for header in children(group, "AXGroup") for button in children(header, "AXButton")
-                        if matches(button, "regionHelpKeyword") and any(
-                            (self.get(t, "AXValue") or "").strip().casefold().startswith(
-                                self.get(button, "AXDescription").casefold()) for t in children(header, "AXStaticText"))]
+            sections = []
+            for group in children(lists[0], "AXGroup"):
+                for header in children(group, "AXGroup"):
+                    buttons = children(header, "AXButton")
+                    for button in buttons:
+                        label = self.get(button, "AXDescription") or ""
+                        if not label_matches(label, LABELS["regionHelpKeyword"]) or ", " in label:
+                            continue
+                        titles = [e for e in buttons if (self.get(e, "AXDescription") or "").startswith(label + ", ")
+                                  and self.get(e, "AXDescription")[len(label)+2:].strip()]
+                        static = any((self.get(t, "AXValue") or "").strip().casefold().startswith(label.casefold())
+                                     for t in children(header, "AXStaticText"))
+                        if len(titles) > 1:
+                            raise RuntimeError("ambiguous Region title")
+                        if static or titles:
+                            sections.append((header, button, titles))
             if len(sections) != 1:
+                self.note(inspector_tree=[(depth, describe(e)) for e, depth in self.ax.walk(inspector, 5)])
                 raise RuntimeError(f"Region sections={len(sections)}, see grid_candidates")
-            header, button = sections[0]
-            controls = [e for e in self.ax.children(header) if e != button and self.get(e, "AXRole") != "AXStaticText"]
+            header, button, titles = sections[0]
+            controls = [e for e in self.ax.children(header) if e != button and e not in titles
+                        and self.get(e, "AXRole") != "AXStaticText"]
+            self.note(region_controls=[describe(e) for e in controls])
             level = "region"
             if controls:
                 indices = [i for i, e in enumerate(controls) if matches(e, "quantizeModePopupValue")]
@@ -466,6 +480,7 @@ class LiveMenu(Probe):
                 button = controls[i]
                 if i+1 < len(controls) and self.get(controls[i+1], "AXRole") == "AXGroup":
                     buttons = children(controls[i+1], "AXButton")
+                    self.note(grid_buttons=[describe(e) for e in buttons])
                     parts = [(self.get(e, "AXDescription") or "").partition(", ") for e in buttons]
                     values = [v.strip() for d, _, v in parts if v.strip() and label_matches(d, LABELS["quantizeModePopupValue"])]
                     if len(buttons) != 2 or len(values) != 1 or self.read_regions_selected() != 1:
@@ -1479,6 +1494,9 @@ def check_edges():
     reader = GridReader()
     reader.ax = reader
     assert LiveMenu.grid(reader)["grid"] == "Off"
+    header["children"] = (node("Button", "Region, MIDI 리전", value="Expanded"),
+                          node("Button", "Region", value="Expanded"), *header["children"][2:])
+    assert LiveMenu.grid(reader)["grid"] == "Off"
     inspector["children"][0]["children"][0]["children"] += (header,)
     try:
         LiveMenu.grid(reader)
@@ -1871,6 +1889,15 @@ def main():
                         blocked = "unidentified document left untouched"
                 else:
                     reason = blocked
+            except KeyboardInterrupt as exc:
+                # Preserve the external stop and the last UI evidence before cleanup.
+                detail = dict(error=failure(exc), window=window_reading(host) if host else {})
+                if host:
+                    host.note(op=op, case=side, interrupted=detail)
+                print("FAIL", op, side, f"{time.monotonic()-start:.3f}s",
+                      json.dumps(detail, ensure_ascii=False, default=str), flush=True)
+                print(f"RESULT {passed}/{len(cases)}")
+                return 130
             except BudgetExpired:
                 signal.alarm(40)
                 reason = blocked = "25 minute budget exhausted"
