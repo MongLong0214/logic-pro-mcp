@@ -827,6 +827,173 @@ extension Issue965HeldSelectionAssociationTests {
         }
     }
 
+    @Test("A partial inspection uses the Mixer, never twin order or an acknowledged rail write",
+          arguments: ["twins", "shared", "output", "hidden", "ignored", "user", "inert", "inverse",
+                      "write", "write_ignored", "write_selected", "write_cancel", "write_unread", "write_lost_regions",
+                      "write_shared", "write_retry", "selected_duplicate", "header_first"])
+    func mixerReportChallenge(scenario: String) async throws {
+        let names = scenario == "selected_duplicate" ? ["Anchor", "B", "C", "D", "E", "End"]
+            : ["Anchor", "Twin", "Shared", scenario == "write_shared" ? "Anchor" : "Shared", "Twin", "End"]
+        let labels = scenario == "selected_duplicate" ? names + ["Anchor"] : ["Anchor", "End", "Twin", scenario == "inert" ? "Twin" : (scenario == "output" ? "Output" : "Shared"),
+                      "Twin", ["output", "inert"].contains(scenario) ? "Shared" : (scenario == "hidden" ? "Hidden" : "Master")]
+        let f = try Fixture(withViewport: true, trackCount: names.count, extraMixerStrips: labels.count - names.count)
+        defer { f.removeBundle() }
+        if scenario.hasPrefix("write"), scenario != "write_unread" {
+            let content = f.builder.element(1_965_991)
+            f.builder.setRole(content, kAXGroupRole as String)
+            f.builder.setAttribute(content, kAXDescriptionAttribute as String, "Tracks contents")
+            f.builder.setChildren(content, [])
+            f.builder.setChildren(f.window, f.builder.makeAXRuntime().children(f.window) + [content])
+        }
+        let cancelled = SagaAbandonFlag()
+        configureTracksViewMixerOrder(f) { index in
+            if scenario == "selected_duplicate" { return index < names.count ? index : nil }
+            switch index {
+            case 0: return 0
+            case 1: return 5
+            case 2: return 4
+            case 4: return 1
+            case 3 where scenario != "output": return 2
+            case 5 where scenario == "output" || scenario == "inert": return 2
+            default: return nil
+            }
+        }
+        let ordinary = f.mixerSelection
+        f.mixerSelection = { strip in
+            if ["ignored", "write_ignored"].contains(scenario) || (scenario == "inverse" && CFEqual(strip, f.strips[0])) { return true }
+            if scenario == "write_lost_regions", CFEqual(strip, f.strips[1]) {
+                f.builder.setAttribute(f.builder.element(1_965_991), kAXDescriptionAttribute as String, "Unrelated")
+            }
+            if scenario == "write_cancel", CFEqual(strip, f.strips[1]) {
+                let landed = ordinary?(strip) ?? false
+                cancelled.set(true)
+                return landed
+            }
+            if scenario == "header_first", CFEqual(strip, f.strips[2]) {
+                for (i, header) in f.headers.enumerated() {
+                    f.builder.setAttribute(header, kAXSelectedAttribute as String, i == 4)
+                }
+                Task.detached {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    _ = ordinary?(f.strips[2])
+                }
+                return true
+            }
+            if (scenario == "inert" && CFEqual(strip, f.strips[3]))
+                || (scenario == "write_retry" && CFEqual(strip, f.strips[1])) {
+                f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [strip])
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, strip)
+                return true
+            }
+            if scenario == "user", CFEqual(strip, f.strips[3]) { return ordinary?(f.strips[1]) ?? false }
+            return ordinary?(strip) ?? false
+        }
+        for i in names.indices {
+            f.builder.setAttribute(f.headers[i], kAXTitleAttribute as String, names[i])
+            f.builder.setAttribute(f.builder.element(f.nameFieldID(i)), kAXValueAttribute as String, labels[i])
+        }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) }, cancellationRequested: { cancelled.value })) {
+            let held = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            let tracks = names.indices.map { i -> TrackState in
+                var track = TrackState(id: i, name: names[i], type: .audio, isSelected: i == 0, isStackHeader: false)
+                track.selectionReadback = i == 0
+                track.physicalBinding = .init(window: f.window, header: f.headers[i], document: held.document,
+                    runtime: f.logic(), observedStackHeader: false, observedHeaders: f.headers)
+                return track
+            }
+            let rows = labels.indices.map { i -> ChannelStripState in
+                var row = ChannelStripState(trackIndex: i)
+                row.name = labels[i]
+                row.physicalBinding = .init(window: f.window, mixer: f.mixer, strip: f.strips[i], document: held.document)
+                return row
+            }
+            let population = SessionPopulationObservation.FreshPopulation(project: nil, tracks: tracks, strips: rows,
+                fileTrackCount: 6, beganAt: Date(), endedAt: Date(), stable: true,
+                mixerPresentation: .init(mode: scenario == "shared" ? "tracks" : "all"))
+            let passive = try #require(held.reportPairs(population, navigating: true, anchorsOnly: true))
+            if scenario == "selected_duplicate" {
+                #expect(passive.count == 5)
+                let found = await held.completeReport(population, passive: passive,
+                    referenceIsCurrent: { true }, stoppingWhen: { false })
+                #expect(found.count == 6 && f.mixerSelectionWrites.count == 2)
+                #expect(found.contains(where: { CFEqual($0.track.header, f.headers[0]) && CFEqual($0.strip.strip, f.strips[0]) }))
+                return
+            }
+            if scenario == "write_shared" {
+                let target = try #require(passive.last)
+                let outcome = await AccessibilityChannel.proveMixerTarget(target, runtime: f.logic())
+                #expect(outcome.pair == nil && f.mixerSelectionWrites.isEmpty)
+                return
+            }
+            #expect(passive.count == 2)
+            #expect(AccessibilityChannel.HeldSelectionAssociation.reportMatches(
+                headers: names, strips: names, mode: "tracks", selected: 0, child: 0, anchorsOnly: true) == [0: 0, 5: 5])
+            #expect(f.mixerSelectionWrites.isEmpty && f.selections.isEmpty)
+            if scenario.hasPrefix("write") {
+                let candidate = try #require(["write_selected", "write_retry"].contains(scenario) ? passive.first : passive.last)
+                let outcome = await AccessibilityChannel.proveMixerTarget(candidate, runtime: f.logic())
+                let proof = outcome.pair
+                #expect(f.selections.isEmpty)
+                #expect(mixerSelectedChildIndex(f) == 0)
+                #expect(selectedHeaders(f) == [true, false, false, false, false, false])
+                if scenario == "write_cancel" {
+                    #expect(cancelled.value && proof == nil && f.mixerSelectionWrites.count == 2)
+                    #expect(outcome.effects.restoration == "restored")
+                } else if scenario == "write_lost_regions" {
+                    #expect(proof == nil && f.mixerSelectionWrites.count == 2)
+                    #expect(outcome.effects.restoration == "not_restored")
+                } else if scenario == "write_unread" {
+                    #expect(proof == nil && f.mixerSelectionWrites.isEmpty)
+                } else if scenario == "write_ignored" {
+                    #expect(proof == nil && f.mixerSelectionWrites.count == 1)
+                } else {
+                    let verified = try #require(proof)
+                    #expect(verified.strip.matches(candidate.strip) && verified.track.matches(candidate.track))
+                    #expect(f.mixerSelectionWrites.count == (scenario == "write_retry" ? 3 : 2))
+                }
+                return
+            }
+            let pairs = await held.completeReport(population, passive: passive,
+                referenceIsCurrent: { true }, stoppingWhen: { false })
+            #expect(f.selections.isEmpty)
+            if scenario == "inverse" {
+                #expect(pairs.isEmpty && held.effects.reason != nil)
+                #expect(mixerSelectedChildIndex(f) == 4)
+                return
+            }
+            if scenario == "user" {
+                #expect(pairs.isEmpty && f.mixerSelectionWrites.count == 2)
+                #expect(mixerSelectedChildIndex(f) == 1)
+                #expect(selectedHeaders(f) == [false, false, false, false, false, true])
+                return
+            }
+            #expect(mixerSelectedChildIndex(f) == 0)
+            #expect(selectedHeaders(f) == [true, false, false, false, false, false])
+            if scenario == "ignored" {
+                #expect(pairs.count == 2 && f.mixerSelectionWrites.count == 3)
+                return
+            }
+            #expect(pairs.count == 5)
+            #expect(pairs.contains(where: { CFEqual($0.track.header, f.headers[2]) }))
+            #expect(!pairs.contains(where: { CFEqual($0.track.header, f.headers[3]) }))
+            if scenario == "inert" {
+                #expect(f.mixerSelectionWrites.filter({ CFEqual($0, f.strips[3]) }).count == 2)
+            }
+            let excluded = scenario == "output" ? 3 : 5
+            if scenario != "inert" {
+                #expect(!f.mixerSelectionWrites.contains(where: { CFEqual($0, f.strips[excluded]) }))
+            }
+            #expect(pairs.contains(where: { CFEqual($0.track.header, f.headers[4]) && CFEqual($0.strip.strip, f.strips[2]) }))
+            #expect(pairs.contains(where: { CFEqual($0.track.header, f.headers[1]) && CFEqual($0.strip.strip, f.strips[4]) }))
+            #expect(held.effects.restoration == "restored")
+        }
+    }
+
     func configureTracksViewMixerOrder(_ f: Fixture, headerForStrip: @escaping @Sendable (Int) -> Int?) {
         f.fault = "no_op"
         f.builder.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
