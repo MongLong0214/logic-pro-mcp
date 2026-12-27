@@ -14,6 +14,9 @@ from pathlib import Path
 import shutil
 import signal
 import struct
+import stat
+import subprocess
+import uuid
 import tempfile
 import time
 from urllib.parse import unquote, urlsplit
@@ -127,6 +130,54 @@ def contour(wav, frame, origin=0):
     return samples
 
 
+def pending_audio(it, project, target, started, phase):
+    """Observe only this press's UUID and inode. Never retry or move Logic's output."""
+    records = []
+    for path in target.parent.glob("lpmcp-bounce-*.json"):
+        intent = json.loads(path.read_text())
+        if intent.get("project") == str(project) and intent.get("target") == str(target):
+            records.append((path, intent))
+    require(len(records) == 1, f"expected one staging intent for {target}, found {len(records)}")
+    path, intent = records[0]
+    token = intent.get("outputToken", "")
+    capture = Path(str(path) + ".source")
+    it.note(bounce_phase=phase, target=str(target), token=token, capture_present=capture.is_file())
+    require(intent.get("sent") and token == "LPM-" + str(uuid.UUID(token[4:])).upper()
+            and capture.is_file(), f"no bound source record for {target}")
+    source = json.loads(capture.read_text())
+    require(source["token"] == token and source["pid"] == it.L.logic_pid() and len(source["files"]) == 1,
+            "ambiguous Logic export or changed process")
+    (name, identity), = source["files"].items()
+    audio = Path(name)
+    info = audio.lstat()
+    it.note(bounce_phase=phase, source=name, recorded_identity=identity,
+            observed_identity=[info.st_dev, info.st_ino], size=info.st_size)
+    require(audio.is_absolute() and audio.name == token + ".wav" and stat.S_ISREG(info.st_mode)
+            and info.st_nlink == 1 and [info.st_dev, info.st_ino] == identity
+            and started <= info.st_mtime_ns and 0 < info.st_size <= 8_000_000,
+            f"unbound Logic output {name}")
+    handles = subprocess.run(["/usr/sbin/lsof", "-nP", "-Fa", "--", name],
+                             text=True, capture_output=True, timeout=4)
+    it.note(bounce_phase=phase, file=name, lsof_status=handles.returncode,
+            handles=handles.stdout[:500], error=handles.stderr[:300])
+    if phase == "open":
+        return None
+    require(handles.returncode == 1 and not handles.stdout and not handles.stderr,
+            f"export closure unproved {name} {handles.stdout[:180]} {handles.stderr[:180]}")
+    def stamp(st):
+        return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+    with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        require(stamp(os.fstat(stream.fileno())) == stamp(info), "export changed before reading")
+        raw = stream.read(info.st_size + 1)
+        require(len(raw) == info.st_size and stamp(os.fstat(stream.fileno())) == stamp(info)
+                and stamp(audio.lstat()) == stamp(info), "export changed while reading")
+    local = target.with_name(target.stem + "-observed.wav")
+    with local.open("xb") as out:
+        out.write(raw)
+    it.note(independent_pcm=str(local), sha256=digest(raw), delivery="unverified")
+    return local
+
+
 def frequency(path, source):
     """Locate bar two by its two untouched tones, independent of the bounce reply."""
     with wave.open(str(source), "rb") as original:
@@ -213,6 +264,7 @@ def editor(it, project):
     api = {}
     objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), api,
                              [("AXUIElementCopyAttributeNames", b"i@o^@"),
+                              ("AXUIElementGetAttributeValueCount", b"i@@o^q"),
                               ("AXUIElementCopyElementAtPosition", b"i@ffo^@")])
     require(it.front() == it.L.LOGIC_BUNDLE, "Logic not frontmost")
     arrange = it.window()
@@ -308,6 +360,10 @@ def editor(it, project):
     it.ax.perform(window, "AXRaise")
     it.ax.set(window, "AXMain", True)
     time.sleep(1)
+    require(it.get(it.app(), "AXMainWindow") == window, "editor did not become main")
+    # Record the product's independent decision even when the census below fails.
+    it.call("project.offline_read", dict(path=str(project)))
+
     def binding():
         require(it.front() == it.L.LOGIC_BUNDLE and it.get(it.app(), "AXMainWindow") == window,
                 "wrong foreground editor")
@@ -325,8 +381,11 @@ def editor(it, project):
             clip, = [e for e, _ in it.ax.walk(root, 16) if it.get(e, "AXRole") == "AXLayoutItem"
                      and it.get(e, "AXDescription") == "v030-tone2"]
             lane = it.get(clip, "AXParent")
+            parent = it.get(lane, "AXParent")
+            it.note(pane=it.get(root, "AXTitle"), header=label, region_lane=it.get(lane, "AXDescription"),
+                    parent_role=it.get(parent, "AXRole") if parent else None,
+                    parent_label=it.get(parent, "AXDescription") if parent else None)
             if root == arrange:
-                parent = it.get(lane, "AXParent")
                 content = it.content_area(arrange)
                 require(content is not None and parent == content and lane in it.ax.children(content),
                         f"wrong track contents parent={it.get(parent, 'AXDescription')} "
@@ -345,12 +404,25 @@ def editor(it, project):
     reads = []
     for _ in range(2):
         rows = []
-        for e, depth in it.ax.walk(window, 25):
+        stack = [(window, 0)]
+        while stack:
+            e, depth = stack.pop()
             require(depth < 25 and len(rows) < 1500, "truncated editor")
             status, names = api["AXUIElementCopyAttributeNames"](e, None)
             require(status == 0, f"attribute names status {status}")
             status, children = it.ax.f["AXUIElementCopyAttributeValue"](e, "AXChildren", None)
-            require(status == 0 or (status == -25212 and "AXChildren" not in names), f"child status {status}")
+            if status:
+                count_status, count = api["AXUIElementGetAttributeValueCount"](e, "AXChildren", None)
+                element = dict(index=len(rows), depth=depth, role=it.get(e, "AXRole"),
+                               label=it.get(e, "AXDescription"), advertised="AXChildren" in names,
+                               status=status, count_status=count_status, count=count)
+                it.note(editor_children=element)
+                # AXNoValue can be returned even by a node advertising AXChildren.
+                require(status in (-25212, -25205) and (count_status in (-25212, -25205)
+                        or (count_status == 0 and count == 0)), f"unresolved child list {element}")
+            else:
+                require(children is not None, "successful AXChildren read without a list")
+                stack.extend((child, depth+1) for child in reversed(children))
             rows.append(dict(depth=depth, attributes=sorted(names), child_status=status,
                              **{key: str(it.get(e, key)) for key in
                                 ("AXRole", "AXDescription", "AXTitle", "AXValue", "AXSelected", "AXHelp")}))
@@ -477,13 +549,26 @@ def run(it, work, fixture, passed, errors):
         before = saved(project)
         open_copy(project)
         foreground_tracks(it, it.window())
-        call("project.bounce", path=str(project), range="project", output_dir=str(work), filename=name, file_type="wav",
-             bit_depth="24", sample_rate=48000)
+        target = work / (name + ".wav")
+        require(not target.exists(), f"preexisting bounce {target}")
+        started = time.time_ns()
+        reply = call("project.bounce", path=str(project), range="project", output_dir=str(work), filename=name,
+                     file_type="wav", bit_depth="24", sample_rate=48000)
+        pending = (reply.get("state") == "B" and reply.get("failure_stage") == "result_incomplete"
+                   and reply.get("bounce_fired") is True and not target.exists())
+        if pending:
+            with attempt(name + "_delivery"):
+                pending_audio(it, project, target, started, "open")
         call("project.close", path=str(project), saving="no", confirmed=True)
         require(it.osa("get count of documents") == "0", "project still open")
         require(saved(project) == before, "bounce changed the saved analysis or recording")
         with attempt(name + "_pcm"):
-            clip, hz, witnesses = frequency(work / (name + ".wav"), fixture / "Media/Audio Files/v030-tone2.wav")
+            if pending:
+                target = pending_audio(it, project, target, started, "closed")
+            else:
+                require(reply.get("verified") is True and target.is_file() and not target.is_symlink(),
+                        f"bounce not delivered {reply.get('state')} {reply.get('failure_stage')} {reply.get('hint')}")
+            clip, hz, witnesses = frequency(target, fixture / "Media/Audio Files/v030-tone2.wav")
             it.note(independent_bounce=name, witnesses=witnesses, clip_sha256=digest(clip.read_bytes()), hz=hz)
             return clip, hz
         return None, None
@@ -687,6 +772,8 @@ def main():
             print("PASS", point)
         else:
             relevant = [e for e in errors if e.startswith(point + " ")]
+            if point in ("live_reference", "live_stale_refusal") and "editor_mode_selection" not in passed:
+                relevant = [e for e in errors if e.startswith("editor_mode_selection ")]
             if point in ("analysed_pitch", "rendered_shift", "inverse", "f0_readback"):
                 relevant = [e for e in errors if e.startswith(("before_pcm ", "before_bounce ", "after_pcm ",
                                                                "after_bounce ", "restored_pcm "))] or relevant
