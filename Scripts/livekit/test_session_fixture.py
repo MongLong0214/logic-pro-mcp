@@ -469,12 +469,15 @@ class SessionFixtureTests(unittest.TestCase):
     def test_sort_focus_must_leave_the_mixer_without_changing_selection(self):
         import probe_971 as probe
         live = Mock()
-        live.ax.walk.return_value = [("rail", 0)]
-        live.get.return_value = "rail"
+        live.headers.return_value = ["peer", "header"]
+        live.get.side_effect = lambda e, k: {"AXFocusedUIElement": "header", "AXParent": "rail",
+                                             "AXSelectedChildren": ["header"]}[k]
         live.read_tracks_selected.side_effect = [[1], [1], [1], [2]]
-        with patch.object(probe, "owned", return_value="window"):
+        with patch.object(probe, "owned", return_value="window"), patch.object(probe, "rail_access"), \
+                patch.object(probe, "press_header") as press:
             probe.focus_rail(live)
-            live.ax.set.assert_called_once_with("rail", "AXFocused", True)
+            press.assert_called_once_with(live, "window", 1)
+            live.ax.set.assert_not_called()
             with self.assertRaisesRegex(RuntimeError, "selection changed"):
                 probe.focus_rail(live)
 

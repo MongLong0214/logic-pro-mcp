@@ -3245,6 +3245,78 @@ extension AccessibilityChannel {
             return pairs
         }
 
+        // Establish the unique anchors before using any repeated label. In All,
+        // returns may intervene and an entire run can be reversed.
+        static func reportMatches(headers: [String], strips: [String], mode: String,
+                                  selected: Int, child: Int) -> [Int: Int]? {
+            guard ["all", "tracks"].contains(mode), headers.indices.contains(selected),
+                  strips.indices.contains(child), !headers.contains(""), !strips.contains("") else { return nil }
+            let rail = Dictionary(grouping: headers.indices, by: { Array(headers[$0].utf8) })
+            let mixer = Dictionary(grouping: strips.indices, by: { Array(strips[$0].utf8) })
+            var anchors: [Int: Int] = [:]
+            for (key, indices) in rail where indices.count == 1 {
+                if let hits = mixer[key], hits.count == 1 { anchors[indices[0]] = hits[0] }
+            }
+            var result = anchors
+            for (key, indices) in rail where indices.count > 1 {
+                guard let hits = mixer[key] else { continue }
+                if hits.count == 1 {
+                    for index in indices { result[index] = hits[0] }
+                    continue
+                }
+                guard hits.count == indices.count else { continue }
+                for (index, hit) in zip(indices, hits) {
+                    guard let left = anchors.keys.filter({ $0 < index }).max(),
+                          let right = anchors.keys.filter({ $0 > index }).min(),
+                          let lo = anchors[left], let hi = anchors[right], lo < hit, hit < hi,
+                          !anchors.values.contains(where: { lo < $0 && $0 < hi }),
+                          indices.filter({ left < $0 && $0 < right }).count
+                            == hits.filter({ lo < $0 && $0 < hi }).count else { continue }
+                    // Compare the whole run, including other repeated labels.
+                    // Mixer-only returns and secondary shared headers take no place in it.
+                    let names = headers[(left + 1)..<right].map { Array($0.utf8) }
+                    let labels = strips[(lo + 1)..<hi].map { Array($0.utf8) }
+                    guard names.filter({ (mixer[$0]?.count ?? 0) > 1 })
+                        == labels.filter({ rail[$0] != nil && (mixer[$0]?.count ?? 0) > 1 }) else { continue }
+                    result[index] = hit
+                }
+            }
+            return result[selected] == child ? result : nil
+        }
+
+        func reportPairs(_ population: SessionPopulationObservation.FreshPopulation) -> [Pair]? {
+            guard population.stable, let mode = population.mixerPresentation?.mode,
+                  let tracks = population.tracks, tracks.count == headers.count,
+                  let rows = population.strips, rows.count == strips.count,
+                  case .observed(let child) = selectedChildRead(),
+                  let selected = strips.firstIndex(where: { CFEqual(child, $0) }),
+                  originalSelectedChild.map({ CFEqual(child, $0) }) ?? CFEqual(originalFocus, child),
+                  tracks.indices.allSatisfy({ i in
+                      guard let owner = tracks[i].physicalBinding else { return false }
+                      return tracks[i].selectionReadback == (i == originalIndex)
+                          && owner.exposure?.hasEnded != true && CFEqual(owner.window, window)
+                          && CFEqual(owner.header, headers[i]) && owner.document.utf8.elementsEqual(document.utf8)
+                  }), rows.indices.allSatisfy({ i in
+                      guard let owner = rows[i].physicalBinding else { return false }
+                      return rows[i].nameReadError == nil && CFEqual(owner.window, window)
+                          && CFEqual(owner.mixer, mixer) && CFEqual(owner.strip, strips[i])
+                          && owner.document.utf8.elementsEqual(document.utf8)
+                  }),
+                  let matches = Self.reportMatches(headers: tracks.map(\.name), strips: rows.map { $0.name ?? "" },
+                      mode: mode, selected: originalIndex, child: selected),
+                  permitsRead(), case .observed(let end) = selectedChildRead(), CFEqual(end, child)
+            else { return nil }
+            var seen = Set<Int>()
+            var pairs: [Pair] = []
+            for i in tracks.indices {
+                guard let index = matches[i], let track = tracks[i].physicalBinding,
+                      let strip = rows[index].physicalBinding else { continue }
+                let source = seen.insert(index).inserted ? "held_name_order" : "held_shared_channel"
+                pairs.append(.init(track: track, strip: strip, source: source))
+            }
+            return pairs
+        }
+
         func observe(referenceIsCurrent: @Sendable () async -> Bool,
                      stoppingWhen stop: @Sendable () -> Bool,
                      allHeldHeaders: Bool = false,

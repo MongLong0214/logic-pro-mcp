@@ -6077,6 +6077,35 @@ struct Issue965FreshPopulationAcquisitionTests {
         #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
     }
 
+    @Test func viewportFailureRetainsObservedRowsWithoutWriteReferences() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let cache = StateCache()
+            let project = ProjectInfo(name: "Session", filePath: "/tmp/Session.logicx")
+            await cache.updateProject(project)
+            let boundary = await cache.captureBoundary(watching: SessionPopulationObservation.watchedSections)
+            var strip = ChannelStripState(trackIndex: 0)
+            strip.name = "Voice"
+            var population = SessionPopulationObservation.FreshPopulation(project: project,
+                tracks: [TrackState(id: 0, name: "Voice", type: .audio)], strips: [strip], fileTrackCount: 1,
+                beganAt: Date(), endedAt: Date(), stable: false)
+            population.uiEffects = .init(navigationPerformed: true, restoration: "not_restored",
+                reason: "association_mixer_viewport_restoration_unverified")
+            let accepted = try #require(await cache.acceptFreshPopulation(population,
+                ifCurrent: boundary, stoppingWhen: { false }))
+            let capture = await SessionPopulationObservation.capture(cache: cache, targetRegistry: TargetRegistry(),
+                fileReader: .unavailable, accepted: accepted)
+            let report = SessionPopulationObservation.build(request: .init(), capture: capture)
+            #expect(report.project.status == .observed)
+            #expect(report.project.projectRef == nil)
+            #expect(report.tracks.rows.first?.name == "Voice")
+            #expect(report.strips.rows.first?.name == "Voice")
+            #expect(report.tracks.reasons == [.viewportNotRestored])
+            #expect(report.strips.reasons == [.viewportNotRestored])
+            #expect(report.uiEffects.restoration == "not_restored")
+            #expect(!(await cache.inspectionIsCurrent(capture)))
+        }
+    }
+
     @Test func unstableLivePopulationIsNotACurrentRepairBaseline() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(false) {
             let cache = StateCache()
