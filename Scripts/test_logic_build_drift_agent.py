@@ -51,7 +51,7 @@ os.environ["LPM_LIVE_LOCK"] = str(Path(tempfile.mkdtemp()) / "lock")
 agent = load("drift_agent_under_test")
 live = agent.live_lock
 DECLARED = {"version": "98.7", "build": "65432"}
-RELEASE = {"version": "13.0.1", "build": "7900"}
+RELEASE = {"version": "96.0.1", "build": "7900"}
 CELLS = dict(current=8, superseded=0, unknown_version=0, unverified=0, derived=2, unmeasured=0,
              retired=0, not_measured_on_current=2)
 
@@ -268,7 +268,7 @@ inherited = (OBS / "locale_campaign.py").read_text(encoding="utf-8")
 case("a campaign accepts the lock its parent agent holds", "LPM_LIVE_LOCK_INHERITED" in inherited)
 
 # The drift branch is only answered once its pull request exists: the step after the push opens it.
-work = agent.plan(("13.0.1", "7900"), str(HERE.parent))
+work = agent.plan(("96.0.1", "7900"), str(HERE.parent))
 names = [step["step"] for step in work["steps"]]
 case("the plan opens the pull request right after the push", names[-2:] == ["push", "pr"], names[-2:])
 pr_step = work["steps"][-1]
@@ -326,7 +326,7 @@ class FakeRun:
             if "status" in argv:
                 return done()
             if "--abbrev-ref" in argv:
-                return done(out="drift/logic-13.0.1-7900\n")
+                return done(out="drift/logic-96.0.1-7900\n")
             if "diff" in argv:
                 return done(out=RECORD + "\n")
             if "ls-remote" in argv:
@@ -353,8 +353,8 @@ real_run = subprocess.run
 def publish(fake, logs=None):
     with tempfile.TemporaryDirectory() as tmp:
         step = {"step": "pr", "cwd": str(REPO_ROOT), "body": os.path.join(tmp, "pr-body.md"), "title": "t",
-                "branch": "drift/logic-13.0.1-7900"}
-        work = {"steps": [step], "branch": "drift/logic-13.0.1-7900"}
+                "branch": "drift/logic-96.0.1-7900"}
+        work = {"steps": [step], "branch": "drift/logic-96.0.1-7900"}
         agent.subprocess.run = fake
         try:
             results = agent.run_plan(work, lambda _l: None)
@@ -387,7 +387,7 @@ work, results = publish(fake)
 case("an open pull request for the branch is recognised, not opened twice",
      not work.get("unpublished") and not any(c[:3] == ["gh", "pr", "create"] for c in fake.calls), fake.calls)
 case("the PR lookup is constrained to the planned head, base main and the pushed commit",
-     fake.listed[fake.listed.index("--head") + 1] == "drift/logic-13.0.1-7900"
+     fake.listed[fake.listed.index("--head") + 1] == "drift/logic-96.0.1-7900"
      and fake.listed[fake.listed.index("--base") + 1] == "main" and f'headRefOid == "{fake.head}"' in fake.listed[-1], fake.listed)
 
 
@@ -445,7 +445,7 @@ for stage in ("lfs", "push", "readback"):
         finally:
             agent.subprocess.run = real_run
 
-    rc = agent.agent(DECLARED, ("13.0.1", "7900"), out=lambda _l: None, runner=failed_upload, poster=spy.poster)
+    rc = agent.agent(DECLARED, ("96.0.1", "7900"), out=lambda _l: None, runner=failed_upload, poster=spy.poster)
     message = spy.posted[0][0][-1].splitlines()
     failure = json.loads(message[-1].split(" ", 2)[2])
     case(f"{stage} failure preserves all locale lines and diagnoses the failed publication stage in Buzz",
@@ -469,7 +469,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(
     saved = agent.WORKTREES
     agent.WORKTREES = tmp
     try:
-        work = agent.plan(("13.0.1", "7900"), str(REPO_ROOT))
+        work = agent.plan(("96.0.1", "7900"), str(REPO_ROOT))
     finally:
         agent.WORKTREES = saved
     tree, origin = work["worktree"], os.path.join(tmp, "origin.git")
@@ -494,7 +494,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(
                        "open": [{"identifier": "openSetup:"}, {"label": "derived-0"}]}]}
     policy = Path(tree, "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift")
     policy.parent.mkdir(parents=True)
-    policy.write_text('static let currentLogicVersion = "13.0.1"\nstatic let currentLogicBuild = "7900"\n')
+    policy.write_text('static let currentLogicVersion = "96.0.1"\nstatic let currentLogicBuild = "7900"\n')
     manifest = docs / "canon/MANIFEST.json"
     manifest.parent.mkdir()
     manifest.write_text(json.dumps({"logic": dict(RELEASE, app="Logic Pro")}), encoding="utf-8")
@@ -619,7 +619,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(
     case("a rejected saved result must run again before an unpushed branch can publish",
          [s_["step"] for s_ in resumed["steps"]] == [steps[-1]["step"], "push", "pr"], resumed["steps"])
     case("a saved PASS whose commit is not on the branch is not verified",
-         "NOT fully verified: 9/10" in agent.verdict(resumed["logged"], "13.0.1 (7900)")
+         "NOT fully verified: 9/10" in agent.verdict(resumed["logged"], "96.0.1 (7900)")
          and resumed["logged"][0].startswith("RESULT: PASS"), resumed["logged"][-1:])
     last, loc = steps[-1], agent.LOCALES[-1]
     last_log, last_exit = Path(last["gate"]["log"]), Path(last["gate"]["exit"])
@@ -914,7 +914,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(
              agent.checked_result(work, last).startswith("RESULT: FAIL"))
         g("restore", "--source", commits[-1], "--", str(file))
         g("commit", "-qam", "restore")
-    for file, before, after in ((policy, "7900", "7999"), (manifest, "13.0.1", "14.0"),
+    for file, before, after in ((policy, "7900", "7999"), (manifest, "96.0.1", "14.0"),
                                 (Path(tree, "Scripts/observations/nav-plan.json"), "openSetup:", "doSomethingElse:")):
         original = file.read_text(encoding="utf-8")
         file.write_text(original.replace(before, after), encoding="utf-8")
@@ -1189,7 +1189,7 @@ with tempfile.TemporaryDirectory() as tmp:
     saved = agent.WORKTREES
     agent.WORKTREES = tmp
     try:
-        work = agent.plan(("13.0.1", "7900"), str(REPO_ROOT))
+        work = agent.plan(("96.0.1", "7900"), str(REPO_ROOT))
     finally:
         agent.WORKTREES = saved
     gates = [s_["gate"] for s_ in work["steps"] if "gate" in s_]
@@ -1209,25 +1209,25 @@ with tempfile.TemporaryDirectory() as tmp:
 
 # "Verified" is said only with all ten locales measured and passing on the declared build.
 nine = [passed(loc) for loc in agent.LOCALES[:9]]
-case("nine of ten locales is not full verification", "NOT fully verified: 9/10" in agent.verdict(nine, "13.0.1 (7900)")
-     and agent.LOCALES[9] in agent.verdict(nine, "13.0.1 (7900)"), agent.verdict(nine, "13.0.1 (7900)"))
+case("nine of ten locales is not full verification", "NOT fully verified: 9/10" in agent.verdict(nine, "96.0.1 (7900)")
+     and agent.LOCALES[9] in agent.verdict(nine, "96.0.1 (7900)"), agent.verdict(nine, "96.0.1 (7900)"))
 held = nine + ['RESULT: HOLD {"locale":"%s"}' % agent.LOCALES[9]]
-case("a HOLD is not a pass", "NOT fully verified" in agent.verdict(held, "13.0.1 (7900)"))
+case("a HOLD is not a pass", "NOT fully verified" in agent.verdict(held, "96.0.1 (7900)"))
 ten = nine + [passed(agent.LOCALES[9])]
 case("ten campaigns report separate live and canon coverage",
-     "all 10 locales PASS, 80 cells measured live, 20 derived" in agent.verdict(ten, "13.0.1 (7900)"))
+     "all 10 locales PASS, 80 cells measured live, 20 derived" in agent.verdict(ten, "96.0.1 (7900)"))
 for bad in ({"result": "FAIL"}, {"logic": dict(RELEASE, build="7999")}, {"logic": dict(RELEASE, version="13.1")},
             {"mode": "replay"}, {"mode": "substituted"}, {"mode": "dry-run"}, {"mode": "live"}, {"holds": {"changed": 3}},
             {"navigation_gaps": ["save_as"]}, {"commit": "HEAD"}, {"failed_step": "switch"}, {"cells": {}}, {"cells": dict(CELLS, current=0)},
             {"cells": dict(CELLS, unmeasured=1, derived=1)}):
     case(f"invalid campaign cannot complete the set: {bad}",
-         "NOT fully verified: 9/10" in agent.verdict(nine + [passed(agent.LOCALES[-1], **bad)], "13.0.1 (7900)"))
+         "NOT fully verified: 9/10" in agent.verdict(nine + [passed(agent.LOCALES[-1], **bad)], "96.0.1 (7900)"))
 case("a PASS and a HOLD for one locale conflict",
-     "NOT fully verified: 9/10" in agent.verdict(ten + held[-1:], "13.0.1 (7900)"))
+     "NOT fully verified: 9/10" in agent.verdict(ten + held[-1:], "96.0.1 (7900)"))
 case("ten locale names with no evidence prove nothing",
      "NOT fully verified: 0/10" in agent.verdict(['RESULT: PASS {"locale":"%s"}' % l for l in agent.LOCALES],
-                                                 "13.0.1 (7900)"))
-case("the pull request body carries the verdict", "NOT fully verified: 9/10" in agent.pr_body(nine, None, "drift/logic-13.0.1-7900"))
+                                                 "96.0.1 (7900)"))
+case("the pull request body carries the verdict", "NOT fully verified: 9/10" in agent.pr_body(nine, None, "drift/logic-96.0.1-7900"))
 
 if failures:
     for line in failures:

@@ -149,6 +149,15 @@ enum AXMixerStripBinding {
     static func currentMixerLookup(
         in window: AXUIElement, runtime: AXLogicProElements.Runtime
     ) -> AXLogicProElements.MixerAreaLookup {
+        let session = TrackRailSession.selection
+        if let mixer = session?.provenMixer(in: window, runtime: runtime) { return .found(mixer) }
+        let result = discoverMixer(in: window, runtime: runtime)
+        if case .found(let mixer) = result { session?.holdMixer(mixer, window: window, runtime: runtime) }
+        return result
+    }
+
+    private static func discoverMixer(in window: AXUIElement, runtime: AXLogicProElements.Runtime)
+        -> AXLogicProElements.MixerAreaLookup {
         guard runtime.ax.attributeValuesResult != nil else {
             return AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime)
         }
@@ -1166,7 +1175,7 @@ extension AXLogicProElements {
         return .init(presentation: result, elements: elements)
     }
 
-    private static func isMixerNamedElement(
+    static func isMixerNamedElement(
         _ element: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> Bool {
