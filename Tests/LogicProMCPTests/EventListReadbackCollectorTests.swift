@@ -398,7 +398,8 @@ import Testing
         let b = f.builder
         let rows = f.rows
         let table = f.table
-        let cells = rows.map { AXHelpers.getChildren($0, runtime: b.makeAXRuntime())[2] }
+        let cells = rows.map { AXHelpers.getChildren($0, runtime: b.makeAXRuntime())[3] }
+        let controls = cells.map { AXHelpers.getChildren($0, runtime: b.makeAXRuntime()) }
         b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
         b.setAttribute(table, "AXVisibleRows", Array(rows.prefix(2)))
         let probe = Probe()
@@ -409,7 +410,8 @@ import Testing
                 return nil
             }
             probe.violations += 1
-            return .failure(.init(raw: AXError.failure.rawValue))
+            // Undrawn rows borrow the drawn Status controls on either side of a turn.
+            return .success(controls[(probe.armed ? 2 : 0) + i % 2])
         }, setAttributeHandler: { element, key, value in
             guard element == table, key == kAXSelectedRowsAttribute as String,
                   let row = (value as? [AXUIElement])?.first, let index = rows.firstIndex(of: row) else { return false }
@@ -422,9 +424,106 @@ import Testing
         let result = try attempt.result.get()
         #expect(result.rows.count == 4)
         #expect(result.verificationRows.count == 4)
-        #expect(probe.violations == 2)
+        #expect(probe.violations == 0)
         #expect(probe.reads >= 8)
         #expect(attempt.rowSelectionRestored)
+    }
+
+    @Test(arguments: ["reused", "missing", "emptyFlag"])
+    func malformedDrawnCellCannotAuthorizePaging(_ fault: String) {
+        let f = Self.fixture(rowCount: 3)
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setAttribute(f.table, "AXVisibleRows", Array(f.rows.prefix(2)))
+        let cells = f.rows.map { AXHelpers.getChildren($0, runtime: b.makeAXRuntime()) }
+        switch fault {
+        case "reused": b.setChildren(cells[1][3], AXHelpers.getChildren(cells[0][3], runtime: b.makeAXRuntime()))
+        case "missing": b.setChildren(cells[1][3], [])
+        default: b.setChildren(cells[1][0], [b.element(6060)])
+        }
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: b.makeLogicRuntime(appElement: f.app))
+        #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+        #expect(!attempt.rowSelectionWriteAttempted)
+    }
+
+    @Test(arguments: [false, true])
+    func selectedVisibleRowGetsOneMaterializationRetry(stalled: Bool) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let position = AXHelpers.getChildren(f.rows[1], runtime: b.makeAXRuntime())[2]
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { node, key in
+            guard node == f.table, key == "AXVisibleRows" else { return nil }
+            return .some((probe.writes == 1 ? f.rows : [f.rows[0]]) as NSArray)
+        }, childrenResultHandler: { node in
+            guard node == position, probe.writes == 1 else { return nil }
+            probe.reads += 1
+            return stalled || probe.reads == 1 ? .success([]) : nil
+        })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        if stalled {
+            #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+            #expect(probe.reads == 2)
+        } else {
+            let result = try attempt.result.get()
+            #expect(result.rows.count == 2)
+            #expect(result.rows == result.verificationRows)
+        }
+        #expect(attempt.rowSelectionRestored)
+        #expect(probe.writes == 2)
+    }
+
+    @Test(arguments: [false, true])
+    func viewportMovementCannotEraseFieldFailure(alias: Bool) {
+        let f = Self.fixture(rowCount: 3)
+        let b = f.builder
+        let probe = Probe()
+        let rows = f.rows
+        let table = f.table
+        let cells = rows.map { AXHelpers.getChildren($0, runtime: b.makeAXRuntime())[3] }
+        let shared = AXHelpers.getChildren(cells[0], runtime: b.makeAXRuntime())
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setAttribute(table, "AXVisibleRows", Array(rows.prefix(2)))
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { node in
+            guard node == cells[1], !probe.armed else { return nil }
+            probe.armed = true
+            b.setAttribute(table, "AXVisibleRows", rows)
+            if alias { return .success(shared) }
+            return .failure(.init(raw: AXError.cannotComplete.rawValue))
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+        #expect(!attempt.rowSelectionWriteAttempted)
+    }
+
+    @Test(arguments: [false, true])
+    func viewportMovementDiscardsWindowAndRetriesOnlyOnce(repeated: Bool) throws {
+        let f = Self.fixture(rowCount: 3)
+        let b = f.builder
+        let probe = Probe()
+        let rows = f.rows
+        let table = f.table
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setAttribute(table, "AXVisibleRows", Array(rows.prefix(2)))
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { node in
+            guard node == rows[1] else { return nil }
+            probe.reads += 1
+            if probe.reads == 1 || repeated {
+                b.setAttribute(table, "AXVisibleRows", probe.reads.isMultiple(of: 2) ? Array(rows.prefix(2)) : rows)
+            }
+            return nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        if repeated {
+            #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+            #expect(probe.reads == 2)
+        } else {
+            let result = try attempt.result.get()
+            #expect(result.rows.count == 3)
+            #expect(result.verificationRows == result.rows)
+            #expect(probe.reads == 3)
+        }
+        #expect(!attempt.rowSelectionWriteAttempted)
     }
 
     @Test func paneMetadataDoesNotWalkEventDataForEveryField() throws {
@@ -947,7 +1046,10 @@ import Testing
             b.setAttribute(f.table, "AXVisibleRows", visible)
         }
         let probe = Probe()
-        let runtime = Self.materializingRuntime(f, probe: probe, childrenResultHandler: { element in
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            guard mode == "offscreen", element == f.table, key == "AXVisibleRows", probe.writes == 1 else { return nil }
+            return .some(f.rows as NSArray)
+        }, childrenResultHandler: { element in
             guard CFEqual(element, cell), probe.writes == 0 else { return nil }
             return .failure(.init(raw: (mode == "timeout" ? AXError.cannotComplete : .failure).rawValue))
         })
@@ -977,6 +1079,7 @@ import Testing
         let probe = Probe()
         let runtime = Self.materializingRuntime(f, probe: probe, failRestore: true, attributeValueHandler: { element, key in
             guard CFEqual(element, f.table), key == "AXVisibleRows" else { return nil }
+            if probe.writes == 1 { return .some(f.rows as NSArray) }
             if probe.writes < 2 { return .some([f.rows[0]] as NSArray) }
             if expected == "unknown" { return .some(nil) }
             return .some([f.rows[expected == "changed" ? 1 : 0]] as NSArray)
@@ -996,6 +1099,7 @@ import Testing
         let probe = Probe()
         let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
             guard CFEqual(element, f.table), key == "AXVisibleRows" else { return nil }
+            if probe.writes == 1 { return .some(f.rows as NSArray) }
             if probe.writes == 0 { return .some([f.rows[0]] as NSArray) }
             if expected == "unknown" { return .some(nil) }
             return .some([f.rows[expected == "changed" ? 1 : 0]] as NSArray)
@@ -1012,6 +1116,7 @@ import Testing
         let probe = Probe()
         let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
             if CFEqual(element, f.table), key == "AXVisibleRows" {
+                if probe.writes == 1 { return .some(f.rows as NSArray) }
                 return .some([f.rows[probe.writes == 0 ? 0 : 1]] as NSArray)
             }
             if CFEqual(element, f.rowFields[0].number), key == kAXValueAttribute as String {

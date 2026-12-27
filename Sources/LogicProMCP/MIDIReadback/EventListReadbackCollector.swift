@@ -284,8 +284,9 @@ enum EventListReadbackCollector {
             return refusal(EventListReadbackCollectorError.contextChanged)
         }
         let result = Result<ProbeObservation, Error> {
-            let firstRowCellChildren = baseline.rows.first.map {
-                cellChildCounts(of: $0, headers: baseline.headers, runtime: runtime.ax)
+            let firstRowCellChildren = baseline.rows.first.flatMap { row -> [String: Int]? in
+                guard initialVisible?.members.contains(row) != false else { return nil }
+                return cellChildCounts(of: row, headers: baseline.headers, runtime: runtime.ax)
             } ?? [:]
             let harvest = try harvestRows(
                 from: table, headers: baseline.headers, runtime: runtime.ax, telemetry: &telemetry
@@ -1289,6 +1290,7 @@ enum EventListReadbackCollector {
         telemetry: inout RowSelectionTelemetry
     ) throws -> RowHarvest {
         let rows = telemetry.population
+        let started = ContinuousClock.now
         let passA = try harvestVirtualWindowPass(
             rows: rows,
             table: table,
@@ -1308,7 +1310,11 @@ enum EventListReadbackCollector {
             runtime: runtime,
             telemetry: &telemetry
         )
-        return try stitchVirtualWindows([passA, passB])
+        let harvest = try stitchVirtualWindows([passA, passB])
+        if rows.count >= 1_000 {
+            Log.info("Event List both passes: \(rows.count) rows in \(started.duration(to: .now))", subsystem: "midi")
+        }
+        return harvest
     }
 
     private static func harvestVirtualWindowPass(
@@ -1334,7 +1340,8 @@ enum EventListReadbackCollector {
 
         while true {
             let window = try readVirtualWindow(
-                rows, table: table, headers: headers, runtime: runtime, telemetry: &telemetry
+                rows, table: table, headers: headers, runtime: runtime, telemetry: &telemetry,
+                materializing: retriedRead ? nil : lastRequested
             )
             windows.append(window)
             observedKeys.formUnion(window.rows.map(\.key))
@@ -1399,67 +1406,67 @@ enum EventListReadbackCollector {
         table: AXUIElement,
         headers: HeaderBinding,
         runtime: AXHelpers.Runtime,
-        telemetry: inout RowSelectionTelemetry
+        telemetry: inout RowSelectionTelemetry,
+        materializing: Int?
     ) throws -> VirtualWindowObservation {
-        // Virtualization can recycle controls between windows. Within one
-        // window every cell and value must represent just one field.
-        var fields = AXHelpers.ElementIdentitySet()
-        // Only the measured offscreen data-cell failure can signal
-        // virtualization. Resolve the visible subset once, on demand.
-        lazy var visible = visibleRows(of: table, in: rows, runtime: runtime)
-        // Only switch to viewport reads after a native offscreen data cell
-        // failed and the requested row actually entered the visible set.
-        // Both passes still have to cover every AXRows key, including duplicates.
-        let page: AXHelpers.ElementIdentitySet?
-        if telemetry.observedVirtualData, let requested = telemetry.lastConfirmed,
-           let shown = visible?.members, shown.contains(requested) {
-            page = shown
-        } else {
-            page = nil
-        }
-        var sawVirtualData = false
-        var unavailableFlags = false
-        let observations = try rows.indices.compactMap { index -> VirtualWindowRow? in
-            if let page, !page.contains(rows[index]) { return nil }
-            let row: RawEventRow
-            do {
-                row = try readRow(
-                    rows[index], index: index, headers: headers, fields: &fields, runtime: runtime,
-                    onContextFailure: { reason in
-                        let viewport = visible.map { "visible=\($0.members.contains(rows[index])) shown=\($0.rows.count)" }
-                            ?? "visibility=unread"
-                        Log.info("Event List row=\(index) total=\(rows.count) \(viewport) \(reason)", subsystem: "midi")
-                    },
-                    unavailableFlag: {
-                        guard telemetry.permitsUnavailableFlags else {
-                            throw EventListReadbackCollectorError.contextChanged
+        // Logic recycles drawn controls for undrawn rows on both sides of the viewport.
+        // Keep field identities and flag evidence local to a single stable sample.
+        for attempt in 0...1 {
+            let visible = visibleRows(of: table, in: rows, runtime: runtime)
+            let paged = (visible?.rows.count ?? rows.count) < rows.count
+            var fields = AXHelpers.ElementIdentitySet()
+            var unavailableFlags = false
+            // Only the just-selected row may still be filling in. Leave its key
+            // missing for the pass's one reread. AX errors and aliases are terminal.
+            let observations = try rows.indices.compactMap { index -> VirtualWindowRow? in
+                if paged, visible?.members.contains(rows[index]) != true { return nil }
+                let row: RawEventRow
+                do {
+                    row = try readRow(
+                        rows[index], index: index, headers: headers, fields: &fields, runtime: runtime,
+                        onContextFailure: { reason in
+                            let viewport = visible.map { "visible=\($0.members.contains(rows[index])) shown=\($0.rows.count)" }
+                                ?? "visibility=unread"
+                            Log.info("Event List row=\(index) total=\(rows.count) \(viewport) \(reason)", subsystem: "midi")
+                        },
+                        unavailableFlag: {
+                            guard telemetry.permitsUnavailableFlags else {
+                                throw EventListReadbackCollectorError.contextChanged
+                            }
+                            unavailableFlags = true
                         }
-                        unavailableFlags = true
-                    },
-                    isOffscreen: {
-                        guard visible?.members.contains(rows[index]) == false else { return false }
-                        sawVirtualData = true
-                        return true
-                    }
-                )
-            } catch let EventListReadbackCollectorError.rowCellCountMismatch(_, expected, actual) where actual < expected {
-                return nil
-            } catch EventListReadbackCollectorError.cellChildCountMismatch(_, _, 0) {
-                // Missing cells can materialize on selection. Shared controls
-                // invalidate this window and must never authorize paging.
-                return nil
+                    )
+                } catch let EventListReadbackCollectorError.rowCellCountMismatch(_, expected, actual) where actual < expected {
+                    guard visible == nil || index == materializing else { throw EventListReadbackCollectorError.contextChanged }
+                    return nil
+                } catch EventListReadbackCollectorError.cellChildCountMismatch(_, _, 0) {
+                    guard visible == nil || index == materializing else { throw EventListReadbackCollectorError.contextChanged }
+                    return nil
+                }
+                guard isPopulated(row, headers: headers) else {
+                    guard visible == nil || index == materializing else { throw EventListReadbackCollectorError.rowSelectionFailed(index: index) }
+                    return nil
+                }
+                return VirtualWindowRow(key: RowKey(index: index), row: row)
             }
-            guard isPopulated(row, headers: headers) else { return nil }
-            return VirtualWindowRow(key: RowKey(index: index), row: row)
+            if let visible {
+                guard let end = visibleRows(of: table, in: rows, runtime: runtime) else {
+                    throw EventListReadbackCollectorError.contextChanged
+                }
+                if !rowSelectionsMatch(visible.rows, end.rows) {
+                    if attempt == 0 { continue }
+                    throw EventListReadbackCollectorError.contextChanged
+                }
+            }
+            if paged { telemetry.observedVirtualData = true }
+            // Missing flags alone never authorize a selection.
+            if unavailableFlags && !(telemetry.boundOwner && telemetry.observedVirtualData) {
+                guard !telemetry.writeAttempted else { throw EventListReadbackCollectorError.contextChanged }
+                telemetry.permitsMaterialization = false
+            }
+            return VirtualWindowObservation(totalRows: rows.count, rows: observations)
         }
-        if sawVirtualData { telemetry.observedVirtualData = true }
-        // Missing Lock/Mute values grant no authority. Only the independently
-        // bound virtual table can page, with ownership renewed before each write.
-        if unavailableFlags && !(telemetry.boundOwner && telemetry.observedVirtualData) {
-            guard !telemetry.writeAttempted else { throw EventListReadbackCollectorError.contextChanged }
-            telemetry.permitsMaterialization = false
-        }
-        return VirtualWindowObservation(totalRows: rows.count, rows: observations)
+        throw EventListReadbackCollectorError.contextChanged
     }
 
     private static func readRows(
@@ -1480,8 +1487,7 @@ enum EventListReadbackCollector {
         fields: inout AXHelpers.ElementIdentitySet,
         runtime: AXHelpers.Runtime,
         onContextFailure: (String) -> Void = { _ in },
-        unavailableFlag: () throws -> Void = { throw EventListReadbackCollectorError.contextChanged },
-        isOffscreen: () -> Bool = { false }
+        unavailableFlag: () throws -> Void = { throw EventListReadbackCollectorError.contextChanged }
     ) throws -> RawEventRow {
         let cells: [AXUIElement]
         switch AXHelpers.childrenResult(row, runtime: runtime) {
@@ -1513,9 +1519,6 @@ enum EventListReadbackCollector {
                 // Visible Lock and Mute cells can fail AXChildren even with all note data present.
                 // Omit the key in a read-only observation. Only a successful empty read means off.
                 try unavailableFlag()
-                continue
-            case .failure(let error) where !isFlag && error.raw == AXError.failure.rawValue && isOffscreen():
-                missingColumn = missingColumn ?? title
                 continue
             case .failure(let error):
                 onContextFailure("cell_children column=\(columnIndex) status=\(error.diagnosticLabel)")

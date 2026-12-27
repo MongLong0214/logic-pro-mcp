@@ -194,10 +194,15 @@ def digest(notes, origin):
 
 
 def agrees(answer, expected, origin):
-    if answer.get("canonical_notes_complete") is True:
+    if (answer.get("canonical_notes_complete") is True and answer.get("event_list_owner_proven") is True
+            and answer.get("region_ref") and answer.get("notes")):
         rows = Counter(tuple(row[k] for k in ("start_ticks", "duration_ticks", "pitch", "velocity", "channel"))
                        for row in answer["notes"])
         return answer.get("ppq") == 960 and answer.get("origin_ticks_from_bar_one") == origin and rows == expected
+    return False
+
+
+def candidate_agrees(answer, expected, origin):
     return (answer.get("canonical_notes_complete") is False and "notes" not in answer
             and answer.get("qualification_sha256") == digest(expected, origin))
 
@@ -212,10 +217,13 @@ def compare_take(it, results, name, recording, other, before):
     def check(key, live, velocity, verdict):
         answer, refused = observed_call(it, "midi.read_region_events", params)
         expected = Counter([(0, 480, 83, velocity, 1), (960, 480, 86, 92, 1)])
-        field = "sequence_comparison" if answer.get("canonical_notes_complete") else "qualification_comparison"
-        results[key] = (not refused and answer.get("region_ref") == ref and raw_events(answer) == live
-                        and agrees(answer, expected, 0) and answer.get(field) == verdict,
-                        f"{answer.get('reason')} {field}={answer.get(field)}")
+        bound = not refused and answer.get("region_ref") == ref and raw_events(answer) == live
+        if "qualification_sha256" in answer:
+            results["candidate-" + key] = (bound and candidate_agrees(answer, expected, 0)
+                                           and answer.get("qualification_comparison") == verdict,
+                                           str(answer.get("qualification_comparison")))
+        results[key] = (bound and agrees(answer, expected, 0) and answer.get("sequence_comparison") == verdict,
+                        f"{answer.get('canonical_notes_unavailable')} sequence_comparison={answer.get('sequence_comparison')}")
     if Counter((p, v, ch) for _, _, p, v, ch in before.elements()) != Counter([(83, 91, 1), (86, 92, 1)]):
         raise RuntimeError(f"unexpected live take {before}")
     check("authored-match", before, 91, "match")
@@ -260,6 +268,25 @@ def diagnostic(it, exc):
         return detail + f" window unavailable {secondary}"
 
 
+def list_tabs(it):
+    # Live.event_tabs walks the entire window, including the newly rebuilt table.
+    pending = [(it.window(), 0)]
+    tabs = []
+    while pending:
+        node, depth = pending.pop()
+        role = it.get(node, "AXRole")
+        if role == "AXRadioButton" and not it.get(node, "AXTitle") and it.L.matches(
+                it.get(node, "AXDescription"), "eventListTab"):
+            tabs.append(node)
+        if depth < 20 and role not in ("AXTable", "AXOutline", "AXRow", "AXCell", "AXMenu"):
+            pending.extend((child, depth + 1) for child in it.ax.children(node))
+    if len(tabs) != 1:
+        return None, None
+    siblings = it.ax.children(it.get(tabs[0], "AXParent"))
+    active = [node for node in siblings if it.get(node, "AXRole") == "AXRadioButton" and it.get(node, "AXValue") == 1]
+    return tabs[0], active[0] if len(active) == 1 else None
+
+
 def view(it):
     win = it.window()
     table = event_table(it, 1000)
@@ -269,7 +296,7 @@ def view(it):
     if selection is None or not visible:
         raise RuntimeError("unreadable row selection, visible rows or focus")
     return (win, it.read_regions(), it.read_regions_selected(), it.read_tracks_selected(),
-            table, list(selection), list(visible), focus, it.event_tabs())
+            table, list(selection), list(visible), focus, list_tabs(it))
 
 
 def focus_control_header(it, win, links):
@@ -540,6 +567,17 @@ def measure_take(it, results):
     other, refused = observed_call(it, "midi.read_selected_region_events")
     results["second-owner"] = (not refused and other.get("event_list_region_path") == second
                                and raw_events(other) == second_live, str(other.get("reason")))
+    # Exercise rejection on a live, independently observed small owner even
+    # when the large control cannot issue a reference. Keep the cross-owner
+    # check with the genuine recording token below whenever both are available.
+    ref, seq = other.get("region_ref"), recording.get("sequence_ref")
+    if not refused and ref and seq:
+        wrong = seq[:-1] + ("1" if seq.endswith("0") else "0")
+        foreign, failed = observed_call(it, "midi.read_region_events", {"region_ref": ref, "sequence_ref": wrong})
+        results["unknown-sequence"] = (failed and foreign.get("reason") == "wrong_sequence_region",
+                                     str(foreign.get("reason")))
+    else:
+        results["unknown-sequence"] = (False, "missing take or recording reference")
     try:
         compare_take(it, results, second, recording, other, second_live)
     except TimeoutError:
@@ -550,6 +588,38 @@ def measure_take(it, results):
             if results[key] is None:
                 results[key] = (False, problem)
     return recording, other
+
+
+def cross_region_rejection(it, answer, recording, take_ref):
+    ref, seq = answer.get("region_ref"), recording.get("sequence_ref")
+    if not ref or not take_ref or ref == take_ref or not seq:
+        return False, "missing distinct control, take or recording reference"
+    foreign, failed = observed_call(it, "midi.read_region_events", {"region_ref": ref, "sequence_ref": seq})
+    return failed and foreign.get("reason") == "wrong_sequence_region", str(foreign.get("reason"))
+
+
+def rebuild_event_table(it):
+    # Walking the oracle table leaves its offscreen cells materialized.
+    event, active = list_tabs(it)
+    if event is None or active != event:
+        raise RuntimeError("Event tab not active before rebuild")
+    peers = [node for node in it.ax.children(it.get(event, "AXParent"))
+             if node != event and it.get(node, "AXRole") == "AXRadioButton"]
+    if not peers:
+        raise RuntimeError("no sibling list tab for rebuild")
+    for away in (True, False):
+        target = peers[0] if away else event
+        if it.ax.perform(target, "AXPress") != 0:
+            raise RuntimeError(f"list tab switch failed away={away}")
+        deadline = time.monotonic() + 6
+        while True:
+            event, active = list_tabs(it)
+            if event is not None and active == (target if away else event) and (active != event) == away:
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"list tab switch unconfirmed away={away}")
+            time.sleep(.1)
+    return event_table(it, 1000)
 
 
 def measure(it, expected, results):
@@ -564,8 +634,8 @@ def measure(it, expected, results):
         raise
     except Exception as exc:
         problem = diagnostic(it, exc)
-        for key in ("second-owner", "authored-match", "manual-velocity-mismatch", "wrong-owner", "wrong-sequence"):
-            if results[key] is None:
+        for key in ("second-owner", "authored-match", "manual-velocity-mismatch", "wrong-owner", "unknown-sequence", "wrong-sequence"):
+            if results.get(key) is None:
                 results[key] = (False, problem)
         # Still exercise the original control independently on the pinned copy.
         # Never retry an import or use a partial take as a second owner.
@@ -588,12 +658,12 @@ def measure(it, expected, results):
                                   ("wrong_region", "stale_region_ref"), str(wrong.get("reason")))
 
     locale = it.locale()
-    table = view(it)[4]
+    table = rebuild_event_table(it)
     first = it.get(table, "AXRows")[0]
     it.ax.set(table, "AXSelectedRows", [first])
     time.sleep(.5)
     before = view(it)
-    if before[2] != 1 or len(before[1]) != region_count:
+    if before[4] != table or before[2] != 1 or len(before[1]) != region_count:
         raise RuntimeError("fixture selection not unique")
     name = "Lane302Test"
     answer, error = observed_call(it, "midi.read_selected_region_events")
@@ -601,13 +671,11 @@ def measure(it, expected, results):
     detail = f"{answer.get('reason')} {answer.get('canonical_notes_unavailable', '')} {summary(window_reading(it)[1])}"
     consistent = not error and agrees(answer, expected, 7680)
     rows = answer.get("notes", [])
-    if answer.get("region_ref") and recording.get("sequence_ref"):
-        foreign, failed = observed_call(it, "midi.read_region_events", {"region_ref": answer["region_ref"],
-                                                              "sequence_ref": recording["sequence_ref"]})
-        results["wrong-sequence"] = (failed and foreign.get("reason") == "wrong_sequence_region",
-                                     str(foreign.get("reason")))
-    elif results["wrong-sequence"] is None:
-        results["wrong-sequence"] = (False, "missing region or recording reference")
+    if results["wrong-sequence"] is None:
+        results["wrong-sequence"] = cross_region_rejection(it, answer, recording, other.get("region_ref"))
+    if "qualification_sha256" in answer:
+        results["candidate-1000"] = (not error and candidate_agrees(answer, expected, 7680)
+                                     and raw_events(answer) == live and sum(live.values()) == 1000, detail)
     results["selected-owner"] = (not error and answer.get("event_list_owner_proven") is True
                                  and answer.get("event_list_region_path") == name and raw_events(answer) == live, detail)
     results["relative-ticks"] = (consistent, detail)
@@ -652,7 +720,7 @@ def main():
     it = Live(args.binary, out, False)
     it.copy = out / "Observation.logicx"
     it.pinned_document = str(it.copy)
-    results = dict.fromkeys(("second-owner", "authored-match", "manual-velocity-mismatch", "wrong-owner", "wrong-sequence", "selected-owner", "relative-ticks", "1000-overlapping-duplicates", "ordinary-read",
+    results = dict.fromkeys(("second-owner", "authored-match", "manual-velocity-mismatch", "wrong-owner", "unknown-sequence", "wrong-sequence", "selected-owner", "relative-ticks", "1000-overlapping-duplicates", "ordinary-read",
                              "ui-restored", "privacy", "build-locale", "empty-selection", "cleanup"))
     problem = "not reached"
 
