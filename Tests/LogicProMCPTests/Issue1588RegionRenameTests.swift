@@ -31,6 +31,7 @@ private final class RenameFake: @unchecked Sendable {
     /// What Logic does on AXPress of a region's name field: open the editor (or not).
     var helpReads = 0
     var focusDuringEnumeration = false
+    var reportsNoFocus = false
     var opensEditor = true
     /// What Logic does on AXConfirm: commit the editor's value to the region (or not).
     var commits = true
@@ -86,6 +87,10 @@ private final class RenameFake: @unchecked Sendable {
         builder.makeLogicRuntime(
             appElement: app,
             attributeValueResultHandler: { [self] _, key in
+                if reportsNoFocus, key == kAXFocusedUIElementAttribute as String,
+                   builder.attributeValue(app, key) == nil {
+                    return .failure(.init(raw: AXError.noValue.rawValue))
+                }
                 if key == kAXHelpAttribute as String {
                     helpReads += 1
                     if focusDuringEnumeration {
@@ -140,6 +145,19 @@ private func params(track: Int = 0, bar: Int = 1, expected: String = measuredNam
 
 @Suite("Issue1588 region rename")
 struct Issue1588RegionRenameTests {
+    @Test func noFocusBeforeAndAfterTheOwnedEditor() async {
+        let fake = RenameFake(regions: [(measuredName, measuredHelp, 108)])
+        fake.reportsNoFocus = true
+        let window = fake.builder.element(1_001)
+        fake.builder.setAttribute(fake.app, kAXWindowsAttribute, [window])
+        fake.builder.setAttribute(fake.app, kAXFocusedWindowAttribute, window)
+        fake.builder.setAttribute(window, kAXTitleAttribute, "Session.logicx - Tracks")
+        let logic = AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: fake.runtime().ax, onScreenWindowList: { [] })
+        let result = await AccessibilityChannel.defaultRenameRegion(params: params(), runtime: logic, settle: {})
+        #expect(decode(result.message)["state"] as? String == "A")
+        #expect(fake.actions == [kAXPressAction as String, kAXConfirmAction as String])
+    }
+
     @Test("renames the named region and reads the new name back from a fresh enumeration", arguments: [true, false])
     func renamesAndReadsBack(answered: Bool) async throws {
         let fake = RenameFake(regions: [(measuredName, measuredHelp, 108)])

@@ -1215,7 +1215,7 @@ enum AXLogicProElements {
     /// a non-empty project name prevents a bare view label from becoming an
     /// ownership witness, while using the shared locale policy keeps this
     /// independent of the machine's current UI language.
-    private static func hasLocalizedArrangeWindowTitle(
+    static func hasLocalizedArrangeWindowTitle(
         _ window: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> Bool {
@@ -1232,7 +1232,7 @@ enum AXLogicProElements {
     /// True when `window` contains Logic's track-header rail. Used by
     /// `mainWindow()` to disambiguate the arrange window from auxiliary
     /// non-dialog windows (Library, Mixer detached pane, plugin windows).
-    private static func hasTrackHeadersGroup(
+    static func hasTrackHeadersGroup(
         _ window: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> Bool {

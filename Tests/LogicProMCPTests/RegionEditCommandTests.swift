@@ -317,6 +317,21 @@ struct RegionEditCommandTests {
         }
     }
 
+    @Test func keyPreparationMustEstablishTheTracksAreaFromNoFocus() throws {
+        let p = project()
+        p.focusError = .noValue
+        p.b.setAttribute(p.app, kAXFocusedWindowAttribute, p.window)
+        p.b.setAttribute(p.window, kAXTitleAttribute, "Session.logicx - Tracks")
+        let logic = AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: p.runtime.ax, onScreenWindowList: { [] })
+        let process = ProcessUtils.Runtime(
+            logicProPID: { 4242 }, fallbackLogicProPID: { 4242 }, logicProRunning: { true }, activateLogicPro: { false },
+            logicIsFrontmost: { true }, logicProBundleURL: { nil })
+        #expect(AccessibilityChannel.syntheticKeyFocusRefusal(runtime: logic, preparingTracksFor: process) == nil)
+        let focus: AXUIElement? = AXHelpers.getAttribute(p.app, kAXFocusedUIElementAttribute, runtime: logic.ax)
+        let recipient = try #require(focus)
+        #expect(CFEqual(recipient, p.tracksArea))
+    }
+
     /// Old: after Cut the region that had the focus was gone, and Undo and every edit command refused from then on.
     @Test func afterTheFocusedRegionIsGoneTheTracksAreaGetsTheFocus() async {
         let p = project(); p.focusError = .failure; p.effect = { _ in p.regions.append(p.make("Lead", 1, 10, 12, false)) }

@@ -360,6 +360,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
     }
 
     var missingFocusReads = 0
+    var noValueReads = 0
     var runtime: AXLogicProElements.Runtime {
         b.makeLogicRuntime(
             pid: pid, appElement: app,
@@ -382,6 +383,11 @@ final class Logic13SelectFixture: @unchecked Sendable {
                     revoked = true
                 }
                 return nil
+            },
+            attributeValueResultHandler: { [self] element, key in
+                guard noValueReads > 0, CFEqual(element, app), key == kAXFocusedUIElementAttribute as String else { return nil }
+                noValueReads -= 1
+                return .failure(.init(raw: AXError.noValue.rawValue))
             },
             childrenHandler: { [self] element in
                 countProbe(element)
@@ -1403,6 +1409,24 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(!f.events.contains { $0.hasPrefix("mixer_write") })
         #expect(!selected)
         #expect(await f.verify(0) == .mismatch(selectedIndex: 2))
+    }
+
+    @Test(arguments: [false, true])
+    func explicitNoFocusCannotBeRetriedPastAChangedAnswer(_ changes: Bool) async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.b.setAttribute(f.app, kAXFocusedWindowAttribute, f.window)
+        f.noValueReads = changes ? 1 : 100
+        if changes { f.b.setAttribute(f.app, kAXFocusedUIElementAttribute, f.editor) }
+        let runtime = AXLogicProElements.Runtime(logicProPID: { [f] in f.pid }, ax: f.runtime.ax, onScreenWindowList: { [] })
+        let result = await AccessibilityChannel.defaultSelectTrack(
+            params: ["index": "0"], runtime: runtime, processRuntime: f.processRuntime)
+        if changes {
+            #expect(result.message.contains("focus_unreadable"))
+            #expect(f.events.isEmpty)
+        } else {
+            #expect(channelResultIsVerified(result))
+            #expect(await f.verify(0) == .verified)
+        }
     }
 
     @Test func selectionClassifiesTheSecondFocusReading() async {

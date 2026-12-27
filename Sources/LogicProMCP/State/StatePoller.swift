@@ -797,7 +797,7 @@ actor StatePoller {
         switch focus {
         case .textEditing:
             return true
-        case .notTextEditing, .passiveInsertionPoint, .unreadable:
+        case .noFocus, .notTextEditing, .passiveInsertionPoint, .unreadable:
             return false
         }
     }
