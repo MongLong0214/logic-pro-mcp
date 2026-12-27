@@ -711,6 +711,23 @@ struct Issue1600TrackSelectLogic13Tests {
         }
     }
 
+    // An empty selection is an answer. No answer is not: nothing is written then.
+    @Test(arguments: ["track.select", "track.set_mute"])
+    func aMixerSelectionThatDoesNotReadIsNotEmpty(operation: String) async throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 0)
+        f.version = "13.0.1"
+        let mixer = try #require(f.mixer)
+        f.b.removeAttribute(mixer, kAXSelectedChildrenAttribute as String)
+        let router = ChannelRouter()
+        await router.register(AccessibilityChannel(runtime: f.toggleRuntime(guarded: true) { _ in
+            .success(HonestContract.encodeStateA())
+        }))
+        let result = await router.route(operation: operation, params: ["index": "1", "enabled": "true"],
+                                        debugRestriction: .unrestricted)
+        #expect(!channelResultIsVerified(result))
+        #expect(f.events.isEmpty)
+    }
+
     // LB-198/199. A redraw lists a control twice, a member of a muted stack blinks without any solo.
     @Test(arguments: [[0, 0], [0, -1], [-1], [0, 1]])
     func aPeerThatIsDrawnAgainOrBlinks(_ peer: [Int]) async throws {
