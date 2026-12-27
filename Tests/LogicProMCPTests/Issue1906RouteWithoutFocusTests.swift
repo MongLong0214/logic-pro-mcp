@@ -434,3 +434,19 @@ func issue1906DirectedMuteReadsPressedButton(_ value: String) throws {
     }
     #expect(f.b.allActionCalls.count == (value == "off" ? 1 : 0))
 }
+
+@Test func issue1906ArmKeepsAttemptAndMCURefusal() async throws {
+    let router = ChannelRouter()
+    let refusal = HonestContract.encodeStateC(error: .bankWalkUnverified, hint: "unproven strip")
+    let press = HonestContract.encodeStateB(reason: .readbackUnavailable,
+        extras: ["write_attempted": true, "observed": false, "safe_to_retry": false])
+    await router.register(MockChannel(id: .mcu, notSent: refusal))
+    await router.register(MockChannel(id: .accessibility, failWith: press))
+    let result = await router.route(operation: "track.set_arm", params: ["index": "3", "enabled": "true"])
+    let body = decode(result.message)
+    #expect(!result.isSuccess)
+    #expect(body["state"] as? String == "B")
+    #expect(body["fallback_from_hint"] as? String == "unproven strip")
+    let observed = try #require(body["observed"] as? Bool)
+    #expect(!observed)
+}

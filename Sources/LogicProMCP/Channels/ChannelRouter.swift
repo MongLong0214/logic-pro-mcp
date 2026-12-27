@@ -769,6 +769,18 @@ actor ChannelRouter {
             case .error(let msg):
                 // It may have reached Logic, so nothing is sent again (`ChannelResult`).
                 Log.debug("\(operation) failed via \(channelID.rawValue): \(msg)", subsystem: "router")
+                // A directed arm press may have reached Logic. Retain the attempted
+                // write and the MCU binding refusal instead of reporting no route.
+                if operation == "track.set_arm", channelID == .accessibility,
+                   let body = decodedJSONObject(msg), body["state"] as? String == "B",
+                   body["write_attempted"] as? Bool == true {
+                    guard let walkedPastRefusal else { return result }
+                    return .error(HonestContract.addExtras([
+                        "fallback_from_channel": walkedPastRefusal.channel,
+                        "fallback_from_error": walkedPastRefusal.error,
+                        "fallback_from_hint": walkedPastRefusal.hint,
+                    ], into: msg))
+                }
                 return HonestContract.stateCErrorCode(msg) != nil
                     ? result
                     : .error(Self.failureEnvelope(operation: operation, hint: msg, lastError: msg))

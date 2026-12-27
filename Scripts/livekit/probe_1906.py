@@ -10,6 +10,7 @@ import signal
 import struct
 import subprocess
 import traceback
+from uuid import UUID
 import threading
 import time
 from pathlib import Path
@@ -246,6 +247,32 @@ def check_read(project, point, reply, out):
             and [(n["tick"], n["pitch"], n["velocity"], n["length"]) for n in track["notes"]] == events)
 
 
+def saved_kind(rows, index, kind):
+    # Logic 13.0 (7801). Resolve the new Arrange row, never a similarly named peer.
+    track = [p for t, _, _, p in rows if t == b"karT" and len(p) >= 52 and p[51]][index]
+    def objects(number):
+        return [p for t, _, _, p in rows if t == b"ivnE" and len(p) > 176 and word(p, 16) == number]
+    obj, = objects(word(track, 8))
+    if kind == "external_midi":
+        if len(obj) != 262 or word(obj, 0) != 468:
+            return False
+        parents = objects(word(obj, 256))
+        return len(parents) == 1 and word(parents[0], 0) == 496
+    strips = [p for t, _, _, p in rows if t == b"OCuA" and len(p) >= 201 and p[-48:-32] == obj[-16:]]
+    if len(strips) != 1:
+        return False
+    strip = strips[0]
+    prefix = b"Audio " if kind == "audio" else b"Inst "
+    if strip[24:26] != b"\1\1" or not strip[60:92].strip().startswith(prefix):
+        return False
+    if kind != "drummer":
+        return kind in ("audio", "instrument")
+    uid = str(UUID(bytes=bytes(track[24:40]))).upper()
+    return any(json.loads(p[36:]).get("genInstDrummerBaseModel.state", {})
+               .get("drummerModelTrackStates", {}).get(uid, {}).get("selectedCharacterIdentifier")
+               for t, _, _, p in rows if t == b"MneG" and p[36:].startswith(b'{"genInstDrummerBaseModel.state"'))
+
+
 def saved(project, point):
     """Read Logic's saved records independently of the server's edit report."""
     rows = list(records(project))
@@ -261,7 +288,8 @@ def saved(project, point):
         kind = point.removeprefix("file.create_")
         prefix = {"audio": b"Audio ", "instrument": b"Inst "}.get(kind)
         if not prefix:
-            return sum(t == b"ivnE" and body[160:168] == b"Back1906" for t, _, _, body in rows) == 1
+            return saved_kind(rows, 1, kind) and sum(
+                t == b"ivnE" and body[160:168] == b"Back1906" for t, _, _, body in rows) == 1
         return any(t == b"OCuA" and len(p) >= 201 and p[24:26] == b"\1\1" and p[60:92].strip().startswith(prefix)
                    and any(tag == b"ivnE" and body[-16:] == p[-48:-32] and body[160:168] == b"Back1906"
                            for tag, _, _, body in rows) for t, _, _, p in rows)
@@ -556,8 +584,9 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                 errors.append("typing stopped after one character")
             if self.losses.stat().st_size != losses:
                 errors.append("typing window resigned active")
-            if not times or any(b-a > .25 for a, b in zip(span, span[1:])):
-                errors.append("typing interrupted")
+            a, b = max(zip(span, span[1:]), key=lambda pair: pair[1]-pair[0])
+            if not times or b-a > .25:
+                errors.append(f"typing interrupted at {a-start:.3f}s for {b-a:.3f}s")
             self.typed += "".join(sent)
             self.sent = len(sent)
             self.note(point=self.point, foreground=changes, typist=self.typist.pid, sent=self.sent, errors=errors)
@@ -802,24 +831,14 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
 
     def check_kind(self, index, kind):
         header = self.headers()[index]
-        if kind in ("audio", "instrument"):
-            self.save_owned()
-            rows = list(records(self.copy))
-            arrange = [word(p, 8) for t, _, _, p in rows if t == b"karT" and len(p) >= 52 and p[51]]
-            uuid, = [p[-16:] for t, _, _, p in rows if t == b"ivnE" and len(p) > 176 and word(p, 16) == arrange[index]]
-            strip, = [p for t, _, _, p in rows if t == b"OCuA" and len(p) >= 201 and p[-48:-32] == uuid]
-            if strip[24:26] != b"\1\1" or not strip[60:92].strip().startswith(b"Audio " if kind == "audio" else b"Inst "):
-                raise ValueError(f"wrong saved channel type for {kind}")
-        else:
-            desc = " ".join(str(self.get(header, k) or "") for k in ("AXDescription", "AXHelp"))
-            if self.point in ("tracks.create_external_midi", "tracks.create_drummer"):
-                self.save_owned()
-                evidence = self.out / (self.point + ".ProjectData")
-                shutil.copyfile(self.copy / "Alternatives/000/ProjectData", evidence)
-                self.note(point=self.point, index=index, description=desc, saved_records=evidence.name)
-            keys = ["trackTypeDrummer"] if kind == "drummer" else ["trackTypeExternalMIDI", "trackTypeGMDevice"]
-            if not any(x.casefold() in desc.casefold() for key in keys for x in self.L.label(key)[1] if x):
-                raise ValueError(f"cannot prove {kind} from {desc!r}")
+        desc = " ".join(str(self.get(header, k) or "") for k in ("AXDescription", "AXHelp"))
+        self.save_owned()
+        if self.point in ("tracks.create_external_midi", "tracks.create_drummer"):
+            evidence = self.out / (self.point + ".ProjectData")
+            shutil.copyfile(self.copy / "Alternatives/000/ProjectData", evidence)
+            self.note(point=self.point, index=index, description=desc, saved_records=evidence.name)
+        if not saved_kind(list(records(self.copy)), index, kind):
+            raise ValueError(f"wrong saved channel type for {kind} at {index}, header={desc!r}")
 
     def run_points(self, results, points=POINTS):
         table = read_table()
@@ -868,7 +887,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                 if row:
                     wrong, lost, before, after = self.row(row, table["states"])
                     self.note(point=op, before=before, after=after, wrong=wrong, lost=lost)
-                    reset = bool(lost) or op == "project.save_as"
+                    reset = bool(lost) or op in ("project.save_as", "tracks.create_external_midi", "tracks.create_drummer")
                     if row.get("answers") in ("B", "C"):
                         wrong.append("recipe confirms only a partial or refused result")
                     if op == "mixer.set_send_level_verified" and db(after) != -6:
@@ -947,6 +966,8 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     self.open_copy()
                     self.save_owned()
                     self.close_own()
+                    # Compare the two native track examples against an unedited Logic save.
+                    shutil.copyfile(self.copy / "Alternatives/000/ProjectData", self.out / "plain-save.ProjectData")
                     self.note(point=point, fixture_layout=mixer_layout(source), plain_save_layout=mixer_layout(self.copy))
                     params["edits"] = edits
                 elif point == "file.session_repair":
@@ -971,7 +992,10 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     params["edits"] = edits
                 self.other()
                 reply, refused = self.type_while(lambda: self.call(operation, params))
+                expected_chars = len(self.typed)
                 typed = self.arrived()
+                if not typed:
+                    self.note(point=point, expected_chars=expected_chars, received_chars=len(self.typed))
                 if self.read_document_count() or refused or not target.is_dir():
                     changes = layout_changes(reply)
                     if point == "file.third_send" and changes and not self.read_document_count():
