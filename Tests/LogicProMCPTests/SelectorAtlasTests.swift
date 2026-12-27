@@ -1316,6 +1316,10 @@ struct UIFlowTests {
             let selectors: [String: [String]]
         }
         let registry = try JSONDecoder().decode(Registry.self, from: Data(contentsOf: url))
+        let disk = try JSONDecoder().decode(UIFlow.Registry.self, from: Data(contentsOf: url))
+        let plan = try #require(UIFlow.plan)
+        #expect(plan == disk.server)
+        #expect(UIFlow.mutePaths == [.press, .keyboard])
         #expect(UIFlow.channels == ChannelRouter.v2RoutingTable)
         for locale in ["ko-KR", "en-US"] {
             let rows = try #require(registry.locales[locale])
