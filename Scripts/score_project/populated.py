@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .package import fingerprint, require, revision
+from .package import fingerprint, require, revision, transient, working_files
 from ..score_performance.wire import read_song
 from ..score_rebuild import midi
 from ..score_rebuild_roundtrip import events, without_ramps, wire_difference
@@ -13,15 +13,63 @@ from ..score_rebuild_roundtrip import events, without_ramps, wire_difference
 BAR_ONE = 38400
 
 
+class OpenCopy:
+    """An open package is mutable. Its owner directory and its musical baseline are pinned."""
+    def __init__(self, session, path):
+        self.path = path
+        self.owner, self.package = path.parent.lstat(), path.lstat()
+        self.files = working_files(path)
+        self.reader = getattr(session, "music_reader", None)
+        self.music = self.reader(path) if self.reader else None
+        require(not self.reader or self.music is not None, "incomplete_project")
+        self.log = getattr(session, "log", None)
+
+    def check(self):
+        path = self.path
+        require(path.resolve() == path and path.is_dir() and
+                os.path.samestat(self.owner, path.parent.lstat()) and
+                os.path.samestat(self.package, path.lstat()), "copy_changed")
+        current = working_files(path)
+        changed = [k for k in sorted(current.keys() | self.files.keys()) if current.get(k) != self.files.get(k)]
+        for name in changed:
+            if self.log:
+                self.log("package difference", {"project": str(path), "file": name,
+                         "class": "transient" if transient(name) else "unexplained",
+                         "before": self.files.get(name), "after": current.get(name)})
+        for name in changed:
+            if transient(name):
+                continue
+            if name == "Alternatives/000/ProjectData":
+                require(self.reader and name in current, "copy_changed: missing music or reader")
+                actual = self.reader(path)
+                fields = ([k for k in self.music.keys() | actual.keys() if self.music.get(k) != actual.get(k)]
+                          if isinstance(actual, dict) and isinstance(self.music, dict) else [])
+                if self.log:
+                    self.log("musical comparison", dict(project=str(path), same=actual == self.music,
+                                                       changed=sorted(fields)))
+                require(actual == self.music, "copy_changed: musical content " + ", ".join(sorted(fields)))
+            else:
+                require(False, "copy_changed: " + name)
+        self.files = current
+
+
+def check_empty_state(bound, empty):
+    """The MIDI export separately proves exact removal of the notes."""
+    for field in ("channels", "routing", "effects", "automation", "markers", "tempo_map", "time_signatures"):
+        require(field in bound and field in empty and bound[field] == empty[field],
+                "empty_copy_changed: " + field)
+
+
 @contextmanager
 def editing(session, source, expected):
-    """Only the verified, disposable copy may receive an instrument before Save As."""
     require(not session.created and not session.own and not session.path
             and not getattr(session, "binding_copy", None), "session_in_use")
     with revision(source, session.root, expected) as work:
-        session.binding_copy = work, work.lstat(), expected
+        session.binding_copy = OpenCopy(session, work)
         try:
             yield work
+            if session.binding_copy.reader:
+                session.binding_copy.check()
         finally:
             del session.binding_copy
 
@@ -30,11 +78,12 @@ def writable(session):
     if session.created:
         return True
     pinned = getattr(session, "binding_copy", None)
-    if not isinstance(pinned, tuple):
+    if not isinstance(pinned, OpenCopy):
         return False
-    path, identity, expected = pinned
-    require(session.path == path and path.resolve() == path and path.is_dir()
-            and os.path.samestat(identity, path.lstat()) and fingerprint(path) == expected, "copy_changed")
+    require(session.path == pinned.path, "copy_changed")
+    if pinned.reader or session.own:
+        require(session.own and session.doc(session.own) == pinned.path, "copy_changed: document")
+    pinned.check()
     return True
 
 
@@ -142,7 +191,7 @@ def check_strips(session, saved):
         exchange.browser(session, False)
         session.focus(lane)
         inserts = exchange.verify_strip(session, lane, name, levels)
-        bypass = session.get(inserts["Channel EQ"], "CheckBox", ui_flows.find("eq_bypass")["title"])
+        bypass = session.get(inserts["Channel EQ"], "CheckBox", ui_flows.find("eq_bypass", session.locale)["title"])
         require(session.v(bypass, "Value") == 1, "unexpected_insert")
     unattended.verify_levels(session.score, {}, saved, levels)
 

@@ -338,7 +338,7 @@ def build(live, folder, *, tracks=32):
     return stage("Session", routed_info["sha256"], create_session)
 
 
-def routes_on_disk(project):
+def routes_on_disk(project, *, by_owner=False):
     # offline_read supplies channel controls. Resolve output UUIDs and send words
     # from the saved mixer records as in OfflineProjectEditor+Routing.
     best, slots = {}, {}
@@ -353,14 +353,21 @@ def routes_on_disk(project):
             slots.setdefault(owner, []).append((int.from_bytes(data[6:8], "little"),
                                                 int.from_bytes(data[20:22], "little")))
     labels = {o: p[60:92].split(b"\0")[0].decode(errors="replace").strip() for o, p in best.items()}
-    destinations = {p[-48:-32]: labels[o] for o, p in best.items() if any(p[-48:-32])}
+    identity = {o: (o, label) if by_owner else label for o, label in labels.items()}
+    destinations = {p[-48:-32]: identity[o] for o, p in best.items() if any(p[-48:-32])}
+    if by_owner and len(destinations) != sum(any(p[-48:-32]) for p in best.values()):
+        raise RuntimeError("ambiguous routing destination")
     outputs, sends = {}, {}
     for o, p in best.items():
         if p[24:26] == b"\1\1":
-            outputs[labels[o]] = destinations.get(p[-32:-16], "unknown" if any(p[-32:-16]) else None)
+            key = o if by_owner else labels[o]
+            if key in outputs:
+                raise RuntimeError("ambiguous strip label, require owner identities")
+            outputs[key] = destinations.get(p[-32:-16], "unknown" if any(p[-32:-16]) else None)
             if slots.get(o) and not inputs:
                 raise RuntimeError("no device input count for saved sends")
-            sends[labels[o]] = [word - inputs + 1 for _, word in sorted(slots.get(o, []))]
+            words = [(slot, word - inputs + 1) for slot, word in sorted(slots.get(o, []))]
+            sends[key] = (labels[o], p[-16:].hex(), words) if by_owner else [word for _, word in words]
     return outputs, sends
 
 

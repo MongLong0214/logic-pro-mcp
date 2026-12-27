@@ -129,7 +129,19 @@ def others(state, regions):
                 notes={slot.get(m['slot'], m['slot']): sorted(json.dumps(n, sort_keys=True) for n in m['notes']) for m in state['midi_regions'] if slot.get(m['slot']) not in regions})
 
 
-def effects(project, donors=None):
+def saved_mix(server, project):
+    """An offline note deletion has no reason to rewrite even one saved strip."""
+    result = server('offline_read', path=str(project))
+    require(result.get('success') is True and result.get('path') == str(project), 'project_not_readable')
+    state = result['project']
+    require(all(isinstance(state.get(k), list) for k in SAME) and state['channels'], 'incomplete_score')
+    strips = []
+    payloads = effects(project, by_owner=True, strips=strips)
+    require(strips, "incomplete_project")
+    return dict({k: state[k] for k in SAME}, effects=payloads, routing=sorted(strips))
+
+
+def effects(project, donors=None, *, by_owner=False, strips=None):
     """Expected AU payload at each owner and slot, substituting only explicit donors."""
     d = data(project).read_bytes()
     at, result, labels, patches = 24, [], {}, {}
@@ -139,16 +151,23 @@ def effects(project, donors=None):
         require(end <= len(d), 'incomplete_project')
         owner = struct.unpack_from('<H',d,at+14)[0]
         p = d[at+36:end]
+        if strips is not None and d[at:at+4] == b'OCuA':
+            strips.append((d[at+14:at+20], hashlib.sha256(p).digest()))
         if d[at:at+4]==b'OCuA' and d[at+18:at+20]==b'\xff\xff' and size>max(200,len(labels.get(owner,b''))):
             labels[owner]=p
         if d[at:at+4]==b'UCuA':
             slot = d[at+14:at+20]
             payload = hashlib.sha256(p).digest()
-            if p[120:128]==b'Sampler\0':
+            if by_owner:
+                result.append((slot,payload))
+            elif p[120:128]==b'Sampler\0':
                 require(owner not in patches,'ambiguous_sampler')
                 patches[owner]=(slot,payload)
             else:result.append((slot,payload))
         at = end
+    if by_owner:
+        require(at == len(d) and not donors, 'incomplete_project')
+        return sorted(result)
     by = {labels[o][60:92].split(b'\0')[0].decode('latin1').strip():v for o,v in patches.items() if o in labels}
     require(len(by)==len(patches) and set(donors or {})<=set(by),'unknown_sampler')
     for channel,(slot,payload) in by.items():
