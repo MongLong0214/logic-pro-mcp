@@ -14,7 +14,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-from session_fixture import rail_access
+from session_fixture import rail_access, reveal_headers
 from recipe_runner import Live, checked_send_mode
 
 STEREO = dict(kind="stereo_output")

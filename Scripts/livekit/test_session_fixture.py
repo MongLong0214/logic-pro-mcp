@@ -32,6 +32,45 @@ class SessionFixtureTests(unittest.TestCase):
             self.assertEqual(calls.mock_calls, [call.pane(live, True), call.mode(live, "mixerPresentationTracks"),
                                                 call.pane(live, False)])
 
+    def test_reveal_headers_uses_menu_and_confirms_switch_and_saved_order(self):
+        live = Mock()
+        live.app.return_value = "app"
+        live.window.return_value = "window"
+        live.ax.walk.return_value = [("toggle", 0)]
+        live.ax.children.side_effect = {"bar": ["track"], "track": ["menu"], "menu": ["leaf"]}.get
+        live.L.matches.side_effect = lambda name, key: name == key
+        attrs = {("app", "AXMenuBar"): "bar", ("app", "AXFocusedWindow"): "window",
+                 ("track", "AXTitle"): "trackMenuBar", ("leaf", "AXRole"): "AXMenuItem",
+                 ("leaf", "AXTitle"): "toggleHideViewMenuItem", ("leaf", "AXEnabled"): 1,
+                 ("toggle", "AXRole"): "AXCheckBox", ("toggle", "AXDescription"): "trackHiddenViewControl"}
+        values = iter([0, 0, 1])
+        live.get.side_effect = lambda e, k: next(values) if k == "AXValue" else attrs[e, k]
+        saved = list(range(32))
+        live.read_tracks.side_effect = [saved[:30], saved[::-1], saved, saved]
+        with patch.object(fixture, "owned"), patch("time.sleep"):
+            self.assertEqual(fixture.reveal_headers(live, saved), saved)
+        live.ax.perform.assert_called_once_with("leaf", "AXPress")
+        self.assertEqual(live.read_tracks.call_count, 4)
+
+    def test_repair_failure_names_the_call_and_reply(self):
+        import probe_967 as probe
+        live = Mock()
+        live.send.return_value = {"result": {}}
+        live.record_reply.return_value = (dict(state="C", error="stale_snapshot", hint="Read again"), True)
+        with patch.object(probe, "owned"), self.assertRaisesRegex(
+                RuntimeError, "project.apply_session_repair.*state=C.*error=stale_snapshot.*hint=Read again"):
+            probe.call(live, "project.apply_session_repair", {})
+
+    def test_ax_failure_keeps_product_reply_across_pane_restoration(self):
+        import probe_967 as probe
+        live = object.__new__(probe.RepairLive)
+        with patch.object(runner.Live, "record_reply", return_value=({"state": "B", "hint": "Check AX"}, False)), \
+                patch.object(probe, "unexpected", return_value="probe_971.py:42 mismatch"):
+            live.record_reply("project.apply_session_repair", {}, None, 0, {})
+            live.record_reply("navigate.toggle_view", {}, None, 0, {})
+            self.assertEqual(live.failure(RuntimeError()), "call=project.apply_session_repair state=B "
+                             "error=- hint=Check AX probe_971.py:42 mismatch")
+
     def test_twin_channel_swap_is_not_a_shared_header(self):
         rows = [dict(name="Twin", channel=i) for i in range(3)]
         saved = [rows[0], *rows]
