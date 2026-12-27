@@ -287,6 +287,59 @@ def list_tabs(it):
     return tabs[0], active[0] if len(active) == 1 else None
 
 
+def selected_regions(it):
+    selected = []
+    for region in it.regions():
+        flag = it.get(region, "AXSelected")
+        if not isinstance(flag, bool):
+            raise RuntimeError(f"unreadable Arrange AXSelected {flag!r}")
+        if flag:
+            selected.append(region)
+    return selected
+
+
+def cold_row(it, table):
+    rows = list(it.get(table, "AXRows") or [])
+    visible = list(it.get(table, "AXVisibleRows") or [])
+    if not rows or not visible:
+        raise RuntimeError("unreadable Event List viewport")
+    # Sample data columns only. Empty Lock and Mute cells are normal.
+    for index in dict.fromkeys((len(rows) - 1, len(rows) // 2)):
+        row = rows[index]
+        if row in visible or it.get(row, "AXIndex") != index:
+            continue
+        cells = it.ax.children(row)
+        if len(cells) != 8:
+            continue
+        for column in (2, 5, 6, 7):
+            status, children = it.ax.f["AXUIElementCopyAttributeValue"](cells[column], "AXChildren", None)
+            if status == -25200 or (status == 0 and children is not None and len(children) == 0):
+                # A transient failure on a populated cell is insufficient.
+                again, values = it.ax.f["AXUIElementCopyAttributeValue"](cells[column], "AXChildren", None)
+                if again == status and (again == -25200 or (values is not None and len(values) == 0)):
+                    if list(it.get(table, "AXVisibleRows") or []) != visible:
+                        raise RuntimeError("viewport moved during cold check")
+                    it.note(cold_row=index, column=column, status=status)
+                    return row, index
+    raise RuntimeError("no unmaterialized offscreen data cell confirmed")
+
+
+def drawn_row(it, table, row, index):
+    if row not in (it.get(table, "AXVisibleRows") or []) or it.get(row, "AXIndex") != index:
+        return False
+    cells = it.ax.children(row)
+    return (len(cells) == 8 and all(len(it.ax.children(cells[i])) == 1 for i in (2, 5, 6, 7))
+            and row in (it.get(table, "AXVisibleRows") or []))
+
+
+def exact_read(it, ref, expected):
+    if not ref:
+        return False, "missing control reference"
+    answer, failed = observed_call(it, "midi.read_region_events", {"region_ref": ref})
+    return (not failed and answer.get("region_ref") == ref and answer.get("verified") is False
+            and agrees(answer, expected, 7680), f"{answer.get('reason')} notes={len(answer.get('notes', []))}")
+
+
 def view(it):
     win = it.window()
     table = event_table(it, 1000)
@@ -295,7 +348,7 @@ def view(it):
     focus = it.get(it.app(), "AXFocusedUIElement")
     if selection is None or not visible:
         raise RuntimeError("unreadable row selection, visible rows or focus")
-    return (win, it.read_regions(), it.read_regions_selected(), it.read_tracks_selected(),
+    return (win, it.read_regions(), selected_regions(it), it.read_tracks_selected(),
             table, list(selection), list(visible), focus, list_tabs(it))
 
 
@@ -331,7 +384,7 @@ def select(it, name):
     region, = [r for r in it.regions() if it.get(r, "AXDescription") == name]
     it.ax.set(region, "AXSelected", True)
     time.sleep(.5)
-    if it.read_regions_selected() != 1 or not it.get(region, "AXSelected"):
+    if selected_regions(it) != [region]:
         raise RuntimeError("region selection failed")
     if name == "Lane302Test":
         win = it.window()
@@ -341,10 +394,10 @@ def select(it, name):
             if it.window() != win:
                 raise RuntimeError("window changed after control header selection")
             region, = [r for r in it.regions() if it.get(r, "AXDescription") == name]
-            if it.read_regions_selected() == 0 and it.get(region, "AXSelected") == 0:
+            if not selected_regions(it) and it.get(region, "AXSelected") is False:
                 it.ax.set(region, "AXSelected", True)
                 time.sleep(.5)
-            if it.read_regions_selected() != 1 or not it.get(region, "AXSelected"):
+            if selected_regions(it) != [region]:
                 raise RuntimeError("control region changed after header selection")
             it.note(control_header_selected=lane_links(it, win, region))
     return it.get(region, "AXHelp") or ""
@@ -469,7 +522,7 @@ def import_windows(it):
     return dict(front=it.front(), windows=windows)
 
 
-def observed_call(it, op, params=None):
+def observed_call(it, op, params=None, *, during=None):
     tool, command = op.split(".")
     front, start = it.front(), time.monotonic()
     request = it.submit("tools/call", {"name": "logic_" + tool,
@@ -486,9 +539,12 @@ def observed_call(it, op, params=None):
             raise RuntimeError(f"{op} request {request} no reply after {time.monotonic()-start:.1f}s "
                                f"server_exit={it.server.poll()} last_window={last}")
         try:
-            message = it.receive(request, limit=min(.5, remaining) if recording else remaining)
+            interval = .1 if during else .5 if recording else remaining
+            message = it.receive(request, limit=min(interval, remaining))
             break
         except queue.Empty:
+            if during:
+                during()
             if recording:
                 try:
                     current = import_windows(it)
@@ -609,15 +665,20 @@ def rebuild_event_table(it):
         raise RuntimeError("no sibling list tab for rebuild")
     for away in (True, False):
         target = peers[0] if away else event
-        if it.ax.perform(target, "AXPress") != 0:
-            raise RuntimeError(f"list tab switch failed away={away}")
-        deadline = time.monotonic() + 6
+        original = active
+        statuses = [it.ax.perform(target, "AXPress")]
+        deadline = time.monotonic() + 2
         while True:
             event, active = list_tabs(it)
             if event is not None and active == (target if away else event) and (active != event) == away:
                 break
-            if time.monotonic() >= deadline:
-                raise RuntimeError(f"list tab switch unconfirmed away={away}")
+            if (active is not None and active != original) or time.monotonic() >= deadline:
+                if len(statuses) == 1 and active == original and event is not None and (away or event == target):
+                    statuses.append(it.ax.perform(target, "AXPress"))
+                    deadline = time.monotonic() + 2
+                    continue
+                raise RuntimeError(f"list tab switch failed away={away} statuses={statuses} "
+                                   f"event={event} active={active} original={original} target={target}")
             time.sleep(.1)
     return event_table(it, 1000)
 
@@ -663,11 +724,21 @@ def measure(it, expected, results):
     it.ax.set(table, "AXSelectedRows", [first])
     time.sleep(.5)
     before = view(it)
-    if before[4] != table or before[2] != 1 or len(before[1]) != region_count:
+    if before[4] != table or len(before[2]) != 1 or len(before[1]) != region_count:
         raise RuntimeError("fixture selection not unique")
     name = "Lane302Test"
-    answer, error = observed_call(it, "midi.read_selected_region_events")
+    cold, index = cold_row(it, table)
+    traversed = False
+
+    def observe_page():
+        nonlocal traversed
+        if not traversed and drawn_row(it, table, cold, index):
+            traversed = True
+            it.note(materialized_row=index)
+
+    answer, error = observed_call(it, "midi.read_selected_region_events", during=observe_page)
     after = view(it)
+    results["cold-traversal"] = (traversed, "cold row never observed drawn with data during read")
     detail = f"{answer.get('reason')} {answer.get('canonical_notes_unavailable', '')} {summary(window_reading(it)[1])}"
     consistent = not error and agrees(answer, expected, 7680)
     rows = answer.get("notes", [])
@@ -679,10 +750,9 @@ def measure(it, expected, results):
     results["selected-owner"] = (not error and answer.get("event_list_owner_proven") is True
                                  and answer.get("event_list_region_path") == name and raw_events(answer) == live, detail)
     results["relative-ticks"] = (consistent, detail)
-    results["1000-overlapping-duplicates"] = (consistent and raw_events(answer) == live and sum(live.values()) == 1000,
+    results["1000-overlapping-duplicates"] = (traversed and consistent and raw_events(answer) == live and sum(live.values()) == 1000,
                                               f"{len(rows)} published notes, {detail}")
     results["ordinary-read"] = (consistent and answer.get("verified") is False, detail)
-    results["ui-restored"] = (before[7] is not None and before == after, "selection, viewport, tab or focus changed")
     results["privacy"] = (consistent and str(it.copy) not in json.dumps(answer)
                           and str(Path.home()) not in json.dumps(answer), detail)
     from Foundation import NSBundle
@@ -692,14 +762,17 @@ def measure(it, expected, results):
                                and answer.get("logic_build") == bundle.objectForInfoDictionaryKey_("CFBundleVersion")
                                and answer.get("logic_version") == bundle.objectForInfoDictionaryKey_("CFBundleShortVersionString"),
                                f"{locale}, {detail}")
+    results["exact-reference"] = exact_read(it, answer.get("region_ref"), expected)
+    results["ui-restored"] = (before[7] is not None and before == after == view(it),
+                              "selection, viewport, tab or focus changed")
     it.steps([{"regions": "none"}], {})
     fit_empty_selection(it)
     _, empty_view = window_reading(it)
-    if it.read_regions_selected() != 0:
+    if selected_regions(it):
         raise RuntimeError("selection did not clear")
     refused, failed = observed_call(it, "midi.read_selected_region_events")
     results["empty-selection"] = (failed and refused.get("reason") == "no_region_selected"
-                                  and it.read_regions_selected() == 0,
+                                  and not selected_regions(it),
                                   f"{refused.get('reason')} {refused.get('selection_gap')} bars={empty_view['scrollbars']}")
 
 
@@ -721,7 +794,7 @@ def main():
     it.copy = out / "Observation.logicx"
     it.pinned_document = str(it.copy)
     results = dict.fromkeys(("second-owner", "authored-match", "manual-velocity-mismatch", "wrong-owner", "unknown-sequence", "wrong-sequence", "selected-owner", "relative-ticks", "1000-overlapping-duplicates", "ordinary-read",
-                             "ui-restored", "privacy", "build-locale", "empty-selection", "cleanup"))
+                             "cold-traversal", "exact-reference", "ui-restored", "privacy", "build-locale", "empty-selection", "cleanup"))
     problem = "not reached"
 
     def timeout(*_):

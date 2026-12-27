@@ -5,30 +5,31 @@ struct MIDIProviderQualification: Codable, Equatable, Sendable {
 }
 
 struct QualifiedProviderRegistry: Sendable {
-    private let candidates: [MIDIProviderQualification]
+    // Release support is scoped to exact Desktop version/build pairs. Locale
+    // tables and the live read still have to prove the observed event fields.
+    private static let eventListReceipts: Set<[String]> = [
+        ["13.0", "7801"],
+    ]
 
-    init() {
-        candidates = Self.unqualifiedCandidates
+    func publicProvider(version: String = "", build: String = "") -> MIDIReadbackProvenance? {
+        qualificationStatuses(version: version, build: build).first { $0.qualified }?.provenance
     }
 
-    func publicProvider() -> MIDIReadbackProvenance? {
-        candidates.first { $0.qualified }?.provenance
-    }
-
-    // Registry-wide eligibility alone cannot qualify another Logic build.
-    // No Desktop version/build/locale has a completed live receipt yet.
-    private static let eventListReceipts: Set<[String]> = []
-
-    func permitsEventList(version: String, build: String, locale: String) -> Bool {
-        publicProvider() == .eventListAX && Self.eventListReceipts.contains([version, build, locale])
+    func permitsEventList(version: String, build: String, locale _: String) -> Bool {
+        publicProvider(version: version, build: build) == .eventListAX
     }
 
     func candidateProvenances() -> [MIDIReadbackProvenance] {
-        candidates.map(\.provenance)
+        qualificationStatuses().map(\.provenance)
     }
 
-    func qualificationStatuses() -> [MIDIProviderQualification] {
-        candidates
+    func qualificationStatuses(version: String = "", build: String = "") -> [MIDIProviderQualification] {
+        guard Self.eventListReceipts.contains([version, build]) else { return Self.unqualifiedCandidates }
+        return Self.unqualifiedCandidates.map { candidate in
+            guard candidate.provenance == .eventListAX else { return candidate }
+            return MIDIProviderQualification(provenance: .eventListAX, qualified: true,
+                                             requiredProofs: candidate.requiredProofs)
+        }
     }
 
     private static let unqualifiedCandidates = [
