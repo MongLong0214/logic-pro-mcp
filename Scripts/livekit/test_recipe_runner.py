@@ -1820,6 +1820,21 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.pair_offset(unsafe)
 
+    def test_native_volume_metadata_requires_unique_new_absolute_lane(self):
+        import probe_884 as p
+        def record(kind, number, size=52):
+            return struct.pack("<4s10xII6xI4x", b"vEuA", kind, number, size) + bytes(size)
+        prefix = bytes(24) + record(80, 10) + record(0x1050, 7)
+        volume = record(80, 7)
+        self.assertEqual(p.volume_metadata(prefix + volume), [len(prefix) + 36])
+        self.assertEqual(p.volume_metadata(prefix), [])
+        self.assertEqual(len(p.volume_metadata(prefix + volume * 2)), 2)
+        for bad in (record(80, 7, 51), volume[:-1]):
+            with self.assertRaises(ValueError):
+                p.volume_metadata(prefix + bad)
+        self.assertEqual(len(p.C12_VOLUME), 52)
+        self.assertEqual(struct.unpack_from("<III", p.C12_VOLUME, 20), (40320, 0, 40320))
+
     def test_fade_controls_keep_the_original_pair_separate(self):
         import probe_884 as p
         reference = [1000] * 800
@@ -1829,6 +1844,7 @@ class ReviewTests(unittest.TestCase):
         dense = [(p.START + i*9600//90, (i*9600*65536//90) % 65536, (90-i) << 24) for i in range(91)]
         inside = initial + [pair[0], (p.END - 1920, 0, 0)]
         lanes = {"NoAnchor": pair, "Finite": initial + finite, "Inside": inside, "Dense": initial + dense}
+        lanes["Bracketed"] = inside + [pair[-1]]
         def read(path):
             return {p.TRACK: {p.VOLUME: lanes[path]}}
         def edit(it, source, name, edits):
@@ -1839,7 +1855,7 @@ class ReviewTests(unittest.TestCase):
                 patch.object(p, "check_source"), patch.object(p, "render", return_value=reference) as render:
             got = p.fade_controls(Mock(), "source", "pair", reference)
             self.assertEqual(set(got), set(lanes))
-            self.assertEqual(render.call_count, 4)
+            self.assertEqual(render.call_count, 5)
             self.assertEqual(got["Finite"]["mid_ratio"], 1)
             lanes["Dense"] = dense
             with self.assertRaisesRegex(ValueError, "Dense"):

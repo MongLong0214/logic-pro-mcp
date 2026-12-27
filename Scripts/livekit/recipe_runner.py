@@ -1731,11 +1731,15 @@ RunLoop.main.run()
         if self.overlays() or menus() or not held():
             raise RuntimeError("unowned popup or changed Mixer before Bus setup")
         frame = self.ax.frame(button)
+        evidence = dict(control=wanted, strip=self.names["track0"], button_frame=frame,
+                        description=self.get(button, "AXDescription"), enabled=self.get(button, "AXEnabled"))
         if not frame:
             raise RuntimeError("held Bus control has no frame")
         # Logic can return cannotComplete (-25204) while the menu is up.
         # Only the new menu anchored to this button proves the press landed.
+        start = time.monotonic()
         status = self.ax.perform(button, "AXPress")
+        evidence.update(press_status=status, press_seconds=round(time.monotonic() - start, 3))
         roots = wait_for(menus, bool, 5)
         evidence.update(menu_frames=[self.ax.frame(root) for root in roots],
                         menu_in_mixer=[self.get(root, "AXParent") == area for root in roots])

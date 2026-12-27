@@ -300,6 +300,25 @@ C12 = bytes.fromhex("50000080ff9500000000005a07000000"
                     "50000000809d00000000003c07000081")
 
 
+# The separate vEuA payload from the same save. Test it only with its own event times.
+C12_VOLUME = bytes.fromhex("0000003c000000000000007f0000005a00000000809d000000000000"
+                           "809d00000000000000000000ffffff7f0b00000000000040")
+
+
+def volume_metadata(data):
+    pos, hits = 24, []
+    while pos + 36 <= len(data):
+        tag, kind, number, size = struct.unpack_from("<4s10xII6xI4x", data, pos)
+        if (tag, kind, number) == (b"vEuA", 80, 7):
+            if size != len(C12_VOLUME):
+                raise ValueError(f"unexpected volume metadata length {size}")
+            hits.append(pos + 36)
+        pos += 36 + size
+    if pos != len(data):
+        raise ValueError("truncated ProjectData")
+    return hits
+
+
 def pair_offset(data):
     pos, hits = 24, []
     while pos + 36 <= len(data):
@@ -319,16 +338,29 @@ def pair_offset(data):
     return hits[0]
 
 
-def native_controls(it, pair, reference):
+def native_controls(it, source, pair, reference):
     data = (pair / DATA).read_bytes()
     at = pair_offset(data)
     original = data[at:at+48]
     selected = original[:15] + C12[15:16] + original[16:31] + C12[31:32] + original[32:47] + C12[47:]
     results = {}
-    for name, rows in [("C12", C12), ("Selected", selected)]:
+    prior, current = volume_metadata((source / DATA).read_bytes()), volume_metadata(data)
+    it.note(volume_before=prior, volume_after=current,
+            volume_payloads=[data[i:i+52].hex() for i in current])
+    variants = [("C12", C12), ("Selected", selected)]
+    if not prior and len(current) == 1:
+        variants.append(("C12Lane", C12))
+    else:
+        results["C12Lane"] = f"unproven volume record {prior} -> {current}"
+    for name, rows in variants:
         path = pair.with_name(name + ".logicx")
         shutil.copytree(pair, path)
-        (path / DATA).write_bytes(data[:at] + rows + data[at+48:])
+        comparison = bytearray(data)
+        comparison[at:at+48] = rows
+        if name == "C12Lane":
+            offset, = current
+            comparison[offset:offset+52] = C12_VOLUME
+        (path / DATA).write_bytes(comparison)
         expected = saved(pair)
         expected[TRACK][VOLUME] = [(tick, fraction, word) for _, fraction, tick, word, _ in
                                    struct.iter_unpack("<HHIII", rows)]
@@ -337,7 +369,7 @@ def native_controls(it, pair, reference):
         it.note(control_bytes=name, original=original.hex(), comparison=rows.hex())
         take = render(it, path, name)
         # C12 runs from 0 to 1 s. Compare the interior and the settled level separately.
-        indices = (4, 20, 36, 44) if name == "C12" else (604, 700, 780, 799)
+        indices = (4, 20, 36, 44) if rows == C12 else (604, 700, 780, 799)
         results[name] = {i/40: round(take[i]/reference[i], 5) for i in indices}
         it.note(native_control=name, ratios=results[name])
     return results
@@ -353,6 +385,8 @@ def fade_controls(it, source, pair, reference):
         # segment from a renderer that excludes the event at the right locator.
         ("Inside", pair, dict(field="automation_set", points=[
             dict(tick=START, value=0), dict(tick=END - 1920, value="-inf")])),
+        # Same slope as Inside, with a following event so the drop is no longer terminal.
+        ("Bracketed", pair, dict(field="automation_add", tick=END - 1920, value="-inf")),
         ("Dense", source, dict(field="automation_fade", from_tick=START, to_tick=END,
                                from_value=0, to_value="-inf")),
     ]
@@ -370,8 +404,9 @@ def fade_controls(it, source, pair, reference):
                      and all(word == (90-i) << 24 and
                              abs((tick-START)*65536 + fraction - i*(END-START)*65536/90) <= 1
                              for i, (tick, fraction, word) in enumerate(points[1:])))
-        elif name == "Inside":
-            valid = points == [(ORIGIN, 0, 90 << 24), first, (END - 1920, 0, 0)]
+        elif name in ("Inside", "Bracketed"):
+            inside = [(ORIGIN, 0, 90 << 24), first, (END - 1920, 0, 0)]
+            valid = points == (inside if name == "Inside" else inside + [last])
         else:
             expected = ([first, last] if name == "NoAnchor"
                         else [(ORIGIN, 0, 90 << 24), first, (END, 0, 64 << 24)])
@@ -454,7 +489,7 @@ def measure(it, passed):
         if sustained:
             try:
                 controls = fade_controls(it, source, pair, reference)
-                native = native_controls(it, pair, reference)
+                native = native_controls(it, source, pair, reference)
             except Exception as exc:
                 raise RuntimeError(f"{cause}, original {reading}, after rewind {comparison}, control failed {failure(exc)}") from exc
         summary = {name: (r["early_ratio"], r["mid_ratio"], r["late_ratio"]) for name, r in controls.items()}
