@@ -14,8 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [3.23.2] — 2026-12-28
 
-Verified on: Logic Pro 13.0.1 (7801.111.1), macOS 26.3 (25D125), release qualification of the tagged build on one Mac.
-Not verified: Logic Pro 12.x and earlier; Logic Pro 13.0 (7801) with this version; control of Logic Pro in Apple Creator Studio; other macOS versions, including macOS 27; the ten interface languages on 13.0.1.
+Verified on: Logic Pro 13.0 (7801), macOS 26.3 (25D125), release qualification of the tagged build on one Mac; Logic Pro 13.0.1 (7801.111.1), selecting and editing tracks in two projects.
+Not verified: everything else on Logic Pro 13.0.1, and the ten interface languages there; Logic Pro 12.x and earlier; control of Logic Pro in Apple Creator Studio; other macOS versions, including macOS 27.
 
 - Selecting and editing tracks works on Logic Pro 13.0.1. There, 3.23.1 refused most `mute`, `solo`, `arm` and `rename` commands, and `select` could answer `success: true`, marked unverified, while another track was selected.
 - On Logic Pro 13 and later, `select` goes through the Mixer with or without a control surface, and answers `success: true` only after reading that exactly the requested track is selected. Tracks with the same name are told apart. While a selection is unproven, paste, record and note input stay blocked.
