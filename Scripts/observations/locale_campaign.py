@@ -2,6 +2,7 @@
 """One locale, end to end, unattended: the engine behind `Scripts/observations/locale-campaign.sh`.
 
     locale_campaign.py <locale> [--dry-run] [--no-push] [--branch NAME] [--navigate]
+    locale_campaign.py <locale> --navigate --local-check  # discard all readings, no commit or push
     locale_campaign.py <locale> --from-evidence CENSUS.json
 
 Re-filing uses the original worktree's local capture receipt. It neither launches Logic
@@ -63,6 +64,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import shlex
 import shutil
@@ -76,6 +78,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(1, os.path.dirname(HERE))
 import census_evidence  # noqa: E402
 import live_lock  # noqa: E402
+import locale_release  # noqa: E402
 import locale_holds  # noqa: E402
 from locale_labels import CURRENCY_CLASSES, SUPPORTED_LOCALES as LOCALES  # noqa: E402
 
@@ -243,10 +246,50 @@ def verify_remote_evidence(repo, commit):
                 raise ValueError(f"origin does not supply the exact census object {oid}")
 
 
+def embedded_commit(binary):
+    """Read the same Mach-O stamp as livekit/build_attested_binary.sh."""
+    listing = subprocess.run(["/usr/bin/otool", "-l", binary], capture_output=True, text=True, timeout=15)
+    if listing.returncode:
+        return None
+    for section in listing.stdout.split("Section\n")[1:]:
+        if re.search(r"sectname __lpm_commit\b", section) and re.search(r"segname __TEXT\b", section):
+            size = re.search(r"\bsize 0x([0-9a-f]+)", section)
+            offset = re.search(r"\boffset (\d+)", section)
+            if size and int(size[1], 16) == 40 and offset:
+                with open(binary, "rb") as stream:
+                    stream.seek(int(offset[1]))
+                    return stream.read(40).decode("ascii", "replace")
+    return None
+
+
+def verify_binary(source, binary, commit):
+    config = "Sources/LogicProMCP/Server/ServerConfig.swift"
+    try:
+        actual = embedded_commit(binary)
+        if actual != commit or not re.fullmatch("[0-9a-f]{40}", actual or ""):
+            raise ValueError(f"expected commit {commit}, found {actual or 'no __lpm_commit'}")
+        swift = subprocess.run(["git", "show", f"{commit}:{config}"], cwd=source, text=True,
+                               check=True, capture_output=True).stdout
+        versions = re.findall(r'^\s*static let serverVersion\s*=\s*"([^"]+)"', swift, re.M)
+        version = subprocess.run([binary, "--version"], cwd=source, capture_output=True,
+                                 text=True, check=True, timeout=10).stdout.strip()
+        if not version or versions != [version]:
+            raise ValueError(f"expected {versions}, found {version!r}")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise Refusal("atlas", f"cannot verify {binary}: {error}") from error
+
+
 class Campaign:
     def __init__(self, locale, repo=REPO, plan=None, dry_run=False, push=True, branch=None, navigate=False,
-                 out=print, evidence=None):
+                 out=print, evidence=None, local=False):
         self.locale, self.repo, self.dry_run, self.push, self.branch = locale, repo, dry_run, push, branch
+        self.local = local
+        if local and (push or branch or evidence):
+            raise ValueError("local checks cannot publish, change branch or replay")
+        self.source = Path(repo).absolute()
+        self.atlas_directory = None
+        self.atlas_command = None
+        self.atlas_stamp = None
         self.navigate = navigate
         if evidence is not None and not os.fspath(evidence).strip():
             raise ValueError("empty replay evidence path")
@@ -254,6 +297,8 @@ class Campaign:
         self.plan = plan if plan is not None else _plan_from_env()
         self.out = out
         mode = "replay" if evidence else "live-navigation" if navigate else "live"
+        if local:
+            mode = "local-check"
         if self.plan or os.environ.get("LPM_CAMPAIGN_REPO"):
             mode = "substituted"
         self.facts = {"locale": locale, "mode": "dry-run" if dry_run else mode}
@@ -298,7 +343,10 @@ class Campaign:
                                   f"(UserNotificationCenter={unc}, crawler={crawler})")
 
     def clean(self):
-        text = self.step("clean", "git status --porcelain -uall")
+        command = "git status --porcelain -uall"
+        if self.local and Path(self.repo).absolute() == self.source:
+            command += " -- . ':(exclude)Scripts'"
+        text = self.step("clean", command)
         if "clean" in self.plan:
             return
         if text.strip():
@@ -374,6 +422,14 @@ class Campaign:
             self.repo = tree
             try:
                 self.clean()
+                if self.local:
+                    # Exercise pending script fixes without ever adopting this checkout.
+                    changes = subprocess.check_output(["git", "diff", "--binary", self.start_commit, "--", "Scripts"],
+                                                      cwd=source)
+                    if changes:
+                        subprocess.run(["git", "apply", "-"], input=changes, check=True, cwd=tree)
+                    yield
+                    return
                 # The scratch checkout gets its own gitdir. Keep only the
                 # caller's private capture history across isolated retries.
                 history = census_evidence.receipt_root(source)
@@ -384,7 +440,8 @@ class Campaign:
                 yield
             except Exception:
                 try:
-                    self.facts["restored"] = len(self.dirty())
+                    if changed := self.dirty():
+                        self.facts["restored"] = len(changed)
                 except (Refusal, OSError):
                     pass
                 raise
@@ -560,7 +617,7 @@ class Campaign:
         tree = self.checked_tree()
         self.step("checks", "Scripts/observations/locale-checks.sh")
         self.gather(navigation_labels, text)
-        return self.commit_checked(tree)
+        return None if self.local else self.commit_checked(tree)
 
     def atlas_inputs(self):
         """The probe binary and baseline directory, or a reason naming what is missing.
@@ -568,24 +625,136 @@ class Campaign:
         LOGIC_MCP_ATLAS_BASELINES wins; otherwise the newest Tests/Fixtures/AX track-header and
         control-bar documents for this locale's language are copied into a private directory.
         """
-        binary = next((os.path.join(self.repo, ".build", kind, "LogicProMCP") for kind in ("release", "debug")
-                       if os.access(os.path.join(self.repo, ".build", kind, "LogicProMCP"), os.X_OK)), None)
-        if binary is None:
-            return None, None, "no LogicProMCP binary at .build/release/LogicProMCP (swift build -c release)"
-        baselines = os.environ.get("LOGIC_MCP_ATLAS_BASELINES")
-        if baselines:
-            return binary, baselines, None
-        fixtures = Path(self.repo, "Tests", "Fixtures", "AX")
+        binary = self.source / ".build/release/LogicProMCP"
+        if not binary.is_file() or not os.access(binary, os.X_OK):
+            return None, None, f"no executable LogicProMCP binary at {binary}"
+        override = os.environ.get("LOGIC_MCP_ATLAS_BASELINES")
+        fixtures = self.source / (override or "Tests/Fixtures/AX")
+        if override and (fixtures / self.locale).is_dir():
+            fixtures /= self.locale
         language = self.locale.split("-")[0]
-        chosen = [sorted(fixtures.glob(f"logic-*-desktop-{language}-{scope}.json"))[-1:]
-                  for scope in ("track-headers", "control-bar")]
-        if not all(chosen):
-            return binary, None, (f"no atlas baselines for {self.locale}: set LOGIC_MCP_ATLAS_BASELINES "
-                                  f"(Tests/Fixtures/AX has no {language} track-headers and control-bar pair)")
-        directory = tempfile.mkdtemp(prefix="lpm-atlas-")
-        for [path] in chosen:
-            shutil.copy(path, directory)
-        return binary, directory, None
+        if override:
+            chosen = sorted(fixtures.glob("*.json"))
+        else:
+            chosen = []
+            for scope in ("track-headers", "control-bar"):
+                candidates = sorted(fixtures.glob(f"logic-*-desktop-{language}-{scope}.json"))
+                if candidates:
+                    chosen.append(candidates[-1])
+        if len(chosen) < 2:
+            return str(binary), None, (f"no atlas baseline pair for {self.locale} at {fixtures}: "
+                                       "set LOGIC_MCP_ATLAS_BASELINES")
+        self.atlas_directory = tempfile.TemporaryDirectory(prefix="lpm-atlas-")
+        directory = self.atlas_directory.name
+        scopes = set()
+        for path in chosen:
+            try:
+                raw = path.read_bytes()
+                document = json.loads(raw)
+                if (not isinstance(document, dict) or document.get("locale") not in (language, self.locale)
+                        or not document.get("logicVersion") or not document.get("scope")
+                        or not isinstance(document.get("root"), dict) or not document["root"].get("role")):
+                    raise ValueError("invalid snapshot or wrong language")
+                scopes.add(document["scope"])
+                Path(directory, path.name).write_bytes(raw)
+            except (OSError, ValueError, TypeError) as error:
+                return str(binary), None, f"unusable atlas baseline {path}: {error}"
+        if len(scopes) < 2:
+            return str(binary), None, f"no distinct atlas baseline pair at {fixtures}"
+        return str(binary), directory, None
+
+    def prepare_atlas(self):
+        binary, baselines, missing = self.atlas_inputs()
+        if missing:
+            raise Refusal("atlas", missing)
+        self.atlas_stamp = Path(binary).stat()
+        verify_binary(self.source, binary, self.start_commit)
+        self.atlas_command = (f"LOGIC_MCP_ATLAS_BASELINES={shlex.quote(baselines)} "
+                              f"{shlex.quote(binary)} --probe-atlas-diff")
+
+    def check_atlas_binary(self):
+        if self.atlas_stamp is None:
+            return
+        binary = self.source / ".build/release/LogicProMCP"
+        try:
+            current = binary.stat()
+        except OSError as error:
+            raise Refusal("atlas", str(error)) from error
+        if not os.path.samestat(current, self.atlas_stamp) or current.st_ctime_ns != self.atlas_stamp.st_ctime_ns:
+            raise Refusal("atlas", f"verified binary changed at {binary}")
+
+    def prerequisites(self):
+        """Check the actual detached checkout before switching languages."""
+        root = Path(self.repo)
+        scripts = root / "Scripts"
+        obs = scripts / "observations"
+        needed = [obs / name for name in ("locale-switch.sh", "locale-checks.sh", "label-census.py",
+                  "locale-census.swift", "locale_probe_identity.swift", "live_lock.py", "census_pack.py",
+                  "locale-regenerate.py", "locale_campaign_records.py", "locale_holds.py", "census_areas.py",
+                  "locale-align.py", "locale-propose.py")]
+        needed += [scripts / name for name in ("logic_canon.py", "locale_labels.py", "census_evidence.py",
+                   "check-policy-literals-against-canon.py", "check-observation-ratchets.py")]
+        needed += [root / "docs/locale/ui-labels.json", root / "docs/locale/holds.json"]
+        if self.navigate:
+            needed += [obs / name for name in ("nav-census.py", "locale-nav.swift", "nav-plan.json",
+                                              "locale_surface_identity.swift")]
+        if not self.local:
+            needed.append(Path(PREFLIGHT))
+        checks = obs / "locale-checks.sh"
+        if checks.is_file():
+            needed.extend(root / name for name in re.findall(r'"python3 (Scripts/[^ "]+)', checks.read_text()))
+        for path in needed:
+            executable = path.suffix == ".sh" or path == Path(PREFLIGHT)
+            if not path.is_file() or not os.access(path, os.R_OK | (os.X_OK if executable else 0)):
+                raise Refusal("precheck", f"missing or unusable {path}")
+        for tool in ("swiftc", "python3", "git-lfs", "osascript", "defaults", "open", "pgrep"):
+            if not shutil.which(tool):
+                raise Refusal("precheck", f"missing {tool}")
+        fixture = Path(os.environ.get("LPM_LOCALE_FIXTURE") or
+                       "~/.hermes/cache/logic-cto/impl-logic13/R11/fixture/QualFixtureR11.logicx").expanduser()
+        if not fixture.is_dir() or not os.access(fixture, os.R_OK | os.X_OK):
+            raise Refusal("precheck", f"missing or unreadable fixture {fixture}")
+        if not self.local:
+            self.step("precheck", "git merge-base HEAD origin/main && git var GIT_AUTHOR_IDENT >/dev/null "
+                                  "&& git var GIT_COMMITTER_IDENT >/dev/null")
+            if self.push:
+                self.step("precheck", "git remote get-url origin >/dev/null")
+        with open("/Applications/Logic Pro.app/Contents/Info.plist", "rb") as handle:
+            app = plistlib.load(handle)
+        version, build = app["CFBundleShortVersionString"], app["CFBundleVersion"]
+        policy = root / "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift"
+        declared = locale_release.declared_logic(policy)
+        if not declared or (declared["version"], declared["build"]) != (version, build):
+            if not self.local:
+                raise Refusal("precheck", f"{policy} does not declare Logic {version} ({build})")
+            self.step("declare", f"python3 Scripts/logic-build-drift.py --bump {shlex.quote(version)} {shlex.quote(build)}")
+            self.step("canon", "python3 Scripts/logic_canon.py build")
+        labels = self.projection()
+        locale_holds.load(self.repo)
+        if self.navigate:
+            plan = json.loads((obs / "nav-plan.json").read_text())
+            if not plan["steps"] or len({step["id"] for step in plan["steps"]}) != len(plan["steps"]):
+                raise Refusal("precheck", "empty or duplicate navigation steps")
+            for step in plan["steps"]:
+                for strategy in step["open"]:
+                    for field in ("label", "under", "bar"):
+                        key = strategy.get(field)
+                        if key and not (labels["labels"].get(key) or plan.get("menu_titles", {}).get(key, {}).get(self.locale)):
+                            raise Refusal("precheck", f"missing {key} for {self.locale}")
+                if not step["open"] or not census_evidence.surface_identity(step, {"host": {"locale": self.locale}}, labels):
+                    raise Refusal("precheck", f"no navigation identity for {step['id']} in {self.locale}")
+
+        # Both entry points compile as main.swift alongside their identity helpers.
+        # Check them before the switch, without executing either probe.
+        for kind in (("census", "nav") if self.navigate else ("census",)):
+            with tempfile.TemporaryDirectory() as scratch:
+                main = Path(scratch, "main.swift")
+                main.symlink_to(obs / f"locale-{kind}.swift")
+                sources = [str(main), str(obs / "locale_probe_identity.swift")]
+                if kind == "nav":
+                    sources.append(str(obs / "locale_surface_identity.swift"))
+                gate = ["heavy"] if shutil.which("heavy") else []
+                self.step("precheck", shlex.join([*gate, "swiftc", "-typecheck", *sources]))
 
     def atlas(self):
         """#1921: diff the live UI against the atlas baselines and name the operations to re-measure.
@@ -594,14 +763,8 @@ class Campaign:
         selector -> operation table in UIDriftReport.swift; nothing here keeps its own copy.
         A diff that could not run is a HOLD naming what is missing, never a silent PASS.
         """
-        binary, baselines, missing = (None, None, None) if "atlas" in self.plan else self.atlas_inputs()
-        if missing:
-            self.out(f"== atlas: {missing}")
-            self.facts.update(atlas="not_run", atlas_missing=missing)
-            return
-        command = (f"LOGIC_MCP_ATLAS_BASELINES={shlex.quote(baselines)} {shlex.quote(binary)} --probe-atlas-diff"
-                   if binary else None)
-        text = self.step("atlas", command, ok=(0, 1))
+        self.check_atlas_binary()
+        text = self.step("atlas", self.atlas_command, ok=(0, 1))
         start = text.find("{")
         try:
             probe = json.loads(text[start:]) if start >= 0 else {}
@@ -626,18 +789,32 @@ class Campaign:
             self.start_commit = "HEAD" if self.dry_run else self.head()
             self.start_ref = None if self.dry_run else self.current_ref()
             if not self.evidence:
+                if not self.dry_run and "atlas" not in self.plan:
+                    self.prepare_atlas()
                 self.precheck()
                 self.lock()
             self.prepare_branch()
-            if not self.evidence:
-                self.step("switch", f"Scripts/observations/locale-switch.sh {shlex.quote(self.locale)}")
             with self.writing():
+                if not self.evidence:
+                    if not self.dry_run and "switch" not in self.plan:
+                        self.prerequisites()
+                    # Keep the switch in the caller and recheck it after the slow relaunch.
+                    reading = self.repo
+                    self.repo = str(self.source)
+                    try:
+                        self.check_origin()
+                        self.check_atlas_binary()
+                        self.step("switch", f"Scripts/observations/locale-switch.sh {shlex.quote(self.locale)}")
+                        self.check_origin()
+                    finally:
+                        self.repo = reading
                 commit = self.measure()
                 # The drift agent can retain only verified edges. A refused
                 # preflight must not add an unowned parent to its next retry.
-                if not self.push:
+                if not self.push and not self.local:
                     self.preflight(commit)
-            self.adopt(commit)
+            if not self.local:
+                self.adopt(commit)
             self.facts["pushed"] = False
             if self.push:
                 self.preflight(commit)
@@ -651,6 +828,8 @@ class Campaign:
             return "FAIL"
         finally:
             self.unlock()
+            if self.atlas_directory:
+                self.atlas_directory.cleanup()
         if self.facts.get("navigation_gaps"):
             self.facts["reason"] = "no reading for " + ", ".join(self.facts["navigation_gaps"])
             return "HOLD"
@@ -773,12 +952,14 @@ def result_line(result, facts):
 def main(argv):
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("locale", choices=LOCALES)
-    for name in ("--dry-run", "--no-push", "--navigate"):
+    for name in ("--dry-run", "--no-push", "--navigate", "--local-check"):
         parser.add_argument(name, action="store_true")
     for name in ("--branch", "--from-evidence"):
         parser.add_argument(name, action="append")
     try:
         args = parser.parse_args(argv)
+        if args.local_check and (args.branch or args.from_evidence):
+            parser.error("--local-check runs only in a disposable checkout")
         for values in (args.from_evidence, args.branch):
             if values is not None and (len(values) != 1 or not values[0].strip()):
                 parser.error("a branch or evidence argument requires one nonempty value")
@@ -787,7 +968,7 @@ def main(argv):
                                    "reason": f"usage: locale-campaign.sh <{'|'.join(LOCALES)}>"}))
         return 1
     campaign = Campaign(args.locale, repo=os.environ.get("LPM_CAMPAIGN_REPO") or REPO,
-                        dry_run=args.dry_run, push=not args.no_push, navigate=args.navigate,
+                        dry_run=args.dry_run, push=not (args.no_push or args.local_check), local=args.local_check, navigate=args.navigate,
                         evidence=args.from_evidence[0] if args.from_evidence else None,
                         branch=args.branch[0] if args.branch else None)
     result = campaign.run()

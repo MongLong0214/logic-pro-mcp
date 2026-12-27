@@ -187,6 +187,31 @@ with tempfile.TemporaryDirectory() as scratch:
                 agent.time.sleep(0.05)
             case("the lease can be released after the orphan finishes", live.release())
 
+with tempfile.TemporaryDirectory() as directory, patch.object(agent, "WORKTREES", directory):
+    attempts, posts, notices = [], [], []
+    version = ("13.1", "7900")
+    tree = Path(agent.plan(version)["worktree"])
+    (tree / ".git").mkdir(parents=True)
+    def fail_navigation(work, out):
+        attempts.append(work["logic"])
+        work["unpublished"] = True
+        return [agent.campaign.result_line("FAIL", dict(locale="en-US", failed_step="navigate", reason="AXTitle"))]
+    def tick(logic=version):
+        return agent.agent(DECLARED, logic, runner=fail_navigation, poster=lambda *args: posts.append(args),
+                           out=notices.append)
+    with patch.object(agent, "git_out", return_value="a" * 40) as head:
+        case("one HOLD for an unchanged failed gate", [tick(), tick(), tick()] == [1, 10, 10]
+             and len(posts) == len(attempts) == 1
+             and sum("HOLD" in line and "navigate: AXTitle" in line for line in notices) == 1)
+        head.return_value = "b" * 40
+        case("a new head retries", tick() == 1 and len(attempts) == 2)
+        binary = tree / ".build/release/LogicProMCP"
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b"new tool")
+        case("a new tool retries", tick() == 1 and len(attempts) == 3)
+        case("another Logic build retries", tick(("13.1", "7901")) == 1 and len(attempts) == 4)
+
+
 # ---- a real run: lock, runner, post -------------------------------------------------------------------
 spy, lines = Spy(), []
 rc = agent.agent(DECLARED, ("13.1", "7900"), out=lines.append, runner=spy.runner, poster=spy.poster)

@@ -29,6 +29,7 @@ import shlex
 import subprocess
 import sys
 import time
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -233,6 +234,50 @@ def buzz_command(text):
     return ["buzz", "messages", "send", "--channel", BUZZ_CHANNEL, "--content", text], {"BUZZ_IDENTITY": BUZZ_IDENTITY}
 
 
+def failure_key(work):
+    """Fingerprint the checkout and trusted tools, including uncommitted probe updates."""
+    tree = Path(work["worktree"])
+    if not (tree / ".git").exists():
+        return None
+    head = git_out("-C", str(tree), "rev-parse", "HEAD")
+    digest = hashlib.sha256(Path(__file__).read_bytes())
+    for name in HANDOFF_FILES:
+        digest.update(hashlib.sha256(Path(HERE).parent.joinpath(name).read_bytes()).digest())
+    binary = tree / ".build/release/LogicProMCP"
+    if binary.is_file():
+        with binary.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+    return dict(head=head, branch=work["branch"], logic=work["logic"], tools=digest.hexdigest())
+
+
+def save_failure(marker, record):
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=marker.parent, delete=False) as handle:
+        json.dump(record, handle)
+    os.replace(handle.name, marker)
+
+
+def remember_failure(work, results, marker):
+    # Publication failures have their own recovery path. Only suppress a
+    # failed campaign, including a gate that died without a RESULT.
+    for line in reversed(results):
+        if not line.startswith("RESULT: FAIL "):
+            continue
+        failure = json.loads(line.split(" ", 2)[2])
+        if failure.get("locale") not in LOCALES:
+            break
+        key = failure_key(work)
+        if key is None:
+            return
+        reason = f"{failure['locale']} {failure.get('failed_step', 'gate')}: {failure.get('reason', 'failed')}"
+        save_failure(marker, dict(key=key, locale=failure["locale"], failed_step=failure.get("failed_step", "gate"),
+                                  reason=reason))
+        return
+    if marker.exists():
+        marker.unlink()
+
+
 def agent(declared, installed_now, dry_run=False, repo=REPO, out=print, runner=None, lock=live_lock, poster=None):
     """Detect drift and answer it. 0: nothing to do, or answered. 10: deferred because Logic is busy."""
     if declared is None or installed_now is None:
@@ -263,13 +308,25 @@ def agent(declared, installed_now, dry_run=False, repo=REPO, out=print, runner=N
         out(f"agent: HOLD -- another live run holds Logic ({held.get('owner')}, pid {held.get('pid')}); "
             f"nothing was touched, trying again at the next interval")
         return 10
+    marker = Path(work["worktree"] + ".logs/campaign-failure.json")
     try:
+        if marker.exists():
+            saved = json.loads(marker.read_text())
+            if not isinstance(saved, dict) or not isinstance(saved.get("reason"), str):
+                raise ValueError("invalid campaign failure marker")
+            if saved.get("key") and saved["key"] == failure_key(work):
+                if not saved.get("announced"):
+                    out(f"agent: HOLD -- {saved['reason']} (unchanged checkout, tools and Logic)")
+                    saved["announced"] = True
+                    save_failure(marker, saved)
+                return 10
         if runner is None:
             state = pending(work)
             if state:
                 out(f"agent: resuming {work['branch']} ({state})")
                 work = resume(work, state)
         results = (runner or run_plan)(work, out)
+        remember_failure(work, results, marker)
     except (OSError, GitError, ValueError) as error:
         work["unpublished"] = True
         results = [campaign.result_line("FAIL", {"failed_step": "recovery", "reason": str(error)})]

@@ -13,6 +13,7 @@ struct Spec: Decodable {
         let mods: Int?
         let identifier: String?
         let pick: Bool?
+        let deferredTitle: String?
     }
     let surface: String
     let identity: SurfaceIdentity
@@ -21,28 +22,64 @@ struct Spec: Decodable {
     let depth: Int
 }
 
-func attr(_ e: AXUIElement, _ a: String) -> CFTypeRef? {
-    var v: CFTypeRef?
-    switch AXUIElementCopyAttributeValue(e, a as CFString, &v) {
-    case .success: return v
-    case .attributeUnsupported, .noValue: return nil
-    default: LogicProbeIdentity.refuse("Cannot establish the accessibility attribute")
+// Only optional descendant reads can be missing. Inventory and dismissal
+// errors invalidate the operation even when the missing attribute is optional.
+final class ReadFailures {
+    var gaps: [String] = []
+    var elements: [AXUIElement] = []
+    var strict = 0
+    func record(_ element: AXUIElement, _ attribute: String, _ error: AXError, optional: Bool = false) {
+        let message = "element #\(CFHash(element)), \(attribute), AX error \(error.rawValue)"
+        if !gaps.contains(message) { gaps.append(message) }
+        if optional { elements.append(element) } else { strict += 1 }
+        FileHandle.standardError.write(Data((message + "\n").utf8))
     }
 }
+let failures = ReadFailures()
+
+func retryRead(_ read: (inout CFTypeRef?) -> AXError, _ value: inout CFTypeRef?) -> AXError {
+    let end = Date().addingTimeInterval(2)
+    while true {
+        value = nil
+        let status = read(&value)
+        guard (status == .cannotComplete || status == .invalidUIElement), Date() < end else { return status }
+        Thread.sleep(forTimeInterval: 0.05)
+    }
+}
+
+func attribute(_ e: AXUIElement, _ a: String, optional: Bool) -> CFTypeRef? {
+    var v: CFTypeRef?
+    let status = retryRead({ AXUIElementCopyAttributeValue(e, a as CFString, &$0) }, &v)
+    switch status {
+    case .success: return v
+    case .attributeUnsupported, .noValue: return nil
+    default:
+        failures.record(e, a, status, optional: optional)
+        return nil
+    }
+}
+func attr(_ e: AXUIElement, _ a: String) -> CFTypeRef? { attribute(e, a, optional: false) }
 func str(_ e: AXUIElement, _ a: String) -> String? { attr(e, a) as? String }
 func role(_ e: AXUIElement) -> String { str(e, kAXRoleAttribute as String) ?? "?" }
 
 func element(_ root: AXUIElement, _ attribute: String) -> AXUIElement? {
     guard let value = attr(root, attribute) else { return nil }
-    guard CFGetTypeID(value) == AXUIElementGetTypeID() else { LogicProbeIdentity.refuse("Invalid AX element") }
+    guard CFGetTypeID(value) == AXUIElementGetTypeID() else {
+        failures.record(root, attribute, .illegalArgument)
+        return nil
+    }
     return (value as! AXUIElement)
 }
 
 func children(_ e: AXUIElement) -> [AXUIElement]? {
     let kind = role(e)
     guard kind != "?" else { return nil }
-    return LogicProbeIdentity.children(inventory: ["AXWindow", "AXSheet", "AXMenuBar", "AXMenu"].contains(kind)) {
-        AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &$0)
+    return LogicProbeIdentity.children(inventory: ["AXWindow", "AXSheet", "AXMenuBar", "AXMenu"].contains(kind)) { value in
+        let status = retryRead({ AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &$0) }, &value)
+        if ![AXError.success, .attributeUnsupported, .noValue].contains(status) {
+            failures.record(e, "AXChildren", status)
+        }
+        return status
     }
 }
 
@@ -65,6 +102,7 @@ let project = LogicProbeIdentity.fixtureWindow(in: ax)
 typealias AXSurface = Surface<AXUIElement>
 
 func surfaces(_ surface: String) -> [AXSurface]? {
+    let prior = failures.strict
     guard let windows = attr(ax, kAXWindowsAttribute as String) as? [AXUIElement],
           windows.filter({ CFEqual(project, $0) }).count == 1, LogicProbeIdentity.isFixture(project) else { return nil }
     var result: [AXSurface] = []
@@ -92,14 +130,23 @@ func surfaces(_ surface: String) -> [AXSurface]? {
             }
         }
     }
-    return result
+    return failures.strict == prior ? result : nil
 }
 
 func traversalIdentifier(_ element: AXUIElement) -> TraversalIdentifier? {
-    TraversalIdentifier.read(
-        scalar: { AXUIElementCopyAttributeValue(element, kAXIdentifierAttribute as CFString, &$0) },
+    var status = AXError.success
+    let result = TraversalIdentifier.read(
+        scalar: { value in
+            status = retryRead({ AXUIElementCopyAttributeValue(element, kAXIdentifierAttribute as CFString, &$0) }, &value)
+            return status
+        },
         batch: { AXUIElementCopyMultipleAttributeValues(element, [kAXIdentifierAttribute] as CFArray, [], &$0) }
     )
+    if result == nil || result == .traverseOnly {
+        failures.record(element, "AXIdentifier", status, optional: true)
+        return .traverseOnly
+    }
+    return result
 }
 
 func menuBarRoot() -> AXUIElement? { element(ax, kAXMenuBarAttribute as String) }
@@ -109,10 +156,11 @@ func menuBarRoot() -> AXUIElement? { element(ax, kAXMenuBarAttribute as String) 
 func menuTitle(_ item: AXUIElement) -> String? {
     guard role(item) == "AXMenuItem" else { return str(item, kAXTitleAttribute as String) }
     var value: CFTypeRef?
-    switch AXUIElementCopyAttributeValue(item, kAXTitleAttribute as CFString, &value) {
+    let status = retryRead({ AXUIElementCopyAttributeValue(item, kAXTitleAttribute as CFString, &$0) }, &value)
+    switch status {
     case .success: return value as? String
     case .noValue, .attributeUnsupported, .failure: return nil
-    default: LogicProbeIdentity.refuse("Cannot read a menu item title")
+    default: failures.record(item, "AXTitle", status); return nil
     }
 }
 
@@ -181,6 +229,7 @@ func ownedButton(_ button: AXUIElement, on root: AXUIElement) -> Bool {
 func closeSurface(_ target: AXSurface, stillMatched: () -> Bool,
                   stillPresent: () -> Bool, permitted: (AXUIElement) -> Bool) -> String? {
     let root = target.element
+    let prior = failures.strict
     func resolve() -> (AXUIElement, String)? {
         dismissal(identifier: target.root.identifier, same: { CFEqual($0, $1) },
                   cancel: { element(root, "AXCancelButton") },
@@ -195,7 +244,7 @@ func closeSurface(_ target: AXSurface, stillMatched: () -> Bool,
         identity.confirm(app)
         return app.isActive && LogicProbeIdentity.isFixture(project)
     }, stillPresent: stillPresent, same: { CFEqual($0, $1) }, press: { button in
-        app.isActive && AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
+        failures.strict == prior && app.isActive && AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
     }) else { return nil }
     return "\(method)(\(target.root.role))"
 }
@@ -232,19 +281,38 @@ func openCommand(_ command: Spec.Open) -> Bool? {
               CFEqual(windows[0].element, project), windows[0].root.subrole == "AXStandardWindow" else { return false }
         return true
     }
-    return invokeMenu(pick: command.pick == true, resolve: { menuPath(command) },
+    let prior = failures.strict
+    return invokeMenu(pick: command.pick == true, deferred: command.deferredTitle != nil, resolve: { menuPath(command) },
                       same: { CFEqual($0, $1) }, popups: popupNumbers, submenu: { item in
         guard let contents = children(item), contents.count == 1, let menu = contents.first,
               role(menu) == "AXMenu" else { return nil }
         return menu
     }, press: { item in
-        app.isActive && AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+        failures.strict == prior && app.isActive && AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
     }, dismiss: { menu in
         app.isActive && AXUIElementPerformAction(menu, kAXCancelAction as CFString) == .success
-    }, readyToAct: ready, choose: { leaf, pick in
+    }, readyToAct: ready, choose: { owner, pick in
+        let leaf: AXUIElement
+        let boundSelector: String?
+        if let expected = command.deferredTitle {
+            guard let menu = children(owner), menu.count == 1, role(menu[0]) == "AXMenu",
+                  let entries = menuChildren(menu[0]) else { return false }
+            let matches = entries.filter { role($0) == "AXMenuItem" && menuTitle($0) == expected }
+            guard matches.count == 1 else { return false }
+            leaf = matches[0]
+            boundSelector = str(leaf, kAXIdentifierAttribute as String)
+            guard let again = menuChildren(menu[0]),
+                  again.filter({ menuTitle($0) == expected }).elementsEqual([leaf], by: { CFEqual($0, $1) })
+            else { return false }
+        } else {
+            leaf = owner
+            boundSelector = command.identifier
+        }
+        let selector = str(leaf, kAXIdentifierAttribute as String)
         guard role(leaf) == "AXMenuItem", let contents = children(leaf), contents.isEmpty,
               attr(leaf, kAXEnabledAttribute as String) as? Bool == true,
-              matchesMenuSelector(str(leaf, kAXIdentifierAttribute as String), expected: command.identifier),
+              matchesMenuSelector(selector, expected: boundSelector),
+              failures.strict == prior,
               app.isActive else { return false }
         let action = pick ? "AXPick" : kAXPressAction as String
         return AXUIElementPerformAction(leaf, action as CFString) == .success
@@ -287,19 +355,32 @@ guard arguments.count == 2, let data = FileManager.default.contents(atPath: argu
 }
 
 var actions = DismissalEvidence<AXUIElement>(spec.identity)
-let result = navigate(expecting: spec.identity, same: { CFEqual($0, $1) },
+var result = navigate(expecting: spec.identity, same: { CFEqual($0, $1) },
                       surfaces: { closedSurfaces(spec.surface) }, open: {
     let success = openCommand(spec.open)
     Thread.sleep(forTimeInterval: spec.settle)
     return success
 }, read: { surface in
-    readSurface(surface, depth: spec.depth, role: role, children: children,
-                identifier: traversalIdentifier, attr: attr, actions: &actions)
+    func descendantRole(_ item: AXUIElement) -> String {
+        attribute(item, "AXRole", optional: true) as? String ?? "?"
+    }
+    func descendantChildren(_ item: AXUIElement) -> [AXUIElement]? {
+        if CFEqual(item, surface.element) { return children(item) }
+        return attribute(item, "AXChildren", optional: true) as? [AXUIElement] ?? []
+    }
+    return readSurface(surface, depth: spec.depth, role: descendantRole, children: descendantChildren,
+                       identifier: traversalIdentifier, attr: { attribute($0, $1, optional: true) },
+                       hasGap: { item in failures.elements.contains { CFEqual(item, $0) } }, actions: &actions)
 }, close: { surface, recheck, stillPresent in
     closeSurface(surface, stillMatched: recheck, stillPresent: stillPresent) { button in
         actions.permits(button, same: { CFEqual($0, $1) })
     }
+}, cleanup: { surface, present in
+    closeSurface(surface, stillMatched: present, stillPresent: present) { button in
+        actions.permits(button, same: { CFEqual($0, $1) })
+    }
 }, wait: Thread.sleep(forTimeInterval:))
+result.gaps = failures.gaps
 identity.confirm(app)
 print(String(decoding: try enc.encode(result), as: UTF8.self))
 exit(result.restored ? 0 : 3)

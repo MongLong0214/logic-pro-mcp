@@ -295,7 +295,12 @@ def resolve(strategy, census, labels, menu_titles=None):
             wanted = label_strings(labels, name)
         if not wanted:
             return None, f"no label set named {strategy['label']}"
-        parents = label_strings(labels, strategy["under"]) if strategy.get("under") else None
+        parent = strategy.get("under")
+        if parent in (menu_titles or {}):
+            localized = menu_titles[parent].get(census["host"]["locale"])
+            parents = {fold(localized)} if localized else set()
+        else:
+            parents = label_strings(labels, parent) if parent else None
         hits = []
         for r in rows:
             titles = _titles(r["path"])
@@ -520,6 +525,25 @@ def open_spec(step, census, labels, menu_titles=None):
     reasons = []
     for strategy in step["open"]:
         path, why = resolve(strategy, census, labels, menu_titles)
+        if (not path and strategy.get("under") == "keyCommandsMenu"
+                and strategy.get("label") == "editAssignmentsMenuItem" and menu_titles):
+            # Logic 13 materializes Edit Assignments only after the submenu opens.
+            # Bind its unique parent and disabled placeholder, never press the placeholder.
+            locale = census["host"]["locale"]
+            parent = menu_titles.get("keyCommandsMenu", {}).get(locale)
+            title = menu_titles.get("editAssignmentsMenuItem", {}).get(locale)
+            bars = label_strings(labels, strategy.get("bar"))
+            rows = menu_rows(publishable(census))
+            parents = [r["path"] for r in rows if r.get("title") == parent and parent
+                       and len(parts := _titles(r["path"])) == 2 and parts[1] == parent
+                       and fold(parts[0]) in bars]
+            if len(parents) == 1 and title:
+                children = [r for r in rows if r["path"].startswith(parents[0] + "/AXMenu/")]
+                if (len(children) == 1 and children[0]["path"] == parents[0] + "/AXMenu/AXMenuItem"
+                        and children[0].get("enabled") is False and not children[0].get("title")
+                        and children[0].get("identifier") == "globalMenuItemCall:"):
+                    return {**spec, "open": {"kind": "menu-path", "path": parents[0],
+                                             "pick": True, "deferredTitle": title}}, ""
         if not path:
             reasons.append(why)
             continue

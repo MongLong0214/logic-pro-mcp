@@ -1,8 +1,10 @@
 {
- "note": "Each step names one menu item and the expected surface. Translated fields reference the label ledger. New Tracks uses the locale's pinned menu strings in menu_titles, checked against the shipped strings and menu fixtures. A control is a required witness and is never activated.",
- "menu_titles": {"newTracksMenuItem": {"en-US":"New Tracks…","ko-KR":"새로운 트랙…","de-DE":"Neue Spuren …","es-ES":"Nuevas pistas…","fr-FR":"Nouvelles pistes…","it-IT":"Nuove tracce…","ja-JP":"新規トラック…","pt-BR":"Novas Pistas…","zh-CN":"新轨道…","zh-TW":"新增音軌⋯"}},
+ "note": "Each step names one menu item and the expected surface. Translated fields reference the label ledger. New Tracks and Key Commands use the locale's pinned menu strings in menu_titles, checked against the shipped strings and menu fixtures. A control is a required witness and is never activated.",
+ "menu_titles": {"newTracksMenuItem": {"en-US":"New Tracks…","ko-KR":"새로운 트랙…","de-DE":"Neue Spuren …","es-ES":"Nuevas pistas…","fr-FR":"Nouvelles pistes…","it-IT":"Nuove tracce…","ja-JP":"新規トラック…","pt-BR":"Novas Pistas…","zh-CN":"新轨道…","zh-TW":"新增音軌⋯"},
+                 "keyCommandsMenu": {"de-DE": "Tastaturkurzbefehle", "en-US": "Key Commands", "es-ES": "Comandos de teclado", "fr-FR": "Raccourcis clavier", "it-IT": "Comandi da tastiera", "ja-JP": "キーコマンド", "ko-KR": "키 명령", "pt-BR": "Comandos de Teclado", "zh-CN": "键盘命令", "zh-TW": "按鍵指令"},
+                 "editAssignmentsMenuItem": {"de-DE": "Zuweisungen bearbeiten …", "en-US": "Edit Assignments…", "es-ES": "Editar asignaciones…", "fr-FR": "Modifier les assignations…", "it-IT": "Modifica assegnazioni…", "ja-JP": "割り当てを編集…", "ko-KR": "할당 편집…", "pt-BR": "Editar Atribuições…", "zh-CN": "编辑分配…", "zh-TW": "編輯指定⋯"}},
  "steps": [
-  {"id": "key_commands", "surface": "system.preferences", "open": [{"identifier": "showWindow:"}],
+  {"id": "key_commands", "surface": "system.preferences", "open": [{"label": "editAssignmentsMenuItem", "under": "keyCommandsMenu", "bar": "applicationMenuBarItem", "pick": true}],
    "identity": {"role": "AXWindow", "subrole": "AXStandardWindow", "title_prefix": "keyCommandsWindowTitle", "control": {"role": "AXTextField", "subrole": "AXSearchField"}}},
   {"id": "save_as", "surface": "project.lifecycle", "open": [{"label": "saveAsMenuItem", "under": "fileMenuBar", "identifier": "saveDocumentAs:"}],
    "identity": {"role": "AXWindow", "subrole": "AXDialog", "identifier": "save-panel", "title": "savePanelWindowTitle", "control": {"role": "AXTextField", "identifier": "saveAsNameTextField"},

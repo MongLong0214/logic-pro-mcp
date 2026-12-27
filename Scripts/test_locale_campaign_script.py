@@ -482,11 +482,16 @@ def atlas_inputs(locale, binary=True, fixtures=()):
         (repo / ".build/release/LogicProMCP").chmod(0o755)
     (repo / "Tests/Fixtures/AX").mkdir(parents=True)
     for name in fixtures:
-        (repo / "Tests/Fixtures/AX" / name).write_text("{}")
+        (repo / "Tests/Fixtures/AX" / name).write_text(json.dumps(
+            dict(locale="ko", logicVersion="13.0", root=dict(role="AXGroup"), scope=name)))
     os.environ.pop("LOGIC_MCP_ATLAS_BASELINES", None)
-    return engine.Campaign(locale, repo=str(repo), plan={}, out=lambda _l: None).atlas_inputs()
+    campaign = engine.Campaign(locale, repo=str(repo), plan={}, out=lambda _l: None)
+    campaigns.append(campaign)
+    campaign.repo = tempfile.mkdtemp()
+    return campaign.atlas_inputs()
 
 
+campaigns = []
 _b, _d, missing = atlas_inputs("ko-KR", binary=False)
 case("a missing probe binary names its path", missing and ".build/release/LogicProMCP" in missing, missing)
 _b, _d, missing = atlas_inputs("ja-JP", fixtures=("logic-13.0-desktop-ko-track-headers.json",))
@@ -498,6 +503,59 @@ binary, directory, missing = atlas_inputs("ko-KR", fixtures=(
 case("without the env var the repo's newest same-language baselines are used",
      missing is None and binary.endswith(".build/release/LogicProMCP") and sorted(os.listdir(directory))
      == ["logic-12.x-desktop-ko-control-bar.json", "logic-13.0-desktop-ko-track-headers.json"], (missing, directory))
+
+for item in campaigns:
+    if item.atlas_directory:
+        item.atlas_directory.cleanup()
+
+for fault in ("missing", "pair", "commit", "version", "valid"):
+    root, log, plan = fixture()
+    del plan["atlas"]
+    binary = root / ".build/release/LogicProMCP"
+    binary.parent.mkdir(parents=True)
+    (root / ".git/info/exclude").write_text(".build/\nTests/\n")
+    if fault != "missing":
+        binary.write_text("""#!/bin/sh
+if [ "$1" = --version ]; then echo 3.23.1; else echo '{"outcome":"diffed","remeasure":{}}'; fi
+""")
+        binary.chmod(0o755)
+    if fault != "pair":
+        shutil.copytree(HERE.parent / "Tests/Fixtures/AX", root / "Tests/Fixtures/AX")
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    original_run = subprocess.run
+    def version_source(command, *args, **kwargs):
+        if isinstance(command, list) and command[:2] == ["git", "show"] and command[-1].endswith("ServerConfig.swift"):
+            value = "wrong" if fault == "version" else "3.23.1"
+            return subprocess.CompletedProcess(command, 0, f'static let serverVersion = "{value}"')
+        return original_run(command, *args, **kwargs)
+    with patch.object(engine, "embedded_commit", return_value="f"*40 if fault == "commit" else head), \
+            patch.object(subprocess, "run", side_effect=version_source):
+        result, facts, output, _ = run(engine, root, plan)
+    if fault == "valid":
+        case("the private tree runs the verified original binary", result == "PASS"
+             and any(str(binary) in line for line in output), facts)
+    else:
+        expected = root / "Tests/Fixtures/AX" if fault == "pair" else binary
+        case(f"{fault} stops before switching", result == "FAIL" and not logged(log)
+             and str(expected) in facts["reason"], facts)
+
+root, log, plan = fixture()
+result, facts, _, _ = run(engine, root, plan, local=True, push=False)
+case("local checks never commit or publish", result == "PASS" and logged(log) == list(STEPS[:STEPS.index("commit")])
+     and not facts["pushed"] and "commit" not in facts, facts)
+
+root, log, plan = fixture()
+del plan["switch"]
+result, facts, _, _ = run(engine, root, plan)
+case("missing private checkout tools refuse before launch", result == "FAIL" and facts["failed_step"] == "precheck"
+     and "locale-switch.sh" in facts["reason"] and not logged(log), facts)
+
+with tempfile.TemporaryDirectory() as scratch:
+    path = Path(scratch, "LogicProMCP")
+    path.write_bytes(b"header" + b"a" * 40)
+    listing = "Section\nsectname __lpm_commit\nsegname __TEXT\nsize 0x28\noffset 6\n"
+    with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, listing)):
+        case("the binary itself supplies the full commit", engine.embedded_commit(path) == "a" * 40)
 
 # ---- the first failure stops the run, whichever step it is ------------------------------------------
 for step in STEPS:
