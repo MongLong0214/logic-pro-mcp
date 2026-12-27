@@ -248,6 +248,26 @@ def trace(it):
     return path.read_text().splitlines() if path.exists() else []
 
 
+units = {"Thrs": "dB", "Ratio": ":1", "Attack": "ms", "Release": "ms", "Make Up": "dB",
+         "Knee": "none", "LimtThrs": "dB", "Mix": "%", "Freq": "Hz", "Q": "Q", "Gain": "dB"}
+
+
+def physical(name, text, unit):
+    match = re.fullmatch(r"([-+]?\d+(?:[.,]\d+)?)\s*(.*)", text)
+    require(match, (name, text))
+    suffix = match[2]
+    expected = "" if unit in ("none", "Q") else unit
+    scaled = (unit, suffix) in (("Hz", "kHz"), ("ms", "s"), ("ms", "sec"))
+    require(suffix == expected or scaled, ("wrong display unit", name, text, unit))
+    return float(match[1].replace(",", ".")) * (1000 if scaled else 1)
+
+
+def check_number(name, text, value, unit):
+    expected = units[name]
+    require(unit == expected and type(value) in (float, int)
+            and abs(physical(name, text, expected) - value) < 1e-5, (name, text, value, unit))
+
+
 def snapshot(it, ref, size, track=0):
     """Pair fresh name and display messages within one page, never across page presses."""
     start = len(trace(it))
@@ -288,6 +308,12 @@ def snapshot(it, ref, size, track=0):
     reported = {r["param"]: (r["control"], r["display"]) for r in reply["parameters"]}
     it.note(incoming=seen)
     require(len(seen) == size == len(reply["parameters"]) and seen == reported, ("incomplete or inconsistent pages", seen, reported))
+    if size == 20:
+        require(units.keys() <= seen.keys(), seen)
+        for row in reply["parameters"]:
+            name = row["param"]
+            if name in units:
+                check_number(name, seen[name][1], row.get("value"), row.get("unit"))
     return seen
 
 
@@ -329,16 +355,44 @@ def holds(before, after, wanted):
             if isinstance(expected, str):
                 require(text == expected, (name, text, expected))
             else:
-                number = re.match(r"([-+]?[\d.,]+)\s*(.*)", text)
-                require(number, (name, text))
-                suffix = number[2].lower()
-                scale = 1000 if suffix.startswith("k") or suffix in ("s", "sec") else 1
-                require(abs(float(number[1].replace(",", ".")) * scale - expected) < 1e-5, (name, text, expected))
+                unit = units.get(name, "Hz" if name.endswith(("Frq", "Freq")) else "Q" if name.endswith(" Q") else "dB")
+                require(abs(physical(name, text, unit) - expected) < 1e-5, (name, text, expected))
     return wanted.keys() <= after.keys()
 
 
 circuits = ["PltnDigt", "Studio A", "Studio T", "ClassicA", "VintageA", "VintageT", "VintgOpt"]
-points = ["surface", "recall", "unsupported", "confirmation", "advice", "no-op", "undo", *circuits, "duplicate"]
+points = ["surface", "recall", "unsupported", "confirmation", "advice", "no-op", "undo", *circuits, "compressor-reset", "duplicate"]
+
+
+def gain_values(it):
+    from probe_1921 import controls_view, editor
+
+    def read(window):
+        table, = [e for e, _ in it.ax.walk(window, 12) if it.get(e, "AXRole") == "AXTable"]
+        gains = {}
+        for row in it.get(table, "AXRows") or []:
+            nodes = [e for e, _ in it.ax.walk(row, 6)]
+            labels = [str(it.get(e, "AXValue")).strip().rstrip(":") for e in nodes if it.get(e, "AXRole") == "AXStaticText"]
+            for label in ("Input Gain", "Output Gain"):
+                if label not in labels:
+                    continue
+                sliders = [it.get(e, "AXValue") for e in nodes if it.get(e, "AXRole") == "AXSlider"]
+                require(label not in gains and len(sliders) == 2 and all(v is not None for v in sliders), (label, sliders))
+                gains[label] = sliders
+        require(len(gains) == 2, gains)
+        it.note(controls_view_gains=gains)
+        return gains
+
+    require([name for name, _ in it.read_strip(0, "inserts")].count("Compressor") == 1, "expected one Compressor")
+    opened = [w for w in it.get(it.app(), "AXWindows") if it.get(w, "AXTitle") == it.names["track0"]
+              and any(it.get(e, "AXRole") == "AXStaticText" and it.get(e, "AXValue") == "Compressor"
+                      for e, _ in it.ax.walk(w, 6))]
+    if opened:
+        window, = opened
+        with controls_view(it, window):
+            return read(window)
+    with editor(it, "Compressor") as window:
+        return read(window)
 
 
 def measure(it, check):
@@ -350,18 +404,42 @@ def measure(it, check):
     ref = insert_ref(it, 1)
     before = snapshot(it, ref, 20)
     check("surface", "CirctTyp" in before and not {"Input Gain", "Output Gain"}.intersection(before), before)
-    with independent(it, "recall"):
-        recall = dict(ratio="Ratio", attack="Attack", release="Release", makeup="Make Up", circuit_type="CirctTyp")
-        for key, name in recall.items():
+
+    def recall(observed):
+        for key, name in dict(ratio="Ratio", attack="Attack", release="Release", makeup="Make Up", circuit_type="CirctTyp").items():
             reading = call(it, "plugins.get_param_verified", target_ref=ref, param=key)
-            require(reading.get("observed_display") == before[name][1] and reading.get("write_attempted") is False, reading)
-        check("recall", snapshot(it, ref, 20) == before, "scalar reads changed the Compressor")
+            require(reading.get("observed_display") == observed[name][1] and reading.get("write_attempted") is False, reading)
+            if name in units:
+                check_number(name, observed[name][1], reading.get("observed_raw"), reading.get("raw_unit"))
+            else:
+                circuits_by_display = {"PltnDigt": "Platinum Digital", "Studio A": "Studio VCA"}
+                require(reading.get("observed_raw") == circuits_by_display[observed[name][1]], reading)
+        require(snapshot(it, ref, 20) == observed, "scalar reads changed the Compressor")
+
+    with independent(it, "recall"):
+        recall(before)
+        wanted = {"CirctTyp": "Studio A", "Ratio": 5.6, "Attack": 50, "Release": 160, "Make Up": 7.5}
+        apply(it, ref, "configured", changes=[dict(param=k, value=v) for k, v in wanted.items()])
+        try:
+            configured = snapshot(it, ref, 20)
+            require(holds(before, configured, wanted) and all(configured[k] != before[k] for k in wanted), configured)
+            recall(configured)
+        finally:
+            undo(it, ref, "configured")
+        check("recall", snapshot(it, ref, 20) == before, "configured settings not restored")
     with independent(it, "unsupported"):
-        bad = dict(target_ref=ref, confirmed=True, idempotency_key="bad", changes=[dict(param="input_gain", value=3, unit="dB")])
-        refusal, error = it.call("plugins.apply_parameters_verified", bad)
-        check("unsupported", (error or refusal.get("state") == "C")
-              and any(row.get("status") == "unknown_parameter" for row in refusal.get("entries", []))
-              and snapshot(it, ref, 20) == before, refusal)
+        for param in ("input_gain", "output_gain"):
+            bad = dict(target_ref=ref, confirmed=True, idempotency_key="bad-" + param,
+                       changes=[dict(param=param, value=3, unit="dB")])
+            gains = gain_values(it)
+            mark = len(trace(it))
+            refusal, error = it.call("plugins.apply_parameters_verified", bad)
+            held = gain_values(it)
+            require(held == gains, (param, gains, held))
+            require((error or refusal.get("state") == "C") and refusal.get("write_attempted") is False
+                    and [(r["param"], r["status"]) for r in refusal["entries"]] == [(param, "unknown_parameter")]
+                    and not any(re.search(r" T /3/par\d+ ", line) for line in trace(it)[mark:]), refusal)
+        check("unsupported", snapshot(it, ref, 20) == before, "unsupported gain changed Compressor")
     with independent(it, "confirmation", "advice", "no-op", "undo"):
         path = tone(it.out / "uneven.wav", (440, 20000), steps=(1, .1))
         advice = call(it, "audio.recommend_compressor", path=path)
@@ -410,6 +488,13 @@ def measure(it, check):
                 previous = current
         if circuit in it.failures:
             continue
+        if circuit == (it.circuit or circuits[-1]):
+            with independent(it, "compressor-reset"):
+                require(previous != before, "reset needs non-default controls")
+                apply(it, ref, "fresh", reset=True)
+                require(snapshot(it, ref, 20) == before, "reset differs from newly inserted Compressor")
+                undo(it, ref, "fresh")
+                check("compressor-reset", snapshot(it, ref, 20) == previous, "reset inverse lost the circuit or controls")
         with independent(it, circuit):
             saved = [dict(param=name, control=control, display=text) for name, (control, text) in before.items()]
             apply(it, ref, circuit + "-restore", changes=saved)
