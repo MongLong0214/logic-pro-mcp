@@ -2752,6 +2752,28 @@ extension AccessibilityChannel {
         return true
     }
 
+    // Logic 13 can acknowledge AXPress without moving. Only offer the retained
+    // row's own declared action and leave the verdict to verifyTrackSelection.
+    private static func canPressTrackHeader(_ target: AXUIElement, at index: Int,
+                                            runtime: AXLogicProElements.Runtime) -> Bool {
+        guard runtime.ax.actionNames(target).contains(kAXPressAction as String),
+              let window = AXLogicProElements.mainWindow(runtime: runtime) else { return false }
+        let reading = AXLogicProElements.allTrackHeadersReadWithRail(in: window, runtime: runtime)
+        guard case .read(let rows) = reading.read, rows.indices.contains(index), CFEqual(rows[index], target),
+              let rail = reading.rail, case .success(let raw) = AXHelpers.childrenResult(rail, runtime: runtime.ax),
+              raw.elementsEqual(rows, by: { CFEqual($0, $1) }),
+              let scroll: AXUIElement = AXHelpers.getAttribute(rail, kAXParentAttribute as String, runtime: runtime.ax),
+              AXHelpers.getRole(scroll, runtime: runtime.ax) == kAXScrollAreaRole as String,
+              let viewport = trackSortFrame(scroll, runtime: runtime),
+              let frame = trackSortFrame(target, runtime: runtime), viewport.contains(frame) else { return false }
+        let names = rows.compactMap { try? AXValueExtractors.extractTrackNameResult(from: $0, runtime: runtime.ax).get() }
+        guard names.count == rows.count, !names[index].isEmpty,
+              names.filter({ $0 == names[index] }).count == 1,
+              textEditorFocusedRefusal(runtime: runtime, operation: "track selection") == nil,
+              let current = AXLogicProElements.findTrackHeader(at: index, runtime: runtime) else { return false }
+        return CFEqual(current, target)
+    }
+
     static func defaultSelectTrack(
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
@@ -2855,6 +2877,14 @@ extension AccessibilityChannel {
             if let selected = loan.value { outcome = selected }
             mixerHidden = loan.hidden
             mixerShowError = loan.reason
+        }
+        if outcome == .mixerRefused("mixer_not_in_tracks_view"), !background,
+           ControlSelection.selectionLoan == nil, mixerHidden != false,
+           canPressTrackHeader(target, at: index, runtime: runtime),
+           processRuntime.logicIsFrontmost(), !AXHelpers.controlLookupStopped {
+            writeAttempted = true
+            _ = AXHelpers.performAction(target, kAXPressAction, runtime: runtime.ax)
+            outcome = .acknowledged
         }
         if background || ControlSelection.selectionLoan != nil, case .mixerRefused(let reason) = outcome {
             return .error(HonestContract.encodeStateC(error: .selectionNotExclusive,
