@@ -180,6 +180,7 @@ enum OfflineProjectEditor {
             renamex_np(a.path, b.path, UInt32(RENAME_SWAP)) == 0 ? 0 : errno
         }
         var openTimeout: Double = 60
+        var watchOpen: @Sendable () -> (@Sendable () -> Int?) = { { nil } }
         /// Where the editor records the projects it created (see `defaultOwnershipLedger`).
         var ownershipLedger: URL = OfflineProjectEditor.defaultOwnershipLedger
         /// The installed Logic's version for the version gate (`OfflineVersionGate`); nil when the
@@ -1210,6 +1211,9 @@ enum OfflineProjectEditor {
             "path": result.path, "source": source.path, "write_attempted": true,
             "edits": request.operations.count, "rounds": rounds, "expected": expected,
         ]
+        let times = rounds.compactMap { $0["front_taken_ms"] as? Int }
+        if !times.isEmpty && times.count == rounds.count { json["front_taken_ms"] = times.reduce(0, +) }
+        else { json["front_taken_ms"] = NSNull() }
         if flex {
             json["safe_to_retry"] = false
             if failure == nil, let proof, let delta = proof.delta, let verified {
@@ -1382,16 +1386,30 @@ enum OfflineProjectEditor {
         let before = dataURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
         if Task.isCancelled { return (report, "cancelled before open", false) }
         guard bound() else { return (report, "Project bundle changed before open", false) }
-        guard await session.open(target.path) else { return await fail("Logic did not accept the open request") }
+        // Match the independent HID sender's timestamps without logging document paths.
+        func phase(_ name: String) {
+            Log.debug("verification_phase=\(name) at=\(Date().timeIntervalSince1970)", subsystem: "project")
+        }
+        phase("opening")
+        let finishWatch = session.watchOpen()
+        func finishOpening() { report["front_taken_ms"] = finishWatch() as Any? ?? NSNull() }
+        guard await session.open(target.path) else {
+            finishOpening()
+            return await fail("Logic did not accept the open request")
+        }
+        phase("waiting_for_document")
         var waited = 0.0
         while !(await isFront(target, session)) {
-            if Task.isCancelled { return await fail("cancelled during open") }
+            if Task.isCancelled { finishOpening(); return await fail("cancelled during open") }
             if waited >= session.openTimeout {
+                finishOpening()
                 return await fail("the edited project did not become Logic's front document within \(Int(session.openTimeout)) s")
             }
             await session.sleep(1)
             waited += 1
         }
+        finishOpening()
+        phase("reading")
         report["opened"] = true
         if let want = ops.compactMap({ op -> Double? in if case let .tempo(b) = op { return b }; return nil }).last {
             let live = await session.liveTempo()
@@ -1408,13 +1426,16 @@ enum OfflineProjectEditor {
             return await fail("Front document changed before save")
         }
         if Task.isCancelled { return await fail("cancelled before save") }
+        phase("saving")
         guard bound(), await session.save(target.path) else {
             return await fail("Logic did not save the edited project")
         }
         guard bound() else { return (report, "Project bundle changed before close", true) }
         // One close, not repeated: its result is read, and a refusal or an unknown result leaves the document as it is.
+        phase("closing")
         let notClosed = await session.close(target.path)
         let stillOpen = await isOpen(target, session) != false
+        phase("closed")
         guard notClosed == nil, !stillOpen else {
             report["document_left_open"] = stillOpen
             return (report, "Logic did not close the edited project" + (notClosed.map { ". \($0)" } ?? ""), stillOpen)

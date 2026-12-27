@@ -3,6 +3,7 @@
 import argparse
 from contextlib import contextmanager
 import json
+import os
 import plistlib
 from itertools import zip_longest
 import re
@@ -258,6 +259,13 @@ def check_read(project, point, reply, out):
             and [(n["tick"], n["pitch"], n["velocity"], n["length"]) for n in track["notes"]] == events)
 
 
+def drummer_refusal(reply):
+    return (reply.get("state") == "C" and reply.get("error") == "invalid_params"
+            and reply.get("success") is False and reply.get("verified") is False
+            and reply.get("write_attempted") is False
+            and reply.get("hint") == "Session Player kit and generated region need Logic; use tracks.create_drummer in open Logic")
+
+
 def saved_kind(rows, index, kind):
     # Logic 13.0 (7801). Resolve the new Arrange row, never a similarly named peer.
     track = [p for t, _, _, p in rows if t == b"karT" and len(p) >= 52 and p[51]][index]
@@ -435,6 +443,11 @@ def error_frame(exc):
     return frames[-1]
 
 
+def gap_phases(start, end, phases):
+    return [phase for (a, phase), (b, _) in zip(phases, phases[1:])
+            if phase != "closed" and a < end and b > start]
+
+
 class Background(Live):
     def read_document_count(self):
         return int(self.osa("get count of documents"))
@@ -597,14 +610,40 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
     def read_bar(self):
         return self.slider("barSliderLabel")
 
+    def typing_ok(self):
+        return self.focus_ok and self.delivery_ok and self.sender_ok
+
     def type_while(self, work):
+        result, row = self._typing_interval(work)
+        control = None
+        if row["gap"] > .25 and row["front"] and row["delivered"] and not row["sender_errors"]:
+            # Adjacent, equal-length idle sample. Same Mac, helper and HID path.
+            _, control = self._typing_interval(None, row["duration"])
+        self.sent = row["sent"]
+        self.focus_ok = row["front"]
+        self.delivery_ok = row["delivered"]
+        self.sender_ok = not row["sender_errors"] and row["sent"] >= 3
+        self.typing_errors = list(row["sender_errors"])
+        if control is not None:
+            valid = (control["front"] and control["delivered"] and not control["sender_errors"]
+                     and control["sent"] >= 3 and abs(control["duration"] - row["duration"]) <= .06)
+            # The same interruption threshold applies in both intervals.
+            if not valid or control["gap"] <= .25:
+                self.sender_ok = False
+                self.typing_errors.append(f"gap={row['gap']:.3f}s idle={control['gap']:.3f}s "
+                                          f"valid={valid} sender={row.get('blocked')} phase={row.get('phases')}")
+        self.note(point=self.point, front_ok=self.focus_ok, delivery_ok=self.delivery_ok,
+                  sender_ok=self.sender_ok, operation=row, control=control)
+        return result
+
+    def _typing_interval(self, work, duration=None):
         # Sample throughout the call. A hand-back before the reply still fails.
         state = typist_state(self)
         if not state["ready"] or not self.stayed():
             raise RuntimeError(f"typing window lost focus before the call {state}")
         losses = self.losses.stat().st_size
         stop, changes, errors = threading.Event(), [], []
-        start = time.monotonic()
+        focus_errors, stages = [], []
 
         def sample():
             try:
@@ -615,57 +654,101 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     if stop.wait(.01):
                         break
             except Exception as exc:
-                errors.append(str(exc))
+                focus_errors.append(str(exc))
 
         import Quartz
+        import objc
+        from Foundation import NSBundle
+        if "AXUIElementCreateSystemWide" not in self.ax.f or "AXUIElementGetPid" not in self.ax.f:
+            objc.loadBundleFunctions(NSBundle.bundleWithPath_(self.L.HISERVICES), self.ax.f,
+                                     [("AXUIElementCreateSystemWide", b"@"), ("AXUIElementGetPid", b"i@o^i")])
+        system = self.ax.f["AXUIElementCreateSystemWide"]()
+        def keyboard_owner():
+            app = self.get(system, "AXFocusedApplication")
+            if app is None:
+                return None
+            status, pid = self.ax.f["AXUIElementGetPid"](app, None)
+            return pid if status == 0 else None
+
         sent, times, ready = [], [], threading.Event()
 
+        enough = threading.Event()
         def type_keys():
             try:
                 while not stop.is_set():
+                    # Keep the window census on the independent sampler. On the
+                    # HID path ask the system who owns the keyboard on each edge.
+                    due = time.monotonic() + .06
+                    stages.append((time.monotonic(), "wake"))
                     letter = "abcdefghijklmnopqrstuvwxyz"[(len(self.typed) + len(sent)) % 26]
                     for down in (True, False):
-                        if self.losses.stat().st_size != losses or not self.stayed():
-                            errors.append("lost foreground while typing")
+                        stages.append((time.monotonic(), "keyboard ownership"))
+                        if self.losses.stat().st_size != losses or keyboard_owner() != self.typist.pid:
+                            focus_errors.append("lost foreground while typing")
                             return
+                        stages.append((time.monotonic(), "HID post"))
                         event = Quartz.CGEventCreateKeyboardEvent(None, 0, down)
                         Quartz.CGEventKeyboardSetUnicodeString(event, 1, letter)
                         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
                     times.append(time.monotonic())
                     sent.append(letter)
+                    if len(sent) >= 3:
+                        enough.set()
                     ready.set()
-                    if stop.wait(.08):
+                    stages.append((time.monotonic(), "sender wait"))
+                    if stop.wait(max(0, due - time.monotonic())):
                         break
             except Exception as exc:
                 errors.append(str(exc))
 
         keys = threading.Thread(target=type_keys, daemon=True)
         thread = threading.Thread(target=sample, daemon=True)
+        start = time.monotonic()
+        wall = time.time()
         thread.start()
         try:
             keys.start()
-            if not ready.wait(.25) or errors:
-                raise RuntimeError(f"typing did not start {errors}")
-            result = work()
+            if not ready.wait(1) or errors or focus_errors:
+                raise RuntimeError(f"typing did not start {focus_errors + errors}")
+            if duration is None:
+                result = work()
+            else:
+                time.sleep(max(0, start + duration - time.monotonic()))
+                result = None
+            if not enough.wait(1):
+                errors.append("fewer than three keys")
         finally:
             end = time.monotonic()
             stop.set()
             thread.join(1)
             keys.join(1)
-            span = [start, *times, end]
-            if len(times) == 1 and end-start > .16:
-                errors.append("typing stopped after one character")
+            if times:
+                end = max(end, times[-1])
+            if keys.is_alive():
+                errors.append("typing thread did not stop")
             if self.losses.stat().st_size != losses:
-                errors.append("typing window resigned active")
-            a, b = max(zip(span, span[1:]), key=lambda pair: pair[1]-pair[0])
-            if not times or b-a > .25:
-                errors.append(f"typing interrupted at {a-start:.3f}s for {b-a:.3f}s")
+                focus_errors.append("typing window resigned active")
             self.typed += "".join(sent)
             self.sent = len(sent)
-            self.note(point=self.point, foreground=changes, typist=self.typist.pid, sent=self.sent, errors=errors)
-        self.focus_ok = (typist_state(self)["ready"] and not errors and not thread.is_alive() and not keys.is_alive() and len(changes) == 1
-                         and changes[0][1] == self.typist.pid and self.sent > 0 and self.stayed())
-        return result
+            self.note(point=self.point, idle=duration is not None, foreground=changes,
+                      typist=self.typist.pid, sent=self.sent, focus_errors=focus_errors, sender_errors=errors)
+        front = (not focus_errors and not thread.is_alive() and len(changes) == 1
+                 and changes[0][1] == self.typist.pid and typist_state(self)["ready"] and self.stayed())
+        expected = len(self.typed)
+        delivered = self.arrived()
+        span = [start, *times, end]
+        a, b = max(zip(span, span[1:]), key=lambda pair: pair[1]-pair[0])
+        stages.append((end, "end"))
+        stalls = [(min(t, b)-max(s, a), stage) for (s, stage), (t, _) in zip(stages, stages[1:])]
+        phases = []
+        if b-a > .25 and duration is None and self.point in OFFLINE:
+            log = (self.out / "server.stderr").read_text(errors="replace")
+            events = [(float(at), phase) for phase, at in re.findall(r"verification_phase=(\w+) at=([0-9.]+)", log)
+                      if float(at) >= wall]
+            phases = gap_phases(wall + a-start, wall + b-start, events)
+        return result, dict(front=front, delivered=delivered, sender_errors=errors, sent=len(sent),
+                            expected=expected, received=len(self.typed), duration=end-start,
+                            gap=b-a, gap_start=a-start, blocked=max(stalls, default=(0, "unknown")), phases=phases)
 
     def wait_resource(self, uri, matches):
         deadline = time.monotonic() + 5
@@ -696,13 +779,13 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                 return self.wait_resource(uri, lambda r: (osc_off or "osc_echo" in r) and expected(before, before, r)), False
             return self.call(op, params)
         reply, refused = self.type_while(work)
-        typed = self.arrived()
+        typed = self.delivery_ok
         after = self.record_landed() if op == "transport.record" and not refused else read()
         self.note(point=op, before=before, after=after, typed=typed, resource=reply if uri else None)
         if uri and not osc_off:
             resource_echo(reply)
-        if refused or reply.get("state") in ("B", "C") or not self.focus_ok or not typed or not expected(before, after, reply):
-            raise ValueError(f"{before!r} -> {after!r}, front={self.focus_ok}, typed={typed}, error={reply.get('error')}")
+        if refused or reply.get("state") in ("B", "C") or not self.typing_ok() or not expected(before, after, reply):
+            raise ValueError(f"{before!r} -> {after!r}, front={self.focus_ok}, typed={typed}, sender={self.typing_errors}, error={reply.get('error')}")
 
     @contextmanager
     def parameter_editor(self, op):
@@ -998,7 +1081,8 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             if time.monotonic() >= self.last_start:
                 raise BudgetExpired("before next point")
             self.apart = False
-            self.focus_ok = False
+            self.focus_ok = self.delivery_ok = self.sender_ok = False
+            self.typing_errors = []
             started = time.monotonic()
             original = None
             self.timing = RowTiming(time.monotonic(), op)
@@ -1037,8 +1121,8 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                             wrong.append("recipe confirms only a partial or refused result")
                         if op == "mixer.set_send_level_verified" and db(after) != -6:
                             wrong.append("send did not land at -6 dB")
-                        if wrong or lost or not self.focus_ok:
-                            raise ValueError(f"{wrong + lost}, {before!r} -> {after!r}, front={self.focus_ok}")
+                        if wrong or lost or not self.typing_ok():
+                            raise ValueError(f"{wrong + lost}, {before!r} -> {after!r}, front={self.focus_ok}, delivered={self.delivery_ok}, sender={self.typing_errors}")
                     else:
                         self.direct(op)
                         reset = op in ("mixer.set_pan", "plugins.set_eq_band_verified")
@@ -1142,12 +1226,24 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     params["edits"] = [dict(edits[0], value=str(self.out / "single.mid"))]
                 else:
                     params["edits"] = edits
+                drummer = point == "file.create_drummer"
+                if drummer:
+                    original_files = fixture_files(source)
                 self.other()
+                app = self.app()
+                windows = self.get(app, "AXWindows")
+                self.note(point=point, before_file_call=dict(logic_pid=self.L.logic_pid(),
+                          hidden=self.get(app, "AXHidden"), minimized=None if windows is None else
+                          [self.get(w, "AXMinimized") for w in windows]))
                 reply, refused = self.type_while(lambda: self.call(operation, params))
-                expected_chars = len(self.typed)
-                typed = self.arrived()
-                if not typed:
-                    self.note(point=point, expected_chars=expected_chars, received_chars=len(self.typed))
+                typed = self.delivery_ok
+                if drummer and refused:
+                    if (not drummer_refusal(reply) or self.read_document_count() or target.exists()
+                            or fixture_files(source) != original_files or not self.typing_ok()):
+                        raise ValueError(f"unverified drummer refusal {reply!r}, typed={typed}, front={self.focus_ok}, sender={self.typing_errors}")
+                    self.note(point=point, unchanged=True, typed=typed, refusal=reply["hint"])
+                    results[point] = ""
+                    continue
                 if self.read_document_count() or refused or not target.is_dir():
                     changes = layout_changes(reply)
                     if point == "file.third_send" and changes and not self.read_document_count():
@@ -1189,8 +1285,9 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     matches = after == ["Back1906"] + tracks[1:]
                 else:
                     matches = after == tracks
-                if not (self.focus_ok and typed and observed and matches):
-                    raise ValueError(f"reopened {after}, saved={observed}, front={self.focus_ok}, typed={typed}")
+                if not (self.typing_ok() and observed and matches):
+                    raise ValueError(f"front={self.focus_ok}, sender={self.typing_errors}, front_taken_ms={reply.get('front_taken_ms')}, "
+                                     f"typed={typed}, saved={observed}, reopened={after}")
                 results[point] = ""
                 if point == "file.send_add":
                     seed = target
@@ -1260,7 +1357,16 @@ def run(args, results):
                 it.note(identity=identity, resumed=[k for k, v in results.items() if not v])
             except Exception as exc:
                 it.note(resume_unavailable=it.failure(exc))
-        it.start()
+        old_level = os.environ.get("LOG_LEVEL")
+        try:
+            if any(k in OFFLINE for k in results):
+                os.environ["LOG_LEVEL"] = "debug"
+            it.start()
+        finally:
+            if old_level is None:
+                os.environ.pop("LOG_LEVEL", None)
+            else:
+                os.environ["LOG_LEVEL"] = old_level
         if any(results.get(k) == "not run" for k in OFFLINE):
             it.point = "file fixture"
             try:
