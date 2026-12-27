@@ -70,6 +70,22 @@ def require(condition, seen):
         raise RuntimeError(str(seen))
 
 
+def graph_layout(it):
+    area = it.mixer_area()
+    selected = it.get(area, "AXSelectedChildren")
+    rows = [(name, it.ax.frame(row), row in selected) for name, row in it.named_strips(area)] if selected is not None else []
+    require(rows and all(frame for _, frame, _ in rows)
+            and sum(mark for _, _, mark in rows) == len(selected), "unread Mixer layout")
+    return rows
+
+
+def graph_reference(rows, name):
+    matches = [(i, row) for i, row in enumerate(rows) if row.get("name") == name]
+    ref = matches[0][1].get("mixer_strip_ref") if len(matches) == 1 else None
+    require(isinstance(ref, str) and ref, [name, [(i, row.get("reason")) for i, row in matches]])
+    return ref
+
+
 def wait_for(read, limit=4):
     end = time.monotonic() + limit
     while time.monotonic() < end:
@@ -367,24 +383,25 @@ def exercise(it, results, info):
 
     def graph(point):
         owned(it)
+        before = graph_layout(it)
         body, refused = it.call("project.inspect_session", {"allow_ui_navigation": True,
             "domains": ["tracks", "strips", "associations", "routing"]})
         owned(it)
+        after = graph_layout(it)
+        effects = body.get("ui_effects") or {}
+        if before != after:
+            it.note(point=point, layout_before=before, layout_after=after, effects=effects)
         routing = body.get("routing") or {}
         rows = (body.get("strips") or {}).get("rows", [])
         edges = routing.get("edges", [])
 
-        def ref(name):
-            r, = [r["mixer_strip_ref"] for r in rows if r.get("name") == name]
-            require(r, name)
-            return r
-
-        source = ref(it.names["track0"])
+        source = graph_reference(rows, it.names["track0"])
         receivers = [r["name"] for r in it.strips() if r["input"] == BUS]
         observed = [e["destination"] for e in edges if e["kind"] == "inputAssignment"
                     and e["source"] == "bus_5" and e["provenance"] == "axInputMenuCheckmark"]
-        expected = [ref(name) for name in receivers]
-        ok = not refused and receivers == [it.names["track1"]] and sorted(observed) == sorted(expected)
+        peer = graph_reference(rows, it.names["track1"])
+        ok = (not refused and receivers == [it.names["track1"]] and observed == [peer]
+              and before == after and effects.get("restoration") == "restored")
         main = [e["destination"] for e in edges if e["source"] == source and e["kind"] == "mainOutput"]
         sends = [e for e in edges if e["source"] == source and e["kind"] == "send"]
         facts = (routing.get("observations") or {}).get(source, {})
@@ -405,7 +422,7 @@ def exercise(it, results, info):
                   and level and level == slot.get("level_description"))
         else:
             ok = ok and not sends and not it.read_strip(0, "sends")
-        check(point, ok, [receivers, observed, main, modes, sends, facts])
+        check(point, ok, [before == after, effects.get("reason"), receivers, observed, main, modes, sends, facts])
 
     def route(point, old, new):
         require(output(it) == old, output(it))

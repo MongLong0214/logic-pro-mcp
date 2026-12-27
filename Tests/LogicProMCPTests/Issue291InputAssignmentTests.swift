@@ -7,8 +7,8 @@ import Testing
 @Suite("#291 bounded input assignment", .serialized)
 struct Issue291InputAssignmentTests {
     @Test("Selected input renewal challenges a visible peer and returns to the exact original header",
-          arguments: [false, true])
-    func selectedInputRenewalAvoidsClippedMixerPeer(wrongHeader: Bool) async throws {
+          arguments: [false, true], [false, true])
+    func selectedInputRenewalAvoidsClippedMixerPeer(wrongHeader: Bool, report: Bool) async throws {
         let f = try Issue965HeldSelectionAssociationTests.Fixture(withViewport: true, fourTracks: true)
         defer { f.removeBundle() }
         let b = f.builder
@@ -42,8 +42,14 @@ struct Issue291InputAssignmentTests {
             let source = AccessibilityChannel.HeldSelectionAssociation.Pair(
                 track: .init(window: f.window, header: f.headers[0], document: f.bundle.absoluteString, runtime: runtime),
                 strip: .init(window: f.window, mixer: f.mixer, strip: f.strips[1], document: f.bundle.absoluteString))
-            let result = await AccessibilityChannel.renewInputWriterSource(source, original: source.strip,
-                runtime: runtime, sourceDisposition: .readObservation)
+            let result = if report {
+                await AccessibilityChannel.renewSourceThroughOriginalHeader(source, original: source.strip,
+                    runtime: runtime, selectedHeaderRequired: false, sourceDisposition: .readObservation,
+                    observingPeerHeaders: [source.track])
+            } else {
+                await AccessibilityChannel.renewInputWriterSource(source, original: source.strip,
+                    runtime: runtime, sourceDisposition: .readObservation)
+            }
             let first = try #require(f.mixerSelectionWrites.first)
             #expect(CFEqual(first, f.strips[3]))
             if wrongHeader {
