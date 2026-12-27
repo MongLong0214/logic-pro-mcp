@@ -54,6 +54,34 @@ class BackgroundTests(TestCase):
         self.assertEqual(parts[0] + parts[1], list(probe.OFFLINE))
         self.assertEqual([len(set(p) & probe.WATCH_ROWS) for p in parts], [1, 1])
 
+    def test_default_file_queue_runs_both_parts_with_fresh_budgets(self):
+        import sys
+        import io
+        calls = []
+        def run(args, results, *, deadline):
+            args.out.mkdir()
+            calls.append((list(results), deadline))
+            for name in ("records.jsonl", "server.stderr"):
+                (args.out / name).write_text(str(len(calls)) + "\n")
+            results.update(dict.fromkeys(results, ""))
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp) / "run"
+            with patch.object(sys, "argv", ["probe_1906_file.py", "--binary", "build", "--out", str(out)]), \
+                    patch.object(probe, "run", side_effect=run), patch.object(probe, "compare_watch") as compare, \
+                    patch.object(probe.signal, "signal"), patch.object(probe.signal, "alarm"), \
+                    patch.object(probe.time, "monotonic", side_effect=[0, 300]), patch("sys.stdout", io.StringIO()):
+                self.assertEqual(probe.main(files=True), 0)
+            self.assertEqual(calls, [(probe.file_part("1/2"), 535), (probe.file_part("2/2"), 835)])
+            self.assertEqual(compare.call_count, 2)
+            self.assertEqual((out / "records.jsonl").read_text(), "1\n2\n")
+
+    def test_receipt_timing_uses_the_current_interval_only(self):
+        with TemporaryDirectory() as tmp:
+            log = Path(tmp) / "receipts"
+            log.write_text("1.0 1\n2.0 2\n2.1 3\n2.4 4\n")
+            self.assertAlmostEqual(probe.receipt_gap(log, 1.9, 1, 4), .3)
+            self.assertIsNone(probe.receipt_gap(log, 1.9, 1, 5))
+
     def test_watch_control_has_own_copy_and_keeps_primary_verdict(self):
         import argparse
         import json
@@ -265,6 +293,9 @@ class BackgroundTests(TestCase):
             self.assertTrue(it.focus_ok)
             self.assertGreaterEqual(it.sent, 3)
             self.assertEqual(quartz.CGEventPost.call_count, 2 * len(it.typed))
+            quartz.CGEventSourceCreate.assert_called_once_with(quartz.kCGEventSourceStateHIDSystemState)
+            for call in quartz.CGEventCreateKeyboardEvent.call_args_list:
+                self.assertIs(call.args[0], quartz.CGEventSourceCreate.return_value)
             self.assertEqual(it.stayed.call_count, 2)
             quartz.reset_mock()
             self.fields["desktop"]["AXFocusedApplication"] = "elsewhere"
