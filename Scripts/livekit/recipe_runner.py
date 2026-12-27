@@ -1737,7 +1737,8 @@ RunLoop.main.run()
         # Only the new menu anchored to this button proves the press landed.
         status = self.ax.perform(button, "AXPress")
         roots = wait_for(menus, bool, 5)
-        evidence.update(menu_frames=[self.ax.frame(root) for root in roots],
+        evidence = dict(control=wanted, strip=self.names["track0"], button_frame=frame, press_status=status,
+                        menu_frames=[self.ax.frame(root) for root in roots],
                         menu_in_mixer=[self.get(root, "AXParent") == area for root in roots])
         if not roots:
             evidence.update(mixer_children_read=self.get(area, "AXChildren") is not None,

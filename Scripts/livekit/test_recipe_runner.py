@@ -56,7 +56,8 @@ class FastRunTests(unittest.TestCase):
             it.mixer_area()
 
     def test_bus_setup_only_chooses_a_new_menu_on_the_held_strip(self):
-        for fault in ("none","existing","moved","wrong_strip","replaced","wrong_owner","foreign","missing_leaf","late_ack"):
+        for fault in ("none","existing","moved","wrong_strip","replaced","wrong_owner","foreign","missing_leaf","late_ack",
+                      "send_error","error_wrong_owner","no_menu","no_frame"):
             with self.subTest(fault=fault):
                 it = R.Live.__new__(R.Live)
                 it.ax, it.L, it.note = Mock(), L, Mock()
@@ -84,7 +85,7 @@ class FastRunTests(unittest.TestCase):
                     if e=="button":
                         if fault == "no_menu": return 0
                         tree["area"].append("menu")
-                        if fault in ("input_error","send_error","error_wrong_owner"): return -25204
+                        if fault in ("send_error","error_wrong_owner"): return -25204
                         if fault=="moved": tree["strip"].clear()
                         return -25204 if fault in ("late_ack", "missing_leaf") else 0
                     if (e, action)==("menu","AXCancel"):
@@ -104,14 +105,31 @@ class FastRunTests(unittest.TestCase):
                         it.prepare_bus_input()
                     self.assertNotIn("menu", tree["area"])
                     it.ax.perform.assert_called_with("menu", "AXCancel")
-                elif fault in ("none", "late_ack"):
-                    it.prepare_bus_input()
+                elif fault in ("none", "late_ack", "send_error"):
+                    it.prepare_bus_input(send=send)
+                    if send:
+                        it.bind_bus_output.assert_called_once_with("Aux")
+                elif fault=="no_menu":
+                    it.popup_windows = Mock(return_value=[])
+                    with patch.object(R, "wait_for", side_effect=lambda read, ready, limit: read()):
+                        with self.assertRaisesRegex(RuntimeError, "found 0"):
+                            it.prepare_bus_input()
+                elif fault=="no_frame":
+                    with self.assertRaisesRegex(RuntimeError, "no frame"):
+                        it.prepare_bus_input()
                 else:
                     with self.assertRaises(RuntimeError):
                         it.prepare_bus_input()
                 presses = [c.args[0] for c in it.ax.perform.call_args_list if c.args[1]=="AXPress"]
-                self.assertEqual(presses, ["button","leaf"] if fault in ("none", "late_ack") else
-                                 ["button"] if fault in ("moved","wrong_owner","missing_leaf") else [])
+                self.assertEqual(presses, ["button","leaf"] if fault in ("none", "late_ack", "send_error") else
+                                 ["button"] if fault in ("moved","wrong_owner","missing_leaf","no_menu","error_wrong_owner") else [])
+                if presses:
+                    evidence = it.note.call_args.kwargs["bus_open"]
+                    self.assertEqual(evidence["control"], "send" if send else "input")
+                    self.assertEqual(evidence["button_frame"], (1,1,20,20))
+                    self.assertEqual(evidence["press_status"], -25204 if fault in (
+                        "late_ack","missing_leaf","send_error","error_wrong_owner") else 0)
+                    self.assertEqual(evidence["menu_frames"], [] if fault=="no_menu" else [it.ax.frame("menu")])
 
     def test_only_explicit_current_retry_supersedes_a_failure(self):
         table = R.read_table()
