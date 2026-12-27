@@ -744,7 +744,24 @@ struct ProjectDispatcher: OperationTraceDispatching {
             let capture = inspection.capture
             let report = SessionPopulationObservation.build(request: inspection.request, capture: capture)
             let tracks = report.tracks
-            let gaps = report.associations.unresolved ?? []
+            var gaps = report.associations.unresolved ?? []
+            var hiddenAgain = Set<Int>()
+            // Hide View keeps the expanded report ordinals but renews only the
+            // surviving headers. A row hidden again has no target to associate.
+            if !gaps.isEmpty, let population, population.stable, population.hasCapturedTrackExposure,
+               population.uiEffects.restoration == "restored",
+               let restored = population.restoredTracks, !restored.isEmpty,
+               report.associations.rows?.count == restored.count {
+                let survivors = capture.tracks.compactMap(\.physicalBinding)
+                if survivors.elementsEqual(restored, by: { binding, row in
+                    row.physicalBinding?.matches(binding) == true
+                }) {
+                    for gap in gaps where gap.reason == "track_binding_unavailable" {
+                        hiddenAgain.insert(gap.row)
+                    }
+                    gaps.removeAll { hiddenAgain.contains($0.row) }
+                }
+            }
             if selectionFailure || (!gaps.isEmpty && (inspection.request.domains.contains(.strips) || inspection.request.nameAssociationsOnly)) {
                 let missing = selectionFailure ? tracks.rows.map(\.trackIndex) : gaps.map(\.trackIndex)
                 return toolStateCResult(.incompleteInventory,
@@ -796,7 +813,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
             for row in tracks.rows.sorted(by: { $0.trackIndex < $1.trackIndex }) {
                 let type = SessionOrganizePlanner.observedType(row, in: report, savedTypes: population?.savedArrangeTypes)
                 let ref = capture.issued?.byTrackIndex[row.trackIndex]
-                let binding = if let ref, ref.rawValue == row.trackRef {
+                let binding = if !hiddenAgain.contains(row.row), let ref, ref.rawValue == row.trackRef {
                     await targetRegistry?.resolve(ref)
                 } else { nil as TargetBinding? }
                 let input = SessionOrganizePlanner.Input(trackIndex: row.trackIndex, name: row.name, type: type,
