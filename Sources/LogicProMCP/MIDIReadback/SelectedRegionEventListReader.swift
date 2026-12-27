@@ -40,6 +40,7 @@ enum SelectedRegionEventListReader {
     }
 
     struct PartialRead: Equatable, Sendable {
+        var soleSelectedIndex: Int?
         var canonical: CanonicalRead?
         var canonicalUnavailable: String?
         var candidate: CanonicalRead?

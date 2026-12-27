@@ -2903,6 +2903,10 @@ RunLoop.main.run()
                 self.learn_sort(clean)
             else:
                 self.save_rail()
+        if r["op"] == "midi.transform_region":
+            self.prepare_event_list()
+            self.save_rail()
+            self.names["note_plan"] = None
         if r["op"] == "midi.read_region_events":
             self.prepare_event_list()
             self.save_rail()
@@ -2936,6 +2940,22 @@ RunLoop.main.run()
             before = snapshot_value(view, what)
         else:
             before, view = self.read(what), self.whole()
+        if r["op"] == "midi.transform_region":
+            from probe_302 import event_table
+            table = event_table(self, 2)
+            row, = [item for item in self.get(table, "AXRows")
+                    if self.get(self.ax.children(self.ax.children(item)[5])[0], "AXValue") == 60]
+            self.ax.set(table, "AXSelectedRows", [row])
+            if list(self.get(table, "AXSelectedRows") or []) != [row]:
+                raise RuntimeError("cannot select the fixture note")
+            observation, refused = self.call("midi.read_selected_region_events")
+            if refused or observation.get("canonical_notes_complete") is not True:
+                raise RuntimeError("incomplete transform baseline")
+            plan, refused = self.call("midi.transform_region", {
+                "action": "preview", "region_ref": observation["region_ref"], "velocity": 90})
+            if refused or plan.get("write_attempted") is not False or plan.get("before", {}).get("pitch") != 60:
+                raise RuntimeError("incorrect transform preview")
+            params["plan_ref"] = self.names["note_plan"] = plan["plan_ref"]
         if r["op"] == "project.cleanup_apply" and before != ["RecipePair", "RecipePair"] + self.names["cleanup_original"][2:]:
             raise RuntimeError("cleanup targets moved")
         if what == "send0_level":

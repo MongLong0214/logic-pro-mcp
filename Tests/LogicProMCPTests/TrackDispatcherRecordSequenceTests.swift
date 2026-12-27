@@ -20,6 +20,7 @@ private actor RecordingMockChannel: Channel {
     nonisolated let id: ChannelID
     var importCalls: Int = 0
     let importResult: ChannelResult
+    let onImport: (@Sendable (String) async -> Void)?
     let gotoRuntime: AXLogicProElements.Runtime?
     let dialogOutput: String?
     let gotoResult: ChannelResult?
@@ -31,6 +32,7 @@ private actor RecordingMockChannel: Channel {
     var rawGotoResult: ChannelResult?
 
     init(id: ChannelID, importResult: ChannelResult,
+         onImport: (@Sendable (String) async -> Void)? = nil,
          gotoRuntime: AXLogicProElements.Runtime? = nil, dialogOutput: String? = nil,
          gotoResult: ChannelResult? = nil,
          transportReadbacks: [ChannelResult] = [],
@@ -39,6 +41,7 @@ private actor RecordingMockChannel: Channel {
         self.moveResult = moveResult
         self.id = id
         self.importResult = importResult
+        self.onImport = onImport
         self.gotoRuntime = gotoRuntime
         self.dialogOutput = dialogOutput
         self.gotoResult = gotoResult
@@ -78,6 +81,7 @@ private actor RecordingMockChannel: Channel {
         }
         if operation == "midi.import_file" {
             importCalls += 1
+            await onImport?(params["path"] ?? "")
             return importResult
         }
         if operation == "track.rename" || operation == "track.delete" { return .success(HonestContract.encodeStateA()) }
@@ -186,6 +190,66 @@ func testRecordSequenceVerifiesPositionBeforeImport(_ mode: String) async throws
     #expect(builder.setCalls.isEmpty)
     #expect(builder.actionCalls.isEmpty)
 }
+
+#if FAULT_TEST_SEAM
+@Test func testRecordSequenceCannotCommitAnAlreadyObservedImport() async throws {
+    let fixture = try EventListReadbackCollectorTests.recordingImportFixture()
+    let cache = StateCache()
+    await cache.updateDocumentState(true)
+    let project = ProjectInfo(name: "Fixture", filePath: "/Fixture.logicx")
+    let control = StateCache()
+    await control.updateProject(project)
+    let identity = try #require(await control.currentProjectIdentity())
+    let before = try #require(SelectedMIDIRegion.recordingBaseline(identity, runtime: fixture.runtime))
+    let events = [SMFWriter.NoteEvent(pitch: 60, offsetTicks: 0, durationTicks: 480, velocity: 100, channel: 0)]
+    let early = try RecordedMIDIIntent.fixture(events, before: before)
+    let channel = RecordingMockChannel(id: .accessibility, importResult: .success("imported"),
+        onImport: { path in
+            let bytes = try? Data(contentsOf: URL(fileURLWithPath: path))
+            #expect(bytes == early.artifact)
+            fixture.publish()
+            // The dispatcher could learn this identity only after the write.
+            await cache.updateProject(project)
+        }, transportReadbacks: [try recordSequencePosition("1.1.1.1")])
+    let router = ChannelRouter()
+    await router.register(channel)
+    let region = makeRegion(name: "Region 1", trackIndex: 0, startBar: 1, endBar: 2)
+    let regions = SequentialRegionReadBox([.success([]), .success([region])])
+    let counts = SequentialIntBox([0, 1])
+    let result = await TrackDispatcher.handleRecordSequenceSMF(
+        params: ["notes": minimalNoteSpec(), "tempo": .int(120)], router: router, cache: cache,
+        trackHeaderCount: { counts.next() }, trackNameAt: { _ in "Piano" },
+        readRegions: { regions.next() }, settleReadback: {})
+    let body = recordSequenceJSONObject(result)
+    #expect(await channel.importCalls == 1)
+    #expect(try #require(body["verified"] as? Bool))
+    #expect(body["sequence_ref"] == nil)
+    #expect(body["sequence_ref_unavailable"] as? String == "pre_write_identity_or_inventory_unavailable")
+
+    // Both intents carry the same actual SMF and digest. Only the pre-import
+    // inventory can prove the new physical event owner to the production registry.
+    let observed = try await SelectedMIDIRegion.readCurrent(cache: cache, runtime: fixture.runtime)
+    let ref = try #require(observed.binding?.boundRegion.targetRef.rawValue)
+    let current = try #require(await cache.currentProjectIdentity())
+    try #require(current == identity)
+    let after = try #require(SelectedMIDIRegion.recordingBaseline(current, runtime: fixture.runtime))
+    let late = try RecordedMIDIIntent.fixture(events, before: after)
+    #expect(late.artifact == early.artifact)
+    #expect(late.digest == early.digest)
+    #expect(SelectedMIDIRegion.bindRecording(early, cache: cache, region: region,
+                                              movedTo: nil, runtime: fixture.runtime) == early.id)
+    let bound = try await SelectedMIDIRegion.readCurrent(cache: cache, reference: ref, sequence: early.id,
+                                                        runtime: fixture.runtime)
+    #expect(bound.binding == observed.binding)
+    #expect(SelectedMIDIRegion.bindRecording(late, cache: cache, region: region,
+                                              movedTo: nil, runtime: fixture.runtime) == nil)
+    do {
+        _ = try await SelectedMIDIRegion.readCurrent(cache: cache, reference: ref, sequence: late.id,
+                                                     runtime: fixture.runtime)
+        Issue.record("A late recording commitment reached the comparison path")
+    } catch SelectedMIDIRegion.ReferenceFailure.sequence { }
+}
+#endif
 
 @Test(arguments: ["wrong_position", "partial_after", "display_default", "missing_before", "missing_after",
                   "input_issued", "state_a_unsafe", "state_a_mismatch"])

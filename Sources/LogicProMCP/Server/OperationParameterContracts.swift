@@ -414,6 +414,16 @@ extension OperationRegistry {
                 "path": .enforced(.string, .string("/tmp/lpm-track.mid")),
                 "allow_temporary_track_rename": .enforced(.boolean, .bool(false)),
             ], required: [["project_ref"], ["target_ref"], ["path"]]),
+            "midi.transform_region": .init(params: [
+                "action": .enforced(.string, .string("preview")),
+                "region_ref": .enforced(.string, .string("rgn_00000000-0000-0000-0000-000000000001")),
+                "plan_ref": .enforced(.string, .string("plan_00000000-0000-0000-0000-000000000001")),
+                "velocity": .enforced(.integer, .int(91)),
+                "semitones": .enforced(.integer, .int(2)),
+                "scale_percent": .enforced(.integer, .int(120)),
+                "pivot": .enforced(.integer, .int(64)),
+                "save_project": .enforced(.boolean, .bool(true)),
+            ], required: [["action"], ["region_ref", "plan_ref"]]),
             "midi.read_region_events": .init(params: [
                 "region_ref": .enforced(.string, .string("rgn_00000000-0000-0000-0000-000000000001")),
                 "sequence_ref": .enforced(.string, .string("seq_00000000-0000-0000-0000-000000000002")),

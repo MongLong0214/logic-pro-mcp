@@ -99,6 +99,25 @@ class Probe302Tests(unittest.TestCase):
                     "privacy", "exact-reference", "ui-restored"):
             self.assertTrue(results[key][0], key)
 
+    def test_ordinary_and_reference_reads_reject_spurious_match_even_when_unverified(self):
+        it = Mock(copy=Path("/tmp/control.logicx"))
+        expected = Counter({(0, 300, 60, 100, 1): 1})
+        answer = dict(region_ref="control", canonical_notes_complete=True, event_list_owner_proven=True,
+                      verified=False, sequence_comparison="match", ppq=960, origin_ticks_from_bar_one=7680,
+                      notes=[dict(start_ticks=0, duration_ticks=300, pitch=60, velocity=100, channel=1)])
+        self.assertTrue(probe.agrees(answer, expected, 7680))
+        results = {"wrong-owner": (True, ""), "wrong-sequence": (True, "")}
+        with patch.object(probe, "select", return_value="Region starts at 3 bars and ends at 4 bars"), \
+                patch.object(probe, "event_table"), patch.object(probe, "paging_needed", return_value=True), \
+                patch.object(probe, "live_events", return_value=None), patch.object(probe, "diagnostic", return_value=""), \
+                patch.object(probe, "view", return_value=("win", ["a"], ["a"], [], "table", [], [], "focus")), \
+                patch.object(probe, "observed_call", return_value=(answer, False)):
+            probe.measure_control(it, expected, results, {}, {}, 1)
+        for point in ("ordinary-read", "exact-reference"):
+            with self.subTest(point=point):
+                self.assertFalse(results[point][0])
+                self.assertIn("sequence_comparison=match", results[point][1])
+
     def test_note_order_is_checked_even_when_counts_match(self):
         rows = [(0, 300, 48, 100, 1)] * 2 + [(6, 300, 49, 100, 1)] * 2
         fields = ("start_ticks", "duration_ticks", "pitch", "velocity", "channel")

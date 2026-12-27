@@ -325,12 +325,17 @@ def paging_needed(it, table):
     return rows is not None and visible is not None and len(rows) == 1000 and 0 < len(visible) < len(rows)
 
 
+def ordinary_read(answer):
+    return answer.get("verified") is False and answer.get("sequence_comparison") != "match"
+
+
 def exact_read(it, ref, expected):
     if not ref:
         return False, "missing control reference"
     answer, failed = observed_call(it, "midi.read_region_events", {"region_ref": ref})
-    return (not failed and answer.get("region_ref") == ref and answer.get("verified") is False
-            and agrees(answer, expected, 7680), f"{answer.get('reason')} notes={len(answer.get('notes', []))}")
+    return (not failed and answer.get("region_ref") == ref and ordinary_read(answer)
+            and agrees(answer, expected, 7680),
+            f"{answer.get('reason')} sequence_comparison={answer.get('sequence_comparison')} notes={len(answer.get('notes', []))}")
 
 
 def view(it):
@@ -705,7 +710,8 @@ def measure_control(it, expected, results, recording, other, region_count):
     detail = f"{answer.get('reason')} {answer.get('canonical_notes_unavailable', '')}"
     with checking(it, results, "ordinary-read", "relative-ticks", "1000-overlapping-duplicates"):
         consistent = not error and agrees(answer, expected, 7680)
-        results["ordinary-read"] = (consistent and answer.get("verified") is False, detail)
+        results["ordinary-read"] = (consistent and ordinary_read(answer),
+                                    f"{detail} sequence_comparison={answer.get('sequence_comparison')}")
         results["relative-ticks"] = (consistent and bool(origin), detail if origin else "live bar-three origin missing")
         if live is not None and results.get("1000-overlapping-duplicates") is None:
             ordered = (paged and consistent and raw_events(answer) == live and sum(live.values()) == 1000

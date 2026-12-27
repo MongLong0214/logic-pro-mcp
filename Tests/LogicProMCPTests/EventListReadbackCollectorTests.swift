@@ -1827,6 +1827,19 @@ import Testing
                                                   movedTo: destination, runtime: runtime) == intent.id)
     }
 
+    static func recordingImportFixture() throws -> (runtime: AXLogicProElements.Runtime, publish: @Sendable () -> Void) {
+        let f = try arrangeFixture()
+        let b = f.builder
+        let lane = b.element(5003)
+        b.setChildren(lane, [])
+        b.setAttribute(lane, kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        return (b.makeLogicRuntime(appElement: f.app), {
+            let item = b.element(5004)
+            b.setChildren(b.element(5003), [item])
+            b.setAttribute(b.element(5003), kAXSelectedChildrenAttribute as String, [item])
+        })
+    }
+
     @Test func recordingDeltaRequiresOneNewPhysicalItemAndEveryOriginal() {
         let old: AXUIElement = AXUIElementCreateApplication(171001)
         let added: AXUIElement = AXUIElementCreateApplication(171002)
@@ -2697,6 +2710,41 @@ import Testing
         }
         #expect(throws: EventListReadbackCollectorError.contextChanged) { try Self.collect(f, runtime: runtime) }
         #expect(b.setCalls.isEmpty)
+    }
+
+    @Test func transformReadPagesAndReturnsToTheSelectedEvent() async throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        b.setAttribute(f.table, "AXVisibleRows", [f.rows[0]])
+        b.setAttribute(f.table, kAXSelectedRowsAttribute as String, [f.rows[0]])
+        let runtime = b.makeLogicRuntime(appElement: f.app, setAttributeHandler: { node, key, value in
+            guard node == f.table, key == kAXSelectedRowsAttribute as String else { return false }
+            b.setAttribute(node, key, value)
+            b.setAttribute(node, "AXVisibleRows", value)
+            return true
+        }, performActionHandler: nil)
+        let cache = StateCache()
+        await cache.updateProject(ProjectInfo(name: "Fixture", filePath: "/Fixture.logicx"))
+        let read = try await SelectedMIDIRegion.readCurrent(cache: cache, restoringViewport: true, runtime: runtime)
+        #expect(read.rawRows.count == 2)
+        #expect(read.soleSelectedIndex == 0)
+        #expect(read.rowSelectionWriteAttempted)
+        #expect(read.rowSelectionRestored)
+        #expect(read.visibleRowsAfterRead == .unchanged)
+    }
+
+    @Test func editViewRequiresOriginalSelectionFocusAndViewport() {
+        let f = Self.fixture(rowCount: 2)
+        typealias View = EventListReadbackCollector.EditView
+        func view(_ selected: Int, _ focused: Int, _ visible: Int) -> View {
+            View(window: f.app, table: f.table, focus: f.rows[focused],
+                 selected: [f.rows[selected]], visible: [f.rows[visible]])
+        }
+        let original = view(0, 0, 0)
+        #expect(original.matches(view(0, 0, 0)))
+        #expect(!original.matches(view(1, 0, 0)))
+        #expect(!original.matches(view(0, 1, 0)))
+        #expect(!original.matches(view(0, 0, 1)))
     }
 
     @Test func boundVirtualNotesCanPageWithoutInferringMissingFlagValues() throws {

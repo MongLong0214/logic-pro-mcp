@@ -39,6 +39,7 @@ struct SelectedMIDIRegion {
     private var liveOrigin: Int64?
     private var startsOnBar: Bool?
     private var requiresExactOrigin = false
+    var restoringViewport = false
 
     /// Keep both selections and the collector in one synchronous lifetime. No client of
     /// this type can construct a target, supply a region path or reuse a previous selection.
@@ -207,7 +208,7 @@ struct SelectedMIDIRegion {
         return before.epoch != after.epoch || !before.path.utf8.elementsEqual(after.path.utf8)
     }
 
-    static func readCurrent(cache: StateCache, reference: String? = nil, sequence: String? = nil,
+    static func readCurrent(cache: StateCache, reference: String? = nil, sequence: String? = nil, restoringViewport: Bool = false,
                             runtime: AXLogicProElements.Runtime = .production) async throws -> Reader.PartialRead {
         let before = await cache.currentProjectIdentity()
         let previous = reference.flatMap { references.lookup($0, cache: cache, project: before) }
@@ -222,7 +223,7 @@ struct SelectedMIDIRegion {
             else { throw ReferenceFailure.sequence }
             expected = .recorded(BoundIntent(intent, bound))
         }
-        let attempt = try acquire(runtime: runtime, project: before, previous: previous)
+        let attempt = try acquire(runtime: runtime, project: before, previous: previous, restoringViewport: restoringViewport)
         let after = await cache.currentProjectIdentity()
         guard !projectChanged(before, after),
               reference == nil || (before != nil && after != nil && attempt.binding != nil) else {
@@ -282,14 +283,14 @@ struct SelectedMIDIRegion {
     }
 
     private static func acquire(runtime: AXLogicProElements.Runtime, project: StateCache.ProjectIdentity?,
-                                previous: References.Entry? = nil) throws
+                                previous: References.Entry? = nil, restoringViewport: Bool = false) throws
         -> (read: Reader.PartialRead, binding: RegistryResolvedIdentityProof?,
             assemble: ((UInt64) -> EventListReadbackEvidence)?, saved: SavedObservation?, target: Self?) {
         var saved: SavedObservation?
         var table: EventListReadbackCollector.ProbeObservation?
         var original: SelectedMIDIRegion?
         var renewed: SelectedMIDIRegion?
-        let result = try Reader.read(
+        var result = try Reader.read(
             selection: {
                 let selection: Reader.SelectionObservation
                 let target: Self?
@@ -307,6 +308,7 @@ struct SelectedMIDIRegion {
                 } else {
                     original = target
                     original?.requiresExactOrigin = previous != nil
+                    original?.restoringViewport = restoringViewport
                 }
                 return selection
             },
@@ -317,6 +319,7 @@ struct SelectedMIDIRegion {
                 return attempt
             }
         )
+        if restoringViewport { result.soleSelectedIndex = table?.soleSelectedIndex }
         guard var target = original, let renewed, target.populationProven,
               result.rawRegionPath.utf8.elementsEqual(target.region.name.utf8)
         else { return (result, nil, nil, nil, nil) }
@@ -789,6 +792,19 @@ struct SelectedMIDIRegion {
     }
 
     var permitsMaterialization: Bool { populationProven }
+
+    static func editTarget(_ reference: String, cache: StateCache, project: StateCache.ProjectIdentity) -> Self? {
+        guard var target = references.lookup(reference, cache: cache, project: project)?.target,
+              target.liveOrigin != nil else { return nil }
+        target.requiresExactOrigin = true
+        return target
+    }
+
+    func currentForEdit(clean: Bool) -> Bool {
+        guard let current = AXLogicProElements.mainWindow(runtime: .production),
+              matches(window: current, path: region.name, runtime: .production) else { return false }
+        return !clean || SavedTrackRail.edited(current, AXLogicProElements.Runtime.production.ax) == false
+    }
 
     static func barAlignmentChanged(_ before: Bool?, _ after: Bool?) -> Bool {
         guard let before, let after else { return false }
