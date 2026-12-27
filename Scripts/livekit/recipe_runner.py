@@ -1734,7 +1734,9 @@ RunLoop.main.run()
         evidence = dict(control=wanted, strip=self.names["track0"], button_frame=frame,
                         description=self.get(button, "AXDescription"), enabled=self.get(button, "AXEnabled"))
         if not frame:
-            raise RuntimeError("held Bus control has no frame")
+            evidence.update(position=self.get(button, "AXPosition"), size=self.get(button, "AXSize"))
+            self.note(bus_open=evidence)
+            raise RuntimeError(f"unreadable Bus control frame before press: {evidence}")
         # Logic can return cannotComplete (-25204) while the menu is up.
         # Only the new menu anchored to this button proves the press landed.
         start = time.monotonic()

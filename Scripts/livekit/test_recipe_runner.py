@@ -1822,65 +1822,37 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(result["flat_tail_pairs"], 199)
         self.assertIsNone(fade_reading([0] * 800, faded)["early_ratio"])
 
-    def test_native_fade_comparison_requires_one_exact_saved_pair(self):
+    def test_fade_copy_checks_one_edit_and_all_saved_lanes(self):
         import probe_884 as p
-        rows = b"".join(struct.pack("<HHIIBBBB", 80, 0, tick, level << 24, 7, 0, 0, 0)
-                        for tick, level in [(38400, 90), (67200, 90), (76800, 0)])
-        event = b"qSvE" + bytes(24) + struct.pack("<II", len(rows), 0) + rows
-        data = bytes(24) + event
-        offset = p.pair_offset(data)
-        self.assertEqual(offset, 60)
-        self.assertEqual([struct.unpack("<HHIIBBBB", p.C12[i:i+16]) for i in (0, 16, 32)],
-                         [(80, 32768, 38399, 90 << 24, 7, 0, 0, 0),
-                          (80, 0, 38400, 90 << 24, 7, 0, 0, 1),
-                          (80, 0, 40320, 60 << 24, 7, 0, 0, 129)])
-        for unsafe in (data + event, data[:-2] + bytes([1, 0]), bytes(60) + rows):
+        before = {p.TRACK: {}, 99: {"pan": []}}
+        dense = [(p.ORIGIN, 0, 90 << 24)] + [
+            (p.START + i*9600//90, (i*9600*65536//90) % 65536, (90-i) << 24) for i in range(91)]
+        receipt = dict(channel="Inst 2", parameter="volume", tick=p.ORIGIN, unit="dB", raw=90, value=0)
+        with patch.object(p, "monitored_edit", return_value=("dense", {"added_points": [receipt]})) as edit, \
+                patch.object(p, "check_source"), patch.object(p, "saved") as read:
+            it = Mock()
+            read.return_value = {**before, p.TRACK: {p.VOLUME: dense}}
+            self.assertEqual(p.fade_copy(it, "source", before), "dense")
+            edit.assert_called_once_with(it, "source", "Dense", [dict(field="automation_fade",
+                channel="Inst 2", parameter="volume", from_tick=67200, to_tick=76800,
+                from_value=0, to_value="-inf")])
+            for wrong in (dense[1:], dense[:-1], dense[:3]+dense[4:], dense[:3]+[dense[2]]+dense[4:]):
+                read.return_value = {**before, p.TRACK: {p.VOLUME: wrong}}
+                with self.assertRaises(ValueError):
+                    p.fade_copy(it, "source", before)
+            read.return_value = {p.TRACK: {p.VOLUME: dense}}
             with self.assertRaises(ValueError):
-                p.pair_offset(unsafe)
+                p.fade_copy(it, "source", before)
 
-    def test_native_volume_metadata_requires_unique_new_absolute_lane(self):
+    def test_two_points_hold_until_the_drop(self):
         import probe_884 as p
-        def record(kind, number, size=52):
-            return struct.pack("<4s10xII6xI4x", b"vEuA", kind, number, size) + bytes(size)
-        prefix = bytes(24) + record(80, 10) + record(0x1050, 7)
-        volume = record(80, 7)
-        self.assertEqual(p.volume_metadata(prefix + volume), [len(prefix) + 36])
-        self.assertEqual(p.volume_metadata(prefix), [])
-        self.assertEqual(len(p.volume_metadata(prefix + volume * 2)), 2)
-        for bad in (record(80, 7, 51), volume[:-1]):
-            with self.assertRaises(ValueError):
-                p.volume_metadata(prefix + bad)
-        self.assertEqual(len(p.C12_VOLUME), 52)
-        self.assertEqual(struct.unpack_from("<III", p.C12_VOLUME, 20), (40320, 0, 40320))
-
-    def test_fade_controls_keep_the_original_pair_separate(self):
-        import probe_884 as p
-        reference = [1000] * 800
-        initial = [(38400, 0, 90 << 24)]
-        pair = [(p.START, 0, 90 << 24), (p.END, 0, 0)]
-        finite = [pair[0], (p.END, 0, 64 << 24)]
-        dense = [(p.START + i*9600//90, (i*9600*65536//90) % 65536, (90-i) << 24) for i in range(91)]
-        inside = initial + [pair[0], (p.END - 1920, 0, 0)]
-        lanes = {"NoAnchor": pair, "Finite": initial + finite, "Inside": inside, "Dense": initial + dense}
-        lanes["Bracketed"] = inside + [pair[-1]]
-        def read(path):
-            return {p.TRACK: {p.VOLUME: lanes[path]}}
-        def edit(it, source, name, edits):
-            self.assertEqual(source, "source" if name == "Dense" else "pair")
-            receipt = dict(channel="Inst 2", parameter="volume", tick=p.ORIGIN, unit="dB", raw=90, value=0)
-            return name, {"added_points": [receipt]} if name in ("Dense", "Inside") else {}
-        with patch.object(p, "monitored_edit", edit), patch.object(p, "saved", read), \
-                patch.object(p, "check_source"), patch.object(p, "render", return_value=reference) as render:
-            got = p.fade_controls(Mock(), "source", "pair", reference)
-            self.assertEqual(set(got), set(lanes))
-            self.assertEqual(render.call_count, 5)
-            self.assertEqual(got["Finite"]["mid_ratio"], 1)
-            lanes["Dense"] = dense
-            with self.assertRaisesRegex(ValueError, "Dense"):
-                p.fade_controls(Mock(), "source", "pair", reference)
-            lanes["NoAnchor"] = initial + pair
-            with self.assertRaisesRegex(ValueError, "NoAnchor"):
-                p.fade_controls(Mock(), "source", "pair", reference)
+        ref = [1000]*800
+        pair = ref[:-1]+[930]
+        inside = ref[:760]+[0]*40
+        self.assertTrue(p.holds(ref, pair, inside))
+        self.assertFalse(p.holds(ref, ref[:700]+[500]*100, inside))
+        self.assertFalse(p.holds(ref, pair, ref))
+        self.assertFalse(p.holds(ref, pair, ref[:720]+[0]*80))
 
     def test_quarter_second_plateaus(self):
         from probe_884 import envelope
