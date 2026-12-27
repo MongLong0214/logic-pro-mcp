@@ -1044,13 +1044,18 @@ struct OperationRegistryTests {
                     String($0.drop(while: { $0 == " " }))
                 }
             )
-            // An unsupported command stays registered so that a call gets its refusal; it is not offered.
-            let registered = Set(
-                OperationRegistry.specs.filter { $0.tool == toolID && $0.availability != .unsupported }.map(\.command)
-            )
+            // #1697 keeps unsupported wire names discoverable in a separate legacy notice.
+            // Only a registered unsupported command can be accounted for by that notice.
+            let specs = OperationRegistry.specs.filter { $0.tool == toolID }
+            let registered = Set(specs.map(\.command))
+            let legacy = Set(specs.filter {
+                $0.availability == .unsupported && text.contains("Legacy \($0.command) is unsupported")
+            }.map(\.command))
+            #expect(listed.isDisjoint(with: legacy), "\(toolID.rawValue) advertises a legacy command")
+            let described = listed.union(legacy)
             #expect(
-                listed == registered,
-                "\(toolID.rawValue) description drift — described-only: \(listed.subtracting(registered).sorted()); registry-only: \(registered.subtracting(listed).sorted())"
+                described == registered,
+                "\(toolID.rawValue) description drift — described-only: \(described.subtracting(registered).sorted()); registry-only: \(registered.subtracting(described).sorted())"
             )
         }
     }
