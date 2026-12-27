@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """Run under LIVE.lock with Logic 13 running without documents.
-Build flat and stacked colour controls from the recipe fixture. Compare
-target AX attributes and parameterized text before and after reopening.
+Measure the AppleScript modified flag on flat and stacked disposable projects.
+When prompted, choose a different colour by hand and close the Color window.
+Do not save. The probe saves each disposable copy once and verifies its bytes.
 """
 import json
 import argparse
 from contextlib import contextmanager
 from pathlib import Path
-import re
+import hashlib
 import shutil
 import traceback
 import signal
 import subprocess
 import time
 
-from recipe_runner import FIXTURE, Live
+from recipe_runner import FIXTURE, Live, wait_for
 
 
 def require(ok, reason):
@@ -143,7 +144,8 @@ def project(it, fixture, label):
         it.ready()
         if it.get(it.app(), "AXMainWindow") != it.window():
             it.ax.perform(it.window(), "AXRaise")
-            time.sleep(.5)
+            require(wait_for(lambda: it.get(it.app(), "AXMainWindow") == it.window(), bool, 3),
+                    "project window did not become main")
         stopped(it)
         with it.mixer_for_read():
             try:
@@ -184,7 +186,7 @@ def stopped(it):
             and it.get(it.pane("record"), "AXValue") == 0, "wrong window or transport")
 
 
-def run(points, measure, description=__doc__):
+def run(points, measure, description=__doc__, *, timeout_seconds=440):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", required=True, type=Path)
@@ -206,7 +208,7 @@ def run(points, measure, description=__doc__):
     signal.signal(signal.SIGTERM, timeout)
     signal.signal(signal.SIGINT, timeout)
     signal.signal(signal.SIGALRM, timeout)
-    signal.alarm(440)
+    signal.alarm(timeout_seconds)
     try:
         args.out.mkdir(parents=True, exist_ok=True)
         require(not any(args.out.iterdir()), "use a fresh output directory")
@@ -260,178 +262,152 @@ def selection_capability(it, mixer):
     return dict(status=status, writable=bool(writable) if status == 0 else None)
 
 
-def colours(it, row, api, strip=False):
-    from Quartz import CGColorGetComponents, CGColorGetColorSpace, CGColorSpaceCopyName
-    fields = [c for c in it.ax.children(row) if it.get(c, "AXRole") == "AXTextField"
-              and (not strip or it.L.matches(it.get(c, "AXDescription"), "mixerStripNameField"))]
-    if len(fields) != 1:
-        return dict(status="ambiguous text field", values={})
-    field, = fields
-    error, names = api["AXUIElementCopyParameterizedAttributeNames"](field, None)
-    parameters = dict(status=error, names=list(names or []))
-    span = api["AXValueCreate"](4, (0, 1))  # kAXValueCFRangeType
-    status, text = api["AXUIElementCopyParameterizedAttributeValue"](
-        field, "AXAttributedStringForRange", span, None)
-    values = {}
-    if status == 0 and text and text.length():
-        text_attributes, _ = text.attributesAtIndex_effectiveRange_(0, None)
-        for key, value in text_attributes.items():
-            if str(key) in ("AXForegroundColor", "AXBackgroundColor"):
-                space = CGColorSpaceCopyName(CGColorGetColorSpace(value))
-                if space:
-                    values[str(key)] = [str(space), list(CGColorGetComponents(value))]
-    return dict(status=status, values=values, parameters=parameters, attributes=attributes(it, field, api))
+def document(it):
+    # Ask for the path and modified bit in one AppleScript invocation. Keep
+    # errors distinct from false, including a document closed during the read.
+    script = """
+    if application "Logic Pro" is not running then error "Logic is not running"
+    tell application "Logic Pro"
+        if (count of documents) is not 1 then error "expected one document"
+        set d to front document
+        set p to path of d as text
+        set m to modified of d
+        if (count of documents) is not 1 or (path of front document as text) is not p then error "document moved"
+        return (m as text) & tab & p
+    end tell
+    """
+    result = subprocess.run(["osascript", "-e", script], text=True, capture_output=True, timeout=8)
+    flag, sep, path = result.stdout.rstrip("\n").partition("\t")
+    require(result.returncode == 0 and sep and flag in ("true", "false"),
+            f"modified unreadable {result.stderr.strip()} {result.stdout!r}")
+    require(path.rstrip("/") == str(it.copy), f"foreign document {path!r}")
+    return flag == "true"
 
 
-def attributes(it, element, api, child=False):
-    status, names = api["AXUIElementCopyAttributeNames"](element, None)
-    if child and (status != 0 or not names):
-        return {"attribute_names": dict(status=status, value=None)}
-    require(status == 0 and names, f"attribute names unreadable {status}")
-    values = {}
-    for name in names:
-        status, value = it.ax.f["AXUIElementCopyAttributeValue"](element, name, None)
-        values[str(name)] = dict(status=status, value=str(value) if value is not None else None)
-    return values
+def snapshot(bundle):
+    file, = (bundle / "Alternatives").glob("*/ProjectData")
+
+    def identity():
+        stat = file.stat()
+        return stat.st_dev, stat.st_ino, stat.st_size, stat.st_ctime_ns
+
+    before = identity()
+    blob = file.read_bytes()
+    require(before == identity() and len(blob) == before[2], "ProjectData moved during read")
+    return before + (hashlib.sha256(blob).hexdigest(),), blob
 
 
-def comparable(entry):
-    if entry is None:
-        return None
-    # Keep raw values in records.jsonl. Only discard AX wrapper addresses.
-    value = re.sub(r"(<AX(?:UIElement|Value) )0x[0-9a-fA-F]+>", r"\1>", entry["value"] or "")
-    return entry["status"], value if entry["value"] is not None else None
+def press(it, menus, titles, identifier):
+    menu, = [m for m in it.ax.children(it.get(it.app(), "AXMenuBar")) if it.get(m, "AXTitle") in menus]
+    item, = [k for child in it.ax.children(menu) for k in it.ax.children(child)
+             if it.get(k, "AXTitle") in titles and it.get(k, "AXIdentifier") == identifier]
+    require(it.get(item, "AXEnabled") and it.ax.perform(item, "AXPress") == 0, f"menu failed {titles}")
 
 
-def differences(shape, selected, surface, before, after):
-    changed = sorted(k for k in before.keys() | after.keys()
-                     if comparable(before.get(k)) != comparable(after.get(k)))
-    for key in changed:
-        print("AX_DIFF", shape, selected, surface, key,
-              json.dumps([before.get(key), after.get(key)], ensure_ascii=False), flush=True)
-    if not changed:
-        print("AX_DIFF", shape, selected, surface, "none", flush=True)
+def palette(it):
+    windows = it.get(it.app(), "AXWindows")
+    require(windows is not None, "unreadable window inventory")
+    matches = [w for w in windows if it.get(w, "AXTitle") in ("Color", "Colors", "색상")]
+    require(len(matches) <= 1, "ambiguous Color window")
+    return matches[0] if matches else None
 
 
-def controls(it, shape, base, api, results):
-    baseline = saved_rows(data(base))
-    target_row, = [r for r in baseline if r["name"] == "Target"]
-    alt = edit(it, base, shape + "-alternate",
-               [dict(field="track_color", channel=target_row["channel"], value=73)])
-    alternate = saved_rows(data(alt))
-    pair = ["Target", "Control"]
-    names = [r["name"] for r in baseline]
+def verify_change(before, after, dirty):
+    target, = [i for i, row in enumerate(before) if row["name"] == "Target"]
+    require(len(after) == len(before), "track count changed")
+    new = after[target]["color"]
+    expected = [dict(row) for row in before]
+    expected[target]["color"] = new
+    require(new != before[target]["color"], "no saved colour change, modified test inconclusive")
+    require(after == expected, "other track or identity changed during colour test")
+    require(dirty, f"saved Target colour changed to {new} but modified remained false")
+
+
+def controls(it, shape, base, results):
+    rows = saved_rows(data(base))
+    pair = ("Target", "Control")
+    names = [r["name"] for r in rows]
     require(all(names.count(n) == 1 for n in pair), "ambiguous controls")
     target, control = [names.index(n) for n in pair]
-    expected = [r.copy() for r in baseline]
-    require(len(alternate) == len(baseline) and baseline[target]["color"] == baseline[control]["color"] == 81
-            and alternate[target]["color"] == 73, "expected two controlled colours")
-    expected[target]["color"] = alternate[target]["color"]
-    require(expected == alternate and len({r["uuid"] for r in baseline}) == len(baseline),
-            "track identity, order or control changed")
+    require(all(rows[i]["depth"] == int(shape == "stacked") and rows[i]["color"] == 81
+                for i in (target, control)), "wrong depth or starting colour")
     if shape == "stacked":
-        header_index = max(i for i in range(min(target, control)) if baseline[i]["depth"] == 0)
-        require(all(r["depth"] == 1 for r in baseline[header_index+1:max(target, control)+1]),
-                "controls must be direct siblings in one stack")
-    else:
-        require(baseline[target]["depth"] == baseline[control]["depth"] == 0, "nested flat controls")
-    it.note(shape=shape, baseline=baseline, alternate=alternate)
-    census = {}
-    results["saved-controls"] = True
-    samples = []
+        parent = max(i for i in range(min(target, control)) if rows[i]["depth"] == 0)
+        require(all(r["depth"] == 1 for r in rows[parent+1:max(target, control)+1]), "different parents")
 
-    def named_strip(mixer, name):
-        match, = [s for s in it.ax.children(mixer) if it.get(s, "AXRole") == "AXLayoutItem"
-                  and any(it.get(c, "AXRole") == "AXTextField"
-                          and it.L.matches(it.get(c, "AXDescription"), "mixerStripNameField")
-                          and it.get(c, "AXValue") == name for c in it.ax.children(s))]
-        return match
+    with project(it, base, shape):
+        def strip(name):
+            mixer, = it.project_mixers(it.window())
+            item, = [e for label, e in it.named_strips(mixer) if label == name]
+            return mixer, item
 
-    for label, source in [("baseline", base), ("different", alt), ("reopened", base)]:
-        with project(it, source, label):
-            require(saved_rows(data(it.copy)) == (alternate if label == "different" else baseline), "copy mismatch")
-            for name in pair:
-                checkpoint(it, f"{shape} {label} selecting {name}")
-                stopped(it)
-                mixer, = it.project_mixers(it.window())
-                visible = it.read_tracks()
-                if shape == "stacked" and "Target" not in visible:
-                    header = names[header_index]
-                    require(visible.count(header) == 1 and baseline[header_index]["depth"] == 0, "unknown stack")
-                    switch, = [c for c in it.ax.children(named_strip(mixer, header))
-                               if it.get(c, "AXRole") == "AXButton"
-                               and it.L.matches(it.get(c, "AXDescription"), "mixerTrackStackSwitch")]
-                    it.ax.perform(switch, "AXPress")
-                    visible = it.settle("tracks", lambda x: all(n in x for n in pair))
-                    mixer, = it.project_mixers(it.window())
-                strip = named_strip(mixer, name)
-                require(len(set(names)) == len(names) and visible == [n for n in names if n in visible]
-                        and all(n in visible for n in pair), "ambiguous or missing visible controls")
-                capability = selection_capability(it, mixer)
-                require(it.read_tracks() == visible, "changed rail")
-                status = it.ax.set(mixer, "AXSelectedChildren", [strip])
-                print("MIXER_SELECT", name, capability, "write", status, flush=True)
-                require(status == 0, f"failed selection {status}")
-                time.sleep(.5)
-                stopped(it)
-                require(it.read_tracks_selected() == [visible.index(name)], "selection mismatch")
-                rows = it.headers()
-                # Selection can rebuild the strip elements. Resolve them again each time.
-                mixer, = it.project_mixers(it.window())
-                strips = [named_strip(mixer, n) for n in pair]
-                selected, = it.get(mixer, "AXSelectedChildren") or []
-                require(selected == strips[pair.index(name)], "strip selection mismatch")
-                for surface, element in (("header", rows[visible.index("Target")]), ("strip", strips[0])):
-                    values = attributes(it, element, api)
-                    # AXChildren itself only contains opaque element references.
-                    # Compare the actual child attributes as diagnostic evidence.
-                    stopped(it)
-                    for i, child in enumerate(it.ax.children(element)):
-                        for attr, entry in attributes(it, child, api, child=True).items():
-                            values[f"child[{i}].{attr}"] = entry
-                    it.note(shape=shape, copy=label, selected=name, surface=surface, attributes=values)
-                    if label == "baseline":
-                        census[name, surface] = values
-                    elif label == "different":
-                        differences(shape, name, surface, census[name, surface], values)
-                sample = [dict(header=colours(it, rows[visible.index(n)], api),
-                               strip=colours(it, strip, api, strip=True)) for n, strip in zip(pair, strips)]
-                stopped(it)
-                require(it.read_tracks() == visible and it.read_tracks_selected() == [visible.index(name)],
-                        "unstable target")
-                it.note(shape=shape, copy=label, selected=name, sample=sample, tracks=visible)
-                for surface, reading in sample[0].items():
-                    key = name, surface + "-field"
-                    if label == "baseline":
-                        census[key] = reading.get("attributes", {})
-                    elif label == "different":
-                        differences(shape, name, key[1], census[key], reading.get("attributes", {}))
-                    print("AX_TEXT", shape, label, name, surface, reading["status"],
-                          reading.get("parameters"), flush=True)
-                samples.append([{area + "." + k: v for area, item in s.items()
-                                 for k, v in item["values"].items()} for s in sample])
-    results["selection-and-reopen"] = True
-    candidates = [k for k, v in samples[0][0].items()
-                  if all(c.get(k) == v and k in t and (t[k] != v) == (i in (2, 3))
-                         for i, (t, c) in enumerate(samples)) and samples[2][0][k] == samples[3][0][k]]
-    for surface in ("header", "strip"):
-        results[surface + "-colour-differential"] = (True if any(k.startswith(surface + ".") for k in candidates)
-                                                    else "no stable AX text colour, see records.jsonl")
-    it.note(candidates=candidates)
+        if shape == "stacked" and "Target" not in it.read_tracks():
+            require(names.count(names[parent]) == 1, "ambiguous stack")
+            _, header = strip(names[parent])
+            switch, = [c for c in it.ax.children(header) if it.get(c, "AXRole") == "AXButton"
+                       and it.L.matches(it.get(c, "AXDescription"), "mixerTrackStackSwitch")]
+            require(it.ax.perform(switch, "AXPress") == 0, "cannot expand stack")
+            it.settle("tracks", lambda x: all(n in x for n in pair))
+        visible = it.read_tracks()
+        require(visible == [n for n in names if n in visible] and all(n in visible for n in pair),
+                "unexpected control rail")
+        area, chosen = strip("Target")
+        stopped(it)
+        require(it.ax.set(area, "AXSelectedChildren", [chosen]) == 0, "selection failed")
+
+        def selected():
+            mixer, child = strip("Target")
+            return (it.read_tracks() == visible and it.read_tracks_selected() == [visible.index("Target")]
+                    and list(it.get(mixer, "AXSelectedChildren") or []) == [child])
+
+        require(wait_for(selected, bool, 5), "header and strip do not identify Target")
+        require(not document(it), "copy dirty before palette")
+        checkpoint(it, "clean selection " + shape, window=True)
+        original, blob = snapshot(it.copy)
+        require(saved_rows(blob) == rows and not document(it), "unstable baseline")
+        require(palette(it) is None, "Color window already open")
+        stopped(it)
+        press(it, ("Track", "트랙"), ("Assign Track Color…", "트랙 색상 할당…"), "globalMenuItemCall:")
+        opened = wait_for(lambda: palette(it), lambda x: x is not None, 5)
+        require(opened is not None, "Color window did not open")
+        try:
+            require(not document(it) and selected(), "palette opening changed state")
+            it.note(shape=shape, palette_open_clean=True, original=original)
+            print(f"MANUAL {shape} choose a different colour for Target, then close Color without saving (90 s)", flush=True)
+            require(wait_for(lambda: palette(it) is None, bool, 90), "no manual colour confirmation")
+        finally:
+            if palette(it) == opened:
+                close = it.get(opened, "AXCloseButton")
+                require(close is not None and it.ax.perform(close, "AXPress") == 0
+                        and wait_for(lambda: palette(it) is None, bool, 3), "cannot close owned palette")
+        dirty = wait_for(lambda: document(it), bool, 3)
+        checkpoint(it, "after manual colour " + shape, window=True)
+        require(selected() and snapshot(it.copy)[0] == original, "selection or saved baseline moved")
+        stopped(it)
+        require(document(it) == dirty and snapshot(it.copy)[0] == original, "document changed before save")
+        it.note(shape=shape, modified_before=False, modified_after_colour=dirty, original=original, rows=rows)
+        print("MODIFIED", shape, "before=false", "after_colour=", dirty, flush=True)
+        press(it, ("File", "파일"), ("Save", "저장"), "saveDocument:")
+
+        def saved():
+            if document(it):
+                return None
+            stamp, current = snapshot(it.copy)
+            if stamp == original or document(it) or snapshot(it.copy)[0] != stamp:
+                return None
+            return stamp, saved_rows(current)
+
+        observed = wait_for(saved, lambda x: x is not None, 15)
+        if observed is None:
+            raise RuntimeError(f"no clean saved file, modified={document(it)}")
+        stamp, after = observed
+        it.note(shape=shape, modified_after_save=False, saved=stamp, rows=after)
+        print("MODIFIED", shape, "after_save=false", "target", rows[target]["color"], after[target]["color"], flush=True)
+        verify_change(rows, after, dirty)
+        results["modified-turns-true"] = True
 
 
 def measure(it, results):
-    import objc
-    from Foundation import NSBundle
-    api = {}
-    objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), api, [
-        ("AXValueCreate", b"@In^{CFRange=qq}"),
-        ("AXUIElementCopyAttributeNames", b"i@o^@"),
-        ("AXUIElementCopyParameterizedAttributeNames", b"i@o^@"),
-        ("AXUIElementCopyParameterizedAttributeValue", b"i@@@o^@")])
-    app = it.AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(it.L.logic_pid())
-    it.note(build=NSBundle.bundleWithURL_(app.bundleURL()).infoDictionary()["CFBundleVersion"],
-            version=it.read_logic_version())
     rows = saved_rows(data(it.seed))
     flat = [r["channel"] for r in rows if r["depth"] == 0 and r["channel"].startswith("Audio ")]
     nested = []
@@ -466,7 +442,7 @@ def measure(it, results):
             if shape == "stacked" and not nested:
                 edits.append(dict(field="track_stack", value="Colour Pair", members=members, stack="folder"))
             base = edit(it, source, shape + "-base", edits)
-            controls(it, shape, base, api, local)
+            controls(it, shape, base, local)
         except TimeoutError:
             raise
         except Exception as exc:
@@ -480,8 +456,8 @@ def measure(it, results):
         results.update({shape + "-" + k: v for k, v in local.items()})
 
 
-SHAPES = ("baseline", "stacked")
-POINTS = ("saved-controls", "selection-and-reopen", "header-colour-differential", "strip-colour-differential")
+SHAPES = ("flat", "stacked")
+POINTS = ("modified-turns-true",)
 
 if __name__ == "__main__":
-    raise SystemExit(run([shape + "-" + p for shape in SHAPES for p in POINTS], measure))
+    raise SystemExit(run([shape + "-" + p for shape in SHAPES for p in POINTS], measure, timeout_seconds=370))
