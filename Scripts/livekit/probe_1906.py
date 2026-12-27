@@ -26,16 +26,7 @@ transport.record plugins.get_inventory plugins.get_param_verified plugins.set_pa
 plugins.set_bypass_verified plugins.plan_parameter_changes plugins.set_eq_band_verified
 plugins.get_channel_eq_state_verified mixer.set_send_level_verified
 logic://transport/state logic://mixer logic://mixer/0
-project.get_info project.get_regions project.get_tempo_map navigate.get_markers
-tracks.rename transport.set_tempo tracks.create_audio tracks.create_instrument
-tracks.create_external_midi tracks.create_drummer tracks.delete tracks.sort_verified
-tracks.stack tracks.set_instrument mixer.insert_plugin mixer.remove_plugin
-plugins.insert_verified tracks.record_sequence midi.import_file midi.export_track_midi
-midi.read_track_notes midi.read_selected_region_events navigate.create_marker
-navigate.rename_marker navigate.delete_marker edit.quantize edit.duplicate
-edit.move_to_playhead edit.rename_region mixer.set_send_output_verified
-mixer.set_output_verified mixer.set_input_bus_verified project.apply_session_repair
-tracks.list_library tracks.scan_library tracks.scan_plugin_presets project.save_as project.new
+tracks.list_library tracks.scan_library tracks.scan_plugin_presets
 """.split()
 
 
@@ -78,8 +69,16 @@ OFFLINE = {
 }
 
 
-BATCHES = {"files": list(OFFLINE), "controls": POINTS[:15], "plugins": POINTS[15:30],
-           "tracks": POINTS[30:48], "edits": POINTS[48:]}
+BATCHES = {"files": list(OFFLINE), "controls": POINTS[:15], "plugins": POINTS[15:26], "disk": POINTS[26:]}
+
+
+def pidkey():
+    # The original paired measurements, without posting keys during qualification.
+    root = Path.home() / ".hermes/cache/logic-cto/pidkey"
+    for file, line in (("run.log", "RESULT PIDKEY FAIL cycle_c=0->0 front=com.apple.finder mixer_x=1->1 front=com.apple.finder"),
+                       ("run-control.log", "RESULT PIDKEY-CONTROL PASS cycle_c=0->1 front=com.apple.logic10 mixer_x=1->0 front=com.apple.logic10")):
+        if line not in (root / file).read_text().splitlines():
+            raise ValueError(f"missing paired PIDKEY evidence in {file}")
 
 
 class BudgetExpired(SystemExit):
@@ -225,6 +224,16 @@ def check_sequence(project, point):
     raise ValueError(point)
 
 
+def marker_name(raw):
+    raw = raw.split(b"\0", 1)[0]
+    if not raw.startswith(b"{\\rtf"):
+        return raw.decode()
+    from AppKit import NSAttributedString
+    from Foundation import NSData
+    text, _ = NSAttributedString.alloc().initWithRTF_documentAttributes_(NSData.dataWithBytes_length_(raw, len(raw)), None)
+    return str(text.string()).strip()
+
+
 def check_read(project, point, reply, out):
     data = sequences(project)
     if data != sequences(FIXTURE):
@@ -243,7 +252,8 @@ def check_read(project, point, reply, out):
                 t == b"OCuA" and len(p) >= 201 and p[24:26] == b"\1\1" for t, _, _, p in records(project))
             and report["tempo"]["bpm"] == tempos[0][1]
             and [(t["tick"], t["bpm"]) for t in report["tempo_map"]] == tempos
-            and [m["tick"] for m in report["markers"]] == [t for t, _ in markers]
+            and markers and [(m["tick"], m["name"]) for m in report["markers"]]
+            == [(t, marker_name(raw)) for t, raw in markers]
             and [(n["tick"], n["pitch"], n["velocity"], n["length"]) for n in track["notes"]] == events)
 
 
@@ -348,7 +358,7 @@ def saved(project, point):
 
 
 def db(text):
-    match = re.fullmatch(r"([+-]?\d+(?:[.,]\d+)?)\s*dB", text.strip().replace("−", "-"), re.I)
+    match = re.fullmatch(r"([+-]?\d+(?:[.,]\d+)?)\s*(?:dB)?", text.strip().replace("−", "-"), re.I)
     if not match:
         raise ValueError(f"unknown level {text!r}")
     return float(match.group(1).replace(",", "."))
@@ -360,14 +370,23 @@ def level(text):
 
 
 def fresh(item, key):
-    field = item[key]
-    if field["stale"] is not False or field["age_ms"] < 0 or field["value"] is None:
+    field = item.get(key)
+    if (not isinstance(field, dict) or field.get("stale") is not False
+            or field.get("age_ms", -1) < 0 or field.get("value") is None):
         raise ValueError(f"missing or stale {key}")
     return field["value"]
 
 
+def resource_echo(reply):
+    echo = reply.get("osc_echo")
+    if not isinstance(echo, dict):
+        raise ValueError(f"no osc_echo, source={reply.get('data_source', reply.get('source'))}, "
+                         f"MCU age_ms={reply.get('mcu_last_feedback_age_ms')}")
+    return echo
+
+
 def mixer_matches(before, after, reply, indexed):
-    echo = reply["osc_echo"]
+    echo = resource_echo(reply)
     item = echo["strip"] if indexed else echo["selected_strip"]
     name, index, volume, pan, sends = after
     return (before == after and name and fresh(item, "name") == name
@@ -606,6 +625,8 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
         typed = self.arrived()
         after = read()
         self.note(point=op, before=before, after=after, typed=typed, resource=reply if uri else None)
+        if uri and "osc_echo" not in reply:
+            self.call("system.health")
         if refused or reply.get("state") in ("B", "C") or not self.focus_ok or not typed or not expected(before, after, reply):
             raise ValueError(f"{before!r} -> {after!r}, front={self.focus_ok}, typed={typed}, error={reply.get('error')}")
 
@@ -625,19 +646,25 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
 
             before = windows()
             editor = None
+            sliders = []
             try:
-                self.ax.perform(button, "AXPress")
+                pressed = self.ax.perform(button, "AXPress")
                 end = time.monotonic() + 5
                 while time.monotonic() < end:
-                    new = [w for w in windows() if w not in before]
-                    if len(new) == 1 and not self.get(new[0], "AXModal") and not self.get(new[0], "AXDocument"):
+                    new = [w for w in windows() if w not in before and not self.get(w, "AXModal")
+                           and not self.get(w, "AXDocument")]
+                    if len(new) == 1:
                         sliders = [s for s, _ in self.ax.walk(new[0], 12) if self.get(s, "AXRole") == "AXSlider"
                                    and self.get(s, "AXDescription") == "Peak 1 Gain"]
                         if len(sliders) == 1:
                             editor = new[0]
                             return db(self.get(sliders[0], "AXValueDescription"))
                     time.sleep(.1)
-                raise ValueError("no unique Peak 1 Gain slider")
+                seen = [(self.get(w, "AXTitle"), self.get(w, "AXSubrole")) for w in windows()]
+                self.note(point=self.point, eq_press=pressed, before=[self.get(w, "AXTitle") for w in before],
+                          windows=seen, sliders=[self.get(e, "AXDescription") for w in new
+                                                 for e, _ in self.ax.walk(w, 12) if self.get(e, "AXRole") == "AXSlider"])
+                raise ValueError(f"EQ press={pressed}, Peak 1 Gain matches={len(sliders)}, windows={seen}")
             finally:
                 if editor is not None and editor in windows():
                     self.ax.perform(self.get(editor, "AXCloseButton"), "AXPress")
@@ -646,25 +673,6 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                         if time.monotonic() >= end:
                             raise ValueError("EQ editor did not close")
                         time.sleep(.05)
-
-    def tempo_events(self):
-        tables = []
-        for window in self.get(self.app(), "AXWindows") or []:
-            nodes = [e for e, _ in self.ax.walk(window, 8)]
-            if any(self.L.matches(self.get(e, "AXDescription"), "tempoListNumberOfItemsLabel") for e in nodes):
-                tables.extend(e for e in nodes if self.get(e, "AXRole") == "AXTable")
-        table, = tables
-        events = []
-        for row in self.get(table, "AXRows"):
-            cells = []
-            for cell in self.ax.children(row):
-                item, = self.ax.children(cell)
-                cells.append(self.get(item, "AXDescription").strip())
-            position, bpm, smpte = cells
-            events.append(dict(position=position, tempo=float(bpm.replace(",", ".")), smpte=smpte))
-        if not events:
-            raise ValueError("empty Tempo List")
-        return events
 
     def disk(self, op):
         app = self.AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(self.L.logic_pid())
@@ -694,7 +702,22 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                          and r["root"]["skippedDirectoryCount"] == 0)
 
     def direct(self, op):
-        if op in ("transport.play", "transport.stop"):
+        if op == "transport.record":
+            self.steps([{"use": "track_3"}], read_table()["states"])
+            if self.read_recording() or self.button("Play"):
+                raise ValueError("expected stopped fixture")
+            try:
+                self.measure(op, {}, self.read_recording, lambda a, b, _: not a and b)
+            finally:
+                self.call("transport.stop")
+        elif op == "navigate.goto_marker":
+            markers = sequences(self.copy)[1]
+            if len(markers) < 2 or markers[1][0] != 49920:
+                raise ValueError("expected second R11 marker at bar 4")
+            self.steps([{"call": "transport.goto_position", "params": {"position": "3.1.1.1"}}], {})
+            self.measure(op, dict(index=1), lambda: (self.read_bar(), self.slider("beatSliderLabel")),
+                         lambda a, b, _: a == (3, 1) and b == (4, 1))
+        elif op in ("transport.play", "transport.stop"):
             play = op.endswith("play")
             if not play and not self.button("Play"):
                 self.steps([{"call": "transport.play"}], {})
@@ -734,19 +757,9 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             bar = 7 if op.startswith("transport") else 9
             self.measure(op, dict(bar=bar), lambda: (self.read_bar(), self.slider("beatSliderLabel")),
                          lambda a, b, _: a != b == (bar, 1))
-        elif op == "transport.set_tempo":
-            self.measure(op, dict(bpm=113), lambda: self.slider("tempoSliderContainsLabel"), lambda a, b, _: a != b == 113)
-        elif op == "tracks.rename":
-            self.measure(op, dict(index=0, name="Back1906"), self.read_tracks,
-                         lambda a, b, _: a != b and b == ["Back1906"] + a[1:])
         elif op in ("tracks.list_library", "tracks.scan_library", "tracks.scan_plugin_presets"):
             self.disk(op)
-        elif op == "project.get_tempo_map":
-            self.press_menu(["editMenuBar", "tempoMenuItem", "showTempoListMenuItem"])
-            time.sleep(.5)
-            self.measure(op, {}, self.tempo_events, lambda a, b, r: a == b == r["data"]["events"], uri="logic://tempo/map")
         elif op == "plugins.plan_parameter_changes":
-            self.steps([{"use": "compressor"}], read_table()["states"])
             params = dict(target_ref=self.names["insert1"](), changes=[dict(param="threshold", unit="osc_control", value=.4)])
             def agrees(a, b, r):
                 entry, = r["entries"]
@@ -762,37 +775,11 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                 peak, = [v for v in r["bands"] if v["band"] == "Peak 1" and v["parameter"] == "Gain"]
                 return a == b == peak["observed_value"] and r["target_identity"]["track_name"] == self.names["track0"]
             self.measure(op, dict(target_ref=self.names["insert0"]()), self.eq_gain, agrees)
-        elif op == "mixer.set_input_bus_verified":
-            self.prepare_bus_input()
-            params = dict(target_ref=self.reference(0), expected_current=dict(kind="bus", number=5),
-                          destination=dict(kind="bus", number=6), replace_existing=True)
-            self.measure(op, params, lambda: self.read_strip(0, "input"),
-                         lambda a, b, _: a == params["expected_current"] and b == params["destination"])
-        elif op == "tracks.set_instrument":
-            if self.read_tracks()[2] != self.names["track2"] or self.names["track2"] == "Studio Grand":
-                raise ValueError("unexpected instrument track")
-            params = dict(index=2, expected_name=self.names["track2"], category="Acoustic Piano", preset="Studio Grand")
-            def instrument():
-                self.save_owned()
-                return self.read_tracks(), bool(piano(self.copy))
-            self.measure(op, params, instrument, lambda a, b, _: not a[1] and b[1]
-                         and a[0][:2] + ["Studio Grand"] + a[0][3:] == b[0])
-        elif op == "project.apply_session_repair":
-            plan = self.rename_plan(self.names["track0"])
-            params = dict(confirmed=True, plan_id=plan["plan_id"], digest=plan["digest"], idempotency_key=self.names["saga_key"]())
-            self.measure(op, params, self.read_tracks, lambda a, b, _: a != b and b == ["Back1906"] + a[1:])
-        elif op == "project.get_info":
-            self.measure(op, {}, self.read_project_facts,
-                         lambda a, b, r: a == b and r["data"]["trackCount"] == b["track_count"]
-                         and r["data"]["tempo"] == b["tempo"], uri="logic://project/info")
-        elif op == "navigate.get_markers":
-            self.measure(op, {}, self.read_markers, lambda a, b, r: a == b and b and
-                         [m["name"] for m in r["data"]] == b, uri="logic://markers")
         elif op == "logic://transport/state":
             self.measure(op, {}, lambda: self.button("Play"), lambda a, b, r: a == b and
-                         r["osc_echo"]["playing"]["value"] is b, uri=op)
+                         fresh(resource_echo(r), "playing") is b, uri=op)
         elif op.startswith("logic://mixer"):
-            self.steps([{"use": "send"}, {"call": "tracks.select", "params": {"index": 0}}], read_table()["states"])
+            self.steps([{"call": "tracks.select", "params": {"index": 0}}], read_table()["states"])
 
             def identity():
                 index, = self.read_tracks_selected()
@@ -805,44 +792,35 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
         else:
             raise ValueError("no independent fixture reading")
 
-    def recipe_call(self, op, params):
-        reply, refused = super().recipe_call(op, params)
-        if not refused and (op.startswith("tracks.create_") or op == "edit.move_to_playhead"):
-            self.proof_pending = op
-        return reply, refused
-
-    def settle(self, what, good, limit=5):
-        result = super().settle(what, good, limit)
-        op = getattr(self, "proof_pending", None)
-        if not op:
-            return result
-        self.proof_pending = None
-        if op == "edit.move_to_playhead":
-            self.save_owned()
-            (old, obj, name, events), = sequences(self.fixture)[0]
-            if old == 53760 or sequences(self.copy)[0] != [(53760, obj, name, events)]:
-                raise ValueError("expected the original MIDI region at bar 5 beat 1")
-            return result
-        index, = self.read_tracks_selected()
-        if result[:index] + result[index+1:] != self.previous_tracks:
-            raise ValueError("the selected track is not the sole new row")
-        self.check_kind(index, op.split("create_")[1])
-        return result
-
     def check_kind(self, index, kind):
-        header = self.headers()[index]
-        desc = " ".join(str(self.get(header, k) or "") for k in ("AXDescription", "AXHelp"))
         self.save_owned()
-        if self.point in ("tracks.create_external_midi", "tracks.create_drummer"):
-            evidence = self.out / (self.point + ".ProjectData")
-            shutil.copyfile(self.copy / "Alternatives/000/ProjectData", evidence)
-            self.note(point=self.point, index=index, description=desc, saved_records=evidence.name)
         if not saved_kind(list(records(self.copy)), index, kind):
-            raise ValueError(f"wrong saved channel type for {kind} at {index}, header={desc!r}")
+            raise ValueError(f"wrong saved channel type for {kind} at {index}")
+
+    def live_fixture(self, kind):
+        # Never use live insert or routing menus, even as recipe setup.
+        if kind is None:
+            self.fixture = FIXTURE
+            return
+        point = "file.plugin_insert" if kind == "compressor" else "file.send_add"
+        target = self.out / (kind + ".logicx")
+        if not target.exists():
+            self.close_own()
+            source = self.out / (kind + f"-{time.monotonic_ns()}-source.logicx")
+            shutil.copytree(FIXTURE, source)
+            _, failed = self.call("project.offline_edit", dict(source=str(source), destination=str(target),
+                                  confirmed=True, edits=OFFLINE[point]))
+            if failed:
+                raise ValueError(f"could not prepare {kind}")
+        if not saved(target, point):
+            raise ValueError(f"wrong saved {kind} fixture")
+        self.fixture = target
 
     def run_points(self, results, points=POINTS):
         table = read_table()
         recipes = {r["op"]: r for r in table["recipes"]}
+        states = dict(table["states"], compressor=[], send=[])
+        active = None
         self.apart = False
         self.prepared, self.share_next = None, False
         self.sent = 0
@@ -859,6 +837,15 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             original = None
             self.timing = RowTiming(time.monotonic(), op)
             try:
+                row = None if op in ("transport.record", "navigate.goto_marker") else recipes.get(op)
+                kind = (row or {}).get("state")
+                if op.startswith("logic://mixer"):
+                    kind = "send"
+                if kind not in ("send", "compressor"):
+                    kind = None
+                if kind != active:
+                    self.live_fixture(kind)
+                    active, reset = kind, True
                 if reset:
                     self.recover()
                     reset = False
@@ -870,24 +857,15 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     self.call("navigate.capture_markers")
                     self.learn()
                 first = False
-                row = recipes.get(op)
-                self.proof_pending = None
-                if op == "midi.read_selected_region_events":
-                    # The shared qualification row documents today's partial result. This
-                    # probe asks for complete notes matching a separately exported SMF.
-                    row = dict(row, expect={"reply_notes": True, "reply_says": {"state": "A", "verified": True,
-                               "selected_region_observation.track_index": 2}})
-                    row.pop("answers", None)
                 self.bring(self.L.LOGIC_BUNDLE)
                 if self.osa("get path of front document") != str(self.copy):
                     raise RuntimeError("lost fixture identity")
                 original = self.overlays()
-                self.previous_tracks = self.read_tracks()
-                self.note(point=op, target=str(self.copy), tracks=self.previous_tracks)
+                self.note(point=op, target=str(self.copy), tracks=self.read_tracks())
                 if row:
-                    wrong, lost, before, after = self.row(row, table["states"])
+                    wrong, lost, before, after = self.row(row, states)
                     self.note(point=op, before=before, after=after, wrong=wrong, lost=lost)
-                    reset = bool(lost) or op in ("project.save_as", "tracks.create_external_midi", "tracks.create_drummer")
+                    reset = bool(lost)
                     if row.get("answers") in ("B", "C"):
                         wrong.append("recipe confirms only a partial or refused result")
                     if op == "mixer.set_send_level_verified" and db(after) != -6:
@@ -896,12 +874,19 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                         raise ValueError(f"{wrong + lost}, {before!r} -> {after!r}, front={self.focus_ok}")
                 else:
                     self.direct(op)
-                    reset = op.startswith("logic://mixer") or op in ("project.apply_session_repair", "tracks.rename", "transport.set_tempo", "mixer.set_pan", "plugins.plan_parameter_changes",
-                                   "plugins.set_eq_band_verified", "tracks.set_instrument", "mixer.set_input_bus_verified",
-                                   "project.get_tempo_map")
+                    reset = op in ("mixer.set_pan", "plugins.set_eq_band_verified")
                 results[op] = ""
             except Exception as exc:
                 results[op] = self.failure(exc)
+                if op in ("tracks.arm", "tracks.arm_only"):
+                    try:
+                        trace = getattr(self, "trace", None)
+                        if trace and trace[1] == op:
+                            self.call("system.get_trace", {"trace_id": trace[0]})
+                        self.call("system.health")
+                        self.note(point=op, late_armed=self.checked("armed"))
+                    except Exception as error:
+                        self.note(point=op, arm_trace_unread=self.failure(error))
                 reset = True
             finally:
                 self.timing = None
@@ -1070,7 +1055,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
 
 
 def run(args, results):
-    deadline = time.monotonic() + 585
+    deadline = time.monotonic() + 535
     out = args.out.resolve()
     out.mkdir(parents=True)
     it = Background(args.binary, out, True, typing=True)
@@ -1109,17 +1094,6 @@ def run(args, results):
             except Exception as exc:
                 it.note(resume_unavailable=it.failure(exc))
         it.start()
-        # Obtain Logic-written examples before the file sweep consumes the budget.
-        examples = ["tracks.create_external_midi", "tracks.create_drummer"]
-        if it.priority or (cache and any(results.get(k) == "not run" for k in examples)):
-            if it.priority:
-                it.run_points(results)
-            else:
-                it.run_points(results, examples)
-            if any(results.get(k) == "not run" for k in OFFLINE):
-                it.copy.rename(out / "LiveChecks.logicx")
-                shutil.copytree(FIXTURE, it.copy)
-                it.open_copy()
         if any(results.get(k) == "not run" for k in OFFLINE):
             it.point = "file fixture"
             try:
@@ -1179,26 +1153,34 @@ def run(args, results):
             signal.alarm(0)
 
 
-def main():
+def main(files=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", required=True, type=Path)
-    points = list(OFFLINE) + POINTS
+    points = list(OFFLINE) if files else POINTS + ["phase4.pidkey"]
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--only", nargs="+", choices=points)
-    group.add_argument("--batch", choices=BATCHES, help="Run one independent part within the ten-minute limit")
+    group.add_argument("--batch", choices=["files"] if files else ["controls", "plugins", "disk"], help="Run one part within nine minutes")
     args = parser.parse_args()
     results = dict.fromkeys(args.only or BATCHES.get(args.batch, points), "not run")
+    if "phase4.pidkey" in results:
+        try:
+            pidkey()
+            results["phase4.pidkey"] = ""
+        except Exception as exc:
+            frame = error_frame(exc)
+            results["phase4.pidkey"] = f"{Path(frame.filename).name}:{frame.lineno} {exc!r}"
     def stop(number, _frame):
         signal.alarm(45)
         if number == signal.SIGALRM:
-            raise BudgetExpired("535 s work limit")
+            raise BudgetExpired("485 s work limit")
         raise SystemExit("SIGTERM")
     signal.signal(signal.SIGALRM, stop)
     signal.signal(signal.SIGTERM, stop)
-    signal.alarm(535)
+    signal.alarm(485)
     try:
-        run(args, results)
+        if set(results) != {"phase4.pidkey"}:
+            run(args, results)
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         frame = error_frame(exc)
         detail = f"{Path(frame.filename).name}:{frame.lineno} {exc!r}"

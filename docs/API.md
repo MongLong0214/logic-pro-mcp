@@ -177,6 +177,8 @@ successful refresh clears the old key. Clients must accept historical payloads w
 
 ### `logic_tracks`
 
+On Logic 13, live track creation, deletion, renaming, colour changes, instrument browsing and plug-in insertion or removal can bring Logic to the front. Use `project.offline_edit` for supported edits on a closed project. Background `arm` and `arm_only` can leave the track unarmed. Check the observed arm state before recording.
+
 Use explicit indices or names. Track mutation fails closed when the target cannot be identified or read back.
 
 Common commands: `select`, `create_audio`, `create_instrument`, `create_drummer`, `create_external_midi`, `delete`, `duplicate`, `rename`, `mute`, `solo`, `arm`, `arm_only`, `record_sequence`, `set_automation`, `set_instrument`, `set_input_monitoring`, `list_library`, `scan_library`, `resolve_path`, `scan_plugin_presets`.
