@@ -5592,7 +5592,7 @@
    "rationale": "During recording the audio and instrument track headers expose the Record Enable checkbox under this description. Its AXValue supplies the arm state.",
    "roles": ["AXCheckBox"],
    "reads": ["description"],
-   "match": "exact",
+   "match": "prefix",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Record Enable, recording", "ko-KR": "strings:ko:ships_up_to_case:녹음 중 녹음 활성화", "ja-JP": "strings:ja:ships_up_to_case:録音中に録音を可能にする", "de-DE": "strings:de:ships_up_to_case:Aufnahme aktiviert, Aufnahme läuft", "es-ES": "strings:es:ships_up_to_case:Activar grabación, grabación", "fr-FR": "strings:fr:ships_up_to_case:Enregistrement activé, enregistrement", "it-IT": "strings:it:ships_up_to_case:Abilita registrazione, registrazione in corso", "pt-BR": "strings:pt:ships_up_to_case:Ativar Gravação, gravando", "zh-CN": "strings:zh_CN:ships_up_to_case:录音启用，正在录音", "zh-TW": "strings:zh_TW:ships_up_to_case:錄音啟用, 錄製"}
   },
