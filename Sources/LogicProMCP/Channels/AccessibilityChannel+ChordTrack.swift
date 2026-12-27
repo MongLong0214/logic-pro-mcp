@@ -353,6 +353,7 @@ extension AccessibilityChannel {
                                          sleep: @Sendable (UInt64) async -> Void) async -> (wasShown: Bool, lane: AXUIElement)? {
         guard owner.held(runtime), let lanes = chordLanes(runtime: runtime), owner.held(runtime), lanes.count <= 1 else { return nil }
         if let lane = lanes.first { return (true, lane) }
+        guard OperationTraceContext.canPrepareMenu else { return nil }
         // The item belongs to the Tracks window and stays disabled while another window is Logic's main
         // one, such as the Marker List.
         if let app = AXLogicProElements.appRoot(runtime: runtime),
@@ -362,7 +363,8 @@ extension AccessibilityChannel {
             _ = AXHelpers.performAction(owner.element, kAXRaiseAction, runtime: runtime.ax)
             await sleep(100_000_000)
         }
-        guard !Task.isCancelled, let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime) else { return nil }
+        guard !Task.isCancelled, let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime),
+              OperationTraceContext.canPrepareMenu else { return nil }
         attempted = true
         Press.once(item, runtime: runtime.ax) // the lane decides (#1991)
         for look in 0..<24 {
@@ -372,7 +374,7 @@ extension AccessibilityChannel {
             // A press on an item that is still disabled only refreshes its menu, and Logic then replaces
             // the item and its title (LB-149). The lane reads as absent, so a press on the new item shows it.
             if [1, 3, 5].contains(look), !Task.isCancelled, chordLanes(runtime: runtime)?.isEmpty == true,
-               let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime) {
+               let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime), OperationTraceContext.canPrepareMenu {
                 Press.once(item, runtime: runtime.ax)
             }
         }
@@ -753,6 +755,10 @@ extension AccessibilityChannel {
             return .error(HonestContract.encodeStateC(error: .unsupportedState,
                 hint: "A popover is already open in Logic; nothing was written.", extras: extras))
         }
+        guard OperationTraceContext.canPrepareMenu else {
+            return .error(HonestContract.encodeStateC(error: OperationTraceContext.menuChoiceError,
+                hint: "Stopped before showing the Chord Track.", extras: extras))
+        }
         var attempted = false
         guard let shown = await revealChordTrack(owner: owner, runtime: runtime, attempted: &attempted, sleep: sleep) else {
             if attempted {
@@ -849,6 +855,9 @@ extension AccessibilityChannel {
                 guard !Task.isCancelled, drive.frontmost(), sameWindow() else {
                     return await refuse(.readbackUnavailable, "Cannot inspect the playhead display.")
                 }
+                guard OperationTraceContext.canPrepareMenu else {
+                    return await refuse(OperationTraceContext.menuChoiceError, "Stopped before changing the display.")
+                }
                 switch drive.selectFullDisplay() {
                 case .unavailable:
                     break
@@ -880,6 +889,9 @@ extension AccessibilityChannel {
                 guard sameWindow(), drive.frontmost(), drive.position() == position, !Task.isCancelled else {
                     return await refuse(.readbackUnavailable, "Stopped transport changed before the playhead move.")
                 }
+                guard OperationTraceContext.canPrepareMenu else {
+                    return await refuse(OperationTraceContext.menuChoiceError, "Stopped before moving the playhead.")
+                }
                 original = position
                 guard await drive.move(requested), drive.position() == requested else {
                     return await refuse(.readbackUnavailable, "The playhead move was not verified.")
@@ -901,7 +913,7 @@ extension AccessibilityChannel {
             if all.indices.contains(index + 1) {
                 guard let next = all[index + 1].start, next.remainder.isEmpty else { return nil }
                 let position = "\(next.bar).\(next.beat).1.1"
-                guard sameWindow(), await drive.move(position), drive.position() == position else { return nil }
+                guard sameWindow(), OperationTraceContext.canPrepareMenu, await drive.move(position), drive.position() == position else { return nil }
                 to = offset()
             }
             guard let to, let group = frame(chord.element, runtime: runtime), from >= -1, to > from + 4, to <= group.width + 1 else { return nil }

@@ -259,6 +259,22 @@ def exchange(host, op, params, side):
             body = json.loads(reply["result"]["content"][0]["text"])
             if not isinstance(body, dict):
                 raise ValueError("missing receipt")
+            # A terminal request can still have an active worker owning UI cleanup.
+            if body.get("underlying_operation_stopped") is False and any(k == "route" for _, k in events):
+                while True:
+                    drain()
+                    if any(k == "released" for _, k in events):
+                        break
+                    if time.monotonic() >= end or host.server.poll() is not None:
+                        raise TimeoutError("worker release not witnessed after terminal reply")
+                    time.sleep(.02)
+        except KeyboardInterrupt:
+            drain()
+            if host.record_probe:
+                host.note(interrupted_exchange=op, side=side, fired=fired, reply=body,
+                          event_ms=[(k, round((t-events[0][0])/1e6, 2)) for t, k in events],
+                          deadline_timing=host.deadline_timing, popup_samples=samples)
+            raise
         except (TimeoutError, EOFError, ValueError, KeyError, IndexError, subprocess.TimeoutExpired) as exc:
             error = failure(exc)
         drain()
@@ -291,6 +307,8 @@ def judge(op, side, result):
         if late:
             ok = agrees(op, before, after, body, deadline=side == "deadline_after",
                         destination=result.get("destination"))
+            if op == "edit.write_chord":
+                ok = ok and result["ui_before"]["playhead"] == result["ui_after"]["playhead"]
             if op == "mixer.set_input_bus_verified":
                 ok = ok and result["ui_before"]["regions_selected"] == result["ui_after"]["regions_selected"]
             if op == "plugins.get_inventory":
@@ -448,9 +466,20 @@ class LiveMenu(Probe):
             lists = children(inspector, "AXList")
             if len(lists) != 1:
                 raise RuntimeError(f"Inspector lists={len(lists)}")
+            self.note(inspector_tree=[(depth, describe(e)) for group in children(lists[0], "AXGroup")
+                                      for header in children(group, "AXGroup")
+                                      for e, depth in self.ax.walk(header, 7)])
             sections = []
             for group in children(lists[0], "AXGroup"):
                 for header in children(group, "AXGroup"):
+                    for scroll in children(header, "AXScrollArea"):
+                        for title in children(scroll, "AXButton"):
+                            label, _, name = (self.get(title, "AXDescription") or "").partition(", ")
+                            if not name.strip() or not label_matches(label, LABELS["regionHelpKeyword"]):
+                                continue
+                            for disclosure in children(title, "AXButton"):
+                                if self.get(disclosure, "AXDescription") == label:
+                                    sections.append((title, disclosure, []))
                     buttons = children(header, "AXButton")
                     for button in buttons:
                         label = self.get(button, "AXDescription") or ""
@@ -465,7 +494,6 @@ class LiveMenu(Probe):
                         if static or titles:
                             sections.append((header, button, titles))
             if len(sections) != 1:
-                self.note(inspector_tree=[(depth, describe(e)) for e, depth in self.ax.walk(inspector, 5)])
                 raise RuntimeError(f"Region sections={len(sections)}, see grid_candidates")
             header, button, titles = sections[0]
             controls = [e for e in self.ax.children(header) if e != button and e not in titles
@@ -757,7 +785,7 @@ class LiveMenu(Probe):
                 raise RuntimeError("lost fixture")
             if not state["windows"]:
                 raise RuntimeError("no visible project window")
-            if self.op == "edit.create_region":
+            if self.op in ("edit.create_region", "edit.write_chord"):
                 state["playhead"] = self.playhead()
             state.update(self.snapshot(), library=self.read_library_visible(), inspector=self.read_inspector_visible(),
                          editors=self.read_editors_visible(), playing=self.read_playing(), recording=self.read_recording())
@@ -1126,6 +1154,7 @@ def probe_signatures():
     here = Path(__file__).parent
     shared = [fixture_files(FIXTURE), sha256(LEDGER), sha256(here / "logic_live_ax.py")]
     owners = {name: {op} for op, names in PROBE_PRIVATE.items() for name in names.split()}
+    owners["playhead"] = owners["playhead_sample"] = {"edit.create_region", "edit.write_chord"}
     owners["prepare_bus_input"] = owners["input_bus_leaf"] = {"mixer.set_output_verified", "mixer.set_input_bus_verified"}
     owners["insert_slots"] = {"mixer.insert_plugin", "mixer.remove_plugin"}
     owners["read_aux_setup"] = {"mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified"}
@@ -1378,8 +1407,14 @@ if fault not in ("no choice", "late"):
         log("cancel", 4)
     if fault == "crossed":
         log("choice", 5)
+if fault in ("delayed", "unreleased"):
+    body["underlying_operation_stopped"] = False
 if fault != "lost":
-    print(json.dumps(dict(jsonrpc="2.0", id=request["id"], result=dict(content=[dict(text=json.dumps(body))]))))
+    print(json.dumps(dict(jsonrpc="2.0", id=request["id"], result=dict(content=[dict(text=json.dumps(body))]))), flush=True)
+if fault == "delayed":
+    import time
+    time.sleep(.05)
+    log("released", 6)
 """
 
 
@@ -1423,7 +1458,7 @@ class FakeMenu(LiveMenu):
         assert self.op == "mixer.set_output_verified"
 
     def ui(self):
-        return dict(library=False, regions_selected=[0], mixer=self.op == "plugins.get_inventory" and self.number > 0 and self.side in LATE)
+        return dict(library=False, regions_selected=[0], playhead=1, mixer=self.op == "plugins.get_inventory" and self.number > 0 and self.side in LATE)
 
     def read(self, what=None):
         return next(self.samples)
@@ -1500,6 +1535,11 @@ def check_edges():
     header["children"] = (node("Button", "Region, MIDI 리전", value="Expanded"),
                           node("Button", "Region", value="Expanded"), *header["children"][2:])
     assert LiveMenu.grid(reader)["grid"] == "Off"
+    flat = header["children"]
+    title = node("Button", "Region, MIDI 리전", *flat[1:])
+    header["children"] = (node("ScrollArea", "", title, node("Button", "Track, Other")),)
+    assert LiveMenu.grid(reader)["grid"] == "Off"
+    header["children"] = flat
     inspector["children"][0]["children"][0]["children"] += (header,)
     try:
         LiveMenu.grid(reader)
@@ -1720,7 +1760,12 @@ def check_edges():
     old, new, receipt = SAMPLES[op]
     for wrong in [[["untitled", 1, 7]], [["untitled", 2, 8]]]:
         assert not agrees(op, old, wrong, dict(receipt, cancel_received="after_change"))
+    delayed = fake_attempt("edit.write_chord", "deadline", fault="delayed")
+    assert delayed["events"][-1][1] == "released", delayed
+    missing = fake_attempt("edit.write_chord", "deadline", fault="unreleased")
+    assert "worker release not witnessed" in missing["error"], missing
     late_chord = fake_attempt("edit.write_chord", "after")
+    assert judge("edit.write_chord", "after", dict(late_chord, ui_after={"playhead": 7})) == "failed"
     del late_chord["reply"]["steps_confirmed"]
     assert judge("edit.write_chord", "after", late_chord) == "failed"
     assert chord_rows(LABELS, "Chord group c major", "3 bars 1 beat") == [[3, 1, "c major"]]

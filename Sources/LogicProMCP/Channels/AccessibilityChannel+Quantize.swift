@@ -478,7 +478,23 @@ extension AccessibilityChannel {
         var matches: [(AXUIElement, AXUIElement, [AXUIElement])] = []
         for group in try children(lists[0], "AXGroup") {
             for header in try children(group, "AXGroup") {
-                let contents = try quantizeChildren(header, ax)
+                // The scrolling Inspector wraps each section in its full-width
+                // title. Keep Track controls out of the Region disclosure's scope.
+                let direct = try quantizeChildren(header, ax)
+                for scroll in direct where try role(scroll) == "AXScrollArea" {
+                    for title in try children(scroll, "AXButton") {
+                        guard let text = try description(title), let split = text.range(of: ", "),
+                              AXLocalePolicy.regionHelpKeyword.matches(String(text[..<split.lowerBound])),
+                              !text[split.upperBound...].trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+                        let nested = try quantizeChildren(title, ax)
+                        for disclosure in nested where try role(disclosure) == "AXButton" {
+                            guard let label = try description(disclosure),
+                                  label == String(text[..<split.lowerBound]) else { continue }
+                            matches.append((group, disclosure, nested))
+                        }
+                    }
+                }
+                let contents = direct
                 for button in contents where try role(button) == "AXButton" {
                     guard let label = try description(button), AXLocalePolicy.regionHelpKeyword.matches(label) else { continue }
                     // The full-width title can be a second button ("Region, <name>").
