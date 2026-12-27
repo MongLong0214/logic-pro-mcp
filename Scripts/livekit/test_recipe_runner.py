@@ -85,7 +85,7 @@ class FastRunTests(unittest.TestCase):
                     if e=="button":
                         if fault == "no_menu": return 0
                         tree["area"].append("menu")
-                        if fault in ("input_error","send_error","error_wrong_owner"): return -25204
+                        if fault in ("send_error","error_wrong_owner"): return -25204
                         if fault=="moved": tree["strip"].clear()
                         return -25204 if fault in ("late_ack", "missing_leaf") else 0
                     if (e, action)==("menu","AXCancel"):
