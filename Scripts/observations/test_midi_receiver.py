@@ -15,6 +15,8 @@ from Scripts.observations import midi_receiver as probe
 KEY = "2026-12-14-issue-1692-midi-receiver.json"
 DOCS = ROOT / "docs/observations"
 CATALOG = json.loads((ROOT / "docs/locale/ui-labels.json").read_text())
+# The retained run is judged by the Logic its record names. A later version step does not make it another run.
+CATALOG["logic"] = {key: json.loads((DOCS / KEY).read_text())["host"][key] for key in ("app", "version", "build")}
 CLOCK = {"numer": 1, "denom": 1}
 
 
