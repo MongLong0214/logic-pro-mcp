@@ -1,3 +1,4 @@
+import AudioToolbox
 import CryptoKit
 import Foundation
 import MCP
@@ -286,11 +287,30 @@ enum OfflineOrganize {
     // A slot's short display name can be supplied by a different manufacturer.
     // Only Logic's coded components have a measured group mapping.
     static func instrumentName(_ identity: OfflinePlugins.Identity) -> String? {
+        if case .au(let type, let subtype, let manufacturer) = identity {
+            guard type == "aumu" || type == "augn", subtype.utf8.count == 4, manufacturer.utf8.count == 4 else { return nil }
+            if manufacturer == OfflinePlugins.codedMaker, type == "aumu" {
+                let names = Set(OfflinePlugins.codedNames.filter { $0.key.hasPrefix(subtype) }.values)
+                return names.count == 1 ? names.first : nil
+            }
+            // Resolve a non-native AU by all three exact codes, without loading it.
+            func code(_ text: String) -> UInt32 { text.utf8.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) } }
+            var description = AudioComponentDescription(componentType: code(type), componentSubType: code(subtype),
+                componentManufacturer: code(manufacturer), componentFlags: 0, componentFlagsMask: 0)
+            var registered: Unmanaged<CFString>?
+            guard description.componentSubType != 0, description.componentManufacturer != 0,
+                  let component = AudioComponentFindNext(nil, &description),
+                  AudioComponentFindNext(component, &description) == nil,
+                  AudioComponentCopyName(component, &registered) == noErr, let registered else { return nil }
+            let full = registered.takeRetainedValue() as String
+            let label = full.components(separatedBy: ": ").last ?? full
+            return instrumentGroup[label] == nil ? nil : label
+        }
         guard case .coded(let code, let variant?) = identity else { return nil }
         return OfflinePlugins.codedNames[code + String(variant)]
     }
 
-    private static func instruments(_ data: LogicProjectData) -> [Int: OfflinePlugins.Identity] {
+    static func instruments(_ data: LogicProjectData) -> [Int: OfflinePlugins.Identity] {
         let records = OfflinePlugins.records(data.bytes)
         guard let base = try? OfflinePlugins.propertyKeyBase(records) else { return [:] }
         let first = OfflinePlugins.slotIndexBase(records)
@@ -384,7 +404,7 @@ enum OfflineOrganize {
             let mine = regions.filter { $0.trackObject == row.objectID }
             let evidence = Self.evidence(name: name, type: type, patch: owner.flatMap { patches[$0] },
                                          players: mine.compactMap { $0.kind == .audio ? nil : players[$0.slot] }, instrument: instrument)
-            let decided = decide(evidence)
+            let decided = type == .softwareInstrument && !evidence.contains(where: { $0.sure }) ? nil : decide(evidence)
             let group: SessionOrganizePlanner.Group, signal: String
             if let g = overrides[label]?.group { (group, signal) = (g, "override") } else { (group, signal) = (decided?.group ?? .other, decided?.signal ?? "none") }
             if signal == SessionOrganizePlanner.Signal.none.rawValue {

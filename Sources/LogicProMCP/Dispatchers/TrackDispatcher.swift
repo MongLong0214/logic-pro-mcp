@@ -82,6 +82,19 @@ struct TrackDispatcher: OperationTraceDispatching {
         return nil
     }
 
+    static func mixerReturnFailed(_ result: CallTool.Result) -> CallTool.Result {
+        var extras: [String: Any] = ["mixer_restoration": "not_restored", "safe_to_retry": false]
+        if case .text(let raw, _, _) = result.content.first, let prior = decodedJSONObject(raw) {
+            if prior["state"] as? String == "C" {
+                return toolTextResult(HonestContract.jsonString(prior.merging(extras) { _, new in new }), isError: true)
+            }
+            extras["operation_result"] = prior
+            extras["write_attempted"] = prior["write_attempted"]
+            extras["inverse"] = prior["inverse"]
+        }
+        return toolTextResult(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras), isError: true)
+    }
+
     static func handle(
         command: String,
         params: [String: Value],
@@ -102,7 +115,7 @@ struct TrackDispatcher: OperationTraceDispatching {
         liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)? = nil
     ) async -> CallTool.Result {
         let needsSelection = ["rename", "delete", "duplicate", "set_instrument", "set_color_verified"].contains(command)
-        let result = await ControlSelection.withSelectionLoan(enabled: needsSelection) {
+        let result = await ControlSelection.withSelectionLoan(enabled: needsSelection, onFailure: mixerReturnFailed) {
             await dispatchTrack(command: command, params: params, router: router, cache: cache,
                                 targetRegistry: targetRegistry, dialogPresent: dialogPresent,
                                 liveTrackName: liveTrackName, liveTrackNames: liveTrackNames, liveTrackArms: liveTrackArms)

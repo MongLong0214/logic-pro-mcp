@@ -861,6 +861,10 @@ struct ProductionSagaStepExecutor: SagaStepExecutor {
             response = await ApprovedSessionRepair.$current.withValue(approvedSessionRepair) {
                 await NavigateDispatcher.handle(command: "toggle_view", params: params, router: router, cache: cache)
             }
+        case _ where approvedSessionRepair?.isLayoutStep(step) == true && approvedSessionRepair?.supports(step) == true:
+            response = await approvedSessionRepair!.performLayout(step, router: router)
+        case .tracksSetColorVerified where approvedSessionRepair?.supports(step) == true:
+            response = await approvedSessionRepair!.performColor(step, router: router)
         case .tracksRename where approvedSessionRepair?.supports(step) == true:
             response = await approvedSessionRepair!.performName(step, router: router,
                 restoredInput: inputBus?.restoredInputForNamePresentation())

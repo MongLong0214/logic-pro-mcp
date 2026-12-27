@@ -687,8 +687,8 @@ extension OperationRegistry {
                 "path": .unconstrained("an absolute .logicx path of a closed project; instead of snapshot_id", sample: .string("/tmp/lpm-1688.logicx")),
                 "overrides": .unconstrained("checked by SessionOrganizePlanner.parseOverrides, with path by OfflineOrganize.parseOptions"),
                 "order": .unconstrained("with path: channel labels in the wanted order"),
-                "steps": .unconstrained("with path: any of name, color, order, stack; all when left out"),
-                "stack_type": .unconstrained("with path: folder (default) or summing"),
+                "steps": .unconstrained("any of name, color, order, stack; all when left out"),
+                "stack_type": .unconstrained("folder (default) or summing"),
             ], required: [["snapshot_id", "path"]]),
             // #1906 phase 3: OfflineProjectEditor.parse checks every edit and refuses before any write.
             "project.offline_read": .init(params: [
@@ -732,6 +732,7 @@ extension OperationRegistry {
                 // A retained plan by id, or a retained inspection with a policy to plan from.
                 required: [["plan_id", "snapshot_id+policy"]]),
             "project.apply_session_repair": .init(params: [
+                "save": .unconstrained("required true only for an approved plan that saves track colors"),
                 "plan_id": .unconstrained("checked against the retained canonical plan", sample: .string("plan_unavailable")),
                 "digest": .unconstrained("checked against the exact retained digest", sample: .string(String(repeating: "0", count: 64))),
                 "confirmed": .unconstrained("must be exactly true before execution", sample: .bool(true)),

@@ -6,6 +6,101 @@ import MCP
 
 @Suite("Issue1688 organize dry-run plan")
 struct Issue1688OrganizePlanTests {
+    @Test(arguments: [true, false])
+    func nativeSortAndStackFollowTheExactPreview(summing: Bool) throws {
+        let tracks = [input(0, "Cello"), input(1, "Alto"), input(2, "Bass")]
+        let members = ["trk_1", "trk_2"]
+        let initial: [[String: Any]] = [
+            ["kind": "move", "executable": false],
+            ["kind": "stack", "members": members, "executable": false]]
+        var steps = initial
+        let sorted = members + ["trk_0"]
+        let plan = SessionOrganizePlanner.nativeLayout(steps: &steps, inputs: tracks, desired: sorted, summing: summing, inverse: .audioChannel)
+        var unproven = initial
+        let refused = SessionOrganizePlanner.nativeLayout(steps: &unproven, inputs: tracks,
+            desired: sorted, summing: summing)
+        #expect(refused.order == ["trk_0", "trk_1", "trk_2"])
+        #expect(plan.actions.first?.objectValue?["inverse_criterion"] == .string("audio_channel"))
+        #expect(plan.order == sorted)
+        #expect(plan.actions.compactMap { $0.objectValue?["kind"]?.stringValue } == ["sort", "stack"])
+        let stack = try #require(plan.actions.last?.objectValue)
+        #expect(stack["stack"] == .string(summing ? "summing" : "folder"))
+        #expect(stack["members"] == .array(members.map(Value.string)))
+        #expect(stack["parent_before"] == .string("root"))
+        #expect(stack["parent_after"] == stack["id"])
+        if summing {
+            let aux = try #require(stack["new_aux"]?.objectValue)
+            #expect(aux["sources"] == stack["members"])
+            #expect(aux["output"] == .string("original_common_output"))
+        } else {
+            #expect(stack["new_aux"] == nil)
+        }
+        var blocked = initial
+        blocked[1]["members"] = ["trk_0", "trk_2"]
+        let arbitrary = SessionOrganizePlanner.nativeLayout(steps: &blocked, inputs: tracks,
+            desired: ["trk_2", "trk_1", "trk_0"], summing: summing)
+        #expect(arbitrary.actions.isEmpty)
+        #expect(blocked[1]["reason"] as? String == "deferred_969_noncontiguous_members")
+    }
+
+    @Test func paletteSaveIsPartOfTheApprovedDigest() throws {
+        let naming = #"{"steps":[{"kind":"name","id":"n"}],"executable":true}"#
+        func plan(_ index: Int) throws -> ProjectSessionAudit.CanonicalRepairPlan {
+            try SessionOrganizePlanner.includingColors([.object(["kind": .string("color"),
+                "after": .object(["color": .int(index)])])], in: naming)
+        }
+        let first = try plan(73)
+        let second = try plan(81)
+        #expect(first.digest != second.digest)
+        var args: [String: Value] = ["plan_id": .string(first.id), "confirmed": .bool(true),
+            "digest": .string(first.digest), "idempotency_key": .string("palette-test")]
+        #expect(ApprovedSessionRepair.ApplyRequest.parse(args) == nil)
+        args["save"] = .bool(true)
+        #expect(ApprovedSessionRepair.ApplyRequest.parse(args) != nil)
+        let body = try #require(try JSONDecoder().decode(Value.self, from: Data(first.json.utf8)).objectValue)
+        #expect(body["preview"] == body["steps"])
+        #expect(body["steps"]?.arrayValue?.first?.objectValue?["kind"] == .string("color"))
+    }
+
+    @Test func instrumentKeywordAloneDoesNotAuthorizeEdits() throws {
+        let tracks = [input(0, "Kick", .softwareInstrument), input(1, "Snare", .softwareInstrument)]
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: tracks, overrides: [])
+        let actions = try #require(plan["steps"] as? [[String: Any]])
+        #expect(actions.isEmpty)
+        #expect(OfflineOrganize.instrumentName(.au(type: "aumu", subtype: "ANML", manufacturer: "CLEM")) == "Drum Kit Designer")
+        #expect(OfflineOrganize.instrumentName(.au(type: "aumu", subtype: "InWr", manufacturer: "CLEM")) == nil)
+    }
+
+    @Test func colorKeepsAndReceiverInventoryAreRetained() throws {
+        let naming = #"{"steps":[{"kind":"name","id":"n"}],"executable":true}"#
+        let color = Value.object(["color": .int(73)])
+        let keep = Value.object(["kind": .string("color"), "before": color, "after": color])
+        let aux = Value.object(["count": .int(1)])
+        let stack = Value.object(["kind": .string("stack"), "new_aux": aux])
+        let plan = try SessionOrganizePlanner.includingColors([keep], layout: [stack], in: naming)
+        let body = try #require(try JSONDecoder().decode(Value.self, from: Data(plan.json.utf8)).objectValue)
+        #expect(body["color_keeps"] == .array([keep]))
+        #expect(body["new_object_inventory"] == .array([aux]))
+        #expect(body["steps"]?.arrayValue?.count == 2)
+    }
+
+    @Test func admissionReservesTheNextOperationsReadback() {
+        let step = SagaStep(operationID: .tracksStack, targetRef: nil, params: [:],
+                            expectedInverse: .init(operationID: .tracksStack, valueParameter: "grouped"))
+        #expect(ApprovedSessionRepair.stepBudget(step) == 2 * DeadlineClass.medium.seconds)
+        #expect(ApprovedSessionRepair.stepBudget(step) > ApprovedSessionRepair.nameStepBudget)
+    }
+
+    @Test func savedEvidenceWinsOverEditableName() throws {
+        let input = SessionOrganizePlanner.Input(trackIndex: 0, name: "Kick", type: .softwareInstrument,
+            isStackHeader: false, targetRef: "trk_a", evidence: [
+                .init(signal: "instrument", value: "Bass", group: .bass, sure: true)])
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: [input], overrides: [])
+        let row = try #require((plan["tracks"] as? [[String: Any]])?.first)
+        #expect(row["group"] as? String == "bass")
+        #expect(row["signal"] as? String == "instrument")
+    }
+
     @Test(arguments: [30, 60, 128, 129])
     func wholeNamingIntent(count: Int) throws {
         let steps: [[String: Any]] = (0..<count).map { i in
@@ -108,7 +203,9 @@ struct Issue1688OrganizePlanTests {
             input(2, "Kick"),
             input(3, "Aux 1", .aux),
             input(4, "Stereo Out", .master),
-            input(5, "Pad", .softwareInstrument),
+            // #1688 “Names alone never establish an instrument.”
+            .init(trackIndex: 5, name: "Pad", type: .softwareInstrument, isStackHeader: false,
+                  targetRef: "trk_5", evidence: [.init(signal: "patch", value: "Synth", group: .synths, sure: true)]),
             input(6, "Mystery", ref: nil).withoutRef(),
         ]
         let overrides = [SessionOrganizePlanner.Override(targetRef: "trk_0", group: .fx, name: nil),

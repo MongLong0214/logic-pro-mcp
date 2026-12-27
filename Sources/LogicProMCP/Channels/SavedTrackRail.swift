@@ -21,6 +21,16 @@ struct SavedTrackRail {
     private let names: [String]
     let types: [TrackType]
     let sourceDigest: String
+    private let data: LogicProjectData
+    var audioOrder: Bool {
+        guard let run = try? data.arrangeRun() else { return false }
+        let channels = data.arrangeRows(run).dropLast().compactMap { row -> Int? in
+            guard let label = row.label, OfflineOrganize.trackType(forChannel: label) == .audio else { return nil }
+            return label.split(separator: " ").last.flatMap { Int($0) }
+        }
+        return channels.count == names.count && channels == channels.sorted() && Set(channels).count == channels.count
+    }
+    var evidence: [Int: [OfflineOrganize.Evidence]] { SessionOrganizePlanner.savedEvidence(data) }
 
     static func names(in data: LogicProjectData) -> [String]? {
         decoded(in: data)?.names
@@ -94,7 +104,7 @@ struct SavedTrackRail {
               let data = try? LogicProjectData(bytes: Array(bytes)), let rail = Self.decoded(in: data),
               reader.mtime(file) == modified else { return nil }
         return Self(document: document, file: file, modified: modified, names: rail.names, types: rail.types,
-                    sourceDigest: OfflineOrganize.sha256(data.bytes))
+                    sourceDigest: OfflineOrganize.sha256(data.bytes), data: data)
     }
 
     // AXChildren includes rows beyond the viewport. Compare the unfiltered list:

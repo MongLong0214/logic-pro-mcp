@@ -7,7 +7,7 @@ import hashlib
 from pathlib import Path
 import time
 
-from probe_970 import checkpoint, diagnostic, data, edit, require, run, saved_rows, project, stopped
+from probe_970 import checkpoint, diagnostic, data, document, edit, require, run, saved_rows, project, stopped
 
 
 def receipt(steps, statuses, expected):
@@ -17,7 +17,12 @@ def receipt(steps, statuses, expected):
             f"expected {list(zip(ids, expected))}, received {statuses}")
 
 
-def interrupt(it, params, steps, indices, before, after):
+def interrupt(it, params, steps, indices, before, after, rows, refs):
+    colors = [s for s in steps if s["kind"] == "color"]
+    require(colors, "cancellation requires a mixed plan")
+    colored = [dict(r) for r in rows]
+    for step in colors:
+        colored[refs[step["target_ref"]]]["color"] = step["after"]["color"]
     fields = [next(c for c in it.ax.children(h) if it.get(c, "AXRole") == "AXTextField")
               for h in it.headers()]
     require([it.get(c, "AXDescription") for c in fields] == before, "changed rail before cancellation")
@@ -34,11 +39,12 @@ def interrupt(it, params, steps, indices, before, after):
                     if pending is None:
                         require(it.get(fields[indices[-1]], "AXDescription") == before[indices[-1]],
                                 "missed interruption window")
+                        require(saved_rows(data(it.copy)) == colored, "saved colors do not match the completed prefix")
                         pending = it.submit("tools/call", {"name": "logic_system", "arguments": {
                             "command": "saga_cancel", "params": {"idempotency_key": params["idempotency_key"]}}})
             time.sleep(.005)
         require(pending is not None, "no change observed before apply returned")
-        answer = it.receive(pending, limit=130)["result"]
+        answer = it.receive(pending, limit=260)["result"]
         ack, refused = it.record_reply("system.saga_cancel", params, front, start, answer)
         require(not refused and ack.get("status") == "cancellation_requested"
                 and ack.get("idempotency_key") == params["idempotency_key"], f"cancel {ack}")
@@ -46,7 +52,7 @@ def interrupt(it, params, steps, indices, before, after):
             seen.update(i for i in indices if it.get(fields[i], "AXDescription") == after[i])
             time.sleep(.005)
     finally:
-        answer = it.receive(request, limit=130)["result"]
+        answer = it.receive(request, limit=260)["result"]
         reply, _ = it.record_reply("project.apply_session_repair", params, front, start, answer)
     final = it.read_tracks()
     require(reply.get("digest") == params["digest"] and reply.get("idempotency_key") == params["idempotency_key"]
@@ -57,50 +63,89 @@ def interrupt(it, params, steps, indices, before, after):
             f"unexpected rail {final}")
     expected = ["residual" if final[i] == after[i] else "recovered" if i in seen else "not_run"
                 for i in indices]
+    saved = saved_rows(data(it.copy))
+    statuses = []
+    for step in colors:
+        index = refs[step["target_ref"]]
+        require(saved[index] in (rows[index], colored[index]), "unexpected surviving color or ownership")
+        statuses.append("recovered" if saved[index] == rows[index] else "residual")
+    require(all(row == rows[i] or row == colored[i] for i, row in enumerate(saved)), "other saved edits after cancel")
+    expected = statuses + expected
     it.note(observed_changes=sorted(seen), final=final, expected=expected)
     require("not_run" in expected, "no remaining step")
     receipt(steps, reply["step_status"], expected)
 
 
-def compare_full(plan, refs, before, saved):
+def compare_full(plan, refs, before, saved, original_routes, routes):
     ids = {ref: before[i]["uuid"] for ref, i in refs.items()}
-    channels = {ref: before[i]["channel"] for ref, i in refs.items()}
-    if len(set(ids.values())) != len(before) or len(saved) != len(before):
-        return "incomplete physical rail"
-    live_order = sorted(refs, key=refs.get)
+    if len(set(ids.values())) != len(before) or len({r["uuid"] for r in saved}) != len(saved):
+        return "ambiguous physical rail"
+    order = sorted(refs, key=refs.get)
+    expected = {ref: dict(before[i]) for ref, i in refs.items()}
+    stacks = []
     for step in plan["steps"]:
-        if step["kind"] == "move" and step.get("executable"):
-            moved = live_order.pop(step["from_position"])
-            if moved != step["target_ref"]:
-                return "move source differs from preview"
-            live_order.insert(step["to_position"], moved)
-    if live_order != plan["live_order"] or [ids[r] for r in live_order] != [r["uuid"] for r in saved]:
-        return "live order differs from saved UUID order"
-    observed = {r["uuid"]: r for r in saved}
-    deferred = []
-    for step in plan["steps"]:
-        if step["kind"] == "rename":
-            if observed[ids[step["target_ref"]]]["name"] != step["to"]:
-                return "saved name differs from preview"
-        elif not step.get("executable"):
-            deferred.append(step)
-        elif step["kind"] != "move":
-            return "unverified live step " + step["kind"]
-    if ({s["kind"] for s in plan["steps"]} != {"move", "stack", "color", "rename"}
-            or plan.get("copy_only") != deferred):
-        return "unaccounted copy steps"
-    call = plan.get("copy_call", {})
-    options = call.get("organize_plan", {})
-    if (call.get("command") != "offline_edit" or call.get("mode") != "organize"
-            or call.get("confirmed") is not True or not call.get("destination")
-            or len(options.get("digest", "")) != 64
-            or options.get("order") != [channels[r] for r in plan["planned_order"]]):
-        return plan.get("copy_requirement", "missing bound copy request")
+        kind, ref = step["kind"], step.get("target_ref")
+        if not step.get("executable"):
+            return "unexecuted action " + str(step)
+        if kind == "move":
+            if step["via"] != "sort_verified" or order.pop(step["from_position"]) != ref:
+                return "wrong native sort source"
+            order.insert(step["to_position"], ref)
+        elif kind == "rename":
+            expected[ref]["name"] = step["to"]
+        elif kind == "color":
+            expected[ref]["color"] = step["after"]
+        elif kind == "stack":
+            stacks.append(step["members"])
+            for member in step["members"]:
+                expected[member]["depth"] = 1
+        else:
+            return "unexpected live action " + kind
+    groups = [[ref for ref in sorted(refs, key=refs.get) if before[refs[ref]]["name"].startswith(label)]
+              for label in ("Lead_Vox_", "Snare_")]
+    if any(expected[ref]["color"] != color for group, color in zip(groups, (73, 77)) for ref in group):
+        return "incorrect fixture palette"
+    if stacks != groups or order != groups[0] + groups[1] or plan.get("copy_only") or order != plan["live_order"]:
+        return "missing stack or inconsistent order or deferrals"
+    if {s["kind"] for s in plan["steps"]} != {"move", "stack", "color", "rename"}:
+        return "incomplete mixed preview"
+    members = {group[0]: group for group in stacks}
+    rerouted = set()
+    cursor = 0
+    for i, ref in enumerate(order):
+        if ref in members:
+            group = members[ref]
+            if (order[i:i+len(group)] != group or cursor >= len(saved)
+                    or saved[cursor]["depth"] != 0 or saved[cursor]["uuid"] in ids.values()
+                    or (cursor+1+len(group) < len(saved) and saved[cursor+1+len(group)]["depth"] != 0)):
+                return "wrong stack boundary " + ref
+            if plan["stack_type"] == "summing":
+                bus = routes[saved[cursor]["uuid"]][1]
+                sources = {ids[r] for r in group}
+                outputs = {original_routes[uid][0] for uid in sources}
+                receiver = saved[cursor]["uuid"]
+                if (not int(bus, 16) or len(outputs) != 1 or not int(routes[receiver][0], 16)
+                        or routes[receiver][0] not in outputs or routes[receiver][0] == bus
+                        or [uid for uid, (_, incoming) in routes.items() if incoming == bus] != [receiver]
+                        or {uid for uid, (out, _) in routes.items() if out == bus} != sources
+                        or any(routes[uid][0] != bus for uid in sources)
+                        or any(routes[uid][0] == bus for uid in ids.values() if uid not in sources)):
+                    return "unverified summing route " + ref
+                rerouted.update(sources)
+            cursor += 1
+        if cursor >= len(saved) or saved[cursor] != expected[ref]:
+            return "wrong saved row " + ref
+        cursor += 1
+    for uid in ids.values():
+        if routes[uid][1] != original_routes[uid][1] or (uid not in rerouted and routes[uid] != original_routes[uid]):
+            return "unrequested routing change " + uid
+    if cursor != len(saved):
+        return "unplanned new rows"
     return True
 
 
 def inspect(it, before):
-    request = dict(scope="whole_project", allow_ui_navigation=True, domains=["tracks", "associations"])
+    request = dict(scope="whole_project", allow_ui_navigation=True, domains=["tracks", "associations", "color"])
     # Each disposable copy has a new path. Refresh before capturing it.
     it.call("system.refresh_cache")
     for attempt in range(2):
@@ -132,14 +177,15 @@ def apply_names(it, params):
     front, start = it.front(), time.monotonic()
     request = it.submit("tools/call", {"name": "logic_project", "arguments": {
         "command": "apply_session_repair", "params": params}})
-    result = it.receive(request, limit=130)["result"]
+    result = it.receive(request, limit=260)["result"]
     return it.record_reply("project.apply_session_repair", params, front, start, result)
 
 
 def check_live(it, source, size, results, cancel):
     label = ("cancel-" if cancel else "apply-") + str(size)
     with project(it, source, label):
-        rows = saved_rows(data(it.copy))
+        original_routes = {}
+        rows = saved_rows(data(it.copy), routes=original_routes)
         before = it.read_tracks()
         require(len(rows) == size and before == [r["name"] for r in rows], "incomplete initial AX rail")
         initial, start = it.number, time.monotonic()
@@ -148,36 +194,46 @@ def check_live(it, source, size, results, cancel):
         refs = {r["track_ref"]: r["track_index"] for r in report["tracks"]["rows"] if r.get("track_ref")}
         require(len(refs) == len(set(refs.values())) and all(0 <= i < size for i in refs.values()),
                 "ambiguous inspected row indices")
-        # The mixed fixture naturally cleans only 11 names. Measure 60
-        # actual edits on the larger rail, including the seed tracks.
-        if size == 60:
-            require(len(refs) == size, "missing target for 60-name batch")
-            args["overrides"] = [{"target_ref": ref, "name": f"Take {i+1:02d} Final"}
-                                 for ref, i in refs.items()]
-        full = None
+        requested = [r["name"].removesuffix(".wav").replace("_", " ") for r in rows]
         if cancel:
-            plan, refused = it.call("project.organize_plan", dict(args, steps=["name"]))
-        else:
-            full, refused = it.call("project.organize_plan", args)
-            require(it.read_tracks() == before, "live preview changed rail")
-            require(not refused and full.get("execution_mode") == "apply_session_repair",
-                    f"full plan blocked {full.get('hint') or full.get('live_blocked') or full.get('live_plan', {}).get('reasons')}")
-            plan = full["live_plan"]
-        if refused:
-            print("PLAN_REFUSAL", {k: plan.get(k) for k in ("error", "reason", "snapshot_reason",
-                  "association_reason", "missing_track_indices", "hint")}, flush=True)
+            requested = [f"Take {i+1:02d} Final" for i in range(size)]
+            args["steps"] = ["name", "color"]
+            args["overrides"] = [dict(target_ref=ref, name=f"Take {i+1:02d} Final", group="other",
+                **({"color": "red" if rows[i]["color"] != 73 else "green"} if i == 0 else {}))
+                for ref, i in refs.items()]
+        elif size == 60:
+            args["stack_type"] = "summing"
+        full, refused = it.call("project.organize_plan", args)
+        require(it.read_tracks() == before, "live preview changed rail")
+        require(not refused and full.get("execution_mode") == "apply_session_repair",
+                f"full plan blocked {full.get('hint') or full.get('live_blocked') or full.get('live_plan', {}).get('reasons')}")
+        plan = full["live_plan"]
         require(not refused and plan.get("executable") is True, f"name plan blocked {plan.get('hint', plan.get('blocked_reasons'))}")
         steps = plan["steps"]
-        indices = [refs[s["target_ref"]] for s in steps]
+        colors = [s for s in steps if s["kind"] == "color"]
+        names = [s for s in steps if s["kind"] == "name"]
+        layout = [s for s in steps if s["kind"] in ("sort", "stack")]
+        require(colors and steps == colors + names + layout and full["apply"].get("save") is True,
+                "need one approved color and name plan")
+        if not cancel:
+            require(any(s["kind"] == "stack" and s["stack"] == args.get("stack_type", "folder")
+                        for s in layout), "no executable stack")
+            require(layout[0]["kind"] == "sort" and layout[0]["after"] == full["planned_order"],
+                        "missing exact native sort")
+        colored = [dict(r) for r in rows]
+        for step in colors:
+            i = refs[step["target_ref"]]
+            require(colored[i]["color"] == step["before"]["color"] != step["after"]["color"], "wrong starting color")
+            colored[i]["color"] = step["after"]["color"]
+        indices = [refs[s["target_ref"]] for s in names]
         require(len(indices) >= 2 and len(set(indices)) == len(indices), "need distinct rename steps")
         after = before.copy()
-        for i, step in zip(indices, steps):
+        for i, step in zip(indices, names):
             require(step["kind"] == "name" and before[i] == step["before"]["name"] != step["after"]["name"],
                     f"stale step {step}")
             after[i] = step["after"]["name"]
-        if size == 60:
-            require(after == [f"Take {i+1:02d} Final" for i in range(size)] and len(indices) == size,
-                    "plan does not cover all 60 requested names")
+        require(after == requested and len(indices) == size,
+                    "plan does not cover the requested names")
         params = dict(plan_id=plan["plan_id"], digest=plan["digest"], confirmed=True,
                       idempotency_key="organize-" + label)
         if full is not None:
@@ -186,12 +242,15 @@ def check_live(it, source, size, results, cancel):
                     and params["digest"] == plan["digest"], "apply differs from retained preview")
         stopped(it)
         if cancel:
-            interrupt(it, params, steps, indices, before, after)
+            interrupt(it, params, steps, indices, before, after, rows, refs)
             results["interruption"] = True
             return
         applied, apply_start = 0, time.monotonic()
         while True:
+            call_start = time.monotonic()
             reply, refused = apply_names(it, params)
+            completed = sum(s["status"] == "done" for s in reply.get("step_status", []))
+            print(f"MEASURE apply_call seconds={time.monotonic()-call_start:.3f} done={completed} new={completed-applied}", flush=True)
             if not (refused and reply.get("safe_to_retry") is True and reply.get("saga_state") == "running"):
                 break
             require(reply.get("digest") == params["digest"] and reply.get("plan_id") == params["plan_id"]
@@ -200,34 +259,46 @@ def check_live(it, source, size, results, cancel):
             require(applied < done < len(steps), "checkpoint without progress")
             receipt(steps, reply["step_status"], ["done"] * done + ["not_run"] * (len(steps)-done))
             expected = before.copy()
-            for index in indices[:done]:
+            partial = [dict(r) for r in rows]
+            for step in colors[:done]:
+                index = refs[step["target_ref"]]
+                partial[index]["color"] = step["after"]["color"]
+            require(saved_rows(data(it.copy)) == partial, "saved checkpoint differs from color receipts")
+            for index in indices[:max(0, done-len(colors))]:
                 expected[index] = after[index]
-            require(it.read_tracks() == expected, "checkpoint differs from the live rail")
+            if done <= len(colors) + len(names):
+                require(it.read_tracks() == expected, "checkpoint differs from the live rail")
             applied = done
             stopped(it)
-        print(f"MEASURE apply names={len(steps)} seconds={time.monotonic()-apply_start:.3f}", flush=True)
+        print(f"MEASURE apply colors={len(colors)} names={len(names)} seconds={time.monotonic()-apply_start:.3f}", flush=True)
         elapsed = time.monotonic()-start
-        print(f"MEASURE live_names tracks={size} seconds={elapsed:.3f} calls={it.number-initial} manual_seconds_for_100x={100*elapsed:.3f}", flush=True)
+        print(f"MEASURE live_mixed tracks={size} seconds={elapsed:.3f} calls={it.number-initial} manual_seconds_for_100x={100*elapsed:.3f}", flush=True)
         require(not refused and reply.get("digest") == plan["digest"] and reply.get("verified") is True
                 and reply.get("final_disposition") == "completed_verified"
                 and reply.get("duplicate") is False, f"apply {reply.get('final_disposition')}")
         receipt(steps, reply["step_status"], ["done"]*len(steps))
-        require(it.read_tracks() == after, "live AX rail differs from planned names")
+        visible = it.read_tracks()
         stopped(it)
         require(it.read_document_count() == 1 and Path(it.osa("get path of front document")).resolve() == it.copy,
                 "refusing to save foreign document")
-        it.save_rail(force=True)
-        actual = saved_rows(data(it.copy))
+        require(not document(it), "mixed plan returned success with unsaved changes")
+        routes = {}
+        actual = saved_rows(data(it.copy), routes=routes)
         it.note(live_saved=actual)
         if full is not None:
-            results["live-full"] = compare_full(full, refs, rows, actual)
-        require(actual == [dict(r, name=n) for r, n in zip(rows, after)],
+            results["live-full"] = compare_full(full, refs, rows, actual, original_routes, routes)
+        by_uuid = {r["uuid"]: r for r in actual}
+        require([by_uuid[r["uuid"]]["name"] for r in rows] == after
+                and [n for n in visible if n in after] == [r["name"] for r in actual if r["name"] in visible and r["name"] in after]
+                and all(r["name"] in visible for r in actual if r["depth"] == 0),
                 "Logic save differs in names, order, identity, hierarchy or colours")
         results["live-names"] = True
+        generation = hashlib.sha256(data(it.copy)).digest()
         replay, refused = apply_names(it, params)
         require(not refused and replay.get("duplicate") is True and replay.get("verified") is True
                 and replay.get("final_disposition") == "completed_verified" and replay.get("digest") == plan["digest"]
-                and it.read_tracks() == after and saved_rows(data(it.copy)) == actual, "incorrect live replay")
+                and it.read_tracks() == visible and hashlib.sha256(data(it.copy)).digest() == generation
+                and not document(it), "incorrect live replay")
         receipt(steps, replay["step_status"], ["done"]*len(steps))
         results["live-retry"] = True
 
@@ -237,7 +308,7 @@ def fixture_edits(rows, size):
     groups = ("Pad", "Kick", "Lead Vox", "Bass", "Gitarre", "피아노", "Violin", "Riser", "Snare", "Take")
     return [dict(field="track_create", value="audio", after=anchor,
                  name=(f"{groups[i % len(groups)]}_{i+1:02d}.wav" if i < 12 else f"{groups[i % len(groups)]} {i+1:02d}"))
-            for i in range(size - len(rows))]
+            for i in sorted(range(size - len(rows)), key=lambda i: i % len(groups))]
 
 
 def check_saved(it, source, size, results):
@@ -303,6 +374,34 @@ LIVE = ("live-full", "live-names", "live-retry")
 ALL = POINTS + LIVE + ("interruption",)
 
 
+def live_fixture(it, source, size):
+    # Independent native inverse: ascending physical audio channels. Two interleaved
+    # groups have a known lexical permutation before any live preview is requested.
+    rows = saved_rows(data(source))
+    remove = [dict(field="track_delete", channel=r["channel"]) for r in rows if r["channel"].startswith("Inst ")]
+    if remove:
+        source = edit(it, source, "AudioOnly", remove)
+        source = edit(it, source, "Refill", fixture_edits(saved_rows(data(source)), size))
+    channels = sorted((r["channel"] for r in saved_rows(data(source))), key=lambda c: int(c.split()[1]))
+    require(len(channels) == size and all(c.startswith("Audio ") for c in channels), "missing audio channels")
+    edits = []
+    for i, channel in enumerate(channels):
+        stem, color = ("Lead_Vox", 73) if i % 2 == 0 else ("Snare", 77)
+        edits.extend([dict(field="track_name", channel=channel, value=f"{stem}_{i+1:02d}.wav"),
+                      dict(field="track_color", channel=channel, value=81 if i < 3 else color)])
+    for i in range(0, len(edits), 48):
+        source = edit(it, source, f"Names-{i}", edits[i:i+48])
+    if [r["channel"] for r in saved_rows(data(source))] != channels:
+        order, refused = it.call("project.organize_plan", dict(path=str(source), steps=["order"], order=channels))
+        require(not refused and order.get("apply"), "cannot establish audio order")
+        dest = it.work / "ChannelOrder.logicx"
+        reply, refused = it.call("project.offline_edit", dict(order["apply"], destination=str(dest), confirmed=True))
+        require(not refused and reply.get("verified") is True, "order preparation failed")
+        source = dest
+    require([r["channel"] for r in saved_rows(data(source))] == channels, "audio order differs")
+    return source
+
+
 def measure(it, results, size):
     local = {}
     try:
@@ -311,6 +410,8 @@ def measure(it, results, size):
         for points, check, args in [(POINTS, check_saved, ()), (LIVE, check_live, (False,)),
                                     (("interruption",), check_live, (True,))]:
             try:
+                if points == LIVE:
+                    source = live_fixture(it, source, size)
                 check(it, source, size, local, *args)
             except TimeoutError:
                 raise

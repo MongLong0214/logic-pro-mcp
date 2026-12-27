@@ -38,6 +38,8 @@ enum SessionPopulationObservation {
         var populationEndSource: String? = nil
         var savedArrangeTypes: [TrackType]? = nil
         var savedArrangeDigest: String? = nil
+        var audioOrder = false
+        var organizeEvidence: [Int: [OfflineOrganize.Evidence]]? = nil
         var trackGap: SavedTrackRail.Gap? = nil
         /// Strict selected-child membership corroborated against physical headers
         /// throughout the fresh read. Never an end witness for the whole project.
@@ -357,7 +359,7 @@ enum SessionPopulationObservation {
         var inspectionReport = false
 
         var nameAssociationsOnly: Bool {
-            scope == .wholeProject && allowUINavigation && domains.count == 2
+            scope == .wholeProject && allowUINavigation && domains.filter({ $0 != .color }).count == 2
                 && domains.contains(.tracks) && domains.contains(.associations)
         }
 

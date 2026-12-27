@@ -1762,7 +1762,6 @@ struct SystemDispatcher: OperationTraceDispatching {
                 #endif
                 let verifiedPrefix = await sagaJournal.pausedNames(journalClaim)
                 let nameBatch = approvedSessionRepair?.isNameBatch == true
-                let nameStepBudget = ApprovedSessionRepair.nameStepBudget
                 let saga = MutationSaga(
                     targetRegistry: targetRegistry,
                     approvedSessionRepair: approvedSessionRepair,
@@ -1863,7 +1862,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                             if let approval = approvedSessionRepair, approval.hasMatchingNameGoals {
                                 guard let evidence = await approval.nameGoalEvidence() else {
                                     let (winner, _) = await sagaJournal.finalizeReturningWinner(
-                                        journalClaim, proposed: approval.nameGoalRefusal(), verifiedIfCancelled: true
+                                        journalClaim, proposed: approval.nameGoalRefusal(prefix: verifiedPrefix), verifiedIfCancelled: true
                                     )
                                     lease?.release()
                                     let didWin = race.resume(continuation,
@@ -1936,8 +1935,9 @@ struct SystemDispatcher: OperationTraceDispatching {
                                     plan,
                                     executor: surfaceExecutor,
                                     verifiedPrefix: verifiedPrefix,
-                                    pauseBeforeNext: {
-                                        nameBatch && ContinuousClock.now.advanced(by: .seconds(nameStepBudget)) >= lifecycleDeadline
+                                    remainingSeconds: {
+                                        let left = ContinuousClock.now.duration(to: lifecycleDeadline).components
+                                        return Double(left.seconds) + Double(left.attoseconds) / 1e18
                                     },
                                     cancellationRequested: {
                                         if deadlineReached() || dispatcherCancellation.value { return true }
@@ -1974,6 +1974,10 @@ struct SystemDispatcher: OperationTraceDispatching {
                                 } else {
                                     finalNameEvidence = await approval.nameGoalEvidence(
                                         requiringMixerGoal: approval.hasMixerGoal, afterExecution: finalOutcome.state == .completed)
+                                }
+                                if finalNameEvidence != nil, finalOutcome.state == .completed,
+                                   !(await approval.finalColorsMatch(router: router)) {
+                                    finalNameEvidence = nil
                                 }
                                 if finalNameEvidence == nil {
                                     nameGoalFailed = true

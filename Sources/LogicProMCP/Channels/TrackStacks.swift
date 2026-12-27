@@ -1331,6 +1331,8 @@ extension AccessibilityChannel {
             }
         }
 
+        var restored: Bool { !fields.isEmpty && fields.values.allSatisfy { $0 } }
+
         func reporting(_ result: ChannelResult) -> ChannelResult {
             fields.isEmpty ? result : AccessibilityChannel.mergingInventoryExtras(fields, into: result)
         }
@@ -1338,7 +1340,7 @@ extension AccessibilityChannel {
 
     /// The Tracks presentation omits Mixer-only receivers. Borrow #967's
     /// complete presentation on each side of the one host Create action.
-    private static func stackDrawing(_ runtime: AXLogicProElements.Runtime, owner: AXUIElement,
+    static func stackDrawing(_ runtime: AXLogicProElements.Runtime, owner: AXUIElement,
                                      restoration: inout StackRestoration) async -> AuxBus.Drawing? {
         var drawing: AuxBus.Drawing?
         let result = await WholeMixer.withView(runtime: runtime, timing: .live,
@@ -1352,6 +1354,18 @@ extension AccessibilityChannel {
             })
         restoration.record(result)
         return drawing
+    }
+
+    static func commonStackOutput(rows: [TrackStackRow], indices: [Int], routes: [AuxBus.Strip]) -> OutputAssignment? {
+        var common: OutputAssignment?
+        for i in indices {
+            guard rows.indices.contains(i) else { return nil }
+            let matches = routes.filter { $0.name == rows[i].name }
+            guard matches.count == 1, let output = matches.first?.outputAssignment, output != .noOutput,
+                  common == nil || common == output else { return nil }
+            common = output
+        }
+        return common
     }
 
     static func stackReceiver(before: [AuxBus.Strip], after: [AuxBus.Strip], bus: Int,
@@ -1395,7 +1409,10 @@ extension AccessibilityChannel {
 
     /// `track.stack`: params `action` (read | create | flatten), `kind`, `indices` (comma-separated),
     /// `stack_index`.
-    static func trackStack(params: [String: String], runtime: AXLogicProElements.Runtime) async -> ChannelResult {
+    static func trackStack(params: [String: String], runtime: AXLogicProElements.Runtime,
+                           approvedRows: [TrackStackRow]? = nil,
+                           priorMixer: AuxBus.Drawing? = nil,
+                           verifiedMixer: (@Sendable (AuxBus.Drawing) -> Void)? = nil) async -> ChannelResult {
         var surface = AXTrackStackSurface(runtime: runtime)
         let action = params["action"] ?? ""
         if case .found(let owner) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
@@ -1431,12 +1448,23 @@ extension AccessibilityChannel {
                 }
                 held = rows
                 before = await stackDrawing(runtime, owner: owner, restoration: &restoration)
+                if approvedRows != nil {
+                    guard let before, restoration.restored, before.routes.allSatisfy({ $0.complete }),
+                          priorMixer.map({ before.routes == $0.routes && before.follows($0) }) ?? true,
+                          commonStackOutput(rows: rows, indices: indices, routes: before.routes) != nil else {
+                        return restoration.reporting(TrackStackEngine.stateC(.readbackUnavailable, reason: "receiver_census",
+                            hint: "Cannot establish exclusive receiver ownership.", action: action, written: false))
+                    }
+                }
             } else {
                 held = nil
                 before = nil
             }
             let creating = AXTrackStackSurface(runtime: runtime, watch: watch, project: surface.project)
-            let result = TrackStackEngine.create(creating, kind: kind, indices: indices, held: held)
+            if let approvedRows, let held, !held.elementsEqual(approvedRows, by: { $0.stillBound(to: $1) }) {
+                return restoration.reporting(TrackStackEngine.failureResult(.railUnreadable, action: action, written: false, surface: surface))
+            }
+            let result = TrackStackEngine.create(creating, kind: kind, indices: indices, held: approvedRows ?? held)
             guard watch.additions()?.isEmpty == true else {
                 let failure = result.isSuccess ? TrackStackEngine.stateC(.readbackUnavailable,
                     reason: "sheet_state_changed", hint: "Could not confirm the final sheet state.",
@@ -1466,6 +1494,9 @@ extension AccessibilityChannel {
                 return restoration.reporting(mismatch)
             }
             guard after.follows(before, inserted: index) else { return unverified("Mixer elements remapped") }
+            if restoration.restored, body["track_routes_verified"] as? Bool == true {
+                verifiedMixer?(after)
+            }
             // A multi-source return is not a disposable single-source Aux.
             let created: [String: Any] = ["strip_index": index, "bus": bus, "name": name, "creator": "track.stack"]
             return restoration.reporting(mergingInventoryExtras(["created_aux": created, "aux_removal_authorized": false], into: result))

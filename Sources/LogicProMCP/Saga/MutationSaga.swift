@@ -55,6 +55,7 @@ struct StepResult: Codable, Equatable, Sendable {
 enum SagaReadSource: String, Codable, Equatable, Sendable {
     case axTrackHeaderFader = "ax_track_header_fader"
     case axTrackHeaderPan = "ax_track_header_pan"
+    case savedTrackColor = "saved_track_color"
     case axTrackName = "ax_track_name"
     case axTrackOrder = "ax_track_order"
     case axOutputMenuCheckmark = "ax_output_menu_checkmark"
@@ -70,6 +71,7 @@ enum SagaReadSource: String, Codable, Equatable, Sendable {
         switch self {
         case .axTrackHeaderFader: "header_fader"
         case .axTrackHeaderPan: "header_pan"
+        case .savedTrackColor: "saved_track_color"
         case .axTrackName: "track_name"
         case .axTrackOrder: "track_order"
         case .axOutputMenuCheckmark: "output_menu_checkmark"
@@ -326,8 +328,11 @@ actor MutationSaga {
         }
 
         let projectEpoch = await targetRegistry.currentProjectEpoch
+        let renewed = await approvedSessionRepair?.renewedLayoutTargets(for: plan) ?? []
         var worstCaseSeconds: Double = 0
         for (index, step) in plan.steps.enumerated() {
+            let approvedColor = step.operationID == .tracksSetColorVerified
+                && approvedSessionRepair?.plan == plan && approvedSessionRepair?.supports(step) == true
             let approvedSort = approvedSessionRepair?.supports(step) == true
                 && step.operationID == .tracksSortVerified
                 && plan.canonicalPlanID == approvedSessionRepair?.plan.canonicalPlanID
@@ -342,7 +347,7 @@ actor MutationSaga {
             if let spec = registeredSpec {
                 worstCaseSeconds += step.operationID == .pluginsSetParamVerified || step.operationID == .pluginsSetEQBandVerified
                     ? CompressorParameterSaga.stepSeconds : spec.deadline.seconds
-                if spec.confirmation != .none && !approvedSort {
+                if spec.confirmation != .none && !approvedSort && !approvedColor {
                     issues.append(.confirmationRequired(
                         stepIndex: index,
                         operationID: step.operationID
@@ -372,7 +377,15 @@ actor MutationSaga {
                 && step.operationID == .mixerSetInputBusVerified
                 && plan.canonicalPlanID == approvedSessionRepair?.plan.canonicalPlanID
                 && plan.canonicalDigest == approvedSessionRepair?.plan.canonicalDigest
-            let definition = (SendRemovalSagaAdapter.accepts(plan) || approvedSend)
+            let approvedStack = step.operationID == .tracksStack && approvedSessionRepair?.plan == plan
+                && approvedSessionRepair?.supports(step) == true
+            let definition: ReversibleDefinition?
+            if approvedStack {
+                definition = ReversibleDefinition(tool: .logicTracks, command: "stack", valueParameter: "grouped", tolerance: .exact)
+            } else if approvedColor {
+                definition = ReversibleDefinition(tool: .logicTracks, command: "set_color_verified", valueParameter: "color", tolerance: .exact)
+            } else {
+                definition = (SendRemovalSagaAdapter.accepts(plan) || approvedSend)
                 ? ReversibleDefinition(tool: .logicMixer, command: "set_send_output_verified", valueParameter: "destination", tolerance: .exact)
                 : SendModeSagaAdapter.accepts(plan)
                 ? ReversibleDefinition(tool: .logicMixer, command: "set_send_mode_verified", valueParameter: "mode", tolerance: .exact)
@@ -392,6 +405,7 @@ actor MutationSaga {
                     : (step.operationID == .pluginsSetEQBandVerified && (try? SelectedEQParameterSaga.validate(plan)) != nil
                         ? ReversibleDefinition(tool: .logicPlugins, command: "set_eq_band_verified",
                             valueParameter: "value", tolerance: .exact) : Self.reversibleDefinitions[step.operationID]))
+            }
             if let definition {
                 let spec = OperationRegistry.spec(
                     tool: definition.tool.rawValue,
@@ -423,6 +437,9 @@ actor MutationSaga {
                 ))
             }
 
+            if let ref = step.targetRef, renewed.contains(ref), approvedSessionRepair?.supports(step) == true {
+                continue
+            }
             guard let targetRef = step.targetRef,
                   let binding = await targetRegistry.resolve(targetRef) else {
                 issues.append(.staleTarget(stepIndex: index))
@@ -462,7 +479,7 @@ actor MutationSaga {
         // Only an approved name batch has a verified continuation boundary
         // between every two steps. Reserve a full write/read pair per admission.
         let resumable = approvedSessionRepair?.plan == plan && approvedSessionRepair?.isNameBatch == true
-        let modeledSeconds = resumable ? ApprovedSessionRepair.nameStepBudget : worstCaseSeconds * 2
+        let modeledSeconds = resumable ? plan.steps.map(ApprovedSessionRepair.stepBudget).max() ?? budgetSeconds : worstCaseSeconds * 2
         if modeledSeconds >= budgetSeconds {
             issues.append(.deadlineBudgetExceeded(
                 totalSeconds: modeledSeconds,
@@ -480,6 +497,7 @@ actor MutationSaga {
         _ plan: SagaPlan,
         executor: Executor,
         verifiedPrefix: SagaOutcome? = nil,
+        remainingSeconds: @Sendable () -> Double = { .infinity },
         pauseBeforeNext: @Sendable () -> Bool = { false },
         cancellationRequested: @Sendable () async -> Bool = { false },
         // #412: the lifecycle deadline threads through execute -> the private
@@ -522,7 +540,7 @@ actor MutationSaga {
         if let prefix = verifiedPrefix {
             guard prefix.idempotencyKey == plan.idempotencyKey, prefix.state == .running,
                   plan.canonicalStepIDs?.count == plan.steps.count, !prefix.journal.isEmpty,
-                  plan.steps.allSatisfy({ $0.operationID == .tracksRename }),
+                  approvedSessionRepair?.isNameBatch == true || plan.steps.allSatisfy({ $0.operationID == .tracksRename }),
                   prefix.journal.count < plan.steps.count,
                   prefix.journal.enumerated().allSatisfy({ i, record in
                       record.stepIndex == i && record.verificationEvidence?.disposition == .applied
@@ -542,6 +560,12 @@ actor MutationSaga {
                 )
             }
             if index > 0, pauseBeforeNext() { return outcome }
+            if approvedSessionRepair?.isNameBatch == true,
+               remainingSeconds() <= ApprovedSessionRepair.stepBudget(step) {
+                if index > 0 { return outcome }
+                return rejectedOutcome(plan, issues: [.deadlineBudgetExceeded(
+                    totalSeconds: ApprovedSessionRepair.stepBudget(step), budgetSeconds: remainingSeconds())])
+            }
             guard let beforeState = await executor.readState(step),
                   step.operationID != .pluginsSetParamVerified || CompressorParameterSaga.beforeMatches(beforeState, step),
                   step.operationID != .pluginsSetEQBandVerified || SelectedEQParameterSaga.beforeMatches(beforeState, step),
