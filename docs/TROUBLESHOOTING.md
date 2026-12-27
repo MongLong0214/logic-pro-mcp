@@ -181,7 +181,7 @@ Logic accepted the host write path but did not echo enough feedback for MCU veri
 
 ### Mixer values do not update
 
-A verified `set_volume`, `set_pan` or `set_master_volume` was read off the control it moved. State B `readback_mismatch` means the control stands elsewhere; `level_db` or `observed` says where, and nothing was put back. `set_volume` refused with `neighbouring_levels`: Logic has no step at that level, use one of the two. `set_volume` refused because of `value`: levels are in dB since v3.23.0, `{"track": 0, "level_db": "-6.0"}`. `set_master_volume` refused: the Mixer has to show the Master strip.
+A verified `set_volume`, `set_pan` or `set_master_volume` was read off the control it moved. State B `readback_mismatch` means the control stands elsewhere; `level_db` or `observed` says where, and nothing was put back. `set_volume` refused with `neighbouring_levels`: Logic has no step at that level, use one of the two. `set_volume` refused because of `value`: levels are in dB since v3.23.1, `{"track": 0, "level_db": "-6.0"}`. `set_master_volume` refused: the Mixer has to show the Master strip.
 
 ## MIDI
 

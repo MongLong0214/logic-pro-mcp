@@ -591,20 +591,57 @@ enum ProcessUtils {
         pid > 0 && (kill(pid, 0) == 0 || errno == EPERM)
     }
 
+    /// The application registry can be stale in a server without a run loop. Count
+    /// processes, including two copies of one edition, by their live executable bundles.
+    static func runningLogicBundleIDs(
+        from processes: String = inProcessProcessList(includeUnresolvedLogic: true),
+        registered: Set<pid_t> = Set(LogicProTarget.knownBundleIDs.flatMap { id in
+            NSRunningApplication.runningApplications(withBundleIdentifier: id).map(\.processIdentifier).filter(pidIsAlive)
+        }),
+        bundleID: (URL) -> String? = { Bundle(url: $0)?.bundleIdentifier }
+    ) -> [String]? {
+        // Even an idle Mac has processes. A failed enumeration cannot prove Logic is closed.
+        guard !processes.isEmpty else { return nil }
+        var unresolved = registered
+        let known = LogicProTarget.knownBundleIDs
+        var result: [String] = []
+        for line in processes.split(whereSeparator: \.isNewline) {
+            let fields = line.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+            guard fields.count == 2, let id = pid_t(fields[0]), id > 0,
+                  let name = fields[1].split(separator: "/").last,
+                  LogicProTarget.isLogicProcessName(String(name)) else { continue }
+            // A fallback process name alone cannot establish the edition. A readable
+            // standalone path, on the other hand, positively excludes an app bundle.
+            guard fields[1].hasPrefix("/") else { return nil }
+            var app = URL(fileURLWithPath: String(fields[1])).deletingLastPathComponent()
+            while app.path != "/", app.pathExtension != "app" { app.deleteLastPathComponent() }
+            guard app.pathExtension == "app" else { continue }
+            guard let bundle = bundleID(app), !bundle.isEmpty else { return nil }
+            if known.contains(bundle) {
+                unresolved.remove(id)
+                result.append(bundle)
+            }
+        }
+        return unresolved.isEmpty ? result : nil
+    }
+
     /// `pid executable-path` lines for every process this user can read, like `ps -axo pid=,comm=`.
-    static func inProcessProcessList() -> String {
+    static func inProcessProcessList(includeUnresolvedLogic: Bool = false) -> String {
         let capacity = proc_listallpids(nil, 0)
         guard capacity > 0 else { return "" }
         var pids = [pid_t](repeating: 0, count: Int(capacity) + 64)
         let count = pids.withUnsafeMutableBufferPointer {
             proc_listallpids($0.baseAddress, Int32($0.count * MemoryLayout<pid_t>.stride))
         }
-        guard count > 0 else { return "" }
+        guard count > 0, !includeUnresolvedLogic || Int(count) < pids.count else { return "" }
         var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
         var lines: [String] = []
         for pid in pids.prefix(Int(count)) where pid > 0 {
             let length = proc_pidpath(pid, &path, UInt32(path.count))
-            guard length > 0 else { continue }
+            if length <= 0 {
+                guard includeUnresolvedLogic, proc_name(pid, &path, UInt32(path.count)) > 0,
+                      LogicProTarget.isLogicProcessName(String(cString: path)) else { continue }
+            }
             lines.append("\(pid) \(String(cString: path))")
         }
         return lines.joined(separator: "\n")

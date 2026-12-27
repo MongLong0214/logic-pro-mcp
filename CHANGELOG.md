@@ -8,7 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- No caller-facing changes have landed after the v3.23.0 source candidate.
+- No caller-facing changes have landed after the v3.23.1 source candidate.
+
+---
+
+## [3.23.1] — 2026-12-27
+
+Verified on: Logic Pro 13.0 (7801), macOS 26.3 (25D125), release qualification of the tagged build on one Mac.
+
+- `offline_edit` with `owned: true` no longer edits your project in place. It edits and verifies a copy, then exchanges the two in one step, and your previous project stays beside it as the backup. In 3.22.0 and 3.23.0, work saved into the project while the edit was being verified could be lost. Now that work stays in your project and the edit is refused. Edits with a `destination` were always made in a copy.
+- `offline_edit` refuses a project whose alternative or `ProjectData` is a link into another project, instead of writing through the link.
 
 ---
 
