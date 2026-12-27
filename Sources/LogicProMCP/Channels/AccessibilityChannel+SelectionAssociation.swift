@@ -3232,6 +3232,27 @@ extension AccessibilityChannel {
                 let focused = CFEqual(expectedFocus, child)
                 let writable = AXHelpers.isAttributeSettable(mixer, kAXSelectedChildrenAttribute as String, runtime: logic.ax)
                 Log.info("association_mixer_before_rail writable=\(String(describing: writable)) candidates=\(hints.count) headers=\(headers.count) originals=\(originals.count) focused=\(focused)", subsystem: "ax")
+                if hints.isEmpty, writable != true, permitsRead(), !stop() {
+                    // Compare the focused strip's parent to the captured project Mixer
+                    // in the same client and lease. Never adopt an alternate owner here.
+                    let boundTracks = tracks.compactMap(\.physicalBinding)
+                    let boundStrips = rows.compactMap(\.physicalBinding)
+                    let sameHeaders = zip(boundTracks, headers).filter { CFEqual($0.header, $1) }.count
+                    let sameStrips = zip(boundStrips, strips).filter { CFEqual($0.strip, $1) }.count
+                    let sameOwner = boundStrips.filter { CFEqual($0.mixer, mixer) }.count
+                    let role = AXHelpers.getRole(mixer, runtime: logic.ax) ?? "unread"
+                    let area = try? AXLogicProElements.shallowOwnedMixerPopulationAreaBinding(
+                        in: window, runtime: logic, checking: { try SessionPopulationObservation.requireOwnedAcquisition() })
+                    let sameArea = area.map { CFEqual($0.mixer, mixer) }
+                    let areaWritable = area.flatMap {
+                        AXHelpers.isAttributeSettable($0.mixer, kAXSelectedChildrenAttribute as String, runtime: logic.ax)
+                    }
+                    let captured = boundStrips.first.map { $0.mixer }
+                    let otherWritable = captured.flatMap {
+                        AXHelpers.isAttributeSettable($0, kAXSelectedChildrenAttribute as String, runtime: logic.ax)
+                    }
+                    Log.info("association_owner role=\(role) held_strips=\(strips.count) population_strips=\(rows.count) bound_strips=\(boundStrips.count) same_owner=\(sameOwner) same_strips=\(sameStrips) bound_tracks=\(boundTracks.count) same_headers=\(sameHeaders) population_writable=\(String(describing: otherWritable)) same_area=\(String(describing: sameArea)) area_writable=\(String(describing: areaWritable))", subsystem: "ax")
+                }
                 if writable == true, focused, originals.count == 1,
                    let original = originals.first?.physicalBinding, CFEqual(original.strip, child),
                    hints.count == headers.count - 1, hints.values.allSatisfy({ !CFEqual($0, child) }) {
