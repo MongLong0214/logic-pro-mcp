@@ -118,8 +118,8 @@ def patch_prefix(count, read):
     return names
 
 
-def agrees(op, old, new, body, deadline=False):
-    """Compare observed fields, never the requested target or success flag."""
+def agrees(op, old, new, body, deadline=False, destination=None):
+    """Verify completed steps against independent observations and the resolved request."""
     if not deadline and body.get("cancel_received") != "after_change":
         return False
     if op == "edit.create_region":
@@ -161,7 +161,7 @@ def agrees(op, old, new, body, deadline=False):
                 and body["document_path"] == new["path"] and bool(body["selection"])
                 and body["mandatory_track_created"] is new["has_tracks"])
     if op in ("mixer.set_input_bus_verified", "mixer.set_output_verified"):
-        return old != new and body["after"] == new
+        return isinstance(destination, dict) and old != new and new == destination == body["after"]
     if op == "mixer.set_send_mode_verified":
         return old["mode"] != new["mode"] and body["after"] == new["mode"] and old["other"] == new["other"]
     if op == "mixer.set_send_output_verified":
@@ -289,7 +289,8 @@ def judge(op, side, result):
     before, after, body = result["before"], result["after"], result["reply"]
     try:
         if late:
-            ok = agrees(op, before, after, body, deadline=side == "deadline_after")
+            ok = agrees(op, before, after, body, deadline=side == "deadline_after",
+                        destination=result.get("destination"))
             if op == "mixer.set_input_bus_verified":
                 ok = ok and result["ui_before"]["regions_selected"] == result["ui_after"]["regions_selected"]
             if op == "plugins.get_inventory":
@@ -1240,6 +1241,8 @@ def measure(host, op, side):
     try:
         began = time.monotonic()
         params = host.prepare(op)
+        if op in ("mixer.set_input_bus_verified", "mixer.set_output_verified"):
+            result["destination"] = dict(params["destination"])
         prepared = time.monotonic()
         result["before"] = host.observe(op)
         if op == "edit.quantize":
@@ -1570,6 +1573,11 @@ def check_edges():
     assert not stale_reference_setup(dict(stale, setup_track_reasons=["other"]))
     assert not stale_reference_setup(dict(stale, foreign_document=True))
     input_op = "mixer.set_input_bus_verified"
+    for route in (input_op, "mixer.set_output_verified"):
+        wrong = fake_attempt(route, "after")
+        assert judge(route, "after", wrong) == "passed"
+        wrong["after"] = wrong["reply"]["after"] = dict(kind="bus", number=7)
+        assert judge(route, "after", wrong) == "failed"
     changed = fake_attempt(input_op, "after")
     changed["ui_after"]["regions_selected"] = []
     assert judge(input_op, "after", changed) == "failed"

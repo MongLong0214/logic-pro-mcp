@@ -38,46 +38,6 @@ final class TrackRungMemory: @unchecked Sendable {
     private var scope: Scope?
     private var inert: Set<Rung> = []
 
-    // A remembered position orders challenges. It never substitutes for the live
-    // singleton header and Mixer child at the decision boundary.
-    struct Layout {
-        let window: AXUIElement
-        let mixer: AXUIElement
-        let headers: [AXUIElement]
-        let strips: [AXUIElement]
-        let names: [String]
-        let labels: [String]
-        let all: Bool
-        let filtered: Bool
-        func matches(_ other: Layout) -> Bool {
-            CFEqual(window, other.window) && CFEqual(mixer, other.mixer)
-                && all == other.all && filtered == other.filtered
-                && names == other.names && labels == other.labels
-                && headers.elementsEqual(other.headers, by: { CFEqual($0, $1) })
-                && strips.elementsEqual(other.strips, by: { CFEqual($0, $1) })
-        }
-    }
-    private var layout: Layout?
-    private var positions: [Int: Int] = [:]
-
-    func hasStripHint(for row: Int) -> Bool { lock.withLock { positions[row] != nil } }
-
-    @discardableResult
-    func strip(for row: Int, in current: Scope, layout next: Layout, observed: Int? = nil) -> Int? {
-        lock.withLock {
-            adopt(current)
-            if layout?.matches(next) != true {
-                layout = next
-                positions.removeAll()
-            }
-            if let observed {
-                positions = positions.filter { $0.value != observed }
-                positions[row] = observed
-            }
-            return positions[row]
-        }
-    }
-
     init() {}
 
     /// Whether `rung` was observed inert in exactly this scope.
@@ -107,8 +67,6 @@ final class TrackRungMemory: @unchecked Sendable {
         if scope != current {
             scope = current
             inert.removeAll()
-            layout = nil
-            positions.removeAll()
         }
     }
 }

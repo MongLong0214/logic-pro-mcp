@@ -389,6 +389,13 @@ enum ProcessUtils {
         var logicVersion: String? = nil
         var logicBuild: String? = nil
 
+        var logicMajor: Int? {
+            guard let logicVersion else { return nil }
+            let parts = logicVersion.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) else { return nil }
+            return parts.first.flatMap { Int($0) }
+        }
+
         enum CodingKeys: String, CodingKey {
             case logicVersion = "logic_version"
             case logicBuild = "logic_build"
