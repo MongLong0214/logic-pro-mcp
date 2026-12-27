@@ -828,6 +828,56 @@ struct Issue1600TrackSelectLogic13Tests {
     }
 
     /// The View menu's way refuses while a region has the focus, which is where a click on one leaves it.
+    @Test(arguments: [7, 16], [8, 9, 10])
+    func borrowedMixerSelectsOutsideNestedStacks(target: Int, original: Int) async throws {
+        var tracks = (0..<31).map { "Track \($0)" }
+        tracks[8] = "Outer"
+        tracks[9] = "Inner"
+        tracks[13] = "Twin"
+        tracks[14] = "Twin"
+        let f = Logic13SelectFixture(headers: tracks, strips: inOrder(tracks) + [
+            .init("Room", nil), .init("Delay", nil), .init("Stereo Out", nil), .init("Master", nil)
+        ], selected: original)
+        let mixer = try #require(f.mixer)
+        for i in [8, 9] {
+            let triangle = f.b.element(1_608_000 + i)
+            f.b.setRole(triangle, kAXDisclosureTriangleRole as String)
+            f.b.setAttribute(triangle, kAXValueAttribute, 1)
+            f.b.setChildren(f.rows[i], [triangle, f.b.element(1_600_200 + i)])
+        }
+        for i in [31, 32] {
+            let label = f.b.element(1_608_100 + i)
+            f.b.setRole(label, kAXStaticTextRole as String)
+            f.b.setAttribute(label, kAXDescriptionAttribute, AXLocalePolicy.mixerStripTypeNumberLabel.canonical)
+            f.b.setAttribute(label, kAXValueAttribute, "Aux \(i - 30)")
+            f.b.setChildren(f.strips[i], [f.b.element(1_600_400 + i), label])
+            f.b.setAttribute(label, kAXParentAttribute, f.strips[i])
+        }
+        let dim = f.b.element(1_608_200), slider = f.b.element(1_608_201)
+        f.b.setRole(dim, kAXButtonRole as String)
+        f.b.setAttribute(dim, kAXDescriptionAttribute, AXLocalePolicy.masterStripDimButton.canonical)
+        f.b.setRole(slider, kAXSliderRole as String)
+        f.b.setChildren(f.strips[34], [f.b.element(1_600_434), dim, slider])
+        f.hideMixerWithRegionInFocus()
+        // The Mixer opens with a stale highlight and covers the track list.
+        f.b.setAttribute(mixer, kAXSelectedChildrenAttribute, [f.strips[0]])
+        let viewport = f.b.element(1_608_202)
+        f.b.setRole(viewport, kAXScrollAreaRole as String)
+        f.b.setAttribute(f.rail, kAXParentAttribute as String, viewport)
+        f.b.setAttribute(viewport, kAXPositionAttribute as String, axPoint(10, 100))
+        f.b.setAttribute(viewport, kAXSizeAttribute as String, axSize(200, 900))
+        f.onAttributeRead = { [weak f] _, _ in
+            guard let f, f.events.last == "mixer_shown" else { return }
+            f.b.setAttribute(viewport, kAXSizeAttribute as String, axSize(200, 0))
+            f.onAttributeRead = nil
+        }
+        let result = await f.publicSelect(target)
+        #expect(channelResultIsVerified(result), "\(result)")
+        #expect(f.selectedRow == target)
+        #expect(f.mixerSelectedStrip == target)
+        #expect(!f.mixerIsShown)
+    }
+
     @Test func aHiddenMixerIsShownForTheSelectionWhileARegionHasTheFocus() async throws {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Stereo Out", nil)], selected: 3)
         f.hideMixerWithRegionInFocus()
@@ -1007,7 +1057,9 @@ struct Issue1600TrackSelectLogic13Tests {
         let result = await f.publicSelect(0)
         #expect(f.events == ["rail_write"])
         #expect(await f.verify(2) == .verified)
-        guard case .success(let text) = result else { Issue.record("expected State B, got \(result)"); return }
+        guard case .error(let text) = result else { Issue.record("expected State C, got \(result)"); return }
+        #expect(text.contains("readback_mismatch"))
+        #expect(decodedJSONObject(text)?["observed"] as? Int == 2)
         #expect(text.contains("mixer_not_in_tracks_view"))
         #expect(!channelResultIsVerified(result))
     }

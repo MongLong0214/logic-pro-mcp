@@ -2623,11 +2623,31 @@ extension AccessibilityChannel {
     /// press we issued owns the inverse even if the strips never finish loading.
     private static func borrowingTrackMixer<Value: Sendable>(
         runtime: AXLogicProElements.Runtime, matchingSelection: Bool = true, controlLoan: Bool = false,
+        selectingTrack: Bool = false,
         loan: ControlSelection.SelectionLoan? = nil,
         isolation: isolated (any Actor)? = #isolation, write: () async -> Value
     ) async -> (value: Value?, hidden: Bool?, reason: Any?) {
         var prior: (mixer: AXUIElement, strips: [AXUIElement])?
+        var selectionWait: String? = selectingTrack ? "mixer_button_not_settled" : nil
         func ready() -> Bool {
+            if selectingTrack {
+                // A stack can leave the Mixer highlight behind. Wait for the project
+                // population, then let the selection writer prove the mapping and
+                // the written row's uniqueness. Unrelated twins need not be unique.
+                selectionWait = "project_mixer_unreadable"
+                guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
+                      case .found(let mixer) = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime),
+                      let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(
+                        in: mixer, runtime: runtime.ax)?.strips else { prior = nil; return false }
+                selectionWait = "strips=\(strips.count) headers=unreadable"
+                guard let rows = ToggleSelection(runtime: runtime) else { prior = nil; return false }
+                selectionWait = "strips=\(strips.count) headers=\(rows.headers.count) population_not_settled"
+                defer { prior = (mixer, strips) }
+                guard strips.count >= rows.headers.count, let prior, CFEqual(prior.mixer, mixer),
+                      prior.strips.elementsEqual(strips, by: { CFEqual($0, $1) }) else { return false }
+                selectionWait = nil
+                return true
+            }
             if controlLoan {
                 // A control can belong to a non-track strip. Require the same complete
                 // population twice, then let the guard read the drawn selection.
@@ -2658,7 +2678,7 @@ extension AccessibilityChannel {
                 await loan.retain { pressMixerButton(to: false, runtime: runtime)?.reached ?? false }
                 return (result, nil, nil)
             }
-            return (result, pressMixerButton(to: false, runtime: runtime)?.reached ?? false, nil)
+            return (result, pressMixerButton(to: false, runtime: runtime)?.reached ?? false, selectionWait)
         }
         let shown = decodedJSONObject(await defaultSetMixerVisibility(params: ["visible": "true"], runtime: runtime).message)
         guard shown?["before_visible"] as? Bool == false, shown?["after_visible"] as? Bool == true else {
@@ -2673,7 +2693,7 @@ extension AccessibilityChannel {
             return (result, nil, nil)
         }
         let hidden = channelResultIsVerified(await defaultSetMixerVisibility(params: ["visible": "false"], runtime: runtime))
-        return (result, hidden, nil)
+        return (result, hidden, selectionWait)
     }
 
     static func trackMixerWrite(
@@ -2830,7 +2850,7 @@ extension AccessibilityChannel {
             outcome = select()
         }
         if outcome == .mixerRefused("mixer_unavailable") {
-            let loan = await borrowingTrackMixer(runtime: runtime, loan: ControlSelection.selectionLoan) { select() }
+            let loan = await borrowingTrackMixer(runtime: runtime, selectingTrack: true, loan: ControlSelection.selectionLoan) { select() }
             if let selected = loan.value { outcome = selected }
             mixerHidden = loan.hidden
             mixerShowError = loan.reason
@@ -2937,14 +2957,14 @@ extension AccessibilityChannel {
                 extras: base.merging(["observed": NSNull()]) { _, new in new }
             ))
         case .mismatch(let selectedIndex):
-            // v3.1.0 (Ralph-2 / P2-2) — read-back succeeded but returned a
-            // different index. That's the textbook `readback_mismatch` case
-            // per docs/API.md (State B taxonomy).
-            // `retry_exhausted` stays reserved for
-            // `.selectionMetadataUnavailable` — read-back metadata never
-            // appeared across the retry budget. Clients switching on
-            // `reason` can now pick accept-and-diverge (mismatch) vs.
-            // back-off-and-refetch (retry_exhausted) correctly.
+            if let selectedIndex, selectedIndex != index {
+                base.removeValue(forKey: "selected")
+                base["observed"] = selectedIndex
+                base["write_attempted"] = writeAttempted
+                base["fallback_unsafe"] = true
+                return .error(HonestContract.encodeStateC(error: .readbackMismatch,
+                    hint: "Track \(selectedIndex) is selected instead of track \(index).", extras: base))
+            }
             return .success(HonestContract.encodeStateB(
                 reason: .readbackMismatch,
                 extras: base.merging([
@@ -5970,9 +5990,11 @@ extension AccessibilityChannel {
         }
 
         let headers = TrackRailSession.fresh { AXLogicProElements.allTrackHeaders(runtime: runtime) }
-        let selectedIndex = headers.enumerated().first {
-            AXValueExtractors.extractSelectedState($0.element, runtime: runtime.ax) == true
-        }?.offset
+        let finalStates = headers.map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }
+        guard let selectedIndex = finalStates.firstIndex(of: true),
+              selectionStatesAreExclusive(finalStates, index: selectedIndex) else {
+            return .mismatch(selectedIndex: nil)
+        }
         return .mismatch(selectedIndex: selectedIndex)
     }
 
