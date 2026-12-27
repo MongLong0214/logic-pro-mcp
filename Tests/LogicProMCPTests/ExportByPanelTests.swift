@@ -109,6 +109,45 @@ struct ExportByPanelTests {
         #expect(model.keys.isEmpty && model.presses == 0)
     }
 
+    @Test func folderCannotPressUnderlyingSaveButton() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.noFolderButton = false
+        model.foreignDefault = true
+        let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
+        #expect(outcome.stage == "folder_button_unavailable")
+        #expect(model.keys.isEmpty && model.folderPresses == 0 && model.presses == 0)
+    }
+
+    @Test(arguments: [false, true])
+    func focusTransferAtFolderSubmissionCannotRedirectReturn(_ noButton: Bool) throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.noFolderButton = noButton
+        model.loseFocusAtFolderPress = true
+        let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
+        #expect(model.backgroundDuringSheet && model.keys.isEmpty)
+        if noButton {
+            #expect(outcome.stage == "folder_key_withheld")
+            #expect(model.presses == 0 && place.files(place.out).isEmpty)
+        } else {
+            #expect(model.folderPresses == 1)
+            #expect(outcome.state == .verified && outcome.path == place.target)
+        }
+        #expect(place.files(place.foreign).isEmpty)
+    }
+
+    @Test func focusLostAfterReturnDoesNotClaimItWasWithheld() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.loseFocusAfterReturn = true
+        let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
+        #expect(model.keys == [.confirm] && model.presses == 0)
+        #expect(outcome.stage == "folder_delivery_uncertain")
+        let hint = try #require(outcome.hint)
+        #expect(hint.contains("uncertain"))
+    }
+
     @Test("a project behind another one is bounced to the given folder and name, with the settings read from the window")
     func bouncesTheNamedProject() throws {
         let place = try Place(), model = place.logic()

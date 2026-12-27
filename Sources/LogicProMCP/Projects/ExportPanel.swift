@@ -239,10 +239,43 @@ struct ExportPanel: @unchecked Sendable {
             return lostFront || PanelKey.hasFocus(field, runtime: runtime)
         }), !lostFront,
               let current = folderField(in: panel), CFEqual(current, field), text(current) == wanted,
-              logicInFront(), PanelKey.hasFocus(current, runtime: runtime), key(.confirm, name) else {
-            throw Refusal(stage: "folder_key_withheld", hint: "Return was not sent: the Go to Folder sheet did not have the focus.")
+              logicInFront(), PanelKey.hasFocus(current, runtime: runtime) else {
+            throw Refusal(stage: "folder_key_withheld", hint: "The Go to Folder sheet did not have the focus.")
         }
-        guard wait(4, { folderField(in: panel) == nil }) else {
+        let sheet = sheets[0]
+        let read: Result<AXUIElement?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+            sheet, kAXDefaultButtonAttribute as String, runtime: runtime.ax)
+        if case .failure(let error) = read, !error.isDefinitiveAbsence {
+            throw Refusal(stage: "folder_button_unavailable", hint: "Go to Folder’s default button could not be read.")
+        }
+        let button = try? read.get()
+        if let button {
+            guard role(button) == kAXButtonRole as String,
+                  descendants(of: sheet, depth: 4).contains(where: { CFEqual($0, button) }),
+                  AXHelpers.getAttribute(button, kAXEnabledAttribute as String, runtime: runtime.ax) == true else {
+                throw Refusal(stage: "folder_button_unavailable", hint: "Go to Folder has no pressable default button in its sheet.")
+            }
+        }
+        try requireAlone(panel)
+        guard let live = self.sheets(in: panel), live.count == 1, CFEqual(live[0], sheet),
+              let editor = folderField(in: panel), CFEqual(editor, field), text(editor) == wanted,
+              logicInFront(), PanelKey.hasFocus(editor, runtime: runtime) else {
+            throw Refusal(stage: "folder_key_withheld", hint: "The Go to Folder sheet or its focus changed.")
+        }
+        if let button {
+            guard let current: AXUIElement = AXHelpers.getAttribute(sheet, kAXDefaultButtonAttribute, runtime: runtime.ax),
+                  CFEqual(current, button), text(editor) == wanted,
+                  AXHelpers.performAction(button, kAXPressAction as String, runtime: runtime.ax) else {
+                throw Refusal(stage: "folder_button_unavailable", hint: "Go to Folder’s default button changed or refused the press.")
+            }
+        } else if !key(.confirm, name) {
+            // LB-111/131: the buttonless GoToWindow acknowledges AXConfirm but stays open.
+            throw Refusal(stage: "folder_key_withheld", hint: "Go to Folder has no default button. Return was withheld because the front panel or focus could not be confirmed.")
+        }
+        if button == nil && !logicInFront() {
+            throw Refusal(stage: "folder_delivery_uncertain", hint: "Logic lost focus during Go to Folder submission. Delivery of Return is uncertain.")
+        }
+        guard wait(4, { self.sheets(in: panel)?.isEmpty == true }) else {
             throw Refusal(stage: "folder_sheet_stays", hint: "The Go to Folder sheet did not close.")
         }
     }
