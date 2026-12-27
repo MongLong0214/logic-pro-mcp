@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Under LIVE.lock, with no documents open. Repeat in en-US and ko-KR.
 
-Use --measure stack, collation, automatic or undo for a single host trial.
-Each trial opens the disposable R11 copy afresh and discards its edits.
+Each phase reopens the disposable R11 copy and discards its edits.
 """
 import argparse
 import json
@@ -18,8 +17,20 @@ from probe_slot_kinds import area, owned, require, select_mode
 from recipe_runner import FIXTURE, Live, wait_for
 
 
+def settled_read(read, limit=3):
+    """Retry only observations during AX redraw. Never repeat the preceding edit."""
+    deadline = time.monotonic() + limit
+    while True:
+        try:
+            return read()
+        except (ValueError, IndexError, RuntimeError):
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(.1)
+
+
 def observe_legend(it, passed):
-    def sample(stage):
+    def controls_for_stage():
         groups = []
         for node, _ in it.ax.walk(owned(it), 12):
             if it.get(node, "AXRole") != "AXGroup":
@@ -32,10 +43,21 @@ def observe_legend(it, passed):
         controls, = groups
         facts = [dict(role=it.get(c, "AXRole"), description=it.get(c, "AXDescription"),
                       value=it.get(c, "AXValue")) for c in controls]
+        return facts
+
+    def sample(stage):
+        def read():
+            facts = controls_for_stage()
+            values = [c["value"] for c in facts if c["role"] == "AXCheckBox"
+                      and it.L.matches((c["description"] or "").split("   ")[0], "trackHiddenViewControl")]
+            if stage == "after-hide-selected":
+                require(values == [0], f"hidden control not ready: {facts}")
+            return facts, values
+
+        facts, values = settled_read(read)
         it.note(legend=stage, controls=facts)
         print("LEGEND", stage, json.dumps(facts, ensure_ascii=False, default=str), flush=True)
-        return [c["value"] for c in facts if c["role"] == "AXCheckBox"
-                and it.L.matches((c["description"] or "").split("   ")[0], "trackHiddenViewControl")]
+        return values
 
     require(sample("initial") == [], "fixture already has hidden tracks")
     before = it.read_tracks()
@@ -158,267 +180,43 @@ def disclose(it, index, name):
     it.ax.perform(switch, "AXPress")
 
 
-def stopped(it):
-    owned(it)
-    require(all(it.get(it.pane(key), "AXValue") == 0 for key in ("play", "record")),
-            "transport not stopped")
-
-
-def rename(it, names, index, desired):
-    stopped(it)
-    require(it.read_tracks() == names and desired not in names, "changed or ambiguous rename target")
-    expected = names.copy()
-    expected[index] = desired
-    reply, refused = it.call("tracks.rename", dict(index=index, name=desired))
-    actual = it.settle("tracks", lambda rows: rows == expected)
-    require(not refused and reply.get("verified") and actual == expected,
-            f"rename {index} to {desired!r} failed, observed {actual}")
-    return actual
-
-
-def native_sort(it, names):
-    # Measure the host directly where the shipped flat-only verifier cannot run.
-    stopped(it)
-    require(it.read_tracks() == names, "rail changed before sort")
-    it.press_menu(["trackMenuBar", "sortTracksByMenuItem", "sortTracksByTrackNameMenuItem"])
-    after = it.settle("tracks", lambda rows: rows != names and sorted(rows) == sorted(names), 3)
-    time.sleep(.4)
-    settled = it.read_tracks()
-    it.note(native_sort=names, first=after, settled=settled, undo=it.read_undo_title())
-    require(after != names and settled == after and sorted(after) == sorted(names), f"unstable sort: {after} -> {settled}")
-    return settled
-
-
 LEVELS = [-6, -9, -12, -15]
 
 
 def mark_tracks(it, original):
+    def ready():
+        require([s["name"] for s in it.strips()[:4]] == original, "marker Mixer not ready")
+
     for index, level in enumerate(LEVELS):
+        settled_read(ready)
         owned(it)
-        require(it.get(it.pane("play"), "AXValue") == 0 and it.read_tracks() == original
-                and [s["name"] for s in it.strips()[:4]] == original, "marker target changed")
+        require(it.get(it.pane("play"), "AXValue") == 0 and it.read_tracks() == original,
+                "marker target changed")
         it.call("mixer.set_volume", dict(track=index, level_db=f"{level:.1f}"))
-        observed = it.strips()[index].get("volume")
+
+        def marker():
+            strips = it.strips()
+            require([s["name"] for s in strips[:4]] == original, "marker Mixer changed")
+            value = strips[index].get("volume")
+            require(value and decibels(value) == level, f"marker {index} expected {level} dB, observed {value}")
+            return value
+
+        observed = settled_read(marker)
         it.note(marker=index, requested_db=level, observed=observed)
-        require(observed and float(observed.split()[0].replace(",", ".").replace("−", "-")) == level,
-                f"marker {index} expected {level} dB, observed {observed}")
 
 
-def check_markers(it, names, order, actual=None):
-    if actual is None:
-        actual = it.strips()
-    stage = "marker check"
-    it.note(marker_order=order, tracks=names, strips=actual)
-    require(it.read_tracks() == names and [row["name"] for row in actual[:len(names)]] == names,
-            "rail and Mixer disagree")
+def decibels(value):
+    return float(value.split()[0].replace(",", ".").replace("−", "-"))
+
+
+def check_markers(stage, order, actual):
     for i, source in enumerate(order):
         if source is None:
             continue
         value = actual[i].get("volume") or ""
         require(value and
-                float(value.split()[0].replace(",", ".").replace("−", "-")) == LEVELS[source],
+                decibels(value) == LEVELS[source],
                 f"{stage} row {i} expected source {source}, {LEVELS[source]} dB, saw {actual[i]}")
-
-
-def stack_sort(it, names):
-    mark_tracks(it, names)
-    # Reverse the children. Give the two outside rows a reason to move too.
-    for index, name in enumerate(["Zebra", "0010 Bass", "0001 Keys", "Alpha"]):
-        names = rename(it, names, index, name)
-    stopped(it)
-    it.call("tracks.stack", dict(action="create", kind="folder", indices=[1, 2]))
-    closed = it.read_tracks()
-    require(len(closed) == 3 and closed[::2] == names[::3] and closed[1] not in names, f"folder: {closed}")
-    folder = closed[1]
-    disclose(it, 1, folder)
-    expected = names[:1] + [folder] + names[1:]
-    require(it.settle("tracks", lambda rows: rows == expected) == expected, "folder did not open")
-    check_markers(it, expected, [0, None, 1, 2, 3])
-    after = native_sort(it, expected)
-    check_markers(it, after, [0, None, 2, 1, 3])
-    index = after.index(folder)
-    disclose(it, index, folder)
-    folded = it.settle("tracks", lambda rows: len(rows) == 3)
-    it.note(after_sort=after, folded=folded, header_index=index, members=after[index+1:index+3])
-    require(folded == after[:index+1] + after[index+3:], f"membership changed: {folded}")
-    disclose(it, index, folder)
-    require(it.settle("tracks", lambda rows: rows == after) == after, "reopen changed order")
-    check_markers(it, after, [0, None, 2, 1, 3])
-    print("STACK", expected, after, folded, flush=True)
-    require(after == expected[:2] + expected[2:4][::-1] + expected[4:],
-            f"not a member-only sort: {after}")
-
-
-def collation(it, names):
-    for index, name in enumerate(["0010 A", "0001 z", "0003 가", "0002 あ"]):
-        names = rename(it, names, index, name)
-    numbers = native_sort(it, names)
-    it.note(prefix_order=numbers, locale=it.locale())
-    names = numbers
-    for index, name in enumerate(["B", "a", "가", "あ"]):
-        names = rename(it, names, index, name)
-    # Independent macOS collation for Logic's language, not the shell locale.
-    from functools import cmp_to_key
-    from Foundation import NSCaseInsensitiveSearch, NSLocale, NSString
-    locale = NSLocale.localeWithLocaleIdentifier_(it.locale())
-
-    def compare(left, right):
-        text = NSString.stringWithString_(left)
-        return text.compare_options_range_locale_(right, NSCaseInsensitiveSearch, (0, text.length()), locale)
-
-    expected = sorted(names, key=cmp_to_key(compare))
-    mixed = native_sort(it, names)
-    it.note(expected_mixed=expected, observed_mixed=mixed)
-    require(mixed == expected, f"{it.locale()} expected {expected}, observed {mixed}")
-    print("COLLATION", it.locale(), numbers, mixed, flush=True)
-    require(numbers == sorted(numbers), f"prefix comparison: {numbers}")
-
-
-def automatic_result(it, preserved, recovered):
-    it.note(automatic_preserved=preserved, automatic_recovered=recovered)
-    require(preserved, f"retyping fixed the name; clearing restored automatic naming: {recovered}")
-
-
-def automatic(it, names):
-    index = 2
-    require(names[index] == "Deluxe Classic", f"unexpected instrument: {names}")
-    it.call("tracks.select", dict(index=index))
-    require(it.read_tracks_selected() == [index], "instrument not selected")
-
-    def load(path, before):
-        stopped(it)
-        require(it.read_tracks() == before and it.read_tracks_selected() == [index], "patch target changed")
-        it.call("tracks.set_instrument", dict(index=index, expected_name=before[index], path=path))
-        patch = path.split("/")[-1]
-
-        def settings():
-            strips = list(it.named_strips(area(it)))
-            if len(strips) < 4 or [name for name, _ in strips[:4]] != it.read_tracks():
-                return []
-            strip = strips[index][1]
-            return [it.get(c, "AXDescription") for c in it.ax.children(strip) if it.get(c, "AXRole") == "AXButton"]
-
-        buttons = wait_for(settings, lambda values: patch in values, 4)
-        time.sleep(.5)
-        after = it.read_tracks()
-        it.note(patch=patch, settings=buttons, before=before, after=after)
-        require(patch in buttons and len(after) == 4 and after[:2]+after[3:] == before[:2]+before[3:],
-                f"patch load unproved: {buttons}, {after}")
-        return after
-
-    control = load("Bass/Punchy Bottom", names)
-    require(control[index] == "Punchy Bottom", f"no automatic-name positive control: {control}")
-    tagged = rename(it, control, index, "0001 " + control[index])
-    restored = rename(it, tagged, index, control[index])
-    changed = load("Acoustic Piano/Vintage Upright", restored)
-    print("AUTO after retyping", changed, flush=True)
-    if changed[index] == "Vintage Upright":
-        return automatic_result(it, preserved=True, recovered=None)
-    it.note(automatic_preserved=False, automatic_recovered=None)
-    require(changed == restored and it.read_tracks_selected() == [index], "unexpected name after patch")
-    stopped(it)
-    header = it.headers()[index]
-    field, = [c for c in it.ax.children(header) if it.get(c, "AXRole") == "AXTextField"]
-    it.ax.perform(field, "AXPress")
-    require(it.headers()[index] == header and it.get(field, "AXDescription") == restored[index]
-            and it.read_tracks_selected() == [index], "changed editor")
-    status = it.ax.set(field, "AXValue", "")
-    confirm = it.ax.perform(field, "AXConfirm")
-    cleared = it.settle("tracks", lambda rows: len(rows) == 4 and rows[index] == "Vintage Upright")
-    it.note(clear_status=status, confirm=confirm, cleared=cleared)
-    if cleared != restored[:index] + ["Vintage Upright"] + restored[index+1:]:
-        return automatic_result(it, preserved=False, recovered=False)
-    final = load("Bass/Punchy Bottom", cleared)
-    print("AUTO after clearing", final, flush=True)
-    automatic_result(it, preserved=False, recovered=final == control)
-
-
-def undo_state(it):
-    headers = it.headers()
-    flags = [[(it.get(c, "AXDescription"), it.get(c, "AXValue")) for c in it.ax.children(h)
-              if it.get(c, "AXRole") == "AXCheckBox"] for h in headers]
-    clip, = it.regions()
-    label = it.get(it.get(clip, "AXParent"), "AXDescription")
-    owner, = [i for i, h in enumerate(headers) if it.get(h, "AXDescription") == label]
-    detail, = it.region_details([clip])
-    strips = it.strips()
-    names = it.read_tracks()
-    title = it.read_undo_title()
-    require(title and label and all(detail) and len(headers) == len(names) == 4
-            and all(flags) and all(k and v is not None for row in flags for k, v in row)
-            and [row["name"] for row in strips[:4]] == names and all(row.get("volume") for row in strips[:4])
-            and headers == it.headers(), "incomplete Undo observation")
-    return dict(names=names, flags=flags, strips=strips, owner=owner, region=detail, title=title)
-
-
-def undo_once(it, expected):
-    stopped(it)
-    current = undo_state(it)
-    require(current == expected, f"external edit before Undo: expected {expected}, saw {current}")
-    _, refused = it.call("edit.undo")
-    require(not refused, "Undo refused")
-
-
-def undo_count(it, names):
-    base = undo_state(it)
-    require(base["names"] == names, "fixture changed before Undo trial")
-    original, before = names, base["strips"]
-    history = [base]
-
-    def record(expected_names, permutation):
-        state = undo_state(it)
-        expected = dict(base, names=expected_names, owner=permutation.index(base["owner"]),
-                        flags=[base["flags"][i] for i in permutation], title=state["title"],
-                        strips=[dict(before[i], name=n) for i, n in zip(permutation, expected_names)] + before[4:])
-        it.note(undo_checkpoint=state)
-        require(state == expected, f"unexpected intermediate edit: expected {expected}, saw {state}")
-        history.append(state)
-
-    order = [1, 3, 2, 0]
-    tagged = [f"{order.index(i)+1:04d} {name}" for i, name in enumerate(names)]
-    it.note(original_names=original, temporary_names=tagged, order=order)
-    start = time.monotonic()
-    for i, name in enumerate(tagged):
-        names = rename(it, names, i, name)
-        record(names, list(range(4)))
-    desired = [tagged[i] for i in order]
-    rows = it.resource("logic://tracks")["data"]
-    require([row["name"] for row in rows] == names, "reference population changed")
-    refs = [rows[i]["track_ref"] for i in order]
-    require(all(refs) and len(set(refs)) == 4, "missing sort references")
-    stopped(it)
-    reply, refused = it.call("tracks.sort_verified", dict(criterion="track_name", expected_order=refs, confirmed=True))
-    it.note(dirty_sort_refused=refused, sort_reason=reply.get("reason"), after_sort=it.read_tracks())
-    if refused and reply.get("write_attempted") is False and reply.get("reason") == "before_order_unreadable":
-        # Characterize native Undo separately. Never save prefixed names to make the proof pass.
-        names = native_sort(it, names)
-    else:
-        names = it.settle("tracks", lambda values: values == desired)
-    require(names == desired, f"unexpected sorted order: {names}")
-    record(names, order)
-    for i, source in enumerate(order):
-        names = rename(it, names, i, original[source])
-        record(names, order)
-    actual = it.strips()
-    it.note(restored_names=names, before=before, after=actual, seconds=time.monotonic()-start)
-    require(actual == [before[i] for i in order] + before[4:], f"changed strips: {actual}")
-    # Only walk back this copy's observed edits. Never undo past the original state.
-    for step in range(1, len(history)):
-        undo_once(it, history[-1])
-        previous = [state["names"] for state in history[:-1]]
-        now = it.settle("tracks", lambda values: values in previous, 2)
-        it.note(undo_step=step, title=history[-1]["title"], names=now)
-        require(now in previous, f"unexpected Undo state: {now}")
-        history = history[:previous.index(now)+1]
-        observed = undo_state(it)
-        require(observed == history[-1], f"unexpected state after Undo: {observed}")
-        if now == original:
-            print("UNDO", step, "sort_verified_refused", refused, flush=True)
-            return
-    raise RuntimeError("Undo never reached the initial order")
-
-
-MEASUREMENTS = {"stack": stack_sort, "collation": collation, "automatic": automatic, "undo": undo_count}
 
 
 def measure(it, passed, errors, summing):
@@ -451,7 +249,7 @@ def measure(it, passed, errors, summing):
         return description, start, end-start, help_text
 
     select_mode(it, "mixerPresentationTracks")
-    original = it.read_tracks()
+    original = it.settle("tracks", lambda rows: len(rows) == 4 and all(rows))
     require(len(original) == 4 and all(original) and len(set(original)) == 4,
             f"expected the four R11 tracks: {original}")
     # AX objects are rebuilt across disclosure. Give each disposable source
@@ -461,6 +259,9 @@ def measure(it, passed, errors, summing):
 
     def verify(stage, order):
         owned(it)
+        return settled_read(lambda: snapshot(stage, order))
+
+    def snapshot(stage, order):
         current = it.headers()
         actual = it.strips()
         names = it.read_tracks()
@@ -468,7 +269,7 @@ def measure(it, passed, errors, summing):
         it.note(stage=stage, headers=names, original_header_matches=matched, strips=actual, order=order)
         require(len(current) == len(order) == len(names) and [s["name"] for s in actual[:len(order)]] == names,
                 f"{stage} rail/Mixer disagree: {names} {actual}")
-        check_markers(it, names, order, actual)
+        check_markers(stage, order, actual)
         require(all(source is None or names[i] == original[source] for i, source in enumerate(order)),
                 f"{stage} source order changed: {names}")
         return current, actual
@@ -487,21 +288,27 @@ def measure(it, passed, errors, summing):
         retained = []
         baseline = None
 
-        def preservation(owner, actual, order, folder, *, expanded):
+        def preservation(owner_index, order, folder, *, expanded):
             # Read the region on every transition, even after a Mixer mismatch.
             try:
-                observed = region(owner)
-                require(observed == baseline, f"region changed: {baseline} -> {observed}")
+                def check_region():
+                    observed = region(it.headers()[owner_index])
+                    require(observed == baseline, f"region changed: {baseline} -> {observed}")
+
+                settled_read(check_region)
             except TimeoutError:
                 raise
             except Exception as error:
                 errors.setdefault(point, failure(it, error))
-            try:
+
+            def read_routes():
+                actual = it.strips()
                 expected = [strips[i] for i in order] + strips[4:] + retained
+                extra = not expanded and len(actual) == len(expected) + 1
                 if expanded:
                     # In the expanded rail the new main strip precedes the members.
                     expected.insert(1, folder)
-                elif len(actual) == len(expected) + 1:
+                elif extra:
                     # Logic 13.0 can leave the former folder after Master. Accept
                     # only this exact observed strip, once, with no signal path.
                     require(folder["input"] is None and folder["output"] is None
@@ -509,20 +316,24 @@ def measure(it, passed, errors, summing):
                             and folder["pan"] is None and folder["sliders"] == 1
                             and all(s["name"] != folder["name"] for s in expected)
                             and actual[-1] == folder, f"unexpected Mixer tail: {actual[-1]}, folder: {folder}")
-                    retained.append(folder)
                     expected.append(folder)
-                    it.note(retained_folder_strips=retained)
-                    print("MIXER retained after Flatten", json.dumps(folder, ensure_ascii=False), flush=True)
                 require(len(actual) == len(expected), f"Mixer count {len(actual)}, expected {len(expected)}")
                 for i, (before, after) in enumerate(zip(expected, actual)):
                     require(before == after, f"Mixer strip {i} changed: {before} -> {after}")
+                return extra
+
+            try:
+                if settled_read(read_routes):
+                    retained.append(folder)
+                    it.note(retained_folder_strips=retained)
+                    print("MIXER retained after Flatten", json.dumps(folder, ensure_ascii=False), flush=True)
             except TimeoutError:
                 raise
             except Exception as error:
                 errors.setdefault(point, failure(it, error))
 
         try:
-            baseline = region(it.headers()[3])
+            baseline = settled_read(lambda: region(it.headers()[3]))
             require(all(s["output"] for s in strips[:4]), "missing track output")
         except TimeoutError:
             raise
@@ -533,19 +344,19 @@ def measure(it, passed, errors, summing):
             order = [0, 1, 2, 3] if inverse else [0, 1, 3, 2]
             expected = [original[i] for i in order]
             stack(action="create", kind="folder", indices=[1, 3])
-            folded = it.read_tracks()
+            folded = it.settle("tracks", lambda rows: len(rows) == 3 and all(rows) and rows[::2] == [before[0], before[2]])
             require(len(folded) == 3 and folded[1] and folded[1] not in before
                     and folded[::2] == [before[0], before[2]], f"folded rail {folded}")
             _, closed = verify("folded", [0, None, order[3]])
             disclose(it, 1, folded[1])
             read_order(expected[:1] + [folded[1]] + expected[1:])
-            current, expanded = verify("expanded", [0, None] + order[1:])
+            _, expanded = verify("expanded", [0, None] + order[1:])
             passed.add("L3-exact-folder-members")
-            preservation(current[order.index(3) + 1], expanded, order, closed[1], expanded=True)
+            preservation(order.index(3) + 1, order, closed[1], expanded=True)
             stack(action="flatten", stack_index=1)
             read_order(expected)
-            current, flattened = verify("flattened", order)
-            preservation(current[order.index(3)], flattened, order, expanded[1], expanded=False)
+            verify("flattened", order)
+            preservation(order.index(3), order, expanded[1], expanded=False)
         errors["L4-owned-inverse"] = ("neither Flatten supplied a creation receipt, retained Mixer strips "
                                       + repr([s["name"] for s in retained]))
         passed.add("folder-round-trip")
@@ -554,17 +365,22 @@ def measure(it, passed, errors, summing):
         return
 
     stack(action="create", kind="summing", indices=[0, 1])
-    names = it.read_tracks()
-    actual = it.strips()
-    it.note(summing=actual, tracks=names)
-    require(names[1:] == original and len(actual) == len(strips)+1
-            and [s["name"] for s in actual[:len(names)]] == names, f"summing population {names}")
-    bus = actual[0]["input"]
-    require(bus and bus.get("kind") == "bus" and actual[1]["output"] == actual[2]["output"] == bus
-            and actual[0]["output"] == strips[0]["output"] == strips[1]["output"]
-            and sum(s["input"] == bus for s in actual) == 1, f"unexpected bus routing {actual[:3]}")
-    require(all(actual[i+1]["sends"] == strips[i]["sends"] for i in range(len(strips))),
-            "sends changed during summing")
+
+    def summing_routes():
+        names = it.read_tracks()
+        actual = it.strips()
+        it.note(summing=actual, tracks=names)
+        require(names[1:] == original and len(actual) == len(strips)+1
+                and [s["name"] for s in actual[:len(names)]] == names, f"summing population {names}")
+        bus = actual[0]["input"]
+        require(bus and bus.get("kind") == "bus" and actual[1]["output"] == actual[2]["output"] == bus
+                and actual[0]["output"] == strips[0]["output"] == strips[1]["output"]
+                and sum(s["input"] == bus for s in actual) == 1, f"unexpected bus routing {actual[:3]}")
+        require(all(actual[i+1]["sends"] == strips[i]["sends"] for i in range(len(strips))),
+                "sends changed during summing")
+        return names
+
+    names = settled_read(summing_routes)
     verify("summing", [None, 0, 1, 2, 3])
     disclose(it, 0, names[0])
     read_order(names[:1] + original[2:])
@@ -579,20 +395,10 @@ def mixer_phase(it, phase, passed, errors):
     pending = set()
     failure_in_phase = None
     with it.mixer_for_read():
-        if phase in MEASUREMENTS:
-            stopped(it)
-            select_mode(it, "mixerPresentationTracks")
-            names = it.read_tracks()
-            require(len(names) == 4 and all(names) and len(set(names)) == 4
-                    and [s["name"] for s in it.strips()[:4]] == names,
-                    f"unexpected fixture: {names}")
-            MEASUREMENTS[phase](it, names)
-            pending.add(phase)
-        else:
-            try:
-                measure(it, pending, errors, phase == "summing")
-            except Exception as error:
-                failure_in_phase = error
+        try:
+            measure(it, pending, errors, phase == "summing")
+        except Exception as error:
+            failure_in_phase = error
     passed.update(pending)
     if failure_in_phase is not None:
         raise failure_in_phase
@@ -618,7 +424,7 @@ def run(args, passed, errors):
             ("summing", ["L3-one-summing-return"]),
             ("header-menu", ["L2-anchor-move"]),
         ]
-        for phase, points in ([(args.measure, [args.measure])] if args.measure else phases):
+        for phase, points in phases:
             it.held = None
             subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(it.copy)], check=True, timeout=30)
             it.bring(it.L.LOGIC_BUNDLE)
@@ -644,9 +450,6 @@ def run(args, passed, errors):
                     if point not in passed:
                         errors[point] = (errors[point] + "; " if point in errors else "") + detail
             owned(it)
-            if phase in MEASUREMENTS:
-                remaining = [n for n in it.read_tracks() if n and re.match(r"^\d{4} ", n)]
-                it.note(discarding=phase, prefixed_before_discard=remaining)
             it.close_own()
     except Exception as error:
         raise RuntimeError(failure(it, error)) from error
@@ -678,12 +481,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--measure", choices=MEASUREMENTS)
     args = parser.parse_args()
     points = ("hidden-track-legend", "L3-exact-folder-members", "L2-anchor-move", "L4-owned-inverse", "folder-round-trip",
               "observed-routes-and-regions", "L3-one-summing-return", "cleanup")
-    if args.measure:
-        points = (args.measure, "cleanup")
     passed, errors = set(), {}
 
     def stop(*_):
@@ -705,6 +505,8 @@ def main():
                "L4-owned-inverse": "blocked, folder round trip is not caller-owned compensation"}
     for point in points:
         reason_seen = errors.get(point, blocked.get(point, reason))
+        if point == "L2-anchor-move":
+            reason_seen += ". For an exact track order in a closed project copy, use offline_edit (mode organize)."
         reason_seen = " ".join(reason_seen.splitlines())
         print(f"PASS {point}" if point in passed else f"FAIL {point} {reason_seen}")
     print(f"RESULT {len(passed)}/{len(points)}")
