@@ -16,7 +16,24 @@ struct TestScratch: Sendable {
     static func directory(_ prefix: String, suffix: String = "") throws -> TestScratch {
         let item = TestScratch(prefix, suffix: suffix)
         try FileManager.default.createDirectory(at: item.url, withIntermediateDirectories: false)
+        leftovers.add(item)
         return item
+    }
+
+    /// A callback can keep a fixture, and with it its folder, until the process ends. Nothing
+    /// removed those: 84,811 of them lay in one Mac's temporary folder on 2026-12-28.
+    private static let leftovers = Leftovers()
+
+    private final class Leftovers: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [URL: TestScratch] = [:]
+        init() { atexit { TestScratch.leftovers.removeAll() } }
+        func add(_ item: TestScratch) { lock.lock(); items[item.url] = item; lock.unlock() }
+        func drop(_ item: TestScratch) { lock.lock(); items[item.url] = nil; lock.unlock() }
+        func removeAll() {
+            lock.lock(); let rest = Array(items.values); lock.unlock()
+            for item in rest { item.remove() }
+        }
     }
 
     static func isSafe(_ url: URL) -> Bool {
@@ -33,6 +50,7 @@ struct TestScratch: Sendable {
     func remove() {
         guard Self.isSafe(url) else { return }
         try? FileManager.default.removeItem(at: url)
+        Self.leftovers.drop(self)
     }
 }
 
