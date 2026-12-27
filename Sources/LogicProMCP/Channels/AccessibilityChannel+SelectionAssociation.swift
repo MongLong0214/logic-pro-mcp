@@ -108,6 +108,7 @@ extension AccessibilityChannel {
         private var mixerSelectionByHeader: [Int: AXUIElement] = [:]
         private var railSelectionProvenNoEffect = false
         private(set) var selectionWrites = 0
+        private(set) var unresolvedSharedHeaders = Set<Int>()
         private var mixerFirst = false
         var permitsForwardProof: (@Sendable () -> Bool)?
         private let originalRailFocus: AXUIElement?
@@ -2491,9 +2492,10 @@ extension AccessibilityChannel {
                             requiresNonStackHeader: Bool = false,
                             earlierStackStrip: AXUIElement? = nil,
                             requestedMixerCandidates: [AXUIElement] = [],
-                            allView: Bool = false, owners: Set<Int>? = nil) async -> Bool {
-            let useMixer = railSelectionProvenNoEffect || mixerFirst
-            if !useMixer {
+                            allView: Bool = false, owners: Set<Int>? = nil, headerOnly: Bool = false, pressHeader: Bool = false,
+                            withinBudget: () -> Bool = { true }) async -> Bool {
+            let useMixer = !headerOnly && (railSelectionProvenNoEffect || mixerFirst)
+            if !useMixer && !pressHeader {
                 beginDiagnosticStep(index == originalIndex ? "inverse_rail_write" : "rail_write")
                 guard AXHelpers.isAttributeSettable(rail, kAXSelectedChildrenAttribute as String, runtime: logic.ax) == true else { return false }
             }
@@ -2524,6 +2526,7 @@ extension AccessibilityChannel {
             // R965-ASSOC-C001: the deciding focus/selection reads in permitsRead
             // can themselves coincide with a document/window switch. Revalidate
             // scoped ownership AFTER them, with no further AX read before write.
+            guard withinBudget() else { return false }
             effects.navigationPerformed = true; effects.restoration = "not_restored"
             if !effects.attempted.contains("track_selection") { effects.attempted.append("track_selection") }
             // Logic may re-create the preceding strip during this write; compare its live element.
@@ -2533,7 +2536,9 @@ extension AccessibilityChannel {
             settlingSelection = true
             defer { settlingSelection = false }
             selectionWrites += 1
-            let accepted = AXHelpers.setAttribute(rail, kAXSelectedChildrenAttribute as String, [headers[index]] as CFArray, runtime: logic.ax)
+            let accepted = pressHeader
+                ? AXHelpers.performAction(headers[index], kAXPressAction as String, runtime: logic.ax)
+                : AXHelpers.setAttribute(rail, kAXSelectedChildrenAttribute as String, [headers[index]] as CFArray, runtime: logic.ax)
             for attempt in 0...Self.selectionSettlementDelays.count {
                 guard owned() else { return false }
                 let selectionChanged = Self.exclusiveIndex(headers, ax: logic.ax) == index
@@ -2625,6 +2630,7 @@ extension AccessibilityChannel {
                 return false
             }
             settlingSelection = false
+            if headerOnly { return false }
             railSelectionProvenNoEffect = true
             if allView && index != originalIndex && requestedMixerCandidates.isEmpty && earlierStackStrip == nil { return false }
             return await selectThroughHeldMixer(index, referenceIsCurrent: referenceIsCurrent,
@@ -3207,10 +3213,6 @@ extension AccessibilityChannel {
             var result = anchors
             for (key, indices) in rail where !anchorsOnly && indices.count > 1 {
                 guard let hits = mixer[key] else { continue }
-                if hits.count == 1 {
-                    for index in indices { result[index] = hits[0] }
-                    continue
-                }
                 guard hits.count == indices.count else { continue }
                 for (index, hit) in zip(indices, hits) {
                     guard let left = anchors.keys.filter({ $0 < index }).max(),
@@ -3257,13 +3259,11 @@ extension AccessibilityChannel {
                       mode: mode, selected: originalIndex, child: selected, navigating: navigating, anchorsOnly: anchorsOnly),
                   permitsRead(), case .observed(let end) = selectedChildRead(), CFEqual(end, child)
             else { return nil }
-            var seen = Set<Int>()
             var pairs: [Pair] = []
             for i in tracks.indices {
                 guard let index = matches[i], let track = tracks[i].physicalBinding,
                       let strip = rows[index].physicalBinding else { continue }
-                let source = seen.insert(index).inserted ? "held_name_order" : "held_shared_channel"
-                pairs.append(.init(track: track, strip: strip, source: source))
+                pairs.append(.init(track: track, strip: strip, source: "held_name_order"))
             }
             // A rail-only host still needs its reciprocal selection walk.
             if navigating, pairs.count < tracks.count,
@@ -3685,6 +3685,49 @@ extension AccessibilityChannel {
                         && selectedChildRestored()
                 }
             }
+            // A Mixer challenge can reveal only the primary owner. Start each
+            // reverse challenge on the restored, unrelated original strip.
+            var shared = Set<Int>()
+            if reportCandidates != nil, selectionsVerified, restored, !lost,
+               let tracks = challengePopulation?.tracks, let rows = challengePopulation?.strips {
+                func withinCollection() -> Bool { collectionEnd.map { collectionNow() < $0 } ?? true }
+                owners: for (primary, child) in observed {
+                    let label = tracks[primary].name
+                    guard !label.isEmpty, rows.filter({ $0.name == label }).count == 1,
+                          !CFEqual(renewed(child), originalAssociationStrip) else { continue }
+                    for other in tracks.indices where tracks[other].name == label && other != originalIndex
+                        && !observed.contains(where: { $0.0 == other }) {
+                        unresolvedSharedHeaders.insert(other)
+                        guard withinCollection() else { break owners }
+                        var landed = await select(other, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop,
+                                                  headerOnly: true, withinBudget: withinCollection)
+                        if !landed, withinCollection(), !lost, !stop(), expectedIndex == originalIndex, selectedChildRestored(),
+                           observationFocusIsRestored(), permitsRead(),
+                           AccessibilityChannel.canPressTrackHeader(headers[other], at: other, runtime: logic, sharedChallenge: true) {
+                            landed = await select(other, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop,
+                                                  headerOnly: true, pressHeader: true, withinBudget: withinCollection)
+                        }
+                        if expectedIndex == other, !CFEqual(associationStrip, renewed(child)),
+                           !CFEqual(associationStrip, originalAssociationStrip) {
+                            lost = true
+                            restored = false
+                            break owners
+                        }
+                        if landed, expectedIndex == other, case .observed(let selected) = selectedChildRead(),
+                           CFEqual(selected, renewed(child)), permitsRead() {
+                            shared.insert(other)
+                            observed.append((other, selected))
+                            unresolvedSharedHeaders.remove(other)
+                        }
+                        if expectedIndex != originalIndex, !lost, await referenceIsCurrent() {
+                            restored = await select(originalIndex, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop,
+                                                    allView: allView, headerOnly: selectedChildRestored())
+                        }
+                        guard !lost, restored, expectedIndex == originalIndex, selectedChildRestored(),
+                              observationFocusIsRestored(), permitsRead() else { restored = false; break owners }
+                    }
+                }
+            }
             let inverseVerified: Bool
             if restored { inverseVerified = await restoreViewport(referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop) }
             else { inverseVerified = false }
@@ -3766,7 +3809,7 @@ extension AccessibilityChannel {
                         ?? .init(window: window, header: headers[index], document: document, runtime: logic,
                             observedHeaders: publicationHeaders),
                      strip: .init(window: window, mixer: mixer, strip: renewed(strip), document: document),
-                     source: originalSelectedChild == nil ? "held_exclusive_selection_focus" : "held_exclusive_selection_selected_child")
+                     source: shared.contains(index) ? "held_shared_channel" : originalSelectedChild == nil ? "held_exclusive_selection_focus" : "held_exclusive_selection_selected_child")
             }
             // Renew the scope after the binding initializer reads native header shape.
             guard let first = pairs.first, await referenceIsCurrent(),

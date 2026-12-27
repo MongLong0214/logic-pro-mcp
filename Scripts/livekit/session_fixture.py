@@ -390,14 +390,14 @@ def set_mixer(live, visible):
     owned(live)
 
 
-def reveal_headers(it, saved):
+def reveal_headers(it, saved, *, show=True):
     def switches():
         return [it.get(e, "AXValue") for e, _ in it.ax.walk(it.window(), 12)
                 if it.get(e, "AXRole") == "AXCheckBox"
                 and it.L.matches((it.get(e, "AXDescription") or "").split("   ")[0], "trackHiddenViewControl")]
 
     owned(it)
-    require(switches() == [0], "expected one inactive hidden view switch")
+    require(switches() == [int(not show)], "unexpected initial hidden view switch")
     bar = it.get(it.app(), "AXMenuBar")
     track, = [e for e in it.ax.children(bar) if it.L.matches(it.get(e, "AXTitle"), "trackMenuBar")]
     leaf, = [e for menu in it.ax.children(track) for e in it.ax.children(menu)
@@ -411,7 +411,7 @@ def reveal_headers(it, saved):
         if tracks == saved or time.monotonic() >= end:
             values = switches()
             it.note(hidden_view=dict(press_status=status, switches=values, headers=tracks))
-            if tracks == saved and values == [1]:
+            if tracks == saved and values == [int(show)]:
                 return tracks
             if time.monotonic() >= end:
                 raise RuntimeError(f"Toggle Hide View AXPress={status}, switches={values}, headers={tracks}")

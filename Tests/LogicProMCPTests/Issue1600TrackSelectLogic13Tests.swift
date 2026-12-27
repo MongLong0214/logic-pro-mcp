@@ -1171,6 +1171,67 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(!f.mixerIsShown)
     }
 
+    private func filterRail(_ f: Logic13SelectFixture) {
+        let b = f.b
+        let scroll = b.element(1_609_010), headers = b.element(1_609_011), split = b.element(1_609_012)
+        let tools = b.element(1_609_013), group = b.element(1_609_014), hide = b.element(1_609_015)
+        for node in [headers, split, tools] { b.setRole(node, kAXSplitGroupRole as String) }
+        b.setRole(scroll, kAXScrollAreaRole as String)
+        b.setRole(group, kAXGroupRole as String)
+        b.setRole(hide, kAXCheckBoxRole as String)
+        b.setAttribute(hide, kAXDescriptionAttribute, AXLocalePolicy.trackHiddenViewControl.canonical)
+        b.setAttribute(hide, kAXValueAttribute, 0)
+        b.setAttribute(hide, kAXWindowAttribute, f.window)
+        b.setChildren(group, [hide])
+        b.setChildren(tools, [group])
+        b.setChildren(split, [headers, tools])
+        b.setChildren(headers, [scroll])
+        b.setChildren(scroll, [f.rail])
+        b.setChildren(f.window, b.makeAXRuntime().children(f.window).map { CFEqual($0, f.rail) ? split : $0 })
+        for (child, parent) in [(scroll, headers), (headers, split), (split, f.window), (f.rail, scroll)] {
+            b.setAttribute(child, kAXParentAttribute, parent)
+        }
+        for row in f.rows { b.setAttribute(row, kAXParentAttribute, f.rail) }
+    }
+
+    @Test(arguments: ["group", "focus", "twins", "shifted", "shifted_group", "all_focus"])
+    func filteredRailPreservesSelectionRoutes(_ scenario: String) async throws {
+        let tracks = ["A", "B", "Twin", "Twin"]
+        let shifted = scenario.hasPrefix("shifted") || scenario == "all_focus"
+        let group = scenario.hasSuffix("group")
+        let labels = scenario == "twins" ? tracks : ["A", "B", "C", "D"]
+        var strips = inOrder(labels)
+        if shifted { strips.insert(.init("Hidden", nil), at: 1) }
+        let f = Logic13SelectFixture(headers: labels, strips: strips, selected: group ? 3 : 2, mode: scenario == "all_focus" ? 2 : 1)
+        filterRail(f)
+        if group {
+            f.b.setAttribute(try #require(f.mixer), kAXSelectedChildrenAttribute, f.strips)
+        }
+        if !group && (scenario == "focus" || shifted) { f.focusedTrack = 3 }
+        let result = await f.publicSelect(3)
+        #expect(channelResultIsVerified(result))
+        #expect(f.selectedRow == 3 && f.mixerSelectedStrip == (shifted ? 4 : 3))
+        #expect(ControlSelection.mixerTargets(3, runtime: f.runtime))
+    }
+
+    @Test(arguments: [true, false])
+    func filteredRailRequiresTheVisibleOwner(_ lands: Bool) async throws {
+        let f = Logic13SelectFixture(headers: ["A", "B", "C"], strips: [
+            .init("A", 0), .init("Hidden", nil), .init("B", 1), .init("C", lands ? 2 : nil)
+        ], selected: 0)
+        filterRail(f)
+        let outcome = f.outcome(2)
+        #expect(f.events.contains("mixer_write:3"))
+        if lands {
+            #expect(outcome == .selected)
+            #expect(ControlSelection.mixerTargets(2, runtime: f.runtime))
+            #expect(f.selectedRow == 2 && f.mixerSelectedStrip == 3)
+        } else {
+            #expect(outcome == .mixerUnsettled)
+            #expect(f.selectedRow == 0 && f.mixerSelectedStrip == 0)
+        }
+    }
+
     @Test(arguments: [5, 6])
     func allViewLeavesEitherSharedHeaderWithHideViewOn(_ selected: Int) async throws {
         var tracks = (0..<32).map { "Session \($0)" }
@@ -1214,13 +1275,14 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(f.selectedRow == 2 && f.mixerSelectedStrip == 0)
     }
 
-    @Test(arguments: ["lands", "ignored", "clipped", "duplicate"])
-    func allViewHeaderPressRequiresVisibleUniqueTargetAndReadback(_ condition: String) async {
+    @Test(arguments: ["lands", "ignored", "clipped", "duplicate"], [false, true])
+    func allViewHeaderPressRequiresVisibleUniqueTargetAndReadback(_ condition: String, filtered: Bool) async {
         var tracks = names
         if condition == "duplicate" { tracks[1] = tracks[0] }
         let f = Logic13SelectFixture(headers: tracks, strips: inOrder(tracks) + [.init(names[0], nil)],
                                      selected: 2, mode: 2)
-        let viewport = f.b.element(1_600_999)
+        if filtered { filterRail(f) }
+        let viewport = f.b.element(filtered ? 1_609_010 : 1_600_999)
         f.b.setRole(viewport, kAXScrollAreaRole as String)
         f.b.setAttribute(f.rail, kAXParentAttribute as String, viewport)
         f.b.setAttribute(viewport, kAXPositionAttribute as String, axPoint(10, 100))

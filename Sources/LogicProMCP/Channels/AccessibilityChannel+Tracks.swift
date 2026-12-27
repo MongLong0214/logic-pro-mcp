@@ -2604,6 +2604,10 @@ extension AccessibilityChannel {
         guard let rows = ToggleSelection(runtime: runtime) else { return false }
         // Use the same two proofs as selectViaMixerStrip before a borrowed Mixer is ready.
         let selected = rows.selected.indices.filter { rows.selected[$0] }
+        if selected.count == 1, let current = ControlSelection.Mixer.read(runtime),
+           CFEqual(current.owner, mixer), AXLogicProElements.filteredMixerTargets(selected[0], mixer: current, runtime: runtime) {
+            return true
+        }
         guard !selected.isEmpty, selected.allSatisfy({ strips.indices.contains($0) }) else { return false }
         if selected.count == 1 {
             if case .observed(let child) = AXMixerStripBinding.selectedChildRead(
@@ -2754,8 +2758,8 @@ extension AccessibilityChannel {
 
     // Logic 13 can acknowledge AXPress without moving. Only offer the retained
     // row's own declared action and leave the verdict to verifyTrackSelection.
-    private static func canPressTrackHeader(_ target: AXUIElement, at index: Int,
-                                            runtime: AXLogicProElements.Runtime) -> Bool {
+    static func canPressTrackHeader(_ target: AXUIElement, at index: Int,
+                                    runtime: AXLogicProElements.Runtime, sharedChallenge: Bool = false) -> Bool {
         guard runtime.ax.actionNames(target).contains(kAXPressAction as String),
               let window = AXLogicProElements.mainWindow(runtime: runtime) else { return false }
         let reading = AXLogicProElements.allTrackHeadersReadWithRail(in: window, runtime: runtime)
@@ -2767,8 +2771,9 @@ extension AccessibilityChannel {
               let viewport = trackSortFrame(scroll, runtime: runtime),
               let frame = trackSortFrame(target, runtime: runtime), viewport.contains(frame) else { return false }
         let names = rows.compactMap { try? AXValueExtractors.extractTrackNameResult(from: $0, runtime: runtime.ax).get() }
-        guard names.count == rows.count, !names[index].isEmpty,
-              names.filter({ $0 == names[index] }).count == 1,
+        guard names.count == rows.count, !names[index].isEmpty else { return false }
+        let matches = names.filter { $0 == names[index] }.count
+        guard (sharedChallenge ? matches > 1 : matches == 1),
               textEditorFocusedRefusal(runtime: runtime, operation: "track selection") == nil,
               let current = AXLogicProElements.findTrackHeader(at: index, runtime: runtime) else { return false }
         return CFEqual(current, target)
