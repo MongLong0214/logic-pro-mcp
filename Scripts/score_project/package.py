@@ -80,6 +80,42 @@ def fingerprint(package):
     return sha256(json.dumps(files,sort_keys=True,separators=(",",":")).encode()).hexdigest()
 
 
+def transient(name):
+    return name == "Resources/ProjectInformation.plist" or bool(re.fullmatch(
+        r"Alternatives/[0-9]+/(?:(?:Autosave|Project File Backups|Undo Data[.]nosync)/.+|"
+        r"DisplayState[.]plist|DisplayStateArchive|WindowImage[.]jpg|MetaData[.]plist|PreviewMovie[.]mp4)", name))
+
+
+def working_files(path):
+    """A rotating autosave may disappear between enumeration and the read. Never follow links."""
+    result = {}
+    def visit(folder):
+        try:
+            children = list(folder.iterdir())
+        except FileNotFoundError:
+            if transient(folder.relative_to(path).as_posix()+"/entry"):
+                return
+            raise
+        for child in children:
+            name = child.relative_to(path).as_posix()
+            try:
+                info = child.lstat()
+                if stat.S_ISDIR(info.st_mode):
+                    visit(child)
+                else:
+                    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "invalid_asset")
+                    result[name] = _read_hash(child)
+            except (FileNotFoundError, Incomplete) as exc:
+                if not transient(name+"/entry") and not transient(name):
+                    raise
+                if isinstance(exc, Incomplete) and str(exc) != "asset_changed":
+                    raise
+                result[name] = "rotating"
+    require(path.resolve(strict=True) == path and path.is_dir(), "copy_changed")
+    visit(path)
+    return result
+
+
 @contextmanager
 def revision(source, destination, expected):
     """Yield a fresh work package. Never overwrite or clean up another version."""
@@ -121,13 +157,14 @@ def revision(source, destination, expected):
             raise Incomplete("copy_failed") from error
         require(fingerprint(work) == expected, "copy_changed")
         unchanged()
-        owned = work.lstat()
+        owned, package = work.parent.lstat(), work.lstat()
         try:
             yield work
         finally:
             try:
                 require(work.resolve(strict=True) == work and
-                        os.path.samestat(owned, work.lstat()), "copy_changed")
+                        work.is_dir() and os.path.samestat(owned, work.parent.lstat()) and
+                        os.path.samestat(package, work.lstat()), "copy_changed")
             except (OSError, RuntimeError) as error:
                 raise Incomplete("copy_changed") from error
     finally:

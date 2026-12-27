@@ -8,6 +8,7 @@ from datetime import datetime
 import json
 import re
 import sys
+import unicodedata
 from functools import lru_cache
 from operator import eq
 from pathlib import Path
@@ -115,8 +116,16 @@ def flows(locale="ko-KR"):
     return registry()["locales"][locale]
 
 
+def score_flow(control, locale):
+    """Only the score pipeline has additional measured selectors outside the full registry."""
+    rows = flows(locale) if locale in LOCALES else _score_flows(locale)
+    if control not in rows:
+        raise ValueError(f"unsupported score control {locale} {control}")
+    return rows[control]
+
+
 def find(control, locale="ko-KR"):
-    return flows(locale)[control]["find"]
+    return score_flow(control, locale)["find"]
 
 
 def menu(control, locale="ko-KR"):
@@ -212,7 +221,7 @@ def slider_id(plugin, name):
 
 
 def slider(plugin, name, tolerance, locale="ko-KR"):
-    row = flows(locale)[slider_id(plugin, name)]
+    row = score_flow(slider_id(plugin, name), locale)
     spec = row["find"]
     if (spec["scope"], spec["description"], row["readback"]["tolerance"]) != (plugin, name, tolerance):
         raise ValueError(f"stale slider contract {plugin} {name}")
@@ -272,7 +281,7 @@ def pipeline(rows, census, menus, labels):
 
     focus = unique("AXRadioButton", header)
     mute = unique("AXCheckBox", lambda r: header(r) and matches("trackMuteButton", r))
-    bypass = unique("AXCheckBox", lambda r: matches("pluginEditorBypassControl", r))
+    bypass = unique("AXCheckBox", lambda r: matches("pluginBypassControl" if menus is None else "pluginEditorBypassControl", r))
     fader = unique("AXSlider", lambda r: "/AXLayoutArea[" in r["path"] and any(
         part.casefold() in r["description"].casefold() for part in labels["sliderVolumeHint"]["variants"] + ["volume"]))
     rows["track_focus"] = flow(dict(role="RadioButton", title=focus, scope="track header row"),
@@ -294,6 +303,8 @@ def pipeline(rows, census, menus, labels):
                                        ["AXValue"], "sheet closed and folder equals requested path", click=True)
     for name, selector, readback in fx_controls():
         rows[name] = flow(selector, ["AXPress" if selector["role"] == "AXPopUpButton" else "AXValue"], readback)
+    if menus is None:
+        return
     for name, keys, expected in [
         ("new_project", ["fileMenuBar", "newProjectMenuItem"], "new document window exists"),
         ("import_midi", ["fileMenuBar", "importMenuItem", "midiFileMenuItem"], "panel closes and imported regions exist"),
@@ -339,13 +350,152 @@ PIPELINE = [*(ROOT / "Scripts/score_rebuild" / name for name in ("logic.py", "lo
             ROOT / "Scripts/song_rebuild/live_fx.py"]
 
 
+def _ax_text(value):
+    # UI.v reads AX text with these same two normalizations.
+    return unicodedata.normalize("NFC", value).replace("\xa0", " ")
+
+
+@lru_cache(None)
+def _census(locale, kind):
+    from Scripts.locale_labels import SUPPORTED_LOCALES
+    if locale not in SUPPORTED_LOCALES:
+        raise ValueError(f"unsupported Logic locale {locale}")
+    path = ROOT/f"docs/observations/evidence/2026-12-12-{locale}-{kind}.census.jsonl"
+    with path.open() as stream:
+        header = json.loads(next(stream))
+        if header["host"]["locale"] != locale or any(header["host"][k] != v for k,v in LOGIC.items()):
+            raise ValueError("wrong census")
+        return header, list(map(json.loads, stream))
+
+
+@lru_cache(None)
+def track_sheet(locale):
+    _, census = _census(locale, "navigation")
+    rows = [r for r in census if r["surface"] == "arrange.track_creation"]
+    sheet, = [r["description"] for r in rows if r["role"] == "AXSheet"]
+    toggle, = [r["identifier"] for r in rows if r["role"] == "AXDisclosureTriangle"]
+    details, = [r["value"] for r in rows if r.get("identifier") == "_NS:46"]
+    count, = [r["identifier"] for r in rows if r["role"] == "AXTextField"]
+    create, cancel = [r["title"] for r in rows if r["role"] == "AXButton" and r.get("title")]
+    midi, pattern, _, selected = [r["description"] for r in rows if r["role"] == "AXGroup" and r.get("description")]
+    instrument, = {r["description"] for r in rows if r["role"] == "AXRadioButton"
+                   and pattern.endswith(", " + r["description"]) and f"AXGroup[{midi}]" in r["path"]}
+    # Use the measured selection suffix, including its locale-specific punctuation.
+    suffix, = [selected.split(r["description"], 1)[1] for r in rows if r["role"] == "AXRadioButton"
+               and r["description"] in selected]
+    return dict(toggle=toggle, details=details, count=count, output=_OUTPUTS[locale],
+                labels={"New Track": sheet, "Create": create, "Cancel": cancel,
+                        "Software Instrument": instrument,
+                        "MIDI, Software Instrument, selected": "MIDI, " + instrument + suffix})
+
+
+# Logic.framework Localizable.strings, Stereo Output (13.0 build 7801).
+_OUTPUTS = {"en-US": "Stereo Output", "ko-KR": "Stereo Output", "ja-JP": "Stereo Output",
+            "de-DE": "Stereo-Ausgabe", "es-ES": "Salida estéreo", "fr-FR": "Sortie stéréo",
+            "it-IT": "Uscita stereo", "pt-BR": "Saída Estéreo", "zh-CN": "立体声输出", "zh-TW": "立體聲輸出"}
+
+
+@lru_cache(None)
+def _strings(locale, table="Localizable", framework="Logic"):
+    """Read the installed host's keyed values. A missing translation never falls back to English."""
+    import plistlib
+    import subprocess
+    app = Path("/Applications/Logic Pro.app/Contents")
+    with (app/"Info.plist").open("rb") as stream:
+        info = plistlib.load(stream)
+    if (info["CFBundleShortVersionString"], info["CFBundleVersion"]) != (LOGIC["version"], LOGIC["build"]):
+        raise ValueError("unmeasured Logic version")
+    lang = locale.replace("-", "_") if locale.startswith("zh-") else locale[:2]
+    path = app/f"Frameworks/{framework}.framework/Resources/{lang}.lproj/{table}.strings"
+    return json.loads(subprocess.check_output(["plutil", "-convert", "json", "-o", "-", path], timeout=3))
+
+
+@lru_cache(None)
+def _score_flows(locale):
+    from Scripts.livekit.recipe_runner import LEDGER, census_menus
+    _, census = _census(locale, "navigation-free")
+    rows = {}
+    pipeline(rows, census, None, json.loads(LEDGER.read_text())["labels"])
+    korean, target = census_menus("ko-KR"), census_menus(locale)
+    for name, row in flows().items():
+        if not name.startswith("menu.") and name not in ("settings_general","new_project","import_midi","bounce_project"):
+            continue
+        path = list(row["find"]["menu"])
+        if name == "settings_general":
+            path[0], = [r.title for r in korean.kids if r.title.replace("\xa0"," ") == path[0]]
+        menu = [_ax_text(title) for title in paired_menu(korean, target, path)]
+        spec = dict(menu=menu)
+        if name == "settings_general":
+            prefs = _strings(locale, "PrefsGlobal")
+            spec.update(tab=_ax_text(prefs["27.label"]), keep=_ax_text(prefs["FAh-CO-ZL6.title"]),
+                        popup=row["find"]["popup"], window_title=menu[1])
+        elif "panel_caption" in row["find"]:
+            spec.update(panel_caption=menu[1])
+        rows[name] = dict(row, find=spec)
+    rows["track_mute"]["find"]["region"] = _strings(locale)["muted"]
+    return rows
+
+
+@lru_cache(None)
+def _score_label(english, locale):
+    sheet = track_sheet(locale)["labels"]
+    if english in sheet:
+        return sheet[english]
+    header, census = _census(locale, "navigation-free")
+    if english in ("File", "Edit", "View"):
+        return header["menu_bar"][{"File": 2, "Edit": 3, "View": 8}[english]]
+    if english in ("Tracks header", "Tracks contents"):
+        child = "AXLayoutItem" if english == "Tracks header" else "AXLayoutArea"
+        name, = {m[1] for r in census if (m := re.search(
+            rf"/AXScrollArea/AXGroup\[([^]]+)\]/{child}\[", r["path"]))}
+        return name
+    if english in ("Show Browser", "Hide Browser", "Package"):
+        from Scripts.livekit.recipe_runner import LEDGER
+        key = {"Show Browser":"showBrowserMenuItem", "Hide Browser":"hideBrowserMenuItem",
+               "Package":"savePanelPackageRadio"}[english]
+        entry = json.loads(LEDGER.read_text())["labels"][key]
+        if "coverage_derived" in entry:
+            derived = entry["coverage_derived"][locale]
+            name, = [v for v in entry["variants"] if derived.casefold().endswith(":" + v.casefold())]
+        else:
+            name, = [v for v, row in entry["provenance"].items() if row["locale"] == locale]
+        return name
+    for table, keys in (
+            ("Bounce", {"8-bit":"424.title", "16-bit":"443.title", "24-bit":"408.title",
+                        "32-bit float":"300763.title", "Interleaved":"461.title", "None":"425.title",
+                        "Offline":"bvc-ZG-Qju.title", "Off":"300631.title", "Uncompressed":"300667.label",
+                        "Burn to CD / DVD":"300673.label"}),
+            ("PathSelect", {"Multiple matches found for file:":"100050.title", "File Path Select":"6.title"}),
+            ("NewTrackStack", {"New Track Stack":"7.title", "Summing":"300311.label"})):
+        if english in keys:
+            return _strings(locale, table)[keys[english]]
+    browser = {"Browser":"ContentBrowser_Title", "Link to selection":"AX_ContentBrowser_Link_Toggle",
+               "Replace on selection":"AX_ContentBrowser_AutoReplace_Toggle",
+               "Remove All Active Filters":"ContentBrowser_ActiveFilters_RemoveAll"}
+    if english in browser:
+        return _strings(locale, framework="MAContentBrowserUI")[browser[english]]
+    if english in ("pan", "audio plug-in", "solo", "open"):
+        return _strings(locale, framework="MAGUI" if english == "open" else "MAMixer")[english]
+    values = _strings(locale)
+    if english.startswith("Untitled("):
+        return re.escape(values["Untitled"]) + r"(?: \d+)? - " + re.escape(values["Tracks"])
+    if english == "Also import tempo information?":
+        text, = [v for k,v in values.items() if k.startswith(english + "\n")]
+        return text.splitlines()[0]
+    return values[english]
+
+
 def label(value, english, locale):
+    if locale not in LOCALES:
+        return _ax_text(_score_label(english, locale))
     return registry()["values"][locale][value + "|" + english]
 
 
 def detect_locale(titles):
     titles = set(titles)
-    matches = [locale for locale in LOCALES if set(registry()["menu_bar"][locale]) <= titles]
+    from Scripts.locale_labels import SUPPORTED_LOCALES
+    matches = [locale for locale in SUPPORTED_LOCALES
+               if set(_census(locale, "navigation-free")[0]["menu_bar"][2:6]) <= titles]
     if len(matches) != 1:
         raise RuntimeError("unknown or ambiguous Logic locale")
     return matches[0]
@@ -441,7 +591,7 @@ OutputRead mixer.set_send_output_verified,mixer.set_send_mode_verified slot root
 Project project.save_as element
 DisplayMode transport.get_state beats[0].element originals[0].element popup menu checkedItem
 Markers nav.open_marker_list bar close main focusedWindow focusedElement original.control item window
-Tracks track.select railNow header child mixer originalFocus saved.scrollbar scroll.scrollbar rail headers[index] trackHeaders tracksGroup window
+Tracks track.select target railNow header child mixer originalFocus saved.scrollbar scroll.scrollbar rail headers[index] trackHeaders tracksGroup window
 Tracks track.rename field editor
 Tracks track.set_arm record
 Tracks track.set_mute,track.set_solo,track.set_arm control
@@ -451,7 +601,7 @@ Transport transport.set_tempo slider digit
 Transport transport.goto_position now.sliders[i]
 TempoMapAX project.set_tempo_event boundControl
 VerifiedPlugins plugin.set_param_verified slider
-MCUChannel plugin.set_param_verified current.mixer
+MCUChannel plugin.set_param_verified current.mixer controls[0].element close
 Transport transport.set_cycle_range s e
 AXValueExtractors transport.get_state element
 ArmKeyCommandSetup system.setup_arm_key searchField learn cur el closeButton decline
@@ -462,6 +612,10 @@ MIDIKeyCommandLearnSession system.setup_midi_key_commands target.learn target.ou
 PluginInspector plugin.get_inventory node chosen
 AutomationMode automation.set_mode owned
 AuxBus mixer.ensure_aux_bus_verified item
+AuxBus mixer.ensure_aux_bus_verified,mixer.remove_aux_bus_verified leaf active.mixer
+ExactTrackNameAdapter track.rename pair.strip.mixer
+SavedTrackColor track.set_color close at:_point
+VerifiedPlugins project.apply_session_repair destination
 AuxBusRemoval mixer.remove_aux_bus_verified item deletes[0] whole.mixer
 ChordTrack chord.write owner.element own at:_point menu
 EditCommands edit.normalize,edit.toggle_step_input entry.item group title menu mainWindow item cancels[0]
@@ -509,7 +663,7 @@ OwnedAuxLifecycle mixer.remove_aux_bus_verified ownedMenu.menu bindings[0].mixer
 
 PIPELINE_DRIVES = {
     "settings": "settings_general", "panel": "project.save_as import_midi bounce_project",
-    "import_clock_or_score": "import_midi", "create": "new_project", "close": "project.close", "popup": "settings_general bounce_project",
+    "import_clock_or_score": "import_midi", "new_track": "new_project", "cancel_new_track": "new_project", "create": "new_project", "close": "project.close", "popup": "settings_general bounce_project",
     "close_aux": "settings_general", "focus": "track_focus", "select_all": "edit.select_all",
     "advance_end": "bounce_project", "bounce": "bounce_project", "restore_output": "bounce_project",
     "select": "edit.select_all", "positions": "nav.open_marker_list", "cut_lead": "track_focus",
@@ -538,7 +692,7 @@ def python_target(call):
 
 PIPELINE_TARGETS = {
     "press": "e", "set": "e first", "click": "e", "menu": "root", "popup": "MenuItem e",
-    "close_aux": "el", "panel": "Button f field ck", "import_clock_or_score": "Button", "create": "Button rb", "advance_end": "reveal",
+    "close_aux": "el", "panel": "Button f field ck", "import_clock_or_score": "Button", "new_track": "Button one control toggle", "cancel_new_track": "one", "create": "Button", "advance_end": "reveal",
     "bounce": "Button", "write": "e", "raise_window": "w", "close": "Button", "fit_window": "w",
     "scroll": "bar", "reveal": "target", "drive_toggle": "element resolve", "settings": "RadioButton",
     "focus": "mapping", "restore_output": "Button", "select_all": "mapping", "cut_lead": "radio region",

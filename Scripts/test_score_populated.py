@@ -35,6 +35,12 @@ class Populated(unittest.TestCase):
             self.assertTrue(plan["complete"], plan["diagnostics"])
             self.assertEqual(plan["timeline"]["evidence"]["downbeat_errors"], [0]*5)
             self.assertEqual(len(plan["voices"]), sum(len(l.rows) for l in score.lines))
+            from .livekit.probe_1752 import check_attacks
+            check_attacks(score, raw, plan)
+            voice = next(iter(plan["voices"].values()))
+            voice["attack_frame"] += 1
+            with self.assertRaisesRegex(ValueError, "attack_assignment"):
+                check_attacks(score, raw, plan)
             for line in score.lines:
                 instruments.load(*runner.program_files(root, line))
 
@@ -67,6 +73,10 @@ class Populated(unittest.TestCase):
                                                                for i,l in enumerate(score.lines)})
             self.assertEqual([r["strip"] for r in base["tracks"]], [3,2,1])
             aligned, plan = recover(raw, base)
+            from .livekit.probe_1752 import check_coverage
+            check_coverage(score, raw, base, recover, plan)
+            with self.assertRaisesRegex(ValueError, "missing_attack_accepted"):
+                check_coverage(score, raw, base, lambda *a, **kw: (aligned, plan), plan)
             self.assertEqual(plan["baseline"], sha256(raw).hexdigest())
             clock = mido.MidiFile(file=io.BytesIO(conductor(aligned, plan, raw)))
             self.assertEqual(len(clock.tracks), 1)
@@ -214,6 +224,251 @@ class Populated(unittest.TestCase):
             self.assertTrue(root.exists())
             remove_recovered(root, {"originals-and-restoration"})
             self.assertFalse(root.exists())
+
+    def test_sheet_reveals_type_and_details_and_records_what_was_seen(self):
+        from .score_rebuild.logic import UI
+        from unittest.mock import patch
+        ui = object.__new__(UI)
+        ui.locale = "en-US"
+        w = dict(Role="AXWindow", Title="Untitled 1 - Tracks")
+        sheet = dict(Role="AXSheet", Title="New Track")
+        choices = [dict(Role="AXButton", Title="MIDI")]
+        presses, rows = [], []
+        ui.same = lambda a,b: a is b
+        ui.at = lambda window: self.assertIs(window, w)
+        ui.v = lambda e,k: e.get(k)
+        ui.walk = lambda e, depth=10: [(item,item["Role"]) for item in
+                                      ([sheet] if e is w and choices else choices)]
+        ui.record_step = lambda **row: rows.append(row)
+        def press(e, window, **kw):
+            presses.append(e["Title"])
+            if e["Title"] == "MIDI":
+                choices[:] = [dict(Role="AXRadioButton", Title="Software Instrument", Value=0)]
+            elif e["Title"] == "Software Instrument":
+                e["Value"] = 1
+                choices.append(dict(Role="AXDisclosureTriangle", Title="Details", Expanded=False))
+            elif e["Title"] == "Details":
+                choices.extend([dict(Role="AXPopUpButton", Value="Default Patch"),
+                                dict(Role="AXPopUpButton", Title="Stereo Output"),
+                                dict(Role="AXTextField", Identifier="_NS:597", Value="1"),
+                                dict(Role="AXButton", Title="Create")])
+            else:
+                choices.clear()
+        ui.press = press
+        with patch("Scripts.score_rebuild.logic.read", return_value=[w]):
+            ui.new_track(w, sheet)
+        self.assertEqual(presses, ["MIDI","Software Instrument","Details","Create"])
+        self.assertEqual(rows[0]["observed"]["buttons"][0]["title"], "MIDI")
+        ui.own, ui.created, ui.initial = w, True, []
+        ui.done = lambda window: False
+        choices.append(dict(Role="AXButton", Title="Cancel"))
+        with self.assertRaisesRegex(RuntimeError, "unowned"):
+            ui.cancel_new_track(w, sheet.copy())
+        ui.cancel_new_track(w, sheet)
+        self.assertEqual(presses[-1], "Cancel")
+
+    def test_track_sheet_census_and_menu_detection(self):
+        from . import ui_flows
+        from .locale_labels import SUPPORTED_LOCALES
+        import json
+        for locale in SUPPORTED_LOCALES:
+            with self.subTest(locale=locale):
+                path = ui_flows.ROOT/f"docs/observations/evidence/2026-12-12-{locale}-navigation-free.census.jsonl"
+                with path.open() as stream:
+                    self.assertEqual(ui_flows.detect_locale(json.loads(next(stream))["menu_bar"]), locale)
+                self.assertEqual(ui_flows.track_sheet(locale)["toggle"], "_NS:54")
+        if Path("/Applications/Logic Pro.app").exists():
+            self.assertEqual(ui_flows.menu("settings_general", "de-DE")[0], "Logic Pro")
+            self.assertEqual(ui_flows.label("기본 패치", "Default patch", "de-DE"), "Standardpatch")
+        self.assertEqual(ui_flows.track_sheet("de-DE")["count"], "_NS:602")
+        self.assertEqual(ui_flows.track_sheet("fr-FR")["details"], "Détails")
+
+    def test_conflicting_track_selection_and_failed_cleanup_trace(self):
+        from .score_rebuild.logic import UI
+        from .livekit.probe_1752 import restore
+        from unittest.mock import patch, Mock
+        ui = object.__new__(UI)
+        ui.locale = "en-US"
+        ui.at = lambda w: None
+        ui.same = lambda a,b: a is b
+        ui.v = lambda e,k: e.get(k)
+        sheet = dict(Title="New Track")
+        group = dict(Description="MIDI, External MIDI, selected")
+        radio = dict(Description="Software Instrument", Value=1)
+        ui.walk = lambda e, depth=10: ([(sheet,"AXSheet")] if e == "w" else
+                                      [(group,"AXGroup"), (radio,"AXRadioButton")])
+        ui.press = Mock()
+        with self.assertRaisesRegex(RuntimeError, "contradictory"):
+            ui.new_track("w", sheet)
+        ui.press.assert_not_called()
+        ui.record_step = Mock(side_effect=OSError("full disk"))
+        with patch("Scripts.score_rebuild.logic.read", return_value=[]), patch(
+                "Scripts.livekit.probe_1752.cleanup") as cleanup:
+            restore(ui)
+            cleanup.assert_called_once_with(ui)
+        self.assertIsNone(ui.record_step)
+        self.assertIn("full disk", ui.trace_error)
+        from .score_rebuild import logic
+        session = object.__new__(logic.Session)
+        session.root = Path("/unused")
+        session.record_step = None
+        with patch.object(logic, "_JOURNAL", []), patch.object(Path, "open", side_effect=OSError("disk full")) as writer:
+            session.log("restoring", {})
+            session.log("closing", {})
+            writer.assert_called_once()
+        self.assertIn("disk full", session.trace_error)
+
+    def test_note_deletion_preserves_every_independent_reading(self):
+        from .score_project.populated import check_empty_state
+        original = dict(channels=[dict(pan=0)], routing=[1], effects=["zone"],
+                        automation=[], markers=[], tempo_map=[], time_signatures=[])
+        for field in original:
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
+                check_empty_state(original, dict(original, **{field: [42]}))
+
+    def test_saved_owners_do_not_collapse_duplicate_strip_names(self):
+        import sys
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(Path(__file__).parent/name) for name in
+                                       ("livekit","song_rebuild")] + sys.path):
+            import session_build, project_edits
+        import struct
+        def strip(owner, dest):
+            p = bytearray(256)
+            p[24:26] = b"\1\1"
+            p[60:64] = b"Keys"
+            p[-48], p[-32] = owner, dest
+            return b"OCuA", owner, 65535, bytes(p)
+        def routes(dest):
+            with patch.object(session_build, "records", return_value=[strip(1,dest),strip(2,0)]):
+                return session_build.routes_on_disk(None, by_owner=True)
+        self.assertNotEqual(routes(2), routes(0))
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            file = project_edits.data(path)
+            file.parent.mkdir(parents=True)
+            def snapshot(zone):
+                raw = bytes(24) + struct.pack("<4s10xH12xI4x", b"OCuA",1,256) + bytes(256)
+                for owner in (1,2):
+                    payload = bytes(120) + b"Sampler\0" + (zone if owner == 1 else b"B")
+                    raw += struct.pack("<4s10xH12xI4x", b"UCuA",owner,len(payload)) + payload
+                file.write_bytes(raw)
+                return project_edits.effects(path, by_owner=True)
+            self.assertNotEqual(snapshot(b"A"), snapshot(b"C"))
+            state = {k: [] for k in project_edits.SAME}
+            state["channels"] = [dict(pan=0)]
+            def server(command, **params):
+                return dict(path=str(path), success=True, project=state)
+            before = project_edits.saved_mix(server, path)
+            state["channels"] = [dict(pan=50)]
+            from .score_project.populated import check_empty_state
+            with self.assertRaisesRegex(ValueError, "channels"):
+                check_empty_state(before, project_edits.saved_mix(server, path))
+
+    def test_failure_rows_preserve_first_cause_and_separate_cleanup(self):
+        from .livekit.probe_1752 import outcomes
+        from .score_rebuild.logic import failure
+        try:
+            raise RuntimeError("patch missing")
+        except RuntimeError as error:
+            reason = failure(error)
+        rows = list(outcomes(("grid","coverage","cleanup"), set(),
+                             {"grid": reason, "cleanup": "close failed"}))
+        self.assertRegex(rows[0], r"patch missing .*test_score_populated.py:\d+")
+        self.assertEqual(rows[1], "FAIL coverage not run, because grid failed")
+        self.assertEqual(rows[2], "FAIL cleanup close failed")
+
+    def test_live_revision_uses_owner_document_and_music_while_original_stays_sealed(self):
+        from .score_project.populated import editing, writable
+        from types import SimpleNamespace
+        import shutil
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            source = root/"Original.logicx"
+            data = Path("Alternatives/000/ProjectData")
+            (source/data).parent.mkdir(parents=True)
+            (source/data).write_bytes(b"music")
+            log = []
+            host = SimpleNamespace(created=False, own=None, path=None, root=root,
+                                   music_reader=lambda path: (path/data).read_bytes().split(b":")[0],
+                                   log=lambda name, row: log.append(row))
+            host.doc = lambda w: host.path
+            sealed = package.fingerprint(source)
+            with editing(host, source, sealed) as copy:
+                host.path, host.own = copy, "window"
+                auto = copy/data.parent/"Autosave/.songData"
+                auto.parent.mkdir()
+                auto.write_bytes(b"rotation")
+                replacement = copy/"saved"
+                replacement.write_bytes(b"music:normalized")
+                replacement.replace(copy/data)
+                self.assertTrue(writable(host))
+                (copy/"other.txt").write_text("new")
+                for _ in range(2):
+                    with self.assertRaisesRegex(ValueError, "other.txt"):
+                        writable(host)
+                (copy/"other.txt").unlink()
+                self.assertTrue(any(row["file"].endswith(".songData") and row["class"] == "transient" for row in log))
+                self.assertTrue(any(row.get("file") == "other.txt" and row["class"] == "unexplained" for row in log))
+                host.doc = lambda w: source
+                with self.assertRaisesRegex(ValueError, "copy_changed"):
+                    writable(host)
+                host.doc = lambda w: copy
+                (copy/data).write_bytes(b"other music")
+                with self.assertRaisesRegex(ValueError, "copy_changed"):
+                    writable(host)
+                (copy/data).write_bytes(b"music")
+            self.assertEqual(package.fingerprint(source), sealed)
+            host.path = host.own = None
+            with self.assertRaisesRegex(ValueError, "copy_changed"):
+                with editing(host, source, sealed) as copy:
+                    host.path, host.own = copy, "window"
+                    moved = copy.rename(root/"old.logicx")
+                    shutil.copytree(moved, copy)
+                    with self.assertRaisesRegex(ValueError, "copy_changed"):
+                        writable(host)
+            host.path = host.own = None
+            with self.assertRaisesRegex(ValueError, "source_changed"):
+                with editing(host, source, sealed):
+                    (source/"WindowImage.jpg").write_bytes(b"unexpected")
+
+    def test_saved_logic_packages_preserve_music_during_autosave_and_preview_rotation(self):
+        from .score_project.populated import editing, writable
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import sys
+        cache = Path.home()/".hermes/cache/logic-cto/astra"
+        sources = list((cache/"liveq/done/song-1755.out/run").rglob("Original.logicx"))
+        sources.extend((cache/"session-cache").glob("Flat.stage/Flat.logicx"))
+        if not sources:
+            self.skipTest("requires a retained Logic package")
+        with patch.object(sys, "path", [str(Path(__file__).parent/name) for name in
+                                       ("livekit","song_rebuild")] + sys.path):
+            from project_edits import effects
+            from session_build import routes_on_disk
+            from probe_1906 import sequences
+        for source in sources:
+            with self.subTest(package=source.name), TemporaryDirectory() as folder:
+                sealed = package.fingerprint(source)
+                root = Path(folder).resolve()
+                def read(path):
+                    return routes_on_disk(path, by_owner=True), sequences(path), effects(path, by_owner=True)
+                host = SimpleNamespace(created=False, path=None, root=root, own=None,
+                                       music_reader=read, doc=lambda w: host.path)
+                with editing(host, source, sealed) as work:
+                    host.own, host.path = "window", work
+                    original = read(work)
+                    alt = work/"Alternatives/000"
+                    auto = alt/"Autosave/.songData"
+                    auto.parent.mkdir(exist_ok=True)
+                    auto.write_bytes(b"rotation")
+                    (alt/"PreviewMovie.mp4").unlink(missing_ok=True)
+                    (alt/"DisplayState.plist").write_bytes(b"new window")
+                    self.assertTrue(writable(host))
+                    auto.unlink()
+                    self.assertTrue(writable(host))
+                    self.assertEqual(read(work), original)
+                self.assertEqual(package.fingerprint(source), sealed)
 
     def test_guarded_copy_is_live_only_inside_its_own_revision(self):
         from .score_project.populated import editing, writable

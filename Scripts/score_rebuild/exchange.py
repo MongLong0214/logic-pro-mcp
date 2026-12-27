@@ -516,7 +516,7 @@ def folder_choice(s, bank, k, do=False):
 def choose_pathrow(s, w, sheet, f, table, row, item, path):
     from AppKit import NSWorkspace
 
-    flow = ui_flows.flows(s.locale)["sampler_choose_path"]
+    flow = ui_flows.score_flow("sampler_choose_path", s.locale)
     ensure(flow["fallback"] and s.v(f, "Identifier") == flow["find"]["identifier"], "path flow")
     desktop = s.ax.ax.AXUIElementCreateSystemWide()
     ensure(desktop, "no AX")

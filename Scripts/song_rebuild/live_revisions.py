@@ -85,7 +85,7 @@ def matrix(build, existing=None):
     """Capture the control on a separate, closed copy of the exact package that was heard."""
     from Scripts.score_project import populated
     from Scripts.score_bounces.revision import score_pair
-    from project_edits import Server
+    from project_edits import Server, saved_mix
     normal = again(existing) if existing else u._work
 
     def work(s, folder, kind, score, path, hashes):
@@ -101,9 +101,11 @@ def matrix(build, existing=None):
         changes = populated.delete_notes(primary)
         server = Server(os.environ['LPM_SERVER'])
         try:
+            mix = saved_mix(server, package)
             result = server('offline_edit', source=str(package), destination=str(empty),
                             confirmed=True, edits=changes)
             require(result.get('success') is True, 'note_deletion_failed')
+            populated.check_empty_state(mix, saved_mix(server, empty))
         finally:
             server.close()
         silent = proof.package(empty, score, hashes)
