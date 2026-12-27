@@ -27,11 +27,23 @@ extension AccessibilityChannel {
         /// Logic hangs the menu under an ancestor of the control, for a slot under the Mixer (LB-85).
         /// The same menu can be a child of two of them.
         static func menus(in hosts: [AXUIElement], runtime: AXHelpers.Runtime) -> [AXUIElement] {
+            observedMenus(in: hosts, runtime: runtime) ?? []
+        }
+
+        private static func observedMenus(in hosts: [AXUIElement], runtime: AXHelpers.Runtime) -> [AXUIElement]? {
             var found: [AXUIElement] = []
             for host in hosts {
-                for child in AXHelpers.getChildren(host, runtime: runtime)
-                where AXHelpers.getRole(child, runtime: runtime) == kAXMenuRole as String && !found.contains(where: { CFEqual($0, child) }) {
-                    found.append(child)
+                let children: [AXUIElement]
+                switch AXHelpers.childrenResult(host, runtime: runtime) {
+                case .success(let elements): children = elements
+                case .failure(let error) where error.isDefinitiveAbsence: continue
+                case .failure: return nil
+                }
+                for child in children {
+                    guard let role = AXHelpers.getRole(child, runtime: runtime) else { return nil }
+                    if role == kAXMenuRole as String && !found.contains(where: { CFEqual($0, child) }) {
+                        found.append(child)
+                    }
                 }
             }
             return found
@@ -39,12 +51,18 @@ extension AccessibilityChannel {
 
         static func open(_ control: AXUIElement, in hosts: [AXUIElement], timing: MixerPopupTiming, runtime: AXHelpers.Runtime,
                          action: String = kAXPressAction as String) async -> MixerPopup? {
-            guard menus(in: hosts, runtime: runtime).isEmpty else { return nil }
+            guard observedMenus(in: hosts, runtime: runtime)?.isEmpty == true else { return nil }
+            if !runtime.popupWindowsClear(control) {
+                guard await AccessibilityChannel.poll(timing.popup, every: timing.poll, {
+                    runtime.popupWindowsClear(control) ? true : nil
+                }) == true, observedMenus(in: hosts, runtime: runtime)?.isEmpty == true else { return nil }
+            }
+            guard !Task.isCancelled else { return nil }
             // Answers -25204 although the menu opens; the menu is looked for, not the answer.
             _ = AXHelpers.performAction(control, action, runtime: runtime)
-            let found = await AccessibilityChannel.poll(timing.popup, every: timing.poll) {
-                let open = menus(in: hosts, runtime: runtime)
-                return open.count == 1 ? open[0] : nil
+            let found: AXUIElement? = await AccessibilityChannel.poll(timing.popup, every: timing.poll) {
+                guard let open = observedMenus(in: hosts, runtime: runtime), open.count == 1 else { return nil }
+                return open[0]
             }
             return found.map { MixerPopup(menu: $0, hosts: hosts) }
         }
@@ -55,10 +73,19 @@ extension AccessibilityChannel {
 
         /// True when the menu is gone, by itself after a choice or by AXCancel.
         func close(chosen: Bool = false, timing: MixerPopupTiming, runtime: AXHelpers.Runtime) async -> Bool {
-            if chosen, await AccessibilityChannel.poll(1, every: timing.poll, { isOpen(runtime: runtime) ? nil : true }) == true { return true }
-            guard isOpen(runtime: runtime) else { return true }
-            _ = AXHelpers.performAction(menu, kAXCancelAction as String, runtime: runtime)
-            return await AccessibilityChannel.poll(timing.popup, every: timing.poll, { isOpen(runtime: runtime) ? nil : true }) == true
+            guard let owner = hosts.first else { return false }
+            // A replacement menu is neither the original cancel target nor proof of closure.
+            func released() -> Bool? {
+                guard MixerPopup.observedMenus(in: hosts, runtime: runtime)?.isEmpty == true,
+                      runtime.popupWindowsClear(owner) else { return nil }
+                return true
+            }
+            if chosen, await AccessibilityChannel.poll(1, every: timing.poll, released) == true { return true }
+            if let current = MixerPopup.observedMenus(in: hosts, runtime: runtime),
+               current.count == 1, CFEqual(current[0], menu) {
+                _ = AXHelpers.performAction(menu, kAXCancelAction as String, runtime: runtime)
+            }
+            return await AccessibilityChannel.poll(timing.popup, every: timing.poll, released) == true
         }
     }
 
