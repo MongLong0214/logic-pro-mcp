@@ -14,6 +14,7 @@ struct SavedTrackColorTests {
         var pending: Int?
         var openingDirties = false
         var replaceOnOpen = false
+        var covered = false
         var inert = false
         var peer = false
         var saves = 0
@@ -38,13 +39,15 @@ struct SavedTrackColorTests {
             let writer = SavedTrackColor.Writer(reader: reader, select: {
                 self.selections += 1
                 return true
-            }, selected: { self.selected }, press: { index, authorize in
+            }, selected: { self.selected }, press: { index, authorize, willClick in
                 if self.openingDirties { self.dirty = true }
                 if self.replaceOnOpen {
                     let file = try OfflineProjectEditor.projectDataURL(self.url)
                     try Data(contentsOf: file).write(to: file, options: .atomic)
                 }
                 try authorize()
+                if self.covered { throw SavedTrackColor.Failure("swatch_not_owned") }
+                willClick()
                 self.pending = index
                 self.dirty = !self.inert
             }, save: { path in
@@ -172,6 +175,37 @@ struct SavedTrackColorTests {
         let result = await doc.write(target, 81, 73)
         #expect(!result.attempted && doc.saves == 0)
         #expect(result.reason == (replace ? "selection_or_file_changed" : "modified"))
+    }
+
+    @Test func coveredSwatchRefusesBeforeClickAndSave() async throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        let doc = try Document(dir)
+        let target = try doc.reader.read(doc.url.path).reading(0)
+        doc.covered = true
+        let result = await doc.write(target, 81, 73)
+        #expect(!result.attempted && doc.pending == nil && doc.saves == 0)
+        #expect(result.reason == "swatch_not_owned")
+    }
+
+    @Test func measuredPaletteRequiresTheExactVisibleWindow() throws {
+        let screen = CGRect(x: -1440, y: 0, width: 1440, height: 900)
+        let frame = CGRect(x: -800, y: 500, width: 733, height: 130)
+        let title = AXLocalePolicy.trackColorWindow.canonical
+        func point(_ index: Int) -> CGPoint? {
+            SavedTrackColor.swatchPoint(index, title: title, frame: frame, displays: [screen])
+        }
+        #expect(point(0) == CGPoint(x: -742.5, y: 548))
+        #expect(point(71) == CGPoint(x: -98.5, y: 588))
+        #expect(point(72) == CGPoint(x: -742.5, y: 608))
+        #expect(point(95) == CGPoint(x: -98.5, y: 608))
+        #expect(point(-1) == nil && point(96) == nil)
+        let points = try (0..<96).map { try #require(point($0)) }
+        #expect(!points.contains(CGPoint(x: -761, y: 548)))
+        #expect(SavedTrackColor.swatchPoint(0, title: "Other", frame: frame, displays: [screen]) == nil)
+        for bad in [frame.insetBy(dx: 1, dy: 0), frame.insetBy(dx: 0, dy: 1), frame.offsetBy(dx: 68, dy: 0)] {
+            #expect(SavedTrackColor.swatchPoint(0, title: title, frame: bad, displays: [screen]) == nil)
+        }
     }
 
     @Test func paletteIgnoresResetAndAXChildOrder() throws {
