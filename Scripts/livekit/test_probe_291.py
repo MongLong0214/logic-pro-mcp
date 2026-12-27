@@ -22,6 +22,25 @@ class Probe291Tests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             probe.graph_layout(it)
 
+    @patch.object(probe, "owned")
+    @patch.object(probe, "graph_layout", return_value=[("Session 005", (0, 0, 73, 750), True)])
+    def test_inspection_preserves_refusal_and_checks_both_shared_headers(self, layout, owned):
+        selections = iter([[6], [6], [5], [6], [6]])
+        notes = []
+        body = dict(error="stale_snapshot", hint="pathChanged",
+                    ui_effects=dict(reason="association_restoration_unverified"))
+        it = SimpleNamespace(read_tracks_selected=lambda: next(selections),
+                             note=lambda **row: notes.append(row), call=lambda *_: (body, True))
+        with self.assertRaisesRegex(RuntimeError, "stale_snapshot.*pathChanged.*association_restoration_unverified"):
+            probe.inspect_graph(it, "population32")
+        self.assertEqual(notes[0]["selected_before"], [6])
+        report = dict(strips=dict(rows=[]), ui_effects=dict(restoration="restored"))
+        it.call = lambda *_: (report, False)
+        with self.assertRaisesRegex(RuntimeError, "inspection restoration"):
+            probe.inspect_graph(it, "population32")
+        self.assertEqual(notes[-1]["selected_after"], [5])
+        self.assertIs(probe.inspect_graph(it, "population32"), report)
+
     def test_graph_reference_requires_unique_current_named_row(self):
         source = dict(name="Session 001", mixer_strip_ref="mix_source")
         moved = dict(name="Session 001", reason="live_population_moved")

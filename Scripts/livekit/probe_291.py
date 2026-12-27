@@ -79,6 +79,25 @@ def graph_layout(it):
     return rows
 
 
+def inspect_graph(it, point):
+    owned(it)
+    selected, before = it.read_tracks_selected(), graph_layout(it)
+    it.note(point=point, selected_before=selected, layout_before=before)
+    body, refused = it.call("project.inspect_session", dict(allow_ui_navigation=True,
+        domains=["tracks", "strips", "associations", "routing"]))
+    effects = body.get("ui_effects") or {}
+    if refused or not isinstance((body.get("strips") or {}).get("rows"), list):
+        raise RuntimeError(f"{point} inspect_session: {body.get('error')} {body.get('hint')} "
+                           f"effects={effects} selected_before={selected} fields={sorted(body)}")
+    owned(it)
+    current, after = it.read_tracks_selected(), graph_layout(it)
+    if selected != current or before != after or effects.get("restoration") != "restored":
+        it.note(point=point, selected_after=current, layout_after=after, effects=effects)
+        raise RuntimeError(f"{point} inspection restoration: {selected} -> {current}, "
+                           f"layout_changed={before != after}, effects={effects}")
+    return body
+
+
 def matches_receivers(rows, expected, receivers, observed):
     refs = [graph_reference(rows, name) for name in expected]
     return len(set(refs)) == len(expected) and sorted(receivers) == sorted(expected) and sorted(observed) == sorted(refs)
@@ -255,8 +274,8 @@ def reveal_headers(it, saved, show=True):
 
 
 def prepare_peer_input(it, peer):
-    # The mixed fixture shares a strip and the designated receiver is not track zero.
     from session_fixture import select_track
+    # The mixed fixture shares a strip and the designated receiver is not track zero.
     owned(it)
     require(select_track(it, it.names["track1"]) == peer, "peer header moved")
     area, = it.project_mixers(it.window())
@@ -352,6 +371,7 @@ def send_ordinal(it, slots, creating=False):
 
 
 def exercise(it, results, info):
+    from session_fixture import select_track
     from probe_slot_kinds import select_mode
 
     def reference(index):
@@ -400,15 +420,7 @@ def exercise(it, results, info):
         return write(point, command, params, read, expected)
 
     def graph(point):
-        owned(it)
-        before = graph_layout(it)
-        body, refused = it.call("project.inspect_session", {"allow_ui_navigation": True,
-            "domains": ["tracks", "strips", "associations", "routing"]})
-        owned(it)
-        after = graph_layout(it)
-        effects = body.get("ui_effects") or {}
-        if before != after:
-            it.note(point=point, layout_before=before, layout_after=after, effects=effects)
+        body = inspect_graph(it, point)
         routing = body.get("routing") or {}
         rows = (body.get("strips") or {}).get("rows", [])
         edges = routing.get("edges", [])
@@ -418,8 +430,7 @@ def exercise(it, results, info):
         observed = [e["destination"] for e in edges if e["kind"] == "inputAssignment"
                     and e["source"] == "bus_5" and e["provenance"] == "axInputMenuCheckmark"]
         expected = [info["peer"], info["hidden"][0]]
-        ok = (not refused and matches_receivers(rows, expected, receivers, observed)
-              and before == after and effects.get("restoration") == "restored")
+        ok = matches_receivers(rows, expected, receivers, observed)
         main = [e["destination"] for e in edges if e["source"] == source and e["kind"] == "mainOutput"]
         sends = [e for e in edges if e["source"] == source and e["kind"] == "send"]
         facts = (routing.get("observations") or {}).get(source, {})
@@ -440,7 +451,7 @@ def exercise(it, results, info):
                   and level and level == slot.get("level_description"))
         else:
             ok = ok and not sends and not it.read_strip(0, "sends")
-        check(point, ok, [before == after, effects.get("reason"), receivers, observed, main, modes, sends, facts])
+        check(point, ok, [receivers, observed, main, modes, sends, facts])
 
     def route(point, old, new):
         require(output(it) == old, output(it))
@@ -457,15 +468,18 @@ def exercise(it, results, info):
                      lambda: it.read_strip(0, "sends"), [[new, False]])
 
     tracks = it.read_tracks()
-    designated(info, tracks)
+    visible_source, _ = designated(info, tracks)
     visible = len(tracks)
     saved = [row["name"] for row in info["rows"]]
-    select_mode(it, "mixerPresentationAll")
+    # The saved selection can be the second header of a shared strip. A Mixer
+    # selection of that strip returns to its first header. Keep both in scope.
+    it.note(saved_selection=it.read_tracks_selected())
+    require(select_track(it, info["source"]) == visible_source and it.read_tracks() == tracks,
+            "hidden rail changed during source selection")
     original = it.strips()
-    report, refused = it.call("project.inspect_session", dict(allow_ui_navigation=True,
-        domains=["tracks", "strips", "associations", "routing"]))
+    report = inspect_graph(it, "population32")
     rows = report["strips"]["rows"]
-    require(not refused and it.read_tracks() == tracks and it.strips() == original
+    require(it.read_tracks() == tracks and it.strips() == original
             and sorted(r["name"] for r in rows) == sorted(r["name"] for r in original), "hidden Mixer population changed")
     for name in info["hidden"]:
         graph_reference(rows, name)
