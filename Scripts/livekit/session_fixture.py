@@ -102,7 +102,7 @@ def _expose_tail(live, hit_test=None):
     _scroll_outputs(live, window, area, parent)
 
 
-def _scroll_outputs(live, window, area, parent, *, audio=False):
+def _scroll_outputs(live, window, area, parent, *, bank="outputs"):
     """Use the embedded Mixer's View menu when Logic hides the native bar."""
     siblings = live.ax.children(parent) if parent is not None else None
     if not isinstance(siblings, list) or area not in siblings:
@@ -158,7 +158,8 @@ def _scroll_outputs(live, window, area, parent, *, audio=False):
     try:
         branches = items(root, "mixerScrollToMenuItem")
         sub = children(branches[0], "AXMenu") if len(branches) == 1 else []
-        key = "mixerTypeFilterAudio" if audio else "mixerScrollToOutputsMenuItem"
+        key = {"audio": "mixerTypeFilterAudio", "master": "mixerTypeFilterMasterVCA",
+               "outputs": "mixerScrollToOutputsMenuItem"}[bank]
         leaves = items(sub[0], key) if len(sub) == 1 else []
         if (len(leaves) != 1 or not live.get(leaves[0], "AXEnabled") or not held()
                 or children(view, "AXMenu") != [root]):
@@ -174,7 +175,7 @@ def _scroll_outputs(live, window, area, parent, *, audio=False):
             raise RuntimeError("Mixer View menu did not close")
     owned(live)
     count = len(_strips(live, area))
-    _route_sample(live, "scroll_audio" if audio else "scroll_outputs",
+    _route_sample(live, f"scroll_{bank}",
                   sorted(set(range(8)) | set(range(count-10, count))))
     return True
 
@@ -287,8 +288,8 @@ def diagnose(live, phase, **details):
                            if live.get(c, "AXRole") == "AXTextField"), None) for row in rows]
             data["unnamed"] = [i for i, n in enumerate(names) if not n]
             data["strip_names"] = names
-            if bounds:
-                x, _, width, _ = bounds
+            if data["mixer_frame"]:
+                x, _, width, _ = data["mixer_frame"]
                 frames = [live.ax.frame(r) for r in rows]
                 data["no_frame"] = [i for i, f in enumerate(frames) if not f]
                 data["outside"] = [i for i, f in enumerate(frames) if f and
@@ -435,27 +436,35 @@ def _verify_share(live, before, expected, first):
     if not frame or len(rows) != len(before):
         raise RuntimeError("shared strip population unavailable")
     first_rect = live.ax.frame(rows[0])
+    # Outputs can leave the final stack beyond the right edge as well as
+    # clipping the audio bank on the left. Compare each in its own view.
+    banks = {"audio": [], "master": []}
     for i in changes:
         rect = live.ax.frame(rows[i])
-        if not rect or rect[0] + rect[2] > frame[0]:
+        if rect and rect[0] + rect[2] <= frame[0]:
+            banks["audio"].append(i)
+        elif rect and rect[0] >= frame[0] + frame[2]:
+            banks["master"].append(i)
+        else:
             raise RuntimeError(f"shared track changed drawn strip {i}: {changes[i]}")
 
-    # A redraw can leave the clipped audio bank with placeholder slots.
-    # Require exact agreement both in view and back at Outputs.
     parent = live.get(area, "AXParent")
-    if not _scroll_outputs(live, window, area, parent, audio=True):
-        raise RuntimeError("could not expose shared strip differences")
     try:
-        if _strips(live, area) != rows:
-            raise RuntimeError("shared strip identities changed during exposure")
-        for i in changes:
-            rect = live.ax.frame(rows[i])
-            if not rect or not frame[0] <= rect[0] <= frame[0]+frame[2]-rect[2]:
-                raise RuntimeError(f"strip {i} still clipped")
-            seen = live.strip(rows[i])
-            live.note(shared_exposed=dict(index=i, strip=seen))
-            if seen != before[i]:
-                raise RuntimeError(f"shared strip {i} differs in view: {seen}")
+        for bank, indices in banks.items():
+            if not indices:
+                continue
+            if not _scroll_outputs(live, window, area, parent, bank=bank):
+                raise RuntimeError(f"could not expose {bank} strip differences")
+            if _strips(live, area) != rows:
+                raise RuntimeError("shared strip identities changed during exposure")
+            for i in indices:
+                rect = live.ax.frame(rows[i])
+                seen = live.strip(rows[i])
+                live.note(shared_exposed=dict(index=i, bank=bank, frame=rect, strip=seen))
+                if not rect or not frame[0] <= rect[0] <= frame[0]+frame[2]-rect[2]:
+                    raise RuntimeError(f"strip {i} still clipped in {bank}: {rect} within {frame}, saw {seen}")
+                if seen != before[i]:
+                    raise RuntimeError(f"shared strip {i} differs in view: {seen}")
     finally:
         if not _scroll_outputs(live, window, area, parent) or _strips(live, area) != rows:
             raise RuntimeError("could not restore Mixer Outputs")
