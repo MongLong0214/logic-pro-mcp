@@ -1,4 +1,5 @@
 import ApplicationServices
+import AudioToolbox
 import CryptoKit
 import Darwin
 import Foundation
@@ -35,8 +36,22 @@ func preferredHostPlane(
 enum RaumMix {
     static let build = "sha256:3b892e9f7376b81564bff6ec2360a20a9911303a3e318727586f6071d870fe15"
 
-    static func matches(info: [String: Any], digest: String) -> Bool {
-        guard digest == build,
+    static let buildEvidence = "Registered AU aufx/Ni$Q/-NI- and installed Raum 1.3.7 bundle and SHA-256 agree. Logic does not expose the loaded binary of this insert."
+
+    static func registeredVersion() -> UInt32? {
+        // aufx / Ni$Q / -NI-. No wildcard fields and no separate AU instance.
+        var description = AudioComponentDescription(componentType: kAudioUnitType_Effect,
+            componentSubType: 0x4E692451, componentManufacturer: 0x2D4E492D,
+            componentFlags: 0, componentFlagsMask: 0)
+        var version: UInt32 = 0
+        guard let component = AudioComponentFindNext(nil, &description),
+              AudioComponentFindNext(component, &description) == nil,
+              AudioComponentGetVersion(component, &version) == noErr else { return nil }
+        return version
+    }
+
+    static func matches(info: [String: Any], digest: String, registeredVersion: UInt32?) -> Bool {
+        guard registeredVersion == 66311, digest == build,
               info["CFBundleIdentifier"] as? String == "com.native-instruments.Raum.component",
               info["CFBundleVersion"] as? String == "1.3.7",
               let units = info["AudioComponents"] as? [[String: Any]], units.count == 1,
@@ -45,16 +60,20 @@ enum RaumMix {
             && unit["subtype"] as? String == "Ni$Q" && unit["version"] as? Int == 66311
     }
 
-    // A process-wide census cannot identify an insert. Require the actual
-    // Controls receiver and table to belong to the same remote AU host.
-    static func host(of window: AXUIElement, table: AXUIElement, slider: AXUIElement) -> pid_t? {
+    // Logic owns its Controls view. The PID binds the physical AX endpoints,
+    // while the system registration and installed bundle establish the build.
+    static func host(of window: AXUIElement, table: AXUIElement, slider: AXUIElement,
+                     registeredVersion: UInt32?) -> pid_t? {
         var logic: pid_t = 0, owner: pid_t = 0, tableOwner: pid_t = 0
-        guard AXUIElementGetPid(window, &logic) == .success, logic > 0,
-              AXUIElementGetPid(slider, &owner) == .success, owner > 0, owner != logic,
-              AXUIElementGetPid(table, &tableOwner) == .success, tableOwner == owner,
-              TCCResponsibility.responsiblePID(for: owner) == logic,
-              let path = TCCResponsibility.executablePath(of: owner),
-              path.hasPrefix("/System/Library/"), path.contains("/AUHostingService") else { return nil }
+        guard registeredVersion == 66311,
+              AXUIElementGetPid(window, &logic) == .success, logic > 0,
+              AXUIElementGetPid(slider, &owner) == .success, owner > 0,
+              AXUIElementGetPid(table, &tableOwner) == .success, tableOwner == owner else { return nil }
+        if owner != logic {
+            guard TCCResponsibility.responsiblePID(for: owner) == logic,
+                  let path = TCCResponsibility.executablePath(of: owner),
+                  path.hasPrefix("/System/Library/"), path.contains("/AUHostingService") else { return nil }
+        }
         let contents = URL(fileURLWithPath: "/Library/Audio/Plug-Ins/Components/Raum.component/Contents")
         let image = contents.appendingPathComponent("MacOS/Raum")
         var file = stat()
@@ -62,50 +81,16 @@ enum RaumMix {
               let plist = try? Data(contentsOf: contents.appendingPathComponent("Info.plist")),
               let info = try? PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any],
               let bytes = try? Data(contentsOf: image, options: .mappedIfSafe),
-              matches(info: info, digest: "sha256:" + SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined())
+              matches(info: info, digest: "sha256:" + SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined(),
+                      registeredVersion: registeredVersion)
         else { return nil }
 
         var final = stat()
-        guard mapsExecutable(pid: owner, file: file), stat(image.path, &final) == 0,
+        guard stat(image.path, &final) == 0,
               file.st_dev == final.st_dev, file.st_ino == final.st_ino,
               file.st_ctimespec.tv_sec == final.st_ctimespec.tv_sec,
               file.st_ctimespec.tv_nsec == final.st_ctimespec.tv_nsec else { return nil }
         return owner
-    }
-
-    // File handles alone include scanners. Match the executable mapping's
-    // device and inode, including when an update replaced the file in place.
-    private static func mapsExecutable(pid: pid_t, file: stat) -> Bool {
-        var address: UInt64 = 0
-        var region = proc_regionwithpathinfo()
-        let size = Int32(MemoryLayout<proc_regionwithpathinfo>.size)
-        var found = false
-        for _ in 0..<65536 {
-            guard AccessibilityChannel.pluginOperationIsCurrent() else { return false }
-            errno = 0
-            let length = proc_pidinfo(pid, PROC_PIDREGIONPATHINFO, address, &region, size)
-            // Only end-of-map can complete a census. A partial read, permission
-            // failure or scan limit cannot rule out a second loaded component.
-            if length == 0 { return found && errno == EINVAL }
-            guard length == size else { return false }
-            let info = region.prp_prinfo
-            let vnode = region.prp_vip.vip_vi.vi_stat
-            if info.pri_protection & UInt32(VM_PROT_EXECUTE) != 0, vnode.vst_ino != 0 {
-                let path = withUnsafeBytes(of: &region.prp_vip.vip_path) { bytes in
-                    String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
-                }
-                guard !path.isEmpty else { return false }
-                if path.contains(".component/Contents/MacOS/") {
-                    guard vnode.vst_dev == UInt32(bitPattern: file.st_dev), vnode.vst_ino == file.st_ino,
-                          vnode.vst_size == file.st_size else { return false }
-                    found = true
-                }
-            }
-            let (next, overflow) = info.pri_address.addingReportingOverflow(info.pri_size)
-            guard !overflow, next > address else { return false }
-            address = next
-        }
-        return false
     }
 
     // Retain the endpoints, not their hashes. A replacement with identical
