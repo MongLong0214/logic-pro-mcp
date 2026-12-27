@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Use under LIVE.lock with no documents open. Build and discard a private mixed session."""
+"""Use under LIVE.lock with no documents open. Copy and discard a private mixed session."""
 import argparse
 import json
 import shutil
@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from recipe_runner import Live, label_matches
-from session_fixture import make, prepare_mixer, report_window, select_track, unexpected
+from session_fixture import copy as copy_session, prepare_mixer, report_window, select_track, unexpected
 from probe_slot_kinds import modes, owned
 
 
@@ -337,10 +337,17 @@ LIFECYCLE = ["free_bus", "preview_preserves_selection", "created_return", "conne
              "headers_and_selection", "replay", "owned_inverse"]
 
 
+def check_population(info, names):
+    if (info["tracks"] != 32 or len(info["rows"]) != 32 or len(names) != 32
+            or names != [r["name"] for r in info["rows"]]):
+        raise RuntimeError(f"expected 32 saved and reopened headers, saw {len(info['rows'])} and {names}")
+
+
 def run(points, body, variants=()):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--session", type=Path, help="session_build cache directory")
     args = parser.parse_args()
     runs = [("repair", points, body), *variants]
     points = ["fixture"] + [name for _, labels, _ in runs for name in labels]
@@ -367,7 +374,9 @@ def run(points, body, variants=()):
     signal.alarm(480)
     problems = {}
     try:
-        project, info = make(it, folder)
+        project, info = copy_session(folder, args.session)
+        it.note(session_fixture=info)
+        it.start()
         for scenario, labels, test in runs:
             if it.osa("get count of documents") != "0":
                 raise RuntimeError("expected all documents closed")
@@ -395,8 +404,7 @@ def run(points, body, variants=()):
                     it.ax.perform(toggle, "AXPress")
                     time.sleep(.6)
                     names = it.read_tracks()
-                    if names != [r["name"] for r in info["rows"]]:
-                        raise RuntimeError("all headers did not return in saved order")
+                    check_population(info, names)
                     index = select_track(it, info["source"])
                     if scenario == "repair":
                         state = observe(it)

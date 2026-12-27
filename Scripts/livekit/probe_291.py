@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Run once per locale with Logic stopped and no documents. Build the shared
-32-track session and work on a private copy. Use two uniquely named audio tracks,
+"""Run once per locale with Logic stopped and no documents. Use a private copy
+of the cached 32-track session. Use two uniquely named audio tracks,
 the designated source and peer. Reserve buses 5 and 6.
 The interface must expose Output 3-4.
 """
@@ -535,6 +535,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--session", type=Path, help="session_build cache directory")
     args = parser.parse_args()
     results = {}
     failure = "not reached"
@@ -549,7 +550,7 @@ def main():
     signal.signal(signal.SIGALRM, timeout)
     signal.alarm(520)
     try:
-        from session_fixture import make, report_window, unexpected
+        from session_fixture import copy as copy_session, report_window, unexpected
 
         args.out.mkdir(parents=True)
         it = RoutingLive(args.binary, args.out, False)
@@ -557,7 +558,7 @@ def main():
         it.start()
         folder = args.out.resolve() / "fixture"
         folder.mkdir()
-        path, facts = make(it, folder, tracks=32)
+        path, facts = copy_session(folder, args.session)
         fixture = Path(path).resolve(strict=True)
         require(fixture.is_dir() and fixture.suffix == ".logicx", fixture)
         require(it.osa("get count of documents") == "0", "fixture still open")

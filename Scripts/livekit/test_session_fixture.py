@@ -1,5 +1,7 @@
 """Offline checks against the saved Logic menu observations. No application or server."""
 import inspect
+import json
+import session_build as builder
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,128 +12,159 @@ import session_fixture as fixture
 
 
 class SessionFixtureTests(unittest.TestCase):
-    def test_share_waits_for_exact_header_without_repeating_command(self):
-        live = Mock()
-        live.read_tracks.side_effect = [["Shared"], ["Shared", "Shared"]]
-        before = [dict(name="Shared")]
-        live.strips.return_value = before
-        with patch("builtins.print"):
-            full = fixture._verify_share(live, before, ["Shared", "Shared"], 0)
-        self.assertEqual(full, ["Shared", "Shared"])
-        live.ax.perform.assert_not_called()
+    def cache_stage(self, folder, stage, **extra):
+        project = folder / (stage + ".logicx")
+        data = project / "Alternatives/000/ProjectData"
+        data.parent.mkdir(parents=True)
+        data.write_bytes(stage.encode())
+        info = dict(stage=stage, sha256=fixture.digest(project), target_tracks=32, **extra)
+        project.with_suffix(".json").write_text(json.dumps(dict(info, inventory_sha256=fixture.seal(info))))
+        return info["sha256"]
 
-    def test_share_compares_clipped_strip_in_view_and_after_return(self):
-        for changed in (False, True):
-            live = Mock()
-            headers = ["Session 005", "Session 005"]
-            live.read_tracks.return_value = headers
-            before = [dict(name="Seed", output={"kind": "stereo_output"})]
-            clipped = [dict(name="Seed", output=None)]
-            live.strips.side_effect = [clipped, before]
-            live.project_mixers.return_value = ["area"]
-            clipped_rect = (-523, 0, 73, 750)
-            live.ax.frame.side_effect = [(0, 0, 1903, 750), clipped_rect, clipped_rect, (0, 0, 73, 750), clipped_rect]
-            live.strip.return_value = dict(name="Seed", output={"kind": "bus", "number": 7}) if changed else before[0]
-            with patch.object(fixture, "owned", return_value="window"), patch.object(fixture, "_strips", return_value=["row"]), \
-                    patch.object(fixture, "_scroll_outputs", return_value=True) as scroll, \
-                    patch.object(fixture, "_route_sample"), patch("builtins.print"):
-                if changed:
-                    with self.assertRaisesRegex(RuntimeError, "strip"):
-                        fixture._verify_share(live, before, headers, 0)
+    def test_twin_channel_swap_is_not_a_shared_header(self):
+        rows = [dict(name="Twin", channel=i) for i in range(3)]
+        saved = [rows[0], *rows]
+        self.assertTrue(builder.same_original_rows(saved, rows, 1))
+        self.assertFalse(builder.same_original_rows(saved[:2]+saved[2:][::-1], rows, 1))
+
+    def test_returns_require_named_receiver_enabled_send_and_level(self):
+        from copy import deepcopy
+        routes = [dict(kind="bus", number=b) for b in (1, 2)]
+        strips = [dict(name="Source", sends=[[r, False] for r in routes], levels=["−12,0 dB", "-12"]),
+                  dict(name="Room", input=routes[0]), dict(name="Delay", input=routes[1])]
+        def verify(rows):
+            builder.verify_returns(rows, "Source", ["Room", "Delay"], [1, 2])
+        verify(strips)
+        for i in (0, 1):
+            for fault in ("name", "level", "bypass", "input", "send"):
+                bad = deepcopy(strips)
+                if fault == "name":
+                    bad[i+1]["name"] = "Aux"
+                elif fault == "level":
+                    bad[0]["levels"][i] = "-∞"
+                elif fault == "bypass":
+                    bad[0]["sends"][i][1] = True
+                elif fault == "send":
+                    bad[0]["sends"][i][0] = routes[1-i]
                 else:
-                    self.assertEqual(fixture._verify_share(live, before, headers, 0), headers)
-                self.assertEqual(scroll.call_count, 2)
-                self.assertIn("Seed", str(live.note.call_args_list))
+                    bad[i+1]["input"] = routes[1-i]
+                with self.assertRaises(RuntimeError):
+                    verify(bad)
 
-    def test_share_exposes_both_edges_and_rechecks_stack_automation(self):
-        for mode in ("read", "touch", None):
+    def test_population_requires_32_saved_and_reopened(self):
+        from probe_967 import check_population
+        rows = [dict(name=str(i)) for i in range(32)]
+        names = [r["name"] for r in rows]
+        check_population(dict(rows=rows, tracks=32), names)
+        for count, seen in ((20, 20), (32, 31), (31, 32)):
+            with self.assertRaises(RuntimeError):
+                check_population(dict(rows=rows[:count], tracks=count), names[:seen])
+
+    def test_unresolved_close_retains_work(self):
+        with tempfile.TemporaryDirectory() as tmp:
             live = Mock()
-            headers = ["Session 005", "Session 005"]
-            live.read_tracks.return_value = headers
-            before = [dict(name=str(i), automation="read") for i in range(37)]
-            before[-1]["name"] = "Session Inner"
-            after = [dict(name=r["name"]) if i < 9 or i == 36 else r for i, r in enumerate(before)]
-            live.strips.side_effect = [after, before]
-            live.project_mixers.return_value = ["area"]
-            visits = []
+            live.osa.return_value = "1"
+            with self.assertRaisesRegex(RuntimeError, "close"):
+                with builder.workspace(live, Path(tmp)) as work:
+                    (work / "Session.logicx").mkdir()
+                    raise RuntimeError("close")
+            self.assertTrue((work / "Session.logicx").exists())
 
-            def scroll(*args, bank="outputs", **kwargs):
-                visits.append(bank)
-                return True
+    def test_atomic_stage_retry_after_interruption(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            work = root / "temp"
+            work.mkdir()
+            self.cache_stage(work, "Seed")
+            path = root / "Seed.logicx"
+            with patch.object(Path, "rename", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+                builder.publish(work, path)
+            self.assertFalse(path.exists())
+            self.assertFalse(path.with_suffix(".json").exists())
+            builder.publish(work, path)
+            self.assertEqual(fixture.inventory(path)["stage"], "Seed")
 
-            def frame(row):
-                if row == "area":
-                    return (0, 313, 1903, 750)
-                x = {"audio": 0, "master": -798, "outputs": -723}[visits[-1] if visits else "outputs"]
-                return (x + row * 73, 313, 73, 750)
+    def test_published_project_argument_finds_private_flat(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            flat = self.cache_stage(folder, "Flat")
+            work = folder / "work"
+            self.cache_stage(work, "Session", flat_sha256=flat)
+            builder.publish(work, folder / "Session.logicx")
+            project, info = fixture.copy(folder / "private", folder / "Session.logicx")
+            self.assertFalse(project.is_symlink())
+            self.assertEqual(fixture.digest(Path(info["flat"])), flat)
 
-            live.ax.frame.side_effect = frame
-            live.strip.side_effect = lambda i: before[i] if i != 36 else dict(before[i], automation=mode)
-            with patch.object(fixture, "owned", return_value="window"), patch.object(fixture, "_strips", return_value=list(range(37))), \
-                    patch.object(fixture, "_scroll_outputs", side_effect=scroll), patch.object(fixture, "_route_sample"), \
-                    patch("builtins.print"):
-                if mode == "read":
-                    self.assertEqual(fixture._verify_share(live, before, headers, 0), headers)
-                else:
-                    with self.assertRaisesRegex(RuntimeError, "strip 36"):
-                        fixture._verify_share(live, before, headers, 0)
-            self.assertEqual(visits, ["audio", "master", "outputs"])
+    def test_copy_checks_both_projects_and_does_not_share_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            flat = self.cache_stage(folder, "Flat")
+            self.cache_stage(folder, "Session", flat_sha256=flat, visible=["a"])
+            path, info = fixture.copy(folder / "private", folder)
+            self.assertEqual(info["visible"], ["a"])
+            self.assertEqual(Path(info["flat"]), path.parent / "Flat.logicx")
+            (path / "Alternatives/000/ProjectData").write_bytes(b"private")
+            self.assertEqual(fixture.digest(folder / "Session.logicx"), info["sha256"])
+            with self.assertRaises(RuntimeError):
+                fixture.copy(path.parent, folder)
+            for stage in ("Flat", "Session"):
+                data = folder / (stage + ".logicx") / "Alternatives/000/ProjectData"
+                data.write_bytes(b"changed")
+                with self.assertRaisesRegex(RuntimeError, "mismatch"):
+                    fixture.copy(folder / "bad", folder)
+                data.write_bytes(stage.encode())
+            side = folder / "Session.json"
+            side.write_text(side.read_text().replace('"a"', '"b"'))
+            with self.assertRaisesRegex(RuntimeError, "mismatch"):
+                fixture.copy(folder / "bad", folder)
 
-    def test_share_reports_only_missing_offscreen_stack_automation(self):
-        for fault in ("unread", "mode", "volume", "restored_mode", "target"):
-            with self.subTest(fault=fault):
-                live = Mock()
-                headers = ["Session 005", "Session 005", "Session Inner"]
-                live.read_tracks.return_value = headers
-                before = [dict(name=str(i), volume="0.0 dB", automation="read") for i in range(37)]
-                before[-1]["name"] = headers[0] if fault == "target" else headers[-1]
-                missing = dict(before[-1])
-                del missing["automation"]
-                clipped = before[:-1] + [missing]
-                restored = dict(missing, automation="touch") if fault == "restored_mode" else missing
-                live.strips.side_effect = [clipped, before[:-1] + [restored]]
-                live.project_mixers.return_value = ["area"]
-                live.strip.return_value = (dict(missing, automation="touch") if fault == "mode" else
-                                           dict(missing, volume="-6.0 dB") if fault == "volume" else missing)
-                def frame(row):
-                    if row == "area":
-                        return (0, 313, 1903, 750)
-                    return (-669 + row * 73, 313, 73, 750)
-                live.ax.frame.side_effect = frame
-                with patch.object(fixture, "owned", return_value="window"), \
-                        patch.object(fixture, "_strips", return_value=list(range(37))), \
-                        patch.object(fixture, "_scroll_outputs", return_value=True), \
-                        patch.object(fixture, "_route_sample"), patch("builtins.print"):
-                    if fault == "unread":
-                        self.assertEqual(fixture._verify_share(live, before, headers, 0), headers)
-                        self.assertIn("shared_unread", str(live.note.call_args_list))
-                    else:
-                        with self.assertRaises(RuntimeError):
-                            fixture._verify_share(live, before, headers, 0)
+    def test_saved_routes_use_destination_uuid_and_device_input_count_in_slot_order(self):
+        def mixer(name, uid, output=0):
+            raw = bytearray(240)
+            raw[24:26] = b"\1\1"
+            raw[60:60+len(name)] = name
+            raw[-48], raw[-32] = uid, output
+            return bytes(raw)
 
-    def test_share_rejects_changed_drawn_strip_or_wrong_header(self):
-        for headers in (["Shared", "Other"], ["Shared", "Shared"]):
-            live = Mock()
-            live.read_tracks.return_value = headers
-            live.strips.return_value = [dict(name="Peer", volume="-6")]
-            live.project_mixers.return_value = ["area"]
-            live.ax.frame.return_value = (0, 0, 73, 750)
-            with patch.object(fixture, "owned"), patch.object(fixture, "_strips", return_value=["row"]), \
-                    patch.object(fixture, "_scroll_outputs") as scroll, patch.object(fixture, "_route_sample"), \
-                    patch("builtins.print"), self.assertRaises(RuntimeError):
-                fixture._verify_share(live, [dict(name="Peer", volume="0")], ["Shared", "Shared"], 0)
-            scroll.assert_not_called()
+        def send(slot, bus):
+            raw = bytearray(76)
+            raw[6], raw[20] = slot, 15 + bus
+            return bytes(raw)
 
-    def test_unverified_return_reports_actual_receiver_and_source_without_replaying(self):
-        live = Mock()
-        live.strips.return_value = [
-            dict(name="Session 003", sends=[({"kind": "bus", "number": 1}, False)]),
-            dict(name="Aux 1", input={"kind": "bus", "number": 1})]
-        reply = dict(success=True, verified=False, state="B", landing_failure="source_or_peer_mismatch")
-        with patch("builtins.print"), self.assertRaisesRegex(RuntimeError, "source_or_peer_mismatch"):
-            fixture._return_bus(live, reply, "Session Room", "Session 003")
-        self.assertIn("Aux 1", str(live.note.call_args))
-        live.send.assert_not_called()
+        counts = bytearray(136)
+        counts[26], counts[36] = 1, 16
+        rows = [(b"nCuA", 0, 65535, counts), (b"OCuA", 7, 65535, mixer(b" Audio 1", 2, 3)),
+                (b"OCuA", 8, 65535, mixer(b" Bus 1", 3)), (b"UCuA", 7, 1, send(1, 5)),
+                (b"UCuA", 7, 0, send(0, 2)), (b"nCuA", 0, 65535, bytes(132))]
+        with patch.object(builder, "records", return_value=rows):
+            outputs, sends = builder.routes_on_disk(None)
+        self.assertEqual(outputs["Audio 1"], "Bus 1")
+        self.assertEqual(sends["Audio 1"], [2, 5])
+
+    def test_retry_only_builds_missing_session(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            rows = [dict(channel="Audio 1")]
+            seed = self.cache_stage(folder, "Seed", rows=rows, parent_sha256="original")
+            rows = [dict(name=f"Session {i:03}", channel=f"Audio {i}") for i in range(1, 29)]
+            flat = self.cache_stage(folder, "Flat", rows=rows, parent_sha256=seed)
+            returns = self.cache_stage(folder, "Returns", buses=[1, 2], parent_sha256=flat)
+            live = Mock(server=True)
+            live.osa.return_value = "0"
+            live.send.return_value = {"result": {}}
+            live.record_reply.return_value = ({"error": "stop here"}, True)
+            with patch.object(builder, "digest", return_value="original"), patch("builtins.print"):
+                with self.assertRaisesRegex(RuntimeError, "stop here"):
+                    builder.build(live, folder)
+                live.send.assert_called_once()
+                request = live.send.call_args.args[1]["arguments"]
+                self.assertEqual(request["command"], "offline_edit")
+                self.assertEqual(Path(request["params"]["source"]), folder / "Returns.logicx")
+                self.assertFalse((folder / "Session.logicx").exists())
+                self.cache_stage(folder, "Session", parent_sha256=returns)
+                live.reset_mock()
+                builder.build(live, folder)
+                live.send.assert_not_called()
 
     def test_error_records_the_window_before_the_borrowed_mixer_closes(self):
         live = Mock()
@@ -247,38 +280,28 @@ class SessionFixtureTests(unittest.TestCase):
         self.assertEqual(rows, [("audio", 0, "✓"), ("aux", -25212, None)])
         self.assertEqual([c.args for c in live.ax.perform.call_args_list], [("button", "AXPress"), ("popup", "AXCancel")])
 
-    def test_flat_selection_recovers_wrong_bank_only_after_tracks_read(self):
+    def test_tracks_selection_before_share_and_no_direct_fallback(self):
         live = Mock()
-        names = [f"Session {i:03}" for i in range(29)]
-        live.read_tracks.return_value = names
-        live.front.return_value = "com.apple.logic10"
-        live.read_tracks_selected.side_effect = [[1], [24], [3]]
-        live.call.return_value = (dict(error="bank_walk_unverified"), True)
-        live.ax.set.return_value = 0
-        live.get.side_effect = lambda e, k: ["strip3"] if k == "AXSelectedChildren" else None
-        with tempfile.TemporaryDirectory() as tmp, patch.object(fixture, "owned"), \
-                patch.object(fixture, "diagnose"), patch.object(fixture, "select_mode") as mode, \
-                patch.object(fixture, "_target", return_value=("area", "strip3")), patch("time.sleep"):
-            live.out = Path(tmp)
-            (live.out / "server.stderr").touch()
-            self.assertEqual(fixture.select_track(live, names[3], flat=True), 3)
-            self.assertEqual([c.args[1] for c in mode.call_args_list],
-                             ["mixerPresentationTracks", "mixerPresentationAll"])
-            live.call.assert_called_once_with("tracks.select", dict(index=3))
-            live.ax.set.assert_called_once_with("area", "AXSelectedChildren", ["strip3"])
+        live.read_tracks.return_value = ["A", "B"]
+        live.read_tracks_selected.side_effect = [[0], [1], [0]]
+        live.call.side_effect = [({}, False), ({"error": "stale"}, True)]
+        with patch.object(fixture, "owned"), patch.object(fixture, "select_mode") as mode:
+            self.assertEqual(fixture.select_track(live, "B", stay_in_tracks=True), 1)
+            mode.assert_called_once_with(live, "mixerPresentationTracks")
+            live.call.assert_called_once_with("tracks.select", {"index": 1})
+            with self.assertRaisesRegex(RuntimeError, "stale"):
+                fixture.select_track(live, "B")
+        live.ax.set.assert_not_called()
 
     def test_selection_requires_exclusive_header_even_if_mixer_agrees(self):
         live = Mock()
         live.read_tracks.return_value = ["A", "B"]
-        live.front.return_value = "com.apple.logic10"
         live.read_tracks_selected.return_value = [0, 1]
-        live.get.side_effect = lambda e, k: ["strip"] if k == "AXSelectedChildren" else None
-        live.ax.set.return_value = 0
-        with patch.object(fixture, "owned"), patch.object(fixture, "diagnose"), \
-                patch.object(fixture, "_target", return_value=("area", "strip")), patch("time.sleep"), \
-                self.assertRaisesRegex(RuntimeError, "could not isolate"):
+        live.call.return_value = ({}, False)
+        with patch.object(fixture, "owned"), patch.object(fixture, "select_mode"), \
+                patch("time.monotonic", side_effect=[0, 6]), self.assertRaisesRegex(RuntimeError, "selection"):
             fixture.select_track(live, "B")
-        live.call.assert_not_called()
+        live.ax.set.assert_not_called()
 
     def test_setup_commands_are_unique_in_both_recorded_track_menus(self):
         for locale, title in (("en-US", "Track"), ("ko-KR", "트랙")):
@@ -288,7 +311,7 @@ class SessionFixtureTests(unittest.TestCase):
                 self.assertEqual(len(items), 1, (locale, commands, items))
 
     def test_never_opens_or_overwrites_an_existing_session(self):
-        self.assertEqual(str(inspect.signature(fixture.make)), "(live, folder, *, tracks=32)")
+        self.assertEqual(str(inspect.signature(builder.build)), "(live, folder, *, tracks=32)")
         with tempfile.TemporaryDirectory() as folder:
             live = Mock(server=None)
             for documents in ("", "1", "0"):
@@ -296,7 +319,7 @@ class SessionFixtureTests(unittest.TestCase):
                     (Path(folder) / "Session.logicx").mkdir()
                 live.osa.return_value = documents
                 with self.assertRaises(RuntimeError):
-                    fixture.make(live, folder)
+                    builder.build(live, folder)
             live.start.assert_not_called()
             live.send.assert_not_called()
 
@@ -305,22 +328,24 @@ class SessionFixtureTests(unittest.TestCase):
             with self.subTest(size=size), tempfile.TemporaryDirectory() as tmp:
                 seed = Path(tmp) / "Standard.logicx"
                 seed.mkdir()
-                marker = seed / "fixture"
+                marker = seed / "Alternatives/000/ProjectData"
+                marker.parent.mkdir(parents=True)
                 marker.write_text("unchanged")
                 live = Mock(server=True)
                 live.osa.return_value = "0"
                 live.send.return_value = {"result": {}}
                 initial = [dict(name=f"Original {i}", channel=f"Audio {i}", depth=0) for i in range(1, 5)]
-                live.record_reply.side_effect = [({"result": initial}, False), ({"error": "stop here"}, True)]
+                live.record_reply.side_effect = [({"project": {"channels": initial}}, False), ({"result": initial}, False), ({"error": "stop here"}, True)]
                 folder = Path(tmp).resolve() / "work"
-                with patch.object(fixture, "FIXTURE", seed), self.assertRaisesRegex(RuntimeError, "stop here"):
-                    fixture.make(live, folder, tracks=size)
-                self.assertEqual(live.send.call_count, 2)
+                with patch.object(builder, "FIXTURE", seed), patch.object(builder, "routes_on_disk", return_value=({}, {})), self.assertRaisesRegex(RuntimeError, "stop here"):
+                    builder.build(live, folder, tracks=size)
+                self.assertEqual(live.send.call_count, 3)
                 request = live.send.call_args.args[1]["arguments"]
                 self.assertEqual(request["command"], "offline_edit")
                 params = request["params"]
-                self.assertEqual(Path(params["source"]), folder / "Seed.logicx")
-                self.assertEqual(Path(params["destination"]), folder / "Flat.logicx")
+                self.assertEqual(Path(params["source"]), (folder / "Seed.logicx").resolve())
+                self.assertEqual(Path(params["destination"]).name, "Flat.logicx")
+                self.assertEqual(Path(params["destination"]).parent.parent, folder)
                 created = [e["name"] for e in params["edits"] if e["field"] == "track_create"]
                 self.assertEqual(len(created), size-len(initial)-3)
                 self.assertEqual(len(set(created)), len(created))
