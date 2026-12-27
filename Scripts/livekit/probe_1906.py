@@ -452,6 +452,20 @@ def error_frame(exc):
     return frames[-1]
 
 
+def receipt_gap(log, start, previous, expected):
+    """The text view timestamps edits independently of HID sender completion."""
+    if not log.exists():
+        return None
+    samples = []
+    for line in log.read_text().splitlines():
+        fields = line.split()
+        if len(fields) == 2 and float(fields[0]) >= start:
+            samples.append((float(fields[0]), int(fields[1])))
+    if len(samples) < 2 or [n for _, n in samples] != list(range(previous + 1, expected + 1)):
+        return None
+    return max(b[0] - a[0] for a, b in zip(samples, samples[1:]))
+
+
 def gap_phases(start, end, phases):
     return [phase for (a, phase), (b, _) in zip(phases, phases[1:])
             if phase != "closed" and a < end and b > start]
@@ -469,6 +483,12 @@ class Background(Live):
             # Keep the child observer for interruptions shorter than our samples.
             hook = """
 from Foundation import NSNotificationCenter
+import time
+receipts = open(sys.argv[3], "a", buffering=1)
+def received(notification):
+    print(time.monotonic(), view.textStorage().length(), file=receipts)
+receipt_observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
+    AppKit.NSTextDidChangeNotification, view, None, received)
 def resigned(notification):
     with open(sys.argv[2], "a") as file:
         file.write("!")
@@ -481,7 +501,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             if program == TYPIST:
                 raise RuntimeError("cannot observe typing interruptions")
             self.typist = subprocess.Popen(["/usr/bin/python3", "-c", program, str(self.out / "typed.txt"),
-                                             str(self.losses)])
+                                             str(self.losses), str(self.out / "receipts")])
         bring_typist(self, limit=3)
 
     def stayed(self):
@@ -650,7 +670,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             if not valid or control["gap"] <= .25:
                 self.sender_ok = False
                 self.typing_errors.append(f"gap={row['gap']:.3f}s idle={control['gap']:.3f}s "
-                                          f"valid={valid} sender={row.get('blocked')} phase={row.get('phases')}")
+                                          f"valid={valid} sender={row.get('blocked')} phase={row.get('phases')} receipt={row.get('receipt_gap')}")
         self.note(point=self.point, front_ok=self.focus_ok, delivery_ok=self.delivery_ok,
                   sender_ok=self.sender_ok, operation=row, control=control)
         return result
@@ -689,6 +709,11 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             status, pid = self.ax.f["AXUIElementGetPid"](app, None)
             return pid if status == 0 else None
 
+        # Share the HID source across the interval instead of requesting a
+        # default source from WindowServer separately for every key edge.
+        source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
+        if source is None:
+            raise RuntimeError("HID event source unavailable")
         sent, times, ready = [], [], threading.Event()
 
         enough = threading.Event()
@@ -701,13 +726,16 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     stages.append((time.monotonic(), "wake"))
                     letter = "abcdefghijklmnopqrstuvwxyz"[(len(self.typed) + len(sent)) % 26]
                     for down in (True, False):
+                        edge = "down" if down else "up"
+                        stages.append((time.monotonic(), "create " + edge))
+                        event = Quartz.CGEventCreateKeyboardEvent(source, 0, down)
+                        stages.append((time.monotonic(), "unicode " + edge))
+                        Quartz.CGEventKeyboardSetUnicodeString(event, 1, letter)
                         stages.append((time.monotonic(), "keyboard ownership"))
                         if self.losses.stat().st_size != losses or keyboard_owner() != self.typist.pid:
                             focus_errors.append("lost foreground while typing")
                             return
-                        stages.append((time.monotonic(), "HID post"))
-                        event = Quartz.CGEventCreateKeyboardEvent(None, 0, down)
-                        Quartz.CGEventKeyboardSetUnicodeString(event, 1, letter)
+                        stages.append((time.monotonic(), "post " + edge))
                         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
                     times.append(time.monotonic())
                     sent.append(letter)
@@ -755,6 +783,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                  and changes[0][1] == self.typist.pid and typist_state(self)["ready"] and self.stayed())
         expected = len(self.typed)
         delivered = self.arrived()
+        received_gap = receipt_gap(self.losses.with_name("receipts"), start, expected - len(sent), expected)
         span = [start, *times, end]
         a, b = max(zip(span, span[1:]), key=lambda pair: pair[1]-pair[0])
         stages.append((end, "end"))
@@ -767,7 +796,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             phases = gap_phases(wall + a-start, wall + b-start, events)
         return result, dict(front=front, delivered=delivered, sender_errors=errors, sent=len(sent),
                             expected=expected, received=len(self.typed), duration=end-start,
-                            gap=b-a, gap_start=a-start, blocked=max(stalls, default=(0, "unknown")), phases=phases)
+                            gap=b-a, receipt_gap=received_gap, gap_start=a-start, blocked=max(stalls, default=(0, "unknown")), phases=phases)
 
     def wait_resource(self, uri, matches):
         deadline = time.monotonic() + 5
@@ -1466,6 +1495,7 @@ def watch_sample(directory, point):
     reply, = [r["reply"] for r in rows if r.get("call") == "project.offline_edit"
               and Path(r["params"]["destination"]).name == point + ".logicx"]
     return dict(gap_ms=round(sample["operation"]["gap"] * 1000, 2), duration=sample["operation"]["duration"],
+                receipt_gap=sample["operation"].get("receipt_gap"),
                 blocked=sample["operation"]["blocked"], phases=sample["operation"]["phases"],
                 front=sample["front_ok"], delivered=sample["delivery_ok"],
                 watched=reply.get("front_taken_ms") is not None, verified=reply.get("verified"))
@@ -1490,6 +1520,38 @@ def compare_watch(args, results, deadline):
     with (args.out / "records.jsonl").open("a") as log:
         print(json.dumps(dict(point=point, watch_comparison_valid=valid, with_watch=on,
                               without_watch=off, control_status=verdict[point])), file=log)
+
+
+def run_file_parts(args, results):
+    # The queue supplies only --binary and --out. Each part owns its fixture,
+    # server and time budget. Preserve the queue's combined evidence paths.
+    args.out.mkdir(parents=True)
+    for part in ("1/2", "2/2"):
+        job = argparse.Namespace(**vars(args))
+        job.only = file_part(part)
+        job.out = args.out / ("part-" + part[0])
+        rows = dict.fromkeys(job.only, "not run")
+        deadline = time.monotonic() + 535
+        signal.alarm(485)
+        try:
+            run(job, rows, deadline=deadline)
+            if "cleanup" not in rows:
+                point, = WATCH_ROWS.intersection(rows)
+                try:
+                    compare_watch(job, rows, deadline)
+                except Exception as exc:
+                    frame = error_frame(exc)
+                    rows[point] += f" watch comparison {Path(frame.filename).name}:{frame.lineno} {exc!r}"
+        finally:
+            signal.alarm(0)
+            results.update(rows)
+            for name in ("records.jsonl", "server.stderr"):
+                path = job.out / name
+                if path.exists():
+                    with path.open("rb") as source, (args.out / name).open("ab") as combined:
+                        shutil.copyfileobj(source, combined)
+        if "cleanup" in rows:
+            raise RuntimeError(f"part {part} cleanup failed: {rows['cleanup']}")
 
 
 def main(files=False):
@@ -1524,7 +1586,9 @@ def main(files=False):
     signal.signal(signal.SIGTERM, stop)
     signal.alarm(485)
     try:
-        if set(results) != {"phase4.pidkey"}:
+        if files and not args.only:
+            run_file_parts(args, results)
+        elif set(results) != {"phase4.pidkey"}:
             deadline = time.monotonic() + 535
             run(args, results, deadline=deadline)
             if part:
