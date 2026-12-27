@@ -7,6 +7,32 @@ import probe_291 as probe
 
 
 class Probe291Tests(unittest.TestCase):
+    def test_graph_layout_detects_scroll_and_selection_drift(self):
+        frames = {1: (-742, 313, 73, 750), 2: (100, 313, 73, 750)}
+        selected = [2]
+        it = SimpleNamespace(mixer_area=lambda: 0, get=lambda *_: selected,
+                             ax=SimpleNamespace(frame=frames.get), named_strips=lambda _: [("A", 1), ("B", 2)])
+        baseline = probe.graph_layout(it)
+        frames[1] = (92, 313, 73, 750)
+        self.assertNotEqual(probe.graph_layout(it), baseline)
+        frames[1] = baseline[0][1]
+        selected[:] = [1]
+        self.assertNotEqual(probe.graph_layout(it), baseline)
+        selected[:] = [3]
+        with self.assertRaises(RuntimeError):
+            probe.graph_layout(it)
+
+    def test_graph_reference_requires_unique_current_named_row(self):
+        source = dict(name="Session 001", mixer_strip_ref="mix_source")
+        moved = dict(name="Session 001", reason="live_population_moved")
+        unrelated = dict(name="Aux 1", reason="unread")
+        self.assertEqual(probe.graph_reference([unrelated, source], "Session 001"), "mix_source")
+        with self.assertRaisesRegex(RuntimeError, "Session 001.*live_population_moved"):
+            probe.graph_reference([unrelated, moved], "Session 001")
+        for rows in ([source, moved], [unrelated], [dict(source, mixer_strip_ref="")]):
+            with self.assertRaises(RuntimeError):
+                probe.graph_reference(rows, "Session 001")
+
     def test_aux_failure_observes_raw_controls_even_for_duplicate_names(self):
         window = dict(AXTitle="Returns.logicx")
         area = dict(AXParent="viewport")

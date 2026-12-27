@@ -999,8 +999,10 @@ extension AccessibilityChannel {
         // Scroll To cannot restore an arbitrary offset. Names only order the
         // challenge. The reciprocal selection and return still prove both pairs.
         func visibleChallenge() -> (track: AXTrackBinding.Binding, strip: AXMixerStripBinding.Binding)? {
-            guard observingPeerHeaders?.isEmpty == true, observingPeerStrips == nil,
-                  prioritizingMixerStrip == nil, addedStrips == 0,
+            // All-view inspection requests the selected header itself. Its
+            // reciprocal return already proves that header, just as for a scalar read.
+            guard let observingPeerHeaders, observingPeerHeaders.allSatisfy({ $0.matches(originalPair.track) }),
+                  observingPeerStrips == nil, prioritizingMixerStrip == nil, addedStrips == 0,
                   CFEqual(observation.headers[observation.originalIndex], originalPair.track.header),
                   let geometry = originalMixerGeometry, geometry.frames.count == observation.strips.count,
                   let bounds = AXLogicProElements.elementFrame(original.mixer, runtime: runtime.ax),
@@ -1034,7 +1036,7 @@ extension AccessibilityChannel {
         }, stoppingWhen: { (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil },
             allHeldHeaders: true, prioritizingHeader: challenge?.track ?? originalPair.track,
             prioritizingMixerStrip: challenge?.strip ?? prioritizingMixerStrip,
-            observingPeerHeaders: observingPeerHeaders, observingPeerStrips: observingPeerStrips)
+            observingPeerHeaders: challenge == nil ? observingPeerHeaders : [], observingPeerStrips: observingPeerStrips)
         // With strips added, frames necessarily moved: the caller compares the layout once it has verified
         // which strip is new (`hasSameScrollPosition(as:insertedAt:)`), and this recovery would try to undo it.
         if let originalMixerGeometry, addedStrips == 0, observation.effects.restoration == "restored" {

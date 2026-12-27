@@ -3312,7 +3312,7 @@ extension AccessibilityChannel {
                     runtime: runtime, selectedHeaderRequired: false,
                     sourceDisposition: refreshingOriginalSourceAfterCleanup ? .readObservation : .retiredOriginal,
                     restoringMixerGeometry: restoringMixerGeometry, observingReadFocus: observingRenewedFocus,
-                    observingPeerHeaders: observingPeerHeaders,
+                    observingPeerHeaders: observingPeerHeaders ?? (restoringMixerGeometry == nil ? nil : [originalPair.track]),
                     recoveringRetiredFocusFrom: retiredFocusBaseline)
                 renewalEffects = observed.effects
                 extras["ui_effects"] = ["navigation_performed": observed.effects.navigationPerformed,
