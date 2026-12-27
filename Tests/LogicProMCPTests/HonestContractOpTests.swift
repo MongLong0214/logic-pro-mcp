@@ -133,6 +133,26 @@ private let noActivation = ProcessUtils.Runtime(
 // a structured State C payload instead of letting the router wrap a free-form
 // string in `channels_exhausted`.
 
+@Test func unsupportedCycleRangeIsNotOfferedOrActuated() throws {
+    let description = try #require(TransportDispatcher.tool.description)
+    let commands = try #require(description.components(separatedBy: ". Params:").first)
+    #expect(!commands.contains("set_cycle_range"))
+    let builder = FakeAXRuntimeBuilder()
+    let app = builder.element(737)
+    let runtime = AccessibilityChannel.Runtime.axBacked(
+        logicRuntime: builder.makeLogicRuntime(appElement: app),
+        runCycleRangeFallback: { _, _ in
+            Issue.record("Unsupported command attempted Set Locators")
+            return true
+        }
+    )
+    let result = runtime.setCycleRange(["start": "1", "end": "5"])
+    let body = decodeJSON(result.message)
+    #expect(!result.isSuccess)
+    #expect(body["error"] as? String == "not_implemented")
+    #expect(!(try #require(body["write_attempted"] as? Bool)))
+}
+
 @Test func testSetCycleRangeReturnsErrorWhenNoTransportFields() throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(740)

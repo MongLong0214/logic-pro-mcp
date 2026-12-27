@@ -23,6 +23,7 @@ struct PatchBrowserTests {
         var settingReads = 0
         var settingReady: ContinuousClock.Instant?
         var sortedMode: String?
+        var scrollReads = 0
         var chipRedrawPending = false
         var sortWrites: [String] = []
         var priorChip = false
@@ -89,6 +90,10 @@ struct PatchBrowserTests {
         var fieldText: String? { AXHelpers.getAttribute(field, kAXValueAttribute, runtime: runtime.ax) }
         var runtime: AXLogicProElements.Runtime {
             b.makeLogicRuntime(appElement: app, attributeValueHandler: { [self] element, key in
+                if sortedMode == "lateScroll", key == kAXValueAttribute as String, CFEqual(element, b.element(38)) {
+                    scrollReads += 1
+                    if scrollReads == 1 { return .some(nil) }
+                }
                 if key == kAXRoleAttribute as String, CFEqual(element, b.element(32)),
                    let sortMenuAppears, ContinuousClock.now < sortMenuAppears { return .some(nil) }
                 if confirmations > 0, key == kAXValueAttribute as String, !CFEqual(element, field),
@@ -404,7 +409,7 @@ struct PatchBrowserTests {
         #expect(logic.fieldText == "pending" && !logic.filtered && logic.shown)
     }
 
-    @Test(arguments: ["ordinary", "unreadScroll", "chipRedraw", "retained", "noSetting", "slow", "duplicate", "descending", "windowMenu", "lateMenu", "duplicateMenu", "changedTrack", "changedSetting"])
+    @Test(arguments: ["ordinary", "unreadScroll", "lateScroll", "chipRedraw", "retained", "noSetting", "slow", "duplicate", "descending", "windowMenu", "lateMenu", "duplicateMenu", "changedTrack", "changedSetting"])
     func sortedBrowserUsesRangesAndAccountsForEveryLoad(_ mode: String) async throws {
         let logic = Logic()
         logic.shown = true
