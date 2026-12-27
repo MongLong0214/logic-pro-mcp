@@ -1223,7 +1223,12 @@ actor MCUChannel: Channel {
     struct PluginTarget: Sendable {
         let name: String
         let otherNames: [String]
-        let peers: @Sendable (Double) async -> [Double]?
+        struct PeerFailure: Error {
+            let position: Int?
+            let detail: String
+        }
+
+        let peers: @Sendable (Double) async throws -> [Double]
         let selected: @Sendable () async -> Bool
         let read: @Sendable () async -> Double?
 
@@ -1254,30 +1259,46 @@ actor MCUChannel: Channel {
                 return CFEqual(current, insert.element)
             }
             return PluginTarget(name: held.trackName, otherNames: names, peers: { baseline in
-                guard bound(true), let current = renewed(held),
-                      let rows = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: held.mixer)?.strips,
+                guard bound(true), let current = renewed(held) else {
+                    throw PeerFailure(position: nil, detail: "target binding changed before peer scan")
+                }
+                guard let rows = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: held.mixer)?.strips,
                       rows.indices.contains(current.mixerStripIndex), CFEqual(rows[current.mixerStripIndex], current.strip),
                       case .observed(let selected) = AXMixerStripBinding.selectedChildRead(
                         of: held.mixer, census: rows, runtime: .production), CFEqual(selected, current.strip)
-                else { return nil }
+                else { throw PeerFailure(position: nil, detail: "Mixer census or selected child changed") }
                 var values = [Double]()
-                for row in rows where !CFEqual(row, current.strip) {
-                    guard let slots = AccessibilityChannel.verifiedInsertSlots(in: row, runtime: .production),
-                          slots.allSatisfy({ $0.readStatus == .empty || $0.readStatus == .occupiedReadable }) else { return nil }
+                for (index, row) in rows.enumerated() where !CFEqual(row, current.strip) {
+                    guard let slots = AccessibilityChannel.verifiedInsertSlots(in: row, runtime: .production) else {
+                        throw PeerFailure(position: index, detail: "insert census unread")
+                    }
+                    func inventory() -> String {
+                        slots.map { "\($0.index)=\($0.name ?? String(describing: $0.readStatus))" }.joined(separator: ", ")
+                    }
+                    guard slots.allSatisfy({ $0.readStatus == .empty || $0.readStatus == .occupiedReadable }) else {
+                        throw PeerFailure(position: index, detail: "unread insert: " + inventory())
+                    }
                     guard slots.contains(where: { $0.name.flatMap(VerifiedPluginCatalog.pluginID(forObservedName:)) == eqID }) else { continue }
                     guard let slot = slots.first, slot.index == 0,
-                          slot.name.flatMap(VerifiedPluginCatalog.pluginID(forObservedName:)) == eqID,
-                          case .success(.some(let name)) = AXPluginInstanceIdentity.stripNameResult(row, runtime: .production),
-                          await front(), let raw = gain(row, name: name, insert: slot.element) else { return nil }
+                          slot.name.flatMap(VerifiedPluginCatalog.pluginID(forObservedName:)) == eqID else {
+                        throw PeerFailure(position: index, detail: "EQ outside insert 0: " + inventory())
+                    }
+                    guard case .success(.some(let name)) = AXPluginInstanceIdentity.stripNameResult(row, runtime: .production)
+                    else { throw PeerFailure(position: index, detail: "strip name unread") }
+                    guard await front() else { throw PeerFailure(position: index, detail: "front document changed") }
+                    let raw = try gain(row, name: name, insert: slot.element, position: index)
                     values.append(raw)
                     if raw == baseline { break }
                 }
-                return bound(true) ? values : nil
+                guard bound(true) else {
+                    throw PeerFailure(position: nil, detail: "target binding changed after reading \(values.count) peer gains")
+                }
+                return values
             }, selected: {
                 bound(true)
             }, read: {
                 guard bound(false), let fresh = renewed(held),
-                      let value = gain(fresh.strip, name: held.trackName, insert: insert.element),
+                      let value = try? gain(fresh.strip, name: held.trackName, insert: insert.element, position: fresh.mixerStripIndex),
                       bound(false) else { return nil }
                 return value
             }, front: front, originalSelected: {
@@ -1300,25 +1321,30 @@ actor MCUChannel: Channel {
 
         // An equal title is never an editor address. Open exactly one physical
         // insert with no matching editor present and observe its new window.
-        private static func gain(_ row: AXUIElement, name: String, insert: AXUIElement) -> Double? {
+        private static func gain(_ row: AXUIElement, name: String, insert: AXUIElement, position: Int) throws -> Double {
+            func failed(_ detail: String) -> PeerFailure { PeerFailure(position: position, detail: detail) }
             func editors() -> [AXUIElement]? {
                 try? AXLogicProElements.matchingPluginEditorWindows(
                     forTrackName: name, matchingPluginID: eqID, requireUnambiguousCensus: true).get()
             }
             let controls = AccessibilityChannel.rankedPluginSlotOpenControls(in: insert, runtime: .production)
                 .filter { $0.rank == 0 }
-            guard controls.count == 1, editors()?.isEmpty == true,
-                  let baseline = AccessibilityChannel.insertEditorWindowBaseline(runtime: .production),
-                  let openingSlot = slotElement(row), CFEqual(openingSlot, insert),
-                  ChannelRouter.mcuUsePermitted, OperationTraceContext.admitPhysicalEffect(),
-                  AXHelpers.performAction(controls[0].element, kAXPressAction as String) else { return nil }
+            guard controls.count == 1 else { throw failed("open controls: \(controls.count)") }
+            guard let existing = editors() else { throw failed("editor census unread") }
+            guard existing.isEmpty else { throw failed("matching editors already open: \(existing.count)") }
+            guard let baseline = AccessibilityChannel.insertEditorWindowBaseline(runtime: .production)
+            else { throw failed("window baseline unread") }
+            guard let openingSlot = slotElement(row), CFEqual(openingSlot, insert) else { throw failed("opening slot changed") }
+            guard ChannelRouter.mcuUsePermitted else { throw failed("MCU permission lost before editor open") }
+            guard OperationTraceContext.admitPhysicalEffect() else { throw failed("editor open not admitted") }
+            guard AXHelpers.performAction(controls[0].element, kAXPressAction as String) else { throw failed("editor AXPress failed") }
             var editor: AXUIElement?
             guard ReadbackPoll.until(bound: 900_000, step: 25_000, confirm: false, check: {
                 guard let matches = editors(), matches.count == 1,
                       !baseline.windows.contains(where: { CFEqual($0, matches[0]) }) else { return false }
                 editor = matches[0]
                 return true
-            }), let editor else { return nil }
+            }), let editor else { throw failed("no unique new EQ editor") }
             var raw: Double?
             _ = ReadbackPoll.until(bound: 500_000, step: 25_000, confirm: false, check: {
                 guard let slider = AXLogicProElements.pluginWindowSlider(in: editor, axDescription: "Peak 1 Gain"),
@@ -1326,12 +1352,13 @@ actor MCUChannel: Channel {
                 raw = value.doubleValue
                 return true
             })
-            guard let closingSlot = slotElement(row), CFEqual(closingSlot, insert),
-                  let matches = editors(), matches.count == 1, CFEqual(matches[0], editor),
-                  let close: AXUIElement = AXHelpers.getAttribute(editor, kAXCloseButtonAttribute as String),
-                  AXHelpers.performAction(close, kAXPressAction as String),
-                  ReadbackPoll.until(bound: 600_000, step: 25_000, confirm: false, check: { editors()?.isEmpty == true }),
-                  let raw, raw.rounded() == raw, (0...480).contains(raw) else { return nil }
+            guard let closingSlot = slotElement(row), CFEqual(closingSlot, insert) else { throw failed("closing slot changed") }
+            guard let matches = editors(), matches.count == 1, CFEqual(matches[0], editor) else { throw failed("editor identity changed") }
+            guard let close: AXUIElement = AXHelpers.getAttribute(editor, kAXCloseButtonAttribute as String),
+                  AXHelpers.performAction(close, kAXPressAction as String) else { throw failed("editor close failed") }
+            guard ReadbackPoll.until(bound: 600_000, step: 25_000, confirm: false, check: { editors()?.isEmpty == true })
+            else { throw failed("editor remained open") }
+            guard let raw, raw.rounded() == raw, (0...480).contains(raw) else { throw failed("invalid Peak 1 Gain: \(String(describing: raw))") }
             return raw
         }
 
@@ -1567,11 +1594,13 @@ actor MCUChannel: Channel {
         }
     }
 
-    private static func pluginRefusal(_ reason: String) -> ChannelResult {
-        .error(HonestContract.encodeV2StateC(error: .targetIdentityMismatch, extras: [
+    private static func pluginRefusal(_ reason: String, peerPosition: Int? = nil) -> ChannelResult {
+        var fields: [String: Any] = [
             "operation": "logic_plugins.set_param_verified", "channel": "MCU",
             "hint": reason, "write_attempted": false,
-        ]))
+        ]
+        if let peerPosition { fields["peer_mixer_index"] = peerPosition }
+        return .error(HonestContract.encodeV2StateC(error: .targetIdentityMismatch, extras: fields))
     }
 
     private func editEQ(track: Int, target: PluginTarget, value: Double,
@@ -1689,7 +1718,17 @@ actor MCUChannel: Channel {
         // order. AX has now proved the header, exclusive strip and held insert.
         guard freshCell else { return Self.pluginRefusal("Bank did not refresh the selected strip") }
         let lcdMatches = Self.uniquePluginCell(previous.row, strip: strip, name: target.name, others: target.otherNames)
-        guard await target.front(), ChannelRouter.mcuUsePermitted, let peers = await target.peers(before) else {
+        guard await target.front(), ChannelRouter.mcuUsePermitted else {
+            return Self.pluginRefusal("Front document or MCU permission changed before peer scan")
+        }
+        let peers: [Double]
+        do {
+            peers = try await target.peers(before)
+        } catch let failure as PluginTarget.PeerFailure {
+            let location = failure.position.map { "Mixer strip \($0): " } ?? ""
+            return Self.pluginRefusal("Cannot prove a unique Peak 1 Gain: \(location)\(failure.detail)",
+                                      peerPosition: failure.position)
+        } catch {
             return Self.pluginRefusal("Cannot prove a unique Peak 1 Gain: peer EQ unread")
         }
         guard !peers.contains(before) else {

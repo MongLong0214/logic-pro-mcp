@@ -39,6 +39,8 @@ def wait_for(label, read, matches=bool, limit=5):
 def failure(it, exc):
     frame = traceback.extract_tb(exc.__traceback__)[-1]
     window = it.window_evidence()
+    if "sort moved" in str(exc):
+        window = dict(undo_after=undo_title(it), **window)
     if window.get("mixers"):
         try:
             window["mixer_controls"] = mixer_evidence(it)
@@ -271,12 +273,59 @@ def measure(it, point, originals):
                 raise RuntimeError(f"gain restoration failed at {index}")
 
 
+def undo_title(it):
+    try:
+        return it.read_undo_title()
+    except StopIteration:
+        return None
+
+
+def sort_by_name(it):
+    # Live.press_menu discards AXPress status. Record it alongside the actual
+    # menu titles, enablement and focus, then judge the effect on the rail.
+    window = owned(it)
+    raised = it.ax.perform(window, "AXRaise")
+    node = it.get(it.app(), "AXMenuBar")
+    path = []
+    for key in ("trackMenuBar", "sortTracksByMenuItem", "sortTracksByTrackNameMenuItem"):
+        menus = [node] if not path else it.ax.children(node)
+        items = [child for menu in menus for child in it.ax.children(menu)]
+        hits = [e for e in items if it.get(e, "AXTitle") and it.L.matches(it.get(e, "AXTitle"), key)]
+        if len(hits) != 1:
+            raise RuntimeError(f"{key} matches={len(hits)}, menu={[it.get(e, 'AXTitle') for e in items]}")
+        node = hits[0]
+        path.append((it.get(node, "AXTitle"), it.get(node, "AXEnabled")))
+    focus = it.get(it.app(), "AXFocusedUIElement")
+    evidence = dict(path=path, raised=raised, front=it.front(),
+                    focus=it.get(focus, "AXRole") if focus else None)
+    if evidence["front"] != "com.apple.logic10" or not path[-1][1]:
+        raise RuntimeError(f"sort unavailable {evidence}")
+    evidence["undo_before"] = undo_title(it)
+    evidence["press"] = it.ax.perform(node, "AXPress")
+    it.note(sort=evidence)
+    return evidence
+
+
+def peer_evidence(it, index):
+    if type(index) is not int or index < 0:
+        return None
+    rows = list(it.named_strips(it.mixer_area()))
+    if index >= len(rows):
+        return dict(index=index, count=len(rows))
+    name, row = rows[index]
+    groups = [(it.get(group, "AXDescription"),
+               [it.get(child, "AXDescription") for child in it.ax.children(group)
+                if it.get(child, "AXRole") == "AXButton"])
+              for group in it.ax.children(row) if it.get(group, "AXRole") == "AXGroup"]
+    return dict(index=index, name=name, groups=groups,
+                windows=[it.get(w, "AXTitle") for w in it.get(it.app(), "AXWindows") or []])
+
+
 def exercise(it, point, target):
     if point == "undo-stale":
         expected = it.read_tracks()
-        owned(it)
-        it.press_menu(["trackMenuBar", "sortTracksByMenuItem", "sortTracksByTrackNameMenuItem"])
-        moved = wait_for("sort moved the target in the same population", it.read_tracks,
+        sort = sort_by_name(it)
+        moved = wait_for(f"sort moved the target in the same population {sort}", it.read_tracks,
                          lambda rows: sorted(rows) == sorted(expected) and rows[target] != expected[target])
         wait_names(it, "sorted order", moved)
         it.note(before_sort=expected, sorted_order=moved, window=it.window_evidence())
@@ -314,6 +363,10 @@ def exercise(it, point, target):
                   banks[0][cell] == names[8+cell] and banks[1][cell] and banks[1][cell] != banks[0][cell] and
                   all(row[0] == names[index] for row, index in zip(banks, (8, 16))))
 
+    hint = reply.get("hint") or ""
+    peer = peer_evidence(it, reply.get("peer_mixer_index"))
+    if peer is not None:
+        it.note(point_reading=point, hint=hint, peer=peer)
     for editor in it.get(it.app(), "AXWindows") or []:
         if editor not in old and not it.get(editor, "AXDocument") and not it.get(editor, "AXModal"):
             if any(it.get(e, "AXDescription") == "Peak 1 Gain" for e, _ in it.ax.walk(editor, 12)):
@@ -344,8 +397,8 @@ def exercise(it, point, target):
               and presses in (walk + ["902B7F", push, turn], walk + ["902B7F", "902C7F", turn]))
         if point.startswith("twin-"):
             ok = ok and names[17] == names[18] and before[17] != before[18]
-    seen = dict(before=before, after=after, selection_restored=restored, midi=wire, lcd=banks,
-                controller_raw=raw, page=page, assignment=display, refused=refused, hint=reply.get("hint"))
+    seen = dict(hint=hint, peer=peer, before=before, after=after, selection_restored=restored, midi=wire,
+                lcd=banks, controller_raw=raw, page=page, assignment=display, refused=refused)
     if point == "undo-stale":
         seen["stale_reproduced"] = len(banks) == 2 and banks[1][2] == moved[target][:6] != names[target][:6]
         ok = ok and seen["stale_reproduced"]

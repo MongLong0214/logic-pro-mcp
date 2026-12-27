@@ -416,7 +416,8 @@ extension MCUBankPublicPathTests {
                 .init(name: recorded ? "T00018" : "PianoA", otherNames: fault == .offscreen ? ["PianoA Two"] : (fault == .twin ? ["PianoA"] : []),
                       peers: { baseline in
                           switch fault {
-                          case .unknownPeer: return nil
+                          case .unknownPeer:
+                              throw MCUChannel.PluginTarget.PeerFailure(position: 25, detail: "insert census unread")
                           case .duplicate, .wrongCell, .offscreen, .equalGain: return [baseline]
                           default: return [230]
                           }
@@ -480,6 +481,11 @@ extension MCUBankPublicPathTests {
                 } else {
                     #expect(!matches)
                 }
+            }
+            if fault == .unknownPeer {
+                #expect(body["peer_mixer_index"] as? Int == 25)
+                #expect(body["hint"] as? String == "Cannot prove a unique Peak 1 Gain: Mixer strip 25: insert census unread")
+                #expect(!(await surface.commands.contains(MCUProtocol.encodeButton(.assignPlugin, on: true))))
             }
             if fault == .equalGain {
                 #expect(await surface.commands.contains(MCUProtocol.encodeButton(.select, strip: 2, on: true)))
