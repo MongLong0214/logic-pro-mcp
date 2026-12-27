@@ -2476,6 +2476,19 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             default: return await trackStack(params: params, runtime: runtime.logicRuntime)
             }
         }
+        let logic = runtime.logicRuntime
+        if runtime.observesWriteEffects, let field = ControlSelection.fields[operation], field.toggle, logic.usesMixerSelection,
+           let index = params["index"].flatMap(Int.init) {
+            if let refusal = toggleFocusRefusal(runtime: logic) {
+                return .error(HonestContract.encodeStateC(error: refusal.error, hint: refusal.hint, extras: refusal.extras))
+            }
+            return await TrackRailSession.$selection.withValue(TrackRailSession.selection ?? TrackRailSession()) {
+                await trackMixerWrite(operation: operation, runtime: logic, controlLoan: true) {
+                    guard let pair = ControlSelection.Pairing(logic, index) else { return ControlSelection.unreadable(index) }
+                    return await pair.toggle(field, params, runtime)
+                }
+            }
+        }
         if ControlSelection.covered == .automation && operation == "track.set_automation" { return await write() }
         if ["track.set_arm", "track.set_mute", "track.set_solo"].contains(operation) {
             if ControlSelection.backgroundTrackWrite(runtime.logicRuntime) {

@@ -68,8 +68,20 @@ actor ChannelRouter {
     }
 
     private var channels: [ChannelID: any Channel] = [:]
-    private var selectionChanged = false
-
+    private var blockedPID: pid_t?
+    private var logicPID: pid_t? { (channels[.accessibility] as? AccessibilityChannel)?.selectionRuntime?.logicProPID() }
+    func invalidateSelection() { blockedPID = logicPID ?? blockedPID ?? -1 }
+    func confirmSelection(_ result: ChannelResult, index: Int) {
+        guard channelResultIsVerified(result), decodedJSONObject(result.message)?["observed"] as? Int == index else { return }
+        blockedPID = nil
+    }
+    // Paste uses the selected destination. Live MIDI and Record can reach the
+    // selected instrument even when the caller supplied no track.
+    private static let usesCurrentTrack: Set<String> = [
+        "edit.paste", "transport.record", "mmc.record_strobe", "midi.step_input",
+        "midi.send_note", "midi.send_chord", "midi.play_sequence", "midi.send_cc",
+        "midi.send_program_change", "midi.send_pitch_bend", "midi.send_aftertouch"
+    ]
     // No implicit edit may inherit the accidental landing of an MCU Select.
     static func inheritsSelection(_ operation: String, _ params: [String: String]) -> Bool {
         if operation == "track.stack" {
@@ -453,11 +465,17 @@ actor ChannelRouter {
         debugRestriction: DebugOnlyChannel = ChannelRouter.debugOnlyChannel,
         debugPassOperations: Set<String> = ChannelRouter.debugPassOperations
     ) async -> ChannelResult {
+        if let blockedPID, let pid = logicPID, pid != blockedPID { self.blockedPID = nil }
+        if blockedPID != nil, Self.usesCurrentTrack.contains(operation) || Self.bypassReadinessOps.contains(operation) {
+            return .error(HonestContract.encodeStateC(error: .trackSelectionFailed,
+                hint: "Select and verify a track before using the current selection.",
+                extras: ["operation": operation, "reason": "selection_changed", "write_attempted": false]))
+        }
         guard let defaultChain = Self.routingTable[operation] else {
             return .error("Unknown operation: \(operation)")
         }
 
-        if selectionChanged && Self.inheritsSelection(operation, params) {
+        if blockedPID != nil && Self.inheritsSelection(operation, params) {
             return .error(HonestContract.encodeStateC(error: .selectionNotExclusive,
                 hint: "The previous Select changed the selection. Verify a track with tracks.select first.",
                 extras: ["operation": operation, "write_attempted": false, "reason": "selection_changed"]))
@@ -480,7 +498,13 @@ actor ChannelRouter {
 
         // MCU submission has no delivery acknowledgement. Exclude it before readiness,
         // deferred startup and debug routing for direct writes and saga steps alike.
-        let tableChain = OperationTraceContext.current?.requiresAcknowledgedDelivery == true
+        let mixerSelection = (operation == "track.select" || ControlSelection.fields[operation]?.toggle == true)
+            && (channels[.accessibility] as? AccessibilityChannel)?.selectionRuntime?.usesMixerSelection == true
+        if mixerSelection {
+            await OperationTraceContext.record(.routeEvaluated, attributes: [
+                "excluded": "mcu", "reason": "logic_13_mixer_selection", "operation": operation])
+        }
+        let tableChain = mixerSelection || OperationTraceContext.current?.requiresAcknowledgedDelivery == true
             ? configuredChain.filter { $0 != .mcu } : configuredChain
         if configuredChain.isEmpty {
             return Self.emptyChainResult(operation: operation, restriction: debugRestriction)
@@ -560,7 +584,8 @@ actor ChannelRouter {
             let selector = field.toggle && channels[.mcu] != nil ? self : nil
             let result = await ControlSelection.$toggleRouter.withValue(selector) {
                 await ax.protectSurfaceChain(field, operation: operation, params: params) {
-                    await self.executeChain(chain, operation: operation, params: params, operationReadyChannels: ready)
+                    await self.executeChain(chain, operation: operation, params: params,
+                                            operationReadyChannels: ready, mixerSelection: mixerSelection)
                 }
             }
             if oscBypass, var body = decodedJSONObject(result.message), body["hc_schema"] == nil {
@@ -575,14 +600,16 @@ actor ChannelRouter {
             (chain.contains(.osc) && channels[.osc] != nil),
            let runtime = (channels[.accessibility] as? AccessibilityChannel)?.selectionRuntime {
             return await ControlSelection.withRegions(nil, operation: operation, runtime: runtime) {
-                await self.executeChain(chain, operation: operation, params: params, operationReadyChannels: operationReadyChannels)
+                await self.executeChain(chain, operation: operation, params: params,
+                                        operationReadyChannels: operationReadyChannels, mixerSelection: mixerSelection)
             }
         }
-        return await executeChain(chain, operation: operation, params: params, operationReadyChannels: operationReadyChannels)
+        return await executeChain(chain, operation: operation, params: params,
+                                  operationReadyChannels: operationReadyChannels, mixerSelection: mixerSelection)
     }
 
     private func executeChain(_ chain: [ChannelID], operation: String, params: [String: String],
-                              operationReadyChannels: Set<ChannelID>) async -> ChannelResult {
+                              operationReadyChannels: Set<ChannelID>, mixerSelection: Bool) async -> ChannelResult {
         // Bracket the entire Select chain, including any compensated MCU probe.
         let observesSelection = ControlSelection.regions == nil
             && AccessibilityChannel.ObservedRegions.watches(operation)
@@ -764,11 +791,14 @@ actor ChannelRouter {
             } else if channelID == .mcu {
                 result = result.reportingAXRefusal(axRefusal)
             }
-            if operation == "track.select", channelResultIsVerified(result) {
-                selectionChanged = false
-            } else if channelID == .mcu, let body = decodedJSONObject(result.message),
-                      body["selection_restored"] as? Bool == false {
-                selectionChanged = true
+            if operation == "track.select", !mixerSelection, channelResultIsVerified(result) {
+                blockedPID = nil
+            } else if channelID == .mcu, decodedJSONObject(result.message)?["selection_restored"] as? Bool == false {
+                invalidateSelection()
+            }
+            if (operation == "track.select" || operation == "track.rename" || ControlSelection.fields[operation]?.toggle == true),
+               decodedJSONObject(result.message)?["reason"] as? String == "selection_changed" {
+                invalidateSelection()
             }
             executedChannelCount += 1
             var completedAttributes = [
@@ -786,6 +816,7 @@ actor ChannelRouter {
                 // Keep the answering channel's state and verification flag. A prior compensated
                 // Select belongs to the probe, not to the final AX selection.
                 if channelID == .accessibility, operation == "track.select", params["index"] == "0",
+                   (channel as? AccessibilityChannel)?.selectionRuntime?.usesMixerSelection != true,
                    channelResultIsVerified(result), let mcu = channels[.mcu] as? MCUChannel {
                     await mcu.observeAXBankZero()
                 }

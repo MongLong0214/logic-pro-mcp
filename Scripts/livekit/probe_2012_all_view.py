@@ -36,6 +36,13 @@ def verify(reply, names, pairs):
     return summary
 
 
+def region_selection(it):
+    items = it.regions()
+    flags = [it.get(item, "AXSelected") for item in items]
+    require(all(flag in (0, 1) for flag in flags), f"region selection unreadable {flags}")
+    return list(zip(it.region_details(items), flags))
+
+
 def routing(it, report, state):
     stereo = dict(kind="stereo_output")
     bus = it.read_strip(1, "sends")
@@ -45,7 +52,10 @@ def routing(it, report, state):
     def selected_routes():
         return it.read_strip(0, "output"), it.read_strip(0, "sends")
 
-    baseline = state()
+    def snapshot():
+        return state(), region_selection(it)
+
+    baseline = snapshot()
     untouched = selected_routes()
     require(untouched[0] and untouched[1], f"unreadable selected strip: {untouched}")
     for field, op, start, end in [
@@ -56,7 +66,7 @@ def routing(it, report, state):
         with point(it, op):
             if field == "output":
                 it.match_bus_format(1, other)
-                require(state() == baseline, "format setup changed the routing view or selection")
+                require(snapshot() == baseline, "format setup changed the routing view or selection")
             for direction, old, new in [("write", start, end), ("restore", end, start)]:
                 def slot():
                     value = it.read_strip(1, field)
@@ -72,7 +82,7 @@ def routing(it, report, state):
                     params.update(ordinal=it.send_ordinal(), replace_existing=True)
                 previous = slot()
                 require(selected_routes() == untouched, f"selected strip changed before {op} {direction}")
-                require(previous == old and state() == baseline, f"{op} expected={old} AX={previous} or UI drift")
+                require(previous == old and snapshot() == baseline, f"{op} expected={old} AX={previous} or UI drift")
                 body, refused = it.call("mixer." + op, params)
                 time.sleep(.4)
                 observed = slot()
@@ -84,7 +94,7 @@ def routing(it, report, state):
                         f"state={body.get('state')} verified={body.get('verified')} "
                         f"checks={body.get('send_checks_before')} -> {body.get('send_checks_after')} receipt={body}")
                 report(op+"."+direction, dict(before=previous, after=observed))
-                require(state() == baseline, "view, selection or scroll changed after " + op)
+                require(snapshot() == baseline, "view, selection or scroll changed after " + op)
     if hasattr(it, "errors"):
         require(not any(op in it.errors for op in ("set_output_verified", "set_send_output_verified")),
                 "incomplete routing observations")
@@ -299,13 +309,7 @@ def measure(it, view, report):
                 def emit(**fields):
                     print(json.dumps(dict(run=run, seconds=time.monotonic()-start, **fields)), file=log, flush=True)
 
-                def regions():
-                    items = it.regions()
-                    flags = [it.get(item, "AXSelected") for item in items]
-                    require(all(flag in (0, 1) for flag in flags), f"region selection unreadable {flags}")
-                    return list(zip(it.region_details(items), flags))
-
-                original_regions = regions()
+                original_regions = region_selection(it)
                 emit(before=before, mode=mode, lists=lists, regions=original_regions)
                 call = pool.submit(it.call, "project.inspect_session", {"allow_ui_navigation": True})
                 try:
@@ -326,7 +330,7 @@ def measure(it, view, report):
                 after = sample(final_controls, True)
                 restored = (controls == final_controls and before == after and mode == modes(it)[0] and lists == it.get(pane, "AXValue")
                             and focus == it.get(it.app(), "AXFocusedUIElement") and headers == it.headers())
-                final_regions = regions()
+                final_regions = region_selection(it)
                 restored = restored and original_regions == final_regions
                 emit(after=after, restored=restored, refused=refused, error=reply.get("error"),
                      regions=final_regions, effects=reply.get("ui_effects"))
@@ -581,6 +585,16 @@ def check(report):
     report("refusals", "rejected wrong pair, missing/duplicate ref and moved name")
 
     class Fake:
+        def regions(self):
+            return ["region"]
+
+        def get(self, item, key):
+            assert key == "AXSelected"
+            return 1
+
+        def region_details(self, items):
+            return [["MIDI", "bar 1"]]
+
         sends = [[dict(kind="bus", number=3), False]]
         output = dict(kind="stereo_output")
         count = 0
@@ -622,6 +636,10 @@ def check(report):
         assert "AX=" in str(exc)
     else:
         raise AssertionError("accepted unchanged slot")
+    class RegionLoss(Fake):
+        def get(self, item, key):
+            return int(self.count == 0)
+
     class Spill(Fake):
         selected_output = dict(kind="stereo_output")
 
@@ -640,6 +658,7 @@ def check(report):
     for invalid in (lambda: verify(reply, names, {0: 0, 1: 2}),
                     lambda: check_layout("Tracks", ["Probe return 3"]*2 + ["x"]*7, [1]*8),
                     lambda: check_layout("All", ["Probe return 3"]*2 + ["x"]*28, [1]*7+[0]),
+                    lambda: routing(RegionLoss(), lambda *_: None, lambda: True),
                     lambda: routing(Spill(), lambda *_: None, lambda: True),
                     lambda: routing(Unverified(), report, lambda: True)):
         try:
