@@ -68,20 +68,48 @@ def fade_reading(reference, faded):
                 flat_tail_pairs=sum(a == b for a, b in zip(ratios[600:], ratios[601:])) if ratios else None)
 
 
-def envelope(reference, faded, *, dense=False):
-    """Require strict descent unless scoring the 90-step fader separately."""
-    if len(reference) != 800 or len(faded) != 800 or min(reference) < 32:
+def envelope(reference, faded, raw, reading=None):
+    """Check consecutive 25 ms windows against the saved fader steps."""
+    levels = [(value / raw[0])**2 for value in raw]
+    limit = 1.1 * max(a-b for a, b in zip(levels, levels[1:]))
+    ratios = [b/a if a else None for a, b in zip(reference, faded)]
+    if reading is not None:
+        reading.update(ratios=ratios, max_drop=limit)
+
+    def fail(i, reason):
+        if reading is not None:
+            start = max(0, i-2)
+            reading["failure"] = f"{reason} at window {i}, ratios from {start}: {ratios[start:i+2]}"
         return False
-    ratios = [b/a for a, b in zip(reference, faded)]
-    tail = ratios[600:]
-    if not (all(.94 <= x <= 1.06 for x in ratios[:600]) and .85 <= tail[0] <= 1.06
-            and 0 <= tail[-1] < .06):
-        return False
-    drops = [a-b for a, b in zip(tail, tail[1:])]
-    if not dense:
-        return all(0 < drop < .02 for drop in drops)
-    return (all(0 <= drop < .02 for drop in drops) and sum(drop > 0 for drop in drops) >= 90
-            and all(a > b for a, b in zip(tail, tail[3:])))
+
+    if len(reference) != 800 or len(faded) != 800:
+        return fail(min(len(ratios), 800), f"expected 800 windows, got {len(reference)}/{len(faded)}")
+    low = high = reference[0]
+    drops = 0
+    for i, ratio in enumerate(ratios):
+        low, high = min(low, reference[i]), max(high, reference[i])
+        if low < 32 or high > 1.2 * low:
+            return fail(i, f"reference RMS range {low}..{high}")
+        if i < 600:
+            if not .94 <= ratio <= 1.06:
+                return fail(i, "early level outside 0.94..1.06")
+        elif i == 600:
+            if not .85 <= ratio <= 1.06:
+                return fail(i, "fade start outside 0.85..1.06")
+        else:
+            drop = ratios[i-1] - ratio
+            if drop < 0:
+                return fail(i, f"rise of {-drop}")
+            if drop > limit:
+                return fail(i, f"drop of {drop} exceeds {limit}")
+            if i >= 603 and ratio == ratios[i-3]:
+                return fail(i, "four equal windows")
+            drops += drop > 0
+    if not 0 <= ratios[-1] < .06:
+        return fail(799, "end level outside [0, 0.06)")
+    if drops < len(raw)-1:
+        return fail(799, f"only {drops} decreases for {len(raw)-1} steps")
+    return True
 
 
 def strip_mode(labels, groups):
@@ -326,7 +354,7 @@ def fade_copy(it, source, before):
                     abs((tick-START)*65536 + fraction - i*(END-START)*65536/90) <= 1
                     for i, (tick, fraction, word) in enumerate(points[1:]))):
         raise ValueError(f"Dense unexpected saved automation {observed}")
-    return path
+    return path, [word >> 24 for _, _, word in points[1:]]
 
 
 def measure(it, passed):
@@ -398,25 +426,26 @@ def measure(it, passed):
     if sustained and all(holds(reference, take, step) for take in (held, held_rewind)):
         passed.append("two-points-hold")
 
-    dense = fade_copy(it, source, before)
+    dense, raw = fade_copy(it, source, before)
     faded = render(it, dense, "Fade")
     rewound = render(it, dense, "Rewind", rewind=True)
     reading, comparison = fade_reading(reference, faded), fade_reading(reference, rewound)
+    original_ok = envelope(reference, faded, raw, reading)
+    rewind_ok = envelope(reference, rewound, raw, comparison)
     it.note(fade=reading, rewound=comparison)
     passed.append("stopped-read-mode")
     if sustained and all(.94 <= b/a <= 1.06 for take in (faded, rewound)
                          for a, b in zip(reference[:600], take[:600])):
         passed.append("first-15s")
-    if sustained and all(envelope(reference, take, dense=True) for take in (faded, rewound)):
-        passed.append("dense-fade")
-    if sustained and all(envelope(reference, take) for take in (faded, rewound)):
-        passed.append("continuous-fade")
-    else:
-        raise ValueError(f"fade mismatch, original {reading}, after rewind {comparison}")
+    if not original_ok:
+        raise ValueError(f"original {reading['failure']}")
+    if not rewind_ok:
+        raise ValueError(f"after rewind {comparison['failure']}")
+    passed.append("continuous-fade")
     if "two-points-hold" not in passed:
         raise ValueError(f"expected a held pair, saw {fade_reading(reference, held)}, "
                          f"rewound {fade_reading(reference, held_rewind)}, inside {fade_reading(reference, step)}")
 
 
 if __name__ == "__main__":
-    raise SystemExit(run("20s-midi two-points readback modify delete restore two-points-hold stopped-read-mode first-15s dense-fade continuous-fade".split(), measure))
+    raise SystemExit(run("20s-midi two-points readback modify delete restore two-points-hold stopped-read-mode first-15s continuous-fade".split(), measure))

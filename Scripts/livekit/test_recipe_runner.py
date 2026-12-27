@@ -1832,7 +1832,7 @@ class ReviewTests(unittest.TestCase):
                 patch.object(p, "check_source"), patch.object(p, "saved") as read:
             it = Mock()
             read.return_value = {**before, p.TRACK: {p.VOLUME: dense}}
-            self.assertEqual(p.fade_copy(it, "source", before), "dense")
+            self.assertEqual(p.fade_copy(it, "source", before), ("dense", list(range(90, -1, -1))))
             edit.assert_called_once_with(it, "source", "Dense", [dict(field="automation_fade",
                 channel="Inst 2", parameter="volume", from_tick=67200, to_tick=76800,
                 from_value=0, to_value="-inf")])
@@ -1858,39 +1858,55 @@ class ReviewTests(unittest.TestCase):
         from probe_884 import envelope
         ref = [1000] * 800
         steps = ref[:600] + [1000 * (1 - .015 * (i // 3)) for i in range(200)]
-        self.assertFalse(envelope(ref, steps))
-        self.assertFalse(envelope(ref, steps, dense=True))
+        self.assertFalse(envelope(ref, steps, range(90, -1, -1)))
 
-    def test_fader_step_plateaus_and_strict_neighbour_limits(self):
+    def test_squared_fader_steps_and_smoothed_fade(self):
+        from probe_884 import envelope
+        raw = list(range(90, -1, -1))
+        ref = [1000] * 800
+        tail = [1000 * (raw[i*91//200]/90)**2 for i in range(200)]
+        stepped = ref[:600] + tail
+        smooth = ref[:600] + [(a+b)/2 for a, b in zip(tail, tail[1:]+[0])]
+        for take in (stepped, smooth):
+            reading = {}
+            self.assertTrue(envelope(ref, take, raw, reading))
+            self.assertAlmostEqual(reading["max_drop"], 1.1*(1-(89/90)**2))
+            self.assertEqual(len(reading["ratios"]), 800)
+        self.assertFalse(envelope(ref, ref[:-1]+[930], raw))
+        for reason, value in (("drop", 1000*(88/90)**2), ("rise", 1000.0005)):
+            bad = stepped.copy()
+            bad[603] = value
+            reading = {}
+            self.assertFalse(envelope(ref, bad, raw, reading))
+            self.assertIn(reason, reading["failure"])
+            self.assertIn("window 603", reading["failure"])
+            self.assertEqual(reading["ratios"][603], value/1000)
+            self.assertEqual(len(reading["ratios"]), 800)
+
+    def test_fader_step_plateaus_and_neighbour_limits(self):
         from probe_884 import envelope
         ref = [1000] * 800
-        # Interpolate the 10:18 landmarks, retaining the first equal pair.
+        raw = range(90, -1, -1)
         marks = [(600, 1), (601, 1), (602, .985009), (700, .251135),
                  (780, .010248), (799, .000226)]
         fade = ref[:600] + [1000 * (a + (b-a)*(i-start)/(end-start))
                             for (start, a), (end, b) in zip(marks, marks[1:])
                             for i in range(start, end)] + [.226]
-        self.assertFalse(envelope(ref, fade))
-        self.assertTrue(envelope(ref, fade, dense=True))
-        self.assertFalse(envelope(ref, ref[:-1] + [930]))
-        self.assertFalse(envelope(ref, ref[:-1] + [930], dense=True))
+        self.assertTrue(envelope(ref, fade, raw))
         for length in (3, 4):
             flat = fade.copy()
             flat[750:750+length] = [fade[750]] * length
-            self.assertFalse(envelope(ref, flat))
-            self.assertEqual(envelope(ref, flat, dense=True), length == 3)
-        for i, delta in ((602, -.020265), (609, .0000005)):
-            changed = fade.copy()
-            changed[i] = fade[i-1] + 1000 * delta
-            self.assertFalse(envelope(ref, changed))
-            self.assertFalse(envelope(ref, changed, dense=True))
+            self.assertEqual(envelope(ref, flat, raw), length == 3)
+        fade[602] = fade[601] - 20.265
+        self.assertTrue(envelope(ref, fade, raw))
 
     def test_quarter_second_plateaus(self):
         from probe_884 import envelope
+        raw = range(90, -1, -1)
         ref = [1000]*800
         steps = ref[:600] + [1000*(20-i//10)/20 for i in range(200)]
-        self.assertFalse(envelope(ref, steps))
-        self.assertTrue(envelope(ref, ref[:600]+[1000*(200-i)/200 for i in range(200)]))
+        self.assertFalse(envelope(ref, steps, raw))
+        self.assertTrue(envelope(ref, ref[:600]+[1000*(200-i)/200 for i in range(200)], raw))
 
 
 class AutomationProbeTests(unittest.TestCase):
@@ -2051,13 +2067,14 @@ class AutomationProbeTests(unittest.TestCase):
 
     def test_a_held_value_and_a_silent_reference_are_not_a_continuous_fade(self):
         from probe_884 import envelope
+        raw = range(90, -1, -1)
         reference = [1000] * 800
         fade = reference[:600] + [1000 * ((200-i)/200)**2 for i in range(200)]
-        self.assertTrue(envelope(reference, fade))
-        self.assertFalse(envelope(reference, reference[:-1] + [0]))
-        self.assertFalse(envelope(reference, [500] * 600 + fade[600:]))
-        self.assertFalse(envelope([0] * 800, [0] * 800))
-        self.assertFalse(envelope(reference, fade[:650] + [0] * 150))
+        self.assertTrue(envelope(reference, fade, raw))
+        self.assertFalse(envelope(reference, reference[:-1] + [0], raw))
+        self.assertFalse(envelope(reference, [500] * 600 + fade[600:], raw))
+        self.assertFalse(envelope([0] * 800, [0] * 800, raw))
+        self.assertFalse(envelope(reference, fade[:650] + [0] * 150, raw))
 
 
     def test_conflicting_gain_displays_or_mismatched_saved_words_fail(self):
