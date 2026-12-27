@@ -43,6 +43,40 @@ class SessionFixtureTests(unittest.TestCase):
                 self.assertEqual(scroll.call_count, 2)
                 self.assertIn("Seed", str(live.note.call_args_list))
 
+    def test_share_exposes_both_edges_and_rechecks_stack_automation(self):
+        for mode in ("read", "touch", None):
+            live = Mock()
+            headers = ["Session 005", "Session 005"]
+            live.read_tracks.return_value = headers
+            before = [dict(name=str(i), automation="read") for i in range(37)]
+            before[-1]["name"] = "Session Inner"
+            after = [dict(name=r["name"]) if i < 9 or i == 36 else r for i, r in enumerate(before)]
+            live.strips.side_effect = [after, before]
+            live.project_mixers.return_value = ["area"]
+            visits = []
+
+            def scroll(*args, bank="outputs", **kwargs):
+                visits.append(bank)
+                return True
+
+            def frame(row):
+                if row == "area":
+                    return (0, 313, 1903, 750)
+                x = {"audio": 0, "master": -798, "outputs": -723}[visits[-1] if visits else "outputs"]
+                return (x + row * 73, 313, 73, 750)
+
+            live.ax.frame.side_effect = frame
+            live.strip.side_effect = lambda i: before[i] if i != 36 else dict(before[i], automation=mode)
+            with patch.object(fixture, "owned", return_value="window"), patch.object(fixture, "_strips", return_value=list(range(37))), \
+                    patch.object(fixture, "_scroll_outputs", side_effect=scroll), patch.object(fixture, "_route_sample"), \
+                    patch("builtins.print"):
+                if mode == "read":
+                    self.assertEqual(fixture._verify_share(live, before, headers, 0), headers)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "strip 36"):
+                        fixture._verify_share(live, before, headers, 0)
+            self.assertEqual(visits, ["audio", "master", "outputs"])
+
     def test_share_rejects_changed_drawn_strip_or_wrong_header(self):
         for headers in (["Shared", "Other"], ["Shared", "Shared"]):
             live = Mock()
@@ -77,7 +111,7 @@ class SessionFixtureTests(unittest.TestCase):
                   ("field", "AXValue"): "A", ("bar", "AXValue"): .5, ("window", "AXTitle"): "Returns"}
         live.get.side_effect = lambda e, k: roles.get(e) if k == "AXRole" else values.get((e, k))
         live.project_mixers.return_value = ["area"]
-        live.ax.frame.side_effect = lambda e: (120 if e == "b" else 0, 0, 100, 100)
+        live.ax.frame.side_effect = lambda e: (120 if e == "b" else 0, 0, 140 if e == "owner" else 100, 100)
         live.headers.return_value = ["header"]
         live.read_tracks.return_value = ["A"]
         live.read_tracks_selected.return_value = [0]
