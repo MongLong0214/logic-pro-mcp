@@ -12,6 +12,16 @@ import session_fixture as fixture
 
 
 class SessionFixtureTests(unittest.TestCase):
+    def test_undo_newly_drawn_stack_does_not_mask_a_change(self):
+        from probe_967 import restored_baseline
+        stack = dict(name="Outer", sliders=1, volume="0.0 dB")
+        before = dict(strips=[stack])
+        drawn = dict(strips=[dict(stack, automation="read")])
+        self.assertTrue(restored_baseline(before, drawn))
+        self.assertFalse(restored_baseline(drawn, before))
+        self.assertFalse(restored_baseline(drawn, dict(strips=[dict(stack, automation="write")])))
+        self.assertFalse(restored_baseline(before, dict(strips=[dict(stack, automation="read", volume="-3 dB")])))
+
     def test_redraw_reads_real_peer_output_after_placeholder(self):
         import probe_967 as probe
         live = Mock()
@@ -498,6 +508,39 @@ class SessionFixtureTests(unittest.TestCase):
                 _, policy = probe.inspect(Mock(), scope)
                 self.assertEqual(policy["targets"][0]["track_ref"], "source")
                 self.assertIs(calls.call_args.args[2]["allow_ui_navigation"], navigate)
+
+    def test_send_mode_setup_uses_passive_source_reference(self):
+        import probe_967 as probe
+        it = Mock(names={})
+        it.read_send0_mode.side_effect = [dict(mode="pre_fader"), dict(mode="post_fader")]
+        before = dict(selected=[1], mixer=[0], strips=[dict(name="Source", sends=[])])
+        after = dict(strips=[dict(sends=[[dict(kind="bus", number=1), False]])])
+        row = dict(name="Source", mixer_strip_ref="mix", send_slots=[dict(state="occupied", ordinal=0)])
+        preview = dict(confirmed_plan_hash="hash", idempotency_key="key")
+        with patch.object(probe, "observe", side_effect=[before, after]), \
+                patch.object(probe, "call", return_value=preview), \
+                patch.object(probe, "inspect", return_value=(dict(strips=dict(rows=[row])), {})) as read:
+            self.assertEqual(probe.seed_wrong_send(it, dict(buses=[1, 2])), 2)
+        read.assert_called_once_with(it, "whole_project")
+
+    def test_flat_focus_preparation_replans_once_with_fresh_snapshot(self):
+        import probe_971 as probe
+        live = Mock()
+        names = ["B", "A"]
+        live.read_tracks.return_value = names
+        live.ax.walk.return_value = [("hide", 0)]
+        live.get.side_effect = lambda e, k: {"AXRole": "AXCheckBox", "AXValue": 1, "AXDescription": "Hide"}[k]
+        report = dict(snapshot_id="old", project=dict(project_ref="project"),
+                      tracks=dict(rows=[dict(name=n, track_ref=n) for n in names]))
+        blocked = dict(executable=False, reasons=["mixer_focus_would_be_retired"])
+        with patch.object(probe, "owned"), patch.object(probe, "rail_access"), \
+                patch.object(probe, "observe", return_value=dict(tracks=names)), \
+                patch.object(probe, "focus_selected_header") as focus, \
+                patch.object(probe, "call", side_effect=[report, blocked, dict(report, snapshot_id="fresh"), blocked]) as calls, \
+                self.assertRaisesRegex(RuntimeError, "mixer_focus_would_be_retired"):
+            probe.presentation(live, Mock(), dict(flat_names=names))
+        focus.assert_called_once()
+        self.assertEqual(calls.call_args.args[2]["snapshot_id"], "fresh")
 
     def test_sort_requests_visibility_without_setting_rail_focus(self):
         import probe_971 as probe

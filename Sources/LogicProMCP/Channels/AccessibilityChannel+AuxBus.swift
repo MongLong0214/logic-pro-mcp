@@ -149,7 +149,6 @@ extension AccessibilityChannel {
                 let field = route.name?.isEmpty != false ? "name" : (route.unknown.first ?? "sends")
                 onRefusal?("routes[\(i)].\(field)_unreadable"); return nil
             }
-            guard !routes[..<i].contains(route) else { onRefusal?("routes[\(i)].duplicate"); return nil }
             guard !elements[..<i].contains(where: { CFEqual($0, elements[i]) }) else {
                 onRefusal?("elements[\(i)].duplicate"); return nil
             }
@@ -524,13 +523,19 @@ extension AccessibilityChannel {
             }
             guard document(of: reference.window, runtime: runtime)?.utf8.elementsEqual(reference.document.utf8) == true,
                   case .found(let area) = AXMixerStripBinding.currentMixerLookup(in: reference.window, runtime: runtime),
-                  let view = auxDrawing(runtime: ax, strips: {
+                  let view = auxDrawing(runtime: ax, onRefusal: { reason in
+                      Log.info("Aux reference population refused: \(reason)", subsystem: "ax")
+                  }, strips: {
                       AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: area, runtime: ax)?.strips
                   }) else { return staleReference("strip_view_unreadable") }
             if let preview {
                 guard view.routes == preview.visible.routes, view.follows(preview.visible) else {
                     return staleReference("strip_view_changed")
                 }
+                guard view.routes.indices.contains(preview.index),
+                      view.routes.filter({ $0 == view.routes[preview.index] }).count == 1
+                    || CFEqual(view.elements[preview.index], preview.visible.elements[preview.index])
+                else { return staleReference("ambiguous_redrawn_source") }
                 visibleIndex = preview.index
             } else {
                 guard let index = reference.currentIndex(runtime: runtime), CFEqual(reference.mixer, area),
@@ -561,9 +566,15 @@ extension AccessibilityChannel {
                 else { return staleReference("all_view_unreadable") }
                 // All may interleave hidden strips. Every visible strip must
                 // occur uniquely, in order, with no surviving element moved.
+                // Equal routes on two peers are ordinary. In the same held
+                // census each native element proves its own position. Across
+                // views a retired element still needs a unique route.
                 var mapped: [Int] = []
                 for i in visible.routes.indices {
-                    guard let j = before.firstIndex(of: visible.routes[i]), j > (mapped.last ?? -1),
+                    let hits = before.indices.filter { before[$0] == visible.routes[i] }
+                    let held = hits.filter { CFEqual(elements[$0], visible.elements[i]) }
+                    let candidates = held.isEmpty ? hits : held
+                    guard candidates.count == 1, let j = candidates.first, j > (mapped.last ?? -1),
                           !elements.indices.contains(where: { $0 != j && CFEqual(elements[$0], visible.elements[i]) })
                     else { return staleReference("strip_view_mapping") }
                     mapped.append(j)

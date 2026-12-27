@@ -110,6 +110,16 @@ struct Issue971ApprovedMixerSagaTests {
                 #expect(proof == nil)
                 #expect(reason == "mixer_source_mismatch")
             }
+            var anchor = pair
+            anchor.source = "held_name_order"
+            let receiver = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer,
+                strip: f.strips[0], document: f.bundle.absoluteString)
+            let held = ApprovedSessionRepair.passiveSourceRoster(anchor, proof: proof,
+                receivers: [receiver], associations: [anchor])
+            if sourceSelected { #expect(held != nil) } else { #expect(held == nil) }
+            let paired = ApprovedSessionRepair.passiveSourceRoster(anchor, proof: proof,
+                receivers: [receiver], associations: [anchor, .init(track: pair.track, strip: receiver)])
+            #expect(paired == nil)
             let original = AXMixerInputSlotBinding(owner: pair.strip, control: b.element(710), source: "Bus 7")
             let redraw = AXMixerInputSlotBinding(owner: pair.strip, control: b.element(711), source: "Bus 7")
             let reroute = AXMixerInputSlotBinding(owner: pair.strip, control: redraw.control, source: "Bus 8")
