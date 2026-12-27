@@ -482,6 +482,18 @@ private func write(_ fake: ChordFake, _ params: [String: String]) async -> Chann
 
 @Suite("Issue1588 chord track")
 struct Issue1588ChordTrackTests {
+    @Test(arguments: [0, 2]) func expiredPreparationDoesNotSeek(afterReads: Int) async {
+        let fake = ChordFake()
+        let context = OperationTraceContext(mutationGateAcquired: true,
+            menuChoiceRefusal: { _, _ in fake.positionReads >= afterReads ? .operationTimeout : nil })
+        let reply = await OperationTraceContext.$current.withValue(context) {
+            await write(fake, ["bar": "5", "root": "D", "quality": "major"])
+        }
+        #expect(fake.positionReads >= afterReads)
+        #expect(fake.moves.isEmpty)
+        #expect(decode(reply.message)["state"] as? String == "C")
+    }
+
     @Test func interruptedAfterChordCreationReportsOnlyCreation() async {
         let admitted = SagaAbandonFlag()
         let context = OperationTraceContext(mutationGateAcquired: true, menuChoiceRefusal: { _, committing in

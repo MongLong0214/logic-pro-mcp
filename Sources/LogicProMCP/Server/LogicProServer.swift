@@ -1542,6 +1542,9 @@ actor LogicProServer {
                         await observationCache?.invalidateMutatedObservations()
                     }
                     if let heldClaim { heldMutationGate?.release(heldClaim) }
+                    #if FAULT_TEST_SEAM
+                    if menu { OperationTraceContext.traceMenuProbe("released") }
+                    #endif
                     let didWin = race.resume(continuation, returning: result)
                     if didWin {
                         timeoutHandle.cancel()

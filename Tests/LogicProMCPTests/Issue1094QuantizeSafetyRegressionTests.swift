@@ -15,6 +15,7 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
     var cleanups = 0
     var popupValueReads = 0
     var buttonTitle = false
+    var scrollTitle = false
     var regionOpen = true
     var quantizeOpen = true
     var stuck = false
@@ -196,6 +197,13 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
             if quantizeOpen { children += [gridGroup, b.element(109_482)] }
             children += [b.element(109_483), b.element(109_484)]
         }
+        if scrollTitle {
+            let scroll = b.element(109_552), title = children.removeFirst()
+            b.setRole(scroll, "AXScrollArea")
+            b.setChildren(title, children)
+            b.setChildren(scroll, [title])
+            children = [scroll]
+        }
         b.setChildren(b.element(109_461), children)
     }
     var currentValue: String? {
@@ -223,8 +231,9 @@ private func expectQuantizeRefusal(_ result: ChannelResult, written: Bool, reaso
 
 @Suite("#1094 retained quantize target and fail-closed census")
 struct Issue1094QuantizeSafetyRegressionTests {
-    @Test func regionTitleButtonIsNotTheDisclosure() async {
+    @Test(arguments: [false, true]) func regionTitleButtonIsNotTheDisclosure(scrolled: Bool) async {
         let f = QuantizeSafetyFixture()
+        f.scrollTitle = scrolled
         f.buttonTitle = true
         f.regionOpen = false
         f.drawSection()
