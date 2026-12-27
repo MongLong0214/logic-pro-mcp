@@ -1899,6 +1899,37 @@ extension AccessibilityChannel {
             role == kAXGroupRole as String || role == kAXListRole as String
         }
 
+        // A permanent Hide cannot preserve focus on the pane it destroys.
+        // Retain a surviving workspace group on the actual rail path instead.
+        func survivingFocus(excluding retired: [AXUIElement]) -> AXUIElement? {
+            guard let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime),
+                  let path = Self.retainedPath(rail, in: window, runtime: runtime.ax),
+                  capturedFocusCanBeRestored() else { return nil }
+            return (Array(path.dropFirst().dropLast()) + [rail]).first { candidate in
+                !retired.contains(where: { CFEqual(candidate, $0) })
+                    && Self.qualifiesFinalVisibilityFocus(role: AXHelpers.getRole(candidate, runtime: runtime.ax))
+                    && AXHelpers.isAttributeSettable(candidate, kAXFocusedAttribute as String, runtime: runtime.ax) == true
+            }
+        }
+
+        func moveApprovedFocus(to destination: AXUIElement, from expected: AXUIElement? = nil,
+                               stoppingWhen stop: @Sendable () -> Bool) async -> Bool {
+            guard let path = Self.retainedPath(destination, in: window, runtime: runtime.ax),
+                  AXHelpers.isAttributeSettable(destination, kAXFocusedAttribute as String, runtime: runtime.ax) == true,
+                  await stillOwned(stoppingWhen: stop), !menuOpen, bar == nil || acquiredMenuIsClosed(),
+                  let currentFocus: AXUIElement = AXHelpers.getAttribute(acquiredApp, kAXFocusedUIElementAttribute, runtime: runtime.ax)
+            else { return false }
+            if expected != nil, CFEqual(currentFocus, destination) { return true }
+            guard CFEqual(currentFocus, expected ?? focus) else { return false }
+            _ = AXHelpers.setAttribute(destination, kAXFocusedAttribute as String, NSNumber(value: true), runtime: runtime.ax)
+            guard await stillOwned(stoppingWhen: stop),
+                  let current = Self.retainedPath(destination, in: window, runtime: runtime.ax),
+                  current.count == path.count, zip(current, path).allSatisfy({ CFEqual($0, $1) }),
+                  let landed: AXUIElement = AXHelpers.getAttribute(acquiredApp, kAXFocusedUIElementAttribute, runtime: runtime.ax)
+            else { return false }
+            return CFEqual(landed, destination)
+        }
+
         func hasQualifiedFinalVisibilityFocus() -> Bool {
             Self.qualifiesFinalVisibilityFocus(role: AXHelpers.getRole(focus, runtime: runtime.ax))
         }

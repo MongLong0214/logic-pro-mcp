@@ -149,6 +149,7 @@ enum SessionPopulationObservation {
         let app: AXUIElement?
         let focus: AXUIElement?
         let finalVisibilityFocusQualified: Bool
+        private(set) var survivingFocus: AXUIElement? = nil
         let navigationBaseline: AccessibilityChannel.OwnedMixerObservationNavigation?
         let uiLocale: String?
         init(window: AXUIElement, title: String, document: String, mixer: AXUIElement?,
@@ -165,6 +166,9 @@ enum SessionPopulationObservation {
                 role: focus.flatMap { AXHelpers.getRole($0, runtime: runtime.ax) })
             navigationBaseline = .init(window: window, runtime: runtime, expectedProject: nil,
                 requiresProjectReference: false, referenceIsCurrent: { true })
+            if let mixer, mixerFocusWouldBeRetired {
+                survivingFocus = navigationBaseline?.survivingFocus(excluding: mixerOwners + [mixer])
+            }
         }
 
         /// Captured qualified owners only; no live read or arbitrary ancestor inference.

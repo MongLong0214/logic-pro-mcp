@@ -47,6 +47,15 @@ def _route_sample(live, phase, indices=None):
 def prepare_mixer(live):
     """Expose routing labels on the private copy before taking any references."""
     _fit_strips(live)
+    # Selecting a header can leave the first bank unpainted. Expose both
+    # ends on the disposable copy before asking for a passive snapshot.
+    window = owned(live)
+    area, = live.project_mixers(window)
+    rows = _strips(live, area)
+    frame = live.ax.frame(area)
+    first = live.ax.frame(rows[0]) if rows else None
+    if frame and first and first[0] < frame[0]:
+        _scroll_outputs(live, window, area, live.get(area, "AXParent"), "mixerTypeFilterAudio")
     _expose_tail(live)
 
 
@@ -101,7 +110,7 @@ def _expose_tail(live, hit_test=None):
     _scroll_outputs(live, window, area, parent)
 
 
-def _scroll_outputs(live, window, area, parent):
+def _scroll_outputs(live, window, area, parent, key="mixerScrollToOutputsMenuItem"):
     """Use the embedded Mixer's View menu when Logic hides the native bar."""
     siblings = live.ax.children(parent) if parent is not None else None
     if not isinstance(siblings, list) or area not in siblings:
@@ -157,7 +166,6 @@ def _scroll_outputs(live, window, area, parent):
     try:
         branches = items(root, "mixerScrollToMenuItem")
         sub = children(branches[0], "AXMenu") if len(branches) == 1 else []
-        key = "mixerScrollToOutputsMenuItem"
         leaves = items(sub[0], key) if len(sub) == 1 else []
         if (len(leaves) != 1 or not live.get(leaves[0], "AXEnabled") or not held()
                 or children(view, "AXMenu") != [root]):

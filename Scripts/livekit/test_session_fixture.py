@@ -466,20 +466,23 @@ class SessionFixtureTests(unittest.TestCase):
             report["project"]["project_ref"] = "issued"
             self.assertEqual(probe.inspect(Mock())[1]["project_ref"], "issued")
 
-    def test_sort_focus_must_leave_the_mixer_without_changing_selection(self):
+    def test_sort_requests_visibility_without_setting_rail_focus(self):
         import probe_971 as probe
         live = Mock()
-        live.headers.return_value = ["peer", "header"]
-        live.get.side_effect = lambda e, k: {"AXFocusedUIElement": "header", "AXParent": "rail",
-                                             "AXSelectedChildren": ["header"]}[k]
-        live.read_tracks_selected.side_effect = [[1], [1], [1], [2]]
-        with patch.object(probe, "owned", return_value="window"), patch.object(probe, "rail_access"), \
-                patch.object(probe, "press_header") as press:
-            probe.focus_rail(live)
-            press.assert_called_once_with(live, "window", 1)
-            live.ax.set.assert_not_called()
-            with self.assertRaisesRegex(RuntimeError, "selection changed"):
-                probe.focus_rail(live)
+        names = ["B", "A"]
+        live.read_tracks.return_value = names
+        live.ax.walk.return_value = [("hide", 0)]
+        live.get.side_effect = lambda e, k: {"AXRole": "AXCheckBox", "AXValue": 1, "AXDescription": "Hide"}[k]
+        report = dict(snapshot_id="snapshot", project=dict(project_ref="project"),
+                      tracks=dict(rows=[dict(name=n, track_ref=n) for n in names]))
+        with patch.object(probe, "owned"), patch.object(probe, "rail_access"), \
+                patch.object(probe, "observe", return_value=dict(tracks=names)), \
+                patch.object(probe, "call", side_effect=[report, RuntimeError("at preview")]) as calls, \
+                self.assertRaisesRegex(RuntimeError, "at preview"):
+            probe.presentation(live, Mock(), dict(flat_names=names))
+        self.assertFalse(calls.call_args.args[2]["policy"]["presentation"]["mixer_visible"])
+        live.ax.perform.assert_not_called()
+        live.ax.set.assert_not_called()
 
     def test_wrong_route_replay_detects_a_changed_peer(self):
         import probe_971 as probe
@@ -495,11 +498,13 @@ class SessionFixtureTests(unittest.TestCase):
 
         with patch.object(probe, "inspect", return_value=({"snapshot_id": "s"}, {})) as inspection, \
                 patch.object(probe, "call", return_value=dict(executable=True, plan_id="p", digest="d")), \
-                patch.object(probe, "select_track", return_value=0), patch.object(probe, "replay"), patch.object(probe, "focus_rail"), \
+                patch.object(probe, "select_track", return_value=0), patch.object(probe, "replay"), \
                 patch.object(probe, "observe", side_effect=[before, after, changed]), \
                 self.assertRaisesRegex(AssertionError, "route_replay"):
             probe.wrong_route(live, check, dict(wrong_route=goal))
         inspection.assert_called_once_with(live, "whole_project")
+        live.ax.set.assert_not_called()
+        live.ax.perform.assert_not_called()
 
     def test_replay_needs_the_retained_disposition_and_no_host_edits(self):
         from probe_967 import verify_duplicate
