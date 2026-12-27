@@ -27,6 +27,7 @@ extension AccessibilityChannel {
            reachPane(closedBox, to: false, runtime: runtime)?.reached != true {
             facts["panel_left_open"] = true
         }
+        if origin?.hadNoFocus == true { facts["focus_before"] = "none" }
         if let origin, let before = origin.focusedElement, !restoreFocus(origin, runtime: runtime) {
             facts["focus_restored"] = false
             if isInTracksArea(before, runtime), focusTracksArea(runtime) != nil { facts["focus_returned_to"] = "tracks_area" }

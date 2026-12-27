@@ -102,6 +102,7 @@ private final class ExactNameFixture: @unchecked Sendable {
     var peerNameReadsAfterWrite = 0
     var peerNameReadsAtLastMirror = 0
     var mostPeerReadsBeforeMirror = 0
+    var reportsMissingFocus = false
     var popupFocusedWindowIsNoValue = false
     var physicalOwnerDocumentReads = 0
     var onPhysicalOwnerDocumentRead: (@Sendable (Int) -> Void)?
@@ -179,6 +180,10 @@ private final class ExactNameFixture: @unchecked Sendable {
                     return nil
                 },
                 attributeValueResultHandler: { [self] element, attribute in
+                    if reportsMissingFocus, CFEqual(element, app), attribute == kAXFocusedUIElementAttribute as String,
+                       builder.attributeValue(app, attribute) == nil {
+                        return .failure(.init(raw: AXError.noValue.rawValue))
+                    }
                     if popupFocusedWindowIsNoValue, CFEqual(element, app), attribute == kAXFocusedWindowAttribute as String {
                         return .failure(.init(raw: AXError.noValue.rawValue))
                     }
@@ -1137,11 +1142,15 @@ struct Issue968ExactTrackNameAdapterTests {
         return (f, editor)
     }
 
-    @Test(arguments: ["appOnly", "acquired", "multiple", "memberDrift", "foreignWindow", "selectionDrift", "afterReturn",
+    @Test(arguments: ["noFocusCommit", "appOnly", "acquired", "multiple", "memberDrift", "foreignWindow", "selectionDrift", "afterReturn",
                       "preexisting", "foreignRail", "lostRail", "previewOnly", "cancelFailed"])
     func stackParentRename(_ fault: String) throws {
         let (f, editor) = applicationEditorFixture()
         f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, fault == "preexisting" ? editor : f.rail)
+        if fault == "noFocusCommit" {
+            f.reportsMissingFocus = true
+            f.builder.removeAttribute(f.app, kAXFocusedUIElementAttribute)
+        }
         f.builder.setAttribute(f.header, kAXParentAttribute as String, f.rail)
         f.builder.setAttribute(editor, kAXParentAttribute as String, fault == "foreignRail" ? f.window : f.rail)
         f.keepsEditorAfterReturn = fault == "previewOnly"
@@ -1162,6 +1171,11 @@ struct Issue968ExactTrackNameAdapterTests {
         }
         if fault == "foreignWindow" { f.builder.setAttribute(editor, kAXWindowAttribute as String, f.rail) }
         f.onMenuEditorValueSet = {
+            if fault == "noFocusCommit" {
+                f.builder.setAttribute(f.field, kAXDescriptionAttribute, "Strings")
+                f.builder.setAttribute(f.header, kAXTitleAttribute, "Strings")
+                f.builder.removeAttribute(f.app, kAXFocusedUIElementAttribute)
+            }
             if fault == "lostRail" {
                 f.builder.setAttribute(editor, kAXParentAttribute as String, f.window)
                 f.builder.setAttribute(member, kAXSelectedAttribute as String, true)
@@ -1171,6 +1185,13 @@ struct Issue968ExactTrackNameAdapterTests {
         }
         let result = f.execute(["index": "0", "name": "Strings"])
         let body = try #require(sharedJSONObject(result.message))
+        if fault == "noFocusCommit" {
+            #expect(body["state"] as? String == "A")
+            #expect(f.menuEditorValueWrites == ["Strings"])
+            #expect(!f.postedReturn)
+            #expect(f.typedCodeUnits.isEmpty)
+            return
+        }
         let success = fault == "appOnly" || fault == "acquired"
         let pending = ["memberDrift", "selectionDrift", "cancelFailed"].contains(fault)
         let uncertain = pending || ["previewOnly", "afterReturn", "lostRail"].contains(fault)

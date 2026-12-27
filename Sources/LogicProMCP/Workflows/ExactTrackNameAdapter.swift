@@ -1042,8 +1042,8 @@ enum ExactTrackNameAdapter {
             defer { if !permitted { originalMixerFocusLost = true } }
             guard let pid = source.runtime.logicProPID(),
                   source.runtime.focusedApplicationPID() == pid else { return false }
-            switch AccessibilityChannel.readLogicKeyboardFocus(runtime: source.runtime) {
-            case .notTextEditing: sampledOriginalFocus = true
+            switch AccessibilityChannel.readLogicKeyboardFocus(runtime: source.runtime, target: source.window) {
+            case .noFocus, .notTextEditing: sampledOriginalFocus = true
             case .textEditing, .passiveInsertionPoint:
                 guard let app = AXLogicProElements.appRoot(runtime: source.runtime),
                       let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String,

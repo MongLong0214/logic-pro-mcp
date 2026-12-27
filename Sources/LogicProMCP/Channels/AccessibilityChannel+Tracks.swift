@@ -4105,7 +4105,7 @@ extension AccessibilityChannel {
             guard keyRuntime.canPost() else {
                 return .refused(postEventDeniedRefusal(index: index))
             }
-            if let refusal = syntheticKeyFocusRefusal(runtime: runtime) {
+            if let refusal = syntheticKeyFocusRefusal(runtime: runtime, preparingTracksFor: processRuntime) {
                 return .refused(refusal)
             }
             // Refuse before any temporary selection. The async caller can now
@@ -4461,6 +4461,7 @@ extension AccessibilityChannel {
         enum UnreadableStage: Equatable, Sendable, CaseIterable {
             case appRoot
             case focusedElement
+            case focusStatus
             case role
             /// The insertion-point read failed with a status that is not an answer of absence.
             case insertionPoint
@@ -4478,14 +4479,57 @@ extension AccessibilityChannel {
         case passiveInsertionPoint(role: String)
         /// The focused element and its role were read, and it does not edit text.
         case notTextEditing
+        /// No editor, but also no known recipient for a key.
+        case noFocus
         case unreadable(UnreadableStage)
 
-        /// The focus read, and it is no text editor: `.notTextEditing` or `.passiveInsertionPoint`.
+        /// The read rules out a text editor. It does not by itself authorize a key.
         var readsAsNoEditor: Bool {
             switch self {
-            case .notTextEditing, .passiveInsertionPoint: return true
+            case .noFocus, .notTextEditing, .passiveInsertionPoint: return true
             case .textEditing, .unreadable: return false
             }
+        }
+    }
+
+    /// Keep a missing payload distinct from Logic explicitly reporting no focused element.
+    enum ProjectFocus {
+        case element(AXUIElement)
+        case absent(AXUIElement)
+        case missing
+        case failed(AXHelpers.AXStatusError)
+    }
+
+    static func projectFocus(_ app: AXUIElement, runtime: AXLogicProElements.Runtime,
+                             target: AXUIElement? = nil, screen: [[String: Any]]? = nil) -> ProjectFocus {
+        func read() -> Result<AXUIElement?, AXHelpers.AXStatusError> {
+            AXHelpers.getAttributeResult(app, kAXFocusedUIElementAttribute, runtime: runtime.ax)
+        }
+        switch read() {
+        case .success(let element?): return .element(element)
+        case .success(nil): return .missing
+        case .failure(let error):
+            guard error.raw == AXError.noValue.rawValue,
+                  let pid = runtime.logicProPID(),
+                  case .found(let project) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
+                  target.map({ CFEqual(project, $0) }) ?? true,
+                  AXLogicProElements.hasLocalizedArrangeWindowTitle(project, runtime: runtime.ax)
+                    || AXLogicProElements.hasTrackHeadersGroup(project, runtime: runtime.ax)
+            else { return .failed(error) }
+            func ownsWindow() -> Bool {
+                for key in [kAXMainWindowAttribute, kAXFocusedWindowAttribute] {
+                    let value: Result<AXUIElement?, AXHelpers.AXStatusError> =
+                        AXHelpers.getAttributeResult(app, key, runtime: runtime.ax)
+                    guard case .success(let window?) = value, CFEqual(window, project) else { return false }
+                }
+                return true
+            }
+            guard ownsWindow(), !AXLogicProElements.dialogPresent(runtime: runtime),
+                  let windows = screen ?? runtime.onScreenWindowList(),
+                  LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0,
+                  case .failure(let second) = read(), second.raw == AXError.noValue.rawValue,
+                  ownsWindow(), runtime.logicProPID() == pid else { return .failed(error) }
+            return .absent(project)
         }
     }
 
@@ -4494,16 +4538,20 @@ extension AccessibilityChannel {
     /// an element of another role that exposes a text insertion point unless AX reads both its
     /// AXSelectedTextRange and AXValue as not settable (`.passiveInsertionPoint`, the Logic 13
     /// channel-strip group).
-    static func readLogicKeyboardFocus(runtime: AXLogicProElements.Runtime) -> LogicKeyboardFocus {
+    static func readLogicKeyboardFocus(
+        runtime: AXLogicProElements.Runtime, target: AXUIElement? = nil
+    ) -> LogicKeyboardFocus {
         guard let app = AXLogicProElements.appRoot(runtime: runtime) else {
             return .unreadable(.appRoot)
         }
-        guard let focused: AXUIElement = AXHelpers.getAttribute(
-            app, kAXFocusedUIElementAttribute, runtime: runtime.ax
-        ) else {
-            return .unreadable(.focusedElement)
+        switch projectFocus(app, runtime: runtime, target: target) {
+        case .element(let element): return readLogicKeyboardFocus(of: element, runtime: runtime)
+        case .absent: return .noFocus
+        case .missing: return .unreadable(.focusedElement)
+        case .failed(let error):
+            // Only the legacy -25200 path may try to establish unnamed Tracks focus.
+            return .unreadable(error.raw == AXError.failure.rawValue ? .focusedElement : .focusStatus)
         }
-        return readLogicKeyboardFocus(of: focused, runtime: runtime)
     }
 
     /// Classify this retained focus witness, not a second app-focused lookup.
@@ -4558,18 +4606,24 @@ extension AccessibilityChannel {
     /// nil ⇒ the focus read and is not a text surface.
     /// Mute, Solo, and arm all use this gate before their synthetic key rung.
     static func syntheticKeyFocusRefusal(
-        runtime: AXLogicProElements.Runtime
+        runtime: AXLogicProElements.Runtime, preparingTracksFor process: ProcessUtils.Runtime? = nil
     ) -> RungRefusal? {
         if AXLogicProElements.dialogPresent(runtime: runtime) {
             return unsafeFocusRefusal(reason: "a modal dialog or sheet is present", focus: "modal")
         }
         switch readLogicKeyboardFocus(runtime: runtime) {
+        case .noFocus:
+            // Only the preparation step may acquire the area. The final post gate is read-only.
+            if let process, process.logicIsFrontmost(), focusTracksArea(runtime, fromNoFocus: true) != nil {
+                return nil
+            }
+            return unsafeFocusRefusal(reason: "no focused area can receive the key", focus: "no_receiving_area")
         case .unreadable(.appRoot):
             return unsafeFocusRefusal(
                 reason: "the Logic application root is unreadable — focus safety cannot be proven",
                 focus: "app_root_unreadable"
             )
-        case .unreadable(.focusedElement):
+        case .unreadable(.focusedElement), .unreadable(.focusStatus):
             return unsafeFocusRefusal(
                 reason: "Logic's focused element is unreadable — focus safety cannot be proven",
                 focus: "focus_unreadable"
@@ -4887,7 +4941,7 @@ extension AccessibilityChannel {
         let guardName: String
         let cause: String
         switch focus {
-        case .notTextEditing, .passiveInsertionPoint:
+        case .noFocus, .notTextEditing, .passiveInsertionPoint:
             return nil
         case .textEditing(let role, let byInsertionPoint):
             guardName = role
@@ -4897,7 +4951,7 @@ extension AccessibilityChannel {
         case .unreadable(.appRoot):
             guardName = "app_root_unreadable"
             cause = "the Logic application root did not read, so no open text editor can be ruled out"
-        case .unreadable(.focusedElement):
+        case .unreadable(.focusedElement), .unreadable(.focusStatus):
             guardName = "focus_unreadable"
             cause = "Logic's focused element did not read, so no open text editor can be ruled out"
         case .unreadable(.role):
@@ -5488,7 +5542,7 @@ extension AccessibilityChannel {
             }
         }
         var stackRail: AXUIElement?
-        var previousFocus: AXUIElement?
+        var previousFocus: ProjectFocus?
         if parent {
             guard readLogicKeyboardFocus(runtime: runtime).readsAsNoEditor,
                   let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime),
@@ -5565,10 +5619,14 @@ extension AccessibilityChannel {
                           ExactTrackNameAdapter.coupledStripSelected(for: header) != false,
                           ordinaryWindowIsFocused() else { return false }
                     if parent {
-                        guard let heldApp, let focus: AXUIElement = AXHelpers.getAttribute(
-                            heldApp, kAXFocusedUIElementAttribute, runtime: runtime.ax),
-                            readLogicKeyboardFocus(of: focus, runtime: runtime).readsAsNoEditor else { return false }
-                        previousFocus = focus
+                        guard let heldApp else { return false }
+                        switch projectFocus(heldApp, runtime: runtime, target: window) {
+                        case .element(let focus):
+                            guard readLogicKeyboardFocus(of: focus, runtime: runtime).readsAsNoEditor else { return false }
+                            previousFocus = .element(focus)
+                        case .absent(let project): previousFocus = .absent(project)
+                        case .missing, .failed: return false
+                        }
                     } else { attempted = true }
                     return true
                 })
@@ -5596,7 +5654,9 @@ extension AccessibilityChannel {
                 return refusal("Ordinary rename menu did not expose its observed name editor")
             }
             func stackEditorIsBound() -> Bool {
-                guard let previousFocus, !CFEqual(previousFocus, editor), let stackRail,
+                guard let previousFocus else { return false }
+                if case .element(let before) = previousFocus, CFEqual(before, editor) { return false }
+                guard let stackRail,
                       AXHelpers.getRole(editor, runtime: runtime.ax) == kAXTextFieldRole as String,
                       let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime),
                       CFEqual(rail, stackRail),
@@ -5680,22 +5740,36 @@ extension AccessibilityChannel {
                     // Never send Return into a different focus. Verify the original
                     // physical target and coupled footprint instead; an ack, preview,
                     // newer name or lost project/selection/gate cannot satisfy this.
+                    func settledFocus() -> ProjectFocus? {
+                        let reading = projectFocus(heldApp, runtime: runtime, target: window)
+                        switch reading {
+                        case .absent where parent: return reading
+                        case .element(let element):
+                            guard !CFEqual(element, editor),
+                                  case .notTextEditing = readLogicKeyboardFocus(of: element, runtime: runtime)
+                            else { return nil }
+                            return reading
+                        default: return nil
+                        }
+                    }
+                    func stillSettled(_ before: ProjectFocus) -> Bool {
+                        guard let after = settledFocus() else { return false }
+                        switch (before, after) {
+                        case let (.element(a), .element(b)), let (.absent(a), .absent(b)): return CFEqual(a, b)
+                        default: return false
+                        }
+                    }
                     guard physical != nil || parent,
                           runtime.logicProPID() == heldPID, runtime.focusedApplicationPID() == heldPID,
                           processRuntime.logicIsFrontmost(),
                           let currentApp = AXLogicProElements.appRoot(runtime: runtime), CFEqual(currentApp, heldApp),
-                          let committedFocus: AXUIElement = AXHelpers.getAttribute(
-                            heldApp, kAXFocusedUIElementAttribute, runtime: runtime.ax),
-                          !CFEqual(committedFocus, editor), !parent || ordinaryWindowIsFocused(),
-                          case .notTextEditing = readLogicKeyboardFocus(of: committedFocus, runtime: runtime),
+                          let committedFocus = settledFocus(), !parent || ordinaryWindowIsFocused(),
                           targetStillHeld(requiringExclusiveSelection: true),
                           let after = readHeldName(), after.utf8.elementsEqual(desired.utf8),
                           ExactTrackNameAdapter.coupledWritePermitted(allowOwnPreview: true),
                           targetStillHeld(requiringExclusiveSelection: true),
                           let finalName = readHeldName(), finalName.utf8.elementsEqual(after.utf8),
-                          let finalFocus: AXUIElement = AXHelpers.getAttribute(
-                            heldApp, kAXFocusedUIElementAttribute, runtime: runtime.ax), CFEqual(finalFocus, committedFocus),
-                          case .notTextEditing = readLogicKeyboardFocus(of: finalFocus, runtime: runtime),
+                          stillSettled(committedFocus),
                           runtime.logicProPID() == heldPID, runtime.focusedApplicationPID() == heldPID,
                           processRuntime.logicIsFrontmost() else {
                         return refusal("Ordinary rename editor closed without a verified held-target commit")
@@ -5874,7 +5948,7 @@ extension AccessibilityChannel {
         var reading = focus()
         var attempt = 1
         // A passive strip focus is not the editor yet, exactly like an ordinary focus.
-        while reading.readsAsNoEditor,
+        while reading != .noFocus, reading.readsAsNoEditor,
               attempt < focusWaitAttempts {
             mouseRuntime.sleepMicros(focusWaitMicros)
             reading = focus()
@@ -5916,6 +5990,7 @@ extension AccessibilityChannel {
         func describe(_ reading: LogicKeyboardFocus) -> String {
             switch reading {
             case .textEditing(let role, _): return role
+            case .noFocus: return "none"
             case .notTextEditing: return "not_text_editing"
             case .passiveInsertionPoint(let role): return "passive_insertion_point_\(role)"
             case .unreadable(let stage): return "unreadable_\(stage)"

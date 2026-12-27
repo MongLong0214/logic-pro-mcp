@@ -275,3 +275,13 @@ func renameTypingStopsWhenTheFocusTurnsUnreadableMidName(
     #expect(recorder.typed == "MCP")
     #expect(recorder.keyEvents.isEmpty)
 }
+
+@Test func renameTypingNeverWaitsThroughNoFocusForAnotherField() {
+    let recorder = RenameKeyRecorder()
+    let outcome = AccessibilityChannel.typeRenameName("A",
+        focus: { recorder.sleeps.isEmpty ? .noFocus : textField }, mouseRuntime: recorder.runtime())
+    #expect(outcome == .textFocusNotReached(.noFocus))
+    #expect(recorder.sleeps.isEmpty)
+    #expect(recorder.unicodeEvents.isEmpty)
+    #expect(recorder.keyEvents.isEmpty)
+}

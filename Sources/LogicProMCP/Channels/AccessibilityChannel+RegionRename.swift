@@ -56,12 +56,11 @@ extension AccessibilityChannel {
             return refused(.readbackUnavailable, "The project window could not be verified.")
         }
         func focusAllowsRename() -> Bool {
-            let focus: Result<AXUIElement?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
-                app, kAXFocusedUIElementAttribute, runtime: runtime.ax)
-            guard case .success(let field) = focus,
-                  let current: AXUIElement = AXHelpers.getAttribute(app, kAXMainWindowAttribute, runtime: runtime.ax),
+            let focus = projectFocus(app, runtime: runtime, target: window)
+            guard let current: AXUIElement = AXHelpers.getAttribute(app, kAXMainWindowAttribute, runtime: runtime.ax),
                   CFEqual(window, current) else { return false }
-            guard let field else { return true }
+            if case .failed = focus { return false }
+            guard case .element(let field) = focus else { return true }
             guard let role = AXHelpers.getRole(field, runtime: runtime.ax), !role.isEmpty else { return false }
             return role != kAXTextFieldRole
         }
@@ -153,10 +152,11 @@ extension AccessibilityChannel {
             guard ownsEditor() else { return false }
             _ = AXHelpers.performAction(editor, kAXCancelAction, runtime: runtime.ax)
             await settle()
-            let focus: Result<AXUIElement?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
-                app, kAXFocusedUIElementAttribute, runtime: runtime.ax)
-            guard case .success(let after) = focus else { return false }
-            return after.map { !CFEqual($0, editor) } ?? true
+            switch projectFocus(app, runtime: runtime, target: window) {
+            case .element(let after): return !CFEqual(after, editor)
+            case .missing, .absent: return true
+            case .failed: return false
+            }
         }
         guard (AXHelpers.getValue(editor, runtime: runtime.ax) as? String).map({ $0.utf8.elementsEqual(expected.utf8) }) == true,
               AXHelpers.isAttributeSettable(editor, kAXValueAttribute, runtime: runtime.ax) == true,
