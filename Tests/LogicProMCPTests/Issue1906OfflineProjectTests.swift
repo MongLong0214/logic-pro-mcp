@@ -195,6 +195,24 @@ struct Issue1906OfflineProjectTests {
         #expect(!out.success && out.json["error"] as? String == "readback_mismatch" && out.json["state"] as? String == "C")
     }
 
+    @Test func missingKeyboardOwnerDoesNotAbortVerification() async throws {
+        let watch = OfflineProjectEditor.Session.OpenWatch(logic: .current, keyboardOwner: { nil })
+        #expect(watch == nil)
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let src = try Base.makeProject(in: dir)
+        let dst = dir.appendingPathComponent("Unwatched.logicx")
+        let request = try OfflineProjectEditor.parseProjectMode(.saveAs, params: params(["source": src.path, "destination": dst.path]))
+        let logic = Base.FakeLogic()
+        var session = logic.session()
+        session.watchOpen = { { watch?.finish() } }
+        let out = await OfflineProjectEditor.runGated(request, session: session)
+        #expect(out.success)
+        #expect(logic.log == ["open", "save", "close", "open", "save", "close"])
+        #expect(out.json["front_taken_ms"] is NSNull)
+        #expect(out.json["front_watch"] as? String == "unavailable")
+    }
+
     @Test func backgroundConfigurationAndFocusRecovery() {
         for hidden in [true, false] {
             let config = OfflineProjectEditor.Session.openConfiguration(hidden: hidden)

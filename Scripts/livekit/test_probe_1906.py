@@ -49,6 +49,48 @@ class BackgroundTests(TestCase):
         self.assertCountEqual([point for batch in probe.BATCHES.values() for point in batch],
                               list(probe.OFFLINE) + probe.POINTS)
 
+    def test_file_parts_are_disjoint_with_one_watch_comparison_each(self):
+        parts = [probe.file_part(part) for part in ("1/2", "2/2")]
+        self.assertEqual(parts[0] + parts[1], list(probe.OFFLINE))
+        self.assertEqual([len(set(p) & probe.WATCH_ROWS) for p in parts], [1, 1])
+
+    def test_watch_control_has_own_copy_and_keeps_primary_verdict(self):
+        import argparse
+        import json
+        point = "file.send_remove"
+        with TemporaryDirectory() as root:
+            args = argparse.Namespace(out=Path(root), binary="build", only=probe.file_part("1/2"))
+            def record(directory, watch):
+                call = dict(call="project.offline_edit", params=dict(destination=str(directory / (point + ".logicx"))),
+                            reply=dict(verified=True, front_taken_ms=0 if watch else None))
+                sample = dict(point=point, sender_ok=not watch, front_ok=True, delivery_ok=True,
+                              operation=dict(gap=.3 if watch else .12, duration=10, blocked=[.1, "HID"], phases=[]))
+                (directory / "records.jsonl").write_text(json.dumps(call) + "\n" + json.dumps(sample) + "\n")
+            record(args.out, True)
+            def control(options, verdict, *, deadline, watch):
+                self.assertFalse(watch)
+                self.assertEqual(options.only, [point])
+                options.out.mkdir()
+                record(options.out, watch)
+                verdict[point] = ""
+            results = {point: "late"}
+            with patch.object(probe, "run", side_effect=control), patch.object(probe.signal, "alarm"):
+                probe.compare_watch(args, results, probe.time.monotonic() + 200)
+            self.assertEqual(results[point], "late")
+            pair = json.loads((args.out / "records.jsonl").read_text().splitlines()[-1])
+            self.assertTrue(pair["watch_comparison_valid"])
+            self.assertEqual(pair["without_watch"]["gap_ms"], 120)
+
+    def test_eq_observes_actual_enable_label_and_nested_checkbox(self):
+        self.tree.update(editor=["table"], table=["row"], row=["cell"], cell=["label", "group"], group=["box"])
+        self.fields.update(table=dict(AXRole="AXTable", AXRows=["row"]), cell=dict(AXRole="AXCell"),
+                           label=dict(AXRole="AXStaticText", AXValue="Peak 1 On/Off:"),
+                           box=dict(AXRole="AXCheckBox", AXValue=1))
+        self.it.eq_controls("editor", "background")
+        evidence = self.it.note.call_args.kwargs["eq_controls"]
+        self.assertIn("Peak 1 On/Off:", str(evidence))
+        self.assertIn("AXCheckBox", str(evidence))
+
     def test_timeout_resumes_only_proved_points_on_same_build(self):
         previous = dict(identity="one", passed=["file.output", "tracks.mute"])
         results = dict.fromkeys(["file.output", "tracks.mute", "tracks.arm", "plugins.set_bypass_verified"], "not run")
