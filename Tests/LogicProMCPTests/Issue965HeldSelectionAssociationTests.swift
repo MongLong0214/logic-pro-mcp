@@ -2282,6 +2282,12 @@ struct Issue965HeldSelectionAssociationTests {
             }
             if CFEqual(element, output) || CFEqual(element, audio), action == kAXPressAction as String {
                 probe.leafPresses += 1
+                if fault == "output_end" {
+                    for (index, strip) in f.strips.enumerated() {
+                        let shift: CGFloat = CFEqual(element, output) ? 0 : 800
+                        f.builder.setFrame(strip, x: CGFloat(index) * 100 + shift, y: 100, width: 100, height: 300)
+                    }
+                }
                 if probe.firstLeafChildrenRead == nil { probe.firstLeafChildrenRead = probe.viewChildrenReads }
                 if nativeViewport, CFEqual(element, audio) {
                     f.builder.setAttribute(horizontal, kAXValueAttribute as String, NSNumber(value: 0))
@@ -2328,6 +2334,11 @@ struct Issue965HeldSelectionAssociationTests {
                 }
             }
             return probe.referenceCurrent
+        }
+        if fault == "output_end" {
+            for (index, strip) in f.strips.enumerated() {
+                f.builder.setFrame(strip, x: CGFloat(index) * 100 + 400, y: 100, width: 100, height: 300)
+            }
         }
         let recovered: Bool
         if fault.contains("_initial_observation") {
@@ -2420,6 +2431,11 @@ struct Issue965HeldSelectionAssociationTests {
                 #expect(held.observedMixerViewportGeometry()?.frames == geometry.frames)
             }
         }
+    }
+
+    @Test func outputEndRestorationDoesNotScrollBackToAudio() async throws {
+        let probe = try await Self.runMixerViewportRecovery("output_end")
+        #expect(probe.leafPresses == 1)
     }
 
     @Test("Scroll To actions renew native scope after deciding reads and clean up a failed opening",

@@ -2165,6 +2165,8 @@ extension AccessibilityChannel {
                    let current = currentViewport(), Self.sameViewport(current, viewport),
                    await referenceIsCurrent() { effects.restoration = "restored" }
             }
+            let displaced = original.horizontal == nil
+                && observedMixerViewportGeometry().map({ !$0.hasSameViewportPosition(as: original) }) == true
             for (name, labels) in [("output", AXLocalePolicy.mixerScrollToOutputsMenuItem), ("audio", AXLocalePolicy.mixerTypeFilterAudio)] {
                 recoveryStage = name + "_view_action"
                 guard childMenus(view)?.isEmpty == true,
@@ -2216,6 +2218,10 @@ extension AccessibilityChannel {
                 } while true
                 guard childMenus(view)?.isEmpty == true, scopeHeld() else { return false }
                 effects.changed.append("mixer_scroll_to_" + name)
+                // A wide All view may have started at Outputs with no exposed
+                // scrollbar. Audio would undo this exact return to the saved bank.
+                if name == "output", displaced,
+                   observedMixerViewportGeometry()?.hasSameViewportPosition(as: original) == true { break }
             }
             recoveryStage = "final_geometry_read"
             guard var final = observedMixerViewportGeometry() else { return false }
@@ -2339,6 +2345,35 @@ extension AccessibilityChannel {
                       InputAssignment.classifiedMenuTitle(label)?.busOutputAssignment != nil else { return nil }
             }
             return instrument
+        }
+
+        private var routingCandidates: [Int: AXUIElement]?
+
+        func nominateRoutingCandidates(from population: SessionPopulationObservation.FreshPopulation) {
+            guard population.mixerPresentation?.mode == "all", routingCandidates == nil else { return }
+            // Cancel retired the old input owner. Never transfer its slot or
+            // binding. Nominate only from live names under the held headers.
+            routingCandidates = [:]
+            guard let tracks = population.tracks, tracks.count == headers.count,
+                  population.strips?.count == strips.count,
+                  zip(tracks, headers).allSatisfy({ row, header in
+                      guard let owner = row.physicalBinding else { return false }
+                      return CFEqual(owner.header, header) && CFEqual(owner.window, window)
+                          && owner.document.utf8.elementsEqual(document.utf8)
+                  }) else { return }
+            var labels: [String?] = []
+            for strip in strips {
+                guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
+                      case .success(let label?) = AXPluginInstanceIdentity.stripNameResult(strip, runtime: logic.ax)
+                else { return }
+                labels.append(label)
+            }
+            let names = tracks.map(\.name)
+            for index in headers.indices where index != originalIndex {
+                if let i = Self.allViewCandidate(index: index, tracks: names, strips: labels, input: { _ in nil }) {
+                    routingCandidates?[index] = strips[i]
+                }
+            }
         }
 
         // All interleaves trackless strips with tracks in a different order.
@@ -3240,8 +3275,11 @@ extension AccessibilityChannel {
                 eligibleChallenges.removeAll { $0 == preferredIndex }
                 eligibleChallenges.insert(preferredIndex, at: 0)
             }
-            var proposals: [Int: AXUIElement] = [:]
-            let allView = allHeldHeaders && challengePopulation?.mixerPresentation?.mode == "all"
+            // Checked input renewal needs a new reciprocal challenge in the
+            // same All view. Nominations do not grant a new pair.
+            var proposals = routingCandidates ?? [:]
+            let allView = allHeldHeaders && (challengePopulation?.mixerPresentation?.mode == "all"
+                || routingCandidates != nil)
             if allView, let population = challengePopulation {
                 proposals = allViewCandidates(population)
                 if !proposals.isEmpty, preferredIndex == nil, let tracks = population.tracks {

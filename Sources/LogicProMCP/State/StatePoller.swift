@@ -407,11 +407,8 @@ actor StatePoller {
                 Log.info("Fresh population acceptance unavailable: project or occlusion boundary changed during navigation", subsystem: "poller")
                 throw SessionPopulationObservation.AcquisitionError.ownershipLost
             }
-            guard let accepted = await cache.acceptFreshPopulation(population, ifCurrent: acceptanceBoundary,
-                request: request, stoppingWhen: stop) else {
-                try SessionPopulationObservation.requireOwnedAcquisition()
-                throw SessionPopulationObservation.AcquisitionError.ownershipLost
-            }
+            let accepted = try await cache.acceptOwnedPopulation(population, started: before,
+                request: request, stoppingWhen: stop)
             let capture = await SessionPopulationObservation.capture(
                 cache: cache, targetRegistry: targetRegistry, fileReader: runtime.projectFileReader,
                 requestedProjectRef: request.projectRef, accepted: accepted, stoppingWhen: stop

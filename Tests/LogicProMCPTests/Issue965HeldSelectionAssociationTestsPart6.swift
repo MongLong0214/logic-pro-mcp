@@ -1145,7 +1145,7 @@ extension Issue965HeldSelectionAssociationTests {
     }
 
     @Test("All view probes only unique candidates and fences physical references across both reads",
-          arguments: ["restored", "duplicate", "duplicate_return", "wrong_header", "scroll_refused", "moved", "no_hint", "one_hint", "expanded_parent"])
+          arguments: ["restored", "duplicate", "duplicate_return", "wrong_header", "scroll_refused", "moved", "no_hint", "one_hint", "expanded_parent", "routing_renewal"])
     func allViewThirtyStrips(profile: String) async throws {
         let f = try Fixture(withViewport: true, fourTracks: true, extraMixerStrips: 26)
         defer { f.removeBundle() }
@@ -1210,6 +1210,23 @@ extension Issue965HeldSelectionAssociationTests {
                 project: .init(name: "Selection fixture", filePath: f.bundle.path),
                 tracks: tracks, strips: strips, fileTrackCount: 4, beganAt: Date(), endedAt: Date(),
                 stable: true, mixerPresentation: .init(mode: "all"))
+            if profile == "routing_renewal" {
+                let header = try #require(tracks[2].physicalBinding)
+                var retired = before
+                retired.strips?[13].physicalBinding = .init(window: f.window, mixer: f.mixer,
+                    strip: f.builder.element(1_965_889), document: held.document)
+                for i in strips.indices {
+                    let name = try #require(strips[i].name)
+                    f.builder.setAttribute(f.builder.element(f.nameFieldID(i)), kAXValueAttribute as String, name)
+                }
+                held.nominateRoutingCandidates(from: retired)
+                let renewed = await held.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                    allHeldHeaders: true, prioritizingHeader: header, observingPeerHeaders: [header])
+                #expect(f.mixerSelectionWrites.map { write in f.strips.firstIndex { CFEqual($0, write) } ?? -1 } == [13, 0])
+                #expect(renewed.contains { $0.track.matches(header) && CFEqual($0.strip.strip, f.strips[13]) })
+                #expect(held.effects.restoration == "restored")
+                return
+            }
             let pairs = await held.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
                 allHeldHeaders: true, challengePopulation: before)
             let written = f.mixerSelectionWrites.map { write in f.strips.firstIndex { CFEqual($0, write) } ?? -1 }
