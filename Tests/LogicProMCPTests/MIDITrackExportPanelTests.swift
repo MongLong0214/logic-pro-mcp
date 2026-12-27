@@ -13,7 +13,6 @@ private struct MIDIExportPanelFixture {
     let window: AXUIElement
     let panel: AXUIElement
     let runtime: AXLogicProElements.Runtime
-    let keyboard: MIDITrackExportPanel.Keyboard
 
     init(destination: URL, fault: String = "") {
         let b = builder
@@ -107,6 +106,9 @@ private struct MIDIExportPanelFixture {
             else { b.setChildren(list, []) }
             b.setChildren(b.element(37), [name, save, cancel, popup, browser])
         }
+        if ["marker", "icons", "outline", "where_fallback", "where_name", "where_delayed", "where_drift"].contains(fault) {
+            b.setChildren(list, [folder])
+        }
         let renewed = b.element(47)
         b.setRole(renewed, "AXMenuItem")
         b.setAttribute(renewed, kAXTitleAttribute as String, "모든 MIDI 트랙을 MIDI 파일로…")
@@ -116,7 +118,15 @@ private struct MIDIExportPanelFixture {
         b.setAttribute(path, kAXValueAttribute as String, "")
         runtime = b.makeLogicRuntime(appElement: app, attributeValueHandler: { element, attribute in
             if fault == "where_delayed", CFEqual(element, b.element(38)), attribute == "AXValue",
-               b.attributeValue(app, "folder_ready") == nil { return "previous" as NSString }
+               b.attributeValue(app, "folder_ready") == nil {
+                b.setAttribute(app, "folder_ready", true)
+                return "previous" as NSString
+            }
+            if ["marker", "icons", "outline", "where_fallback", "where_name", "where_delayed", "where_drift"].contains(fault),
+               CFEqual(element, folder), attribute == "AXURL" {
+                return (try? FileManager.default.contentsOfDirectory(at: destination.deletingLastPathComponent(),
+                    includingPropertiesForKeys: nil))?.first(where: { $0.hasDirectoryPath }) as NSURL?
+            }
             if fault == "cold", CFEqual(element, folder), attribute == "AXURL",
                b.attributeValue(app, "folder_ready") == nil {
                 b.setAttribute(app, "folder_ready", true)
@@ -165,19 +175,7 @@ private struct MIDIExportPanelFixture {
             }
             return nil
         }, setAttributeHandler: { element, attribute, value in
-            if fault == "cold", CFEqual(element, name), attribute == "AXValue",
-               b.attributeValue(app, "folder_ready") == nil {
-                b.setAttribute(save, "AXEnabled", false)
-            }
             b.setAttribute(element, attribute, value)
-            if CFEqual(element, name), attribute == "AXSelectedText", value as? String == "/" {
-                b.setChildren(panel, splitLayout ? [b.element(37), go] : [name, save, cancel, browser, go])
-                b.setAttribute(app, "AXFocusedUIElement", fault == "lost_field" ? name : path)
-                let close = b.element(33)
-                b.setRole(close, "AXButton")
-                b.setAttribute(close, "AXIdentifier", "CloseButton")
-                b.setChildren(go, [path, close])
-            }
             return true
         }, performActionHandler: { element, action in
             if fault == "stale_mark" || fault == "really_disabled" {
@@ -200,6 +198,11 @@ private struct MIDIExportPanelFixture {
                 }
                 b.setAttribute(app, "AXWindows", ["standing_tag", "panel_tag"].contains(fault) ? [tag, window, panel] : [window, panel])
                 b.setAttribute(app, kAXFocusedWindowAttribute as String, panel)
+                if fault == "replaced_panel" { b.setAttribute(app, "AXWindows", [window, b.element(20)]) }
+                if fault == "other_focused_window" {
+                    b.setAttribute(app, "AXWindows", [window, panel, b.element(22)])
+                    b.setAttribute(app, "AXMainWindow", b.element(22))
+                }
                 if fault == "changed_document" { b.setAttribute(window, kAXDocumentAttribute as String, "file:///other.logicx/") }
             }
             if CFEqual(element, save), fault == "replace" {
@@ -219,6 +222,8 @@ private struct MIDIExportPanelFixture {
             if CFEqual(element, save) || CFEqual(element, cancel) {
                 b.setAttribute(element, "presses", (b.attributeValue(element, "presses") as? Int ?? 0) + 1)
                 if CFEqual(element, save) {
+                    guard let value = b.attributeValue(name, "AXValue") as? String, value.hasPrefix("LPM-") else { return false }
+                    let output = destination.deletingLastPathComponent().appendingPathComponent(value)
                     if fault == "disk" || fault == "saved_alert" {
                         let alert = b.element(42)
                         b.setRole(alert, "AXWindow")
@@ -228,7 +233,7 @@ private struct MIDIExportPanelFixture {
                         b.setRole(ok, "AXButton")
                         b.setChildren(alert, [ok])
                         if fault == "saved_alert" {
-                            try? panelSMF.write(to: destination)
+                            try? panelSMF.write(to: output)
                             b.setRole(b.element(44), "AXWindow")
                             b.setAttribute(app, "AXWindows", [window, b.element(44), alert])
                         } else {
@@ -240,7 +245,7 @@ private struct MIDIExportPanelFixture {
                         // The first export after Logic starts: a window without label or button, gone a moment later.
                         let passing = b.element(44)
                         b.setRole(passing, "AXWindow")
-                        try? panelSMF.write(to: destination)
+                        try? panelSMF.write(to: output)
                         b.setAttribute(app, "AXWindows", [window, passing])
                         // A passing window can own main until the project
                         // returns. The standing passive window never does.
@@ -249,7 +254,7 @@ private struct MIDIExportPanelFixture {
                     }
                     if fault != "missing" {
                         let data = fault == "truncated" || fault == "growing" ? Data(panelSMF.dropLast()) : panelSMF
-                        try? data.write(to: destination)
+                        try? data.write(to: output)
                     }
                     if ["slow", "stays", "stuck", "missing"].contains(fault) { return true }
                 } else if fault == "stuck" { return true }
@@ -258,33 +263,13 @@ private struct MIDIExportPanelFixture {
             }
             return true
         })
-        keyboard = .init(post: { key, _ in
-            let extras = fault == "unreadable_identifier" ? [b.element(18)] : []
-            guard key == 36, fault != "keyboard_refused" else { return false }
-            if splitLayout, fault != "split",
-               let files = try? FileManager.default.contentsOfDirectory(at: destination.deletingLastPathComponent(), includingPropertiesForKeys: nil),
-               let marker = files.first {
-                b.setAttribute(folder, "AXURL", marker as NSURL)
-            }
-            if key == 36 {
-                b.setAttribute(app, "returns", (b.attributeValue(app, "returns") as? Int ?? 0) + 1)
-                b.setChildren(panel, splitLayout ? [b.element(37)] : [name, save, cancel, browser] + extras)
-                if fault == "retiring_go" || fault == "persistent_retiring_go" { b.setChildren(panel, [name, save, cancel, browser, go]) }
-                if fault == "replaced_panel" { b.setAttribute(app, kAXWindowsAttribute as String, [window, b.element(20)]) }
-                if fault == "other_focused_window" {
-                    b.setAttribute(app, kAXWindowsAttribute as String, [window, panel, b.element(22)])
-                    b.setAttribute(app, kAXMainWindowAttribute as String, b.element(22))
-                }
-            }
-            return fault != "keyboard_refused"
-        })
     }
 
     func driver(onPoll: @escaping @MainActor (Int) -> Void = { _ in }) -> MIDITrackExportPanel {
         let start = ContinuousClock.now
         var polls = 0
         return .init(window: window, document: "file:///fixture.logicx/", runtime: runtime,
-              keyboard: keyboard, permittingAction: { true },
+              permittingAction: { true },
               now: { start.advanced(by: .milliseconds(polls * 100)) }, deadline: start.advanced(by: .seconds(25)),
               sleep: { _ in polls += 1; onPoll(polls) })
     }
@@ -299,16 +284,7 @@ private struct MIDIExportPanelFixture {
     var cancelPresses: Int { builder.attributeValue(builder.element(11), "presses") as? Int ?? 0 }
 }
 
-@MainActor @Test func midiExportPanelWaitsForARetiringGoToSheetWithoutRepeatingActions() async throws {
-    let temporary = try ExportTemporaryFiles.temporaryExportFile()
-    defer { ExportTemporaryFiles.cleanupTemporaryExportFile(temporary) }
-    let f = MIDIExportPanelFixture(destination: temporary.fileURL, fault: "retiring_go")
-    try await f.driver().exportAll(to: temporary.fileURL)
-    #expect(f.savePresses == 1 && f.cancelPresses == 0)
-    #expect(f.builder.attributeValue(f.app, "returns") as? Int == 1)
-}
-
-@MainActor @Test(arguments: ["", "split", "marker", "cold", "icons", "outline", "where_name", "where_url", "where_fallback"]) func midiExportPanelUsesFolderThenBasenameAndSavesOnlyOnce(layout: String) async throws {
+@MainActor @Test(arguments: ["", "where_delayed", "split", "marker", "cold", "icons", "outline", "where_name", "where_url", "where_fallback"]) func midiExportPanelUsesUniqueBasenameAndSavesOnlyOnce(layout: String) async throws {
     let temporary = try ExportTemporaryFiles.temporaryExportFile()
     defer { ExportTemporaryFiles.cleanupTemporaryExportFile(temporary) }
     let f = MIDIExportPanelFixture(destination: temporary.fileURL, fault: layout)
@@ -317,14 +293,16 @@ private struct MIDIExportPanelFixture {
     try await MIDIExportContext.$ui.withValue(ui) { try await driver.exportAll(to: temporary.fileURL) }
     #expect(ui.panel == "closed")
     #expect(f.savePresses == 1 && f.cancelPresses == 0)
-    #expect(f.builder.attributeValue(f.builder.element(17), kAXValueAttribute as String) as? String == temporary.directoryURL.resolvingSymlinksInPath().path + "/")
-    #expect(f.builder.attributeValue(f.builder.element(9), kAXValueAttribute as String) as? String == temporary.fileURL.lastPathComponent)
+    let generated = try #require(f.builder.attributeValue(f.builder.element(9), "AXValue") as? String)
+    #expect(generated.hasPrefix("LPM-") && generated.hasSuffix(".mid"))
+    #expect(f.builder.attributeValue(f.app, "returns") == nil)
+    #expect(try Data(contentsOf: temporary.fileURL) == panelSMF)
     do { try await driver.exportAll(to: temporary.fileURL); Issue.record("Repeated export was admitted") } catch { }
     #expect(f.savePresses == 1)
     #expect(f.pressed == [7, 10])
 }
 
-@MainActor @Test(arguments: ["lost_field", "preexisting", "wrong_folder", "changed_document", "replaced_panel", "keyboard_refused", "unreadable_identifier", "unreadable_role", "persistent_retiring_go", "deeper_selected", "other_focused_window", "replaced_go", "late_panel_replaced", "late_folder", "late_name", "where_prefix", "where_conflict", "where_drift"])
+@MainActor @Test(arguments: ["wrong_folder", "late_folder", "where_prefix", "where_conflict", "where_drift", "deeper_selected", "preexisting", "changed_document", "replaced_panel", "unreadable_identifier", "unreadable_role", "other_focused_window", "late_panel_replaced", "late_name"])
 func midiExportPanelRefusesWrongOwnershipAndDestination(fault: String) async throws {
     let temporary = try ExportTemporaryFiles.temporaryExportFile()
     defer { ExportTemporaryFiles.cleanupTemporaryExportFile(temporary) }
@@ -338,12 +316,10 @@ func midiExportPanelRefusesWrongOwnershipAndDestination(fault: String) async thr
         }
     }
     #expect(f.savePresses == 0)
-    if fault == "late_folder" || fault == "late_name" {
+    if fault == "late_name" {
         let changed = try #require(f.builder.attributeValue(f.app, "late_destination_changed") as? Bool)
         #expect(changed)
     }
-    if fault == "replaced_go" || fault == "lost_field" { #expect(f.builder.attributeValue(f.app, "returns") == nil) }
-    if fault == "persistent_retiring_go" { #expect(f.builder.attributeValue(f.app, "returns") as? Int == 1) }
     if fault == "preexisting" || fault == "replaced_panel" { #expect(f.cancelPresses == 0) }
 }
 
@@ -364,7 +340,7 @@ func midiExportPanelRefusesWrongOwnershipAndDestination(fault: String) async thr
     #expect(f.savePresses == 1)
 }
 
-@MainActor @Test(arguments: ["duplicate", "replace", "lost_field", "keyboard_refused"])
+@MainActor @Test(arguments: ["duplicate", "replace"])
 func midiExportCancelsOnlyOwnedSurfaces(fault: String) async throws {
     let temporary = try ExportTemporaryFiles.temporaryExportFile()
     defer { ExportTemporaryFiles.cleanupTemporaryExportFile(temporary) }
@@ -377,7 +353,7 @@ func midiExportCancelsOnlyOwnedSurfaces(fault: String) async throws {
         if fault == "replace" { #expect(String(describing: error).contains("파일 대치")) }
         #expect(ui.panel == (fault == "duplicate" ? "not_opened" : "closed"))
         let actions = f.pressed
-        #expect(actions == (fault == "duplicate" ? [] : fault == "replace" ? [7, 10, 35, 11] : [7, 33, 11]))
+        #expect(actions == (fault == "duplicate" ? [] : [7, 10, 35, 11]))
     }
 }
 
@@ -399,20 +375,7 @@ func midiExportRefreshesAStaleDisabledMenuItem(fault: String) async throws {
     }
 }
 
-@MainActor @Test func midiDestinationFailureReportsTheContradictoryFolder() async throws {
-    let temporary = try ExportTemporaryFiles.temporaryExportFile()
-    defer { ExportTemporaryFiles.cleanupTemporaryExportFile(temporary) }
-    let f = MIDIExportPanelFixture(destination: temporary.fileURL, fault: "wrong_folder")
-    do {
-        try await f.driver().exportAll(to: temporary.fileURL)
-        Issue.record("Saved to another folder")
-    } catch {
-        #expect(String(describing: error).contains("selected_directory_conflict"))
-        #expect(f.cancelPresses == 1 && f.savePresses == 0)
-    }
-}
-
-@MainActor @Test(arguments: ["slow", "stays", "stuck", "growing", "missing", "truncated", "disk", "where_delayed", "passing_window"])
+@MainActor @Test(arguments: ["slow", "stays", "stuck", "growing", "missing", "truncated", "disk", "passing_window"])
 func midiSaveObservesBothArtifactAndPanel(fault: String) async throws {
     let temporary = try ExportTemporaryFiles.temporaryExportFile()
     defer { ExportTemporaryFiles.cleanupTemporaryExportFile(temporary) }
@@ -421,16 +384,17 @@ func midiSaveObservesBothArtifactAndPanel(fault: String) async throws {
     let driver = f.driver { tick in
         polls = tick
         if tick == 125 {
-            if fault == "where_delayed" { f.builder.setAttribute(f.app, "folder_ready", true) }
             if fault == "slow" || fault == "passing_window" { f.builder.setAttribute(f.app, "AXWindows", [f.window]) }
             if fault == "passing_window" { f.builder.setAttribute(f.app, "AXMainWindow", f.window) }
-            if fault == "growing" { try? panelSMF.write(to: temporary.fileURL) }
+            if fault == "growing", let name = f.builder.attributeValue(f.builder.element(9), "AXValue") as? String {
+                try? panelSMF.write(to: temporary.directoryURL.appendingPathComponent(name))
+            }
         }
     }
     let ui = MIDIExportUI()
     do {
         try await MIDIExportContext.$ui.withValue(ui) { try await driver.exportAll(to: temporary.fileURL) }
-        #expect(["slow", "stays", "stuck", "growing", "where_delayed", "passing_window"].contains(fault))
+        #expect(["slow", "stays", "stuck", "growing", "passing_window"].contains(fault))
         #expect(polls >= 125 && polls < 250)
         #expect(ui.panel == (fault == "stuck" ? "still_open" : "closed"))
     } catch {

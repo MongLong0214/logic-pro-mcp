@@ -254,34 +254,64 @@ def measure(it, check):
         title = it.get(dialog, "AXTitle")
         if not title or it.copy.stem not in title or dialog in baseline or [w for w in windows() if w not in baseline] != [dialog]:
             raise RuntimeError("unproven bounce dialog")
-        if unique:
-            boxes = [b for area in it.ax.children(dialog) if it.get(area, "AXRole") == "AXScrollArea"
-                     for b, _ in it.ax.walk(area, 4) if it.get(b, "AXRole") == "AXCheckBox"]
-            def matches(b, key):
-                return any(it.L.matches(it.get(b, attr), key) for attr in ("AXTitle", "AXDescription"))
-            pcm, = [b for b in boxes if matches(b, "bounceUncompressedDestination")]
-            add, = [b for b, _ in it.ax.walk(dialog, 3) if it.get(b, "AXRole") == "AXCheckBox"
-                    and matches(b, "bounceAddToProjectSetting")]
-            wanted = [pcm]
-            if way == "multi":
-                mp3, = [b for b in boxes if "MP3" in (it.get(b, "AXDescription"), it.get(b, "AXTitle"))]
-                wanted.append(mp3)
-            for box in [pcm] + [b for b in boxes if b != pcm] + [add]:
-                value = it.get(box, "AXValue")
-                if value not in (0, 1):
-                    raise RuntimeError("unreadable bounce destination")
-                if value != (box in wanted):
-                    it.ax.perform(box, "AXPress")
-                    wait(lambda: it.get(box, "AXValue") == (box in wanted))
-            options = [it.get(b, "AXValue") for b, _ in it.ax.walk(dialog, 4)
-                       if it.get(b, "AXRole") == "AXPopUpButton"]
-            expected = 2 if any(str(v).casefold() == "split" for v in options) else 1
-            expected += len(wanted) - 1
-            print("PCM options", options, "expected", expected, flush=True)
-        ok, = [b for b, _ in it.ax.walk(dialog, 6) if it.get(b, "AXRole") == "AXButton"
-               and any(it.L.matches(it.get(b, attr), "okButton") for attr in ("AXTitle", "AXDescription"))]
-        if it.ax.perform(ok, "AXPress"):
-            raise RuntimeError("bounce settings OK failed")
+        it.export_pending = True
+        try:
+            if unique:
+                def controls():
+                    boxes = [b for area in it.ax.children(dialog) if it.get(area, "AXRole") == "AXScrollArea"
+                             for b, _ in it.ax.walk(area, 4) if it.get(b, "AXRole") == "AXCheckBox"]
+                    add = [b for b, _ in it.ax.walk(dialog, 3) if it.get(b, "AXRole") == "AXCheckBox"
+                           and any(it.L.matches(it.get(b, key), "bounceAddToProjectSetting")
+                                   for key in ("AXDescription", "AXTitle"))]
+                    if len(add) != 1 or not boxes:
+                        return None
+                    values = {}
+                    for b in boxes + add:
+                        label = it.get(b, "AXDescription") or it.get(b, "AXTitle")
+                        value = it.get(b, "AXValue")
+                        if not label or label in values or value not in (0, 1):
+                            it.note(unreadable_destination=label, value=value)
+                            return None
+                        values[label] = (b, value)
+                    return values
+                values = wait(controls)
+                pcm, = [label for label in values if it.L.matches(label, "bounceUncompressedDestination")]
+                wanted = [pcm] + (["MP3"] if way == "multi" else [])
+                for _ in range(12):
+                    values = wait(controls)
+                    it.note(destination_values={k: v for k, (_, v) in values.items()})
+                    if not all(k in values for k in wanted):
+                        raise RuntimeError(f"missing destinations {wanted}")
+                    change = next((k for k in wanted + list(values) if values[k][1] != (k in wanted)), None)
+                    if change is None:
+                        break
+                    if it.ax.perform(values[change][0], "AXPress"):
+                        raise RuntimeError(f"press failed: {change}")
+                    pump(.3)
+                    wait(lambda: (fresh := controls()) and change in fresh and fresh[change][1] == (change in wanted))
+                else:
+                    raise RuntimeError("destinations did not settle")
+                options = [it.get(b, "AXValue") for b, _ in it.ax.walk(dialog, 4)
+                           if it.get(b, "AXRole") == "AXPopUpButton"]
+                expected = 2 if any(str(v).casefold() == "split" for v in options) else 1
+                expected += len(wanted) - 1
+                print("PCM options", options, "expected", expected, flush=True)
+            ok, = [b for b, _ in it.ax.walk(dialog, 6) if it.get(b, "AXRole") == "AXButton"
+                   and any(it.L.matches(it.get(b, attr), "okButton") for attr in ("AXTitle", "AXDescription"))]
+            if it.ax.perform(ok, "AXPress"):
+                raise RuntimeError("bounce settings OK failed")
+        except Exception:
+            if ([w for w in windows() if w not in baseline] == [dialog]
+                    and not sheets(dialog) and it.get(dialog, "AXTitle") == title):
+                cancel = it.get(dialog, "AXCancelButton")
+                if cancel is None:
+                    buttons = [b for b, _ in it.ax.walk(dialog, 3) if it.get(b, "AXRole") == "AXButton"
+                               and it.L.matches(it.get(b, "AXTitle"), "cancelButton")]
+                    cancel = buttons[0] if len(buttons) == 1 else None
+                if cancel is not None and not it.ax.perform(cancel, "AXPress"):
+                    wait(lambda: dialog not in windows())
+                    it.export_pending = False
+            raise
         panel, = wait(lambda: [w for w in windows() if w not in baseline and it.get(w, "AXIdentifier") == "save-panel"
                                and it.get(w, "AXTitle") == title])
         sheet = field = logger = None
@@ -383,10 +413,41 @@ def measure(it, check):
                     raise RuntimeError("owned panel could not be cancelled")
                 if not panel_gone(lambda: [panel] if panel in windows() else []):
                     raise RuntimeError("panel remained open")
+            if it.dialog_window() is None and not open_outputs(pid, token)():
+                it.export_pending = False
             marker.unlink()
             if not any(folder.iterdir()):
                 folder.rmdir()
 
+    # Inspect the export accessory, never descend into the user's file list.
+    it.bring(it.L.LOGIC_BUNDLE)
+    it.ready()
+    baseline = windows()
+    if it.dialog_window() is not None:
+        raise RuntimeError("unexpected dialog before stem census")
+    it.export_pending = True
+    it.press_menu(["fileMenuBar", "exportMenuItem", "allTracksAsAudioFilesMenuItem"])
+    panel = wait(it.dialog_window)
+    if it.get(panel, "AXIdentifier") != "open-panel" or [w for w in windows() if w not in baseline] != [panel]:
+        raise RuntimeError("unproven stem chooser")
+    pump(1)
+    def accessory(node, depth):
+        role = it.get(node, "AXRole")
+        if role in ("AXList", "AXOutline", "AXTable", "AXBrowser") or depth > 7:
+            return
+        if role not in ("AXGroup", "AXSplitGroup", "AXScrollArea", "AXWindow"):
+            yield [role] + [it.get(node, k) for k in ("AXIdentifier", "AXTitle", "AXDescription", "AXValue")]
+        for child in it.ax.children(node):
+            yield from accessory(child, depth+1)
+    fields = list(accessory(panel, 0))
+    it.note(stem_controls=fields)
+    print("STEM CONTROLS", fields, flush=True)
+    if not safe_cancel(it, logic, baseline, panel, None, None, [], panel_id="open-panel"):
+        raise RuntimeError("cannot close stem chooser")
+    wait(lambda: panel not in windows())
+    it.export_pending = False
+    check("stem_controls", any(f[1] == "NewFolderButton" for f in fields)
+          and not any(f[1] == "saveAsNameTextField" for f in fields), fields)
     for way, stolen in trials:
         try:
             trial(way, stolen)
@@ -408,4 +469,4 @@ trials["multi", False] = "unique_pcm_mp3"
 
 
 if __name__ == "__main__":
-    run(measure, *trials.values(), live=Native)
+    run(measure, "stem_controls", *trials.values(), live=Native)

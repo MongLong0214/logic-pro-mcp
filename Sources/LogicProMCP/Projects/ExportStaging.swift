@@ -4,8 +4,7 @@ import Foundation
 /// call, also of another server, can tell what became of the export: never sent, sent and nothing there,
 /// being written, finished, or unclear.
 ///
-/// Logic remembers the folder it wrote into and opens its next panel there, so it writes where the caller
-/// wants the result: a bounce into the destination under a name of its own, stems into a new folder there.
+/// Logic writes to the remembered folder. Only closed UUID outputs are delivered into staging.
 struct ExportStaging: Sendable {
     /// What of the project decides the result. Any save changes the files; `unsaved` is Logic's own mark.
     struct ProjectState: Codable, Equatable, Sendable {
@@ -34,6 +33,8 @@ struct ExportStaging: Sendable {
         var cycleBefore: Bool?
         /// When the one press was due; written right before it.
         var sent: Date?
+        var outputToken: String?
+        var delivered: [String: [Int64]]?
     }
 
     enum Finding: Equatable {
@@ -41,13 +42,14 @@ struct ExportStaging: Sendable {
         /// Logic is idle and made no file: the export may be sent.
         case notDone(Intent)
         case running
+        case resume(Intent, ExportCapture.Source)
         /// Sent moments ago: Logic shows nothing for a moment after the press. Seconds until that is over.
         case justSent(Int)
         case finished(Intent, files: [String])
         case unclear(String)
     }
 
-    /// The folder the panel must show.
+    /// The caller-side staging folder.
     let folder: String
     let record: String
     /// The one file of a bounce; nil for stems, whose new folder is all theirs.
@@ -73,25 +75,53 @@ struct ExportStaging: Sendable {
         preconditionFailure("unreachable")
     }
 
+    var sourceRecord: String { record + ".source" }
+
+    func removeSourceRecord(for token: String?) {
+        guard let token, let data = try? Data(contentsOf: URL(fileURLWithPath: sourceRecord)),
+              let source = try? JSONDecoder().decode(ExportCapture.Source.self, from: data),
+              source.token == token else { return }
+        unlink(sourceRecord)
+    }
+
     /// `incomplete` says why the files are not the whole result, or nil.
     func look(
         asked: [String: String], state: ProjectState, exporting: Bool, incomplete: (Intent, [String]) -> String?
     ) -> Finding {
         guard let files = files() else { return .unclear("\(folder) could not be read") }
         guard let intent = readIntent() else {
-            if files.isEmpty, !FileManager.default.fileExists(atPath: record) { return .nothing }
+            if files.isEmpty, !FileManager.default.fileExists(atPath: sourceRecord), !FileManager.default.fileExists(atPath: record) { return .nothing }
             return .unclear("there is a result or a record of an earlier export, but no readable record")
         }
         if exporting { return .running }
+        let source = (try? Data(contentsOf: URL(fileURLWithPath: sourceRecord))).flatMap {
+            try? JSONDecoder().decode(ExportCapture.Source.self, from: $0)
+        }
         if files.isEmpty {
             let left = intent.sent.map { 30 - Int(Date().timeIntervalSince($0)) } ?? 0
-            return left > 0 ? .justSent(left) : .notDone(intent)
+            if let token = intent.outputToken {
+                guard intent.sent != nil, let source, source.token == token, !source.files.isEmpty else {
+                    return .unclear("Logic's output \(token) was not collected")
+                }
+                if source.files.keys.allSatisfy({ path in
+                    var info = stat()
+                    return lstat(path, &info) != 0 && errno == ENOENT &&
+                        stat((path as NSString).deletingLastPathComponent, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
+                }) {
+                    return left > 0 ? .justSent(left) : .notDone(intent)
+                }
+            } else { return left > 0 ? .justSent(left) : .notDone(intent) }
         }
         guard intent.sent != nil else { return .unclear("there is a file, but its export was never sent") }
         guard intent.asked == asked else { return .unclear("an earlier export with other settings left a result") }
         // Logic marks the project as changed by a stem export itself, not by a bounce.
         guard intent.state.unsaved == false, intent.state.files == state.files, file == nil || state.unsaved == false else {
             return .unclear("an earlier export left a result, but the project had unsaved changes or was changed or saved since")
+        }
+        if files.isEmpty, let source { return .resume(intent, source) }
+        guard let proof = intent.delivered, proof.count == files.count,
+              files.allSatisfy({ proof[$0] != nil && proof[$0] == Self.identity($0) }) else {
+            return .unclear("the staged files do not match a verified delivery")
         }
         if let reason = incomplete(intent, files) { return .unclear("an earlier result is not proved complete: \(reason)") }
         return .finished(intent, files: files)
@@ -101,11 +131,14 @@ struct ExportStaging: Sendable {
         if let file { return FileManager.default.fileExists(atPath: file) ? [file] : [] }
         guard FileManager.default.fileExists(atPath: folder) else { return [] }
         return (try? FileManager.default.contentsOfDirectory(atPath: folder))?
-            .map { (folder as NSString).appendingPathComponent($0) }.filter { $0 != record }.sorted()
+            .map { (folder as NSString).appendingPathComponent($0) }.filter { $0 != record && $0 != sourceRecord }.sorted()
     }
 
     /// What a caller removes to export again.
-    var leftovers: String { file.map { "\($0) and \(record)" } ?? folder }
+    var leftovers: String {
+        let extra = FileManager.default.fileExists(atPath: sourceRecord) ? ", " + sourceRecord : ""
+        return file.map { "\($0) and \(record)" + extra } ?? folder
+    }
 
     func readIntent() -> Intent? {
         (try? Data(contentsOf: URL(fileURLWithPath: record))).flatMap { try? JSONDecoder().decode(Intent.self, from: $0) }
@@ -120,6 +153,7 @@ struct ExportStaging: Sendable {
 
     /// Removes the record, and the stem folder when it is empty.
     func close() {
+        removeSourceRecord(for: readIntent()?.outputToken)
         unlink(record)
         if file == nil { rmdir(folder) }
     }
@@ -150,5 +184,159 @@ struct ExportStaging: Sendable {
         case ENOTSUP: return "this volume cannot rename without the risk of replacing another file"
         default: return "it could not be renamed: \(String(cString: strerror(errno)))"
         }
+    }
+}
+
+/// LB-195: observe the exact UUID while Logic owns the descriptor. Never
+/// enumerate the remembered directory or infer a path from the panel title.
+final class ExportCapture: @unchecked Sendable {
+    struct Source: Codable, Equatable, Sendable {
+        let token: String
+        let pid: pid_t
+        let files: [String: [Int64]]
+        let directory: [Int64]?
+    }
+
+    let token: String
+    func snapshot() -> Source? {
+        queue.sync {
+            _ = sample()
+            guard !conflict, !seen.isEmpty else { return nil }
+            return Source(token: token, pid: pid, files: seen, directory: directory)
+        }
+    }
+    private let queue = DispatchQueue(label: "LogicProMCP.exportFiles")
+    private let timer: DispatchSourceTimer
+    private let pid: pid_t
+    private var seen: [String: [Int64]] = [:]
+    private var conflict = false
+    private var directory: [Int64]?
+
+    func bindFolder(_ path: String) throws {
+        var info = stat()
+        guard (path as NSString).lastPathComponent == token,
+              lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
+            throw ExportPanel.Refusal(stage: "new_folder_unverified", hint: "Cannot identify " + path)
+        }
+        queue.sync { directory = [Int64(info.st_dev), Int64(bitPattern: info.st_ino)] }
+    }
+
+    func ownsFolder(_ path: String) -> Bool {
+        var info = stat()
+        guard (path as NSString).lastPathComponent == token, lstat(path, &info) == 0,
+              info.st_mode & S_IFMT == S_IFDIR else { return false }
+        return queue.sync { directory == [Int64(info.st_dev), Int64(bitPattern: info.st_ino)] }
+    }
+
+    init(pid: pid_t, resuming source: Source? = nil) throws {
+        token = source?.token ?? "LPM-" + UUID().uuidString
+        if let source {
+            guard source.pid == pid, token.hasPrefix("LPM-"), UUID(uuidString: String(token.dropFirst(4))) != nil else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            seen = source.files
+            directory = source.directory
+        }
+        self.pid = pid
+        timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(8))
+        timer.setEventHandler { [weak self] in _ = self?.sample() }
+        guard source != nil || (sample() && seen.isEmpty) else {
+            timer.cancel()
+            timer.resume()
+            throw ExportPanel.Refusal(stage: "output_tracking_unavailable", hint: "Cannot read Logic’s open files before Save.")
+        }
+        timer.resume()
+    }
+
+    func stop() { timer.cancel() }
+    deinit { stop() }
+
+    // Only on queue after timer start. True means every matching file is closed.
+    private func sample() -> Bool {
+        let stride = MemoryLayout<proc_fdinfo>.stride
+        let bytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+        guard bytes > 0 else { return false }
+        var list = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(bytes) / stride + 128)
+        let count = list.withUnsafeMutableBytes { buf in
+            proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buf.baseAddress, Int32(buf.count))
+        }
+        guard count > 0, Int(count) < list.count * stride, Int(count) % stride == 0 else { return false }
+        var closed = true
+        for fd in list.prefix(Int(count) / stride) where fd.proc_fdtype == PROX_FDTYPE_VNODE {
+            var data = vnode_fdinfowithpath()
+            let size = Int32(MemoryLayout.size(ofValue: data))
+            guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEPATHINFO, &data, size) == size else {
+                if errno != EBADF && errno != ENOENT { closed = false }
+                continue
+            }
+            let path: String? = withUnsafeBytes(of: &data.pvip.vip_path) { raw in
+                guard let base = raw.baseAddress?.assumingMemoryBound(to: CChar.self),
+                      raw.contains(0), strstr(base, token) != nil else { return nil }
+                return String(validatingCString: base)
+            }
+            guard let path else { continue }
+            let stat = data.pvip.vip_vi.vi_stat
+            guard stat.vst_mode & S_IFMT == S_IFREG else { continue }
+            closed = false
+            let id = [Int64(Int32(bitPattern: stat.vst_dev)), Int64(bitPattern: stat.vst_ino)]
+            if let prior = seen[path], prior != id { conflict = true }
+            seen[path] = id
+        }
+        return closed && !conflict
+    }
+
+    var description: String {
+        queue.sync { seen.isEmpty ? token : seen.keys.sorted().joined(separator: ", ") }
+    }
+
+    func closedFiles() -> [String]? {
+        queue.sync {
+            guard sample(), !seen.isEmpty, seen.allSatisfy({ path, id in
+                ExportStaging.identity(path).map { Array($0.prefix(2)) == id } == true
+            }) else { return nil }
+            return seen.keys.sorted()
+        }
+    }
+
+    func deliver(_ path: String, to target: String, revision: [Int64]) throws {
+        guard queue.sync(execute: { sample() && seen[path] == Array(revision.prefix(2)) }) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        try Self.move(path, to: target, token: token, revision: revision)
+    }
+
+    static func move(_ path: String, to target: String, token: String, revision: [Int64]) throws {
+        var source = stat(), directory = stat()
+        let parent = (target as NSString).deletingLastPathComponent
+        guard !token.isEmpty, (path as NSString).pathComponents.contains(where: { $0 == token || $0.hasPrefix(token + ".") }),
+              lstat(path, &source) == 0, source.st_nlink == 1, ExportStaging.identity(path) == revision,
+              stat(parent, &directory) == 0 else { throw CocoaError(.fileReadUnknown) }
+        if source.st_dev == directory.st_dev {
+            guard renamex_np(path, target, UInt32(RENAME_EXCL)) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            return
+        }
+        let copy = parent + "/" + token + "." + UUID().uuidString
+        let input = open(path, O_RDONLY | O_NOFOLLOW)
+        guard input >= 0 else { throw CocoaError(.fileReadUnknown) }
+        defer { close(input) }
+        var opened = stat()
+        guard fstat(input, &opened) == 0, opened.st_dev == source.st_dev, opened.st_ino == source.st_ino else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        let output = open(copy, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard output >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { close(output) }
+        func stillOurs() -> Bool {
+            var held = stat(), named = stat()
+            return fstat(output, &held) == 0 && lstat(copy, &named) == 0 &&
+                held.st_dev == named.st_dev && held.st_ino == named.st_ino && named.st_nlink == 1
+        }
+        defer { if stillOurs() { unlink(copy) } }
+        guard fcopyfile(input, output, nil, copyfile_flags_t(COPYFILE_DATA)) == 0, fsync(output) == 0,
+              stillOurs(), FileManager.default.contentsEqual(atPath: path, andPath: copy),
+              ExportStaging.identity(path) == revision, stillOurs(),
+              renamex_np(copy, target, UInt32(RENAME_EXCL)) == 0,
+              ExportStaging.identity(path) == revision, unlink(path) == 0 else { throw CocoaError(.fileWriteUnknown) }
     }
 }
