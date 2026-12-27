@@ -575,6 +575,40 @@ with zipfile.ZipFile(archive_path, "r") as archive:
 PY
 test "$(cat "$work/runtime/candidate-sha.txt")" = "$SHA"
 if [ "$reuse_only" = 0 ]; then
+  # The verified merge's first parent is this run's exact PR base. Read only
+  # added lines and the candidate's registry as data, never candidate Python.
+  claims="$(python3 -I - "$CANDIDATE_ROOT" "$SHA" <<'PY'
+import os, re, subprocess, sys
+
+root, sha = sys.argv[1:]
+def git(*args):
+    return subprocess.check_output(["git", "-C", root, *args], encoding="utf-8")
+
+diff = git("diff", "--no-ext-diff", "--no-textconv", "--text", "--no-color", "-U0",
+           sha + "^1", sha, "--", "CHANGELOG.md")
+added = "\n".join(line[1:] for line in diff.partition("\n@@ ")[2].splitlines() if line.startswith("+"))
+claims = set()
+if added:
+    registry = git("show", sha + ":Sources/LogicProMCP/Server/OperationRegistry.swift").split("\n}", 1)[0]
+    operations = set(re.findall(r'^    case \w+ = "([^"]+)"', registry, re.M))
+    if not operations:
+        raise SystemExit("cannot read candidate operation IDs")
+    domains = {op.split(".", 1)[0] for op in operations}
+    added = re.sub(r"\blogic_(\w+)[ .](\w+)", r"\1.\2", added)
+    for domain, command in re.findall(r"\b(\w+)\.(\w+)\b", added):
+        if domain in domains:
+            claims.add(domain + "." + command)
+    for name in re.findall(r"`(\w+)`", added):
+        matches = [op for op in operations if op.endswith("." + name)]
+        if len(matches) == 1:
+            claims.update(matches)
+existing = os.environ.get("LPM_CLAIMED_OPERATIONS", "").split(",")
+print(",".join(sorted(claims.difference(existing))))
+PY
+)"
+  if [ -n "$claims" ]; then
+    export LPM_CLAIMED_OPERATIONS="${LPM_CLAIMED_OPERATIONS+${LPM_CLAIMED_OPERATIONS},}$claims"
+  fi
   chmod 0755 "$work/runtime/LogicProMCP"
   env -u GH_TOKEN -u GITHUB_TOKEN -u LOGIC_NATIVE_STATUS_TOKEN -u status_token \
     GH_CONFIG_DIR="$work/candidate-gh-empty" \

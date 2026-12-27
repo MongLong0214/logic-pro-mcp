@@ -152,7 +152,9 @@ def declared_claims(version, root=ROOT):
     claims = set()
     for bullet in re.split(r"(?m)^\s*[-*+]\s+", release_section(version, root))[1:]:
         mapped = set()
-        for term in re.findall(r"`([^`\n]+)`", bullet):
+        terms = re.findall(r"`([^`\n]+)`", bullet)
+        terms.extend(re.findall(r"\b(?:logic_\w+[ .]\w+|\w+\.\w+)\b", bullet))
+        for term in terms:
             name = re.sub(r"^logic_(\w+)[ .]", r"\1.", term)
             candidates = {op for op in operations if name == op or name == op.split(".", 1)[1]}
             if len(candidates) == 1:
