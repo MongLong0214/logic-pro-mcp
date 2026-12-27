@@ -53,6 +53,8 @@ def matches(text, key):
     if not text:
         return False
     mode, names = label(key)
+    text = text.replace("\xa0", " ")
+    names = [name.replace("\xa0", " ") for name in names]
     if mode == "contains":
         return any(name.casefold() in text.casefold() for name in names)
     if mode == "exact_strict":

@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 176, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 186, "unmeasured": 3, "retired": 1, "not_measured_on_current": 200},
-  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 189, "unmeasured": 3, "retired": 1, "not_measured_on_current": 199},
-  "ja-JP": {"current": 168, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 203, "unmeasured": 4, "retired": 1, "not_measured_on_current": 208},
-  "de-DE": {"current": 169, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 200, "unmeasured": 4, "retired": 1, "not_measured_on_current": 207},
-  "es-ES": {"current": 170, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 200, "unmeasured": 4, "retired": 1, "not_measured_on_current": 206},
-  "fr-FR": {"current": 166, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 5, "retired": 1, "not_measured_on_current": 210},
-  "it-IT": {"current": 162, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 200, "unmeasured": 13, "retired": 1, "not_measured_on_current": 214},
-  "pt-BR": {"current": 141, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 223, "unmeasured": 12, "retired": 1, "not_measured_on_current": 235},
-  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 4, "retired": 1, "not_measured_on_current": 210},
-  "zh-TW": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 205, "unmeasured": 15, "retired": 1, "not_measured_on_current": 221}
+  "en-US": {"current": 176, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 189, "unmeasured": 1, "retired": 1, "not_measured_on_current": 201},
+  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 192, "unmeasured": 1, "retired": 1, "not_measured_on_current": 200},
+  "ja-JP": {"current": 168, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 206, "unmeasured": 2, "retired": 1, "not_measured_on_current": 209},
+  "de-DE": {"current": 169, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 203, "unmeasured": 2, "retired": 1, "not_measured_on_current": 208},
+  "es-ES": {"current": 170, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 203, "unmeasured": 2, "retired": 1, "not_measured_on_current": 207},
+  "fr-FR": {"current": 166, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 207, "unmeasured": 3, "retired": 1, "not_measured_on_current": 211},
+  "it-IT": {"current": 162, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 203, "unmeasured": 11, "retired": 1, "not_measured_on_current": 215},
+  "pt-BR": {"current": 141, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 226, "unmeasured": 10, "retired": 1, "not_measured_on_current": 236},
+  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 207, "unmeasured": 2, "retired": 1, "not_measured_on_current": 211},
+  "zh-TW": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 208, "unmeasured": 13, "retired": 1, "not_measured_on_current": 222}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -130,10 +130,11 @@
   },
   "assignTrackColor": {
    "canonical": "Assign Track Color…",
-   "variants": ["트랙 색상 할당…"],
+   "variants": ["Spurfarbe zuweisen …", "トラックカラーを割り当て…", "分配轨道颜色…", "Asignar color de pista…", "Assegna colore traccia…", "트랙 색상 할당…", "指定音軌顏色⋯", "Attribuer une couleur de piste…", "Atribuir Cor à Pista…"],
    "rationale": "Track menu item in the 2026-12-12 English and Korean navigation-free censuses.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Assign Track Color…", "ko-KR": "strings:ko:ships_up_to_case:트랙 색상 할당…", "ja-JP": "strings:ja:ships_up_to_case:トラックカラーを割り当て…", "de-DE": "strings:de:ships_up_to_case:Spurfarbe zuweisen …", "es-ES": "strings:es:ships_up_to_case:Asignar color de pista…", "fr-FR": "strings:fr:ships_up_to_case:Attribuer une couleur de piste…", "it-IT": "strings:it:ships_up_to_case:Assegna colore traccia…", "pt-BR": "strings:pt:ships_up_to_case:Atribuir Cor à Pista…", "zh-CN": "strings:zh_CN:ships_up_to_case:分配轨道颜色…", "zh-TW": "strings:zh_TW:ships_up_to_case:指定音軌顏色⋯"}
   },
   "audioPluginSlotLabel": {
    "canonical": "audio plug-in",
@@ -744,6 +745,14 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:No Chord", "ko-KR": "strings:ko:ships_up_to_case:코드 없음", "ja-JP": "strings:ja:ships_up_to_case:コードなし", "de-DE": "strings:de:ships_up_to_case:Kein Akkord", "es-ES": "strings:es:ships_up_to_case:Sin acorde", "fr-FR": "strings:fr:ships_up_to_case:Aucun accord", "it-IT": "strings:it:ships_up_to_case:Nessun accordo", "pt-BR": "strings:pt:ships_up_to_case:Sem Acorde", "zh-CN": "strings:zh_CN:ships_up_to_case:无和弦", "zh-TW": "strings:zh_TW:ships_up_to_case:沒有和弦"}
+  },
+  "colorsWindowMenuItem": {
+   "canonical": "Colors",
+   "variants": ["색상", "カラー", "Farben", "Colores", "Couleurs", "Colori", "Cores", "颜色", "顏色"],
+   "rationale": "Colors palette command under View in all ten Logic 13.0 menu censuses. The globalMenuItemCall: identifier is shared.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Colors", "ko-KR": "strings:ko:ships_up_to_case:색상", "ja-JP": "strings:ja:ships_up_to_case:カラー", "de-DE": "strings:de:ships_up_to_case:Farben", "es-ES": "strings:es:ships_up_to_case:Colores", "fr-FR": "strings:fr:ships_up_to_case:Couleurs", "it-IT": "strings:it:ships_up_to_case:Colori", "pt-BR": "strings:pt:ships_up_to_case:Cores", "zh-CN": "strings:zh_CN:ships_up_to_case:颜色", "zh-TW": "strings:zh_TW:ships_up_to_case:顏色"}
   },
   "controlBarGroupLabel": {
    "canonical": "control bar",
@@ -5530,10 +5539,11 @@
   },
   "trackColorWindow": {
    "canonical": "Color",
-   "variants": ["Colors", "색상"],
+   "variants": ["Farbe", "カラー", "颜色", "Colore", "색상", "顏色", "Couleur", "Cor", "Farben", "Colors", "Colores", "Colori", "Couleurs", "Cores"],
    "rationale": "Logic track colour palette window (#448), also identified by its 96 swatches.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Color", "ko-KR": "strings:ko:ships_up_to_case:색상", "ja-JP": "strings:ja:ships_up_to_case:カラー", "de-DE": "strings:de:ships_up_to_case:Farbe", "es-ES": "strings:es:ships_up_to_case:Color", "fr-FR": "strings:fr:ships_up_to_case:Couleur", "it-IT": "strings:it:ships_up_to_case:Colore", "pt-BR": "strings:pt:ships_up_to_case:Cor", "zh-CN": "strings:zh_CN:ships_up_to_case:颜色", "zh-TW": "strings:zh_TW:ships_up_to_case:顏色"}
   },
   "trackContentExplicit": {
    "canonical": "트랙 콘텐츠",

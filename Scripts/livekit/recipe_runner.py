@@ -83,9 +83,9 @@ def census_menus(locale):
 
 def label_matches(text, row):
     names, mode = [row["canonical"], *row["variants"]], row.get("match") or "exact"
-    text = text.casefold()
-    if mode != "exact_strict":   # as LabelSet.matches does
-        text, names = text.replace("\xa0", " "), [name.replace("\xa0", " ") for name in names]
+    # AXLocalePolicy.plain applies even to exactStrict, which still preserves outer spaces.
+    text = text.replace("\xa0", " ").casefold()
+    names = [name.replace("\xa0", " ") for name in names]
     if mode == "contains":
         return any(name.casefold() in text for name in names)
     if mode == "exact_strict":
