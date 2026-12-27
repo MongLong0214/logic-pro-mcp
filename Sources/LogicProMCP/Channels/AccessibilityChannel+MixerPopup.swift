@@ -429,22 +429,24 @@ extension AccessibilityChannel {
             let answer = SagaWire.jsonObject(result.message) as? [String: Any]
             let deletedBus: Int? = answer?["aux_removed"] as? Bool == true ? (answer?["bus"] as? Int) : nil
             let preview = AuxBus.execution?.claim == nil
-            let restored = await Task {
-                if !(await view.reach(before, restoring: true)) { _ = await view.reach(before, restoring: true) }
-                let selected = await whole.restoreSelection(deletedBus: deletedBus, allowWrite: !preview && !divergent)
-                let both = selected && (rail.map { original in
-                    ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
-                        original.current(on: original.rail, runtime: runtime) == original.selected
-                    }
-                } ?? false)
-                let regions = whole.regions.finish()
-                let verified = await view.state() == before
-                let visibility = shown.restore(runtime: runtime)
-                let mixerOK = selected && regions["mixer_selection_restored"] != false
-                return ["selection_restored": both, "mixer_view_restored": verified && mixerOK && visibility,
-                        "mixer_filters_restored": verified, "mixer_selection_restored": mixerOK,
-                        "mixer_visibility_restored": visibility].merging(regions) { _, final in final }
-            }.value
+            let restored = await OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
+                await Task {
+                    if !(await view.reach(before, restoring: true)) { _ = await view.reach(before, restoring: true) }
+                    let selected = await whole.restoreSelection(deletedBus: deletedBus, allowWrite: !preview && !divergent)
+                    let both = selected && (rail.map { original in
+                        ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
+                            original.current(on: original.rail, runtime: runtime) == original.selected
+                        }
+                    } ?? false)
+                    let regions = whole.regions.finish()
+                    let verified = await view.state() == before
+                    let visibility = shown.restore(runtime: runtime)
+                    let mixerOK = selected && regions["mixer_selection_restored"] != false
+                    return ["selection_restored": both, "mixer_view_restored": verified && mixerOK && visibility,
+                            "mixer_filters_restored": verified, "mixer_selection_restored": mixerOK,
+                            "mixer_visibility_restored": visibility].merging(regions) { _, final in final }
+                }.value
+            }
             return mergingInventoryExtras(restored, into: result)
         }
 

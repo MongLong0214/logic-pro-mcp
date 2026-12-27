@@ -602,6 +602,8 @@ extension AccessibilityChannel {
             return (nil,.notRevealed(windowUnavailable:true))
         }
 
+        OperationTraceContext.current?.reserveMenuCleanup?()
+        var pressedShow = false
         // Strategy 1 (preferred): AX menu-click, with retry.
         let menuAttempt = await clickTopLevelMenuItemViaAXMenuClick(
             candidates: [AXLocalePolicy.showMixerMenuPath],
@@ -609,6 +611,7 @@ extension AccessibilityChannel {
             maxEnabledRetries: 2,
             focusBetweenAttempts: false,
             actuators: actuators,
+            pressingItem: { pressedShow = true },
             permittingActuation: { windowCurrent() && OperationTraceContext.canPrepareMenu }
         )
         var itemFound = menuAttempt.itemFound
@@ -619,16 +622,18 @@ extension AccessibilityChannel {
                 menuItemFound: itemFound, menuClicked: false, keySent: keySent, mixerVisible: false))
         }
         if menuAttempt.menuLeftOpen { return leftOpen(keySent: false) }
-        if menuAttempt.clicked {
-            strategies.append("ax_menu_view_show_mixer")
+        // A failed AXPress can still reveal the Mixer. After interruption,
+        // observe the original window without admitting a fallback key.
+        if menuAttempt.clicked || (pressedShow && OperationTraceContext.menuInterrupted) {
+            if menuAttempt.clicked { strategies.append("ax_menu_view_show_mixer") }
             let polled = await pollMixerAreaVisible(runtime: runtime, timeoutMs: mixerRevealPollTimeoutMs,
                 in:window, permittingObservation:windowCurrent)
             guard windowCurrent() else {
                 return (nil,.init(attempted:true,alreadyVisible:false,strategies:strategies,
-                    menuItemFound:itemFound,menuClicked:true,keySent:false,mixerVisible:false,windowUnavailable:true))
+                    menuItemFound:itemFound,menuClicked:menuClicked,keySent:false,mixerVisible:false,windowUnavailable:true))
             }
             if polled.childrenUnread {
-                return unreadAfterReveal(itemFound: itemFound, menuClicked: true, keySent: false)
+                return unreadAfterReveal(itemFound: itemFound, menuClicked: menuClicked, keySent: false)
             }
             if let mixer = polled.mixer {
                 return (
@@ -638,7 +643,7 @@ extension AccessibilityChannel {
                         alreadyVisible: false,
                         strategies: strategies,
                         menuItemFound: itemFound,
-                        menuClicked: true,
+                        menuClicked: menuClicked,
                         keySent: false,
                         mixerVisible: true
                     )
@@ -7922,6 +7927,7 @@ extension AccessibilityChannel {
         maxEnabledRetries: Int,
         focusBetweenAttempts: Bool,
         actuators: MenuClickActuators = .production,
+        pressingItem: () -> Void = {},
         permittingActuation: () -> Bool = { true }
     ) async -> (itemFound: Bool, clicked: Bool, enabledRetries: Int, menuLeftOpen: Bool) {
         var itemFound = false
@@ -7965,11 +7971,13 @@ extension AccessibilityChannel {
                 // the non-coordinate cgevent key-7 channel, and the
                 // hide-plugin-windows consumer is explicitly best-effort — so no
                 // feature is degraded.
-                if let item, enabled != false, OperationTraceContext.admitMenuChoice(),
-                   AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax) {
-                    // The item ends the menu itself. One that stays open took no press.
-                    let ended = await waitForEffect(1) { !menuIsShown(of: barItem, runtime: runtime) }
-                    if ended { return (true, true, attempt, false) }
+                if let item, enabled != false, OperationTraceContext.admitMenuChoice() {
+                    pressingItem()
+                    if AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax) {
+                        // The item ends the menu itself. One that stays open took no press.
+                        let ended = await waitForEffect(1) { !menuIsShown(of: barItem, runtime: runtime) }
+                        if ended { return (true, true, attempt, false) }
+                    }
                 }
                 if await leftOpen() { return (itemFound, false, attempt, true) }
                 guard permittingActuation() else { return (itemFound, false, attempt, false) }

@@ -225,14 +225,45 @@ final class LateMenuClock: @unchecked Sendable {
         if chosen { #expect(body["name"] as? String == "Deluxe Classic") }
     }
 
+    @Test func auxDeadlineKeepsOnlyTheInverseAliveBeforeChoice() async throws {
+        let clock = LateMenuClock()
+        let cutoff = clock.clock.now() + .seconds(10)
+        let reply = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "ensure_aux_bus_verified",
+            deadlineOverride: 10, mutationGate: LogicMutationGate(), deadlineClock: clock.clock) {
+            OperationTraceContext.current?.reserveMenuCleanup?()
+            clock.advance(to: cutoff + .seconds(12))
+            #expect(OperationTraceContext.current?.deadline == cutoff)
+            OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
+                #expect(OperationTraceContext.current?.deadline == cutoff + .seconds(20))
+                #expect(!OperationTraceContext.admitMenuChoice())
+            }
+            return toolStateCResult(.operationTimeout, extras: ["region_selection_restored": true])
+        }
+        let body = try #require(sharedJSONObject(sharedToolText(reply)))
+        let restored = try #require(body["region_selection_restored"] as? Bool)
+        #expect(restored)
+        #expect(body["state"] as? String == "C")
+    }
+
     @Test func checkedInputKeepsItsReadbackPastEightSeconds() async throws {
+        try await checkReservedReadback("logic_mixer.set_input_bus_verified")
+    }
+
+    @Test(arguments: ["logic_mixer.ensure_aux_bus_verified", "logic_mixer.remove_aux_bus_verified",
+                      "logic_tracks.list_library", "logic_plugins.get_inventory"])
+    func slowMenuReadbackKeepsOriginalAdmissionCutoff(operation: String) async throws {
+        try await checkReservedReadback(operation)
+    }
+
+    private func checkReservedReadback(_ operation: String) async throws {
+        let parts = operation.components(separatedBy: ".")
         let (timer, scheduled) = AsyncStream<MutableBox<DispatchWorkItem>>.makeStream()
         let clock = LateMenuClock()
         let deadline = LogicProServer.DeadlineClock(now: clock.clock.now, schedule: { _, item in
             scheduled.yield(MutableBox(item))
         })
         let admission = clock.clock.now() + .seconds(10)
-        let reply = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_input_bus_verified",
+        let reply = await LogicProServer.runWithDeadline(tool: parts[0], command: parts[1], commandParams: parameters(parts[1]),
             deadlineOverride: 10, mutationGate: LogicMutationGate(), deadlineClock: deadline) {
             OperationTraceContext.current?.reserveMenuCleanup?()
             #expect(OperationTraceContext.admitMenuChoice())

@@ -1490,7 +1490,14 @@ actor LogicProServer {
                         race.choiceRefusal(before: deadline ?? operationDeadline, committing: committing)
                     },
                     menuRoute: menuRoute,
-                    reserveMenuCleanup: { race.reserveMenuCleanup(input: operationID == .mixerSetInputBusVerified) },
+                    reserveMenuCleanup: {
+                        switch operationID {
+                        case .mixerSetInputBusVerified, .mixerEnsureAuxBusVerified, .mixerRemoveAuxBusVerified,
+                             .tracksListLibrary, .pluginsGetInventory:
+                            race.reserveMenuCleanup(seconds: 20)
+                        default: race.reserveMenuCleanup(seconds: 8)
+                        }
+                    },
                     menuReadbackDeadline: menuReadbackDeadline,
                     admitPhysicalEffect: physicalEffectAdmission
                 )
@@ -1798,12 +1805,12 @@ actor LogicProServer {
         // Moving the playhead and probing input routing borrow UI before the
         // choice. Their inverses can outlast the ordinary menu readback window.
         // Bound them once from admission. No forward action gets extra time.
-        func reserveMenuCleanup(input: Bool) {
+        func reserveMenuCleanup(seconds: Int) {
             lock.withLock {
                 guard menu, !resumed, !cleanupReserved, let admissionDeadline,
                       now() < admissionDeadline else { return }
                 cleanupReserved = true
-                menuReadbackEnd = admissionDeadline.advanced(by: .seconds(input ? 20 : 8))
+                menuReadbackEnd = admissionDeadline.advanced(by: .seconds(seconds))
             }
         }
 
