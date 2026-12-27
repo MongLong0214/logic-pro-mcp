@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Logic 13, no documents open. Run under LIVE.lock with a fresh output directory."""
 import argparse
+from contextlib import contextmanager
 import json
 import plistlib
 from itertools import zip_longest
@@ -89,7 +90,7 @@ def run_identity(it):
     app = it.AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(it.L.logic_pid())
     info = plistlib.loads((Path(app.bundleURL().path()) / "Contents/Info.plist").read_bytes())
     readers = [__file__, TABLE, LEDGER, HERE / "recipe_runner.py", HERE / "logic_live_ax.py",
-               HERE / "probe_1516.py", HERE / "probe_slot_kinds.py"]
+               HERE / "probe_1516.py", HERE / "probe_1921.py", HERE / "probe_slot_kinds.py"]
     return dict(binary=sha256(it.binary), build=info["CFBundleVersion"], language=it.locale(),
                 readers=list(map(sha256, readers)), fixture=[list(pair) for pair in fixture_files(FIXTURE)])
 
@@ -385,7 +386,30 @@ def resource_echo(reply):
     return echo
 
 
+def current_poll(reply, source):
+    age = reply.get("cache_age_sec")
+    return (isinstance(age, (float, int)) and 0 <= age <= 5 and not reply.get("ax_occluded")
+            and reply.get("data_source", reply.get("source")) == source)
+
+
+def transport_matches(before, after, reply):
+    if before != after or not current_poll(reply, "ax_live") or reply["data"]["state"]["isPlaying"] is not after:
+        return False
+    return "osc_echo" not in reply or fresh(resource_echo(reply), "playing") is after
+
+
 def mixer_matches(before, after, reply, indexed):
+    if "osc_echo" not in reply:
+        if reply.get("data_source") == "cache_stale":
+            resource_echo(reply)
+        if before != after or not current_poll(reply, "ax_poll"):
+            return False
+        name, index, volume, pan, sends = after
+        rows = [reply["strip"]] if indexed else reply["strips"]
+        strip, = [row for row in rows if row.get("trackIndex") == index and row.get("name") == name]
+        occupied = [slot for slot in strip["send_slots"] if slot["state"].startswith("occupied_")]
+        return (bool(name) and level(strip["level_db"]) == volume and strip["pan"] == pan / (64 if pan < 0 else 63)
+                and len(occupied) == len(sends) == 1 and level(occupied[0]["level_db"]) == sends[0])
     echo = resource_echo(reply)
     item = echo["strip"] if indexed else echo["selected_strip"]
     name, index, volume, pan, sends = after
@@ -613,66 +637,139 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                          and changes[0][1] == self.typist.pid and self.sent > 0 and self.stayed())
         return result
 
+    def wait_resource(self, uri, matches):
+        deadline = time.monotonic() + 5
+        while True:
+            response = self.send("resources/read", {"uri": uri}, limit=max(.01, deadline-time.monotonic()))
+            reply = json.loads(response["result"]["contents"][0]["text"])
+            self.note(point=uri, resource_sample=reply)
+            try:
+                if matches(reply):
+                    return reply
+            except (KeyError, ValueError, TypeError) as exc:
+                self.note(point=uri, pending=str(exc))
+            if time.monotonic() + .15 >= deadline or (reply.get("error") not in (None, "stale_snapshot") and not reply.get("retryable")):
+                return reply
+            time.sleep(.15)
+
     def measure(self, op, params, read, expected, *, uri=None):
         before = read()
+        osc_off = False
+        if uri:
+            health, _ = self.call("system.health")
+            osc = [c for c in health.get("channels", []) if c["channel"] == "OSC"]
+            osc_off = len(osc) == 1 and osc[0].get("detail", "").startswith("OSC surface not set up")
         self.other()
 
         def work():
             if uri:
-                return json.loads(self.send("resources/read", {"uri": uri})["result"]["contents"][0]["text"]), False
+                return self.wait_resource(uri, lambda r: (osc_off or "osc_echo" in r) and expected(before, before, r)), False
             return self.call(op, params)
         reply, refused = self.type_while(work)
         typed = self.arrived()
         after = read()
         self.note(point=op, before=before, after=after, typed=typed, resource=reply if uri else None)
-        if uri and "osc_echo" not in reply:
-            self.call("system.health")
+        if uri and not osc_off:
+            resource_echo(reply)
         if refused or reply.get("state") in ("B", "C") or not self.focus_ok or not typed or not expected(before, after, reply):
             raise ValueError(f"{before!r} -> {after!r}, front={self.focus_ok}, typed={typed}, error={reply.get('error')}")
 
-    def eq_gain(self):
-        """Read the one Peak 1 Gain slider in a newly opened native editor."""
+    @contextmanager
+    def parameter_editor(self, op):
+        if op in ("plugins.get_param_verified", "plugins.set_param_verified", "plugins.plan_parameter_changes"):
+            plugin, label = "Compressor", "Threshold"
+        elif op in ("plugins.set_eq_band_verified", "plugins.get_channel_eq_state_verified"):
+            plugin, label = "Channel EQ", "Peak 1 Gain"
+        else:
+            yield
+            return
+        from probe_1921 import first_strip, owned, parameter
         with self.mixer_for_read():
-            strip, = [s for s in self.ax.children(self.mixer_area()) if self.get(s, "AXRole") == "AXLayoutItem"
-                      and self.strip(s)["name"] == self.names["track0"]]
-            button, = [b for g in self.ax.children(strip) if self.get(g, "AXDescription") == "Channel EQ"
-                       for b in self.ax.children(g) if self.L.matches(self.get(b, "AXDescription"), "pluginSlotOpenControl")]
-
             def windows():
-                values = self.get(self.app(), "AXWindows")
-                if not values:
-                    raise ValueError("unreadable windows")
-                return list(values)
-
+                return list(self.get(self.app(), "AXWindows") or [])
             before = windows()
+            if not before:
+                raise ValueError("unreadable window baseline")
             editor = None
-            sliders = []
+            def switch(kind):
+                owned(self)
+                switcher, = [e for e, _ in self.ax.walk(editor, 8)
+                             if self.get(e, "AXRole") == "AXMenuButton" and
+                             self.L.matches(self.get(e, "AXDescription") or "", "pluginWindowViewSwitcher")]
+                self.ax.perform(switcher, "AXPress")
+                time.sleep(.4)
+                item, = [e for e, _ in self.ax.walk(switcher, 5) if self.get(e, "AXRole") == "AXMenuItem"
+                         and self.L.matches(self.get(e, "AXTitle") or "", "pluginWindow" + kind + "ViewMenuItem")
+                         and self.get(e, "AXEnabled") == 1]
+                self.ax.perform(item, "AXPress")
+                time.sleep(.5)
+            restore = False
             try:
-                pressed = self.ax.perform(button, "AXPress")
-                end = time.monotonic() + 5
-                while time.monotonic() < end:
-                    new = [w for w in windows() if w not in before and not self.get(w, "AXModal")
-                           and not self.get(w, "AXDocument")]
-                    if len(new) == 1:
-                        sliders = [s for s, _ in self.ax.walk(new[0], 12) if self.get(s, "AXRole") == "AXSlider"
-                                   and self.get(s, "AXDescription") == "Peak 1 Gain"]
-                        if len(sliders) == 1:
-                            editor = new[0]
-                            return db(self.get(sliders[0], "AXValueDescription"))
-                    time.sleep(.1)
-                seen = [(self.get(w, "AXTitle"), self.get(w, "AXSubrole")) for w in windows()]
-                self.note(point=self.point, eq_press=pressed, before=[self.get(w, "AXTitle") for w in before],
-                          windows=seen, sliders=[self.get(e, "AXDescription") for w in new
-                                                 for e, _ in self.ax.walk(w, 12) if self.get(e, "AXRole") == "AXSlider"])
-                raise ValueError(f"EQ press={pressed}, Peak 1 Gain matches={len(sliders)}, windows={seen}")
+                for attempt in range(2):
+                    owned(self)
+                    button, = [b for g in self.ax.children(first_strip(self)) if self.get(g, "AXDescription") == plugin
+                               for b in self.ax.children(g) if self.L.matches(self.get(b, "AXDescription"), "pluginSlotOpenControl")]
+                    if not windows() or any(w not in before for w in windows()):
+                        raise ValueError("window changed before slot press")
+                    status = self.ax.perform(button, "AXPress")
+                    end = time.monotonic() + 2
+                    while time.monotonic() < end and not any(w not in before for w in windows()):
+                        time.sleep(.08)
+                    new = [w for w in windows() if w not in before]
+                    self.note(point=op, attempt=attempt, press=status, windows=[self.get(w, "AXTitle") for w in windows()])
+                    if new:
+                        candidate, = new
+                        if self.get(candidate, "AXModal") or self.get(candidate, "AXDocument"):
+                            raise ValueError("unexpected window after slot press")
+                        editor = candidate
+                        break
+                if editor is None:
+                    raise ValueError(f"{plugin} editor did not open")
+                time.sleep(.4)
+                def read():
+                    if editor not in windows():
+                        raise ValueError(f"{plugin} editor closed")
+                    slider = parameter(self, editor, {"role": "AXSlider", "description": label}, None)
+                    if plugin == "Channel EQ":
+                        return db(self.get(slider, "AXValueDescription"))
+                    value = float(self.get(slider, "AXValue"))
+                    if not 0 <= value <= 100:
+                        raise ValueError(f"invalid Threshold {value}")
+                    return value
+                if any(self.get(e, "AXRole") == "AXTable" and self.get(e, "AXRows")
+                       for e, _ in self.ax.walk(editor, 12)):
+                    switch("Editor")
+                    restore = True
+                self.read_parameter = read
+                self.settle_parameter(read)
+                yield
             finally:
                 if editor is not None and editor in windows():
-                    self.ax.perform(self.get(editor, "AXCloseButton"), "AXPress")
+                    self.bring(self.L.LOGIC_BUNDLE)
+                    owned(self)
+                    try:
+                        if restore:
+                            switch("Controls")
+                    finally:
+                        self.ax.perform(self.get(editor, "AXCloseButton"), "AXPress")
                     end = time.monotonic() + 3
                     while editor in windows():
                         if time.monotonic() >= end:
-                            raise ValueError("EQ editor did not close")
+                            raise ValueError(f"{plugin} editor did not close")
                         time.sleep(.05)
+
+    def settle_parameter(self, read):
+        end = time.monotonic() + 3
+        while True:
+            try:
+                return read()
+            except (ValueError, TypeError):
+                if time.monotonic() >= end:
+                    raise
+                time.sleep(.1)
+
+    def read_threshold(self):
+        return self.read_parameter()
 
     def disk(self, op):
         app = self.AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(self.L.logic_pid())
@@ -769,15 +866,14 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
         elif op == "plugins.set_eq_band_verified":
             params = dict(track=0, insert=0, band="Peak 1", parameter="Gain", unit="dB", value=3,
                           mode="duplicate_applyback", project_expected_path=str(self.copy))
-            self.measure(op, params, self.eq_gain, lambda a, b, _: a != b == 3)
+            self.measure(op, params, self.read_parameter, lambda a, b, _: a != b == 3)
         elif op == "plugins.get_channel_eq_state_verified":
             def agrees(a, b, r):
                 peak, = [v for v in r["bands"] if v["band"] == "Peak 1" and v["parameter"] == "Gain"]
                 return a == b == peak["observed_value"] and r["target_identity"]["track_name"] == self.names["track0"]
-            self.measure(op, dict(target_ref=self.names["insert0"]()), self.eq_gain, agrees)
+            self.measure(op, dict(target_ref=self.names["insert0"]()), self.read_parameter, agrees)
         elif op == "logic://transport/state":
-            self.measure(op, {}, lambda: self.button("Play"), lambda a, b, r: a == b and
-                         fresh(resource_echo(r), "playing") is b, uri=op)
+            self.measure(op, {}, lambda: self.button("Play"), transport_matches, uri=op)
         elif op.startswith("logic://mixer"):
             self.steps([{"call": "tracks.select", "params": {"index": 0}}], read_table()["states"])
 
@@ -788,7 +884,9 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                 with self.mixer_for_read():
                     return (self.read_tracks()[index], index, level(self.read_strip(index, "volume")),
                             level(self.read_strip(index, "pan")), list(map(level, self.read_strip(index, "levels"))))
-            self.measure(op, {}, identity, lambda a, b, r: mixer_matches(a, b, r, op.endswith("/0")), uri=op)
+            with self.mixer_for_read():
+                self.call("system.refresh_cache")
+                self.measure(op, {}, identity, lambda a, b, r: mixer_matches(a, b, r, op.endswith("/0")), uri=op)
         else:
             raise ValueError("no independent fixture reading")
 
@@ -862,19 +960,20 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     raise RuntimeError("lost fixture identity")
                 original = self.overlays()
                 self.note(point=op, target=str(self.copy), tracks=self.read_tracks())
-                if row:
-                    wrong, lost, before, after = self.row(row, states)
-                    self.note(point=op, before=before, after=after, wrong=wrong, lost=lost)
-                    reset = bool(lost)
-                    if row.get("answers") in ("B", "C"):
-                        wrong.append("recipe confirms only a partial or refused result")
-                    if op == "mixer.set_send_level_verified" and db(after) != -6:
-                        wrong.append("send did not land at -6 dB")
-                    if wrong or lost or not self.focus_ok:
-                        raise ValueError(f"{wrong + lost}, {before!r} -> {after!r}, front={self.focus_ok}")
-                else:
-                    self.direct(op)
-                    reset = op in ("mixer.set_pan", "plugins.set_eq_band_verified")
+                with self.parameter_editor(op):
+                    if row:
+                        wrong, lost, before, after = self.row(row, states)
+                        self.note(point=op, before=before, after=after, wrong=wrong, lost=lost)
+                        reset = bool(lost)
+                        if row.get("answers") in ("B", "C"):
+                            wrong.append("recipe confirms only a partial or refused result")
+                        if op == "mixer.set_send_level_verified" and db(after) != -6:
+                            wrong.append("send did not land at -6 dB")
+                        if wrong or lost or not self.focus_ok:
+                            raise ValueError(f"{wrong + lost}, {before!r} -> {after!r}, front={self.focus_ok}")
+                    else:
+                        self.direct(op)
+                        reset = op in ("mixer.set_pan", "plugins.set_eq_band_verified")
                 results[op] = ""
             except Exception as exc:
                 results[op] = self.failure(exc)

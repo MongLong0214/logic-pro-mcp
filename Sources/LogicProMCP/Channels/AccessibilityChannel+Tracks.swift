@@ -4034,6 +4034,11 @@ extension AccessibilityChannel {
                         hint: "The track button state is unreadable.", extras: ["write_attempted": false]))
                 }
                 if current == desired { return .alreadyLanded }
+                if directed == nil && buttonName == AXLocalePolicy.trackRecordButton.canonical {
+                    // LB-75: a header switch ignores an unfocused press. Reading its
+                    // own help primes it behind another app. Do not revisit the row.
+                    _ = AXHelpers.getHelp(control, runtime: runtime.ax)
+                }
             }
             _ = AXHelpers.performAction(control, kAXPressAction, runtime: runtime.ax)
             return .actuated

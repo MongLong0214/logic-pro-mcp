@@ -174,3 +174,54 @@ class BackgroundTests(TestCase):
 
     def test_marker_read_checks_the_stored_template(self):
         self.assertEqual(probe.marker_name(br"{\rtf1\ansi Marker ##}"), "Marker ##")
+
+    def test_resource_retries_until_verified_and_rejects_expired_poll(self):
+        seen = ("Audio", 0, 0, 0, [-6])
+        strip = dict(name="Audio", trackIndex=0, level_db="0", pan=0,
+                     send_slots=[dict(ordinal=0, state="occupied_known_destination", level_db="-6")])
+        current = dict(data_source="ax_poll", cache_age_sec=5, strip=strip)
+        for age in [5.01, -1]:
+            self.assertFalse(probe.mixer_matches(seen, seen, dict(current, cache_age_sec=age), True))
+        self.assertFalse(probe.mixer_matches(seen, seen, dict(current, strip=dict(strip, pan=.5)), True))
+        answers = [dict(error="stale_snapshot", state="C"), current]
+        def read(*args, **kwargs):
+            import json
+            return {"result": {"contents": [{"text": json.dumps(answers.pop(0))}]}}
+        self.it.send = read
+        self.assertEqual(self.it.wait_resource("logic://mixer/0",
+                         lambda r: probe.mixer_matches(seen, seen, r, True)), current)
+
+    def test_resource_transport_uses_current_ax_when_osc_is_off(self):
+        current = dict(source="ax_live", cache_age_sec=.4, data=dict(state=dict(isPlaying=False)))
+        self.assertTrue(probe.transport_matches(False, False, current))
+        self.assertFalse(probe.transport_matches(False, False, dict(current, cache_age_sec=6)))
+
+    def test_parameter_editor_retries_inert_press_and_reuses_one_window(self):
+        from types import SimpleNamespace
+        for op, plugin, label, value in (("plugins.get_param_verified", "Compressor", "Threshold", 38),
+                                         ("plugins.get_channel_eq_state_verified", "Channel EQ", "Peak 1 Gain", 3)):
+            with self.subTest(plugin=plugin), patch("probe_1921.owned"), patch("probe_1921.first_strip", return_value="strip"), \
+                    patch.object(probe.time, "sleep"), patch.object(probe.time, "monotonic", side_effect=range(0, 100, 3)):
+                it = self.it
+                it.app = lambda: "app"
+                it.read_mixer_visible = lambda: True
+                it.bring = Mock()
+                it.L = SimpleNamespace(LOGIC_BUNDLE="logic", matches=lambda a, b: a == b)
+                self.tree.update(strip=["slot"], slot=["open"], editor=["slider"])
+                self.fields.update(app=dict(AXWindows=["tracks"]), slot=dict(AXDescription=plugin),
+                                   open=dict(AXDescription="pluginSlotOpenControl"),
+                                   editor=dict(AXCloseButton="close"), slider=dict(AXRole="AXSlider",
+                                   AXDescription=label, AXValue=value, AXValueDescription=f"{value} dB"))
+                calls = []
+                def press(key, action):
+                    calls.append(key)
+                    if calls == ["open", "open"]:
+                        self.fields["app"]["AXWindows"].append("editor")
+                    elif key == "close":
+                        self.fields["app"]["AXWindows"].remove("editor")
+                    return 0
+                it.ax.perform = press
+                with it.parameter_editor(op):
+                    self.assertEqual(it.read_parameter(), value)
+                    self.assertEqual(it.read_parameter(), value)
+                self.assertEqual(calls, ["open", "open", "close"])
