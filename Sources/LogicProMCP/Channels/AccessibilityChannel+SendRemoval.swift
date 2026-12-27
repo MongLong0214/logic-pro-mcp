@@ -310,7 +310,7 @@ extension AccessibilityChannel {
         }
         guard after.assignment == .stereoOutput, let checks = after.sendNonRoutingChecks, !checks.isEmpty,
               populationAndPeersHeld(),
-              let (final, finalSlots) = occupied(), control.matches(final), slots == finalSlots,
+              let (final, finalSlots) = occupied(), control.ordinal == final.ordinal, slots == finalSlots,
               source.permits(runtime: runtime) else {
             return uncertain("Fresh creation lost its independent checked Stereo destination or native protected after-state.")
         }
@@ -345,7 +345,8 @@ extension AccessibilityChannel {
             observer(proof)
         }
         extras["inverse"] = RoutingInverse(command: "set_send_output_verified", owner: source.pair.strip,
-            before: nil, after: .stereoOutput, control: final.list, send: final).issue()
+            before: nil, after: .stereoOutput, control: final.list, sendOrdinal: final.ordinal,
+            inverseState: .init(footprint: finalSlots, nonRoutingChecks: checks)).issue()
         return .init(result: .success(HonestContract.encodeStateA(extras: extras)), assignment: .stereoOutput,
             sendNonRoutingChecks: checks)
     }

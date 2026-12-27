@@ -41,6 +41,7 @@ struct Issue291PhysicalStripReferenceTests {
         var childrenReadResult: (@Sendable (AXUIElement) -> Result<[AXUIElement], AXHelpers.AXStatusError>?)?
         var onChildrenResultRead: (@Sendable (AXUIElement) -> Void)?
         var onActionNamesRead: (@Sendable (AXUIElement) -> Void)?
+        var afterCancel: (() -> Void)?
         var outputPressFailure: AXHelpers.AXStatusError?
         var redrawOnOutput = false
         var outputPressOpensMenu = true
@@ -185,7 +186,7 @@ struct Issue291PhysicalStripReferenceTests {
         private func action(_ element: AXUIElement, _ action: String) -> Bool {
             mutations.append((element, action))
             if action == kAXCancelAction as String, CFEqual(element, root) {
-                openedSlot = nil; b.setChildren(mixer, currentStrips); return true
+                openedSlot = nil; b.setChildren(mixer, currentStrips); afterCancel?(); return true
             }
             if action == kAXPressAction as String {
                 if outputs.contains(where: { CFEqual($0, element) }) {

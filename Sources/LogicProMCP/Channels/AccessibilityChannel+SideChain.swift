@@ -186,12 +186,21 @@ extension AccessibilityChannel {
                 }
                 return found.count == 1 ? found[0] : nil
             }
-            guard scanningAllowed(), let selector = await poll(remaining(1), every: timing.poll, { popUp() }) else {
+            guard scanningAllowed(), let initialSelector = await poll(remaining(1), every: timing.poll, { popUp() }) else {
                 return await done(refuse(.paramControlNotFound, "'\(observed)' shows no Side Chain pop-up in its window: this plug-in has none, or its header is hidden. Nothing was changed."))
             }
-            func receiverCurrent() -> Bool {
-                guard opened || ownsExistingEditor(), let current = openWindow(), CFEqual(current, window),
-                      let control = popUp(), CFEqual(control, selector),
+            guard case .found(let projectWindow) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
+                  case .success(let document?) = AXLogicProElements.projectPickerDocumentRead(projectWindow, runtime: runtime) else {
+                return await done(refuse(.readbackUnavailable, "The Side Chain project is unreadable."))
+            }
+            var selector = initialSelector
+            var selectorLabel: String? = AXHelpers.getAttribute(initialSelector, kAXValueAttribute as String, runtime: ax)
+            func insertCurrent() -> Bool {
+                guard case .found(let main) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
+                      CFEqual(main, projectWindow),
+                      case .success(let path?) = AXLogicProElements.projectPickerDocumentRead(main, runtime: runtime),
+                      path.utf8.elementsEqual(document.utf8),
+                      opened || ownsExistingEditor(), let current = openWindow(), CFEqual(current, window),
                       let (index, held) = AXPluginTrackBinding.requestedStrip(track: track ?? -1, mixer: mixer, runtime: runtime),
                       index == position, CFEqual(held, strip),
                       case .success(let label?) = AXPluginInstanceIdentity.stripNameResult(held, runtime: ax),
@@ -200,6 +209,22 @@ extension AccessibilityChannel {
                       now.count == slots.count, now.map(\.name) == slots.map(\.name),
                       now[slotIndex].name == observed else { return false }
                 return CFEqual(now[slotIndex].element, slots[slotIndex].element)
+            }
+            func receiverCurrent() -> Bool {
+                insertCurrent() && popUp().map { CFEqual($0, selector) } == true
+            }
+            func reacquireSelector(afterChoice: Bool = false) -> Bool {
+                // Logic can leave the popup title stale. The checked entry in
+                // this insert's menu is the source witness, including on replay.
+                guard let current = routingControlAfterMenu(ownerCurrent: insertCurrent,
+                    resolve: popUp, endpointMatches: { control in
+                        let label: String? = AXHelpers.getAttribute(control, kAXValueAttribute as String, runtime: ax)
+                        guard scanningAllowed(), afterChoice || label == selectorLabel else { return false }
+                        selectorLabel = label
+                        return true
+                    }) else { return false }
+                selector = current
+                return true
             }
             func menu() async -> (popup: MixerPopup, entries: [SideChainSource.Entry], items: [AXUIElement])? {
                 guard receiverCurrent(), scanningAllowed() else { return nil }
@@ -223,7 +248,7 @@ extension AccessibilityChannel {
             extras["before"] = before.source?.json ?? ["title": before.title]
             extras["verify_source"] = "ax_side_chain_menu_checkmark"
             guard writing, let wanted else {
-                guard await first.popup.close(timing: timing, runtime: ax), receiverCurrent() else {
+                guard await first.popup.close(timing: timing, runtime: ax), reacquireSelector() else {
                     return await done(refuse(.readbackUnavailable, "The selector did not survive menu cleanup."))
                 }
                 extras["source"] = extras.removeValue(forKey: "before")
@@ -244,7 +269,7 @@ extension AccessibilityChannel {
             }
             if let expected, before.source != expected { return await leave(.staleSnapshot, "The side chain does not stand at expected_current.") }
             if before.source == wanted {
-                guard await first.popup.close(timing: timing, runtime: ax), receiverCurrent() else {
+                guard await first.popup.close(timing: timing, runtime: ax), reacquireSelector() else {
                     return await done(refuse(.readbackUnavailable, "The selector did not survive menu cleanup."))
                 }
                 extras.merge(["changed": false, "after": wanted.json]) { $1 }
@@ -303,13 +328,13 @@ extension AccessibilityChannel {
                 return await done(.success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras)))
             }
             guard await first.popup.close(chosen: true, timing: timing, runtime: ax),
-                  !Task.isCancelled, let second = await menu() else {
+                  !Task.isCancelled, reacquireSelector(afterChoice: true), let second = await menu() else {
                 return await uncertain("The source was chosen, but the menu did not read again.")
             }
             let restore = original.matches(in: second.entries)
             let reversible = restore.count == 1 && second.entries[restore[0]].title.utf8.elementsEqual(before.title.utf8)
                 && AXHelpers.getAttribute(second.items[restore[0]], kAXEnabledAttribute as String, runtime: ax) as Bool? == true
-            guard await second.popup.close(timing: timing, runtime: ax), receiverCurrent(),
+            guard await second.popup.close(timing: timing, runtime: ax), reacquireSelector(),
                   let after = SideChainSource.current(in: second.entries),
                   let actual = after.source, actual.matches(in: second.entries).count == 1 else {
                 return await uncertain("The original selector or its unique checked source was lost.")

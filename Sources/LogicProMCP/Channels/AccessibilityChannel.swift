@@ -957,9 +957,9 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                                     heldOwner = renewal.pair.strip
                                     heldPair = renewal.pair
                                     population.uiEffects = mergedEffects(population.uiEffects, renewal.observation.effects)
-                                } else {
+                                } else if let slot = read.inputSlot, slot.owner.matches(owner) {
                                     checkedInputs.append(.init(receiver: owner, assignment: input))
-                                    if let slot = strip.inputSlotBinding { renewedSlots.append(slot) }
+                                    renewedSlots.append(slot)
                                 }
                             }
                         } else if let assignment = read.assignment {

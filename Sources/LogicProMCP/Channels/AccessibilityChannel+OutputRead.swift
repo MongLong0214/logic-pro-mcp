@@ -2,6 +2,17 @@
 import Foundation
 
 extension AccessibilityChannel {
+    // The view can be recreated on each dismissal. Resolve only through the
+    // held owner and its unique slot, checking ownership again after AX reads.
+    static func routingControlAfterMenu(
+        ownerCurrent: () -> Bool, resolve: () -> AXUIElement?,
+        endpointMatches: (AXUIElement) -> Bool
+    ) -> AXUIElement? {
+        guard ownerCurrent(), let control = resolve(), endpointMatches(control),
+              ownerCurrent() else { return nil }
+        return control
+    }
+
     // Replays still require a fresh physical reference. The receipt narrows it
     // to the original checked after-state and may be presented only once.
     struct RoutingInverse: @unchecked Sendable {
@@ -11,27 +22,28 @@ extension AccessibilityChannel {
         let before: OutputAssignment?
         let after: OutputAssignment
         let control: AXUIElement
-        var send: AXLogicProElements.AssignedSendMenuControl? = nil
+        var sendOrdinal: Int? = nil
+        var inverseState: SendRemovalSagaAdapter.RequiredBeforeState? = nil
 
         func issue() -> [String: Any] {
             var params: [String: Any] = ["inverse_id": Self.receipts.issue(self),
                 "expected_current": after.json, "destination": before?.json ?? ["kind": "no_send"]]
             if command != "set_output_verified" { params["replace_existing"] = true }
-            if let send { params["ordinal"] = send.ordinal }
+            if let sendOrdinal { params["ordinal"] = sendOrdinal }
             return ["tool": "logic_mixer", "command": command, "requires_fresh_target_ref": true, "params": params]
         }
 
         static func permits(_ params: [String: String], command: String, owner: AXMixerStripBinding.Binding?,
-                            runtime: AXHelpers.Runtime) -> Bool {
+                            runtime: AXHelpers.Runtime, retain: (SendRemovalSagaAdapter.RequiredBeforeState) -> Void = { _ in }) -> Bool {
             guard let id = params["inverse_id"] else { return true }
             guard let receipt = receipts.take(id), receipt.command == command, let owner,
                   receipt.owner.matches(owner), params["allow_create_aux"] == nil,
                   params["expected_current"] == receipt.after.token,
                   params["destination"] == (receipt.before?.token ?? "no_send") else { return false }
-            if let send = receipt.send {
-                guard let ordinal = params["send_ordinal"].flatMap(Int.init),
-                      let now = AXLogicProElements.assignedSendMenuControl(in: owner.strip, ordinal: ordinal, runtime: runtime) else { return false }
-                return RoutingEdge.SendWitness(control: send) == RoutingEdge.SendWitness(control: now)
+            if let ordinal = receipt.sendOrdinal {
+                guard let state = receipt.inverseState else { return false }
+                retain(state)
+                return params["send_ordinal"].flatMap(Int.init) == ordinal
             }
             let live = command == "set_output_verified"
                 ? AXLogicProElements.outputSlotButton(in: owner.strip, runtime: runtime)
@@ -556,15 +568,20 @@ extension AccessibilityChannel {
                 hint: "An occupied physical send, explicit replacement, checked physical/stereo/bus before and destination, and owned acquisition are required.",
                 extras: ["operation": "mixer.set_send_output_verified", "write_attempted": false]))
         }
-        guard RoutingInverse.permits(params, command: "set_send_output_verified", owner: AXMixerStripBinding.current, runtime: runtime.ax) else {
+        var inverseState: SendRemovalSagaAdapter.RequiredBeforeState?
+        guard RoutingInverse.permits(params, command: "set_send_output_verified", owner: AXMixerStripBinding.current,
+            runtime: runtime.ax, retain: { inverseState = $0 }) else {
+            if inverseState != nil {
+                return .success(HonestContract.encodeStateB(reason: .readbackMismatch,
+                    extras: ["hint": "The Send ordinal changed.", "write_attempted": false]))
+            }
             return .error(HonestContract.encodeStateC(error: .staleSnapshot,
                 hint: "The Send inverse lost its original binding.", extras: ["write_attempted": false]))
         }
         let creation: FreshSendCreation?
-        let physicalOrdinal: Int
         if creating {
             guard let source = AXMixerStripBinding.current, let pair = AXMixerStripBinding.outputAssociation,
-                  pair.strip.matches(source), let observed = soleEmptySend(in: source.strip, runtime: runtime.ax) else {
+                  pair.strip.matches(source), let observed = soleEmptySend(in: source.strip, ordinal: ordinal, runtime: runtime.ax) else {
                 return .error(HonestContract.encodeStateC(error: .staleSnapshot,
                     hint: "Fresh creation requires a complete sole-empty source and its exact original-header association.",
                     extras: ["operation": "mixer.set_send_output_verified", "write_attempted": false]))
@@ -576,21 +593,16 @@ extension AccessibilityChannel {
             guard reads.allSatisfy({ $0 != nil }) else {
                 return .error(HonestContract.encodeStateC(error: .readbackUnavailable, hint: "Fresh creation requires complete peer Send footprints.", extras: ["write_attempted": false]))
             }
-            // Legacy creation ordinal zero means the first Send on an entirely
-            // empty strip. Logic fills the last padded row. From here onward
-            // retain that actual ordinal AND the original native control.
             guard let sourceIndex = population.firstIndex(where: { CFEqual($0, source.strip) }),
                   let rows = reads[sourceIndex], rows.allSatisfy({ $0.state == .observedEmpty }),
-                  let last = rows.last, ordinal == 0 || ordinal == last.ordinal else {
+                  let last = rows.last, ordinal == last.ordinal else {
                 return .error(HonestContract.encodeStateC(error: .staleSnapshot,
                     hint: "The requested empty Send is not the next fillable row.",
                     extras: ["operation": "mixer.set_send_output_verified", "write_attempted": false]))
             }
-            physicalOrdinal = last.ordinal
             creation = .init(empty: observed, population: population, peerSlots: reads.compactMap { $0 })
         } else {
             creation = nil
-            physicalOrdinal = ordinal
         }
         // A standalone replacement needs the source's reciprocal return.
         // Walking unrelated headers after that proof can enter an expanded
@@ -600,10 +612,10 @@ extension AccessibilityChannel {
             && !creating && !createAux && params["destination"] != "no_send"
             && SendRemovalSagaAdapter.checkedSourcePair == nil
         let peers = SendRemovalSagaAdapter.checkedReadPeerHeaders
-        return await getCheckedRoutingDestination(params: [:], sendOrdinal: physicalOrdinal,
+        return await getCheckedRoutingDestination(params: [:], sendOrdinal: ordinal,
             runtime: runtime, timing: timing, sendReplacement: .init(expected: expected,
                 destination: params["destination"].flatMap(OutputAssignment.init(token:)), creation: creation,
-                createAux: createAux),
+                createAux: createAux, inverseState: inverseState),
             observingPeerHeaders: standaloneReplacement && peers == nil ? [] : peers,
             readingOriginalScope: SendRemovalSagaAdapter.checkedReadRenewal?.observation).result
     }
@@ -736,6 +748,7 @@ extension AccessibilityChannel {
         var modeChange: SendModeChange? = nil
         /// The caller's opt-in to the Aux strip Logic creates for a Bus no strip reads as its input.
         var createAux = false
+        var inverseState: SendRemovalSagaAdapter.RequiredBeforeState? = nil
     }
 
     private struct SendModeChange: Sendable {
@@ -1096,6 +1109,11 @@ extension AccessibilityChannel {
         var renewalEffects: SessionPopulationObservation.UIEffects?
         func refuse(_ error: HonestContract.FailureError, _ hint: String) -> CheckedOutputReading {
             var details = extras
+            if sendReplacement?.inverseState != nil {
+                details["hint"] = hint
+                details["safe_to_retry"] = false
+                return .init(result: .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: details)), assignment: nil)
+            }
             var guidance = hint
             if sendReplacement != nil, error == .staleSnapshot || error == .staleTargetReference {
                 details["safe_to_retry"] = false
@@ -1141,18 +1159,11 @@ extension AccessibilityChannel {
         }
         if refreshingOriginalSourceAfterCleanup {
             let association = AXMixerStripBinding.outputAssociation
-            let associationPresent = association != nil
             let associationMatches = association?.strip.matches(physical) == true
             guard inputBusOnly, let pair = association,
                   associationMatches, pair.track.currentIndex() != nil,
                   CFEqual(pair.track.window, physical.window),
                   pair.track.document.utf8.elementsEqual(physical.document.utf8) else {
-                extras["input_source_renewal"] = [
-                    "source_needs_renewal": false, "data_owned": false,
-                    "checked_evidence_agrees": false,
-                    "original_association_present": associationPresent,
-                    "original_association_matches": associationMatches,
-                ]
                 return refuse(.staleTargetReference,
                     "Fresh post-cleanup input acquisition requires its original held header and physical source; no menu was opened.")
             }
@@ -1201,6 +1212,9 @@ extension AccessibilityChannel {
                 ordinal: sendOrdinal, runtime: runtime.ax)
         }
         let assigned = assignedControl()
+        let sendDisplay = assigned.flatMap { AXHelpers.getDescription($0.group, runtime: runtime.ax) }
+        let sendLayout = assigned == nil ? nil : AXLogicProElements.sendSlotObservations(
+            in: physical.strip, runtime: runtime.ax)?.map(\.state)
         let requiredSendControl = sendReplacement != nil ? SendRemovalSagaAdapter.requiredSendControl : requiringOriginalSendControl
         guard requiredSendControl.map({ captured in assigned.map(captured.matches) == true }) ?? true else {
             return refuse(.staleTargetReference, "The previewed native Send control is no longer current; nothing was pressed.")
@@ -1282,19 +1296,43 @@ extension AccessibilityChannel {
                   document.utf8.elementsEqual(physical.document.utf8) else { return false }
             return true
         }
+        @Sendable func returnedControl(preservingOriginalLabel: Bool) -> AXUIElement? {
+            routingControlAfterMenu(ownerCurrent: { ownerBoundaryStillCurrent() }, resolve: {
+                if let assigned {
+                    guard let now = assignedControl(), now.ordinal == assigned.ordinal else { return nil }
+                    if preservingOriginalLabel, AXHelpers.getDescription(now.group, runtime: runtime.ax) != sendDisplay { return nil }
+                    if !assigned.matches(now) {
+                        guard let sendLayout, AXLogicProElements.sendSlotObservations(
+                            in: physical.strip, runtime: runtime.ax)?.map(\.state) == sendLayout else { return nil }
+                    }
+                    return now.list
+                }
+                return selectedControl()
+            }, endpointMatches: { control in
+                guard case .success(.some(let label)) = AXHelpers.getAttributeResult(control,
+                    kAXDescriptionAttribute as String, runtime: runtime.ax) as Result<String?, AXHelpers.AXStatusError>
+                else { return false }
+                return !preservingOriginalLabel || label.utf8.elementsEqual(originalLabel.utf8)
+            })
+        }
         @Sendable func sourceFactsCurrent(
+            afterMenu: Bool = false,
             preservingOriginalLabel: Bool = true,
             requiringStoppedTransport: Bool = true
         ) -> Bool {
             guard !Task.isCancelled, runtime.logicProPID() == pid else { return false }
-            guard let current = selectedControl(), CFEqual(current, slot) else {
-                if sendReplacement != nil { Log.info("Routing source facts refused: original control", subsystem: "ax") }
-                return false
-            }
-            guard case .success(.some(let label)) = AXHelpers.getAttributeResult(slot, kAXDescriptionAttribute as String, runtime: runtime.ax) as Result<String?, AXHelpers.AXStatusError>,
-                  (!preservingOriginalLabel || label.utf8.elementsEqual(originalLabel.utf8)) else {
-                if sendReplacement != nil { Log.info("Routing source facts refused: original label", subsystem: "ax") }
-                return false
+            if afterMenu {
+                guard returnedControl(preservingOriginalLabel: preservingOriginalLabel) != nil else { return false }
+            } else {
+                guard let current = selectedControl(), CFEqual(current, slot) else {
+                    if sendReplacement != nil { Log.info("Routing source facts refused: original control", subsystem: "ax") }
+                    return false
+                }
+                guard case .success(.some(let label)) = AXHelpers.getAttributeResult(slot, kAXDescriptionAttribute as String, runtime: runtime.ax) as Result<String?, AXHelpers.AXStatusError>,
+                      (!preservingOriginalLabel || label.utf8.elementsEqual(originalLabel.utf8)) else {
+                    if sendReplacement != nil { Log.info("Routing source facts refused: original label", subsystem: "ax") }
+                    return false
+                }
             }
             guard !requiringStoppedTransport || transportStillStopped() else {
                 if sendReplacement != nil { Log.info("Routing source facts refused: stopped transport", subsystem: "ax") }
@@ -1304,7 +1342,7 @@ extension AccessibilityChannel {
                 if sendReplacement != nil { Log.info("Routing source facts refused: modal state", subsystem: "ax") }
                 return false
             }
-            return true
+            return !afterMenu || ownerBoundaryStillCurrent()
         }
         func sourceOwned(ownedPopup: AXUIElement? = nil) -> Bool {
             // Input Cancel may retire its owner after an earlier census. Do not
@@ -2432,7 +2470,9 @@ extension AccessibilityChannel {
             }
             @Sendable func writerContextCurrent(ownedPopup: AXUIElement? = nil,
                 preservingOriginalLabel: Bool = true) -> Bool {
-                guard sourceFactsCurrent(preservingOriginalLabel: preservingOriginalLabel), ownerBoundaryStillCurrent(ownedPopup: ownedPopup),
+                let afterDestination = ownedPopup == nil && request.modeChange == nil
+                guard sourceFactsCurrent(afterMenu: afterDestination, preservingOriginalLabel: preservingOriginalLabel),
+                      ownerBoundaryStillCurrent(ownedPopup: ownedPopup),
                       (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
                       runtime.focusedApplicationPID() == pid, let app,
                       AXHelpers.getAttribute(app, kAXFrontmostAttribute as String, runtime: runtime.ax) as Bool? == true,
@@ -2461,7 +2501,9 @@ extension AccessibilityChannel {
                 } else { focusAllowed = false }
                 guard focusAllowed,
                       let finalFocus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: runtime.ax),
-                      CFEqual(focus, finalFocus), sourceFactsCurrent(preservingOriginalLabel: preservingOriginalLabel), ownerBoundaryStillCurrent(ownedPopup: ownedPopup),
+                      CFEqual(focus, finalFocus),
+                      sourceFactsCurrent(afterMenu: afterDestination, preservingOriginalLabel: preservingOriginalLabel),
+                      ownerBoundaryStillCurrent(ownedPopup: ownedPopup),
                       runtime.focusedApplicationPID() == pid,
                       AXHelpers.getAttribute(app, kAXFrontmostAttribute as String, runtime: runtime.ax) as Bool? == true else { return false }
                 return (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
@@ -2558,8 +2600,8 @@ extension AccessibilityChannel {
                   modeRawHeld(assigned, slots: protectedSends), writeBoundary() else {
                 return closeBeforeRefusal(.readbackUnavailable, "The exact occupied send, protected level/bypass/checkmarks or write boundary did not remain observed; nothing was selected.")
             }
-            if let required = SendRemovalSagaAdapter.requiredBeforeState,
-               required.footprint != protectedSends || required.nonRoutingChecks != sendChecks {
+            for required in [request.inverseState, SendRemovalSagaAdapter.requiredBeforeState].compactMap({ $0 })
+                where required.footprint != protectedSends || required.nonRoutingChecks != sendChecks {
                 return closeBeforeRefusal(.staleSnapshot,
                     "The independently observed Send footprint or checked mode no longer agrees at the deciding popup; nothing was selected.")
             }
@@ -2611,7 +2653,7 @@ extension AccessibilityChannel {
                 }
                 extras["popup_menu_state"] = closed ? "closed" : "not_restored"
                 guard closed, writerContextCurrent(),
-                      let finalControl = assignedControl(), assigned.matches(finalControl),
+                      let finalControl = assignedControl(), finalControl.ordinal == assigned.ordinal,
                       AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax) == protectedSends,
                       let finalPopulation = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: physical.mixer, runtime: runtime.ax)?.strips,
                       finalPopulation.count == population.count,
@@ -2792,7 +2834,9 @@ extension AccessibilityChannel {
             }
             let contextAfterPress = writerContextCurrent(preservingOriginalLabel: false)
             let observedControl = assignedControl()
-            let controlAfterPress = assigned.flatMap { original in observedControl.map { original.matches($0) } } == true
+            let originalControlCurrent = assigned.flatMap { original in observedControl.map(original.matches) } == true
+            let controlAfterPress = originalControlCurrent || (request.modeChange == nil && contextAfterPress
+                && assigned != nil && assigned?.ordinal == observedControl?.ordinal)
             if let assigned, let current = observedControl {
                 extras["post_press_control_identity"] = ["observed": true,
                     "ordinal": assigned.ordinal == current.ordinal,
@@ -2808,7 +2852,7 @@ extension AccessibilityChannel {
             let axPopupAbsent = checkedOutputPopupMenus(in: physical.mixer, runtime: runtime.ax)?.isEmpty == true
             let cgPopupAbsent = runtime.onScreenWindowList().map({ LogicOnScreenWindows.popupMenuCount($0, logicPID: pid) == 0 }) == true
             extras["post_press_custody"] = ["context_current": contextAfterPress,
-                "original_send_control_current": controlAfterPress,
+                "original_send_control_current": originalControlCurrent,
                 "ax_popup_absent": axPopupAbsent, "cg_popup_absent": cgPopupAbsent]
             Log.info("Send post-press custody: context=\(contextAfterPress), control=\(controlAfterPress), ax_popup_absent=\(axPopupAbsent), cg_popup_absent=\(cgPopupAbsent)", subsystem: "ax")
             if let restoration = request.restoration {
@@ -2840,11 +2884,9 @@ extension AccessibilityChannel {
                 && request.expected.flatMap { before in request.destination.map {
                     supportsOccupiedSendChange(before: before, after: $0)
                 } } == true)
-            // A successful stable-control write needs the same native effect capsule as
-            // a retired-source write. Renew its original header without adopting a
-            // replacement Send on a surviving source.
+            // Retain the original header and ordinal across a destination redraw.
             let survivingDestination = observingChange && contextAfterPress && controlAfterPress
-                && axPopupAbsent && cgPopupAbsent && sameOriginalSendControl()
+                && axPopupAbsent && cgPopupAbsent && (request.modeChange == nil || sameOriginalSendControl())
             let auxExpected = extras["aux_creation_expected"] as? Bool == true
             if observingChange || !(contextAfterPress && controlAfterPress && axPopupAbsent && cgPopupAbsent) {
                 // Diagnostic reads of the retained originals only; a readable
@@ -2878,8 +2920,7 @@ extension AccessibilityChannel {
                 // A mode leaf may replace only the Send controls. Renew the
                 // exact surviving source through the same original-header
                 // observation/inverse; presence alone never adopts a new Send.
-                // A destination write may retain its exact original source AND controls;
-                // replaced controls on a surviving destination source still refuse.
+                // The complete protected footprint and checked destination must still agree.
                 guard originalCount == 0 || ((request.modeChange != nil || survivingDestination) && originalCount == 1
                     && physical.currentIndex(runtime: runtime) != nil) else {
                     return uncertain("The original mode source is not uniquely current; no replacement control is adopted.")
@@ -2933,7 +2974,7 @@ extension AccessibilityChannel {
                     return uncertain("Renewal did not observe exactly one occupied Send with a complete empty-slot footprint.",
                         checkpoint: "renewed_singleton")
                 }
-                guard !survivingDestination || (renewedOwner.matches(physical) && renewed.control.matches(assigned)) else {
+                guard !survivingDestination || (renewedOwner.matches(physical) && renewed.control.ordinal == assigned.ordinal) else {
                     return uncertain("Renewal did not retain the exact surviving source and Send controls.",
                         checkpoint: "surviving_control")
                 }
@@ -2970,7 +3011,8 @@ extension AccessibilityChannel {
                 guard let final = soleAssignedSend(in: renewedOwner.strip, runtime: runtime.ax) else {
                     return uncertain("The final occupied Send was not unique and readable.", checkpoint: "deciding_singleton")
                 }
-                guard renewed.control.matches(final.control) else {
+                guard request.modeChange == nil ? renewed.control.ordinal == final.control.ordinal
+                    : renewed.control.matches(final.control) else {
                     return uncertain("The renewed Send control changed.", checkpoint: "deciding_control")
                 }
                 guard normalized(final.slots) == normalized(singleton.slots) else {
@@ -3044,7 +3086,8 @@ extension AccessibilityChannel {
                 }
                 if !auxExpected, request.modeChange == nil, let old = request.expected, let new = after.assignment {
                     extras["inverse"] = RoutingInverse(command: "set_send_output_verified", owner: renewedOwner,
-                        before: old, after: new, control: final.control.list, send: final.control).issue()
+                        before: old, after: new, control: final.control.list, sendOrdinal: final.control.ordinal,
+                        inverseState: .init(footprint: final.slots, nonRoutingChecks: sendChecks)).issue()
                 }
                 return .init(result: .success(HonestContract.encodeStateA(extras: extras)),
                     assignment: after.assignment, sendNonRoutingChecks: after.sendNonRoutingChecks,
@@ -3069,7 +3112,7 @@ extension AccessibilityChannel {
                   let populationAfter = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: physical.mixer, runtime: runtime.ax)?.strips,
                   populationAfter.count == population.count, zip(populationAfter, population).allSatisfy({ CFEqual($0, $1) }),
                   modePeersHeld(populationAfter), receiversHeld(physical),
-                  sameOriginalSendControl(),
+                  let finalControl = assignedControl(), finalControl.ordinal == assigned.ordinal,
                   writerContextCurrent(preservingOriginalLabel: false) else {
                 return uncertain("Checked destination, protected send state or original population did not survive the press and fresh read; no automatic inverse was attempted.")
             }
@@ -3094,7 +3137,8 @@ extension AccessibilityChannel {
             }
             if request.modeChange == nil, let old = request.expected, let new = request.destination {
                 extras["inverse"] = RoutingInverse(command: "set_send_output_verified", owner: physical,
-                    before: old, after: new, control: assigned.list, send: assigned).issue()
+                    before: old, after: new, control: finalControl.list, sendOrdinal: finalControl.ordinal,
+                    inverseState: .init(footprint: slotsAfter, nonRoutingChecks: sendChecks)).issue()
             }
             return .init(result: .success(HonestContract.encodeStateA(extras: extras)), assignment: request.destination,
                 sendNonRoutingChecks: after.sendNonRoutingChecks)
@@ -3193,13 +3237,13 @@ extension AccessibilityChannel {
         // Cancel and its actual original-header re-observation. Popup absence
         // is a cleanup receipt, never replacement-source authority.
         let popupClosed = !refreshingOriginalSourceAfterCleanup
-            && originalSourcePresent() && originalInputFocusCurrent && sourceOwned()
+            && originalSourcePresent() && originalInputFocusCurrent && sourceFactsCurrent(afterMenu: true)
             && currentPopupMenus()?.isEmpty == true
             && runtime.onScreenWindowList().map { LogicOnScreenWindows.popupMenuCount($0, logicPID: pid) == 0 } == true
         extras["popup_cancel_succeeded"] = cancelSucceeded
         extras["focus_restoration"] = restoredFocusReceipt ? "restored" : "not_restored"
         var sourceAfter = !refreshingOriginalSourceAfterCleanup
-            && originalSourcePresent() && originalInputFocusCurrent && sourceOwned()
+            && originalSourcePresent() && originalInputFocusCurrent && sourceFactsCurrent(afterMenu: true)
         // The window-server census above may be the last read that observes
         // a project change. Reuse the existing subsequent source proof before
         // reporting closure in the original scope; no additional read is needed.
@@ -3214,88 +3258,22 @@ extension AccessibilityChannel {
         extras["popup_menu_state"] = closed ? "closed" : "not_restored"
         var inputRenewal: OriginalHeaderSourceRenewal?
         var inputSlot: AXMixerInputSlotBinding?
-        var inputRenewalReceipt: [String: Any] = [
-            "source_needs_renewal": false, "data_owned": false,
-            "checked_evidence_agrees": false,
-            "original_association_present": false,
-            "original_association_matches": false,
-            "eligibility": "not_eligible", "popup_absence": "not_checked",
-            "census": "not_checked", "old_source_absent": false,
-            "pid_match": false, "focus_match": false,
-            "window_read": "not_checked", "window_match": false,
-            "document_read": "not_checked", "document_match": false,
-            "acquisition": "not_checked", "attempted": false,
-            "source_observed": false, "replacement_source": false,
-            "restoration": "not_attempted", "reason": "none",
-            "permitted": false, "renewed_control_stage": "not_attempted",
-        ]
         let sourceNeedsRenewal = !sourceAfter
         let checkedEvidenceAgrees = (first != nil && second == first) || inputFactsAgree
         let originalAssociation = AXMixerStripBinding.outputAssociation
-        let originalAssociationPresent = originalAssociation != nil
-        let originalAssociationMatches = originalAssociation?.strip.matches(physical) == true
-        inputRenewalReceipt["source_needs_renewal"] = sourceNeedsRenewal
-        inputRenewalReceipt["data_owned"] = dataOwned
-        inputRenewalReceipt["checked_evidence_agrees"] = checkedEvidenceAgrees
-        inputRenewalReceipt["original_association_present"] = originalAssociationPresent
-        inputRenewalReceipt["original_association_matches"] = originalAssociationMatches
         if inputBusOnly, sourceNeedsRenewal, dataOwned, checkedEvidenceAgrees,
-           let originalPair = originalAssociation, originalAssociationMatches {
-            inputRenewalReceipt["eligibility"] = "eligible"
+           let originalPair = originalAssociation, originalPair.strip.matches(physical) {
             func popupAbsent() -> Bool {
-                !interrupted()
-                    && currentPopupMenus()?.isEmpty == true
+                !interrupted() && currentPopupMenus()?.isEmpty == true
                     && runtime.onScreenWindowList().map { LogicOnScreenWindows.popupMenuCount($0, logicPID: pid) == 0 } == true
-            }
-            func renewalPreconditionsCurrent() -> Bool {
-                let popupIsAbsent = popupAbsent()
-                inputRenewalReceipt["popup_absence"] = popupIsAbsent ? "observed" : "failed"
-                guard popupIsAbsent else { return false }
-                guard let census = AXLogicProElements.mixerChannelStripsIfCompletelyRead(
-                    in: physical.mixer, runtime: runtime.ax) else {
-                    inputRenewalReceipt["census"] = "unreadable"
-                    return false
-                }
-                inputRenewalReceipt["census"] = "read"
-                let oldSourceAbsent = !census.strips.contains { CFEqual($0, physical.strip) }
-                inputRenewalReceipt["old_source_absent"] = oldSourceAbsent
-                guard refreshingOriginalSourceAfterCleanup || oldSourceAbsent else { return false }
-                let pidMatches = runtime.logicProPID() == pid
-                inputRenewalReceipt["pid_match"] = pidMatches
-                guard pidMatches else { return false }
-                let focusMatches = runtime.focusedApplicationPID() == pid
-                inputRenewalReceipt["focus_match"] = focusMatches
-                guard focusMatches else { return false }
-                guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime) else {
-                    inputRenewalReceipt["window_read"] = "not_found"
-                    return false
-                }
-                inputRenewalReceipt["window_read"] = "found"
-                let windowMatches = CFEqual(window, physical.window)
-                inputRenewalReceipt["window_match"] = windowMatches
-                guard windowMatches else { return false }
-                guard case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(
-                    physical.window, runtime: runtime) else {
-                    inputRenewalReceipt["document_read"] = "unreadable"
-                    return false
-                }
-                inputRenewalReceipt["document_read"] = "read"
-                let documentMatches = document.utf8.elementsEqual(physical.document.utf8)
-                inputRenewalReceipt["document_match"] = documentMatches
-                guard documentMatches else { return false }
-                do {
-                    try SessionPopulationObservation.requireOwnedAcquisition()
-                    inputRenewalReceipt["acquisition"] = "current"
-                    return true
-                } catch {
-                    inputRenewalReceipt["acquisition"] = "not_current"
-                    return false
-                }
             }
             // Cancel may retire the physical source. Only the previously captured
             // original-header pair can renew it, after observed popup absence;
             // display text is a stability fact, never the checked bus authority.
-            if renewalPreconditionsCurrent() {
+            if popupAbsenceObserved(),
+               let census = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: physical.mixer, runtime: runtime.ax),
+               refreshingOriginalSourceAfterCleanup || !census.strips.contains(where: { CFEqual($0, physical.strip) }),
+               (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil {
                 // This reader need not select its target before opening the popup.
                 // Only an actually re-observed original-header pair can renew it;
                 // the helper still inverses the selection it found on entry.
@@ -3308,7 +3286,6 @@ extension AccessibilityChannel {
                 } else {
                     retiredFocusBaseline = nil
                 }
-                inputRenewalReceipt["attempted"] = true
                 let observed = await renewSourceThroughOriginalHeader(originalPair, original: physical,
                     runtime: runtime, selectedHeaderRequired: false,
                     sourceDisposition: refreshingOriginalSourceAfterCleanup ? .readObservation : .retiredOriginal,
@@ -3319,58 +3296,21 @@ extension AccessibilityChannel {
                 extras["ui_effects"] = ["navigation_performed": observed.effects.navigationPerformed,
                     "attempted": observed.effects.attempted, "changed": observed.effects.changed,
                     "restoration": observed.effects.restoration, "reason": observed.effects.reason as Any? ?? NSNull()]
-                inputRenewalReceipt["source_observed"] = observed.source != nil
-                inputRenewalReceipt["restoration"] = ["restored", "not_restored"].contains(
-                    observed.effects.restoration) ? observed.effects.restoration : "other"
-                let diagnosticReasons: Set<String> = [
-                    "association_selection_unverified", "association_restoration_unverified",
-                    "association_mixer_viewport_restoration_unverified",
-                    "mixer_focus_reacquisition_unverified", "mixer_focus_acquisition_unverified",
-                    "navigation_ownership_lost",
-                ]
-                inputRenewalReceipt["reason"] = observed.effects.reason.map {
-                    diagnosticReasons.contains($0) ? $0 : "other"
-                } ?? "none"
-                let permittedSource = observed.source.flatMap { source -> OriginalHeaderSourceRenewal? in
-                    let permitted = source.permits(runtime: runtime)
-                    inputRenewalReceipt["permitted"] = permitted
-                    inputRenewalReceipt["replacement_source"] = !source.pair.strip.matches(physical)
-                    return permitted ? source : nil
-                }
-                if let source = permittedSource {
+                if let source = observed.source, source.permits(runtime: runtime) {
                     // Hand off only the newly proved passive focus witness before
                     // guarded Help reads. This is not assignment/publication authority.
                     observingRenewedFocus(source.observation)
-                    let input = AXLogicProElements.inputSlotRead(in: source.pair.strip.strip, runtime: runtime.ax)
-                    func inputControlStillCurrent(_ control: AXUIElement) -> Bool {
-                        let current = AXLogicProElements.inputSlotRead(in: source.pair.strip.strip, runtime: runtime.ax)
-                        guard case .source(let label) = current.reading, let currentControl = current.control,
-                              CFEqual(currentControl, control) else { return false }
-                        return label.utf8.elementsEqual(originalLabel.utf8)
-                    }
-                    let renewedControl: AXUIElement? = {
-                        var stage = "input_slot", accepted = false
-                        defer {
-                            inputRenewalReceipt["renewed_control_stage"] = accepted ? "accepted" : stage
-                            if !accepted {
-                                Log.info("Renewed checked input refused at \(stage): \(input.reading), help_stopped=\(AXHelpers.HelpReadGuard.current?.stopped == true)", subsystem: "ax")
-                            }
-                        }
-                        guard case .source = input.reading, let control = input.control else { return nil }
-                        stage = "input_description"
-                        guard case .success(.some(let label)) = AXHelpers.getAttributeResult(control,
-                            kAXDescriptionAttribute as String, runtime: runtime.ax) as Result<String?, AXHelpers.AXStatusError>,
+                    if let control = routingControlAfterMenu(ownerCurrent: {
+                        source.permits(runtime: runtime)
+                    }, resolve: {
+                        let input = AXLogicProElements.inputSlotRead(in: source.pair.strip.strip, runtime: runtime.ax)
+                        guard case .source(let label) = input.reading,
                               label.utf8.elementsEqual(originalLabel.utf8) else { return nil }
-                        stage = "input_control_bookend"
-                        guard inputControlStillCurrent(control) else { return nil }
-                        stage = "popup_absence"
-                        guard popupAbsent() else { return nil }
-                        stage = "source_bookend"
-                        guard source.permits(runtime: runtime) else { return nil }
-                        accepted = true
-                        return control
-                    }()
-                    if let control = renewedControl {
+                        return input.control
+                    }, endpointMatches: { control in
+                        AXHelpers.getDescription(control, runtime: runtime.ax)?.utf8.elementsEqual(originalLabel.utf8) == true
+                            && popupAbsent()
+                    }) {
                         sourceAfter = true
                         extras["popup_menu_state"] = "closed"
                         extras["source_renewal"] = source.pair.source
@@ -3384,7 +3324,6 @@ extension AccessibilityChannel {
                 }
             }
         }
-        if inputBusOnly { extras["input_source_renewal"] = inputRenewalReceipt }
         var inputTransportReceipt: [String: Any] = [
             "held_transport_captured": routingTransport != nil,
             "held_transport_matched": false,
@@ -3424,7 +3363,7 @@ extension AccessibilityChannel {
             }
             inputTransportReceipt["focus_current"] = originalInputFocusCurrent
             guard originalInputFocusCurrent else { return fail("focus_current") }
-            let sourceControlCurrent = sourceFactsCurrent(requiringStoppedTransport: false)
+            let sourceControlCurrent = sourceFactsCurrent(afterMenu: true, requiringStoppedTransport: false)
             inputTransportReceipt["source_control_current"] = sourceControlCurrent
             guard sourceControlCurrent else { return fail("source_control_current") }
             let ownerBeforeTransport = ownerBoundaryStillCurrent()
@@ -3450,7 +3389,7 @@ extension AccessibilityChannel {
                 return fail("fresh_transport")
             }
             inputTransportReceipt["fresh_transport"] = "stopped"
-            let sourceAfterTransport = sourceFactsCurrent(requiringStoppedTransport: false)
+            let sourceAfterTransport = sourceFactsCurrent(afterMenu: true, requiringStoppedTransport: false)
             inputTransportReceipt["source_after_transport_1"] = sourceAfterTransport
             guard sourceAfterTransport else { return fail("source_after_transport_1") }
             let ownerAfterTransport = ownerBoundaryStillCurrent()
@@ -3459,7 +3398,7 @@ extension AccessibilityChannel {
             let popupAbsent = popupAbsenceObserved()
             inputTransportReceipt["popup_absent"] = popupAbsent
             guard popupAbsent else { return fail("popup_absent") }
-            let sourceBookend = sourceFactsCurrent(requiringStoppedTransport: false)
+            let sourceBookend = sourceFactsCurrent(afterMenu: true, requiringStoppedTransport: false)
             inputTransportReceipt["source_2"] = sourceBookend
             guard sourceBookend else { return fail("source_2") }
             let ownerBookend = ownerBoundaryStillCurrent()
@@ -3512,9 +3451,9 @@ extension AccessibilityChannel {
         }
         func freshTransportFallbackPublicationCurrent() -> Bool {
             guard freshTransportFallbackAccepted == true,
-                  sourceFactsCurrent(requiringStoppedTransport: false),
+                  sourceFactsCurrent(afterMenu: true, requiringStoppedTransport: false),
                   ownerBoundaryStillCurrent(), popupAbsenceObserved(),
-                  sourceFactsCurrent(requiringStoppedTransport: false),
+                  sourceFactsCurrent(afterMenu: true, requiringStoppedTransport: false),
                   ownerBoundaryStillCurrent() else { return false }
             return true
         }
@@ -3526,7 +3465,7 @@ extension AccessibilityChannel {
         inputTransportReceipt["held_transport_matched"] = heldTransportStillMatches
         if heldTransportStillMatches {
             let retainedSourceStillCurrent = inputRenewal.map { $0.permits(runtime: runtime) }
-                ?? sourceOwned()
+                ?? sourceFactsCurrent(afterMenu: true)
             sourceAfter = sourceAfter && retainedSourceStillCurrent
             if !sourceAfter {
                 if await exactInputSourceWithSettledFreshStoppedTransport() {
@@ -3565,8 +3504,8 @@ extension AccessibilityChannel {
             if inputSlot == nil {
                 let current = AXLogicProElements.inputSlotRead(in: physical.strip, runtime: runtime.ax)
                 if case .source(let label) = current.reading, let control = current.control,
-                   CFEqual(control, slot), label.utf8.elementsEqual(originalLabel.utf8),
-                   sourceOwned() || freshTransportFallbackPublicationCurrent(), closed {
+                   label.utf8.elementsEqual(originalLabel.utf8),
+                   sourceFactsCurrent(afterMenu: true) || freshTransportFallbackPublicationCurrent(), closed {
                     inputSlot = .init(owner: physical, control: control, source: label)
                 }
             }
@@ -3602,8 +3541,8 @@ extension AccessibilityChannel {
         if inputBusOnly, inputSlot == nil {
             let current = AXLogicProElements.inputSlotRead(in: physical.strip, runtime: runtime.ax)
             guard case .source(let label) = current.reading, let control = current.control,
-                  CFEqual(control, slot), label.utf8.elementsEqual(originalLabel.utf8),
-                  sourceOwned() || freshTransportFallbackPublicationCurrent(), closed else {
+                  label.utf8.elementsEqual(originalLabel.utf8),
+                  sourceFactsCurrent(afterMenu: true) || freshTransportFallbackPublicationCurrent(), closed else {
                 return refuse(.readbackUnavailable, "The checked input's original control did not survive cleanup.")
             }
             inputSlot = .init(owner: physical, control: control, source: label)
@@ -3624,7 +3563,7 @@ extension AccessibilityChannel {
             sendNonRoutingChecks: sendChecks, sendMode: modeEvidence, observedBusNumbers: observedBusNumbers,
             allocationCandidates: observedBusNumbers != nil && candidates.count == 2 && candidates[0] == candidates[1]
                 ? candidates[0] : nil,
-            sendControl: sendOrdinal != nil && closed && sourceAfter ? assigned : nil)
+            sendControl: sendOrdinal != nil && closed && sourceAfter ? assignedControl() : nil)
     }
 
     static func outputReadContextFailure(_ result: ChannelResult, operation: String) -> ChannelResult {

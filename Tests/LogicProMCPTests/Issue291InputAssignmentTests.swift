@@ -66,7 +66,8 @@ struct Issue291InputAssignmentTests {
 
     final class Fixture: @unchecked Sendable {
         let f: Issue291PhysicalStripReferenceTests.Fixture
-        let input: AXUIElement
+        var input: AXUIElement
+        var redraws = 0
         let inputRoot: AXUIElement
         let echo: AXUIElement
         let one: AXUIElement
@@ -146,6 +147,18 @@ struct Issue291InputAssignmentTests {
         func action(_ node: AXUIElement, _ action: String) -> Bool {
             if action == kAXCancelAction as String, let open, CFEqual(node, open) {
                 lingeringWindow = interruptClock != nil && inputOpens == 2
+                if lateFault == "foreign_input", CFEqual(open, outputRoot), inputOpens == 1 { currentBus = 1 }
+                if redraws > 0 {
+                    let view = f.b.element(291_970 + redraws)
+                    f.b.setButton(view, description: "Bus \(currentBus)", help: "Input slot. Choose the channel strip input source.",
+                        x: 0, y: 130, width: 60, height: 20)
+                    f.b.setActionNames(view, [kAXPressAction as String])
+                    f.b.setChildren(view, [])
+                    let rows = f.b.makeAXRuntime().children(f.strips[0])
+                    f.b.setChildren(f.strips[0], rows.map { CFEqual($0, input) ? view : $0 })
+                    input = view
+                    redraws -= 1
+                }
                 self.open = nil; f.b.setChildren(f.mixer, f.strips)
                 f.b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.window); return true
             }
@@ -290,6 +303,25 @@ struct Issue291InputAssignmentTests {
             #expect(!reported)
         }
         #expect(body["after"] as? Int == 6)
+    }
+
+    @Test func noOpRechecksInputAfterOutputCancel() async throws {
+        let f = try Fixture()
+        f.lateFault = "foreign_input"
+        let body = try #require(sharedJSONObject(await f.write(256).message))
+        #expect(body["state"] as? String == "C")
+        #expect(f.popupReads == ["input", "output", "input"])
+        #expect(f.leafPresses.isEmpty)
+    }
+
+    @Test("The input redraws on its own Cancel and again on output Cancel")
+    func inputRedrawsAcrossBothMenus() async throws {
+        let f = try Fixture()
+        f.redraws = 2
+        let body = try #require(sharedJSONObject(await f.write(1).message))
+        #expect(f.redraws == 0)
+        #expect(body["state"] as? String == "A")
+        #expect(f.leafPresses == [1])
     }
 
     @Test("Actual checked input changes and explicitly requested inverse", arguments: [1, 256])

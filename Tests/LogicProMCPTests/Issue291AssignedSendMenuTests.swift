@@ -500,6 +500,27 @@ struct Issue291AssignedSendMenuTests {
         #expect(result["after"] == nil)
     }
 
+    @Test(arguments: ["level", "bypass", "mode", "destination", "position"])
+    func sendInversePreservesExternalEdit(edit: String) async throws {
+        let p = try prepare(), probe = SendWriterProbe(p), f = p.f
+        let body = try #require(sharedJSONObject(await probe.write().message))
+        let inverse = try #require(body["inverse"] as? [String: Any])
+        let params = try #require(inverse["params"] as? [String: Any])
+        let token = try #require(params["inverse_id"] as? String)
+        switch edit {
+        case "level": f.b.setAttribute(p.knob, kAXValueAttribute as String, 1)
+        case "bypass": f.b.setAttribute(p.bypass, kAXValueAttribute as String, 1)
+        case "mode": f.b.setAttribute(probe.mode, kAXTitleAttribute as String, "Pre Fader")
+        case "destination": probe.current = "Stereo Output"
+        default: break
+        }
+        let result = try #require(sharedJSONObject(await probe.write(destination: "stereo_output",
+            expected: "physical:3-4", ordinal: edit == "position" ? 0 : 1, inverseID: token).message))
+        #expect(result["state"] as? String == "B")
+        #expect(result["hint"] != nil)
+        #expect(probe.pressed == ["Output 3-4"])
+    }
+
     @Test func returnedSendInverseRejectsAnotherControl() async throws {
         let probe = SendWriterProbe(try prepare())
         let body = try #require(sharedJSONObject(await probe.write().message))
@@ -1908,6 +1929,29 @@ struct Issue291AssignedSendMenuTests {
         #expect(!writeAttempted)
         #expect(f.mutations.count == 2)
     }
+    @Test(arguments: ["redraw", "shift", "endpoint"])
+    func sendListRedrawnAfterCancel(fault: String) async throws {
+        let p = try prepare(), f = p.f
+        defer { f.afterCancel = nil; f.removeBundle() }
+        f.afterCancel = {
+            let list = f.b.element(291_920)
+            f.b.setRole(list, kAXButtonRole as String)
+            f.b.setAttribute(list, kAXDescriptionAttribute as String, "list")
+            f.b.setChildren(list, [])
+            f.b.setChildren(p.group, [p.bypass, list])
+            if fault == "endpoint" { f.b.setAttribute(p.group, kAXDescriptionAttribute as String, "Bus 9") }
+            if fault == "shift" {
+                let added = f.b.element(291_921)
+                f.b.setButton(added, description: "send button", help: "Send slot. Route signal.",
+                    x: 0, y: 0, width: 1, height: 1)
+                f.b.setChildren(added, [])
+                f.b.setChildren(f.strips[0], [p.anchor, added, p.group, p.knob])
+            }
+        }
+        let body = try #require(sharedJSONObject(await read(p).message))
+        #expect(body["state"] as? String == (fault == "redraw" ? "A" : "C"))
+    }
+
     @Test("Retained assigned list reads checked destination, never display or bypass/level", arguments:[false,true])
     func assignedSendReadsOwnedCheckmarks(_ failedACK: Bool) async throws {
         let p = try prepare(), f = p.f
