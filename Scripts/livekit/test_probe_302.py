@@ -8,6 +8,66 @@ import probe_302 as probe
 
 
 class Probe302Tests(unittest.TestCase):
+    def test_unknown_sequence_cannot_prove_cross_region_rejection(self):
+        it = Mock()
+        it.read_region_names.return_value = ["Lane302Test", "Take"]
+        results = {}
+        replies = [({"region_ref": "small"}, False), ({"reason": "wrong_sequence_region"}, True)]
+        with patch.object(probe, "record_take", return_value={"sequence_ref": "seq_ab1"}), \
+                patch.object(probe, "open_events"), patch.object(probe, "live_events", return_value=Counter()), \
+                patch.object(probe, "raw_events", return_value=Counter()), patch.object(probe, "compare_take"), \
+                patch.object(probe, "observed_call", side_effect=replies) as call:
+            probe.measure_take(it, results)
+        self.assertTrue(results["unknown-sequence"][0])
+        self.assertFalse(probe.cross_region_rejection(it, {}, {"sequence_ref": "seq_ab1"}, "small")[0])
+        self.assertEqual(call.call_args.args[1], "midi.read_region_events")
+        self.assertEqual(call.call_args.args[2], {"region_ref": "small", "sequence_ref": "seq_ab0"})
+
+    def test_real_sequence_must_be_rejected_on_other_region(self):
+        with patch.object(probe, "observed_call", return_value=({}, False)) as call:
+            self.assertFalse(probe.cross_region_rejection(None, {"region_ref": "large"},
+                                                         {"sequence_ref": "seq_1"}, "small")[0])
+            self.assertEqual(call.call_args.args[2], {"region_ref": "large", "sequence_ref": "seq_1"})
+
+    def test_rebuild_uses_new_event_tab_and_table(self):
+        it = Mock()
+        tabs = [("event", "event"), ("fresh", "peer"), ("fresh", "fresh")]
+        it.ax.children.return_value = ["event", "peer"]
+        it.get.side_effect = lambda node, key: "AXRadioButton" if key == "AXRole" else "parent"
+        it.ax.perform.return_value = 0
+        with patch.object(probe, "list_tabs", side_effect=tabs), patch.object(probe, "event_table", return_value="new") as table:
+            self.assertEqual(probe.rebuild_event_table(it), "new")
+        table.assert_called_once_with(it, 1000)
+        self.assertEqual([c.args for c in it.ax.perform.call_args_list], [("peer", "AXPress"), ("fresh", "AXPress")])
+
+    def test_list_tabs_never_walks_rebuilt_table(self):
+        it = Mock()
+        it.window.return_value = "win"
+        it.ax.children.side_effect = {"win": ["group", "table"], "group": ["tab"], "tab": []}.__getitem__
+        it.get.side_effect = lambda node, key: {"AXRole": {"table": "AXTable", "tab": "AXRadioButton"}.get(node),
+                                               "AXParent": "group", "AXValue": 1}.get(key)
+        self.assertEqual(probe.list_tabs(it), ("tab", "tab"))
+
+    def test_candidate_match_is_separate_from_production_comparison(self):
+        notes = Counter([(0, 480, 83, 91, 1), (960, 480, 86, 92, 1)])
+        reply = {"region_ref": "take", "canonical_notes_complete": False, "qualification_comparison": "match",
+                 "qualification_sha256": probe.digest(notes, 0), "event_list_owner_proven": True}
+        for published in (False, True):
+            if published:
+                reply = {"region_ref": "take", "canonical_notes_complete": True, "sequence_comparison": "match",
+                         "event_list_owner_proven": True, "origin_ticks_from_bar_one": 0, "ppq": 960,
+                         "notes": [dict(zip(("start_ticks", "duration_ticks", "pitch", "velocity", "channel"), note))
+                                   for note in notes.elements()]}
+            results = {}
+            with patch.object(probe, "observed_call", return_value=(reply, False)), \
+                    patch.object(probe, "raw_events", return_value=notes), \
+                    patch.object(probe, "event_table", side_effect=RuntimeError("stop before edit")):
+                with self.assertRaisesRegex(RuntimeError, "stop before edit"):
+                    probe.compare_take(Mock(), results, "name", {"sequence_ref": "seq"}, reply, notes)
+            self.assertEqual(results["authored-match"][0], published)
+            if not published:
+                self.assertTrue(results["candidate-authored-match"][0])
+
     def test_import_observes_panel_while_waiting_without_resubmitting(self):
         it = Mock()
         it.submit.return_value = 17
@@ -133,10 +193,12 @@ class Probe302Tests(unittest.TestCase):
         answer = {"canonical_notes_complete": False}
         self.assertFalse(probe.agrees(answer, notes, 7680))
         answer["qualification_sha256"] = probe.digest(notes, 7680)
-        self.assertTrue(probe.agrees(answer, notes, 7680))
-        self.assertFalse(probe.agrees(answer, notes, 0))
-        self.assertFalse(probe.agrees(answer, Counter(list(notes)), 7680))
+        self.assertFalse(probe.agrees(answer, notes, 7680))
+        self.assertTrue(probe.candidate_agrees(answer, notes, 7680))
+        self.assertFalse(probe.candidate_agrees(answer, notes, 0))
+        self.assertFalse(probe.candidate_agrees(answer, Counter(list(notes)), 7680))
         answer["notes"] = []
+        self.assertFalse(probe.candidate_agrees(answer, notes, 7680))
         self.assertFalse(probe.agrees(answer, notes, 7680))
 
     def test_control_focus_requires_unique_forward_membership_and_header(self):
