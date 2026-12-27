@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run under LIVE.lock with Logic 13 running without documents.
-Generate both sizes from the standard recipe fixture. Time preview and apply.
+Generate one size per run from the standard recipe fixture. Time preview and apply.
 The 100x figure is the manual time needed for that speedup.
 """
 import hashlib
@@ -294,34 +294,39 @@ LIVE = ("live-full", "live-names", "live-retry")
 ALL = POINTS + LIVE + ("interruption",)
 
 
-def measure(it, results):
-    for size in (30, 60):
-        local = {}
-        try:
-            edits = fixture_edits(saved_rows(data(it.seed)), size)
-            source = edit(it, it.seed, f"Input-{size}", edits)
-            for points, check, args in [(POINTS, check_saved, ()), (LIVE, check_live, (False,)),
-                                        (("interruption",), check_live, (True,))]:
-                try:
-                    check(it, source, size, local, *args)
-                except TimeoutError:
-                    raise
-                except Exception as exc:
-                    reason = diagnostic(exc)
-                    checkpoint(it, "check failed", window=True)
-                    for point in points:
-                        local.setdefault(point, reason)
-                    if all(local.get(p) is True for p in points):
-                        local[points[-1]] = reason
-        except TimeoutError:
-            raise
-        except Exception as exc:
-            reason = diagnostic(exc)
-            checkpoint(it, "fixture failed", window=True)
-            for point in ALL:
-                local.setdefault(point, reason)
+def measure(it, results, size):
+    local = {}
+    try:
+        edits = fixture_edits(saved_rows(data(it.seed)), size)
+        source = edit(it, it.seed, f"Input-{size}", edits)
+        for points, check, args in [(POINTS, check_saved, ()), (LIVE, check_live, (False,)),
+                                    (("interruption",), check_live, (True,))]:
+            try:
+                check(it, source, size, local, *args)
+            except TimeoutError:
+                raise
+            except Exception as exc:
+                reason = diagnostic(exc)
+                checkpoint(it, "check failed", window=True)
+                for point in points:
+                    local.setdefault(point, reason)
+                if all(local.get(p) is True for p in points):
+                    local[points[-1]] = reason
+    except TimeoutError:
+        raise
+    except Exception as exc:
+        reason = diagnostic(exc)
+        checkpoint(it, "fixture failed", window=True)
+        for point in ALL:
+            local.setdefault(point, reason)
+    finally:
         results.update({f"{size}-{key}": value for key, value in local.items()})
 
 
+def main(size):
+    return run([f"{size}-{p}" for p in ALL], lambda it, results: measure(it, results, size),
+               description=__doc__, timeout_seconds=530)
+
+
 if __name__ == "__main__":
-    raise SystemExit(run([f"{size}-{p}" for size in (30, 60) for p in ALL], measure, description=__doc__))
+    raise SystemExit(main(30))

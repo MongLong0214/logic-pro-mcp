@@ -188,6 +188,31 @@ struct SavedTrackColorTests {
         #expect(result.reason == "swatch_not_owned")
     }
 
+    @Test func savedIndicesRotateTheTopPaletteRow() {
+        let positions = (1...96).compactMap { SavedTrackColor.palettePosition($0) }
+        #expect(positions == Array(24...95) + Array(0...23))
+        #expect(SavedTrackColor.palettePosition(48) == 71)
+        #expect(SavedTrackColor.palettePosition(49) == 72)
+        #expect(SavedTrackColor.palettePosition(81) == 8)
+        #expect(SavedTrackColor.palettePosition(9) == 32)
+        #expect(SavedTrackColor.palettePosition(0) == nil)
+        #expect(SavedTrackColor.palettePosition(97) == nil)
+    }
+
+    @Test func refusesOutOfRangeSavedIndicesBeforeResolution() async throws {
+        for field in ["color", "expected_before"] {
+            for value in [0, 97] {
+                var params: [String: Value] = ["save": .bool(true), "confirmed": .bool(true),
+                    "target_ref": .string("trk_missing"), "color": .int(73), "expected_before": .int(81)]
+                params[field] = .int(value)
+                let response = await TrackDispatcher.handle(command: "set_color_verified", params: params,
+                    router: ChannelRouter(), cache: StateCache())
+                let body = try #require(sharedJSONObject(sharedToolText(response)))
+                #expect(body["error"] as? String == "invalid_params")
+            }
+        }
+    }
+
     @Test func measuredPaletteRequiresTheExactVisibleWindow() throws {
         let screen = CGRect(x: -1440, y: 0, width: 1440, height: 900)
         let frame = CGRect(x: -800, y: 500, width: 733, height: 130)

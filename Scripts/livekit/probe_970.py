@@ -435,8 +435,8 @@ def check_writes(it, target, rows, results, foreign_edit):
     restored = change(written, prior)
     results["inverse"] = restored == rows
     again = change(restored, new)
-    foreign = next(c for c in (75, 77, 79) if c not in (prior, new))
-    changed = foreign_edit(again, foreign)
+    foreign = 49  # Independently sampled at position 72.
+    changed = foreign_edit(again, 72)
     require(changed[target]["color"] == foreign, "foreign colour change did not land")
     blocked(new, prior)
     results["foreign-change-blocks-inverse"] = saved_rows(data(it.copy)) == changed
@@ -583,12 +583,13 @@ def controls(it, shape, base, results):
         after = palette_edit(rows, 71)
         after = palette_edit(after, 72)
         results["modified-turns-true"] = True
-        step = samples[1]["saved_index"] - samples[0]["saved_index"]
-        origin = samples[0]["saved_index"] - samples[0]["position"]*step
-        mapping = dict(samples=samples.copy(), step=step, origin=origin, columns=24, rows=4)
+        after = palette_edit(after, 8)
+        after = palette_edit(after, 32)
+        mapping = {s["position"]: s["saved_index"] for s in samples}
         it.note(shape=shape, palette_mapping=mapping)
         print("PALETTE_MAP", shape, mapping, flush=True)
-        require((origin, step) == (0, 1), "saved palette mapping differs from writer, stopping before product edits")
+        require(mapping == {71: 48, 72: 49, 8: 81, 32: 9},
+                f"unexpected saved palette mapping {mapping}, stopping before product edits")
         check_writes(it, target, after, results, palette_edit)
 
 

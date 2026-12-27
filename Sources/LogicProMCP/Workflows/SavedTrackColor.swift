@@ -194,7 +194,7 @@ extension SavedTrackColor {
                       before.rows[index].name.utf8.elementsEqual(name.utf8) else { throw Failure("target_changed") }
                 observed = target.palette_index
                 guard observed == expected else { throw Failure("expected_before_mismatch") }
-                guard (0..<96).contains(color), (0..<96).contains(expected), color != expected else {
+                guard SavedTrackColor.palettePosition(color) != nil, SavedTrackColor.palettePosition(expected) != nil, color != expected else {
                     throw Failure("need_distinct_palette_indices")
                 }
                 guard !Task.isCancelled, await select() else { throw Failure("selection_failed") }
@@ -272,7 +272,17 @@ extension SavedTrackColor {
         return CGPoint(x: x, y: y)
     }
 
+    // ProjectData counts from the second row, with the top row last.
+    static func palettePosition(_ index: Int) -> Int? {
+        switch index {
+        case 1...72: return index + 23
+        case 73...96: return index - 73
+        default: return nil
+        }
+    }
+
     static func pressSwatch(_ index: Int, authorize: () throws -> Void, willClick: () -> Void) throws {
+        guard let position = palettePosition(index) else { throw Failure("invalid_palette_index") }
         guard let pid = ProcessUtils.logicProPID(), ProcessUtils.logicOwnsTheKeyboard() else { throw Failure("not_frontmost") }
         let app = AXHelpers.axApp(pid: pid)
         func palette() throws -> AXUIElement? {
@@ -318,7 +328,7 @@ extension SavedTrackColor {
             guard CGGetActiveDisplayList(32, &ids, &count) == .success,
                   let current = try palette(), CFEqual(current, window),
                   AXHelpers.getRole(window) == kAXWindowRole as String, paletteFrame(window) == frame,
-                  let point = swatchPoint(index, title: AXHelpers.getTitle(window), frame: frame,
+                  let point = swatchPoint(position, title: AXHelpers.getTitle(window), frame: frame,
                                          displays: ids.prefix(Int(count)).map({ CGDisplayBounds($0) }))
             else { throw Failure("palette_layout_unknown") }
             // A Logic-scoped hit can see through another process's window.
