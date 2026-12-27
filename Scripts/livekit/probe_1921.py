@@ -31,6 +31,8 @@ def require(condition, message):
 
 def diagnostic(it, error):
     frames = traceback.extract_tb(error.__traceback__)
+    if len(frames) > 1 and frames[-1].name == "require" and frames[-1].filename == __file__:
+        frames.pop()
     place = f"{Path(frames[-1].filename).name}:{frames[-1].lineno}" if frames else "unknown"
     detail = f"{place} {type(error).__name__} {error}"
     if it is None:
@@ -1162,11 +1164,36 @@ def measure(it, previous, report, deadline, part):
         ("AXUIElementCreateSystemWide", b"@"), ("AXUIElementCopyElementAtPosition", b"i@ffo^@")])
     locale = it.locale()
     app = it.AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(it.L.logic_pid())
-    build = NSBundle.bundleWithURL_(app.bundleURL()).objectForInfoDictionaryKey_("CFBundleVersion")
-    logic = dict(app="Logic Pro", version=it.read_logic_version(), build=str(build))
+    from Scripts.logic_canon import app_build
+    require(app and app.bundleIdentifier() == it.L.LOGIC_BUNDLE, "unknown Logic process")
+    url = app.bundleURL()
+    bundle = NSBundle.bundleWithURL_(url)
+    logic = app_build(url.path())
+    running = dict(app=logic["app"], version=it.read_logic_version(),
+                   build=str(bundle.objectForInfoDictionaryKey_("CFBundleVersion")))
+    it.note(pid=app.processIdentifier(), bundle=url.path(), bundle_id=app.bundleIdentifier(),
+            plist=logic, running=running, declared=ui.LOGIC, locale=locale, window=it.window_evidence())
+    require(running == logic, f"bundle changed during inspection {running} vs {logic}")
+    if logic != ui.LOGIC:
+        def compare():
+            observed = ui.compare_bundle(str(url.path()), ui.registry())
+            it.note(resource_comparison=observed)
+            changed = sorted(observed["changes"])
+            report("resource-comparison", not changed and observed["keyCount"] == ui.registry()["resources"]["keyCount"],
+                   f"{observed['keyCount']} keys, {len(changed)} differences {changed[:10]}")
+        isolate(it, "resource-comparison", compare, report)
+    inspect_fixture(it, previous, report, deadline, part, locale, logic)
+
+
+def inspect_fixture(it, previous, report, deadline, part, locale, logic):
     registry = ui.registry()
     require(locale in registry["resources"]["locales"], f"unknown locale {locale}")
-    require(uses_logic13_behavior(logic["version"]) and build, f"unsupported host {logic}")
+    qualified = logic == ui.LOGIC
+    window = it.window_evidence()
+    report("host", qualified, f"seen={logic} expected={ui.LOGIC} locale={locale} AX={window}")
+    reference = previous
+    if previous and previous.get("logic") != logic:
+        previous = None  # never transfer a successful path across builds
     prediction = predict(registry["commands"], locale)
     it.note(prediction=prediction)
     wide, folds = {}, {}
@@ -1174,7 +1201,7 @@ def measure(it, previous, report, deadline, part):
         actual = menu_sequence(wide)
         if isolate(it, "dispatcher", lambda: check_commands(prediction, actual), report):
             report("dispatcher", True, f"{len(actual)} commands in predicted order")
-        if isolate(it, "width", lambda: folds.update(widths(it, locale, wide)), report):
+        if qualified and isolate(it, "width", lambda: folds.update(widths(it, locale, wide)), report):
             report("width", True, f"{len(folds)} changed groups")
     stamp = dict(logic=logic, locale=locale, date=datetime.now(timezone.utc).isoformat())
     owned(it)
@@ -1197,9 +1224,9 @@ def measure(it, previous, report, deadline, part):
                 for action in actions:
                     definitions[action] = fingerprint([definitions[action], site])
     current = dict(stamp, folds=folds, nodes=nodes, controls=controls, definitions=definitions, dependencies=deps)
-    # Structural diffs may cross builds. Successful live outcomes cannot.
-    if previous and previous.get("logic") != logic:
-        previous = None
+    if reference and reference.get("locale") == locale:
+        current["changed"] = worklist(reference, current)
+        it.note(compared_to=reference.get("logic"), changed=current["changed"])
     todo = pending(previous, current, rows)
     outcomes = {k: {p: True for p, ok in group.items() if ok is True and p not in todo.get(k, [])}
                 for k, group in (previous or {}).get("outcomes", {}).items() if k in rows}
@@ -1221,14 +1248,14 @@ def measure(it, previous, report, deadline, part):
         report("incomplete-census", False, f"{len(errors)} unavailable subtrees: {errors[:3]}")
     selected = set(partition(rows, part))
     todo = {k: v for k, v in todo.items() if k in selected}
-    it.required = todo if locale in ui.LOCALES else {}
+    it.required = todo if qualified and locale in ui.LOCALES else {}
     (it.out / "remeasure.json").write_text(json.dumps(todo, indent=2))
     standalone = registry["controls"].keys() - rows.keys()
     facts = selected | set(partition(standalone, part))
     for key in sorted(facts - current["readOutcomes"].keys()):
         isolate(it, "read/" + key, lambda: observe_control(it, key, controls[key], report), report)
-    if locale not in ui.LOCALES:
-        report("actions", False, f"{locale} is census only, no writes")
+    if not qualified or locale not in ui.LOCALES:
+        report("actions", False, f"{logic} {locale} census only, no writes")
         return
     recipes = dict(trials(rows, todo))
     for key, paths in todo.items():
@@ -1276,15 +1303,15 @@ def finish(it, results, report):
     for sample in samples:
         if not outcomes.get(sample["control"], {}).get(sample["path"]):
             sample["verified"] = False
-    measured = json.loads(ui.FILE.read_text())
-    retained = snapshot.get("evidence", [])
-    if retained or samples:
-        ui.apply_evidence(measured, retained + samples, host=snapshot["logic"])
-    snapshot["evidence"] = retained + [s for s in samples if s.get("verified") is True]
-    forms = snapshot.get("folds", {})
-    for action in measured["actions"].values():
-        action["foldedForms"] = [forms[k] for k in related_folds(forms, action["controls"])]
-    (it.out / "ui-flows.json").write_text(json.dumps(measured, ensure_ascii=False))
+    if snapshot.get("logic") == ui.LOGIC and snapshot["locale"] in ui.LOCALES:
+        measured = json.loads(ui.FILE.read_text())
+        retained = snapshot.get("evidence", [])
+        ui.apply_evidence(measured, retained + samples)
+        snapshot["evidence"] = retained + [s for s in samples if s.get("verified") is True]
+        forms = snapshot.get("folds", {})
+        for action in measured["actions"].values():
+            action["foldedForms"] = [forms[k] for k in related_folds(forms, action["controls"])]
+        (it.out / "ui-flows.json").write_text(json.dumps(measured, ensure_ascii=False))
     temp = it.out / "atlas.tmp"
     temp.write_text(json.dumps(snapshot, ensure_ascii=False))
     temp.replace(it.out / "atlas.json")

@@ -1008,21 +1008,61 @@ def observer(route):
     return "unqualified without independent channel feedback"
 
 
+def resource_digest(data):
+    """Cover only captured table inputs. Sites, routes and selectors must always regenerate."""
+    import hashlib
+    rows = {key: (r["keys"], r["labels"]) for key, r in data["controls"].items() if r["keys"]}
+    commands = [(r["keys"], r["labels"]) for r in data["commands"]]
+    payload = [data["logic"], data["resources"]["keyCount"], rows, commands]
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
+def replay_resources(data):
+    """Reuse the pinned table rows only, never the installed update's strings or any action."""
+    from Scripts.observations import census_areas, locale_canon_value
+    if data["logic"] != census_host(LOGIC) or data["resources"].get("digest") != resource_digest(data):
+        raise ValueError("missing or changed resource snapshot for declared Logic")
+    derived = locale_canon_value._load("atlas_derived", ROOT / "Scripts/check-labelsets-are-derived.py")
+    source = (SWIFT / "Accessibility/AXLocalePolicy.swift").read_text()
+    refs = {name: keys for name, _, keys, _ in derived.derivations(source)}
+    vectors, parameters, values, resources = {}, {}, {}, {}
+    for row in data["commands"]:
+        vectors[tuple(row["labels"][l] for l in census_areas.CODES)] = row["keys"]
+    for name, row in data["controls"].items():
+        keys, labels = row["keys"], row["labels"]
+        if name in refs:
+            if keys != refs[name]:
+                raise ValueError("new installed resource capture required for " + name)
+            values[name] = labels
+        elif keys and isinstance(keys[0], list):
+            if not row.get("source"):
+                resources[name] = row
+            elif keys[0][0] == "MADSP":
+                for _, unit, pid in keys:
+                    parameters.setdefault((unit, labels["en-US"][0]), []).append(pid)
+            else:
+                vectors[tuple(labels[l][0] for l in census_areas.CODES)] = keys
+    return refs, values, vectors, parameters, resources, data["resources"]["keyCount"]
+
+
 @lru_cache(maxsize=1)
 def installed():
     """Use the locale lane's pinned corpus. Only open tables referenced by this product."""
+    from Scripts.observations.locale_canon_value import Corpus
+    from Scripts import logic_canon
+    if logic_canon.load_manifest()["logic"] != LOGIC:
+        raise ValueError("atlas and canon build differ")
+    if logic_canon.app_build(logic_canon.DEFAULT_APP) != LOGIC:
+        return replay_resources(json.loads(FILE.read_text()))
+    corpus = Corpus()
+    if corpus.manifest["logic"] != LOGIC:
+        raise ValueError("atlas and installed resource build differ")
+    return read_resources(corpus.canon, corpus.app, corpus.rows_of)
+
+
+def read_resources(canon, app, rows_of):
     from Scripts.observations import census_areas
-    from Scripts.observations.locale_canon_value import _load
-    from Scripts.livekit.recipe_runner import uses_logic13_behavior
-    from Scripts import logic_canon as canon, nibarchive
-    # Plans can be regenerated from later resources. The measured menu tree and
-    # the canonical observation corpus retain their own exact release checks.
-    app = canon.DEFAULT_APP
-    if canon.load_manifest()["logic"] != LOGIC or not uses_logic13_behavior(canon.app_build(app)["version"]):
-        raise ValueError("incompatible Logic or atlas reference")
-    derived = _load("atlas_derived", ROOT / "Scripts/check-labelsets-are-derived.py")
-    source = (SWIFT / "Accessibility/AXLocalePolicy.swift").read_text()
-    rows_of = {name: keys for name, _, keys, _ in derived.derivations(source)}
+    from Scripts import nibarchive
     base = Path(census_areas.LOGIC_STRINGS).parent
     principal = [str(base / ("Localizable" + suffix + ".strings"))
                  for suffix in ("", "-PluginSearch", "-UniversalContentManager")]
@@ -1068,7 +1108,30 @@ def installed():
     ):
         resources[key] = dict(keys=[[Path(unit).name, name]], roles=[role],
                               labels={l: [tables[unit, l][name]] for l in census_areas.CODES})
-    return rows_of, values, vectors, parameters, resources
+    return rows_of, values, vectors, parameters, resources, sum(map(len, vectors.values()))
+
+
+def resource_changes(baseline, values, vectors):
+    changes = {}
+    for name, row in baseline["controls"].items():
+        if name in values and row["labels"] != values[name]:
+            changes[name] = {"expected": row["labels"], "observed": values[name]}
+    for command in baseline["commands"]:
+        vector = tuple(command["labels"][l] for l in baseline["resources"]["locales"])
+        keys = vectors.get(vector, [])
+        if command["keys"] != keys:
+            changes[command["id"]] = {"expected": command["keys"], "observed": keys}
+    return changes
+
+
+def compare_bundle(app, baseline):
+    """Diagnostic only. Never replace the pinned corpus with another build."""
+    from Scripts import logic_canon
+    refs = {k: v["keys"] for k, v in baseline["controls"].items()
+            if v["keys"] and isinstance(v["keys"][0], str)}
+    _, values, vectors, _, resources, count = read_resources(logic_canon, app, refs)
+    values.update({key: row["labels"] for key, row in resources.items()})
+    return dict(keyCount=count, changes=resource_changes(baseline, values, vectors))
 
 
 DISPATCHERS = ("globalMenuItemCall:", "localMenuItemAction:")
@@ -1109,9 +1172,9 @@ def compile_atlas(data):
     from Scripts.observations import census_areas
     from Scripts.livekit.recipe_runner import CENSUS
     locale_compare = locale_tools()
-    refs, values, vectors, parameters, resources = installed()
+    refs, values, vectors, parameters, resources, key_count = installed()
     languages = list(census_areas.CODES)
-    data["resources"] = dict(locales=languages, keyCount=sum(map(len, vectors.values())))
+    data["resources"] = dict(locales=languages, keyCount=key_count)
     menus, witnesses, areas, faders = {}, {}, {}, {}
     hints = json.loads((ROOT / "docs/locale/ui-labels.json").read_text())["labels"]["sliderVolumeHint"]
     for locale in languages:
@@ -1334,7 +1397,7 @@ def generate():
         rows[ids["navigateGotoBar"]] = flow(dict(operation=ids["navigateGotoBar"], controls=["barSliderLabel"]),
                                              routes["transport.goto_position"], "bar display equals requested bar")
         bind_controls(rows, atlas)
-        resources = installed()[-1]
+        resources = installed()[4]
         tab, keep = (resources[k]["labels"][locale][0] for k in ("settings.27.label", "settings.FAh-CO-ZL6.title"))
         settings = rows["settings_general"]["find"]
         settings.update(tab=tab, keep=keep, popup="_NS:844")
@@ -1360,6 +1423,7 @@ def generate():
     data["values"] = values
     data["bindings"] = bindings(data)
     compile_atlas(data)
+    data["resources"]["digest"] = resource_digest(data)
     data["server"] = server_section(data)
     validate(data)
     return data
