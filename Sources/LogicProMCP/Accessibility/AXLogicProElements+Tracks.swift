@@ -655,6 +655,7 @@ extension AXLogicProElements {
         willWrite notifyCaller: (() -> Void)? = nil,
         validateSelection: SelectionWriteGuard? = nil,
         requireMixer: Bool = false,
+        associateAll: Bool = false,
         onRestore: ((String) -> Void)? = nil,
         onFocusDetour: (() -> Void)? = nil
     ) -> TrackSelectionOutcome {
@@ -702,7 +703,7 @@ extension AXLogicProElements {
                     // have asked it: a caller that lost permission is never told `.selected`.
                     return permitted() ? .selected : .failed
                 }
-                switch selectViaMixerStrip(header: header, index: index, runtime: runtime,
+                switch selectViaMixerStrip(header: header, index: index, runtime: runtime, associateAll: associateAll,
                                            permitted: { permitted() }, willWrite: willWrite, onRestore: onRestore, onFocusDetour: onFocusDetour) {
                 case .selected: return .selected
                 case .custodyLost: return .failed
@@ -746,7 +747,7 @@ extension AXLogicProElements {
                 if mixerUnchanged { return .mixerUnsettled }
                 // The rail write was acknowledged without effect. The main Mixer's own
                 // AXSelectedChildren is the one setter measured to move the selection.
-                switch selectViaMixerStrip(header: header, index: index, runtime: runtime,
+                switch selectViaMixerStrip(header: header, index: index, runtime: runtime, associateAll: associateAll,
                                            permitted: { permitted() }, willWrite: willWrite, onRestore: onRestore, onFocusDetour: onFocusDetour) {
                 case .selected:
                     // The rail write was acknowledged, the selection did not move through the
@@ -886,6 +887,8 @@ extension AXLogicProElements {
     /// - The Mixer is in Tracks view. In Tracks view the strips were the tracks' strips in header
     ///   order, then Stereo Out and Master. In All view Logic put Preview between the audio and
     ///   instrument strips and Click after them, so a row's ordinal named another channel.
+    ///   Public tracks.select can instead challenge a #2012 candidate in explicit All view and
+    ///   must see the retained header and the selected child agree before claiming selection.
     /// - No type filter is off. With Audio off in Tracks view the audio strips left the Mixer and
     ///   every later strip moved up.
     /// - The strips at the header rows are the tracks' own: every header's name equals the name
@@ -902,17 +905,17 @@ extension AXLogicProElements {
     /// The route runs with AXHelp reads disabled: a Help read in the tracks area ends an inline
     /// rename (`docs/observations/2026-10-02-ko-KR-reading-axhelp-in-the-tracks-area-ends-an-inline-rename.json`).
     private static func selectViaMixerStrip(
-        header: AXUIElement, index: Int, runtime: Runtime,
+        header: AXUIElement, index: Int, runtime: Runtime, associateAll: Bool,
         permitted: () -> Bool, willWrite: (() -> Void)?, onRestore: ((String) -> Void)?, onFocusDetour: (() -> Void)?
     ) -> MixerSelectionOutcome {
         AXHelpers.HelpReadGuard.$current.withValue(.init(allowHelpReads: false, stop: { false })) {
-            selectViaMixerStripWithoutHelp(header: header, index: index, runtime: runtime,
+            selectViaMixerStripWithoutHelp(header: header, index: index, runtime: runtime, associateAll: associateAll,
                                            permitted: permitted, willWrite: willWrite, onRestore: onRestore, onFocusDetour: onFocusDetour)
         }
     }
 
     private static func selectViaMixerStripWithoutHelp(
-        header: AXUIElement, index: Int, runtime: Runtime,
+        header: AXUIElement, index: Int, runtime: Runtime, associateAll: Bool,
         permitted: () -> Bool, willWrite: (() -> Void)?, onRestore: ((String) -> Void)?, onFocusDetour: (() -> Void)?,
         anchor: (index: Int, header: AXUIElement, binding: AXMixerStripBinding.Binding)? = nil
     ) -> MixerSelectionOutcome {
@@ -952,11 +955,75 @@ extension AXLogicProElements {
                   CFEqual(mixer, anchor.binding.mixer), document.utf8.elementsEqual(anchor.binding.document.utf8)
             else { return .custodyLost }
         }
+        // Custody and settlement are deciding reads: one resolution of the rail, as discovery
+        // finds it now, answers every row asked about in one call.
+        func rowsHeld(_ checks: [(row: Int, element: AXUIElement)]) -> Bool {
+            let rows = TrackRailSession.fresh { allTrackHeaders(runtime: runtime) }
+            return checks.allSatisfy { check in
+                rows.indices.contains(check.row) && CFEqual(rows[check.row], check.element)
+            }
+        }
         var uniqueRows: [Int: AXUIElement] = [:]
+        var allNames: [String] = [], allLabels: [String] = []
+        func collect(_ names: [String], _ labels: [String]) { allNames = names; allLabels = labels }
         if let layout = checkedMixerLayout(mixer: mixer, census: census, runtime: runtime,
                                            requireUniqueMapping: !aligned || anchor != nil, allowAll: false,
-                                           selectionRows: { uniqueRows = $0 }) {
+                                           selectionRows: { uniqueRows = $0 }, associate: associateAll ? collect : nil) {
             return .refused(layout)
+        }
+        if !allNames.isEmpty {
+            // All may interleave returns or reorder tracks. Never use a rail ordinal here.
+            guard original.count == 1, let start = original.first else { return .refused("mixer_not_in_tracks_view") }
+            func candidate(_ row: Int, in strips: [AXUIElement]) -> Int? {
+                AccessibilityChannel.HeldSelectionAssociation.allViewCandidate(
+                    index: row, tracks: allNames, strips: allLabels, input: { i in
+                        switch inputSlotReading(in: strips[i], runtime: runtime.ax) {
+                        case .noSlot: return .init(state: .noSlot, source: nil)
+                        case .source(let label): return .init(state: .observedSource, source: label)
+                        case .unreadable: return nil
+                        }
+                    })
+            }
+            guard let destination = candidate(index, in: census), let source = candidate(start.index, in: census) else {
+                return .refused("mixer_not_in_tracks_view")
+            }
+            func held(_ strips: [AXUIElement], _ position: Int) -> Bool {
+                AXMixerStripBinding.Binding(window: window, mixer: mixer, strip: strips[position], document: document)
+                    .currentIndex(runtime: runtime) == position
+            }
+            func renewed() -> [AXUIElement]? {
+                var same = false
+                guard let now = mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax)?.strips,
+                      checkedMixerLayout(mixer: mixer, census: now, runtime: runtime, requireUniqueMapping: false,
+                          allowAll: false, selectionRows: nil, associate: { same = $0 == allNames && $1 == allLabels }) == nil,
+                      same, candidate(index, in: now) == destination, candidate(start.index, in: now) == source,
+                      rowsHeld([(index, header), (start.index, start.header)]) else { return nil }
+                return now
+            }
+            func landed(_ row: Int, _ element: AXUIElement, _ position: Int) -> Bool {
+                ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
+                    TrackRailSession.fresh {
+                        guard let selected = selectedRows(runtime: runtime), selected.count == 1,
+                              selected[0].index == row, CFEqual(selected[0].header, element),
+                              let now = renewed(), held(now, position) else { return false }
+                        return mixerHolds([now[position]], in: now)
+                    }
+                }
+            }
+            guard held(census, source), held(census, destination),
+                  rowsHeld([(index, header), (start.index, start.header)]), permitted() else { return .custodyLost }
+            if start.index == index && mixerHolds([census[destination]]) { return .selected }
+            guard permitted() else { return .custodyLost }
+            willWrite?()
+            _ = AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute, [census[destination]] as CFArray, runtime: runtime.ax)
+            if landed(index, header, destination) { return .selected }
+            // Restore only while the attempted strip is still selected in this project.
+            guard let now = TrackRailSession.fresh({ renewed() }), mixerHolds([now[destination]], in: now),
+                  held(now, source), permitted() else { return .unsettled }
+            willWrite?()
+            _ = AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute, [now[source]] as CFArray, runtime: runtime.ax)
+            onRestore?(landed(start.index, start.header, source) ? "restored" : "restore_unconfirmed")
+            return .unsettled
         }
         if let anchor, uniqueRows[anchor.index].map({ CFEqual($0, anchor.header) }) != true {
             return .custodyLost
@@ -969,14 +1036,6 @@ extension AXLogicProElements {
             zip(sources, original).allSatisfy { $0.currentIndex(runtime: runtime) == $1.index }
         }
         let candidate = AXMixerStripBinding.Binding(window: window, mixer: mixer, strip: census[index], document: document)
-        // Custody and settlement are deciding reads: one resolution of the rail, as discovery
-        // finds it now, answers every row asked about in one call.
-        func rowsHeld(_ checks: [(row: Int, element: AXUIElement)]) -> Bool {
-            let rows = TrackRailSession.fresh { allTrackHeaders(runtime: runtime) }
-            return checks.allSatisfy { check in
-                rows.indices.contains(check.row) && CFEqual(rows[check.row], check.element)
-            }
-        }
         func settled(_ rows: [(index: Int, header: AXUIElement)]) -> Bool {
             // Undo can leave the Mixer highlight stale. Require the unfiltered rail here
             // so a peer whose role stopped reading cannot disappear from the proof.
@@ -1061,7 +1120,7 @@ extension AXLogicProElements {
             // The first write can rebuild strips. Re-enter only with a fresh,
             // aligned singleton in the same document, never another detour.
             let result = TrackRailSession.fresh {
-                selectViaMixerStripWithoutHelp(header: header, index: index, runtime: runtime, permitted: permitted,
+                selectViaMixerStripWithoutHelp(header: header, index: index, runtime: runtime, associateAll: false, permitted: permitted,
                     willWrite: willWrite, onRestore: onRestore, onFocusDetour: onFocusDetour,
                     anchor: (other, otherHeader, bridge))
             }
@@ -1141,7 +1200,8 @@ extension AXLogicProElements {
 
     private static func checkedMixerLayout(
         mixer: AXUIElement, census: [AXUIElement], runtime: Runtime, requireUniqueMapping: Bool, allowAll: Bool,
-        selectionRows: (([Int: AXUIElement]) -> Void)?
+        selectionRows: (([Int: AXUIElement]) -> Void)?,
+        associate: (([String], [String]) -> Void)? = nil
     ) -> String? {
         let ax = runtime.ax
         func string(_ element: AXUIElement, _ attribute: String) -> String? {
@@ -1208,6 +1268,7 @@ extension AXLogicProElements {
         }
         // Logic can fold just the filters beside the Inspector, or both groups beside
         // the Browser. Check every visible group and require unique names if either folds.
+        var explicitAll = false
         let folded = modeGroups.isEmpty || filterGroups.isEmpty
         if modeGroups.isEmpty {
             // LB-162: one unnamed width pair can remain beside the folded
@@ -1219,7 +1280,8 @@ extension AXLogicProElements {
             guard selected.allSatisfy({ $0 != nil }), selected.filter({ $0 == true }).count == 1,
                   zip(modes, modeLabels).allSatisfy({ $1.containsNormalized(string($0, kAXDescriptionAttribute as String)) })
             else { return "mixer_view_unread" }
-            guard selected[1] == true || (allowAll && requireUniqueMapping && selected[2] == true)
+            explicitAll = selected[2] == true && associate != nil
+            guard explicitAll || selected[1] == true || (allowAll && requireUniqueMapping && selected[2] == true)
             else { return "mixer_not_in_tracks_view" }
         }
         if filterGroups.isEmpty {
@@ -1235,6 +1297,16 @@ extension AXLogicProElements {
         guard !headers.isEmpty, census.count >= headers.count else { return "mixer_strips_differ_from_track_headers" }
         func firstTextField(_ element: AXUIElement) -> AXUIElement? {
             children(element)?.first { role($0) == kAXTextFieldRole as String }
+        }
+        if explicitAll, let associate {
+            guard let rail = getTrackHeaders(runtime: runtime), let raw = children(rail),
+                  raw.elementsEqual(headers, by: { CFEqual($0, $1) }),
+                  raw.allSatisfy({ role($0) == kAXLayoutItemRole as String }) else { return "mixer_headers_incomplete" }
+            let names = headers.compactMap { firstTextField($0).flatMap { string($0, kAXDescriptionAttribute as String) } }
+            let labels = census.compactMap { firstTextField($0).flatMap { string($0, kAXValueAttribute as String) } }
+            guard names.count == headers.count, labels.count == census.count else { return "mixer_strip_names_unread" }
+            associate(names, labels)
+            return nil
         }
         if requireUniqueMapping {
             // allTrackHeaders can filter out a child whose role failed to read. A matching

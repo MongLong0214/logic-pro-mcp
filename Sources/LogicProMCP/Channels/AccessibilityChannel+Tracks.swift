@@ -2833,6 +2833,7 @@ extension AccessibilityChannel {
                 AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime, heldHeader: background ? target : nil,
                     permittingWrite: { !AXHelpers.controlLookupStopped }, willWrite: { writeAttempted = true },
                     requireMixer: background || ControlSelection.selectionLoan != nil,
+                    associateAll: ControlSelection.selectionLoan == nil,
                     onRestore: { mixerRestore = $0 }, onFocusDetour: { focusWasOnTarget = true })
             }
             // The router may return another channel's reply. Preserve each AX

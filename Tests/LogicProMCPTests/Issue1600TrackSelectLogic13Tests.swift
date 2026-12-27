@@ -1050,10 +1050,46 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(await f.verify(0) == .verified)
     }
 
-    /// Measured on Logic 13.0, standard fixture: in All view Logic put Preview between the audio and
-    /// instrument strips. Even where the strips happen to line up, All view is refused.
-    @Test func theMixerInAllViewRefusesBeforeAnyMixerWrite() async {
-        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2, mode: 2)
+    @Test(arguments: [7, 16])
+    func allViewUsesTheAssociatedStripOutsideNestedStacks(_ target: Int) async throws {
+        var tracks = (0..<31).map { "Track \($0)" }
+        tracks[8] = "Outer"
+        tracks[9] = "Inner"
+        tracks[13] = "Twin"
+        tracks[14] = "Twin"
+        var strips = inOrder(tracks)
+        strips.insert(.init("Room", nil), at: 2)
+        strips.insert(.init("Delay", nil), at: 12)
+        strips += [.init("Stereo Out", nil), .init("Master", nil)]
+        let f = Logic13SelectFixture(headers: tracks, strips: strips, selected: 9, mode: 2)
+        for i in [8, 9] {
+            let triangle = f.b.element(1_608_000 + i)
+            f.b.setRole(triangle, kAXDisclosureTriangleRole as String)
+            f.b.setAttribute(triangle, kAXValueAttribute, 1)
+            f.b.setChildren(f.rows[i], [triangle, f.b.element(1_600_200 + i)])
+        }
+        f.hideMixerWithRegionInFocus()
+        let mixer = try #require(f.mixer)
+        f.b.setAttribute(mixer, kAXSelectedChildrenAttribute, [f.strips[0]])
+        let result = await f.publicSelect(target)
+        #expect(channelResultIsVerified(result), "\(result)")
+        #expect(f.selectedRow == target)
+        #expect(f.mixerSelectedStrip == (target == 7 ? 8 : 18))
+        #expect(!f.mixerIsShown)
+    }
+
+    @Test func allViewCandidateMustSelectOnlyTheRetainedHeader() async {
+        let f = Logic13SelectFixture(headers: names, strips: [.init("Room", nil)] + inOrder(names),
+                                     selected: 2, mode: 2)
+        f.sharedChannelPeer = 1
+        let result = await f.publicSelect(0)
+        guard case .error(let text) = result else { Issue.record("expected failed association"); return }
+        #expect(text.contains("mixer_write_unsettled"))
+        #expect(f.events == ["rail_write", "mixer_write:1", "mixer_write:3"])
+    }
+
+    @Test func ambiguousAllViewTargetRefusesBeforeAnyMixerWrite() async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init(names[0], nil)], selected: 2, mode: 2)
         let result = await f.publicSelect(0)
         #expect(f.events == ["rail_write"])
         #expect(await f.verify(2) == .verified)

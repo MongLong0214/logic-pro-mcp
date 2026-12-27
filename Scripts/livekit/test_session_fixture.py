@@ -21,6 +21,17 @@ class SessionFixtureTests(unittest.TestCase):
         project.with_suffix(".json").write_text(json.dumps(dict(info, inventory_sha256=fixture.seal(info))))
         return info["sha256"]
 
+    def test_prepare_tracks_confirms_mode_before_hiding_the_mixer(self):
+        live = Mock()
+        with patch.object(builder, "set_mixer") as pane, patch.object(builder, "select_mode") as mode:
+            calls = Mock()
+            calls.attach_mock(pane, "pane")
+            calls.attach_mock(mode, "mode")
+            builder.prepare_tracks(live)
+            from unittest.mock import call
+            self.assertEqual(calls.mock_calls, [call.pane(live, True), call.mode(live, "mixerPresentationTracks"),
+                                                call.pane(live, False)])
+
     def test_twin_channel_swap_is_not_a_shared_header(self):
         rows = [dict(name="Twin", channel=i) for i in range(3)]
         saved = [rows[0], *rows]
