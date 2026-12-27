@@ -77,6 +77,38 @@ class SessionFixtureTests(unittest.TestCase):
                         fixture._verify_share(live, before, headers, 0)
             self.assertEqual(visits, ["audio", "master", "outputs"])
 
+    def test_share_reports_only_missing_offscreen_stack_automation(self):
+        for fault in ("unread", "mode", "volume", "restored_mode", "target"):
+            with self.subTest(fault=fault):
+                live = Mock()
+                headers = ["Session 005", "Session 005", "Session Inner"]
+                live.read_tracks.return_value = headers
+                before = [dict(name=str(i), volume="0.0 dB", automation="read") for i in range(37)]
+                before[-1]["name"] = headers[0] if fault == "target" else headers[-1]
+                missing = dict(before[-1])
+                del missing["automation"]
+                clipped = before[:-1] + [missing]
+                restored = dict(missing, automation="touch") if fault == "restored_mode" else missing
+                live.strips.side_effect = [clipped, before[:-1] + [restored]]
+                live.project_mixers.return_value = ["area"]
+                live.strip.return_value = (dict(missing, automation="touch") if fault == "mode" else
+                                           dict(missing, volume="-6.0 dB") if fault == "volume" else missing)
+                def frame(row):
+                    if row == "area":
+                        return (0, 313, 1903, 750)
+                    return (-669 + row * 73, 313, 73, 750)
+                live.ax.frame.side_effect = frame
+                with patch.object(fixture, "owned", return_value="window"), \
+                        patch.object(fixture, "_strips", return_value=list(range(37))), \
+                        patch.object(fixture, "_scroll_outputs", return_value=True), \
+                        patch.object(fixture, "_route_sample"), patch("builtins.print"):
+                    if fault == "unread":
+                        self.assertEqual(fixture._verify_share(live, before, headers, 0), headers)
+                        self.assertIn("shared_unread", str(live.note.call_args_list))
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            fixture._verify_share(live, before, headers, 0)
+
     def test_share_rejects_changed_drawn_strip_or_wrong_header(self):
         for headers in (["Shared", "Other"], ["Shared", "Shared"]):
             live = Mock()
