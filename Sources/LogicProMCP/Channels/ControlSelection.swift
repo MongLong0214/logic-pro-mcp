@@ -541,6 +541,12 @@ enum ControlSelection {
         operation: String? = nil,
         isolation: isolated (any Actor)? = #isolation, write: () async -> ChannelResult
     ) async -> ChannelResult {
+        // Before the version, the regions or a header is read: a lookup ends an open name field.
+        if field.toggle, !AXHelpers.controlLookupStopped,
+           let index = (params["track"] ?? params["track_index"] ?? params["index"]).flatMap(Int.init), index >= 0,
+           let refusal = AccessibilityChannel.toggleFocusRefusal(runtime: runtime) {
+            return .error(HonestContract.encodeStateC(error: refusal.error, hint: refusal.hint, extras: refusal.extras))
+        }
         let modern = field.toggle && runtime.usesMixerSelection
         if modern, TrackRailSession.selection == nil {
             return await TrackRailSession.$selection.withValue(TrackRailSession()) {
@@ -884,7 +890,11 @@ enum ControlSelection {
 }
 
 extension AXLogicProElements.Runtime {
-    var usesMixerSelection: Bool { (logicProPID().flatMap(observeHost)?.logicMajor ?? 0) >= 13 }
+    /// A process that does not read is not an older Logic: it takes the way that refuses what it cannot read.
+    var usesMixerSelection: Bool {
+        guard let pid = logicProPID() else { return true }
+        return (observeHost(pid)?.logicMajor ?? 0) >= 13
+    }
 }
 
 extension ControlSelection {
