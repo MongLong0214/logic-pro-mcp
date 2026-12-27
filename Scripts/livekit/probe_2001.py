@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -209,17 +210,34 @@ def panel_gone(panels):
     return False
 
 
+def submission_result(reply, files, target, panels):
+    safe = (reply.get("state") == "C" and reply.get("failure_stage") == "folder_key_withheld"
+            and reply.get("safe_to_retry") is False and not files and not panels)
+    if reply.get("state") != "A" or panels or files != [target]:
+        return safe, False
+    with target.open("rb") as audio:
+        header = audio.read(12)
+    if header[:4] != b"RIFF" or header[8:] != b"WAVE":
+        return False, False
+    info = subprocess.run(["afinfo", str(target)], capture_output=True, text=True, timeout=10)
+    duration = re.search(r"estimated duration: ([0-9.]+)", info.stdout)
+    return False, bool(info.returncode == 0 and duration and float(duration.group(1)) > 0
+                       and "48000 Hz" in info.stdout)
+
+
 def bounce(it, check):
     for conflict in (False, True):
         attempt(it, check, conflict)
+    attempt(it, check, False, foreground=True)
+    attempt(it, check, False, late=True)
 
 
-def attempt(it, check, conflict):
+def attempt(it, check, conflict, late=False, foreground=False):
     """Take focus during Go to Folder, logging only key codes delivered to this app."""
     K = it.AppKit
     app = K.NSApplication.sharedApplication()
     app.setActivationPolicy_(K.NSApplicationActivationPolicyRegular)
-    if not conflict:
+    if not conflict and not late and not foreground:
         app.finishLaunching()
     window = K.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
         ((100, 100), (360, 100)), K.NSWindowStyleMaskTitled, K.NSBackingStoreBuffered, False)
@@ -261,7 +279,7 @@ def attempt(it, check, conflict):
     readings = []
     changes = []
     active = False
-    dest = it.out / ("conflict" if conflict else "bounces")
+    dest = it.out / ("foreground" if foreground else "submission" if late else "conflict" if conflict else "bounces")
     alternate = str(it.out) + "/"
     dest.mkdir()
     try:
@@ -276,8 +294,9 @@ def attempt(it, check, conflict):
                                 raise RuntimeError("pre-existing panel")
                             sheet, = [c for c in it.ax.children(panel) if it.get(c, "AXRole") == "AXSheet"]
                             owned = panel
-                            window.makeKeyAndOrderFront_(None)
-                            app.activateIgnoringOtherApps_(True)
+                            if not late and not foreground:
+                                window.makeKeyAndOrderFront_(None)
+                                app.activateIgnoringOtherApps_(True)
                             break
                 if sheet is not None and not edited:
                     field = editor(it, sheet)
@@ -285,6 +304,9 @@ def attempt(it, check, conflict):
                         if first_field is None:
                             first_field = field
                         reading = (field == first_field, it.get(field, "AXValue"))
+                        if late and reading == (True, str(dest) + "/") and not window.isVisible():
+                            window.makeKeyAndOrderFront_(None)
+                            app.activateIgnoringOtherApps_(True)
                         if not readings or readings[-1] != reading:
                             readings.append(reading)
                             changes.append(dict(at=time.monotonic(), active=app.isActive(),
@@ -315,6 +337,13 @@ def attempt(it, check, conflict):
                             actual=it.get(current, "AXValue") if current is not None else None,
                             hint=reply.get("hint"))
         it.note(observed=evidence, conflict=conflict, edited=edited)
+        if late or foreground:
+            safe, submitted = submission_result(reply, evidence["files"], dest / "Focus.wav", left)
+            if foreground:
+                check("foreground_wav", submitted and not keys and it.front() == it.L.LOGIC_BUNDLE, evidence)
+            else:
+                check("focus_at_submission", active and not keys and (safe or submitted), evidence)
+            return
         if conflict:
             remains = (active and edited and not keys and not evidence["files"] and panels() == [owned]
                        and left == [["GoToWindow"]] and sheet in it.ax.children(owned)
@@ -347,4 +376,4 @@ def attempt(it, check, conflict):
 
 if __name__ == "__main__":
     run(bounce, "front_during_sheet", "no_foreign_keys", "refusal", "retry_withheld", "panel_closed",
-        "edited_sheet_preserved", "retry_with_panel_open")
+        "edited_sheet_preserved", "retry_with_panel_open", "foreground_wav", "focus_at_submission")

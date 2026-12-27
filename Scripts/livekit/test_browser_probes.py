@@ -3,10 +3,12 @@ from contextlib import nullcontext
 from pathlib import Path
 import json
 import tempfile
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
 import measure_2000 as measurement
+import measure_2000_same_row as same
 from recipe_runner import LEDGER
 import probe_1999 as timing
 import probe_2000 as patches
@@ -19,11 +21,16 @@ class BrowserProbes(unittest.TestCase):
             with self.subTest(suffix=suffix):
                 it = Mock()
                 it.environment = dict(json.loads(LEDGER.read_text())["logic"], locale="en-US")
-                it.read_tracks.side_effect = lambda: ["old", "new"] if it.created else ["old"]
+                it.base = ["old"]
+                it.read_tracks.side_effect = lambda: it.base + (["new"] if it.created else [])
                 it.read_region_names.return_value = ["take"]
+                def five_audio(obj):
+                    obj.base = list("ABCDE")
+                    obj.read_region_names.return_value = []
                 it.created = False
                 it.get.return_value = range(500)
                 it.slow.touch.side_effect = lambda: setattr(it, "slow_read", True)
+                it.slow.unlink.side_effect = lambda: setattr(it, "slow_read", False)
                 it.slow_read = False
 
                 def call(op):
@@ -31,20 +38,41 @@ class BrowserProbes(unittest.TestCase):
                     it.received = 25000000000 if it.slow_read else 1000000000
                     kind = "S" if it.created else "R"
                     it.log.read_text.return_value = f"+ 1 {kind} 1\n- 1 {kind} {it.received-10}\n" + (suffix if it.slow_read else "")
-                    return dict(regions=[dict(name="take")], returned_count=1, state="A",
+                    return dict(complete=True, scope="whole_arrangement",
+                                _debug=dict(track_headers=len(it.base), track_headers_in_viewport=len(it.base)),
+                                regions=[dict(name=x) for x in it.read_region_names()], returned_count=len(it.read_region_names()), state="A",
                                 error="operation_timeout" if it.slow_read else None), it.slow_read
 
                 it.call.side_effect = call
                 results = {}
-                with patch.object(timing, "skip_tables"), patch.object(timing, "pane"), \
+                with patch.object(timing, "five_audio", five_audio), patch.object(timing, "skip_tables"), patch.object(timing, "pane"), \
                      patch.object(timing, "browser", return_value=(1, 2, 3)), patch.object(timing, "added_audio", return_value=True), \
                      patch.object(timing.time, "sleep"), patch.object(timing, "uptime_ns", return_value=0), \
                      patch.object(timing.subprocess, "check_output", return_value="1"), patch("builtins.print") as output:
                     with (self.assertRaises(RuntimeError) if suffix else nullcontext()):
                         timing.measure(it, lambda name, ok, detail: results.update({name: ok}))
                 self.assertNotIn("reporter_environment", results)
-                output.assert_any_call("NOTE reporter_environment", "diagnostic only", it.environment, flush=True)
+                output.assert_any_call("NOTE installed_logic", it.environment, "reporter environment" if it.environment["version"] == "13.0.1" else "diagnostic only", flush=True)
                 self.assertEqual(results["timeout_search_end"], not suffix)
+                if not suffix:
+                    self.assertTrue(results["five_audio_get_regions"] and results["five_audio_create_audio"])
+
+    def test_reporter_requires_english_and_version_and_five_visible_headers(self):
+        for lang, version, expected in [("ko-KR", "13.0.1", False), ("en", "13.0", False), ("en-US", "13.0.1", True)]:
+            self.assertEqual(timing.reporter_environment(dict(locale=lang, version=version)), expected)
+        reply = dict(complete=True, scope="whole_arrangement", regions=[], returned_count=0,
+                     _debug=dict(track_headers=5, track_headers_in_viewport=5))
+        self.assertTrue(timing.complete_empty(reply, list("ABCDE")))
+        for change in (dict(complete=False), dict(scope="visible_arrange_area"), dict(_debug={})):
+            self.assertFalse(timing.complete_empty(dict(reply, **change), list("ABCDE")))
+
+    def test_closed_or_empty_browser_does_not_count_as_preserved(self):
+        it = Mock()
+        with patch.object(timing, "browser", return_value=(1, 2, 3)):
+            for visible, rows in [(False, range(5833)), (True, None), (True, range(5833))]:
+                it.read_library_visible.return_value = visible
+                it.get.return_value = rows
+                self.assertEqual(timing.populated(it), visible and rows is not None)
 
     def test_async_poller_roots_are_distinct_from_command_searches(self):
         for symbol in ("15readTrackStates12stoppingWhen", "15readMixerStates12stoppingWhen",
@@ -133,8 +161,8 @@ class BrowserProbes(unittest.TestCase):
                 it.ax.perform.assert_not_called()
                 self.assertEqual(names, ["Deluxe Classic", "Studio Grand"])
 
-    def test_retained_patch_refuses_without_changing_the_fixture(self):
-        for failure in ("smart", "chip", "wrong_strip", "hidden", "unexpected_load", None):
+    def test_retained_patch_requires_a_change_only_on_B(self):
+        for failure in ("smart", "chip", "wrong_strip", "hidden", "no_load", "sort", "scroll", "categories", None):
             with self.subTest(failure=failure):
                 it = Mock()
                 names = ["Deluxe Classic", "Studio Grand"]
@@ -175,7 +203,7 @@ class BrowserProbes(unittest.TestCase):
                     elif op == "tracks.select":
                         state.update(selected=[args["index"]], strip=args["index"])
                     elif op == "tracks.set_instrument":
-                        if args["index"] == 0 or failure == "unexpected_load":
+                        if args["index"] == 0 or failure != "no_load":
                             state["settings"][args["index"]] = args["path"].split("/")[-1]
                         state["rows"] = [] if failure == "hidden" else ["Vintage Upright"]
                         if args["index"] == 1 and failure == "chip":
@@ -183,19 +211,25 @@ class BrowserProbes(unittest.TestCase):
                         if args["index"] == 1 and failure == "wrong_strip":
                             state["settings"][0] = "Wrong"
                         if args["index"] == 1:
-                            return dict(state="C", row_already_selected=True, write_attempted=False, safe_to_retry=False), True
+                            return dict(state="A", verified=True), False
                     return {"state": "A"}, False
 
                 it.call.side_effect = call
                 results = {}
-                with patch.object(patches, "skip_tables"), patch.object(patches, "pane"), \
+                with patch.object(patches, "presentation", side_effect=[{}, {}, {}, {failure: 1} if failure in ("sort", "scroll", "categories") else {}]), patch.object(patches, "skip_tables"), patch.object(patches, "pane"), \
                      patch.object(patches, "browser", return_value=("panel", "field", "table")), \
                      patch.object(patches, "remove_seed", side_effect=lambda *a: state.update(filters=[], search="")), \
                      patch.object(patches.time, "sleep"), patch.object(patches, "snapshot", side_effect=lambda it: dict(
                          state, settings=state["settings"].copy(), filters=state["filters"].copy())):
-                    patches.patches(it, lambda name, ok, detail: results.update({name: ok}))
+                    def load(obj, args, before=None, readings=None):
+                        if before is not None and readings is not None:
+                            readings.append(["Vintage Upright"] * 2)
+                        return obj.call("tracks.set_instrument", args)
+                    with patch.object(patches, "timed_load", load):
+                        patches.patches(it, lambda name, ok, detail: results.update({name: ok}))
                 self.assertEqual(results["toggle_library_only"], failure != "smart")
                 if failure != "smart":
+                    self.assertTrue(results["load_from_closed"])
                     self.assertTrue(results["unfiltered_pairs"])
                     loads = [c.args[1]["path"].split("/")[-1] for c in it.call.call_args_list
                              if c.args[0] == "tracks.set_instrument"]
@@ -203,16 +237,31 @@ class BrowserProbes(unittest.TestCase):
                 if failure == "hidden":
                     self.assertTrue(results["load_only_A"])
                     self.assertFalse(results["retained_on_B"])
-                    self.assertNotIn("retained_refused_without_load", results)
+                    self.assertNotIn("load_only_B", results)
                 elif failure != "smart":
                     self.assertTrue(results["retained_on_B"])
-                    self.assertEqual(results["retained_refused_without_load"], failure is None)
+                    self.assertEqual(results["load_only_B"], failure in (None, "sort", "scroll", "categories"))
+                    if failure in (None, "sort", "scroll", "categories"):
+                        self.assertEqual(results["browser_and_selection"], failure is None)
 
     def test_retained_samples_exclude_transient_loads_on_any_strip(self):
-        before = dict(settings=["A", "Old"])
-        reply = dict(state="C", row_already_selected=True, write_attempted=False, safe_to_retry=False)
-        for sample, ok in ((["A", "Old"], True), (["A", "Other"], False), (["Wrong", "Old"], False)):
-            self.assertEqual(patches.retained_refusal(before, before, [sample], reply), ok)
+        before = dict(settings=["Vintage Upright", "Old"], strip=1, rows=["Vintage Upright"])
+        after = dict(settings=["Vintage Upright"] * 2)
+        self.assertFalse(patches.retained_load(before, after, [], dict(state="A", verified=True)))
+        for sample, ok in ((before["settings"], False), (after["settings"], True),
+                           (["Vintage Upright", "Other"], False), (["Wrong", "Old"], False)):
+            self.assertEqual(patches.retained_load(before, after, [sample] if sample == before["settings"] else [sample, after["settings"]], dict(state="A", verified=True)), ok)
+
+    def test_same_row_rejects_transient_other_setting(self):
+        it = Mock()
+        it.get.return_value = ["row"]
+        start = dict(names=list("ABCD"), selected=[3], strip=3, settings=["", "", same.PATCH, "old"])
+        wrong = dict(start, settings=["", "", same.PATCH, "other"])
+        with patch.object(same, "targets", return_value=dict(table="table", row="row")), \
+             patch.object(same, "browser", return_value=(1, 2, 3)), patch.object(same.time, "sleep"), \
+             patch.object(same, "snapshot", side_effect=[wrong, dict(start, settings=["", "", same.PATCH, same.PATCH])]):
+            with self.assertRaisesRegex(RuntimeError, "unexpected intermediate"):
+                same.attempt(it, start, ("row", "AXPress"))
 
     def test_load_phases_report_elapsed_seconds_including_transport(self):
         log = "[ax] patch_browser ms=250 target_verified (src)\nnoise\n[ax] patch_browser ms=875 found index=3 (src)"
@@ -233,14 +282,11 @@ class BrowserProbes(unittest.TestCase):
             measurement.trial(it, start, dict(table="table", row="row"), "c_neighbour")
             select.assert_called_once_with(it, 1, "Neighbour")
 
-    def test_retained_refusal_requires_no_write_and_no_retry(self):
-        before = dict(settings=["A", "Old"])
+    def test_retained_refusal_is_not_a_load(self):
+        before = dict(settings=["Vintage Upright", "Old"], strip=1, rows=["Vintage Upright"])
         reply = dict(state="C", row_already_selected=True, write_attempted=False, safe_to_retry=False)
-        for key in reply:
-            partial = reply.copy()
-            del partial[key]
-            self.assertFalse(patches.retained_refusal(before, before, [], partial))
-        self.assertFalse(patches.retained_refusal(before, before, [], dict(reply, write_attempted=True)))
+        self.assertFalse(patches.retained_load(before, before, [], reply))
+        self.assertFalse(patches.retained_load(before, dict(settings=["Vintage Upright"] * 2), [], reply))
 
     def test_failed_pair_reads_the_restored_table_independently(self):
         it = Mock()
@@ -255,6 +301,45 @@ class BrowserProbes(unittest.TestCase):
         with patch.object(patches, "browser", return_value=("panel", "field", "table")):
             evidence = patches.restored_rows(it, "Studio Grand")
         self.assertEqual(evidence, dict(total=5833, checked=100, matches=[9], unreadable=[17]))
+
+    def test_submission_needs_focus_refusal_or_real_wav(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "Focus.wav"
+            for stage in ("folder_button_unavailable", "folder_key_withheld"):
+                reply = dict(state="C", failure_stage=stage, safe_to_retry=False)
+                self.assertEqual(bounce.submission_result(reply, [], target, []), (stage == "folder_key_withheld", False))
+            target.write_bytes(b"RIFFxxxxWAVE" + bytes(44))
+            with patch.object(bounce.subprocess, "run", return_value=Mock(returncode=1, stdout="")):
+                self.assertEqual(bounce.submission_result(dict(state="A"), [target], target, []), (False, False))
+
+    def test_sampling_reacquires_invalid_control_until_matching_reply(self):
+        it = Mock(out=Path("/unused"))
+        observed = threading.Event()
+        it.submit.return_value = 47
+        it.record_reply.return_value = ({}, False)
+        it.get.side_effect = [None, "Vintage Upright"]
+
+        def receive(request):
+            self.assertEqual(request, 47)
+            self.assertTrue(observed.wait(2))
+            return {"result": {}}
+
+        it.receive.side_effect = receive
+        before = dict(settings=["Old"])
+        def snapshot(obj, controls):
+            controls.append("new" if it.submit.called else "old")
+            return dict(settings=["Wrong"]) if it.submit.called else before
+
+        class Samples(list):
+            def append(self, values):
+                super().append(values)
+                if values == ["Vintage Upright"]:
+                    observed.set()
+
+        samples = Samples()
+        with patch.object(patches, "snapshot", snapshot):
+            patches.timed_load(it, {}, before, samples)
+        self.assertEqual(samples, [["Wrong"], ["Vintage Upright"]])
 
     def test_cancel_waits_for_panel_to_leave_the_window_list(self):
         with patch.object(bounce.time, "sleep"):

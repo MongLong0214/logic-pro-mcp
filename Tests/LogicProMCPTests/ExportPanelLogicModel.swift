@@ -107,8 +107,17 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         ))
     }
 
+    var noFolderButton = true
+    var foreignDefault = false
+    var loseFocusAtFolderPress = false
+    var loseFocusAfterReturn = false
+    private(set) var folderPresses = 0
     private(set) var keys: [PanelKey] = []
     private func key(_ key: PanelKey) -> Bool {
+        if key == .confirm && loseFocusAtFolderPress {
+            backgroundDuringSheet = true
+            return false
+        }
         keys.append(key)
         guard open == .savePanel || open == .stemPanel else { return false }
         switch key {
@@ -130,7 +139,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         static let type = 210, depth = 211, rate = 212, normalize = 213, perTrack = 214, labels = 220
         static let start = 230, end = 231, sliderStart = 232, sliderEnd = 233, text = 234, ok = 235, cancel = 236
         static let split = 300, name = 301, confirm = 302, cancelPanel = 303, browser = 304, list = 305
-        static let sheet = 310, path = 311, replacement = 312, cancelSheet = 313, editor = 314, progress = 320, items = 400, menus = 600, choices = 2000
+        static let sheet = 310, path = 311, replacement = 312, cancelSheet = 313, editor = 314, go = 315, progress = 320, items = 400, menus = 600, choices = 2000
     }
 
     private var ids: [Int: Int] = [:]
@@ -185,7 +194,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
             return [ID.browser, ID.confirm, ID.cancelPanel] + (open == .savePanel ? [ID.name] : [ID.perTrack])
         case ID.browser: return [ID.list]
         case ID.list: return listed.indices.map { ID.items + $0 }
-        case ID.sheet, ID.replacement: return [currentEditor]
+        case ID.sheet, ID.replacement: return noFolderButton ? [currentEditor] : [currentEditor, ID.go]
         case openMenu.map({ ID.menus + $0 }): return offered.indices.map { ID.choices + $0 }
         case openMenu: return [ID.menus + id]
         default: return []
@@ -222,6 +231,8 @@ final class ExportPanelLogicModel: @unchecked Sendable {
             return e(sheet != nil && !focusStaysAway ? ID.path : ID.name)
         case kAXDocumentAttribute as String where projects.indices.contains(project):
             return URL(fileURLWithPath: projects[project], isDirectory: true).absoluteString
+        case kAXDefaultButtonAttribute as String where id == ID.sheet:
+            return noFolderButton ? nil : e(foreignDefault ? ID.confirm : ID.go)
         case kAXCancelButtonAttribute as String where id == ID.sheet && (changeEditorOnBlur || pathOnDeactivation != nil): return e(ID.cancelSheet)
         case kAXCloseButtonAttribute as String where projects.indices.contains(project): return e(ID.close + project)
         case kAXEditedAttribute as String: return unsaved
@@ -235,6 +246,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
             if foregroundReads == 1 && !deactivatesBeforePath { return true }
             sheet = pathOnDeactivation
             return false
+        case kAXFrontmostAttribute as String where loseFocusAfterReturn && keys.contains(.confirm): return false
         case kAXFrontmostAttribute as String where backgroundDuringSheet && sheet != nil: return false
         case kAXEnabledAttribute as String, kAXFrontmostAttribute as String: return true
         case kAXSubroleAttribute as String: 
@@ -280,7 +292,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case ID.pcm, ID.mp3, ID.add: return kAXCheckBoxRole
         case ID.type, ID.depth, ID.rate, ID.normalize, ID.perTrack: return kAXPopUpButtonRole
         case ID.sliderStart, ID.sliderEnd: return kAXSliderRole
-        case ID.ok, ID.cancel, ID.cancelSheet, ID.confirm, ID.cancelPanel, ID.userConfirm, ID.userCancel: return kAXButtonRole
+        case ID.go, ID.ok, ID.cancel, ID.cancelSheet, ID.confirm, ID.cancelPanel, ID.userConfirm, ID.userCancel: return kAXButtonRole
         case ID.split, ID.browser, ID.userSplit: return kAXSplitGroupRole
         case ID.list: return kAXListRole
         case ID.sheet, ID.replacement: return kAXSheetRole
@@ -335,6 +347,14 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case ID.add: addToProject.toggle()
         case ID.type, ID.depth, ID.rate:
             if menuDelay > 0 { menuDue = (clock + menuDelay, id) } else { openMenu = id }
+        case ID.path where action == kAXConfirmAction as String: return true // no effect (LB-131)
+        case ID.go where action == kAXPressAction as String:
+            if loseFocusAtFolderPress { backgroundDuringSheet = true }
+            guard let sheet else { return false }
+            folderPresses += 1
+            rememberedFolder = folderSheetArrivesAt ?? (sheet as NSString).standardizingPath
+            self.sheet = nil
+            confirmOnAt = clock + confirmPause
         case ID.confirm:
             presses += 1
             whenPressed?(self)

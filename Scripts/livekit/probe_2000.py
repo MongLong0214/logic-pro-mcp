@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Verify patch loads and safe refusal of a retained row on another track."""
+"""Verify patch loads and reactivation of a retained row on another track."""
+from concurrent.futures import ThreadPoolExecutor
 import time
 import re
 from pathlib import Path
@@ -16,10 +17,13 @@ def phases(log, total):
     return result + [("reply", round(total - previous / 1000, 3))]
 
 
-def retained_refusal(before, after, readings, reply):
-    return (before == after and all(values == before["settings"] for values in readings)
-            and reply.get("state") == "C" and reply.get("row_already_selected") is True
-            and reply.get("write_attempted") is False and reply.get("safe_to_retry") is False)
+def retained_load(before, after, readings, reply):
+    index = before["strip"]
+    wanted = before["settings"].copy()
+    wanted[index] = "Vintage Upright"
+    return (before["rows"] == ["Vintage Upright"] and before["settings"] != wanted
+            and after["settings"] == wanted and wanted in readings and all(values in (before["settings"], wanted) for values in readings)
+            and reply.get("state") == "A" and reply.get("verified") is True)
 
 
 def timed_load(it, params, before=None, readings=None):
@@ -29,17 +33,26 @@ def timed_load(it, params, before=None, readings=None):
         controls = []
         if snapshot(it, controls) != before:
             raise RuntimeError("changed before sampling retained row")
-        readings.append(before["settings"])
         front, start = it.front(), time.monotonic()
         request = it.submit("tools/call", {"name": "logic_tracks", "arguments": {
             "command": "set_instrument", "params": params}})
-        while it.lines.empty() and time.monotonic() - start < 20:
-            values = [it.get(control, "AXDescription") if control is not None else "Master"
-                      for control in controls]
-            if all(values) and values != readings[-1]:
-                readings.append(values)
-            time.sleep(.015)
-        result = it.receive(request).get("result", {})
+        # Live.receive ignores notifications and parks replies for other requests.
+        with ThreadPoolExecutor(1) as pool:
+            response = pool.submit(it.receive, request)
+            while not response.done():
+                values = [it.get(c, "AXDescription") if c is not None else "Master" for c in controls]
+                if not values or not all(values):
+                    controls = []
+                    try:
+                        values = snapshot(it, controls)["settings"]
+                    except (ValueError, RuntimeError, StopIteration, TypeError):
+                        controls = []
+                        time.sleep(.015)
+                        continue
+                if not response.done() and (not readings or values != readings[-1]):
+                    readings.append(values)
+                time.sleep(.015)
+            result = response.result().get("result", {})
         reply, refused = it.record_reply("tracks.set_instrument", params, front, start, result)
         it.note(retained_settings=readings)
         print("RETAINED SETTINGS", readings, flush=True)
@@ -87,6 +100,62 @@ def browser(it):
     field, = [e for e in it.ax.children(panel) if it.get(e, "AXRole") == "AXTextField"]
     table = next(e for e, _ in it.ax.walk(panel, 12) if it.get(e, "AXRole") == "AXTable")
     return panel, field, table
+
+
+def presentation(it):
+    panel, _, table = browser(it)
+    nodes = [e for e, _ in it.ax.walk(panel, 12)]
+    toggle, = [e for e in nodes if it.get(e, "AXIdentifier") == "replaceOnSelectionButton"]
+    replace = it.get(toggle, "AXValue")
+    if replace not in (0, 1):
+        raise RuntimeError("unreadable Replace on Selection")
+    categories = {}
+    for key in ("All", "Loops", "Instruments", "Effects", "Presets"):
+        control, = [e for e in nodes if it.get(e, "AXRole") == "AXCheckBox"
+                    and it.L.matches(it.get(e, "AXDescription"), "patchBrowser" + key)]
+        categories[key] = it.get(control, "AXValue")
+    if any(v not in (0, 1) for v in categories.values()) or sum(categories.values()) != 1:
+        raise RuntimeError(f"unreadable Browser categories {categories}")
+    bar = it.get(it.get(table, "AXParent"), "AXVerticalScrollBar")
+    offset = it.get(bar, "AXValue") if bar is not None else None
+    if bar is not None and offset is None:
+        raise RuntimeError("unreadable Browser scroll position")
+    more, = [e for e in nodes if it.get(e, "AXRole") == "AXButton"
+             and it.L.matches(it.get(e, "AXDescription"), "patchBrowserMore")]
+    hosts = [more, panel, it.window(), it.app()]
+    parent = more
+    for _ in range(12):
+        parent = it.get(parent, "AXParent")
+        if parent is None or parent == hosts[2]:
+            break
+        if parent not in hosts:
+            hosts.append(parent)
+
+    def menus():
+        return [m for host in hosts for m in it.ax.children(host) if it.get(m, "AXRole") == "AXMenu"]
+    if menus() or it.ax.perform(more, "AXPress"):
+        raise RuntimeError("could not open a distinct Browser More menu")
+    owned = None
+    try:
+        for _ in range(20):
+            time.sleep(.06)
+            for menu in menus():
+                groups = [g for g in it.ax.children(menu) if it.L.matches(it.get(g, "AXTitle"), "patchBrowserSortBy")]
+                if not groups:
+                    continue
+                group, = groups
+                owned = menu
+                submenus = [m for m in it.ax.children(group) if it.get(m, "AXRole") == "AXMenu"]
+                if len(submenus) != 1:
+                    continue
+                items = it.ax.children(submenus[0])
+                marks = [it.get(i, "AXTitle") for i in items if it.get(i, "AXMenuItemMarkChar")]
+                if marks and all(marks):
+                    return dict(categories=categories, sort=marks, scroll=offset, replace=replace)
+        raise RuntimeError("unreadable Browser sort marks")
+    finally:
+        if owned is not None and it.ax.perform(owned, "AXCancel"):
+            raise RuntimeError("could not dismiss Browser More menu")
 
 
 def snapshot(it, controls_out=None):
@@ -207,21 +276,30 @@ def prime_unfiltered(it, index, loaded, patch):
     return unfiltered_loads(it, index, state, ("Studio Grand", patch))
 
 
-def unfiltered_loads(it, index, state, sequence):
-    for wanted in sequence:
+def unfiltered_loads(it, index, state, sequence, closed_check=None):
+    for position, wanted in enumerate(sequence):
         before = snapshot(it)
         if (before != dict(state, rows=before["rows"]) or before["selected"] != [index]
                 or before["strip"] != index or before["settings"][index] == wanted
                 or before["search"] or before["filters"]):
             raise RuntimeError(f"invalid unfiltered start for {wanted}: {before}")
         state = before
+        closed = closed_check is not None and position == 0
+        if closed:
+            pane(it, "library", False)
         reply, refused = timed_load(it, dict(index=index, expected_name="Probe A",
                                   path="Acoustic Piano/" + wanted))
         time.sleep(1)
+        if closed:
+            stayed_closed = it.get(it.pane("library"), "AXValue") == 0
+            pane(it, "library", True)
         observed = snapshot(it)
         it.note(prime=wanted, before=state, after=observed)
         expected = dict(state, settings=state["settings"].copy(), rows=observed["rows"])
         expected["settings"][index] = wanted
+        if closed:
+            closed_check("load_from_closed", stayed_closed and not refused and reply.get("state") == "A"
+                         and observed == expected, (stayed_closed, observed))
         if refused or reply.get("state") != "A" or observed != expected:
             evidence = restored_rows(it, wanted)
             it.note(wanted=wanted, restored_table=evidence)
@@ -254,7 +332,7 @@ def patches(it, check):
     it.call("tracks.select", dict(index=index))
     time.sleep(.6)
     state = snapshot(it)
-    unfiltered_loads(it, index, state, ("Vintage Upright", "Studio Grand") * 3)
+    unfiltered_loads(it, index, state, ("Vintage Upright", "Studio Grand") * 3, check)
     check("unfiltered_pairs", True, "")
     field = browser(it)[1]
     if it.ax.set(field, "AXValue", chip) or it.ax.perform(field, "AXConfirm"):
@@ -283,7 +361,8 @@ def verify_loads(it, check, targets, chip, typed, seeded):
         before = snapshot(it)
         if before["search"] != typed or (seeded["chip"] and not any(desc == chip for _, desc, _ in before["filters"])):
             raise RuntimeError(f"missing prior search or filter {before}")
-        it.note(before=before)
+        prior = presentation(it)
+        it.note(before=before, presentation=prior)
         if before["selected"] != [index] or before["strip"] != index or before["settings"][index] == patch:
             raise RuntimeError(f"invalid starting track {before}")
         if name == targets[1]:
@@ -296,13 +375,15 @@ def verify_loads(it, check, targets, chip, typed, seeded):
                                     before if name == targets[1] else None, readings)
         time.sleep(1)
         after = snapshot(it)
-        it.note(after=after)
+        current = presentation(it)
+        it.note(after=after, presentation=current)
+        restored &= prior == current
         expected = dict(before, settings=before["settings"].copy(), rows=after["rows"])
         expected["settings"][index] = patch
         restored &= all(before[k] == after[k] for k in ("search", "filters", "selected", "strip"))
         ok = after["rows"] in ([], [patch]) and after == expected and not refused and reply.get("state") == "A"
         if name == targets[1]:
-            check("retained_refused_without_load", refused and retained_refusal(before, after, readings, reply),
+            check("load_only_B", ok and retained_load(before, after, readings, reply),
                   (after, reply, readings))
             check("browser_and_selection", restored, after)
             return
@@ -316,4 +397,4 @@ def verify_loads(it, check, targets, chip, typed, seeded):
 
 
 if __name__ == "__main__":
-    run(patches, "toggle_library_only", "unfiltered_pairs", "load_only_A", "retained_on_B", "retained_refused_without_load", "browser_and_selection")
+    run(patches, "toggle_library_only", "load_from_closed", "unfiltered_pairs", "load_only_A", "retained_on_B", "load_only_B", "browser_and_selection")
