@@ -5722,11 +5722,47 @@ struct Issue965FreshPopulationAcquisitionTests {
             } else {
                 #expect(isError)
                 #expect(body["error"] as? String == "readback_unavailable")
+                if fault == "tracks" {
+                    #expect(body["reason"] as? String == "population_changed")
+                    #expect(body["changed_sections"] as? [String] == ["tracks"])
+                }
                 #expect(body["snapshot_id"] == nil, "requested or project-wide movement must not publish authority")
             }
             #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
             #expect(fixture.events.recorded.isEmpty)
         }
+    }
+
+    @Test(arguments: ["ownSelection", "equalPoll", "changedName", "renameBack", "unownedSelection"])
+    func populationDistinguishesSelectionFeedbackFromTrackChanges(_ event: String) async {
+        let cache = StateCache()
+        let rows = [TrackState(id: 0, name: "Source", type: .audio), TrackState(id: 1, name: "Peer", type: .audio)]
+        await cache.updateDocumentState(true)
+        await cache.updateTracks(rows)
+        let request = SessionPopulationObservation.Request(allowUINavigation: true)
+        let version = await cache.currentVersion(for: .tracks)
+        let before = await cache.captureBoundary(watching: request.acquisitionSections)
+        let now = Date()
+        var population = SessionPopulationObservation.FreshPopulation(project: ProjectInfo(name: "Session"),
+            tracks: rows, strips: nil, fileTrackCount: 2, beganAt: now, endedAt: now, stable: true)
+        switch event {
+        case "ownSelection", "unownedSelection":
+            population.uiEffects = .init(navigationPerformed: event == "ownSelection", restoration: "restored",
+                                         attempted: ["mixer_selection"])
+            await cache.selectOnly(trackAt: 1)
+            await cache.updateTrack(at: 1) { $0.isSelected = false }
+            if event == "unownedSelection" { await cache.selectOnly(trackAt: 1) }
+        case "equalPoll": #expect(await cache.applyTrackObservation(rows, ifCurrent: version))
+        default:
+            var edited = rows
+            edited[1].name = "Changed"
+            #expect(await cache.applyTrackObservation(edited, ifCurrent: version))
+            if event == "renameBack" { await cache.updateTracks(rows) }
+        }
+        let accepted = await cache.acceptFreshPopulation(population, ifCurrent: before,
+            request: request, stoppingWhen: { false })
+        if event == "ownSelection" || event == "equalPoll" { #expect(accepted != nil) }
+        else { #expect(accepted == nil) }
     }
 
     @Test func trackOnlyAcceptanceCannotOverwriteUnrequestedStripValues() async throws {

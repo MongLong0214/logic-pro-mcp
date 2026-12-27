@@ -517,6 +517,14 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 let effects = navigationFailure?.effects ?? capturedUIEffects
                 let failure: HonestContract.FailureError
                 let hint: String
+                if let conflict = cause as? StateCache.PopulationConflict {
+                    var extras = uiEffectExtras(effects)
+                    extras["changed_sections"] = conflict.sections
+                    extras["reason"] = "population_changed"
+                    return toolStateCResult(.readbackUnavailable,
+                        hint: "Session data changed during inspection (\(conflict.sections.joined(separator: ", "))). Inspect again.",
+                        extras: extras)
+                }
                 switch cause {
                 case SessionPopulationObservation.AcquisitionError.cancelled:
                     failure = .cancelled

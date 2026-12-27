@@ -515,6 +515,29 @@ actor StateCache {
         )
     }
 
+    struct PopulationConflict: Error {
+        let sections: [String]
+    }
+
+    func acceptOwnedPopulation(_ population: SessionPopulationObservation.FreshPopulation,
+        started: CaptureBoundary, request: SessionPopulationObservation.Request,
+        stoppingWhen stop: @Sendable () -> Bool) throws -> SessionPopulationObservation.AcceptedPopulation {
+        let boundary = population.associationReadbackBoundary ?? started
+        // An independent read after restoring selection can renew the selection
+        // boundary, but cannot erase a concurrent edit from the original walk.
+        if let tracks = started.versions[.tracks], tracks.sectionRevision < lastTrackContentChange {
+            throw PopulationConflict(sections: ["tracks"])
+        }
+        if let accepted = acceptFreshPopulation(population, ifCurrent: boundary, request: request, stoppingWhen: stop) {
+            return accepted
+        }
+        try SessionPopulationObservation.requireOwnedAcquisition()
+        let current = captureBoundary(watching: request.acquisitionSections)
+        let changed = request.acquisitionSections.filter { current.versions[$0] != boundary.versions[$0] }
+        guard !changed.isEmpty else { throw SessionPopulationObservation.AcquisitionError.ownershipLost }
+        throw PopulationConflict(sections: changed.map(\.rawValue))
+    }
+
     /// Accept this request's native values atomically against the boundary it started with.
     /// Failed domains may preserve the ordinary cache, but never borrow its rows into this report.
     func acceptFreshPopulation(
@@ -528,8 +551,17 @@ actor StateCache {
         let sections = population.strips == nil
             ? request?.acquisitionSections ?? SessionPopulationObservation.watchedSections
             : SessionPopulationObservation.watchedSections
-        guard !stop(), captureBoundary(watching: sections) == before else {
-            let current = captureBoundary(watching: sections)
+        let current = captureBoundary(watching: sections)
+        var expected = before.versions
+        if let start = expected[.tracks], let end = current.versions[.tracks],
+           start.projectEpoch == end.projectEpoch, start.sectionRevision >= lastTrackContentChange,
+           start.sectionRevision >= lastTrackSelectionChange || (request?.allowUINavigation == true
+               && population.uiEffects.navigationPerformed
+               && population.uiEffects.attempted.contains(where: { ["track_selection", "mixer_selection"].contains($0) })) {
+            expected[.tracks] = end
+        }
+        guard !stop(), current.versions == expected, current.hasDocument == before.hasDocument,
+              current.occlusionRevision == before.occlusionRevision, current.axOccluded == before.axOccluded else {
             let changed = sections.filter { current.versions[$0] != before.versions[$0] }.map(\.rawValue)
             Log.info("Fresh population acceptance unavailable: changed_sections=\(changed), document_changed=\(current.hasDocument != before.hasDocument), occlusion_changed=\(current.occlusionRevision != before.occlusionRevision || current.axOccluded != before.axOccluded), stable=\(population.stable)", subsystem: "poller")
             return nil
@@ -686,7 +718,29 @@ actor StateCache {
         }
     }
 
+    // Ordinary CAS and retained captures still see every revision. A fresh AX
+    // walk can outlive equal polls and its own MCU Select echoes, never an edit
+    // (including a rename followed by a rename back).
+    private var lastTrackContentChange: UInt64 = 0
+    private var lastTrackSelectionChange: UInt64 = 0
+
+    private static func sameTrackContent(_ a: TrackState, _ b: TrackState) -> Bool {
+        guard a.id == b.id, a.name.utf8.elementsEqual(b.name.utf8), a.type == b.type,
+              a.isMuted == b.isMuted, a.isSoloed == b.isSoloed, a.isArmed == b.isArmed,
+              a.isInputMonitoring == b.isInputMonitoring, a.hideButtonReadback == b.hideButtonReadback,
+              a.levelDB == b.levelDB, a.pan == b.pan, a.panObserved == b.panObserved,
+              a.automationMode == b.automationMode, a.color == b.color, a.placeholder == b.placeholder,
+              a.liveIdentityBacked == b.liveIdentityBacked, a.isStackHeader == b.isStackHeader,
+              a.stackCollapsed == b.stackCollapsed else { return false }
+        switch (a.physicalBinding, b.physicalBinding) {
+        case (nil, nil): return true
+        case (.some(let lhs), .some(let rhs)): return lhs.matches(rhs)
+        default: return false
+        }
+    }
+
     private func advanceSectionRevision(_ section: CacheSectionID) {
+        if section == .tracks { lastTrackContentChange = sectionRevision(.tracks) &+ 1 }
         sectionRevisions[section, default: 0] += 1
     }
 
@@ -753,10 +807,14 @@ actor StateCache {
         } else if !newTracks.isEmpty {
             consecutiveEmptyPolls = 0
         }
+        let equalPoll = tracks.count == newTracks.count && zip(tracks, newTracks).allSatisfy {
+            Self.sameTrackContent($0, $1) && $0.isSelected == $1.isSelected && $0.selectionReadback == $1.selectionReadback
+        }
         tracks = newTracks
         tracksFetchedAt = Date()
         tracksProjectIdentity = currentProjectIdentity()
-        advanceSectionRevision(.tracks)
+        if equalPoll { sectionRevisions[.tracks, default: 0] += 1 }
+        else { advanceSectionRevision(.tracks) }
     }
 
     /// Applies `newTracks` only if the tracks section has not moved on since
@@ -854,8 +912,12 @@ actor StateCache {
     func updateTrack(at index: Int, mutator: (inout TrackState) -> Void) {
         ensureTrackExists(at: index)
         guard tracks.indices.contains(index) else { return }
+        let old = tracks[index]
         mutator(&tracks[index])
-        advanceSectionRevision(.tracks)
+        if Self.sameTrackContent(old, tracks[index]) {
+            sectionRevisions[.tracks, default: 0] += 1
+            lastTrackSelectionChange = sectionRevision(.tracks)
+        } else { advanceSectionRevision(.tracks) }
     }
 
     /// Applies the track mutation only if the tracks section has not moved on
@@ -881,7 +943,8 @@ actor StateCache {
             tracks[i].isSelected = (i == index)
             tracks[i].selectionReadback = nil
         }
-        advanceSectionRevision(.tracks)
+        sectionRevisions[.tracks, default: 0] += 1
+        lastTrackSelectionChange = sectionRevision(.tracks)
     }
 
     /// Applies the selection only if the tracks section has not moved on since

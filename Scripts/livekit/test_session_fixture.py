@@ -455,6 +455,18 @@ class SessionFixtureTests(unittest.TestCase):
                 self.assertRaisesRegex(AssertionError, "occupied_refusal"):
             probe.collision(live, check, dict(peer="Peer", missing_bus=7))
 
+    def test_sort_focus_must_leave_the_mixer_without_changing_selection(self):
+        import probe_971 as probe
+        live = Mock()
+        live.ax.walk.return_value = [("rail", 0)]
+        live.get.return_value = "rail"
+        live.read_tracks_selected.side_effect = [[1], [1], [1], [2]]
+        with patch.object(probe, "owned", return_value="window"):
+            probe.focus_rail(live)
+            live.ax.set.assert_called_once_with("rail", "AXFocused", True)
+            with self.assertRaisesRegex(RuntimeError, "selection changed"):
+                probe.focus_rail(live)
+
     def test_wrong_route_replay_detects_a_changed_peer(self):
         import probe_971 as probe
         live = Mock()
@@ -467,12 +479,13 @@ class SessionFixtureTests(unittest.TestCase):
         def check(point, ok, _actual):
             self.assertTrue(ok, point)
 
-        with patch.object(probe, "inspect", return_value=({"snapshot_id": "s"}, {})), \
+        with patch.object(probe, "inspect", return_value=({"snapshot_id": "s"}, {})) as inspection, \
                 patch.object(probe, "call", return_value=dict(executable=True, plan_id="p", digest="d")), \
-                patch.object(probe, "select_track", return_value=0), patch.object(probe, "replay"), \
+                patch.object(probe, "select_track", return_value=0), patch.object(probe, "replay"), patch.object(probe, "focus_rail"), \
                 patch.object(probe, "observe", side_effect=[before, after, changed]), \
                 self.assertRaisesRegex(AssertionError, "route_replay"):
             probe.wrong_route(live, check, dict(wrong_route=goal))
+        inspection.assert_called_once_with(live, "whole_project")
 
     def test_replay_needs_the_retained_disposition_and_no_host_edits(self):
         from probe_967 import verify_duplicate

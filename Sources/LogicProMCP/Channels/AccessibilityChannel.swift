@@ -843,12 +843,15 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         let ownerFocusBaseline = focusedOriginalHeaderBaseline.flatMap {
                             CFEqual($0.focus, owner.strip) ? $0 : nil
                         }
-                        let capturedPeerHeaders = request.scope == .selection && pair != nil
-                            ? population.selectionAssociations.map(\.track) : nil
-                        // A selection request qualifies only its captured pairs,
-                        // not the unselected challenge or other raw physical rows.
-                        // Whole-project outputs retain their broader observation;
-                        // an unpaired input still cannot renew through a header.
+                        // Renewal of one All-view input needs that original pair
+                        // and its inverse. The population walk already collected
+                        // peers. Repeating discovery per popup can exhaust the lease.
+                        let capturedPeerHeaders: [AXTrackBinding.Binding]?
+                        if request.scope == .selection, pair != nil {
+                            capturedPeerHeaders = population.selectionAssociations.map(\.track)
+                        } else if population.mixerPresentation?.mode == "all", let pair {
+                            capturedPeerHeaders = [pair.track]
+                        } else { capturedPeerHeaders = nil }
                         if request.domains.contains(.associations), pair == nil {
                             if request.scope == .selection { continue }
                             // A Mixer-only Aux has no Arrange header. Read its held input
@@ -865,6 +868,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         if !candidate.input, candidate.ordinal == nil, pair == nil,
                            strip.output.flatMap(OutputAssignment.observed(slotLabel:)) == .noOutput { continue }
                         let readingScope = routingReadScope
+                        let renewedFocus: @Sendable (HeldSelectionAssociation) -> Void = { held in
+                            held.nominateRoutingCandidates(from: original)
+                            readFocusScope?.retainAssociation(held)
+                        }
                         let read = await AXMixerStripBinding.$current.withValue(owner) {
                             if candidate.input {
                                 return await AXMixerStripBinding.$outputAssociation.withValue(pair) {
@@ -872,7 +879,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                                         return await Self.getCheckedInputObservation(runtime: runtime.logicRuntime,
                                             restoringMixerGeometry: inputRestorationGeometry,
                                             observingPopupFocus: { readFocusScope?.retainRoutingPopupFocus($0) },
-                                            observingRenewedFocus: { readFocusScope?.retainAssociation($0) },
+                                            observingRenewedFocus: renewedFocus,
                                             observingPeerHeaders: capturedPeerHeaders,
                                             readingOriginalScope: readingScope,
                                             recoveringRetiredFocusFrom: ownerFocusBaseline)
@@ -880,7 +887,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                                     return await Self.getInputBusObservation(runtime: runtime.logicRuntime,
                                         restoringMixerGeometry: inputRestorationGeometry,
                                         observingPopupFocus: { readFocusScope?.retainRoutingPopupFocus($0) },
-                                        observingRenewedFocus: { readFocusScope?.retainAssociation($0) },
+                                        observingRenewedFocus: renewedFocus,
                                         observingPeerHeaders: capturedPeerHeaders,
                                         readingOriginalScope: readingScope,
                                         recoveringRetiredFocusFrom: ownerFocusBaseline)

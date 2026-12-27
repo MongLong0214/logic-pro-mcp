@@ -58,15 +58,27 @@ def repair(it, check, info):
     lifecycle(it, check, info, with_name=True)
 
 
+def focus_rail(it):
+    window = owned(it)
+    rail, = [e for e, _ in it.ax.walk(window, 12)
+             if it.L.matches(it.get(e, "AXDescription"), "trackHeadersDescription")]
+    selected = it.read_tracks_selected()
+    it.ax.set(rail, "AXFocused", True)
+    wait_for(lambda: it.get(it.app(), "AXFocusedUIElement") == rail, "Tracks rail focus")
+    if owned(it) != window or it.read_tracks_selected() != selected:
+        raise RuntimeError("window or selection changed while focusing the rail")
+
+
 def wrong_route(it, check, info):
     goal = info["wrong_route"]
     index = select_track(it, goal["track"])
+    focus_rail(it)
     before = observe(it)
     source, = before["mixer"]
     row = before["strips"][source]
     if before["selected"] != [index] or row["name"] != goal["track"] or row["output"] != goal["actual"]:
         raise RuntimeError("wrong route is not coupled to the selected track")
-    report, policy = inspect(it)
+    report, policy = inspect(it, "whole_project")
     policy["outputs"] = [dict(target="source", output=goal["expected"])]
     params = approval(call(it, "project.plan_session_repair", dict(snapshot_id=report["snapshot_id"], policy=policy)))
     expected = list(before["strips"])
@@ -105,6 +117,7 @@ def presentation(it, check, info):
         raise RuntimeError("sort needs a nontrivial permutation")
 
     def plan(view=None):
+        focus_rail(it)
         report = call(it, "project.inspect_session", dict(domains=["tracks"], scope="whole_project",
                       allow_ui_navigation=True))
         rows = report["tracks"]["rows"]
