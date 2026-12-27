@@ -428,7 +428,8 @@ extension OperationRegistry {
 
             // logic_tracks
             "tracks.set_color_verified": .init(params: [
-                "target_ref": targetRef, "project_ref": projectRef, "color": index(73), "expected_before": index(81),
+                "target_ref": .enforced(.string, .string("trk_00000000-0000-0000-0000-000000000002")),
+                "project_ref": projectRef, "color": index(73), "expected_before": index(81),
                 "confirmed": .enforced(.boolean, .bool(true)), "save": .enforced(.boolean, .bool(true)),
             ], required: [["target_ref"], ["color"], ["expected_before"], ["confirmed"], ["save"]]),
             "tracks.select": .init(params: [
