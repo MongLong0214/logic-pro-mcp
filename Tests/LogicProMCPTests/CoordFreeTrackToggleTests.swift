@@ -2460,6 +2460,19 @@ struct CoordFreeTrackToggleTests {
         if unreadableCase.checkboxAlreadyMatches { #expect(after) } else { #expect(!after) }
     }
 
+    @Test("a process that does not read is not taken for an older Logic")
+    func anUnreadProcessTakesTheStrictWay() {
+        func runtime(_ pid: pid_t?, _ version: String?) -> AXLogicProElements.Runtime {
+            AXLogicProElements.Runtime(logicProPID: { pid }, ax: makeToggleFixture().builder.makeAXRuntime(),
+                observeHost: { _ in version.map { .init(logicVersion: $0) } })
+        }
+        #expect(runtime(nil, "13.0.1").usesMixerSelection)
+        #expect(runtime(nil, nil).usesMixerSelection)
+        #expect(runtime(4242, "13.0.1").usesMixerSelection)
+        #expect(!runtime(4242, "12.3").usesMixerSelection)
+        #expect(!runtime(4242, nil).usesMixerSelection)
+    }
+
     private final class PressRecorder: @unchecked Sendable {
         private let lock = NSLock()
         private var calls: [String] = []
