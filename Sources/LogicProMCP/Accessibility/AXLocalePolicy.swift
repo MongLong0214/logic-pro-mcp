@@ -1,5 +1,6 @@
 import ApplicationServices
 import Foundation
+import os
 
 /// Central policy for unavoidable Logic UI text matching.
 ///
@@ -303,11 +304,27 @@ enum AXLocalePolicy {
                 .joined(separator: " ")
         }
 
+        /// Logic answers with the same few hundred help sentences for every slot of every strip.
+        /// Comparing each of them again in ten languages took half the time of reading a Mixer
+        /// (measured 2026-12-27 with `sample`: 1,872 of 3,852 samples on 37 strips), so the answer
+        /// for a sentence is kept. Nothing here depends on Logic's state: same labels, same text, same answer.
         func containsAny(in haystack: String) -> Bool {
-            labels.contains { label in
-                haystack.range(of: label, options: [.caseInsensitive]) != nil
+            let question = Question(labels: labels, text: haystack)
+            if let known = Self.answers.withLock({ $0[question] }) { return known }
+            let answer = labels.contains { haystack.range(of: $0, options: [.caseInsensitive]) != nil }
+            Self.answers.withLock {
+                if $0.count >= 4096 { $0.removeAll(keepingCapacity: true) }
+                $0[question] = answer
             }
+            return answer
         }
+
+        private struct Question: Hashable {
+            let labels: [String]
+            let text: String
+        }
+
+        private static let answers = OSAllocatedUnfairLock<[Question: Bool]>(initialState: [:])
 
         /// True when `haystack` BEGINS with one of the labels.
         ///
